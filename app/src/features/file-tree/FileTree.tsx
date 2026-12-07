@@ -143,7 +143,9 @@ export function FileTree() {
       case "F2": setRenaming(e.path); break;
       case "Delete": void trash(e.path); break;
       case "Backspace": if (mod) void trash(e.path); else return; break;
+      case "F10":
       case "ContextMenu": {
+        if (ev.key === "F10" && !ev.shiftKey) return; // Shift+F10 opens it too
         const row = document.getElementById(rowId(e.path))?.getBoundingClientRect();
         openMenu(row?.left ?? 0, row?.bottom ?? 0, rowActions(e), scroller);
         break;
