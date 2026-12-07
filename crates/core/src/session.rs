@@ -137,6 +137,9 @@ struct Shared {
     /// that is not a full reconciliation hashes only these and notes whose size or
     /// modification time changed.
     touched: Mutex<HashSet<String>>,
+    /// Held for reading by queries that combine the index with the vault snapshot, and
+    /// for writing while a pass publishes a new index with its snapshot.
+    published: RwLock<()>,
     /// What the last pass did, for measurement.
     last_report: Mutex<Option<SyncReport>>,
 }
@@ -221,12 +224,25 @@ impl Shared {
             SyncScope::Changed(&touched)
         };
         let mut attempt = 0;
+        let mut old = None;
         let report = loop {
+            // The index commit and the vault snapshot swap happen together, under the
+            // write side of `published`: a reader holding the read side sees both before
+            // or both after, never the new index with the old file list.
             let r = if rebuild {
-                index.rebuild(&new)
+                index.prepare_rebuild(&new)
             } else {
-                index.sync_scoped(&new, scope)
-            };
+                index.prepare_sync(&new, scope)
+            }
+            .and_then(|pending| {
+                let _publish = self.published.write().unwrap();
+                let report = pending.commit()?;
+                old = Some(std::mem::replace(
+                    &mut *self.vault.write().unwrap(),
+                    new.clone(),
+                ));
+                Ok(report)
+            });
             match r {
                 Err(Error::Index(e)) if Error::is_busy(&e) && attempt < WRITE_RETRIES => {
                     attempt += 1;
@@ -244,7 +260,7 @@ impl Shared {
             }
         };
         *self.last_report.lock().unwrap() = Some(report.clone());
-        let old = std::mem::replace(&mut *self.vault.write().unwrap(), new.clone());
+        let Some(old) = old else { return };
 
         let mut events = Vec::new();
         let old_paths: HashSet<&str> = old.entries().iter().map(|e| e.path.as_str()).collect();
@@ -390,6 +406,7 @@ impl VaultSession {
             pending_renames: Mutex::new(Vec::new()),
             touched: Mutex::new(HashSet::new()),
             last_report: Mutex::new(None),
+            published: RwLock::new(()),
         });
         *shared.diagnostic_count.lock().unwrap() = shared.diagnostics().len();
         let worker_shared = shared.clone();
@@ -480,6 +497,7 @@ impl VaultSession {
     }
 
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<Hit>> {
+        let _published = self.shared.published.read().unwrap();
         let vault = self.vault();
         let reader = self.shared.reader.lock().unwrap();
         search(&vault, &reader, query, limit)
@@ -488,6 +506,7 @@ impl VaultSession {
     /// Resolves a note or attachment target. Note fragments are looked up in the index;
     /// attachments resolve to their vault-relative path without a fragment line.
     pub fn resolve_link(&self, target: &str) -> Result<Option<LinkTarget>> {
+        let _published = self.shared.published.read().unwrap();
         let vault = self.vault();
         let Some(entry) = vault.resolve_link(target) else {
             return Ok(None);
@@ -523,6 +542,7 @@ impl VaultSession {
 
     /// Lists indexed links that currently resolve to the note at `path`.
     pub fn backlinks(&self, path: &str) -> Result<Vec<Backlink>> {
+        let _published = self.shared.published.read().unwrap();
         let vault = self.vault();
         self.shared.reader.lock().unwrap().backlinks(&vault, path)
     }

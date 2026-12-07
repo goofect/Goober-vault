@@ -558,17 +558,17 @@ impl Index {
         Ok(IndexReader { conn })
     }
 
-    /// Clears the index in place and builds it again from the vault.
+    /// Clears the index and builds it again from the vault, in one transaction: readers
+    /// see the old index until the new one is complete.
     pub fn rebuild(&mut self, vault: &Vault) -> Result<SyncReport> {
-        {
-            let tx = self.conn.transaction()?;
-            tx.execute("DELETE FROM files", [])?; // blocks, links and diagnostics cascade
-            tx.execute("INSERT INTO fts(fts) VALUES('delete-all')", [])?;
-            tx.commit()?;
-        }
-        let mut report = self.sync(vault)?;
-        report.rebuilt = Some("rebuild requested".into());
-        Ok(report)
+        self.prepare_rebuild(vault)?.commit()
+    }
+
+    /// A rebuild, ready to commit.
+    pub fn prepare_rebuild(&mut self, vault: &Vault) -> Result<PendingSync<'_>> {
+        let mut pending = self.prepare(vault, SyncScope::Full, true)?;
+        pending.report.rebuilt = Some("rebuild requested".into());
+        Ok(pending)
     }
 
     /// Brings the index in line with the vault, hashing every note (`SyncScope::Full`).
@@ -580,11 +580,27 @@ impl Index {
     /// scope says; bodies are loaded and parsed only when the hash changes, in bounded
     /// batches.
     pub fn sync_scoped(&mut self, vault: &Vault, scope: SyncScope<'_>) -> Result<SyncReport> {
+        self.prepare(vault, scope, false)?.commit()
+    }
+
+    /// A sync, written but not committed: readers keep seeing the index as it was until
+    /// `commit`, so the caller can publish it together with the matching vault snapshot.
+    /// Dropping it rolls everything back.
+    pub fn prepare_sync(&mut self, vault: &Vault, scope: SyncScope<'_>) -> Result<PendingSync<'_>> {
+        self.prepare(vault, scope, false)
+    }
+
+    fn prepare(
+        &mut self,
+        vault: &Vault,
+        scope: SyncScope<'_>,
+        clear: bool,
+    ) -> Result<PendingSync<'_>> {
         let started = Instant::now();
         let mut report = SyncReport::default();
 
         let mut known: HashMap<String, Row> = HashMap::new();
-        {
+        if !clear {
             let mut stmt = self
                 .conn
                 .prepare("SELECT id, path, hash, size, mtime_ms FROM files")?;
@@ -662,6 +678,10 @@ impl Index {
         gone.sort_by(|a, b| a.0.cmp(&b.0));
 
         let tx = self.conn.transaction()?;
+        if clear {
+            tx.execute("DELETE FROM files", [])?; // blocks, links, tags and diagnostics cascade
+            tx.execute("INSERT INTO fts(fts) VALUES('delete-all')", [])?;
+        }
         for (row, revision) in unchanged {
             tx.execute(
                 "UPDATE files SET size=?2, mtime_ms=?3 WHERE id=?1",
@@ -753,8 +773,27 @@ impl Index {
             tx.execute("DELETE FROM files WHERE id=?1", [row.id])?;
             report.removed.push(path);
         }
-        tx.commit()?;
-        report.ms = started.elapsed().as_secs_f64() * 1000.0;
+        Ok(PendingSync {
+            tx,
+            report,
+            started,
+        })
+    }
+}
+
+/// A sync or rebuild written in an open transaction, not yet visible to readers.
+pub struct PendingSync<'a> {
+    tx: Transaction<'a>,
+    pub report: SyncReport,
+    started: Instant,
+}
+
+impl PendingSync<'_> {
+    /// Makes the new index visible to readers.
+    pub fn commit(self) -> Result<SyncReport> {
+        self.tx.commit()?;
+        let mut report = self.report;
+        report.ms = self.started.elapsed().as_secs_f64() * 1000.0;
         Ok(report)
     }
 }
@@ -1262,6 +1301,24 @@ mod tests {
         let (idx_dir, mut idx) = index_for(&dir);
         idx.sync(&Vault::open(dir.path()).unwrap()).unwrap();
         (dir, idx_dir, idx)
+    }
+
+    #[test]
+    fn readers_see_the_old_index_until_a_rebuild_commits() {
+        let (v, _i, mut idx) = indexed(&[("A.md", "gardens"), ("B.md", "rivers")]);
+        let reader = idx.reader().unwrap();
+        fs::write(v.path().join("A.md"), "deserts").unwrap();
+        let vault = Vault::open(v.path()).unwrap();
+        let pending = idx.prepare_rebuild(&vault).unwrap();
+        assert_eq!(
+            reader.search("gardens", 10).unwrap(),
+            ["A.md"],
+            "not empty mid-rebuild"
+        );
+        assert!(reader.search("deserts", 10).unwrap().is_empty());
+        pending.commit().unwrap();
+        assert_eq!(reader.search("deserts", 10).unwrap(), ["A.md"]);
+        assert_eq!(reader.search("rivers", 10).unwrap(), ["B.md"]);
     }
 
     #[test]
