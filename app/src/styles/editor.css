@@ -171,4 +171,9 @@
   .editor .cm-lp-prop-complex { @apply flex-1 min-w-0 font-code text-fg-muted whitespace-pre-wrap; }
   .editor .cm-lp-prop-action { @apply p-0 bg-transparent border-0 text-accent font-ui text-base underline cursor-pointer; }
   .editor .cm-lp-properties-actions { @apply flex gap-4 pt-1; }
+
+  /* Images: as large as the text column at most, never stretched. */
+  .cm-lp-image { @apply inline-block align-bottom; }
+  .cm-lp-image img { @apply block max-w-full h-auto; }
+  .cm-lp-image-problem { @apply text-fg-muted; }
 }

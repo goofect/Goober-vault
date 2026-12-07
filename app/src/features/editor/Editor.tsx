@@ -3,7 +3,7 @@ import { EditorView } from "@codemirror/view";
 import { createEffect, createSignal, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
 import type { EditorBackend } from "./contract";
 import { fromDisk, lineSeparator, readOnly, noteEditorExtensions } from "./extensions";
-import type { EmbedContent } from "./livePreview";
+import type { EmbedContent, ImageSource } from "./livePreview";
 import { dropDraft, park, registerSession, returnParked, takeParked, trackClosing } from "./registry";
 import { EditorSession, type EditorBuffer, type EditorStatus } from "./session";
 
@@ -20,6 +20,8 @@ export interface EditorProps {
   onTag?: (tag: string) => void;
   /** Content for `![[note]]` embeds. */
   embed?: (target: string) => Promise<EmbedContent | null>;
+  /** A URL for an image link, or why there is none. */
+  image?: (target: string) => Promise<ImageSource>;
   /** The title was changed: rename the note's file to this name (without ".md"). */
   onRename?: (path: string, name: string) => Promise<void>;
   /** Put the cursor in the title with the name selected (a note just created). */
@@ -57,6 +59,7 @@ export function Editor(props: EditorProps) {
     onFollowLink: (target) => props.onFollowLink?.(target),
     onTag: (tag) => props.onTag?.(tag),
     embed: (target) => props.embed?.(target) ?? Promise.resolve(null),
+    image: (target) => props.image?.(target) ?? Promise.resolve({ problem: target }),
   });
 
   const buffer: EditorBuffer = {

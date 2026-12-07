@@ -92,7 +92,10 @@ Code: `app/src/features/editor/`. The editor calls the host only through `Editor
 
 ## Open request for editor integration
 
-1. **Render vault images.** Show images in `![[image.png]]` embeds and Markdown
+1. ~~**Render vault images.**~~ **Done (2026-12-06).** The editor shows images with
+   `linkResolve` + `assetUrl`, with a message when one is missing or not an image. Web
+   images load directly: the window's CSP allows `http:`/`https:` images (the person's
+   decision); `script-src` is unchanged. Show images in `![[image.png]]` embeds and Markdown
    `![](image.png)` nodes. Image widgets should call `linkResolve` then `assetUrl` and
    handle missing or unsupported attachments. The Host serves URLs only for the active
    vault, and switching folders invalidates prior image URLs.

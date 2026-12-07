@@ -6,7 +6,7 @@ import { Annotation, Compartment, EditorState, type Extension } from "@codemirro
 import { drawSelection, EditorView, highlightSpecialChars, keymap } from "@codemirror/view";
 import { tagHighlighter, tags as t } from "@lezer/highlight";
 import { blockPreview } from "./blocks";
-import { type EmbedContent, livePreview, previewHooks, revealingSelection, touches } from "./livePreview";
+import { type EmbedContent, type ImageSource, livePreview, previewHooks, revealingSelection, touches } from "./livePreview";
 import { obsidianMarkdown } from "./markdownSyntax";
 
 /** Marks transactions that load text from disk, so they are not counted as edits. */
@@ -47,6 +47,8 @@ export interface EditorHooks {
   onTag?(tag: string): void;
   /** Content for a `![[note]]` embed. */
   embed?(target: string): Promise<EmbedContent | null>;
+  /** A URL for an image link, or why there is none. */
+  image?(target: string): Promise<ImageSource>;
 }
 
 const WIKILINK = /!?\[\[([^\[\]|]+)(?:\|[^\[\]]*)?\]\]/g;
@@ -111,7 +113,7 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
     // GFM base: tables, strikethrough, task lists. Enter continues lists (markdownKeymap).
     markdown({ base: markdownLanguage, extensions: obsidianMarkdown }),
     syntaxHighlighting(markdownClasses),
-    previewHooks.of({ followLink: (t) => hooks.onFollowLink(t), openTag: (t) => hooks.onTag?.(t), embed: hooks.embed }),
+    previewHooks.of({ followLink: (t) => hooks.onFollowLink(t), openTag: (t) => hooks.onTag?.(t), embed: hooks.embed, image: hooks.image }),
     livePreview(),
     blockPreview(),
     search({ top: true }),

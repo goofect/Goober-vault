@@ -154,7 +154,8 @@ describe("live preview", () => {
 
   it("draws embeds", () => {
     expect(seen("![[Save contract#Index]]")).toBe("⟦Save contract#Index⟧");
-    expect(seen("![[diagram.png|Diagram]]")).toBe("⟦Diagram⟧");
+    expect(seen("![[diagram.png|300]]")).toBe("⟨image diagram.png⟩");
+    expect(seen("A ![alt](pics/a%20b.png) b")).toBe("A ⟨image pics/a%20b.png⟩ b");
   });
 
   it("draws front matter as properties, and as YAML when edited", () => {

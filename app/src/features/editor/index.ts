@@ -2,4 +2,4 @@ export { Editor, type EditorProps } from "./Editor";
 export { hostBackend, type EditorBackend } from "./contract";
 export { dispatchToEditors, flushEditors, loadDrafts, parkedPaths } from "./registry";
 export { EditorSession, type EditorStatus } from "./session";
-export type { EmbedContent } from "./livePreview";
+export type { EmbedContent, ImageSource } from "./livePreview";

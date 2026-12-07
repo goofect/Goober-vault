@@ -34,7 +34,11 @@ export interface PreviewHooks {
   followLink?(target: string): void;
   openTag?(tag: string): void;
   embed?(target: string): Promise<EmbedContent | null>;
+  /** A URL the window can show for an image link, or why there is none. */
+  image?(target: string): Promise<ImageSource>;
 }
+
+export type ImageSource = { url: string } | { problem: string };
 
 export const previewHooks = Facet.define<PreviewHooks, PreviewHooks>({ combine: (v) => v[0] ?? {} });
 
@@ -130,6 +134,57 @@ const IMAGE = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;
 
 /** `![[note]]` drawn as the note's content; `![[image.png]]` as a placeholder until the
  *  host can serve vault files to the web view. A click puts the cursor on the source. */
+/** `![[pic.png|300]]` and `![alt|300](pic.png)`: a number after the bar is a width;
+ *  "300x200" sets both. */
+function imageSize(label: string): { width?: number; height?: number } {
+  const m = /(?:^|\|)\s*(\d+)(?:x(\d+))?\s*$/.exec(label);
+  return m ? { width: Number(m[1]), height: m[2] ? Number(m[2]) : undefined } : {};
+}
+
+class ImageWidget extends WidgetType {
+  constructor(readonly target: string, readonly label: string) { super(); }
+  get text() { return `⟨image ${this.target}⟩`; }
+  eq(other: ImageWidget) { return other.target === this.target && other.label === this.label; }
+  toDOM(view: EditorView) {
+    const box = document.createElement("span");
+    box.className = "cm-lp-image";
+    const hooks = view.state.facet(previewHooks);
+    const note = (text: string) => {
+      box.textContent = text;
+      box.classList.add("cm-lp-image-problem");
+    };
+    const web = /^https?:/i.test(this.target);
+    const show = (url: string) => {
+      const img = document.createElement("img");
+      img.src = url;
+      const { width, height } = imageSize(this.label);
+      const alt = this.label.replace(/\|?\s*\d+(x\d+)?\s*$/, "").trim();
+      img.alt = alt && alt !== this.target ? alt : this.target.split("/").pop()!;
+      if (width) img.width = width;
+      if (height) img.height = height;
+      img.addEventListener("error", () =>
+        note(web ? `Could not load the web image ${this.target}.` : `Could not show ${this.target}: not an image this window can read.`),
+      );
+      box.replaceChildren(img);
+    };
+    if (web || /^data:image\//i.test(this.target)) show(this.target);
+    else if (!hooks.image) note(this.target);
+    else {
+      hooks.image(this.target).then(
+        (r) => ("url" in r ? show(r.url) : note(r.problem)),
+        () => note(`Could not load ${this.target}.`),
+      );
+    }
+    box.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      view.dispatch({ selection: { anchor: view.posAtDOM(box) } });
+      view.focus();
+    });
+    return box;
+  }
+  ignoreEvent() { return true; }
+}
+
 class EmbedWidget extends WidgetType {
   constructor(readonly target: string, readonly label: string) { super(); }
   get text() { return `⟦${this.label}⟧`; }
@@ -147,9 +202,7 @@ class EmbedWidget extends WidgetType {
     const hooks = view.state.facet(previewHooks);
     const file = this.target.split("#")[0];
 
-    if (IMAGE.test(file)) {
-      body.textContent = "Images are not shown yet.";
-    } else if (!hooks.embed) {
+    if (!hooks.embed) {
       body.textContent = "";
     } else {
       body.textContent = "Loading…";
@@ -351,8 +404,10 @@ export function buildDecorations(
             if (isActive(node.from, node.to)) add(node.from, node.to, markClass("cm-lp-embed-source"));
             else {
               const url = node.getChild("URL");
-              const src = url ? doc.sliceString(url.from, url.to) : "";
-              add(node.from, node.to, Decoration.replace({ widget: new EmbedWidget(src, src) }));
+              const src = url ? doc.sliceString(url.from, url.to).replace(/^<(.*)>$/, "$1") : "";
+              const altEnd = node.getChildren("LinkMark")[1]?.from ?? node.from + 2;
+              const alt = doc.sliceString(node.from + 2, altEnd);
+              add(node.from, node.to, Decoration.replace({ widget: new ImageWidget(src, alt) }));
             }
             return false;
           case "URL":
@@ -446,7 +501,8 @@ export function buildDecorations(
     if (!target) return;
     const t = doc.sliceString(target.from, target.to).trim();
     const label = alias ? doc.sliceString(alias.from, alias.to).trim() : t;
-    add(node.from, node.to, Decoration.replace({ widget: new EmbedWidget(t, label) }));
+    const widget = IMAGE.test(t.split("#")[0]) ? new ImageWidget(t, label) : new EmbedWidget(t, label);
+    add(node.from, node.to, Decoration.replace({ widget }));
   }
 
   function blockquote(node: SyntaxNode) {
