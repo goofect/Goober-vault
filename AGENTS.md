@@ -7,8 +7,9 @@ doc your task needs.
 ## Stack
 - Rust workspace, edition 2024, resolver 3: `crates/core` (notes-core, no
   Tauri), `crates/cli` (notes-cli), `app/src-tauri` (Tauri 2 host).
-- Core: comrak 1.3 (the only Markdown parser), rusqlite 0.43 bundled
-  (FTS5), notify 9, blake3, yaml-rust2.
+- Core: comrak 1.3 (the only Markdown parser for the core and index; the
+  editor's Lezer parser is for presentation only and never supplies indexed
+  ranges), rusqlite 0.43 bundled (FTS5), notify 9, blake3, yaml-rust2.
 - UI in `app/` (the only frontend package): SolidJS 1.9 (stay on 1.x),
   Vite 8, TypeScript 7, Tailwind 4 via `@apply` in semantic classes only,
   TanStack Virtual, CodeMirror 6 (live preview only: no source or reading mode), vitest.
@@ -18,11 +19,19 @@ doc your task needs.
   note body in memory and writes inside the vault only through
   revision-checked saves using atomic temp-file replacement. The final
   revision check cannot prevent a simultaneous write by another process.
+  Exception (roadmap Stage 1): app-owned event, checkpoint and version files
+  under `.notes-app/` are written only by the core, created atomically and
+  never edited in place; files users edit there (schemas, rules, themes)
+  change only through explicit user actions. The watcher watches
+  `.notes-app/` explicitly and keeps ignoring other hidden paths.
 - The SQLite index lives outside the vault and can always be rebuilt.
   One writer thread owns it; readers use a separate read-only connection.
 - The UI talks to Rust only through `app/src/host/`. Events are typed
   (`VaultEvent`). No SQL or query language from the frontend.
-- Authored `^block-ids` are identity; line/byte ranges are locations.
+- Authored `^block-ids` are the portable identity; line/byte ranges are
+  locations only. Internal generated block IDs (roadmap Stage 1) live only in
+  the `.notes-app/` catalog, are never written to Markdown, and resolve to
+  authored anchors by alias. Until Stage 1 lands they do not exist.
 - Design comes from Claude Design; current styles are placeholders.
   Colours and sizes come only from `app/src/styles/tokens*.css`.
 
