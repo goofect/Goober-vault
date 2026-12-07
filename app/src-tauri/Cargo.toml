@@ -19,6 +19,7 @@ serde_json.workspace = true
 tauri = { version = "2.13.0", features = [] }
 tauri-plugin-dialog = "2.9.0"
 sysinfo = "0.40.5"
+rusqlite = { version = "0.43.0", features = ["bundled"] }
 ts-rs.workspace = true
 
 [dev-dependencies]

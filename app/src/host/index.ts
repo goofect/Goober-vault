@@ -2,10 +2,14 @@
 // `host`, so the renderer behind it can be swapped without touching the screens.
 
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { Backlink, Diagnostic, Hit, HostError, LinkTarget, Metrics, NoteSource, NoteState, Rendered, Revision, SaveOutcome, TreeEntry, VaultEvent, VaultInfo } from "./types";
+import type { Backlink, CloseRequest, Diagnostic, Hit, HostError, LinkTarget, Metrics, NoteSource, NoteState, Rendered, Revision, SaveOutcome, TreeEntry, VaultEvent, VaultInfo } from "./types";
 
 export type * from "./types";
+
+const CLOSE_FLUSH_TIMEOUT_MS = 15_000;
+const CLOSE_REQUESTED_EVENT = "host://close-requested";
 
 // Retain the channel for the lifetime of the renderer while Rust holds its callback.
 let eventChannel: Channel<VaultEvent> | undefined;
@@ -25,6 +29,63 @@ export const host = {
     invoke<NoteState>("note_check", { path, base }),
   noteSave: (path: string, text: string, base: Revision) =>
     invoke<SaveOutcome>("note_save", { path, text, base }),
+  draftPut: (path: string, text: string) => invoke<void>("draft_put", { path, text }),
+  draftList: () => invoke<string[]>("draft_list"),
+  draftRead: (path: string) => invoke<string | null>("draft_read", { path }),
+  draftDelete: (path: string) => invoke<void>("draft_delete", { path }),
+  /**
+   * Registers the UI's bounded save flush for native window-close and app-quit requests.
+   * A thrown handler or one that takes more than 15 seconds cancels that close request.
+   */
+  async onCloseRequested(handler: () => Promise<void>): Promise<() => void> {
+    let work: Promise<boolean> | null = null;
+    const flush = (): Promise<boolean> => {
+      if (!work) {
+        const current = Promise.resolve()
+          .then(handler)
+          .then(() => true, (error: unknown) => {
+            console.error("Close was canceled because editor saves did not finish:", error);
+            return false;
+          });
+        work = current.finally(() => { work = null; });
+      }
+
+      const current = work!;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), CLOSE_FLUSH_TIMEOUT_MS);
+      });
+      return Promise.race([current, timeout]).finally(() => {
+        if (timer !== undefined) clearTimeout(timer);
+      });
+    };
+
+    const unlisten = await listen<CloseRequest>(CLOSE_REQUESTED_EVENT, async ({ payload }) => {
+      const allow = await flush();
+      try {
+        await invoke<void>("close_request_complete", { requestId: payload.requestId, allow });
+      } catch (error) {
+        console.error("Could not finish the close request:", error);
+      }
+    });
+
+    try {
+      await invoke<void>("close_handler_ready", { ready: true });
+    } catch (error) {
+      unlisten();
+      throw error;
+    }
+
+    let disposed = false;
+    return () => {
+      if (disposed) return;
+      disposed = true;
+      unlisten();
+      void invoke<void>("close_handler_ready", { ready: false }).catch((error: unknown) => {
+        console.error("Could not unregister the close handler:", error);
+      });
+    };
+  },
   search: (query: string, limit = 200) => invoke<Hit[]>("search", { query, limit }),
   linkResolve: (target: string) => invoke<LinkTarget | null>("link_resolve", { target }),
   linkBacklinks: (path: string) => invoke<Backlink[]>("link_backlinks", { path }),

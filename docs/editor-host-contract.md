@@ -20,8 +20,9 @@ Code: `app/src/features/editor/`. The editor calls the host only through `Editor
   window loses focus, on Mod-S, and when leaving the note. No autosave while in
   conflict, read-only, or loading. Nothing ever asks "save changes?".
 - **Text that cannot be saved is kept, not asked about.** Leaving a note in conflict
-  parks its text in memory; the status bar lists it under *Not saved*, and reopening the
-  note restores it as a conflict (never saved without a choice).
+  parks its text through `draftPut`; the status bar lists it under *Not saved*, and
+  reopening the note restores it as a conflict (never saved without a choice). The UI
+  deletes the stored copy only after the text is restored, discarded, or saved.
 - **External change, clean buffer:** reloaded silently (cursor kept, not added to undo).
 - **External change, dirty buffer:** conflict. Nothing is overwritten. The person chooses:
   *Use the disk version* (discard theirs), *Keep mine and overwrite* (save with the
@@ -50,6 +51,18 @@ Code: `app/src/features/editor/`. The editor calls the host only through `Editor
    saved revision. A successful no-op emits no event; if another writer replaces the file
    before reconciliation, the event reports that disk change as `file_changed` instead.
    The editor can ignore a same-hash echo and must handle `file_changed` as usual.
+4. **Close and quit wait for the UI's save flush. Host API implemented.** The UI registers
+   `host.onCloseRequested(() => flushEditors())`. Rust intercepts native window-close and
+   app-quit requests, then sends a typed close request to that handler. The host waits up
+   to 15 seconds; a rejection or timeout cancels closing, leaving the app open. The guard
+   is enabled only while a handler is registered. Rust owns the native close operation,
+   so the UI does not need a window-close permission.
+5. **Parked conflict text survives restart outside the vault. Host API implemented.** The
+   per-vault app-data store exposes `draftPut(path, text)`, `draftList()`,
+   `draftRead(path)`, and `draftDelete(path)`. `draftRead` does not remove the copy; the
+   UI deletes it only after restoration or resolution, so a restart during restore cannot
+   lose it. The store accepts safe vault-relative paths, including paths to notes that
+   have since been removed.
 
 ## Integration (done)
 
@@ -58,6 +71,7 @@ Code: `app/src/features/editor/`. The editor calls the host only through `Editor
 - `index.tsx` sends every `VaultEvent` to `dispatchToEditors` before `handleVaultEvent`;
   the editor follows renames of the open note and reports the new path back.
 - Opening another folder closes the note and awaits `flushEditors()` first.
+- Frontend registration of the close handler and draft restore/park hooks is pending.
 - Links: a click on a formatted `[[wikilink]]` or `[text](path)` follows it; on the line
   being edited (syntax visible) Mod-click or Mod-Enter does.
 - Live preview is decorations only (`livePreview.ts`); the text saved is exactly the
@@ -65,13 +79,7 @@ Code: `app/src/features/editor/`. The editor calls the host only through `Editor
   tables, images and embeds, math, footnotes; they show as Markdown. Front matter shows
   as raw YAML until there is a properties view.
 
-## Open requests for the host (proposed)
+## Host implementation status
 
-1. **Flush before the window closes or the app quits.** The UI cannot delay closing, so
-   the last up-to-1.5 s of typing can be lost on quit, and parked conflict text is lost
-   on any quit. Proposed: `host.onCloseRequested(handler: () => Promise<void>)`, where
-   the host waits for the handler (the UI calls `flushEditors()`) before closing, with a
-   time limit, plus the window permission it needs. Same for app quit (Cmd-Q).
-2. **Keep parked conflict text across restarts** (not in the vault). Proposed: a
-   draft store in the app data folder, e.g. `draft_put(path, text)`,
-   `draft_take(path) -> string | null`, `draft_list() -> string[]`, keyed per vault.
+Both requested Host APIs are implemented. The editor still needs to register the close
+handler and connect its parked-text lifecycle to the draft commands.

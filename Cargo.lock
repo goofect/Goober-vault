@@ -2234,6 +2234,7 @@ name = "notes-app"
 version = "0.0.1"
 dependencies = [
  "notes-core",
+ "rusqlite",
  "serde",
  "serde_json",
  "sysinfo",

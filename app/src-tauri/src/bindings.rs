@@ -8,7 +8,7 @@ use notes_core::{
 };
 use ts_rs::{Config, TS};
 
-use crate::{HostError, Metrics};
+use crate::{CloseRequest, CloseRequestKind, HostError, Metrics};
 
 /// Writes all Host API declarations and a barrel file into `out_dir`.
 pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
@@ -23,6 +23,8 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
 
     export_all![
         Backlink,
+        CloseRequest,
+        CloseRequestKind,
         Diagnostic,
         DiagnosticKind,
         EntryKind,
