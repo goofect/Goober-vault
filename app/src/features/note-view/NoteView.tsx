@@ -1,52 +1,18 @@
-import { createEffect, on, Show } from "solid-js";
-import { followLink, pickAndOpenFolder, setState, state } from "../../state/vault";
+import { Show } from "solid-js";
+import { Editor, hostBackend } from "../editor";
+import { followLink, notePathChanged, pickAndOpenFolder, state } from "../../state/vault";
 
-/** The element whose source starts closest before `line` (from comrak's data-sourcepos). */
-function elementForLine(root: HTMLElement, line: number): HTMLElement | null {
-  let best: HTMLElement | null = null;
-  let bestLine = 0;
-  for (const el of root.querySelectorAll<HTMLElement>("[data-sourcepos]")) {
-    const start = parseInt(el.dataset.sourcepos!, 10);
-    if (start <= line && start >= bestLine) {
-      best = el;
-      bestLine = start;
-    }
+/** Markdown link destinations may be percent-encoded; wikilinks are not. */
+function linkTarget(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
   }
-  return best;
 }
 
+/** The open note, in source mode. There is no separate reading view. */
 export function NoteView() {
-  let article!: HTMLElement;
-
-  // The HTML was sanitised by the Rust core (ammonia) before it crossed the Host API.
-  createEffect(
-    on(
-      () => state.note,
-      (note) => {
-        if (!article) return;
-        article.innerHTML = note?.html ?? "";
-        const line = state.scrollToLine;
-        const target = line !== null ? elementForLine(article, line) : null;
-        if (target) target.scrollIntoView({ block: "start" });
-        else article.scrollTop = 0;
-      },
-    ),
-  );
-
-  function onClick(ev: MouseEvent) {
-    const a = (ev.target as Element).closest("a");
-    if (!a) return;
-    ev.preventDefault(); // never let the web view navigate away from the app
-    const href = a.getAttribute("href") ?? "";
-    if (href.startsWith("#")) {
-      article.querySelector(`[id="${CSS.escape(decodeURIComponent(href.slice(1)))}"]`)?.scrollIntoView();
-    } else if (/^[a-z][a-z0-9+.-]*:/i.test(href)) {
-      setState("notice", `Links outside the folder don't open yet: ${href}`);
-    } else {
-      void followLink(decodeURIComponent(href));
-    }
-  }
-
   return (
     <main class="note-pane">
       <Show
@@ -60,10 +26,20 @@ export function NoteView() {
           </div>
         }
       >
-        <Show when={state.current} fallback={<p class="empty">No note open.</p>}>
-          <header class="note-header">{state.current}</header>
-        </Show>
-        <article class="note" ref={article} tabIndex={0} onClick={onClick} />
+        {(info) => (
+          <Show when={state.current} fallback={<p class="empty">No note open.</p>}>
+            {(path) => (
+              <Editor
+                path={path()}
+                scope={info().root}
+                line={state.scrollToLine}
+                backend={hostBackend}
+                onPathChange={notePathChanged}
+                onFollowLink={(target) => void followLink(linkTarget(target))}
+              />
+            )}
+          </Show>
+        )}
       </Show>
     </main>
   );

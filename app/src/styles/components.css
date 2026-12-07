@@ -48,9 +48,6 @@
   .result-snippet { @apply block truncate text-fg-muted; }
 
   .note-pane { @apply flex flex-col min-h-0 min-w-0; }
-  .note-header { @apply px-6 pt-4 pb-2 text-fg-muted truncate; }
-  .note { @apply flex-1 min-h-0 overflow-auto px-6 pb-12 font-text; }
-  .note > * { max-width: var(--measure); }
 
   .empty { @apply p-6 text-fg-muted; }
   .link-button {
@@ -62,6 +59,7 @@
   }
   .status-spacer { @apply flex-1; }
   .status-error { @apply text-danger; }
+  .status-unsaved { @apply flex gap-2 text-danger; }
   .status-diagnostics { @apply relative; }
   .status-diagnostics summary { @apply cursor-pointer text-danger; }
   .diagnostic-list {
@@ -70,27 +68,4 @@
   .diagnostic-list li { @apply py-1; }
   .diagnostic-list strong { @apply block truncate text-fg; }
   .diagnostic-list span { @apply block text-fg-muted; }
-}
-
-/* Rendered note content. Tailwind's base resets HTML defaults, so the note puts back
-   what Markdown needs. One type size: headings differ by weight, not size. */
-@layer components {
-  .note :is(h1, h2, h3, h4, h5, h6) { @apply font-semibold mt-6 mb-2; }
-  .note :is(p, ul, ol, pre, blockquote, table, .callout) { @apply my-3; }
-  .note ul { @apply list-disc pl-6; }
-  .note ol { @apply list-decimal pl-6; }
-  .note li > :is(ul, ol) { @apply my-0; }
-  .note a { @apply text-accent underline; }
-  .note code { @apply font-code; }
-  .note pre { @apply p-3 bg-bg-raised overflow-auto; }
-  .note blockquote { @apply pl-4 border-l-2 border-line text-fg-muted; }
-  .note table { @apply border-collapse; }
-  .note :is(th, td) { @apply px-2 py-1 border border-line text-left; }
-  .note hr { @apply my-6 border-line; }
-  .note img { @apply max-w-full; }
-  .note mark { background: var(--selection); color: inherit; }
-  .note input[type="checkbox"] { @apply mr-2; }
-  .note .callout { @apply px-4 py-2 border-l-2 border-accent bg-bg-raised; }
-  .note .callout-title { @apply font-semibold; }
-  .note .footnotes { @apply mt-8 pt-2 border-t border-line text-fg-muted; }
 }

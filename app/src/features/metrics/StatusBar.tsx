@@ -1,5 +1,6 @@
 import { For, onCleanup, onMount, Show } from "solid-js";
-import { refreshMetrics, state } from "../../state/vault";
+import { parkedPaths } from "../editor";
+import { openUnsaved, refreshMetrics, state } from "../../state/vault";
 
 const ms = (n: number) => `${n < 10 ? n.toFixed(1) : Math.round(n)} ms`;
 const mb = (bytes: number) => `${(bytes / 1048576).toFixed(1)} MB`;
@@ -31,6 +32,16 @@ export function StatusBar() {
           </ul>
         </details>
       </Show>
+      <Show when={state.info && parkedPaths(state.info.root).length > 0}>
+        <span class="status-unsaved">
+          Not saved:
+          <For each={parkedPaths(state.info!.root)}>
+            {(path) => (
+              <button class="link-button" onClick={() => openUnsaved(path)}>{path}</button>
+            )}
+          </For>
+        </span>
+      </Show>
       <span class="status-spacer" />
       <Show when={state.info}>
         {(i) => (
@@ -39,7 +50,6 @@ export function StatusBar() {
           </span>
         )}
       </Show>
-      <Show when={state.note}>{(n) => <span>render {ms(n().render_ms)}</span>}</Show>
       <Show when={state.metrics?.startup_ms != null}>
         <span>startup {ms(state.metrics!.startup_ms!)}</span>
       </Show>

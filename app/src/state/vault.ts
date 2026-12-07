@@ -4,7 +4,8 @@
 import { batch } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { errorText, host } from "../host";
-import type { Diagnostic, Hit, Metrics, Rendered, TreeEntry, VaultEvent, VaultInfo } from "../host";
+import type { Diagnostic, Hit, Metrics, TreeEntry, VaultEvent, VaultInfo } from "../host";
+import { flushEditors } from "../features/editor";
 
 const LAST_FOLDER = "notes.lastFolder"; // a preference only; the vault holds all content
 
@@ -20,8 +21,7 @@ interface State {
   // whenever a file is added or removed, so they must not outlive one snapshot.
   expanded: Record<string, boolean>; // folder path -> open
   cursor: string | null; // path of the tree row with keyboard focus
-  current: string | null; // path of the open note
-  note: Rendered | null;
+  current: string | null; // path of the open note; the editor owns its text
   scrollToLine: number | null;
   query: string;
   hits: SearchRow[];
@@ -38,7 +38,6 @@ export const [state, setState] = createStore<State>({
   expanded: {},
   cursor: null,
   current: null,
-  note: null,
   scrollToLine: null,
   query: "",
   hits: [],
@@ -50,7 +49,6 @@ export const [state, setState] = createStore<State>({
 
 let idByPath = new Map<string, number>();
 let refreshSeq = 0;
-let noteSeq = 0;
 
 export async function pickAndOpenFolder() {
   const path = await host.pickFolder();
@@ -60,10 +58,13 @@ export async function pickAndOpenFolder() {
 export async function openFolder(path: string) {
   setState({ opening: true, error: null, notice: null });
   try {
+    // Close the note and let its save finish while the old vault is still the open one.
+    setState("current", null);
+    await flushEditors();
     await host.vaultOpen(path);
     await refreshVaultSnapshot();
     batch(() => {
-      setState({ expanded: {}, cursor: null, current: null, note: null, query: "", hits: [] });
+      setState({ expanded: {}, cursor: null, current: null, query: "", hits: [] });
     });
     localStorage.setItem(LAST_FOLDER, path);
   } catch (e) {
@@ -109,16 +110,10 @@ export async function handleVaultEvent(event: VaultEvent) {
     }
     return;
   }
-  if (event.type === "file_renamed" && state.current === event.from) {
-    setState("current", event.to);
-  } else if (event.type === "file_removed" && state.current === event.path) {
-    setState({ current: null, note: null });
-  }
+  // The open note's own changes, renames and removal are the editor's to handle.
   if (event.type === "index_updated") {
-    const current = state.current;
     await refreshVaultSnapshot();
     if (state.query.trim()) void runSearch(state.query);
-    if (current && state.current === current && idByPath.has(current)) void openNote(current);
   }
 }
 
@@ -135,21 +130,34 @@ export async function openNote(path: string, line: number | null = null) {
     setState("notice", `${entry.name} is not a note. Attachments open in a later stage.`);
     return;
   }
-  const seq = ++noteSeq;
-  try {
-    const note = await host.noteRender(path);
-    if (seq !== noteSeq) return;
-    batch(() => {
-      setState({ current: path, note, scrollToLine: line, cursor: entry.path, error: null, notice: null });
-      revealInTree(entry);
-    });
-  } catch (e) {
-    setState("error", errorText(e));
-  }
+  batch(() => {
+    setState({ current: path, scrollToLine: line, cursor: entry.path, error: null, notice: null });
+    revealInTree(entry);
+  });
+}
+
+/** Reopens a note that has unsaved text kept from a conflict, even if it is gone from
+ *  the tree (deleted or moved on disk): the editor shows the text and the choices. */
+export function openUnsaved(path: string) {
+  setState({ current: path, scrollToLine: null, error: null, notice: null });
+}
+
+/** The editor followed the open note to a new path (renamed or moved on disk). */
+export function notePathChanged(path: string) {
+  const id = idByPath.get(path);
+  const entry = id === undefined ? undefined : state.entries[id];
+  batch(() => {
+    setState({ current: path, cursor: path });
+    if (entry) revealInTree(entry);
+  });
 }
 
 /** Follows a [[wikilink]] or relative Markdown link from the open note. */
 export async function followLink(target: string) {
+  if (/^[a-z][a-z0-9+.-]*:/i.test(target)) {
+    setState("notice", `Links outside the folder don't open yet: ${target}`);
+    return;
+  }
   const resolved = await host.linkResolve(target);
   if (!resolved) {
     setState("notice", `No note called “${target}” in this folder.`);

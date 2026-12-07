@@ -16,8 +16,12 @@ Code: `app/src/features/editor/`. The editor calls the host only through `Editor
   The host refuses it when the disk differs; the editor never retries by itself.
 - **One save at a time.** Requests during a save coalesce into one follow-up. Edits made
   during a save keep the buffer dirty.
-- **Autosave** 1.5 s after the last edit, on blur, on Mod-S, and when leaving the note.
-  No autosave while in conflict, read-only, or loading.
+- **Autosave, never a prompt.** Saves 1.5 s after the last edit, when the editor or the
+  window loses focus, on Mod-S, and when leaving the note. No autosave while in
+  conflict, read-only, or loading. Nothing ever asks "save changes?".
+- **Text that cannot be saved is kept, not asked about.** Leaving a note in conflict
+  parks its text in memory; the status bar lists it under *Not saved*, and reopening the
+  note restores it as a conflict (never saved without a choice).
 - **External change, clean buffer:** reloaded silently (cursor kept, not added to undo).
 - **External change, dirty buffer:** conflict. Nothing is overwritten. The person chooses:
   *Use the disk version* (discard theirs), *Keep mine and overwrite* (save with the
@@ -47,11 +51,22 @@ Code: `app/src/features/editor/`. The editor calls the host only through `Editor
    before reconciliation, the event reports that disk change as `file_changed` instead.
    The editor can ignore a same-hash echo and must handle `file_changed` as usual.
 
-## Integration (not done; outside `features/editor`)
+## Integration (done)
 
-- Mount `<Editor path={…} backend={hostBackend} />` where the note view is, behind a
-  read/source switch (`app/src/features/note-view`, `app/src/state/vault.ts`).
-- Forward every `VaultEvent` to `dispatchToEditors(e)` from `handleVaultEvent`.
-- Before switching notes or closing the window, check `hasUnsavedEditors()`. Leaving a
-  note flushes its save, but a save that ends in conflict after the editor is gone has no
-  UI; switching away from a note in conflict should ask first.
+- The note pane is source mode only: `NoteView` mounts `<Editor>`; there is no rendered
+  reading view in the UI. `note_render` is no longer called by the UI.
+- `index.tsx` sends every `VaultEvent` to `dispatchToEditors` before `handleVaultEvent`;
+  the editor follows renames of the open note and reports the new path back.
+- Opening another folder closes the note and awaits `flushEditors()` first.
+- Links: Mod-click or Mod-Enter on a `[[wikilink]]` or `[text](path)` follows it.
+
+## Open requests for the host (proposed)
+
+1. **Flush before the window closes or the app quits.** The UI cannot delay closing, so
+   the last up-to-1.5 s of typing can be lost on quit, and parked conflict text is lost
+   on any quit. Proposed: `host.onCloseRequested(handler: () => Promise<void>)`, where
+   the host waits for the handler (the UI calls `flushEditors()`) before closing, with a
+   time limit, plus the window permission it needs. Same for app quit (Cmd-Q).
+2. **Keep parked conflict text across restarts** (not in the vault). Proposed: a
+   draft store in the app data folder, e.g. `draft_put(path, text)`,
+   `draft_take(path) -> string | null`, `draft_list() -> string[]`, keyed per vault.
