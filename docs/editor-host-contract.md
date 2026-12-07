@@ -42,11 +42,12 @@ Code: `app/src/features/editor/`. The editor calls the host only through `Editor
    snapshot remains `not_in_vault`. `check` continues to return its `missing` state.
    The editor should treat both HostError codes as a removed note; its current
    `NOT_FOUND_CODES` set needs to add `not_found`.
-2. **`note_create(path, text) -> SaveOutcome`. Deferred.** For now, a removed note keeps
-   the *Copy my text* recovery action. When a create flow is added, it must accept only a
-   safe vault-relative Markdown path, require its parent folder to exist, and never
-   overwrite an existing path. An existing note should return a conflict with its current
-   revision. This needs a deliberate editor recovery flow as well as the Host command.
+2. **`note_create(path, text) -> String`. Implemented (2026-12-06).** It accepts only a
+   safe vault-relative Markdown path, requires the parent folder to exist, and never
+   overwrites (`already_exists`). By the person's decision there is no save-as and no
+   naming prompt: *New note* creates `Untitled.md` (or `Untitled 2.md`…) in the selected
+   folder at once and puts the cursor in its title; editing the title renames the file.
+   A removed note still keeps the *Copy my text* recovery action.
 3. **`note_saved` is not emitted for every successful `note_save`.** The save result is
    authoritative. A changed save emits `note_saved` after the index observes the exact
    saved revision. A successful no-op emits no event; if another writer replaces the file
@@ -88,7 +89,12 @@ Code: `app/src/features/editor/`. The editor calls the host only through `Editor
   comments, footnotes, quotes, callouts, bullet/numbered/task lists (hanging indent),
   rules, tables, inline and block math (KaTeX, loaded on first use), front matter as
   properties, and `![[note]]` embeds (`link_resolve` + `note_render`, sanitised HTML).
-  Images still show a placeholder; the Host URL API is ready for editor integration.
+  Images (vault and web) are drawn; note HTML goes through the Rust sanitiser.
+- Files: the tree, context menu, commands and keys create notes and folders, rename
+  (F2, in place, or by editing the note's title), move (drag and drop), trash and undo
+  the last rename. Link, heading and block suggestions come from `linkSuggest` and
+  `noteAnchors`; tag suggestions and the Tags view from `tagList`; search understands
+  `#tag`, `tag:x`, `[key]` and `[key:value]`. Backlinks show under the note.
 
 ## Open request for editor integration
 
@@ -120,9 +126,10 @@ active vault. Switching vaults invalidates URLs from the previous vault.
 
 Index lookups are implemented (Claude, at the person's request, 2026-12-06):
 `linkSuggest(query)`, `noteAnchors(path)`, `tagList()`, `tagNotes(tag)`,
-`propertyNotes(key, value?)`, `propertyKeys()` and `propertyValues(key)`. The editor does
-not use them yet (link, tag and property autocompletion are next on the editor side).
+`propertyNotes(key, value?)`, `propertyKeys()` and `propertyValues(key)`. The editor uses
+all but `propertyKeys`/`propertyValues` (property autocompletion in the properties panel
+is still to do).
 
 File operations are implemented (same request): `noteCreate`, `folderCreate`,
-`pathRename` (with link rewriting, a recovery journal and `renameUndo`) and `pathTrash`.
-The file tree does not offer them yet.
+`pathRename` (with link rewriting, a recovery journal and `renameUndo`) and `pathTrash`,
+all used by the file tree, commands and the editable title.

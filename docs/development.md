@@ -29,12 +29,13 @@ Run Rust commands from the repo root, and JavaScript commands from `app/`.
 
 ## Libraries added only when their stage starts
 
-These were chosen but are not installed, so nothing unused ships. Add each to
-`app/package.json` with `npm install --save-exact` when the feature lands:
+CodeMirror 6 (`@codemirror/*`, `@lezer/markdown`) and `@codemirror/autocomplete` are
+installed for the editor. These were chosen but are not installed, so nothing unused
+ships. Add each to `app/package.json` with `npm install --save-exact` when the feature
+lands:
 
 | Library | Version chosen | For |
 | --- | --- | --- |
-| `codemirror`, `@codemirror/state`, `@codemirror/view`, `@codemirror/language`, `@codemirror/lang-markdown`, `@lezer/markdown` | 6.x / lezer 1.8 | Editor (Stage 3) |
 | `dockview-core` | 8.11 | Panes and tabs (Stage 2) |
 | `pixi.js` | 8.23 | Graph view (Stage 2) |
 

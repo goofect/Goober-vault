@@ -49,6 +49,15 @@ offer reload or a deliberate copy/recovery flow rather than retrying with the ne
 
 ## Multi-file operations
 
-There is no multi-file rename or link-rewrite command yet. A future implementation must
-journal file operations and provide recovery/undo; a SQLite transaction cannot make
-filesystem renames atomic.
+`path_rename` moves a note or folder and rewrites links to it in other notes
+(`crates/core/src/ops.rs`). A SQLite transaction cannot make filesystem renames atomic, so
+the plan is journaled first in `<index>.ops/rename.json`, outside the vault:
+
+- every rewrite is a revision-checked atomic save; a note that changed since planning is
+  skipped and reported in `RenameReport.skipped`, never overwritten;
+- an interrupted rename is rolled forward when the vault next opens, before the walk;
+- the last finished rename is kept as `last-rename.json`, and `rename_undo` reverses it
+  (the move and the rewritten links, again revision-checked).
+
+`note_create` and `folder_create` never overwrite an existing path (`AlreadyExists`).
+`path_trash` moves to the vault's `.trash/` folder, as Obsidian does.
