@@ -111,3 +111,53 @@ fn moving_a_block_leaves_one_blank_line_and_keeps_the_destination_ending() {
     );
     assert!(destination.ends_with('\n'), "{destination:?}");
 }
+
+fn move_line(
+    session: &VaultSession,
+    source: &str,
+    line: u32,
+    destination: &str,
+) -> notes_core::block_ops::BlockMoveReport {
+    let from = session.blocks(source).unwrap();
+    let block = from.blocks.iter().find(|b| b.line == line).unwrap();
+    let to = session.blocks(destination).unwrap();
+    let plan = session
+        .plan_block_move(
+            &block.block,
+            BlockMoveDestination {
+                note: destination.into(),
+                position: BlockMovePosition::EndOfNote,
+            },
+            &from.revision,
+            &to.revision,
+        )
+        .unwrap();
+    session.commit_block_move(plan).unwrap()
+}
+
+#[test]
+fn moving_the_last_block_leaves_no_trailing_blank_line() {
+    let (session, vault, _index) = open(&[("S.md", "Keep.\n\nMove me.\n"), ("D.md", "Dest.\n")]);
+    move_line(&session, "S.md", 3, "D.md");
+    assert_eq!(text(&vault, "S.md"), "Keep.\n");
+}
+
+#[test]
+fn moving_into_an_empty_note_ends_it_with_a_line_break() {
+    let (session, vault, _index) = open(&[("S.md", "Move me.\n\nKeep.\n"), ("D.md", "")]);
+    move_line(&session, "S.md", 1, "D.md");
+    let destination = text(&vault, "D.md");
+    assert!(destination.starts_with("Move me. ^"), "{destination:?}");
+    assert!(destination.ends_with('\n'), "{destination:?}");
+}
+
+#[test]
+fn a_moved_block_is_followed_through_an_angle_bracket_link() {
+    let (session, vault, _index) = open(&[
+        ("My Note.md", "Move me. ^mv\n"),
+        ("D.md", "Dest.\n"),
+        ("R.md", "a [x](<My Note.md#^mv>)\nb [x](My%20Note.md#^mv)\n"),
+    ]);
+    move_line(&session, "My Note.md", 1, "D.md");
+    assert_eq!(text(&vault, "R.md"), "a [x](<D.md#^mv>)\nb [x](D.md#^mv)\n");
+}

@@ -294,7 +294,18 @@ fn removal_range(source: &str, span: &Range<usize>) -> Range<usize> {
         }
         end = line.2;
     }
-    span.start..end
+    let mut start = span.start;
+    if end >= source.len() {
+        // The last block of the note: take the blank lines that set it off as well, so the
+        // note does not end in a stray blank line.
+        for line in lines[..index].iter().rev() {
+            if !blank(line) {
+                break;
+            }
+            start = line.0;
+        }
+    }
+    start..end
 }
 
 fn line_ending_text(map: &SourceOffsetMap) -> &'static str {
@@ -369,7 +380,7 @@ fn raw_link_parts(raw: &str, wiki: bool) -> Option<(String, String, bool)> {
     let trimmed = rest.trim_start();
     let angle = trimmed.starts_with('<');
     let url = if angle {
-        &trimmed[1..trimmed.find('>')? + 1]
+        &trimmed[1..trimmed.find('>')?]
     } else {
         let end = trimmed.find(|ch: char| ch.is_whitespace() || ch == ')')?;
         &trimmed[..end]
@@ -600,8 +611,8 @@ fn insert_block_text(source: &str, at: usize, fragment: &str, newline: &str) -> 
         }
     };
     let suffix = if after.is_empty() {
-        // A note that ended with a line break keeps ending with one.
-        if line_break_count_at_end(before) > 0 {
+        // A note that ended with a line break keeps ending with one; an empty note gets one.
+        if body.is_empty() || line_break_count_at_end(before) > 0 {
             newline.to_string()
         } else {
             String::new()
