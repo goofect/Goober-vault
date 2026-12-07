@@ -9,6 +9,8 @@
 // - Vault events for this note that arrive during a save are deferred until it settles,
 //   so the echo of our own write (same hash as the new base) is recognised and ignored.
 // - A dirty buffer is never replaced from disk. A clean one is, silently.
+// - Nothing ever asks the person to save. Edits save themselves; text that cannot be
+//   saved (a conflict) is handed back by close() so it can be restored, never dropped.
 
 import { createSignal, type Accessor } from "solid-js";
 import type { VaultEvent } from "../../host/types";
@@ -72,7 +74,7 @@ export class EditorSession {
   constructor(
     path: string,
     private readonly backend: EditorBackend,
-    private readonly buffer: EditorBuffer,
+    private buffer: EditorBuffer,
     private readonly autosaveMs = AUTOSAVE_MS,
   ) {
     [this.path, this.setPath] = createSignal(path);
@@ -199,12 +201,36 @@ export class EditorSession {
     this.setDiskText(null);
   }
 
-  /** Flushes a pending save (unless in conflict) and stops reacting. */
-  async close(): Promise<void> {
-    clearTimeout(this.timer);
-    if (this.dirty) await this.save();
-    else if (this.inFlight) await this.inFlight;
+  /** Detaches from the view, flushes a pending save, and returns the text that is still
+   *  not on disk (a conflict, or a failed save), or null when everything was saved.
+   *  The view moves on to the next note at once, so every later save and reload works on
+   *  a snapshot of this note's text, never on the view. */
+  async close(): Promise<string | null> {
+    if (this.closed) return null;
     this.closed = true;
+    clearTimeout(this.timer);
+    let snapshot = this.buffer.getText();
+    this.buffer = {
+      getText: () => snapshot,
+      replaceText: (text) => { snapshot = text; },
+      setReadOnly: () => {},
+    };
+    if (this.dirty) await this.save();
+    while (this.inFlight) await this.inFlight;
+    return this.dirty || this.status().kind === "conflict" ? snapshot : null;
+  }
+
+  /** Puts back text that close() returned for this note. It is never saved on its own:
+   *  when it differs from the disk, the person chooses, as in any conflict. */
+  restore(mine: string): void {
+    const kind = this.status().kind;
+    if (kind === "loading" || kind === "read_only") return;
+    if (kind !== "conflict" && mine === this.buffer.getText()) return;
+    this.buffer.replaceText(mine, lineSeparatorOf(mine) ?? "\n");
+    this.editGen++;
+    if (kind === "conflict") return;
+    if (this.base) this.conflict("changed_on_disk", this.base);
+    else this.conflict("removed", null);
   }
 
   private adoptDisk(text: string, revision: Revision, utf8: boolean): void {

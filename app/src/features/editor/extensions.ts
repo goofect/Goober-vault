@@ -37,6 +37,32 @@ export interface EditorHooks {
   onEdit(): void;
   onSave(): void;
   onBlur(): void;
+  /** A `[[wikilink]]` target (with any `#heading` or `#^block`) or a Markdown link's
+   *  destination, as written. */
+  onFollowLink(target: string): void;
+}
+
+const WIKILINK = /!?\[\[([^\[\]|]+)(?:\|[^\[\]]*)?\]\]/g;
+const MD_LINK = /!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g;
+
+/** The link whose source covers `offset` in one line of text, if any. */
+export function linkAt(line: string, offset: number): string | null {
+  for (const re of [WIKILINK, MD_LINK]) {
+    for (const m of line.matchAll(re)) {
+      if (offset >= m.index && offset <= m.index + m[0].length) return m[1].trim();
+    }
+  }
+  return null;
+}
+
+const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.platform);
+
+function followAt(view: EditorView, pos: number, hooks: EditorHooks): boolean {
+  const line = view.state.doc.lineAt(pos);
+  const target = linkAt(line.text, pos - line.from);
+  if (target === null) return false;
+  hooks.onFollowLink(target);
+  return true;
 }
 
 /** Source mode: plain Markdown text with syntax classes; nothing is hidden or replaced. */
@@ -53,6 +79,7 @@ export function sourceModeExtensions(hooks: EditorHooks): Extension[] {
     highlightSelectionMatches(),
     keymap.of([
       { key: "Mod-s", preventDefault: true, run: () => (hooks.onSave(), true) },
+      { key: "Mod-Enter", run: (v) => followAt(v, v.state.selection.main.head, hooks) },
       ...searchKeymap,
       ...historyKeymap,
       ...defaultKeymap,
@@ -66,6 +93,16 @@ export function sourceModeExtensions(hooks: EditorHooks): Extension[] {
       spellcheck: "true",
       autocorrect: "off",
       autocapitalize: "off",
+    }),
+    // Mod-click follows a link; a plain click just places the cursor, as in any editor.
+    EditorView.domEventHandlers({
+      mousedown(e, view) {
+        if (e.button !== 0 || !(isMac ? e.metaKey : e.ctrlKey)) return false;
+        const pos = view.posAtCoords(e);
+        if (pos === null || !followAt(view, pos, hooks)) return false;
+        e.preventDefault();
+        return true;
+      },
     }),
     EditorView.updateListener.of((u) => {
       if (u.docChanged && !u.transactions.some((t) => t.annotation(fromDisk))) hooks.onEdit();

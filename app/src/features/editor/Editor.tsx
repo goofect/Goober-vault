@@ -3,12 +3,19 @@ import { EditorView } from "@codemirror/view";
 import { createEffect, createSignal, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
 import type { EditorBackend } from "./contract";
 import { fromDisk, lineSeparator, readOnly, sourceModeExtensions } from "./extensions";
-import { registerSession } from "./registry";
+import { park, registerSession, takeParked, trackClosing } from "./registry";
 import { EditorSession, type EditorBuffer, type EditorStatus } from "./session";
 
 export interface EditorProps {
   path: string;
   backend: EditorBackend;
+  /** The vault this note belongs to; keys text kept from an unsaved close. */
+  scope: string;
+  /** 1-based line to show, e.g. from a search hit or a link to a heading. */
+  line?: number | null;
+  /** The open note was renamed or moved on disk; the editor followed it. */
+  onPathChange?: (path: string) => void;
+  onFollowLink?: (target: string) => void;
 }
 
 function statusLabel(s: EditorStatus): string {
@@ -34,6 +41,7 @@ export function Editor(props: EditorProps) {
     onEdit: () => session()?.noteEdit(),
     onSave: () => void session()?.save(),
     onBlur: () => void session()?.save(),
+    onFollowLink: (target) => props.onFollowLink?.(target),
   });
 
   const buffer: EditorBuffer = {
@@ -54,12 +62,43 @@ export function Editor(props: EditorProps) {
     },
   };
 
+  function goToLine(line: number | null | undefined) {
+    if (!view || !line) return;
+    const doc = view.state.doc;
+    const at = doc.line(Math.min(Math.max(line, 1), doc.lines)).from;
+    view.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: "start" }) });
+  }
+
+  let open: { s: EditorSession; unregister: () => void } | null = null;
+
+  /** Leaving a note never asks anything: its text is saved, or, if it cannot be (a
+   *  conflict), parked and offered again when the note is reopened. */
+  function closeOpen() {
+    if (!open) return;
+    const { s, unregister } = open;
+    const scope = props.scope;
+    open = null;
+    trackClosing(
+      s.close()
+        .then((left) => { if (left !== null) park(scope, s.path(), left); })
+        .finally(unregister),
+    );
+  }
+
   onMount(() => {
     view = new EditorView({ parent: surface, state: EditorState.create({ extensions }) });
     const onFocus = () => void session()?.checkDisk();
+    // Leaving the window counts as leaving the note: save now rather than on a timer.
+    const onLeave = () => void session()?.save();
+    const onVisibility = () => { if (document.hidden) onLeave(); };
     window.addEventListener("focus", onFocus);
+    window.addEventListener("blur", onLeave);
+    document.addEventListener("visibilitychange", onVisibility);
     onCleanup(() => {
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onLeave);
+      document.removeEventListener("visibilitychange", onVisibility);
+      closeOpen(); // reads the text before the view goes
       view?.destroy();
     });
   });
@@ -69,18 +108,36 @@ export function Editor(props: EditorProps) {
     on(
       () => props.path,
       (path) => {
+        if (open && open.s.path() === path) return; // the open note was renamed: same session
+        closeOpen(); // snapshots its text before the view is reset below
         view!.setState(EditorState.create({ extensions }));
         const s = new EditorSession(path, props.backend, buffer);
-        const unregister = registerSession(s);
+        open = { s, unregister: registerSession(s) };
         setSession(s);
-        void s.load();
-        onCleanup(() => {
-          // Flush unsaved text for the note being left; the session settles on its own.
-          void s.close().finally(unregister);
+        const left = takeParked(props.scope, path);
+        const line = props.line;
+        void s.load().then(() => {
+          if (open?.s !== s) return;
+          if (left !== null) s.restore(left);
+          goToLine(line);
         });
       },
     ),
   );
+
+  // A new line in the note already open (another search hit, a link to a heading).
+  createEffect(
+    on(
+      () => props.line,
+      (line) => { if (session()?.status().kind !== "loading") goToLine(line); },
+      { defer: true },
+    ),
+  );
+
+  createEffect(() => {
+    const p = session()?.path();
+    if (p && p !== props.path) props.onPathChange?.(p);
+  });
 
   const conflict = () => {
     const s = session()?.status();

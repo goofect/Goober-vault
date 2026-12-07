@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NoteSource, NoteState, Revision, SaveOutcome } from "../../host/types";
 import type { EditorBackend } from "./contract";
+import { linkAt } from "./extensions";
 import { EditorSession, type EditorBuffer } from "./session";
 
 const rev = (hash: string): Revision => ({ size: hash.length, mtime_ms: 1, hash });
@@ -224,7 +225,64 @@ describe("EditorSession", () => {
     const { disk, buf, s } = setup();
     await s.load();
     buf.type("!");
-    await s.close();
+    expect(await s.close()).toBeNull();
     expect(disk.saves).toEqual(["hello!"]);
+  });
+
+  it("saves its own text after closing, not the next note's that the view now shows", async () => {
+    const { disk, buf, s } = setup();
+    await s.load();
+    let open!: () => void;
+    disk.gate = new Promise((r) => (open = r));
+    buf.type("1");
+    void s.save();
+    buf.type("2"); // typed during the save: needs a follow-up save
+    const closing = s.close();
+    buf.text = "the next note"; // the view has moved on
+    open();
+    disk.gate = null;
+    expect(await closing).toBeNull();
+    expect(disk.saves).toEqual(["hello1", "hello12"]);
+    expect(disk.text).toBe("hello12");
+  });
+
+  it("hands back text it could not save, and restores it as a conflict", async () => {
+    const { disk, buf, s } = setup();
+    await s.load();
+    disk.external("from elsewhere");
+    buf.type(" mine");
+    expect(await s.close()).toBe("hello mine");
+    expect(disk.text).toBe("from elsewhere");
+
+    const again = setup();
+    again.disk.text = "from elsewhere";
+    await again.s.load();
+    again.s.restore("hello mine");
+    expect(again.buf.text).toBe("hello mine");
+    expect(again.s.status()).toMatchObject({ kind: "conflict", reason: "changed_on_disk" });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(again.disk.saves).toEqual([]); // never saved without a choice
+    await again.s.keepMine();
+    expect(again.disk.text).toBe("hello mine");
+  });
+
+  it("restores text for a note that is gone, as removed", async () => {
+    const { disk, buf, s } = setup();
+    disk.missing = true;
+    await s.load();
+    s.restore("kept text");
+    expect(buf.text).toBe("kept text");
+    expect(s.status()).toMatchObject({ kind: "conflict", reason: "removed" });
+  });
+});
+
+describe("linkAt", () => {
+  it("finds the wikilink or Markdown link under the cursor", () => {
+    const line = "See [[Save contract|the contract]] and [docs](Notes%20app.md#Index).";
+    expect(linkAt(line, 8)).toBe("Save contract");
+    expect(linkAt(line, 4)).toBe("Save contract");
+    expect(linkAt(line, 42)).toBe("Notes%20app.md#Index");
+    expect(linkAt(line, 36)).toBeNull();
+    expect(linkAt("[[Architecture#^save-rule]]", 3)).toBe("Architecture#^save-rule");
   });
 });
