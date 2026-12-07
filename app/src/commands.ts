@@ -2,6 +2,7 @@
 // them is a design decision pending from Claude Design (docs/design-request.md).
 
 import { lastRename, newFolder, newNote, selected, setRenaming, trash, undoRename } from "./features/file-tree/actions";
+import { toggleSidebar } from "./features/sidebar/Sidebar";
 import { pickAndOpenFolder, setState, state } from "./state/vault";
 
 export interface Command {
@@ -31,6 +32,8 @@ export const commands: Command[] = [
   { id: "search", title: "Search the folder", keys: "Mod+Shift+F", run: () => focus(".search-field") },
   { id: "focus-files", title: "Go to files", keys: "Mod+Shift+E", run: () => focus(".tree") },
   { id: "focus-note", title: "Go to note", keys: "Mod+Shift+N", run: () => focus(".cm-content") },
+  { id: "toggle-sidebar", title: "Show or hide the sidebar", keys: "Mod+\\", run: toggleSidebar },
+  { id: "show-tags", title: "Show tags", run: () => setState({ sidebarView: "tags", query: "", hits: [] }) },
   { id: "toggle-theme", title: "Switch light and dark", keys: "Mod+Shift+L", run: toggleTheme },
   { id: "new-note", title: "New note", keys: "Mod+N", run: () => { if (state.info) void newNote(); } },
   { id: "new-folder", title: "New folder", keys: "Mod+Shift+D", run: () => { if (state.info) void newFolder(); } },

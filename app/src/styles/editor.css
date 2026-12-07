@@ -186,3 +186,17 @@
   .editor .cm-completionDetail { @apply ml-3 text-fg-muted not-italic; }
   .editor .cm-completionMatchedText { @apply no-underline font-semibold; }
 }
+
+/* Notes that link to this one, under its text */
+@layer components {
+  .backlinks { @apply mx-6 mt-4 mb-12 pt-4 border-t border-line; max-width: var(--measure); }
+  .backlinks-title { @apply m-0 mb-2 text-base font-normal text-fg-muted; }
+  .backlink {
+    @apply flex w-full gap-3 px-0 bg-transparent text-fg text-base font-ui text-left border-0 cursor-pointer;
+    min-height: var(--row-height);
+    align-items: center;
+  }
+  .backlink-path { @apply flex-1 truncate text-accent; }
+  .backlink-lines { @apply text-fg-muted; }
+  @media (any-hover: hover) { .backlink:hover .backlink-path { @apply underline; } }
+}

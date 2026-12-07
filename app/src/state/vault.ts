@@ -29,6 +29,10 @@ interface State {
   error: string | null;
   notice: string | null;
   metrics: Metrics | null;
+  /** Counts index updates, so views built from the index know to read it again. */
+  indexVersion: number;
+  /** What the sidebar lists when no search is typed. */
+  sidebarView: "files" | "tags";
 }
 
 export const [state, setState] = createStore<State>({
@@ -45,6 +49,8 @@ export const [state, setState] = createStore<State>({
   error: null,
   notice: null,
   metrics: null,
+  indexVersion: 0,
+  sidebarView: "files",
 });
 
 /** A read refused because another folder opened meanwhile: its answer no longer applies,
@@ -131,6 +137,7 @@ export async function handleVaultEvent(event: VaultEvent) {
   }
   // The open note's own changes, renames and removal are the editor's to handle.
   if (event.type === "index_updated") {
+    setState("indexVersion", (v) => v + 1);
     await refreshVaultSnapshot();
     if (state.query.trim()) void runSearch(state.query);
   }
@@ -212,6 +219,17 @@ export function setExpanded(path: string, open: boolean) {
   setState("expanded", path, open);
 }
 
+/** Search syntax beyond words: `#tag` (and `tag:tag`) lists notes with that tag or one
+ *  nested under it; `[key]` notes with that property, `[key:value]` with that value. */
+async function searchFor(query: string): Promise<Hit[]> {
+  const asNames = (paths: string[]): Hit[] => paths.map((path) => ({ path, kind: "name", line: null, snippet: "" }));
+  const tag = /^(?:#|tag:#?)([^\s#]+)$/.exec(query);
+  if (tag) return asNames(await host.tagNotes(tag[1]));
+  const prop = /^\[([^\]:]+)(?::\s*([^\]]*))?\]$/.exec(query);
+  if (prop) return asNames(await host.propertyNotes(prop[1].trim(), prop[2]?.trim() || undefined));
+  return host.search(query);
+}
+
 let searchSeq = 0;
 export async function runSearch(query: string) {
   setState("query", query);
@@ -221,7 +239,7 @@ export async function runSearch(query: string) {
     return;
   }
   try {
-    const hits = await host.search(query);
+    const hits = await searchFor(query.trim());
     if (seq === searchSeq) setState("hits", reconcile(hits.map((h) => ({ ...h, key: hitKey(h) })), { key: "key" }));
   } catch (e) {
     showError(e);

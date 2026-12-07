@@ -3,6 +3,7 @@ import { host } from "../../host";
 import { Editor, type EmbedContent, hostBackend, type ImageSource, type Suggestions } from "../editor";
 import { followLink, notePathChanged, pickAndOpenFolder, runSearch, state } from "../../state/vault";
 import { renameFromTitle, titleFocus } from "../file-tree/actions";
+import { Backlinks } from "../backlinks/Backlinks";
 
 /** Markdown link destinations may be percent-encoded; wikilinks are not. */
 function linkTarget(raw: string): string {
@@ -78,6 +79,7 @@ export function NoteView() {
                 suggest={suggest}
                 onRename={renameFromTitle}
                 focusTitle={titleFocus() === path()}
+                footer={<Backlinks path={path()} />}
               />
             )}
           </Show>

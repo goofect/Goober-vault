@@ -10,14 +10,48 @@
 
   .app {
     @apply grid h-full;
-    grid-template-columns: var(--sidebar-width) 1fr;
-    grid-template-rows: 1fr auto;
+    grid-template-columns: var(--sidebar-width) 0 minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-areas: "side edge note" "status status status";
   }
+  .app[data-sidebar="hidden"] { grid-template-columns: 0 0 minmax(0, 1fr); }
+  .app > .sidebar { grid-area: side; }
+  .app > .sidebar-resizer { grid-area: edge; }
+  .app > .note-pane { grid-area: note; }
+  .app > .status-bar { grid-area: status; }
+
+  /* A wide, invisible grip on the sidebar's edge. */
+  .sidebar-resizer { @apply relative z-10 cursor-col-resize; width: 0; }
+  .sidebar-resizer::after { content: ""; @apply absolute inset-y-0; left: calc(-1 * var(--space)); width: calc(2 * var(--space)); }
+  .sidebar-resizer:focus-visible::after { @apply bg-accent; }
+  .app[data-sidebar="hidden"] .sidebar-resizer { display: none; }
+
+  .sidebar-head { @apply flex items-center px-2 pt-2; }
+  .vault-switch {
+    @apply flex-1 min-w-0 truncate px-1 bg-transparent text-fg text-base font-ui font-semibold text-left border-0 cursor-pointer;
+    height: var(--row-height);
+  }
+  @media (any-hover: hover) { .vault-switch:hover { @apply underline; } }
+  .sidebar-views { @apply flex gap-4 px-3 pb-1; }
+  .sidebar-view { @apply p-0 bg-transparent text-fg-muted text-base font-ui border-0 cursor-pointer; }
+  .sidebar-view[aria-selected="true"] { @apply text-fg underline; }
+
+  .tag-list { @apply flex-1 min-h-0 overflow-auto px-1; }
+  .tag-row {
+    @apply flex w-full gap-2 pr-2 bg-transparent text-fg text-base font-ui text-left border-0 cursor-default;
+    height: var(--row-height);
+    padding-left: calc(var(--depth) * var(--indent) + 2 * var(--space));
+    align-items: center;
+  }
+  .tag-name { @apply flex-1 truncate; }
+  .tag-count { @apply text-fg-muted; }
+  @media (any-hover: hover) { .tag-row:hover { @apply bg-bg; } }
   .app[aria-busy="true"] { cursor: progress; }
 
   .sidebar {
-    @apply flex flex-col min-h-0 bg-bg-raised border-r border-line;
+    @apply flex flex-col min-h-0 min-w-0 overflow-hidden bg-bg-raised border-r border-line;
   }
+  .sidebar[hidden] { display: none; }
   .search-field {
     @apply m-2 px-2 bg-bg text-fg text-base font-ui border border-line;
     height: var(--row-height);
@@ -73,7 +107,7 @@
   }
 
   .status-bar {
-    @apply col-span-2 flex gap-4 px-3 py-1 border-t border-line text-fg-muted whitespace-nowrap overflow-hidden;
+    @apply flex gap-4 px-3 py-1 border-t border-line text-fg-muted whitespace-nowrap overflow-hidden;
   }
   .status-spacer { @apply flex-1; }
   .status-error { @apply text-danger; }

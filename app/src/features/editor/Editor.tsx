@@ -1,6 +1,6 @@
 import { EditorState, Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { createEffect, createSignal, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
+import { createEffect, createSignal, type JSX, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
 import type { EditorBackend } from "./contract";
 import { fromDisk, lineSeparator, readOnly, noteEditorExtensions } from "./extensions";
 import type { Suggestions } from "./completion";
@@ -27,6 +27,8 @@ export interface EditorProps {
   suggest?: Suggestions;
   /** The title was changed: rename the note's file to this name (without ".md"). */
   onRename?: (path: string, name: string) => Promise<void>;
+  /** Shown under the note's text, scrolling with it (backlinks). */
+  footer?: JSX.Element;
   /** Put the cursor in the title with the name selected (a note just created). */
   focusTitle?: boolean;
 }
@@ -280,6 +282,7 @@ export function Editor(props: EditorProps) {
             onBlur={(ev) => void renameTo(ev.currentTarget)}
           />
           <div class="editor-surface" ref={surface} />
+          {props.footer}
         </div>
         <Show when={session()?.diskText()}>
           {(text) => (
