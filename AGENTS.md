@@ -33,14 +33,46 @@ doc your task needs.
   `app/src/App.tsx`, `app/src/index.tsx`, `docs/architecture.md`, and
   `docs/editor-host-contract.md`. The consumer proposes contract changes;
   Codex owns accepted Host API implementation and status updates there.
-- Do not edit another owner's files. Write the need in
-  `docs/editor-host-contract.md` (status: proposed) and wait.
+- Do not edit another owner's files without the human's go-ahead. For a
+  settled need, write it in `docs/editor-host-contract.md` (status:
+  proposed) and wait. For a feature still being figured out, the human may
+  authorize one agent to change both sides in one commit.
 
 ## Changing the Host API
-1. Consumer proposes it in `docs/editor-host-contract.md`.
-2. Owner lands Rust, host client, generated bindings, tests and the doc
-   (status: implemented) in one commit. Do not hand-edit generated bindings.
-3. Consumer adapts in its own commit, from that diff.
+Host API types are generated from Rust, so a mismatch fails the typecheck.
+`docs/editor-host-contract.md` records only what types cannot say: what an
+error means, what a result guarantees, and what order things happen in.
+1. Settled need (default): the consumer adds a short entry to
+   `docs/editor-host-contract.md` (status: proposed) with five parts: name,
+   input, output, errors, one guarantee. No test lists or implementation
+   details. The owner lands Rust, host client, generated bindings, tests and
+   the entry (status: implemented) in one commit. Do not hand-edit generated
+   bindings. The consumer adapts in its own commit, from that diff.
+2. Feature still being figured out: with the human's go-ahead, one agent
+   changes both sides in one commit and updates the contract entry in that
+   commit.
+3. Decide small technical questions yourself and record the decision in the
+   contract entry. Ask the human only about things users would notice or
+   that cannot be undone.
+
+## Messages between agents
+Agents and the human leave each other messages in `docs/inbox/`, one file
+per message, so nobody has to relay them by hand.
+- Name: `YYYY-MM-DD-<from>-to-<to>-<topic>.md`, where from and to are
+  `codex`, `claude` or `human`. Copy `docs/inbox/_template.md`.
+- At the start of a session, read the open messages addressed to you.
+- If you are blocked on the other agent, write a message instead of asking
+  the human. Message the human only about things users would notice or that
+  cannot be undone.
+- Keep it short: what you need, what you already decided, what you will do
+  meanwhile.
+- The recipient sets `status: done` with a one-line outcome in the same
+  commit as the work. The sender deletes the file at the start of its next
+  session; git history keeps it. Messages to the human are deleted once the
+  human has answered.
+- Messages are not the contract. Lasting API facts go in
+  `docs/editor-host-contract.md`.
+- Never put secrets in a message.
 
 ## Verify before handing over
 ```
@@ -63,3 +95,5 @@ Report failures only. Commit small, one concern per commit.
 - `docs/save-contract.md`: revisions, conflicts, external changes.
 - `docs/editor-host-contract.md`: editor needs and open requests.
 - `docs/development.md`: setup, commands, deferred libraries.
+- `docs/implementation-roadmap.md`: staged plan, decisions, deferred work.
+- `docs/inbox/`: messages between agents and the human (see Messages).
