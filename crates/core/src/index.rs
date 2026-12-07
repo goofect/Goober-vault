@@ -1093,6 +1093,19 @@ mod tests {
         (idx_dir, idx)
     }
 
+    /// Stage 0 baseline: readers are opened read-only, so a query connection can never
+    /// write the index, whatever it is asked.
+    #[test]
+    fn reader_connection_cannot_write() {
+        let dir = sample();
+        let (_d, mut idx) = index_for(&dir);
+        idx.rebuild(&Vault::open(dir.path()).unwrap()).unwrap();
+        let reader = idx.reader().unwrap();
+        let err = reader.conn.execute("DELETE FROM files", []).unwrap_err();
+        assert!(err.to_string().contains("readonly"), "{err}");
+        assert!(reader.note_count().unwrap() > 0);
+    }
+
     #[test]
     fn sync_adds_changes_renames_and_removes() {
         let dir = sample();

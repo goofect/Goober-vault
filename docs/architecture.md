@@ -93,6 +93,24 @@ the move never happened. The last finished journal is kept for `undo_rename`. Th
 reports the moves as `FileRenamed`, even when rewriting a moved note's own links changed
 its hash.
 
+## Stage 0 baseline (2026-12-07)
+
+The starting point for `docs/implementation-roadmap.md`, recorded so later stages change
+it knowingly:
+
+- **Editor that ships:** CodeMirror 6 with `@lezer/markdown`, live preview only (no source
+  or reading mode). Milestone 1 stays on it (roadmap D22).
+- **Characterization tests:**
+  - `crates/core/tests/baseline.rs`: parallel indexing stores exactly the links and tags
+    that parsing one note at a time finds; one writer thread takes saves from eight
+    threads at once while four threads search, and every last save lands on disk and in
+    the index.
+  - `index.rs` `reader_connection_cannot_write`: query connections are opened read-only
+    and SQLite refuses their writes.
+  - `app/src/features/file-tree/FileTree.test.tsx`: with 10,000 notes, the tree puts only
+    the rows in view plus overscan in the page (more than 15, fewer than 100), while its
+    spacer still has the full height.
+
 ## Current limits
 
 - The host keeps one active vault session per app process.
