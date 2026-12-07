@@ -143,8 +143,8 @@ UI behaviour this relies on:
   folder is for.
 - After a clean import the imported folder is opened; any `mismatched` file stops that and
   is shown as an error. Reports stay in the status bar until closed.
-- Not built yet (later stages): block-ID lookups for the property inspector, schema
-  resolution (`schema.resolve`), named modes (`mode.save`/`mode.delete`).
+- Not built yet (later stages): named modes (`mode.save`/`mode.delete`). Block-ID lookups
+  and schema resolution (`schema.resolve`) are in the Stage 2 proposal below.
 
 ## Host implementation status
 
@@ -162,3 +162,232 @@ is still to do).
 File operations are implemented (same request): `noteCreate`, `folderCreate`,
 `pathRename` (with link rewriting, a recovery journal and `renameUndo`) and `pathTrash`,
 all used by the file tree, commands and the editable title.
+
+## Stage 2 Host API — proposed (consumer, 2026-12-07)
+
+Consumer proposal for the operations the UI needs. Rust, host client and bindings wait for
+acceptance; the UI builds nothing on these until the status is *implemented*.
+
+### Rules for every operation
+
+- `base` and every `expected…` revision are the note's **file** revision from
+  `noteRead`/`noteSave`, never an index revision.
+- Before any write the UI saves every dirty open note and disables the action while a note
+  is dirty or saving (roadmap D22, "Save first"). The Host never patches under an open
+  buffer; a stale revision is the safety net.
+- A stale revision is a typed outcome (`conflict`), not an error, except where noted. Other
+  refusals are `HostError` codes; the message is shown as written.
+- Changed notes arrive through the usual `note_saved` / `file_changed` events; clean open
+  buffers reload from those. There is no new event per operation.
+
+### Blocks of a note
+
+`noteBlocks(path)` → `NoteBlocks`:
+
+```ts
+type BlockRef = IndexedBlock["block"];                   // { note, block_id }: the handle every block operation takes
+type IndexedBlock = {
+  block: { note: string; block_id: string };             // block_id is opaque; pass it back unchanged
+  kind: string;                  // heading paragraph list_item task list quote callout table code html rule math footnote
+  line: number;
+  authored_anchor: string | null;
+  heading_path: string | null;
+  can_make_portable: boolean;    // new
+  can_move: boolean;             // new
+};
+type NoteBlocks = { revision: Revision; blocks: IndexedBlock[] };
+```
+
+`revision` is the *indexed* revision. The UI offers block actions only when it equals the
+editor's base; otherwise it waits for `note_saved`.
+
+The flags are computed by the core so the UI never copies its kind rules:
+
+- `can_make_portable`: `blockMakePortable` can give the block an authored anchor (or it
+  already has one). **False** for kinds `heading` (headings carry no anchors, D18), `list`
+  (the container; its items are the blocks), `html`, `rule`, `math` and `footnote`, and for
+  any block whose authored anchor is duplicated in the note. **True** for `paragraph`,
+  `list_item`, `task`, `quote`, `callout`, `table` and `code`.
+- `can_move`: the block can be the source of `blockMovePlan`. **False** for the same kinds
+  and the same duplicate-anchor case. The two flags are equal today and kept separate so
+  they can diverge. Neither flag says anything about revisions: a stale one still returns
+  `conflict` or `stale_plan`.
+
+### Write operations
+
+| Need | Host API | Result |
+| --- | --- | --- |
+| Leave a read-only mixed-line-ending note | `noteNormalizeLineEndings(path, base)` | `SaveOutcome`. Offered on the read-only banner; mixed endings stay read-only until Stage 4 (roadmap D13). |
+| Give a block a portable anchor | `blockMakePortable(path, base, blockId)` | `PortableEdit` |
+| Review a block move | `blockMovePlan(source, destination, expectedSource, expectedDestination)` | `BlockMovePlanSummary`. Writes nothing. A new plan replaces the previous one. |
+| Commit the reviewed move | `blockMoveCommit(moveId)` | `BlockMoveReport` |
+| Moves left unfinished | `blockMovesIncomplete()` | `IncompleteBlockMove[]` |
+| Retry an unfinished move | `blockMoveResume(moveId)` | `BlockMoveReport` |
+
+Refusal codes the UI handles: `block_gone`, `block_ambiguous`, `block_not_portable`,
+`duplicate_anchor` (make portable and plan); `stale_plan` (a plan or commit whose revisions
+no longer match: nothing is written, the UI says the notes changed and offers a fresh
+plan); `unknown_plan` (commit with a plan the Host no longer holds); `unknown_move`
+(resume of a move the Host has no journal for).
+
+`blockMovePlan`, `blockMoveCommit` and `blockMoveResume` may take a moment while the Host
+waits for earlier saves to be indexed; the UI shows them as busy.
+
+All types below derive `Serialize` and `TS`; the TS is generated, never hand-written.
+Internal bookkeeping (`written_hashes`, `sweep_written_hashes`) is `#[serde(skip)]` and
+does not appear in the bindings.
+
+```ts
+// Result of blockMakePortable. Rust: enum PortableEdit, #[serde(tag = "outcome", rename_all = "snake_case")].
+type PortableEdit =
+  | { outcome: "saved"; revision: Revision;
+      anchor: string;                    // the authored anchor the block now carries
+      already_portable: boolean;         // true: nothing written, revision unchanged
+      identity_warning: string | null }  // save succeeded; the catalog step failed (notice, not an error)
+  | { outcome: "conflict"; disk: Revision };
+
+// Rust: #[serde(tag = "kind", content = "target", rename_all = "snake_case")].
+type BlockMovePosition =
+  | { kind: "after"; target: BlockRef }          // after a block of the destination note
+  | { kind: "end_of_note" }
+  | { kind: "under_heading"; target: string };   // heading path in the destination note
+type BlockMoveDestination = { note: string; position: BlockMovePosition };
+
+// Result of blockMovePlan.
+type BlockMovePlanSummary = {
+  move_id: string;                    // handle for blockMoveCommit
+  source: BlockRef;
+  destination: BlockMoveDestination;
+  source_revision: Revision;
+  destination_revision: Revision;
+  anchor: string;                     // the anchor the block carries to the destination
+  will_make_portable: boolean;        // true: the block had none; `anchor` is new and written at the destination
+  referrers: { note: string; revision: Revision }[];  // notes whose links to the block will be rewritten
+};
+
+// Result of blockMoveCommit and blockMoveResume; payload of block_move_updated.
+type BlockMoveReport = {
+  move_id: string;
+  state: "completed" | "incomplete";
+  source: string;                     // note paths
+  destination: string;
+  anchor: string;
+  source_revision: Revision | null;   // current revisions; null if the note cannot be read
+  destination_revision: Revision | null;
+  rewritten_notes: string[];          // notes this move changed
+  skipped_referrers: { note: string; reason: string }[];  // left unchanged; reason shown as written
+  pending_notes: string[];            // notes with a Markdown step still to do
+  sweep_pending: boolean;             // a background check for further links to the block is not finished
+  sweep_error: string | null;         // why that check stopped early; shown as written
+  catalog_pending: boolean;           // the identity transition is not durable yet
+  identity_error: string | null;      // why, when it failed
+};
+
+// Element of blockMovesIncomplete.
+type IncompleteBlockMove = {
+  move_id: string;
+  source: string;
+  destination: string;
+  anchor: string;
+  reason: string;                     // shown as written
+  pending_notes: string[];
+};
+```
+
+**`state`.** `completed` means every planned Markdown step finished: the block is in the
+destination, gone from the source, and every planned referrer is rewritten (decision
+2026-12-07, replacing the earlier "incomplete until the catalog step is durable"). Catalog
+and sweep problems are warnings on a completed report, never a reason to call it
+incomplete:
+
+- `catalog_pending` true: the identity record in `.notes-app/` is not durable yet. The
+  notes are final and the Host keeps retrying it, with backoff and again when the vault is
+  next opened (or on `blockMoveResume`), so the person can do nothing about it and the UI
+  shows **nothing** while it is pending. It shows a quiet warning only when pending has
+  outlasted a retry: a `block_move_updated` report with `catalog_pending` true and
+  `identity_error` set, or a move listed by `blockMovesIncomplete()` after a restart. The
+  warning must stay visible (status bar, like *Not saved*) until a report arrives with
+  `catalog_pending` false: if the record can never be written (for example `.notes-app/`
+  is read-only), generated block IDs lose continuity across an index rebuild, so it is
+  never dropped silently. The UI keeps no timer; the Host decides when a retry has failed.
+- The sweep runs after the Markdown commit in every case, `incomplete` reports with skipped
+  notes included, so `sweep_pending` is meaningful for both states.
+  `sweep_pending` true and `sweep_error` null: the background check for links the plan did
+  not list is still running; the dialog says so. `sweep_pending` false: it finished; notes
+  it rewrote are in `rewritten_notes`, notes it could not rewrite are in
+  `skipped_referrers`. `sweep_error` set: it stopped early; the dialog shows the message
+  as a warning (some links may still point at the old note) and stops waiting.
+
+`incomplete` means a Markdown step is unfinished and the person can act on it: a note
+changed during the move (`pending_notes`, `skipped_referrers`). Until it finishes the
+block may exist in both notes; the dialog says so and offers `blockMoveResume`.
+
+**Event.** `{ type: "block_move_updated", report: BlockMoveReport }`, in the same
+`VaultEvent` union as the others. The Host sends it when a report changes after the call
+that returned it: a sweep finishes or fails, or a move replayed while the vault opens
+changes state. The UI replaces the report it holds for that `move_id`. Notes a sweep or
+replay rewrites also arrive as `note_saved` / `file_changed`. The UI calls
+`blockMovesIncomplete()` after `opened` to list moves left over from last time (status bar,
+like *Not saved*), whether a Markdown step or only the catalog record is outstanding, and
+offers `blockMoveResume` on each; the result of a resume is its return value, and any
+sweep it starts reports through the event.
+
+### Schema
+
+| Need | Host API | Result |
+| --- | --- | --- |
+| Versions and conflicts | `schemaStatus()` | `SchemaStatus[]`; event `schema_status_updated` |
+| Adopt the active version | `schemaAdoptActive(schemaId, expectedActiveHash, expectedWorkingHash)` | `SchemaOutcome`. Atomic replace of the working file; no version event. |
+| Keep the working file | `schemaKeepWorking(schemaId, expectedWorkingHash, competingHeads)` | `SchemaOutcome`. Works when the working content is one of the branches or an older version restored by hand. |
+
+Adopt and keep refuse with HostError `duplicate_schema_id` for a schema with that
+diagnostic; the UI hides both actions for it.
+
+```ts
+type SchemaState =
+  | "in_sync"          // one head, and the working file is that version
+  | "working_differs"  // one head, the working file is some other content (stale after sync, an unrecorded edit, an older version restored)
+  | "conflict";        // more than one head: concurrent branches no version has resolved
+
+type SchemaDiagnostic = {
+  code: string;                       // in use: "duplicate_schema_id" (two files declare one $id). Unknown codes are shown by message.
+  severity: "error" | "warning" | "info";
+  message: string;                    // shown as written
+};
+
+type SchemaStatus = {
+  schema_id: string;                  // the file's $id, else its file stem
+  path: string;                       // vault-relative working file
+  working_hash: string | null;        // BLAKE3 of the working file; null if it is missing
+  active_hash: string | null;         // null until a version is recorded
+  heads: string[];                    // content hashes of the current leaf versions
+  state: SchemaState;
+  diagnostics: SchemaDiagnostic[];
+};
+
+// Result of schemaAdoptActive and schemaKeepWorking. `stale`: an expected hash or the head set
+// changed; nothing was written and `status` is the current one.
+type SchemaOutcome =
+  | { outcome: "done"; status: SchemaStatus }
+  | { outcome: "stale"; status: SchemaStatus };
+
+// Core-to-Host result of Catalog::resolve_schema_version; the Host maps resolved to
+// `done` and stale_heads to `stale`. Rust: #[serde(tag = "outcome", rename_all = "snake_case")].
+type SchemaResolution =
+  | { outcome: "resolved"; hash: string }
+  | { outcome: "stale_heads"; heads: string[] };
+
+// Event, in the VaultEvent union: sent when the watcher sees a change in
+// .notes-app/schemas or the catalog.
+type SchemaStatusUpdated = { type: "schema_status_updated"; statuses: SchemaStatus[] };
+```
+
+Rust: `SchemaState` is an enum with `#[serde(rename_all = "snake_case")]`, `SchemaDiagnostic`
+has a `severity` enum with the same attribute, and `SchemaStatus` and `SchemaOutcome`
+(`#[serde(tag = "outcome", rename_all = "snake_case")]`) mirror the TS field for field.
+
+### Later round
+
+Not needed by the UI yet: `blockMoveDiscard`. Once the inspector is built, document
+`propertyEffective`, `propertyApp*`, `propertyPatch` and `taskToggle` here. The consumer's
+rules: `base` is a file revision, and controls are disabled while the note is dirty.
