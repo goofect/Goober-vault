@@ -2,9 +2,14 @@ import { render } from "solid-js/web";
 import { App } from "./App";
 import { installKeys } from "./commands";
 import { host } from "./host";
-import { dispatchToEditors, flushEditors } from "./features/editor";
+import { dispatchToEditors, flushEditors, loadDrafts } from "./features/editor";
+import { setVaultLifecycle } from "./state/lifecycle";
 import { handleVaultEvent, reopenLastFolder } from "./state/vault";
 import "./styles/index.css";
+
+// Switching folders: editors finish saving first; afterwards, text kept from conflicts in
+// earlier sessions is loaded and listed under "Not saved".
+setVaultLifecycle({ beforeSwitch: flushEditors, opened: loadDrafts });
 
 installKeys();
 render(() => <App />, document.getElementById("root")!);

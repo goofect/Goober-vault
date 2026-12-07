@@ -9,7 +9,10 @@ use notes_core::{
 };
 use ts_rs::{Config, TS};
 
-use crate::{CloseRequest, CloseRequestKind, HostError, Metrics};
+use crate::{
+    CloseRequest, CloseRequestKind, EmbedLoad, HostError, Metrics, OpenedVault, VaultEnvelope,
+    VaultSnapshot,
+};
 
 /// Writes all Host API declarations and a barrel file into `out_dir`.
 pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
@@ -29,6 +32,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         CloseRequestKind,
         Diagnostic,
         DiagnosticKind,
+        EmbedLoad,
         EntryKind,
         HeadingAnchor,
         Hit,
@@ -38,6 +42,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         LinkTarget,
         Metrics,
         NoteAnchors,
+        OpenedVault,
         NoteSource,
         NoteState,
         RenderedNote,
@@ -47,8 +52,10 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         SaveOutcome,
         TagCount,
         TreeEntry,
+        VaultEnvelope,
         VaultEvent,
         VaultInfo,
+        VaultSnapshot,
     ];
 
     for entry in std::fs::read_dir(out_dir)? {

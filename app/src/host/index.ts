@@ -4,7 +4,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { Backlink, CloseRequest, Diagnostic, Hit, HostError, LinkSuggestion, LinkTarget, Metrics, NoteAnchors, NoteSource, NoteState, PropertyKey, RenameReport, Rendered, Revision, SaveOutcome, TagCount, TreeEntry, VaultEvent, VaultInfo } from "./types";
+import type { Backlink, CloseRequest, Diagnostic, EmbedLoad, Hit, HostError, LinkSuggestion, LinkTarget, Metrics, NoteAnchors, NoteSource, OpenedVault, NoteState, PropertyKey, RenameReport, Rendered, Revision, SaveOutcome, TagCount, TreeEntry, VaultEnvelope, VaultEvent, VaultInfo, VaultSnapshot } from "./types";
 
 export type * from "./types";
 
@@ -12,21 +12,48 @@ const CLOSE_FLUSH_TIMEOUT_MS = 15_000;
 const CLOSE_REQUESTED_EVENT = "host://close-requested";
 
 // Retain the channel for the lifetime of the renderer while Rust holds its callback.
-let eventChannel: Channel<VaultEvent> | undefined;
+let eventChannel: Channel<VaultEnvelope> | undefined;
+
+/** The generation of the vault the screens show. Each `vault_open` makes a higher one;
+ *  events and read results from an older one are dropped. */
+let generation = 0;
+
+function adopt(g: number) {
+  if (g > generation) generation = g;
+}
+
+const vaultChanged = (): HostError => ({ code: "vault_changed", message: "Another folder was opened meanwhile." });
+
+/** A read of the open vault. If another folder opens before the answer arrives, the
+ *  answer is about the old vault and is refused with `vault_changed`. Writes are not
+ *  wrapped: they go to the vault they were sent to, and their outcome is still true. */
+async function read<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  const asked = generation;
+  const result = await invoke<T>(command, args);
+  if (generation !== asked) throw vaultChanged();
+  return result;
+}
 
 export const host = {
   async pickFolder(): Promise<string | null> {
     const picked = await open({ directory: true, multiple: false, title: "Open folder" });
     return typeof picked === "string" ? picked : null;
   },
-  vaultOpen: (path: string) => invoke<VaultInfo>("vault_open", { path }),
-  treeList: () => invoke<TreeEntry[]>("tree_list"),
-  vaultInfo: () => invoke<VaultInfo>("vault_info"),
-  diagnostics: () => invoke<Diagnostic[]>("vault_diagnostics"),
-  noteRender: (path: string) => invoke<Rendered>("note_render", { path }),
-  noteRead: (path: string) => invoke<NoteSource>("note_read", { path }),
-  noteCheck: (path: string, base: Revision) =>
-    invoke<NoteState>("note_check", { path, base }),
+  async vaultOpen(path: string): Promise<VaultInfo> {
+    const opened = await invoke<OpenedVault>("vault_open", { path });
+    adopt(opened.generation);
+    return opened.info;
+  },
+  /** Tree, totals and diagnostics, read together from one vault session. */
+  vaultSnapshot: () => read<VaultSnapshot>("vault_snapshot"),
+  treeList: () => read<TreeEntry[]>("tree_list"),
+  vaultInfo: () => read<VaultInfo>("vault_info"),
+  diagnostics: () => read<Diagnostic[]>("vault_diagnostics"),
+  noteRender: (path: string) => read<Rendered>("note_render", { path }),
+  noteRead: (path: string) => read<NoteSource>("note_read", { path }),
+  noteCheck: (path: string, base: Revision) => read<NoteState>("note_check", { path, base }),
+  /** An embed's target and, for a note, its rendering, from one vault session. */
+  embedLoad: (target: string) => read<EmbedLoad | null>("embed_load", { target }),
   noteSave: (path: string, text: string, base: Revision) =>
     invoke<SaveOutcome>("note_save", { path, text, base }),
   draftPut: (path: string, text: string) => invoke<void>("draft_put", { path, text }),
@@ -86,10 +113,10 @@ export const host = {
       });
     };
   },
-  search: (query: string, limit = 200) => invoke<Hit[]>("search", { query, limit }),
-  linkResolve: (target: string) => invoke<LinkTarget | null>("link_resolve", { target }),
-  linkBacklinks: (path: string) => invoke<Backlink[]>("link_backlinks", { path }),
-  assetUrl: (path: string) => invoke<string>("asset_url", { path }),
+  search: (query: string, limit = 200) => read<Hit[]>("search", { query, limit }),
+  linkResolve: (target: string) => read<LinkTarget | null>("link_resolve", { target }),
+  linkBacklinks: (path: string) => read<Backlink[]>("link_backlinks", { path }),
+  assetUrl: (path: string) => read<string>("asset_url", { path }),
   /** Creates a note (".md" is added if missing); never replaces a file. Returns its path. */
   noteCreate: (path: string, text = "") => invoke<string>("note_create", { path, text }),
   folderCreate: (path: string) => invoke<void>("folder_create", { path }),
@@ -100,19 +127,24 @@ export const host = {
   /** Moves to the vault's .trash folder. Returns the new path. */
   pathTrash: (path: string) => invoke<string>("path_trash", { path }),
   /** Notes to offer while typing `[[query`, by name or alias. */
-  linkSuggest: (query: string, limit = 50) => invoke<LinkSuggestion[]>("link_suggest", { query, limit }),
+  linkSuggest: (query: string, limit = 50) => read<LinkSuggestion[]>("link_suggest", { query, limit }),
   /** Headings and block IDs of one note, for `[[Note#` and `[[Note#^`. */
-  noteAnchors: (path: string) => invoke<NoteAnchors>("note_anchors", { path }),
-  tagList: () => invoke<TagCount[]>("tag_list"),
+  noteAnchors: (path: string) => read<NoteAnchors>("note_anchors", { path }),
+  tagList: () => read<TagCount[]>("tag_list"),
   /** Notes with the tag or a tag nested under it. */
-  tagNotes: (tag: string) => invoke<string[]>("tag_notes", { tag }),
+  tagNotes: (tag: string) => read<string[]>("tag_notes", { tag }),
   /** Notes whose front matter has `key` (equal to, or for a list containing, `value`). */
-  propertyNotes: (key: string, value?: string) => invoke<string[]>("property_notes", { key, value: value ?? null }),
-  propertyKeys: () => invoke<PropertyKey[]>("property_keys"),
-  propertyValues: (key: string, limit = 100) => invoke<string[]>("property_values", { key, limit }),
+  propertyNotes: (key: string, value?: string) => read<string[]>("property_notes", { key, value: value ?? null }),
+  propertyKeys: () => read<PropertyKey[]>("property_keys"),
+  propertyValues: (key: string, limit = 100) => read<string[]>("property_values", { key, limit }),
+  /** Vault events, only from the vault the screens show (see `generation`). */
   subscribe(onEvent: (e: VaultEvent) => void): Promise<void> {
-    eventChannel = new Channel<VaultEvent>();
-    eventChannel.onmessage = onEvent;
+    eventChannel = new Channel<VaultEnvelope>();
+    eventChannel.onmessage = (envelope) => {
+      if (envelope.generation < generation) return;
+      adopt(envelope.generation);
+      onEvent(envelope.event);
+    };
     return invoke<void>("vault_subscribe", { onEvent: eventChannel });
   },
   uiReady: () => invoke<number>("ui_ready"),

@@ -12,13 +12,12 @@ function linkTarget(raw: string): string {
   }
 }
 
-/** `![[note]]` content: the host resolves the link and renders the note (sanitised). */
+/** `![[note]]` content: the host resolves the link and renders the note (sanitised), in
+ *  one call, so both steps read the same vault. */
 async function embed(target: string): Promise<EmbedContent | null> {
-  const resolved = await host.linkResolve(target);
-  if (!resolved) return null;
-  if (!/\.md$/i.test(resolved.path)) return { path: resolved.path, html: null, line: null };
-  const rendered = await host.noteRender(resolved.path);
-  return { path: resolved.path, html: rendered.html, line: resolved.line };
+  const loaded = await host.embedLoad(target);
+  if (!loaded) return null;
+  return { path: loaded.target.path, html: loaded.note?.html ?? null, line: loaded.note ? loaded.target.line : null };
 }
 
 /** The open note, in live preview. There is no source mode and no separate reading view. */

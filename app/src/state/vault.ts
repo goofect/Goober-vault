@@ -5,7 +5,7 @@ import { batch } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { errorText, host } from "../host";
 import type { Diagnostic, Hit, Metrics, TreeEntry, VaultEvent, VaultInfo } from "../host";
-import { flushEditors, loadDrafts } from "../features/editor";
+import { vaultLifecycle } from "./lifecycle";
 
 const LAST_FOLDER = "notes.lastFolder"; // a preference only; the vault holds all content
 
@@ -47,6 +47,14 @@ export const [state, setState] = createStore<State>({
   metrics: null,
 });
 
+/** A read refused because another folder opened meanwhile: its answer no longer applies,
+ *  and the newer folder's own reads follow. Not an error to show. */
+const isVaultChanged = (e: unknown) => (e as { code?: unknown } | null)?.code === "vault_changed";
+
+function showError(e: unknown) {
+  if (!isVaultChanged(e)) setState("error", errorText(e));
+}
+
 let idByPath = new Map<string, number>();
 let refreshSeq = 0;
 
@@ -60,11 +68,10 @@ export async function openFolder(path: string) {
   try {
     // Close the note and let its save finish while the old vault is still the open one.
     setState("current", null);
-    await flushEditors();
-    await host.vaultOpen(path);
+    await vaultLifecycle().beforeSwitch();
+    const info = await host.vaultOpen(path);
     await refreshVaultSnapshot();
-    // Text kept from conflicts in earlier sessions, listed under "Not saved".
-    if (state.info) void loadDrafts(state.info.root).catch((e) => setState("error", errorText(e)));
+    void vaultLifecycle().opened(info.root).catch(showError);
     batch(() => {
       setState({ expanded: {}, cursor: null, current: null, query: "", hits: [] });
     });
@@ -79,7 +86,8 @@ export async function openFolder(path: string) {
 async function refreshVaultSnapshot() {
   const seq = ++refreshSeq;
   try {
-    const [info, entries, diagnostics] = await Promise.all([host.vaultInfo(), host.treeList(), host.diagnostics()]);
+    // One command, one vault session: the tree, totals and issues always match.
+    const { info, entries, diagnostics } = await host.vaultSnapshot();
     if (seq !== refreshSeq) return;
     idByPath = new Map(entries.map((e) => [e.path, e.id]));
     batch(() => {
@@ -88,7 +96,7 @@ async function refreshVaultSnapshot() {
       setState("diagnostics", reconcile(diagnostics));
     });
   } catch (e) {
-    setState("error", errorText(e));
+    showError(e);
   }
 }
 
@@ -104,12 +112,7 @@ export async function handleVaultEvent(event: VaultEvent) {
     return;
   }
   if (event.type === "diagnostics_changed") {
-    try {
-      setState("diagnostics", reconcile(await host.diagnostics()));
-      setState("info", await host.vaultInfo());
-    } catch (e) {
-      setState("error", errorText(e));
-    }
+    await refreshVaultSnapshot();
     return;
   }
   // The open note's own changes, renames and removal are the editor's to handle.
@@ -160,7 +163,13 @@ export async function followLink(target: string) {
     setState("notice", `Links outside the folder don't open yet: ${target}`);
     return;
   }
-  const resolved = await host.linkResolve(target);
+  let resolved;
+  try {
+    resolved = await host.linkResolve(target);
+  } catch (e) {
+    showError(e);
+    return;
+  }
   if (!resolved) {
     setState("notice", `No note called “${target}” in this folder.`);
   } else {
@@ -196,7 +205,7 @@ export async function runSearch(query: string) {
     const hits = await host.search(query);
     if (seq === searchSeq) setState("hits", reconcile(hits.map((h) => ({ ...h, key: hitKey(h) })), { key: "key" }));
   } catch (e) {
-    setState("error", errorText(e));
+    showError(e);
   }
 }
 

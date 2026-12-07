@@ -6,6 +6,7 @@ mod drafts;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
@@ -75,7 +76,43 @@ fn no_vault() -> HostError {
 }
 
 type HostResult<T> = Result<T, HostError>;
-type Subscribers = Arc<Mutex<Vec<Channel<VaultEvent>>>>;
+type Subscribers = Arc<Mutex<Vec<Channel<VaultEnvelope>>>>;
+
+/// A vault event with the generation of the vault session that produced it. Every
+/// `vault_open` starts a new, higher generation; the client drops events from older ones,
+/// so a session still finishing work after a folder switch cannot reach the new vault's
+/// screens.
+#[derive(Clone, Debug, Serialize, TS)]
+pub struct VaultEnvelope {
+    #[ts(type = "number")]
+    pub generation: u64,
+    pub event: VaultEvent,
+}
+
+/// What `vault_open` returns: the vault and the generation its events and results carry.
+#[derive(Debug, Serialize, TS)]
+pub struct OpenedVault {
+    pub info: VaultInfo,
+    #[ts(type = "number")]
+    pub generation: u64,
+}
+
+/// The tree, totals and diagnostics of one vault session, read together.
+#[derive(Debug, Serialize, TS)]
+pub struct VaultSnapshot {
+    #[ts(type = "number")]
+    pub generation: u64,
+    pub info: VaultInfo,
+    pub entries: Vec<TreeEntry>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// An embed's target and, for a note, its rendered content, from one vault session.
+#[derive(Debug, Serialize, TS)]
+pub struct EmbedLoad {
+    pub target: LinkTarget,
+    pub note: Option<RenderedNote>,
+}
 
 #[derive(Clone)]
 struct ActiveVault {
@@ -100,11 +137,10 @@ struct ImageRegistry {
 }
 
 impl ImageRegistry {
-    fn begin_vault(&mut self) -> u64 {
-        self.generation = self.generation.wrapping_add(1).max(1);
+    fn begin_vault(&mut self, generation: u64) {
+        self.generation = generation;
         self.by_id.clear();
         self.by_path.clear();
-        self.generation
     }
 
     fn register(&mut self, generation: u64, image: VaultImage) -> HostResult<u64> {
@@ -165,6 +201,8 @@ pub struct AppState {
     ready_ms: Mutex<Option<f64>>,
     active_vault: RwLock<Option<ActiveVault>>,
     subscribers: Subscribers,
+    /// The last generation handed out by `vault_open`.
+    generations: AtomicU64,
     close: Mutex<CloseCoordinator>,
     images: Mutex<ImageRegistry>,
 }
@@ -186,10 +224,24 @@ impl AppState {
         Ok(self.active_vault()?.drafts)
     }
 
-    fn emit(&self, event: VaultEvent) {
-        if let Ok(mut subscribers) = self.subscribers.lock() {
-            subscribers.retain(|channel| channel.send(event.clone()).is_ok());
+    fn emit(&self, generation: u64, event: VaultEvent) {
+        send(&self.subscribers, generation, vec![event]);
+    }
+}
+
+fn send(subscribers: &Subscribers, generation: u64, events: Vec<VaultEvent>) {
+    if let Ok(mut channels) = subscribers.lock() {
+        for event in events {
+            let envelope = VaultEnvelope { generation, event };
+            channels.retain(|channel| channel.send(envelope.clone()).is_ok());
         }
+    }
+}
+
+fn vault_changed() -> HostError {
+    HostError {
+        code: "vault_changed",
+        message: "Another folder was opened meanwhile.".into(),
     }
 }
 
@@ -198,16 +250,13 @@ async fn vault_open(
     path: String,
     app: AppHandle,
     state: State<'_, AppState>,
-) -> HostResult<VaultInfo> {
+) -> HostResult<OpenedVault> {
     let index_dir = app.path().app_local_data_dir()?.join("vault-index");
     let subscribers = state.subscribers.clone();
+    let generation = state.generations.fetch_add(1, Ordering::SeqCst) + 1;
     let mut active = spawn_blocking(move || {
         let session = VaultSession::open(path, &index_dir, move |events| {
-            if let Ok(mut channels) = subscribers.lock() {
-                for event in events {
-                    channels.retain(|channel| channel.send(event.clone()).is_ok());
-                }
-            }
+            send(&subscribers, generation, events)
         })?;
         session.watch()?;
         let draft_path = notes_core::index_path(&index_dir, session.vault().root())?
@@ -221,16 +270,62 @@ async fn vault_open(
     })
     .await??;
 
-    active.generation = state.images.lock().unwrap().begin_vault();
+    active.generation = generation;
     let session = active.session.clone();
     let info = session.info();
     let index_rebuilt = session.opened.rebuilt.clone();
-    *state.active_vault.write().unwrap() = Some(active);
-    state.emit(VaultEvent::Opened {
-        info: info.clone(),
-        index_rebuilt,
-    });
-    Ok(info)
+    {
+        let mut current = state.active_vault.write().unwrap();
+        // Two opens raced and a later one already won: this one is dropped.
+        if current.as_ref().is_some_and(|a| a.generation > generation) {
+            return Err(vault_changed());
+        }
+        state.images.lock().unwrap().begin_vault(generation);
+        *current = Some(active);
+    }
+    state.emit(
+        generation,
+        VaultEvent::Opened {
+            info: info.clone(),
+            index_rebuilt,
+        },
+    );
+    Ok(OpenedVault { info, generation })
+}
+
+/// The tree, totals and diagnostics, all from the same vault session.
+#[tauri::command]
+async fn vault_snapshot(state: State<'_, AppState>) -> HostResult<VaultSnapshot> {
+    let active = state.active_vault()?;
+    let session = active.session;
+    Ok(spawn_blocking(move || VaultSnapshot {
+        generation: active.generation,
+        info: session.info(),
+        entries: session.entries(),
+        diagnostics: session.diagnostics(),
+    })
+    .await?)
+}
+
+/// Resolves an embed and renders it if it is a note, in one vault session, so a folder
+/// switch between the two steps cannot mix vaults.
+#[tauri::command]
+async fn embed_load(target: String, state: State<'_, AppState>) -> HostResult<Option<EmbedLoad>> {
+    let session = state.session()?;
+    Ok(
+        spawn_blocking(move || -> notes_core::Result<Option<EmbedLoad>> {
+            let Some(target) = session.resolve_link(&target)? else {
+                return Ok(None);
+            };
+            let note = if session.note_kind(&target.path) == Some(EntryKind::Note) {
+                Some(session.render_note(&target.path)?)
+            } else {
+                None
+            };
+            Ok(Some(EmbedLoad { target, note }))
+        })
+        .await??,
+    )
 }
 
 #[tauri::command]
@@ -557,7 +652,7 @@ fn asset_io_error(error: std::io::Error) -> HostError {
 
 #[tauri::command]
 async fn vault_subscribe(
-    on_event: Channel<VaultEvent>,
+    on_event: Channel<VaultEnvelope>,
     state: State<'_, AppState>,
 ) -> HostResult<()> {
     state.subscribers.lock().unwrap().push(on_event);
@@ -701,11 +796,14 @@ pub fn run(started: Instant) {
             ready_ms: Mutex::new(None),
             active_vault: RwLock::new(None),
             subscribers: Arc::new(Mutex::new(Vec::new())),
+            generations: AtomicU64::new(0),
             close: Mutex::new(CloseCoordinator::default()),
             images: Mutex::new(ImageRegistry::default()),
         })
         .invoke_handler(tauri::generate_handler![
             vault_open,
+            vault_snapshot,
+            embed_load,
             tree_list,
             vault_info,
             vault_diagnostics,

@@ -38,10 +38,22 @@
   recoverable.
 - The watcher ignores access-only events and hidden paths (including this app's temporary
   save files). External edits are discovered by re-walking and comparing hashes; they are
-  never written back automatically.
+  never written back automatically. A pass after events hashes only notes that are new,
+  whose size or modification time changed, or whose path the watcher or the app
+  reported; opening, missed events and requested reconciliations hash everything.
+- A pass writes the index in an open transaction (a rebuild included) and commits it
+  together with the new vault snapshot, under a lock that queries combining the two
+  (search, backlinks, link resolution) also take. Readers never see a half-built index or
+  an index that does not match the file list.
 - The core emits typed events such as `file_changed`, `file_renamed`, `index_updated`,
   `diagnostics_changed`, and `index_failed`. The host forwards them through Tauri channels.
   There are no frontend SQL strings or live-query subscriptions.
+- Every `vault_open` gets a higher generation. Events travel as `{ generation, event }`,
+  and the host client drops those from older generations; reads whose answer arrives after
+  another folder opened are refused with `vault_changed`. Steps that must see one vault
+  are single commands (`vault_snapshot`, `embed_load`). Writes are not refused: they go
+  to the vault they were sent to. The UI flushes editors before switching folders, through
+  the lifecycle the app coordinator registers (`state/lifecycle.ts`).
 - SQLite WAL lets ordinary reads and writes overlap, but lock timeouts remain possible;
   busy errors are retryable and are returned as `index_busy` to callers.
 
