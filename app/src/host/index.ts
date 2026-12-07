@@ -3,7 +3,7 @@
 
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { Diagnostic, Hit, HostError, LinkTarget, Metrics, NoteSource, NoteState, Rendered, Revision, SaveOutcome, TreeEntry, VaultEvent, VaultInfo } from "./types";
+import type { Backlink, Diagnostic, Hit, HostError, LinkTarget, Metrics, NoteSource, NoteState, Rendered, Revision, SaveOutcome, TreeEntry, VaultEvent, VaultInfo } from "./types";
 
 export type * from "./types";
 
@@ -27,6 +27,7 @@ export const host = {
     invoke<SaveOutcome>("note_save", { path, text, base }),
   search: (query: string, limit = 200) => invoke<Hit[]>("search", { query, limit }),
   linkResolve: (target: string) => invoke<LinkTarget | null>("link_resolve", { target }),
+  linkBacklinks: (path: string) => invoke<Backlink[]>("link_backlinks", { path }),
   subscribe(onEvent: (e: VaultEvent) => void): Promise<void> {
     eventChannel = new Channel<VaultEvent>();
     eventChannel.onmessage = onEvent;

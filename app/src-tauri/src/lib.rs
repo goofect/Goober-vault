@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
 use notes_core::{
-    Diagnostic, LinkTarget, NoteSource, NoteState, RenderedNote, Revision, SaveOutcome, TreeEntry,
-    VaultEvent, VaultInfo, VaultSession,
+    Backlink, Diagnostic, LinkTarget, NoteSource, NoteState, RenderedNote, Revision, SaveOutcome,
+    TreeEntry, VaultEvent, VaultInfo, VaultSession,
 };
 use serde::Serialize;
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate};
@@ -181,6 +181,12 @@ async fn link_resolve(
 }
 
 #[tauri::command]
+async fn link_backlinks(path: String, state: State<'_, AppState>) -> HostResult<Vec<Backlink>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.backlinks(&path)).await??)
+}
+
+#[tauri::command]
 async fn vault_subscribe(
     on_event: Channel<VaultEvent>,
     state: State<'_, AppState>,
@@ -244,6 +250,7 @@ pub fn run(started: Instant) {
             note_save,
             search,
             link_resolve,
+            link_backlinks,
             vault_subscribe,
             ui_ready,
             metrics

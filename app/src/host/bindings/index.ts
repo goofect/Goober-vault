@@ -1,3 +1,4 @@
+export type * from "./Backlink";
 export type * from "./Diagnostic";
 export type * from "./DiagnosticKind";
 export type * from "./EntryKind";

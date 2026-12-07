@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use notes_core::{
-    Diagnostic, DiagnosticKind, EntryKind, Hit, HitKind, LinkTarget, NoteSource, NoteState,
-    RenderedNote, Revision, SaveOutcome, TreeEntry, VaultEvent, VaultInfo,
+    Backlink, Diagnostic, DiagnosticKind, EntryKind, Hit, HitKind, LinkTarget, NoteSource,
+    NoteState, RenderedNote, Revision, SaveOutcome, TreeEntry, VaultEvent, VaultInfo,
 };
 use ts_rs::{Config, TS};
 
@@ -22,6 +22,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
     }
 
     export_all![
+        Backlink,
         Diagnostic,
         DiagnosticKind,
         EntryKind,

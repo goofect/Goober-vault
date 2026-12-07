@@ -21,7 +21,7 @@ use notify::{EventKind, RecursiveMode, Watcher};
 use serde::Serialize;
 use ts_rs::TS;
 
-use crate::index::{Index, IndexReader, SyncReport};
+use crate::index::{Backlink, Index, IndexReader, SyncReport};
 use crate::note::{NoteSource, RenderedNote, Revision, SaveOutcome};
 use crate::search::{Hit, search};
 use crate::vault::{Diagnostic, EntryKind, TreeEntry, Vault, VaultInfo};
@@ -450,6 +450,12 @@ impl VaultSession {
             line,
             fragment_missing,
         }))
+    }
+
+    /// Lists indexed links that currently resolve to the note at `path`.
+    pub fn backlinks(&self, path: &str) -> Result<Vec<Backlink>> {
+        let vault = self.vault();
+        self.shared.reader.lock().unwrap().backlinks(&vault, path)
     }
 
     /// Has the note changed on disk since `base` was read? Reads and hashes the file now;

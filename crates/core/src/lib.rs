@@ -13,6 +13,7 @@ pub mod session;
 pub mod vault;
 
 pub use error::{Error, Result};
+pub use index::Backlink;
 pub use markdown::{
     Analysis, AnchorStatus, Block, Frontmatter, Link, LinkKind, Rendered, analyze, render_markdown,
 };

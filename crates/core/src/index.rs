@@ -27,11 +27,23 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 use serde::Serialize;
+use ts_rs::TS;
 
 use crate::Result;
 use crate::markdown::{Analysis, AnchorStatus, analyze};
 use crate::note::{NoteFile, Revision};
-use crate::vault::{Diagnostic, DiagnosticKind, TreeEntry, Vault};
+use crate::vault::{Diagnostic, DiagnosticKind, EntryKind, TreeEntry, Vault};
+
+/// One indexed link that resolves to a note, without loading either note body.
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct Backlink {
+    /// The vault-relative path of the note containing this link.
+    pub source_path: String,
+    /// The source text's target, including any heading or block fragment.
+    pub target: String,
+    /// The 1-based source line containing the link.
+    pub line: u32,
+}
 
 /// Bump when the schema changes; an index with another version is rebuilt.
 const SCHEMA_VERSION: i64 = 1;
@@ -584,6 +596,40 @@ impl IndexReader {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Finds links whose current vault resolution points at `target_path`. This scans the
+    /// indexed link rows, not note bodies, so aliases, fragments, and note-name resolution
+    /// follow the same rules as `Vault::resolve_link`.
+    pub fn backlinks(&self, vault: &Vault, target_path: &str) -> Result<Vec<Backlink>> {
+        let entry = vault.lookup(target_path)?;
+        if entry.kind != EntryKind::Note {
+            return Err(crate::Error::NotANote(target_path.to_string()));
+        }
+
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT f.path, l.target, l.line
+             FROM links l JOIN files f ON f.id = l.file_id
+             ORDER BY f.path, l.line, l.ordinal",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut backlinks = Vec::new();
+        while let Some(row) = rows.next()? {
+            let source_path: String = row.get(0)?;
+            let target: String = row.get(1)?;
+            let line: u32 = row.get(2)?;
+            if vault
+                .resolve_link(&target)
+                .is_some_and(|resolved| resolved.path == target_path)
+            {
+                backlinks.push(Backlink {
+                    source_path,
+                    target,
+                    line,
+                });
+            }
+        }
+        Ok(backlinks)
+    }
+
     /// The line of the block a link fragment points at: `^id` for an authored block ID
     /// (the first one if duplicated), otherwise a heading by its text or heading path.
     pub fn fragment_line(&self, path: &str, fragment: &str) -> Result<Option<u32>> {
@@ -757,6 +803,37 @@ mod tests {
                 .search(q, 10)
                 .unwrap_or_else(|e| panic!("{q}: {e}"));
         }
+    }
+
+    #[test]
+    fn backlinks_resolve_names_fragments_and_markdown_targets() {
+        let dir = sample();
+        fs::write(
+            dir.path().join("Other.md"),
+            "See [[Plan#Goals]], [explicit](Projects/Plan.md), and [[Missing]].\n",
+        )
+        .unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+
+        let backlinks = index
+            .reader()
+            .unwrap()
+            .backlinks(&vault, "Projects/Plan.md")
+            .unwrap();
+        let got: Vec<_> = backlinks
+            .iter()
+            .map(|link| (link.source_path.as_str(), link.target.as_str(), link.line))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("Other.md", "Plan#Goals", 1),
+                ("Other.md", "Projects/Plan.md", 1),
+                ("b note.md", "Plan", 2),
+            ]
+        );
     }
 
     #[test]
