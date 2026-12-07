@@ -1,6 +1,7 @@
 // Obsidian syntax that CommonMark/GFM does not have, taught to the Markdown parser:
 // [[wikilinks]] and ![[embeds]], ==highlight==, #tags, %%comments%%, $math$ and $$math$$
-// blocks, and [^footnote] references. The parser only names the syntax; how it is drawn
+// blocks, [^footnote] references and ^block-ids. The facts each must yield are in
+// spec/obsidian-syntax.json, shared with the core (comrak). The parser only names the syntax; how it is drawn
 // is in livePreview.ts and blocks.ts.
 
 import { tags as t } from "@lezer/highlight";
@@ -65,7 +66,12 @@ export const Highlight: MarkdownConfig = {
   ],
 };
 
-/** `#tag` and `#nested/tag`: not after a word character, and not only digits. */
+/** `#tag` and `#nested/tag`: at the start, after a space or after one of these (brackets,
+ *  separators, formatting delimiters, the end of an HTML tag); made of letters, digits,
+ *  `_`, `/` and `-`; not only digits. Same rule as the core's `scan_tags`. */
+const TAG_AFTER = /[\s([{,;*_=~>"'!]/;
+const TAG_NAME = /^#([\p{Alphabetic}\p{N}_/-]+)/u;
+
 export const Tag: MarkdownConfig = {
   defineNodes: [{ name: "Tag", style: t.labelName }],
   parseInline: [
@@ -74,8 +80,8 @@ export const Tag: MarkdownConfig = {
       parse(cx, next, pos) {
         if (next !== 35 /* # */) return -1;
         const before = cx.slice(pos - 1, pos);
-        if (before && !/[\s([{,;]/.test(before)) return -1;
-        const m = /^#([\p{L}\p{N}_/-]+)/u.exec(cx.slice(pos, cx.end));
+        if (before && !TAG_AFTER.test(before)) return -1;
+        const m = TAG_NAME.exec(cx.slice(pos, cx.end));
         if (!m || /^\d+$/.test(m[1])) return -1;
         return cx.addElement(cx.elt("Tag", pos, pos + m[0].length));
       },
@@ -160,12 +166,46 @@ export const MathBlock: MarkdownConfig = {
   ],
 };
 
-/** `[^1]` footnote references. Definitions (`[^1]: …`) parse as link references. */
+const FOOTNOTE_DEF = /^\[\^([^\]\s]+)\]:[ \t]?/;
+
+/** `[^1]` footnote references, and `[^1]: …` definitions with their text parsed inline
+ *  (not as a link reference, which would hide links and tags inside it). A definition
+ *  runs until a blank line or the next definition. */
 export const FootnoteRef: MarkdownConfig = {
   defineNodes: [
     { name: "FootnoteRef", style: { "FootnoteRef/...": t.link } },
     { name: "FootnoteMark", style: t.processingInstruction },
     { name: "FootnoteLabel" },
+    { name: "FootnoteDefinition", block: true },
+  ],
+  parseBlock: [
+    {
+      name: "FootnoteDefinition",
+      before: "LinkReference",
+      parse(cx, line) {
+        if (line.indent >= 4) return false;
+        const m = FOOTNOTE_DEF.exec(line.text.slice(line.pos));
+        if (!m) return false;
+        const start = cx.lineStart + line.pos;
+        const label = [
+          cx.elt("FootnoteMark", start, start + 2),
+          cx.elt("FootnoteLabel", start + 2, start + 2 + m[1].length),
+          cx.elt("FootnoteMark", start + 2 + m[1].length, start + m[0].length),
+        ];
+        let text = line.text.slice(line.pos + m[0].length);
+        const textStart = start + m[0].length;
+        let end = cx.lineStart + line.text.length;
+        while (cx.nextLine()) {
+          if (/^\s*$/.test(line.text) || FOOTNOTE_DEF.test(line.text.slice(line.pos))) break;
+          text += "\n" + line.text;
+          end = cx.lineStart + line.text.length;
+        }
+        const inline = cx.parser.parseInline(text, textStart);
+        cx.addElement(cx.elt("FootnoteDefinition", start, end, [...label, ...inline]));
+        return true;
+      },
+      endLeaf: (_cx, line) => line.indent < 4 && FOOTNOTE_DEF.test(line.text.slice(line.pos)),
+    },
   ],
   parseInline: [
     {
@@ -188,5 +228,25 @@ export const FootnoteRef: MarkdownConfig = {
   ],
 };
 
+/** `^block-id`: after a space (or alone in its paragraph) and at the very end of the block,
+ *  as in Obsidian and comrak. "Line ^x" followed by more lines of the paragraph is text. */
+export const BlockId: MarkdownConfig = {
+  defineNodes: [{ name: "BlockId", style: t.labelName }],
+  parseInline: [
+    {
+      name: "BlockId",
+      before: "Link",
+      parse(cx, next, pos) {
+        if (next !== 94 /* ^ */) return -1;
+        const before = cx.slice(pos - 1, pos);
+        if (before && !/\s/.test(before)) return -1;
+        const m = /^\^([A-Za-z0-9-]+)\s*$/.exec(cx.slice(pos, cx.end));
+        if (!m) return -1;
+        return cx.addElement(cx.elt("BlockId", pos, pos + 1 + m[1].length));
+      },
+    },
+  ],
+};
+
 /** Everything above, for `markdown({ extensions })`. */
-export const obsidianMarkdown: MarkdownConfig[] = [Wikilink, Highlight, Tag, Comment, InlineMath, MathBlock, FootnoteRef];
+export const obsidianMarkdown: MarkdownConfig[] = [Wikilink, Highlight, Tag, Comment, InlineMath, MathBlock, FootnoteRef, BlockId];

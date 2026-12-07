@@ -15,7 +15,8 @@ pub mod vault;
 pub use error::{Error, Result};
 pub use index::Backlink;
 pub use markdown::{
-    Analysis, AnchorStatus, Block, Frontmatter, Link, LinkKind, Rendered, analyze, render_markdown,
+    Analysis, AnchorStatus, Block, Frontmatter, Link, LinkKind, Rendered, SyntaxFacts, Tag,
+    analyze, render_markdown, syntax_facts,
 };
 pub use note::{NoteFile, NoteSource, RenderedNote, Revision, SaveOutcome};
 pub use search::{Hit, HitKind};

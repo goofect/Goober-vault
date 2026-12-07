@@ -145,6 +145,14 @@ pub struct Link {
     pub line: u32,
 }
 
+/// A `#tag` in the body (front matter `tags:` are properties and are read from there).
+/// `name` is as written, without the `#`; tags compare case-insensitively.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Tag {
+    pub name: String,
+    pub line: u32,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Analysis {
     /// Plain text for full-text search: no markup and no front matter.
@@ -152,6 +160,7 @@ pub struct Analysis {
     pub frontmatter: Option<Frontmatter>,
     pub blocks: Vec<Block>,
     pub links: Vec<Link>,
+    pub tags: Vec<Tag>,
     pub diagnostics: Vec<(DiagnosticKind, String)>,
 }
 
@@ -280,6 +289,78 @@ fn byte_offset(
     at as u32
 }
 
+fn is_tag_char(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '_' | '/' | '-')
+}
+
+/// Characters a `#tag` may directly follow, besides whitespace: brackets, separators,
+/// formatting delimiters and the end of an HTML tag. Not letters, digits, `/`, `&` or `#`,
+/// so `C#`, `issue#4`, `a/#anchor` and `&#35;` are not tags.
+const TAG_AFTER: &str = "([{,;*_=~>\"'!";
+
+/// `#tags` in a run of source text: after the start, a space or one of `TAG_AFTER`; made of
+/// letters, digits, `_`, `/` and `-`; and not only digits. `before` is the character just
+/// before the run. The rule is shared with the editor (spec/obsidian-syntax.json).
+fn scan_tags(raw: &str, before: Option<char>, line: u32, out: &mut Vec<Tag>) {
+    let mut prev = before;
+    for (i, c) in raw.char_indices() {
+        if c == '#' && prev.is_none_or(|p| p.is_whitespace() || TAG_AFTER.contains(p)) {
+            let name: String = raw[i + 1..]
+                .chars()
+                .take_while(|&c| is_tag_char(c))
+                .collect();
+            if !name.is_empty() && !name.chars().all(|c| c.is_ascii_digit()) {
+                out.push(Tag { name, line });
+            }
+        }
+        prev = Some(c);
+    }
+}
+
+/// The source text a node was parsed from, by its (1-based, byte-column) source position.
+fn source_span<'s>(
+    source: &'s str,
+    line_starts: &[usize],
+    pos: &comrak::nodes::Sourcepos,
+) -> Option<(usize, &'s str)> {
+    let start =
+        line_starts.get(pos.start.line.checked_sub(1)?)? + pos.start.column.checked_sub(1)?;
+    let end = line_starts.get(pos.end.line.checked_sub(1)?)? + pos.end.column;
+    source.get(start..end.min(source.len())).map(|s| (start, s))
+}
+
+fn is_block_id(s: &str) -> bool {
+    s.strip_prefix('^').is_some_and(|id| {
+        !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    })
+}
+
+/// A paragraph that is only `^id`, on a line of its own after a block it names (a table, a
+/// list, a quote), as Obsidian writes IDs for blocks that cannot end in one.
+fn lone_block_id<'a>(node: Node<'a>) -> Option<String> {
+    if !matches!(node.data.borrow().value, NodeValue::Paragraph) {
+        return None;
+    }
+    let mut children = node.children();
+    let only = children.next()?;
+    if children.next().is_some() {
+        return None;
+    }
+    match &only.data.borrow().value {
+        NodeValue::Text(t) if is_block_id(t.trim()) => Some(t.trim()[1..].to_string()),
+        _ => None,
+    }
+}
+
+fn in_link(node: Node<'_>) -> bool {
+    node.ancestors().skip(1).any(|n| {
+        matches!(
+            n.data.borrow().value,
+            NodeValue::Link(_) | NodeValue::Image(_) | NodeValue::WikiLink(_)
+        )
+    })
+}
+
 /// Facts for the index, from the same parse the renderer uses.
 pub fn analyze(source: &str) -> Analysis {
     let line_starts: Vec<usize> = std::iter::once(0)
@@ -291,8 +372,43 @@ pub fn analyze(source: &str) -> Analysis {
     let mut block_index: HashMap<*const comrak::nodes::AstNode<'_>, usize> = HashMap::new();
     let mut headings: Vec<(u8, String)> = Vec::new();
     let mut seen_anchor: HashMap<String, ()> = HashMap::new();
+    let mut set_anchor = |a: &mut Analysis, i: usize, name: &str| {
+        let key = name.to_lowercase();
+        let status = if seen_anchor.insert(key, ()).is_none() {
+            AnchorStatus::Primary
+        } else {
+            a.diagnostics.push((
+                DiagnosticKind::DuplicateBlockId,
+                format!("Block ID ^{name} is used more than once; links go to the first."),
+            ));
+            AnchorStatus::Duplicate
+        };
+        let b = &mut a.blocks[i];
+        if b.anchor.is_none() {
+            b.anchor = Some(name.to_string());
+            b.anchor_status = Some(status);
+        }
+    };
 
     for node in root.descendants() {
+        // `^id` alone in a top-level paragraph names the block before it; the paragraph
+        // itself is not a block of the note.
+        if node.parent().is_some_and(|p| lone_block_id(p).is_some()) {
+            continue;
+        }
+        if node
+            .parent()
+            .is_some_and(|p| matches!(p.data.borrow().value, NodeValue::Document))
+            && let Some(id) = lone_block_id(node)
+        {
+            let owner = node
+                .previous_sibling()
+                .and_then(|s| block_index.get(&(s as *const _)).copied());
+            if let Some(i) = owner {
+                set_anchor(&mut a, i, &id);
+            }
+            continue;
+        }
         let data = node.data.borrow();
         let line = data.sourcepos.start.line as u32;
         match &data.value {
@@ -309,6 +425,16 @@ pub fn analyze(source: &str) -> Analysis {
             }
             NodeValue::Text(t) => {
                 a.text.push_str(t);
+                if !in_link(node) {
+                    // Scan the source, not the text: an escaped `\#` is not a tag.
+                    match source_span(source, &line_starts, &data.sourcepos) {
+                        Some((at, raw)) => {
+                            let before = source[..at].chars().next_back();
+                            scan_tags(raw, before, line, &mut a.tags)
+                        }
+                        None => scan_tags(t, None, line, &mut a.tags),
+                    }
+                }
             }
             NodeValue::Code(c) => a.text.push_str(&c.literal),
             NodeValue::CodeBlock(c) => a.text.push_str(&c.literal),
@@ -344,25 +470,8 @@ pub fn analyze(source: &str) -> Analysis {
                     .skip(1)
                     .find(|n| block_index.contains_key(&(*n as *const _)))
                     .or_else(|| node.previous_sibling().filter(|s| addressable(s)));
-                if let Some(i) = owner.and_then(|n| block_index.get(&(n as *const _))) {
-                    let key = id.name.to_lowercase();
-                    let status = if seen_anchor.insert(key, ()).is_none() {
-                        AnchorStatus::Primary
-                    } else {
-                        a.diagnostics.push((
-                            DiagnosticKind::DuplicateBlockId,
-                            format!(
-                                "Block ID ^{} is used more than once; links go to the first.",
-                                id.name
-                            ),
-                        ));
-                        AnchorStatus::Duplicate
-                    };
-                    let b = &mut a.blocks[*i];
-                    if b.anchor.is_none() {
-                        b.anchor = Some(id.name.clone());
-                        b.anchor_status = Some(status);
-                    }
+                if let Some(&i) = owner.and_then(|n| block_index.get(&(n as *const _))) {
+                    set_anchor(&mut a, i, &id.name);
                 }
             }
             _ => {}
@@ -411,6 +520,45 @@ pub fn analyze(source: &str) -> Analysis {
         }
     }
     a
+}
+
+/// The syntax facts both parsers must agree on (spec/obsidian-syntax.json): the editor's
+/// Lezer grammar finds the same ones in `app/src/features/editor/syntaxFacts.ts`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct SyntaxFacts {
+    pub links: Vec<(LinkKind, String)>,
+    pub tags: Vec<String>,
+    /// The ID and the kind of block it names.
+    pub block_ids: Vec<(String, String)>,
+    pub headings: Vec<(u8, String)>,
+    pub callouts: Vec<String>,
+}
+
+pub fn syntax_facts(source: &str) -> SyntaxFacts {
+    let a = analyze(source);
+    let mut f = SyntaxFacts {
+        links: a.links.into_iter().map(|l| (l.kind, l.target)).collect(),
+        tags: a.tags.into_iter().map(|t| t.name).collect(),
+        block_ids: a
+            .blocks
+            .iter()
+            .filter_map(|b| Some((b.anchor.clone()?, b.kind.to_string())))
+            .collect(),
+        ..SyntaxFacts::default()
+    };
+    let arena = Arena::new();
+    for node in parse(&arena, source).descendants() {
+        match &node.data.borrow().value {
+            NodeValue::Heading(h) => {
+                let mut text = String::new();
+                inline_text(node, &mut text);
+                f.headings.push((h.level, text.trim().to_string()));
+            }
+            NodeValue::Callout(c) => f.callouts.push(c.callout_type.to_lowercase()),
+            _ => {}
+        }
+    }
+    f
 }
 
 #[cfg(test)]

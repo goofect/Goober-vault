@@ -368,10 +368,10 @@ impl Vault {
             return None;
         }
 
-        if let Ok(entry) = self.lookup(name) {
-            if entry.kind == EntryKind::Attachment {
-                return Some(entry);
-            }
+        if let Ok(entry) = self.lookup(name)
+            && entry.kind == EntryKind::Attachment
+        {
+            return Some(entry);
         }
 
         let with_ext = if is_note(Path::new(name)) {

@@ -229,7 +229,6 @@ function parseAttributes(text: string): Record<string, string> {
 }
 
 const CALLOUT = /^\[!([A-Za-z0-9_-]+)\][+-]?[ \t]*/;
-const BLOCK_ID = /(?:^|\s)(\^[A-Za-z0-9-]+)\s*$/;
 
 /** Front matter end (0 when the note has none). */
 export function frontmatterEnd(state: EditorState): number {
@@ -299,6 +298,7 @@ export function buildDecorations(
           case "WikilinkMark":
           case "FootnoteMark": {
             const parent = node.parent!;
+            if (parent.name === "FootnoteDefinition") return;
             if (!isActive(parent.from, parent.to)) add(node.from, node.to, hide);
             return;
           }
@@ -317,12 +317,20 @@ export function buildDecorations(
           case "Tag":
             add(node.from, node.to, markClass("cm-lp-tag"));
             return false;
+          case "BlockId": // stays visible, but quiet
+            add(node.from, node.to, markClass("cm-lp-blockid"));
+            return false;
           case "FootnoteRef":
             add(node.from, node.to, markClass("cm-lp-footnote"));
             return;
-          case "LinkReference":
-            if (doc.sliceString(node.from, node.from + 2) === "[^") addLine(node.from, "cm-lp-footnote-def");
-            return false;
+          case "FootnoteDefinition": {
+            // The label stays as written ("[^1]:"); the text after it is drawn as usual.
+            addLine(node.from, "cm-lp-footnote-def");
+            const marks = node.getChildren("FootnoteMark");
+            const labelEnd = marks.length > 1 ? marks[1].to : node.from;
+            add(node.from, labelEnd, markClass("cm-lp-footnote"));
+            return;
+          }
           case "InlineMath":
             if (isActive(node.from, node.to)) add(node.from, node.to, markClass("cm-lp-math-source"));
             else add(node.from, node.to, Decoration.replace({ widget: new MathWidget(doc.sliceString(node.from + 1, node.to - 1)) }));
@@ -523,18 +531,6 @@ export function buildDecorations(
         add(tag.from, tag.to, hide);
       }
     }
-  }
-
-  // Block ids at the end of a paragraph line (`^id`) stay visible but quiet.
-  for (const { from, to } of ranges) {
-    eachLine(Math.max(from, fm), to, (l) => {
-      if (codeLines.has(l.number) || (fm > 0 && l.from <= fm)) return;
-      const m = BLOCK_ID.exec(l.text);
-      if (m) {
-        const at = l.from + l.text.lastIndexOf(m[1]);
-        add(at, at + m[1].length, markClass("cm-lp-blockid"));
-      }
-    });
   }
 
   return Decoration.set(out, true);

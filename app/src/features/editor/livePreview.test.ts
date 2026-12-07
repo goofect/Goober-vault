@@ -131,6 +131,12 @@ describe("live preview", () => {
     expect(markClasses("Text %%hidden note%% more")).toContain("cm-lp-comment");
     expect(seen("A claim.[^1]\n\n[^1]: The source.")).toBe("A claim.1\n\n[^1]: The source.");
     expect(lineClasses("A[^1]\n\n[^1]: Source.", 3)).toContain("cm-lp-footnote-def");
+    expect(markClasses("[^1]: see #ref")).toContain("cm-lp-tag");
+  });
+
+  it("marks block IDs only at the end of a block", () => {
+    expect(markClasses("Para ^p1")).toContain("cm-lp-blockid");
+    expect(markClasses("Line ^no\nmore")).not.toContain("cm-lp-blockid");
   });
 
   it("draws inline math, and leaves dollar amounts alone", () => {

@@ -1,0 +1,302 @@
+{
+  "about": "Shared syntax facts. The Rust core (comrak, crates/core) and the editor (Lezer, app/src/features/editor) must both report exactly these for each note. Rules: docs/obsidian-syntax.md. A missing list means none. links are [kind, target] with kind wikilink | embed | markdown; headings are [level, text]; block_ids are [id, kind of the block the ID names].",
+  "cases": [
+    {
+      "name": "wikilinks, aliases and fragments",
+      "markdown": "See [[Note]], [[Folder/Other|the other]] and [[Plan#Goals]] or [[Plan#^block]].",
+      "links": [
+        [
+          "wikilink",
+          "Note"
+        ],
+        [
+          "wikilink",
+          "Folder/Other"
+        ],
+        [
+          "wikilink",
+          "Plan#Goals"
+        ],
+        [
+          "wikilink",
+          "Plan#^block"
+        ]
+      ]
+    },
+    {
+      "name": "embeds",
+      "markdown": "![[diagram.png]]\n\n![[Note#Section|shown]]",
+      "links": [
+        [
+          "embed",
+          "diagram.png"
+        ],
+        [
+          "embed",
+          "Note#Section"
+        ]
+      ]
+    },
+    {
+      "name": "markdown links: only local ones count",
+      "markdown": "[a](Note.md) [b](Notes%20app.md#Index) [c](https://example.com) [d](#local) [e](mailto:a@b.c) ![i](img.png) ![j](https://x.example/y.png)",
+      "links": [
+        [
+          "markdown",
+          "Note.md"
+        ],
+        [
+          "markdown",
+          "Notes%20app.md#Index"
+        ],
+        [
+          "embed",
+          "img.png"
+        ]
+      ]
+    },
+    {
+      "name": "no links in code",
+      "markdown": "`[[No]]` and\n\n```\n[[No]] #no\n```\n\n    [[Indented]]\n\n[[Yes]]",
+      "links": [
+        [
+          "wikilink",
+          "Yes"
+        ]
+      ]
+    },
+    {
+      "name": "no links or tags in comments",
+      "markdown": "Text %%[[Hidden]] #hidden%% [[Shown]] #shown <!-- [[Html]] #html -->",
+      "links": [
+        [
+          "wikilink",
+          "Shown"
+        ]
+      ],
+      "tags": [
+        "shown"
+      ]
+    },
+    {
+      "name": "no links in math",
+      "markdown": "Inline $[[x]]$ and\n\n$$\n[[y]]\n$$\n\n[[Shown]]",
+      "links": [
+        [
+          "wikilink",
+          "Shown"
+        ]
+      ]
+    },
+    {
+      "name": "front matter is properties, not body",
+      "markdown": "---\nup: \"[[Parent]]\"\ntags: [a]\n---\n[[Body]] #inline",
+      "links": [
+        [
+          "wikilink",
+          "Body"
+        ]
+      ],
+      "tags": [
+        "inline"
+      ]
+    },
+    {
+      "name": "tags",
+      "markdown": "#tag #nested/tag #with-dash #under_score #über #v2",
+      "tags": [
+        "tag",
+        "nested/tag",
+        "with-dash",
+        "under_score",
+        "über",
+        "v2"
+      ]
+    },
+    {
+      "name": "not tags",
+      "markdown": "Not tags: #123, a#b, x # y, `#code`, [x](y.md#z), [[Note#Heading]], \\#escaped",
+      "links": [
+        [
+          "markdown",
+          "y.md#z"
+        ],
+        [
+          "wikilink",
+          "Note#Heading"
+        ]
+      ]
+    },
+    {
+      "name": "tags at line start, in brackets, in lists, before punctuation",
+      "markdown": "#start of a line\n(#paren) and [#square]\n\n- #item\n\nDone #one. And #two, and #three!",
+      "tags": [
+        "start",
+        "paren",
+        "square",
+        "item",
+        "one",
+        "two",
+        "three"
+      ]
+    },
+    {
+      "name": "headings",
+      "markdown": "# One\n\n## Two **bold**\n\nSetext\n===\n\n### Three ###\n\n#### Four with `code`",
+      "headings": [
+        [
+          1,
+          "One"
+        ],
+        [
+          2,
+          "Two bold"
+        ],
+        [
+          1,
+          "Setext"
+        ],
+        [
+          3,
+          "Three"
+        ],
+        [
+          4,
+          "Four with code"
+        ]
+      ]
+    },
+    {
+      "name": "block ids end a block",
+      "markdown": "Para one. ^p1\n\n- item ^li\n\n| a |\n| - |\n| 1 |\n\n^tbl\n\nLine ^notid\nmore",
+      "block_ids": [
+        [
+          "p1",
+          "paragraph"
+        ],
+        [
+          "li",
+          "list_item"
+        ],
+        [
+          "tbl",
+          "table"
+        ]
+      ]
+    },
+    {
+      "name": "block ids in quotes, headings and after lists",
+      "markdown": "# Title ^h\n\n> quoted ^q\n\n- one\n- two\n\n^lst\n\n```\ncode ^no\n```",
+      "headings": [
+        [
+          1,
+          "Title"
+        ]
+      ],
+      "block_ids": [
+        [
+          "h",
+          "heading"
+        ],
+        [
+          "q",
+          "quote"
+        ],
+        [
+          "lst",
+          "list"
+        ]
+      ]
+    },
+    {
+      "name": "callouts",
+      "markdown": "> [!note] Title\n> body\n\n> [!WARNING]- Folded\n> x\n\n> plain quote",
+      "callouts": [
+        "note",
+        "warning"
+      ]
+    },
+    {
+      "name": "footnotes are not links or tags",
+      "markdown": "A claim.[^1]\n\n[^1]: The source, see #ref and [[Source]].",
+      "links": [
+        [
+          "wikilink",
+          "Source"
+        ]
+      ],
+      "tags": [
+        "ref"
+      ]
+    },
+    {
+      "name": "tags and links in tables, quotes and callouts",
+      "markdown": "| a | b |\n| - | - |\n| #cell | [[In table]] |\n\n> #quoted [[Quoted]]\n\n> [!tip] #titled\n> [[In callout]]",
+      "links": [
+        [
+          "wikilink",
+          "In table"
+        ],
+        [
+          "wikilink",
+          "Quoted"
+        ],
+        [
+          "wikilink",
+          "In callout"
+        ]
+      ],
+      "tags": [
+        "cell",
+        "quoted",
+        "titled"
+      ],
+      "callouts": [
+        "tip"
+      ]
+    },
+    {
+      "name": "links with spaces, angle brackets and emphasis around them",
+      "markdown": "**[[Bold link]]** _[x](<My note.md>)_ ==#marked== ~~[[Gone]]~~ **#bold**",
+      "links": [
+        [
+          "wikilink",
+          "Bold link"
+        ],
+        [
+          "markdown",
+          "My note.md"
+        ],
+        [
+          "wikilink",
+          "Gone"
+        ]
+      ],
+      "tags": [
+        "marked",
+        "bold"
+      ]
+    },
+    {
+      "name": "tags are not inside words, urls or html",
+      "markdown": "https://example.com/#anchor <span>#inspan</span> C# and issue#4 and <https://x.y/#z>",
+      "tags": [
+        "inspan"
+      ]
+    },
+    {
+      "name": "nested lists keep their own block ids",
+      "markdown": "1. first ^one\n   - inner ^two\n2. second",
+      "block_ids": [
+        [
+          "one",
+          "list_item"
+        ],
+        [
+          "two",
+          "list_item"
+        ]
+      ]
+    }
+  ]
+}
