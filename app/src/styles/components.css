@@ -140,6 +140,22 @@
   .note-pane { @apply flex flex-col min-h-0 min-w-0; }
 
   .empty { @apply p-6 text-fg-muted; }
+
+  /* No folder open: one centred message and its one action. */
+  .welcome { @apply flex flex-col items-center justify-center gap-3 h-full p-6 text-center; }
+  .welcome > .lucide { @apply text-fg-muted; width: 32px; height: 32px; stroke-width: 1.5; }
+  .welcome-title { @apply m-0 text-base font-semibold; }
+  .welcome-text { @apply m-0 text-fg-muted; max-width: 44ch; }
+
+  .button {
+    @apply inline-flex items-center gap-2 px-3 bg-bg text-fg border border-line rounded-md font-ui cursor-pointer;
+    height: var(--button-height);
+  }
+  .button[data-kind="primary"] { @apply bg-accent border-accent; color: var(--bg); }
+  @media (any-hover: hover) {
+    .button:hover { @apply bg-bg-raised; }
+    .button[data-kind="primary"]:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
+  }
   .link-button {
     @apply inline-flex items-center gap-1 p-0 bg-transparent border-0 text-accent font-ui underline cursor-pointer;
   }

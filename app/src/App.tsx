@@ -9,7 +9,7 @@ export function App() {
     <div
       class="app"
       aria-busy={state.opening}
-      data-sidebar={sidebarHidden() ? "hidden" : undefined}
+      data-sidebar={sidebarHidden() || !state.info ? "hidden" : undefined}
       style={{ "--sidebar-width": `${sidebarWidth()}px` }}
     >
       <Sidebar />

@@ -87,7 +87,7 @@ function TagList() {
 /** The folder's name (click to open another), the search field, and files or tags. */
 export function Sidebar() {
   return (
-    <nav class="sidebar" aria-label={state.info?.name ?? "Folder"} hidden={hidden()}>
+    <nav class="sidebar" aria-label={state.info?.name ?? "Folder"} hidden={hidden() || !state.info}>
       <header class="sidebar-head">
         <button class="vault-switch" title="Open another folder (Mod+O)" onClick={() => void pickAndOpenFolder()}>
           <span class="vault-switch-name">{state.info?.name ?? "Open folder"}</span>

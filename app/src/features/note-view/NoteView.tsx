@@ -4,6 +4,7 @@ import { Editor, type EmbedContent, hostBackend, type ImageSource, type Suggesti
 import { followLink, notePathChanged, pickAndOpenFolder, runSearch, state } from "../../state/vault";
 import { renameFromTitle, titleFocus } from "../file-tree/actions";
 import { Backlinks } from "../backlinks/Backlinks";
+import { FolderOpenIcon } from "../icons";
 
 /** Markdown link destinations may be percent-encoded; wikilinks are not. */
 function linkTarget(raw: string): string {
@@ -55,10 +56,12 @@ export function NoteView() {
       <Show
         when={state.info}
         fallback={
-          <div class="empty">
-            <p>No folder open.</p>
-            <button class="link-button" onClick={() => void pickAndOpenFolder()}>
-              Open folder
+          <div class="welcome">
+            <FolderOpenIcon aria-hidden="true" />
+            <h1 class="welcome-title">No folder open</h1>
+            <p class="welcome-text">Open a folder of Markdown notes, such as an Obsidian vault. Notes stay as files in that folder.</p>
+            <button class="button" data-kind="primary" onClick={() => void pickAndOpenFolder()}>
+              Open folder…
             </button>
           </div>
         }
