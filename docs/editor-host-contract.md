@@ -32,8 +32,10 @@ Code: `app/src/features/editor/`. The editor calls the host only through `Editor
   settles; an event whose hash equals the new base is ignored.
 - **Missed events:** the editor calls `check` when the window regains focus.
 - **Deleted or moved on disk:** conflict "removed"; text is kept, *Copy my text* offered.
-- **Byte-exact round trip:** the editor uses the file's own line separator (`\r\n`, `\r`
-  or `\n`). Notes with mixed line endings, and `lossy` notes, open read-only.
+- **Byte-exact round trip:** the editor presents LF-normalized text, while revision-checked
+  edits preserve untouched bytes, each existing line ending, and a UTF-8 BOM. New line
+  breaks use the source's dominant terminator. Mixed line endings remain editable;
+  `lossy` notes open read-only. LF conversion requires the explicit normalize action.
 
 ## Resolved Host decisions
 
@@ -386,8 +388,23 @@ Rust: `SchemaState` is an enum with `#[serde(rename_all = "snake_case")]`, `Sche
 has a `severity` enum with the same attribute, and `SchemaStatus` and `SchemaOutcome`
 (`#[serde(tag = "outcome", rename_all = "snake_case")]`) mirror the TS field for field.
 
+## Stage 2 source-edit Host API — implemented
+
+| Name | Input | Output | Errors | Guarantee |
+| --- | --- | --- | --- | --- |
+| `noteSaveEdits` | Vault-relative note path, sequential `SourceEdit` batches, base revision | `SaveOutcome` | Stale revision returns `conflict`; invalid UTF-8 or source boundaries return `unsafe_patch` | Saves only when the disk still has the base revision; every batch is mapped from a fresh immutable map and untouched bytes are preserved. |
+| `noteApplyEdits` | Exact source text and sequential `SourceEdit` batches | Exact updated source text | Invalid UTF-8 or source boundaries return `unsafe_patch` | Applies the same revision-by-revision mapping without writing a vault file, for draft recovery and explicit overwrite. |
+
+## Stage 2 property inspector Host API — implemented
+
+| Name | Input | Output | Errors | Guarantee |
+| --- | --- | --- | --- | --- |
+| `propertyInspector` | Note path, optional cursor line, optional file/block scope | Revision, selected scope, breadcrumb, schema fields, effective properties, diagnostics | Missing note or a block outside the note returns a typed host error | The revision and indexed property rows describe the same published index snapshot. |
+| `propertyPatch` | Note path, base revision, file/block scope, declared field key, add/set/remove patch | `SaveOutcome` | Stale revision returns `conflict`; duplicate values or unsafe spans return `unsafe_patch` | Edits only the requested scope through a revision-checked patch; schema diagnostics never reject the save. |
+| `propertyPromote` | Note path, base revision, scope, field key, expected app-property heads | `SaveOutcome` | Stale note or catalog heads return conflict; a missing app value returns a catalog error | Markdown is saved before the app value is retired; if retirement fails, the copied Markdown value remains and the catalog value is retained for recovery. |
+| `propertyDemote` | Note path, base revision, scope, field key, expected app-property heads | `SaveOutcome` | Stale note or catalog heads return conflict; duplicate or missing Markdown values return `unsafe_patch` | The app value is recorded before Markdown is removed; if the Markdown patch fails, the app value remains available for recovery. |
+
 ### Later round
 
-Not needed by the UI yet: `blockMoveDiscard`. Once the inspector is built, document
-`propertyEffective`, `propertyApp*`, `propertyPatch` and `taskToggle` here. The consumer's
-rules: `base` is a file revision, and controls are disabled while the note is dirty.
+Not needed by the UI yet: `blockMoveDiscard`. The consumer's rules: `base` is a file
+revision, and inspector controls are disabled while the note is dirty.

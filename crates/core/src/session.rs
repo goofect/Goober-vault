@@ -45,6 +45,19 @@ const MAX_DELAY: Duration = Duration::from_millis(1000);
 const IDLE_CHECKPOINT_INTERVAL: Duration = Duration::from_secs(30);
 const WRITE_RETRIES: u32 = 3;
 
+fn property_entity(path: &str, target: &PropertyTarget) -> String {
+    match target {
+        PropertyTarget::File => path.to_string(),
+        PropertyTarget::Block(id) => id.clone(),
+    }
+}
+
+fn sorted_heads(heads: &[String]) -> Vec<String> {
+    let mut sorted = heads.to_vec();
+    sorted.sort();
+    sorted
+}
+
 /// Everything the UI is told about the vault. Typed domain events only: no SQL, no
 /// query subscriptions.
 #[derive(Debug, Clone, Serialize, TS)]
@@ -1579,6 +1592,19 @@ impl VaultSession {
             .effective_properties(block_id)
     }
 
+    pub fn property_inspector(
+        &self,
+        path: &str,
+        line: Option<u32>,
+        target: Option<crate::metadata::PropertyTarget>,
+    ) -> Result<crate::metadata::PropertyInspector> {
+        self.shared
+            .reader
+            .lock()
+            .unwrap()
+            .property_inspector(path, line, target)
+    }
+
     /// Has the note changed on disk since `base` was read? Reads and hashes the file now;
     /// does not depend on the watcher.
     pub fn check_note(&self, path: &str, base: &Revision) -> Result<NoteState> {
@@ -1665,6 +1691,125 @@ impl VaultSession {
             patch,
         )?;
         self.finish_edit(path, base, edit)
+    }
+
+    pub fn promote_property(
+        &self,
+        path: &str,
+        base: &Revision,
+        target: crate::metadata::PropertyTarget,
+        key: &str,
+        expected_heads: &[String],
+    ) -> Result<SaveOutcome> {
+        let _save = self.shared.save_lock.lock().unwrap();
+        self.shared.catalog.refresh()?;
+        let entity = property_entity(path, &target);
+        let state = self.shared.catalog.app_property(&entity, key);
+        if state.conflicted || sorted_heads(&state.heads) != sorted_heads(expected_heads) {
+            return Err(Error::Catalog("app-property revision conflict".into()));
+        }
+        let value = state.value.clone().ok_or_else(|| {
+            Error::Catalog("the app-backed property has no value to promote".into())
+        })?;
+        let edit = crate::metadata::patch_property(
+            &self.vault(),
+            &self.shared.catalog,
+            path,
+            base,
+            target,
+            key,
+            crate::metadata::PropertyPatch::Add(value),
+        )?;
+        let outcome = self.finish_edit(path, base, edit)?;
+        if matches!(outcome, SaveOutcome::Saved { .. }) {
+            match self
+                .shared
+                .catalog
+                .retire_app_property(&entity, key, expected_heads)
+            {
+                Ok(_) => self.enqueue(Job::Reconcile),
+                Err(error) => {
+                    (self.shared.sink)(vec![VaultEvent::IndexFailed {
+                        message: format!(
+                            "'{key}' was copied into Markdown, but the app value could not be retired: {error}"
+                        ),
+                    }]);
+                    self.enqueue(Job::Reconcile);
+                }
+            }
+        }
+        Ok(outcome)
+    }
+
+    pub fn demote_property(
+        &self,
+        path: &str,
+        base: &Revision,
+        target: crate::metadata::PropertyTarget,
+        key: &str,
+        expected_heads: &[String],
+    ) -> Result<SaveOutcome> {
+        let _save = self.shared.save_lock.lock().unwrap();
+        let vault = self.vault();
+        let file = vault.read_note(path)?;
+        if file.revision.hash != base.hash {
+            return Ok(SaveOutcome::Conflict {
+                disk: file.revision,
+            });
+        }
+        let source = file
+            .text()
+            .ok_or_else(|| Error::InvalidEncoding(path.to_string()))?;
+        let analysis = crate::markdown::analyze(source);
+        let block_ids = self
+            .shared
+            .reader
+            .lock()
+            .unwrap()
+            .blocks(path)?
+            .blocks
+            .into_iter()
+            .map(|block| block.block.block_id)
+            .collect::<Vec<_>>();
+        let metadata = crate::metadata::extract_properties(source, &analysis, &block_ids);
+        let direct = metadata
+            .properties
+            .iter()
+            .filter(|property| {
+                property.key.eq_ignore_ascii_case(key)
+                    && property.origin != crate::metadata::PropertyOrigin::Catalog
+                    && match &target {
+                        crate::metadata::PropertyTarget::File => property.block_id.is_none(),
+                        crate::metadata::PropertyTarget::Block(id) => {
+                            property.block_id.as_deref() == Some(id)
+                        }
+                    }
+            })
+            .collect::<Vec<_>>();
+        if direct.len() != 1 || direct[0].conflicted {
+            return Err(Error::UnsafePatch(format!(
+                "property '{key}' must have one non-conflicted Markdown value to demote"
+            )));
+        }
+        let entity = property_entity(path, &target);
+        self.shared.catalog.set_app_property(
+            &entity,
+            key,
+            direct[0].value.clone(),
+            expected_heads,
+        )?;
+        let edit = crate::metadata::patch_property(
+            &vault,
+            &self.shared.catalog,
+            path,
+            base,
+            target,
+            key,
+            crate::metadata::PropertyPatch::Remove,
+        )?;
+        let outcome = self.finish_edit(path, base, edit)?;
+        self.enqueue(Job::Reconcile);
+        Ok(outcome)
     }
 
     pub fn toggle_task(&self, path: &str, base: &Revision, block_id: &str) -> Result<SaveOutcome> {
@@ -1870,6 +2015,32 @@ impl VaultSession {
             self.report_identity_failure(path, error);
         }
         Ok(edit.outcome)
+    }
+
+    /// Applies editor changes through a map built from the exact current source revision.
+    /// Each batch is one CodeMirror transaction; its ranges refer to the document produced
+    /// by the preceding batch. The offset map is rebuilt between batches and never mutated.
+    pub fn save_note_edits(
+        &self,
+        path: &str,
+        batches: &[Vec<crate::source_offset::SourceEdit>],
+        base: &Revision,
+    ) -> Result<SaveOutcome> {
+        let file = self.vault().read_note(path)?;
+        if file.revision.hash != base.hash {
+            return Ok(SaveOutcome::Conflict {
+                disk: file.revision,
+            });
+        }
+        let source = file
+            .text()
+            .ok_or_else(|| Error::InvalidEncoding(path.to_string()))?
+            .to_string();
+        let source =
+            crate::source_offset::apply_editor_batches(&source, batches).map_err(|error| {
+                Error::UnsafePatch(format!("editor changes cannot be mapped safely: {error}"))
+            })?;
+        self.save_note(path, &source, base)
     }
 
     fn report_identity_failure(&self, path: &str, error: impl std::fmt::Display) {
@@ -2222,6 +2393,59 @@ mod tests {
 
         let outside = tempfile::tempdir().unwrap();
         assert!(index_sync_root_diagnostic(outside.path(), &[root.path().to_path_buf()]).is_none());
+    }
+
+    #[test]
+    fn schema_validation_diagnostics_do_not_block_revision_checked_saves() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join("A.md"),
+            "---\nkind: item\namount: 1\n---\nBody.\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/item.json"),
+            r#"{
+              "$id":"item",
+              "x-notes":{"match":[{"property":"kind","equals":"item"}]},
+              "type":"object",
+              "required":["amount"],
+              "properties":{"amount":{"type":"number","minimum":10}}
+            }"#,
+        )
+        .unwrap();
+        let (_index, session, events) = open(&dir);
+        let file = session.vault().read_note("A.md").unwrap();
+        assert!(matches!(
+            session
+                .save_note(
+                    "A.md",
+                    "---\nkind: item\namount: 2\n---\nBody.\n",
+                    &file.revision
+                )
+                .unwrap(),
+            SaveOutcome::Saved { .. }
+        ));
+
+        loop {
+            let batch = events
+                .recv_timeout(Duration::from_secs(5))
+                .expect("saved revision is indexed");
+            if batch
+                .iter()
+                .any(|event| matches!(event, VaultEvent::NoteSaved { path, .. } if path == "A.md"))
+            {
+                break;
+            }
+        }
+        let inspector = session.property_inspector("A.md", None, None).unwrap();
+        assert!(
+            inspector
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.key.as_deref() == Some("amount"))
+        );
     }
 
     #[test]

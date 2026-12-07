@@ -1,0 +1,92 @@
+// @vitest-environment jsdom
+import { render } from "solid-js/web";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const host = vi.hoisted(() => ({
+  propertyInspector: vi.fn(),
+  propertyPatch: vi.fn(),
+  propertyPromote: vi.fn(),
+  propertyDemote: vi.fn(),
+  appProperty: vi.fn(),
+  setAppProperty: vi.fn(),
+}));
+vi.mock("../../host", () => ({ host }));
+
+import { PropertyInspector } from "./PropertyInspector";
+
+const revision = { size: 10, mtime_ms: 1, hash: "base" };
+const target = { scope: "block", block_id: "b2" } as const;
+const snapshot = {
+  revision,
+  target,
+  breadcrumb: [
+    { target: { scope: "file" }, label: "A.md" },
+    { target: { scope: "block", block_id: "b1" }, label: "Heading" },
+    { target, label: "list_item · 8" },
+  ],
+  fields: [
+    { key: "title", value_type: "text", enum_values: [], minimum: null, maximum: null, storage: "markdown", placement: "inline", widget: null },
+    { key: "score", value_type: "number", enum_values: [], minimum: 1, maximum: 5, storage: "markdown", placement: "inline", widget: null },
+  ],
+  properties: [
+    { key: "title", value_type: "text", value: "Local", source_block_id: "b2", origin: "line", inheritance_depth: 0, conflicted: false, diagnostics: [] },
+    { key: "score", value_type: "number", value: 3, source_block_id: "b1", origin: "line", inheritance_depth: 1, conflicted: false, diagnostics: [] },
+  ],
+  diagnostics: [],
+};
+
+let root: HTMLDivElement;
+let dispose: (() => void) | undefined;
+
+async function mount(disabled = false) {
+  root = document.createElement("div");
+  document.body.append(root);
+  dispose = render(() => <PropertyInspector path="A.md" line={8} indexVersion={1} disabled={() => disabled} />, root);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  host.propertyInspector.mockResolvedValue(snapshot);
+  host.propertyPatch.mockResolvedValue({ outcome: "saved", revision });
+});
+afterEach(() => {
+  dispose?.();
+  root?.remove();
+});
+
+describe("PropertyInspector", () => {
+  it("shows a scope breadcrumb and keeps inherited values collapsed with a source pill", async () => {
+    await mount();
+    expect(host.propertyInspector).toHaveBeenCalledWith("A.md", 8, undefined);
+    const nav = root.querySelector('[aria-label="Property scope"]')!;
+    expect(nav.textContent).toContain("Heading");
+    const inherited = root.querySelector(".property-inspector-inherited") as HTMLDetailsElement;
+    expect(inherited.open).toBe(false);
+    expect(inherited.textContent).toContain("score");
+    expect(inherited.textContent).toContain("Heading");
+    expect(root.querySelectorAll(".property-inspector-add")).toHaveLength(1);
+  });
+
+  it("adds a declared field through the revision-checked patcher", async () => {
+    await mount();
+    const add = root.querySelector<HTMLSelectElement>('[aria-label="Add property"]')!;
+    add.value = "score";
+    add.dispatchEvent(new Event("change", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(host.propertyPatch).toHaveBeenCalledWith(
+      "A.md",
+      revision,
+      target,
+      "score",
+      { kind: "add", value: 3 },
+    );
+  });
+
+  it("disables controls while the editor has unsaved changes", async () => {
+    await mount(true);
+    expect(root.querySelector<HTMLInputElement>('[aria-label="title"]')!.disabled).toBe(true);
+    expect(root.querySelector<HTMLSelectElement>('[aria-label="Add property"]')!.disabled).toBe(true);
+    expect(host.propertyPatch).not.toHaveBeenCalled();
+  });
+});

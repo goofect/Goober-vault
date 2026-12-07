@@ -3,13 +3,40 @@
 
 use std::ops::Range;
 
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use ts_rs::TS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LineTerminator {
     Lf,
     CrLf,
     Cr,
+}
+
+/// One change in CodeMirror's LF-normalized UTF-16 document coordinates.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SourceEdit {
+    pub from: u32,
+    pub to: u32,
+    pub insert: String,
+}
+
+/// Applies a sequence of editor transactions to exact source text. Each transaction is
+/// mapped from a fresh immutable offset map for the source produced by the previous one.
+pub fn apply_editor_batches(
+    source: &str,
+    batches: &[Vec<SourceEdit>],
+) -> Result<String, OffsetMapError> {
+    let mut current = source.to_string();
+    for batch in batches {
+        if batch.is_empty() {
+            continue;
+        }
+        let offsets = SourceOffsetMap::new(current.as_bytes())?;
+        current = offsets.apply_editor_edits(batch)?;
+    }
+    Ok(current)
 }
 
 impl LineTerminator {
@@ -274,6 +301,36 @@ impl SourceOffsetMap {
         Ok(output)
     }
 
+    /// Applies one CodeMirror transaction. Its ranges are all expressed against this
+    /// immutable map's revision, so changes are checked together and written from right
+    /// to left to keep every earlier source offset stable.
+    pub fn apply_editor_edits(&self, edits: &[SourceEdit]) -> Result<String, OffsetMapError> {
+        let mut ordered = edits.to_vec();
+        ordered.sort_by_key(|edit| (edit.from, edit.to));
+        for edit in &ordered {
+            if edit.from > edit.to {
+                return Err(OffsetMapError::ReversedRange);
+            }
+        }
+        for pair in ordered.windows(2) {
+            if pair[0].to > pair[1].from || pair[0].from == pair[1].from && pair[0].to == pair[1].to
+            {
+                return Err(OffsetMapError::ReversedRange);
+            }
+        }
+        ordered.reverse();
+
+        let mut output = self.source.clone();
+        for edit in ordered {
+            let start = self.source_byte_from_editor_utf16(edit.from as usize)?;
+            let end = self.source_byte_from_editor_utf16(edit.to as usize)?;
+            let normalized = edit.insert.replace("\r\n", "\n").replace('\r', "\n");
+            let replacement = normalized.replace('\n', self.dominant.text());
+            output.replace_range(start..end, &replacement);
+        }
+        Ok(output)
+    }
+
     /// Applies an edit described by byte offsets into the exact source revision. Both
     /// boundaries must map to editor positions, so UTF-8 interiors and the middle of a
     /// CRLF pair are rejected before any bytes are changed.
@@ -400,5 +457,49 @@ mod tests {
             map.apply_source_edit(8..9, "x"),
             Err(OffsetMapError::NotCharacterBoundary)
         );
+    }
+
+    #[test]
+    fn transaction_edits_and_later_revisions_preserve_untouched_terminators() {
+        let original = "\u{feff}alpha\r\nbeta\ncharlie\r";
+        let first = SourceOffsetMap::new(original.as_bytes()).unwrap();
+        let first_hash = first.revision_hash().to_string();
+        let after_transaction = first
+            .apply_editor_edits(&[
+                SourceEdit {
+                    from: 0,
+                    to: 5,
+                    insert: "ALPHA".into(),
+                },
+                SourceEdit {
+                    from: 11,
+                    to: 18,
+                    insert: "Charlie".into(),
+                },
+            ])
+            .unwrap();
+        assert_eq!(after_transaction, "\u{feff}ALPHA\r\nbeta\nCharlie\r");
+        assert_eq!(first.source_text(), original);
+        assert_eq!(first.revision_hash(), first_hash);
+
+        let next_revision = SourceOffsetMap::new(after_transaction.as_bytes()).unwrap();
+        let after_multiline_edit = next_revision
+            .apply_editor_edits(&[SourceEdit {
+                from: 6,
+                to: 10,
+                insert: "B\nB2".into(),
+            }])
+            .unwrap();
+        assert_eq!(after_multiline_edit, "\u{feff}ALPHA\r\nB\nB2\nCharlie\r");
+
+        let final_map = SourceOffsetMap::new(after_multiline_edit.as_bytes()).unwrap();
+        let final_source = final_map
+            .apply_editor_edits(&[SourceEdit {
+                from: 11,
+                to: 18,
+                insert: "CHARLIE".into(),
+            }])
+            .unwrap();
+        assert_eq!(final_source, "\u{feff}ALPHA\r\nB\nB2\nCHARLIE\r");
     }
 }

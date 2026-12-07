@@ -21,6 +21,33 @@
 .editor-status[data-state="conflict"],
 .editor-status[data-state="error"] { @apply text-danger; }
 
+.property-inspector-shell { @apply px-6 border-b border-line font-ui; }
+.property-inspector-shell > summary { @apply py-2 text-fg-muted cursor-pointer; }
+.property-inspector { @apply grid gap-2 pb-3 text-fg; }
+.property-inspector-head { @apply flex flex-wrap items-center justify-between gap-2; }
+.property-inspector-head h2 { @apply m-0 text-label font-semibold uppercase text-fg-muted; letter-spacing: var(--label-tracking); }
+.property-inspector-head nav { @apply text-fg-muted; }
+.property-inspector-crumb { @apply p-0 bg-transparent border-0 text-fg-muted underline cursor-pointer; }
+.property-inspector-crumb[aria-current="location"] { @apply text-fg no-underline; }
+.property-inspector-list { @apply grid gap-1; }
+.property-inspector-row { @apply grid items-center gap-2; grid-template-columns: minmax(7rem, 1fr) minmax(8rem, 2fr) auto; }
+.property-inspector-key { @apply truncate text-label text-fg-muted; }
+.property-inspector-control,
+.property-inspector-add { @apply min-w-0 px-2 bg-bg-raised border border-line rounded-md text-fg font-ui; min-height: var(--button-height); }
+.property-inspector-control[type="checkbox"] { @apply justify-self-start; accent-color: var(--accent); }
+.property-inspector-source { @apply px-2 py-1 rounded-full bg-selection text-label text-fg-muted; }
+.property-inspector-transfer { @apply px-2 bg-transparent border border-line rounded-md text-label text-fg-muted cursor-pointer; min-height: calc(var(--button-height) - 4px); }
+.property-inspector-transfer:disabled { @apply opacity-50 cursor-not-allowed; }
+.property-inspector-inherited { @apply grid gap-1 text-fg-muted; }
+.property-inspector-inherited > summary { @apply cursor-pointer; }
+.property-inspector-inherited .property-inspector-row { @apply pl-3; }
+.property-inspector-value { @apply min-w-0 truncate text-fg; }
+.property-inspector-muted,
+.property-inspector-message,
+.property-inspector-diagnostics { @apply m-0 text-fg-muted; }
+.property-inspector-message { @apply text-danger; }
+.property-inspector-diagnostics { @apply pl-5; }
+
 .editor-banner {
   @apply flex flex-wrap items-center px-6 bg-danger-bg border-b border-line;
   gap: calc(2 * var(--space)) calc(4 * var(--space));
@@ -189,8 +216,7 @@
 .editor .cm-lp-html-block :is(th, td) { @apply px-2 py-1 border border-line; }
 .editor .cm-lp-html-block summary { @apply cursor-pointer; }
 
-/* Properties: a strip of facets under the title, not a table. Each facet is the name in
-   small capitals and its value; lists are chips. Empty ones are dashed and quiet. */
+/* Front matter preview: a read-only strip; edits go through the schema inspector or YAML. */
 .editor .cm-lp-properties {
   @apply flex flex-wrap items-center gap-2 pb-4 mb-4 border-b border-line font-ui;
   white-space: normal;
@@ -207,6 +233,7 @@
   @apply text-label font-semibold uppercase text-fg-muted mr-1;
   letter-spacing: var(--label-tracking);
 }
+.editor .cm-lp-property-value { @apply min-w-0 text-fg; }
 .editor .cm-lp-facet-value,
 .editor .cm-lp-facet-add,
 .editor .cm-lp-facet-new {

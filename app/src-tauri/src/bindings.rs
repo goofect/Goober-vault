@@ -5,9 +5,10 @@ use std::path::Path;
 use notes_core::catalog::{AppPropertyState, CatalogDeviceState, CatalogSyncState};
 use notes_core::index::{IdentityCandidate, IdentityMatch, IdentityReview};
 use notes_core::metadata::{
-    EffectiveProperty, MetadataDiagnostic, PropertyOrigin, PropertyPatch, PropertyTarget,
-    PropertyType,
+    EffectiveProperty, InspectorField, MetadataDiagnostic, PropertyInspector, PropertyOrigin,
+    PropertyPatch, PropertyScope, PropertyTarget, PropertyType, SchemaDiagnostic,
 };
+use notes_core::source_offset::SourceEdit;
 use notes_core::transfer::{
     BackupOptions, BackupReport, ImportReport, ManifestEntry, TransferItem,
 };
@@ -57,6 +58,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         DiagnosticKind,
         EmbedLoad,
         EffectiveProperty,
+        InspectorField,
         EntryKind,
         HeadingAnchor,
         Hit,
@@ -86,6 +88,8 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         PropertyKey,
         PropertyOrigin,
         PropertyPatch,
+        PropertyInspector,
+        PropertyScope,
         PropertyTarget,
         PropertyType,
         RenameReport,
@@ -97,6 +101,8 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         SchemaState,
         SchemaStatus,
         SchemaStatusDiagnostic,
+        SchemaDiagnostic,
+        SourceEdit,
         SkippedBlockReferrer,
         TagCount,
         TreeEntry,

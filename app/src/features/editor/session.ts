@@ -13,21 +13,16 @@
 //   saved (a conflict) is handed back by close() so it can be restored, never dropped.
 
 import { createSignal, type Accessor } from "solid-js";
-import type { VaultEvent } from "../../host/types";
+import type { SourceEdit, VaultEvent } from "../../host/types";
 import { hostErrorCode, NOT_FOUND_CODES, type EditorBackend, type Revision } from "./contract";
 
 export type ConflictReason = "save_rejected" | "changed_on_disk" | "removed";
 /** Files the editor could not write back byte for byte. */
-export type ReadOnlyReason = "not_utf8" | "mixed_line_endings";
+export type ReadOnlyReason = "not_utf8";
 
-/** The file's one line separator, or null when it mixes them. Files without line breaks use "\n". */
-export function lineSeparatorOf(text: string): string | null {
-  const crlf = (text.match(/\r\n/g) ?? []).length;
-  const cr = (text.match(/\r(?!\n)/g) ?? []).length;
-  const lf = (text.match(/(?<!\r)\n/g) ?? []).length;
-  const kinds = [crlf && "\r\n", cr && "\r", lf && "\n"].filter(Boolean) as string[];
-  if (kinds.length > 1) return null;
-  return kinds[0] ?? "\n";
+/** CodeMirror sees LF line breaks and omits the UTF-8 BOM; Rust maps edits to exact bytes. */
+export function editorTextOf(text: string): string {
+  return text.replace(/^\uFEFF/, "").replace(/\r\n|\r/g, "\n");
 }
 
 export type EditorStatus =
@@ -41,8 +36,7 @@ export type EditorStatus =
 
 export interface EditorBuffer {
   getText(): string;
-  /** Replaces the document with text from disk, splitting lines on `lineSeparator` only,
-   *  so getText() returns the same bytes. Must not be reported through noteEdit(). */
+  /** Replaces the LF-normalized editor document. Must not be reported through noteEdit(). */
   replaceText(text: string, lineSeparator: string): void;
   setReadOnly(readOnly: boolean): void;
 }
@@ -63,6 +57,10 @@ export class EditorSession {
   private setDiskText: (t: string | null) => void;
 
   private base: Revision | null = null;
+  /** Exact text at `base`; pending edits stay in CodeMirror UTF-16 coordinates. */
+  private baseSource: string | null = null;
+  private pendingEdits: SourceEdit[][] = [];
+  private untrackedEditGen = 0;
   private editGen = 0;
   private savedGen = 0;
   private inFlight: Promise<void> | null = null;
@@ -87,8 +85,8 @@ export class EditorSession {
   }
 
   /** The text that is not on disk (edits not yet saved, or a conflict), or null. */
-  unsavedText(): string | null {
-    return this.dirty || this.status().kind === "conflict" ? this.buffer.getText() : null;
+  async unsavedText(): Promise<string | null> {
+    return this.dirty || this.status().kind === "conflict" ? this.materializeCurrent() : null;
   }
 
   get baseRevision(): Revision | null {
@@ -107,8 +105,10 @@ export class EditorSession {
   }
 
   /** Called by the view for every change the person makes. */
-  noteEdit(): void {
+  noteEdit(edits?: SourceEdit[]): void {
     this.editGen++;
+    if (edits) this.pendingEdits.push(edits);
+    else this.untrackedEditGen = this.editGen;
     const s = this.status();
     if (s.kind === "clean" || s.kind === "dirty" || s.kind === "error") {
       this.setStatus({ kind: "dirty" });
@@ -188,7 +188,8 @@ export class EditorSession {
         return;
       }
       this.setDiskText(null);
-      await this.runSave(st.state === "changed" ? st.disk : this.base);
+      const exactMine = await this.materializeCurrent();
+      await this.runSave(st.state === "changed" ? st.disk : this.base, exactMine);
     } catch (e) {
       this.fail(e);
     }
@@ -196,7 +197,7 @@ export class EditorSession {
 
   async showDisk(): Promise<void> {
     try {
-      this.setDiskText((await this.backend.read(this.path())).text);
+      this.setDiskText(editorTextOf((await this.backend.read(this.path())).text));
     } catch (e) {
       this.fail(e);
     }
@@ -222,7 +223,7 @@ export class EditorSession {
     };
     if (this.dirty) await this.save();
     while (this.inFlight) await this.inFlight;
-    return this.dirty || this.status().kind === "conflict" ? snapshot : null;
+    return this.dirty || this.status().kind === "conflict" ? this.materializeCurrent(snapshot) : null;
   }
 
   /** Puts back text that close() returned for this note. It is never saved on its own:
@@ -231,7 +232,10 @@ export class EditorSession {
     const kind = this.status().kind;
     if (kind === "loading" || kind === "read_only") return false;
     if (kind !== "conflict" && mine === this.buffer.getText()) return true;
-    this.buffer.replaceText(mine, lineSeparatorOf(mine) ?? "\n");
+    this.baseSource = mine;
+    this.pendingEdits = [];
+    this.untrackedEditGen = 0;
+    this.buffer.replaceText(editorTextOf(mine), "\n");
     this.editGen++;
     if (kind !== "conflict") {
       if (this.base) this.conflict("changed_on_disk", this.base);
@@ -241,9 +245,11 @@ export class EditorSession {
   }
 
   private adoptDisk(text: string, revision: Revision, utf8: boolean): void {
-    const separator = lineSeparatorOf(text);
-    const readOnly: ReadOnlyReason | null = !utf8 ? "not_utf8" : separator === null ? "mixed_line_endings" : null;
-    this.buffer.replaceText(text, separator ?? "\n");
+    const readOnly: ReadOnlyReason | null = !utf8 ? "not_utf8" : null;
+    this.baseSource = text;
+    this.pendingEdits = [];
+    this.untrackedEditGen = 0;
+    this.buffer.replaceText(editorTextOf(text), "\n");
     this.buffer.setReadOnly(readOnly !== null);
     this.base = revision;
     this.savedGen = this.editGen;
@@ -270,17 +276,33 @@ export class EditorSession {
     }
   }
 
-  private runSave(base: Revision): Promise<void> {
+  private async materializeCurrent(fallbackText = this.buffer.getText()): Promise<string> {
+    if (!this.baseSource || this.untrackedEditGen !== 0) return fallbackText;
+    return this.backend.applyEdits(this.baseSource, this.pendingEdits);
+  }
+
+  private runSave(base: Revision, overwriteSource?: string): Promise<void> {
     clearTimeout(this.timer);
     const gen = this.editGen;
     const text = this.buffer.getText();
+    const batches = this.pendingEdits.slice();
+    const batchCount = batches.length;
+    const untrackedAtSnapshot = this.untrackedEditGen !== 0 && this.untrackedEditGen <= gen;
     const path = this.path();
     this.setStatus({ kind: "saving" });
     const attempt = (async () => {
       try {
-        const r = await this.backend.save(path, text, base);
+        const exactSource = overwriteSource ?? (untrackedAtSnapshot || !this.baseSource
+          ? text
+          : await this.backend.applyEdits(this.baseSource, batches));
+        const r = overwriteSource !== undefined || untrackedAtSnapshot || !this.baseSource
+          ? await this.backend.save(path, exactSource, base)
+          : await this.backend.saveEdits(path, batches, base);
         if (r.outcome === "saved") {
           this.base = r.revision;
+          this.baseSource = exactSource;
+          this.pendingEdits.splice(0, batchCount);
+          if (untrackedAtSnapshot && this.untrackedEditGen <= gen) this.untrackedEditGen = 0;
           this.savedGen = gen;
           this.setStatus({ kind: this.dirty ? "dirty" : "clean" });
           if (this.dirty) this.scheduleAutosave();

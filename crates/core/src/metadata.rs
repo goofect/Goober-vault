@@ -23,6 +23,8 @@ pub enum PropertyOrigin {
     Line,
     Span,
     Catalog,
+    Virtual,
+    Default,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -87,6 +89,35 @@ pub struct EffectiveProperty {
     pub diagnostics: Vec<MetadataDiagnostic>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct InspectorField {
+    pub key: String,
+    pub value_type: PropertyType,
+    #[ts(type = "unknown[]")]
+    pub enum_values: Vec<Value>,
+    pub minimum: Option<f64>,
+    pub maximum: Option<f64>,
+    pub storage: String,
+    pub placement: Option<String>,
+    pub widget: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct PropertyScope {
+    pub target: PropertyTarget,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct PropertyInspector {
+    pub revision: Revision,
+    pub target: PropertyTarget,
+    pub breadcrumb: Vec<PropertyScope>,
+    pub fields: Vec<InspectorField>,
+    pub properties: Vec<EffectiveProperty>,
+    pub diagnostics: Vec<SchemaDiagnostic>,
+}
+
 impl PropertyType {
     pub(crate) fn parse(value: &str) -> Option<Self> {
         match value {
@@ -135,6 +166,11 @@ fn parse_value(raw: &str) -> Value {
     let raw = raw.trim();
     if raw.is_empty() {
         return Value::Null;
+    }
+    // `!unset` is a Notes sentinel, not a YAML tag. Preserve it as ordinary text
+    // before the YAML reader can interpret the leading `!` as a tag marker.
+    if raw == "!unset" {
+        return Value::String(raw.to_string());
     }
     if raw.starts_with("[[") && raw.ends_with("]]") {
         return Value::String(raw.to_string());
@@ -580,6 +616,7 @@ pub struct SchemaDiagnostic {
     pub message: String,
     pub schema_id: Option<String>,
     pub key: Option<String>,
+    pub span: Option<ByteSpan>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -729,8 +766,13 @@ pub struct FieldSchema {
     pub maximum: Option<f64>,
     pub storage: String,
     pub merge: String,
+    pub default: Option<Value>,
+    pub placement: Option<String>,
+    pub auto_link: bool,
+    pub canonicalize_aliases: bool,
     pub widget: Option<String>,
     pub mirror: Option<String>,
+    pub relation: bool,
     pub formula: Option<String>,
 }
 
@@ -740,17 +782,31 @@ pub struct ResolvedSchema {
     pub field_sources: BTreeMap<String, String>,
     pub required: HashSet<String>,
     pub matched: Vec<String>,
+    shapes: Vec<(String, Value)>,
+    transitions: Vec<(String, Value)>,
     pub diagnostics: Vec<SchemaDiagnostic>,
 }
 
 #[derive(Debug, Clone)]
 struct SchemaDocument {
     id: String,
-    kind: Option<String>,
-    tags: Vec<String>,
-    folders: Vec<String>,
+    selectors: Vec<MatchSelector>,
+    extends: Vec<String>,
     fields: BTreeMap<String, FieldSchema>,
     required: Vec<String>,
+    shapes: Vec<Value>,
+    transitions: Vec<Value>,
+}
+
+#[derive(Debug, Clone)]
+enum MatchSelector {
+    Property {
+        property: String,
+        operator: String,
+        value: Option<Value>,
+    },
+    Tag(String),
+    Folder(String),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -832,6 +888,7 @@ impl SchemaRegistry {
                         .and_then(|s| s.to_str())
                         .map(|stem| stem.strip_suffix(".schema").unwrap_or(stem).to_string()),
                     key: None,
+                    span: None,
                 }),
             }
         }
@@ -853,6 +910,7 @@ impl SchemaRegistry {
                     message: e.to_string(),
                     schema_id: Some(id),
                     key: None,
+                    span: None,
                 }),
             }
         }
@@ -862,17 +920,18 @@ impl SchemaRegistry {
     }
 
     pub fn resolve(&self, path: &str, properties: &[ExtractedProperty]) -> ResolvedSchema {
-        let note_type = properties
-            .iter()
-            .find(|p| p.block_id.is_none() && p.key.eq_ignore_ascii_case("type") && !p.conflicted)
-            .and_then(|p| p.value.as_str())
-            .map(str::to_string);
+        self.resolve_with_tags(path, properties, &[])
+    }
+
+    pub fn resolve_with_tags(
+        &self,
+        path: &str,
+        properties: &[ExtractedProperty],
+        body_tags: &[String],
+    ) -> ResolvedSchema {
         let mut tags: Vec<String> = properties
             .iter()
-            .filter(|p| {
-                p.block_id.is_none()
-                    && (p.key.eq_ignore_ascii_case("tags") || p.key.eq_ignore_ascii_case("tag"))
-            })
+            .filter(|p| p.block_id.is_none() && p.key.eq_ignore_ascii_case("tags"))
             .flat_map(|p| match &p.value {
                 Value::Array(items) => items
                     .iter()
@@ -887,40 +946,89 @@ impl SchemaRegistry {
             })
             .map(|t| t.trim_start_matches('#').to_lowercase())
             .collect();
+        tags.extend(
+            body_tags
+                .iter()
+                .map(|tag| tag.trim_start_matches('#').to_lowercase()),
+        );
         tags.sort();
         tags.dedup();
-        let mut types: Vec<_> = self
+        let mut property_matches: Vec<_> = self
             .documents
             .iter()
-            .filter(|d| {
-                d.kind
-                    .as_deref()
-                    .is_some_and(|k| note_type.as_deref() == Some(k))
+            .filter(|document| {
+                document.selectors.iter().any(|selector| {
+                    let MatchSelector::Property {
+                        property,
+                        operator,
+                        value,
+                    } = selector
+                    else {
+                        return false;
+                    };
+                    let found = properties.iter().filter(|candidate| {
+                        candidate.block_id.is_none()
+                            && !candidate.conflicted
+                            && candidate.key.eq_ignore_ascii_case(property)
+                    });
+                    match operator.as_str() {
+                        "exists" => {
+                            let expected = value.as_ref().and_then(Value::as_bool).unwrap_or(true);
+                            found.into_iter().next().is_some() == expected
+                        }
+                        "equals" => value.as_ref().is_some_and(|expected| {
+                            found
+                                .into_iter()
+                                .any(|candidate| &candidate.value == expected)
+                        }),
+                        "in" => value
+                            .as_ref()
+                            .and_then(Value::as_array)
+                            .is_some_and(|expected| {
+                                found
+                                    .into_iter()
+                                    .any(|candidate| expected.contains(&candidate.value))
+                            }),
+                        "contains" => value.as_ref().is_some_and(|expected| {
+                            found.into_iter().any(|candidate| match &candidate.value {
+                                Value::Array(values) => values.contains(expected),
+                                Value::String(text) => {
+                                    expected.as_str().is_some_and(|part| text.contains(part))
+                                }
+                                _ => false,
+                            })
+                        }),
+                        _ => false,
+                    }
+                })
             })
             .collect();
-        types.sort_by(|a, b| a.id.cmp(&b.id));
+        property_matches.sort_by(|a, b| a.id.cmp(&b.id));
         let mut tag_matches: Vec<_> = self
             .documents
             .iter()
-            .filter_map(|d| {
-                d.tags
+            .filter(|document| {
+                document
+                    .selectors
                     .iter()
-                    .filter(|tag| tags.contains(&tag.to_lowercase()))
-                    .map(|tag| tag.to_lowercase())
-                    .min()
-                    .map(|tag| (tag, d))
+                    .any(|selector| matches!(selector, MatchSelector::Tag(tag) if tags.contains(&tag.to_lowercase())))
             })
             .collect();
-        tag_matches.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.id.cmp(&b.1.id)));
+        tag_matches.sort_by(|a, b| a.id.cmp(&b.id));
         let mut folder_matches: Vec<_> = self
             .documents
             .iter()
-            .filter_map(|d| {
-                d.folders
+            .filter_map(|document| {
+                document
+                    .selectors
                     .iter()
-                    .filter(|glob| glob_match(glob, path))
-                    .max_by_key(|glob| glob_specificity(glob))
-                    .map(|glob| (glob_specificity(glob), glob.clone(), d))
+                    .filter_map(|selector| match selector {
+                        MatchSelector::Folder(glob) if glob_match(glob, path) => {
+                            Some((glob_specificity(glob), glob.clone(), document))
+                        }
+                        _ => None,
+                    })
+                    .max_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)))
             })
             .collect();
         folder_matches.sort_by(|a, b| {
@@ -929,37 +1037,134 @@ impl SchemaRegistry {
                 .then_with(|| b.0.1.cmp(&a.0.1))
                 .then_with(|| a.2.id.cmp(&b.2.id))
         });
-        let ordered: Vec<&SchemaDocument> = types
+        let ordered: Vec<&SchemaDocument> = property_matches
             .into_iter()
-            .chain(tag_matches.into_iter().map(|(_, d)| d))
+            .chain(tag_matches)
             .chain(folder_matches.into_iter().map(|(_, _, d)| d))
-            .collect();
+            .fold(Vec::new(), |mut ordered, document| {
+                if !ordered
+                    .iter()
+                    .any(|existing: &&SchemaDocument| existing.id == document.id)
+                {
+                    ordered.push(document);
+                }
+                ordered
+            });
         let mut resolved = ResolvedSchema::default();
         for doc in ordered {
-            resolved.matched.push(doc.id.clone());
-            resolved.required.extend(doc.required.iter().cloned());
-            for (key, field) in &doc.fields {
-                if resolved.fields.contains_key(key) {
+            let mut composed = ResolvedSchema::default();
+            self.compose_document(doc, &mut Vec::new(), &mut HashSet::new(), &mut composed);
+            for (key, field) in composed.fields {
+                if resolved.fields.contains_key(&key) {
                     let previous = resolved
                         .field_sources
-                        .get(key)
+                        .get(&key)
                         .cloned()
                         .unwrap_or_else(|| "another schema".into());
-                    resolved.diagnostics.push(SchemaDiagnostic { code:"schema_field_tie".into(), message:format!("Field '{key}' is also defined by another matching schema; the first match wins."), schema_id:Some(doc.id.clone()), key:Some(key.clone()) });
-                    if let Some(diagnostic) = resolved.diagnostics.last_mut() {
-                        diagnostic.message = format!(
-                            "Field '{key}' is defined by both '{previous}' and '{}'; the first match wins.",
-                            doc.id
-                        );
-                    }
+                    let source = composed
+                        .field_sources
+                        .get(&key)
+                        .cloned()
+                        .unwrap_or_else(|| doc.id.clone());
+                    resolved.diagnostics.push(SchemaDiagnostic {
+                        code: "schema_field_tie".into(),
+                        message: format!(
+                            "Field '{key}' is defined by both '{previous}' and '{source}'; the first match wins."
+                        ),
+                        schema_id: Some(source),
+                        key: Some(key),
+                        span: None,
+                    });
                 } else {
-                    resolved.field_sources.insert(key.clone(), doc.id.clone());
-                    resolved.fields.insert(key.clone(), field.clone());
+                    resolved.field_sources.insert(
+                        key.clone(),
+                        composed
+                            .field_sources
+                            .get(&key)
+                            .cloned()
+                            .unwrap_or_else(|| doc.id.clone()),
+                    );
+                    resolved.fields.insert(key, field);
                 }
             }
+            resolved.required.extend(composed.required);
+            for schema_id in composed.matched {
+                if !resolved.matched.contains(&schema_id) {
+                    resolved.matched.push(schema_id);
+                }
+            }
+            resolved.shapes.extend(composed.shapes);
+            resolved.transitions.extend(composed.transitions);
+            resolved.diagnostics.extend(composed.diagnostics);
         }
         resolved.diagnostics.extend(self.diagnostics.clone());
         resolved
+    }
+
+    fn compose_document(
+        &self,
+        document: &SchemaDocument,
+        active: &mut Vec<String>,
+        seen: &mut HashSet<String>,
+        output: &mut ResolvedSchema,
+    ) {
+        if active.iter().any(|id| id == &document.id) {
+            output.diagnostics.push(SchemaDiagnostic {
+                code: "schema_extends_cycle".into(),
+                message: format!(
+                    "Schema composition contains a cycle through '{}'.",
+                    document.id
+                ),
+                schema_id: Some(document.id.clone()),
+                key: None,
+                span: None,
+            });
+            return;
+        }
+        if !seen.insert(document.id.clone()) {
+            return;
+        }
+        active.push(document.id.clone());
+        for parent_id in &document.extends {
+            if let Some(parent) = self.documents.iter().find(|item| item.id == *parent_id) {
+                self.compose_document(parent, active, seen, output);
+            } else {
+                output.diagnostics.push(SchemaDiagnostic {
+                    code: "schema_extends_missing".into(),
+                    message: format!(
+                        "Schema '{}' extends missing schema '{parent_id}'.",
+                        document.id
+                    ),
+                    schema_id: Some(document.id.clone()),
+                    key: None,
+                    span: None,
+                });
+            }
+        }
+        active.pop();
+
+        for (key, field) in &document.fields {
+            output.fields.insert(key.clone(), field.clone());
+            output
+                .field_sources
+                .insert(key.clone(), document.id.clone());
+        }
+        output.required.extend(document.required.iter().cloned());
+        output.matched.push(document.id.clone());
+        output.shapes.extend(
+            document
+                .shapes
+                .iter()
+                .cloned()
+                .map(|shape| (document.id.clone(), shape)),
+        );
+        output.transitions.extend(
+            document
+                .transitions
+                .iter()
+                .cloned()
+                .map(|transition| (document.id.clone(), transition)),
+        );
     }
 
     pub fn validate(
@@ -969,16 +1174,24 @@ impl SchemaRegistry {
     ) -> Vec<SchemaDiagnostic> {
         let mut out = Vec::new();
         for required in &resolved.required {
-            if !metadata
-                .properties
+            let asserted = metadata.properties.iter().any(|property| {
+                property.block_id.is_none()
+                    && property.key.eq_ignore_ascii_case(required)
+                    && !property.conflicted
+                    && !is_unset_value(&property.value)
+            });
+            let has_default = resolved
+                .fields
                 .iter()
-                .any(|p| p.block_id.is_none() && p.key == *required && !p.conflicted)
-            {
+                .find(|(key, _)| key.eq_ignore_ascii_case(required))
+                .is_some_and(|(_, field)| field.default.is_some());
+            if !asserted && !has_default {
                 out.push(SchemaDiagnostic {
                     code: "required_property".into(),
                     message: format!("Required property '{required}' is missing."),
                     schema_id: None,
                     key: Some(required.clone()),
+                    span: None,
                 });
             }
         }
@@ -993,6 +1206,7 @@ impl SchemaRegistry {
                         ),
                         schema_id: None,
                         key: Some(property.key.clone()),
+                        span: property.value_span.clone(),
                     });
                 }
                 continue;
@@ -1008,6 +1222,7 @@ impl SchemaRegistry {
                     ),
                     schema_id: resolved.field_sources.get(&property.key).cloned(),
                     key: Some(property.key.clone()),
+                    span: property.value_span.clone(),
                 });
                 continue;
             }
@@ -1022,8 +1237,9 @@ impl SchemaRegistry {
                 out.push(SchemaDiagnostic {
                     code: "property_type".into(),
                     message: format!("Property '{}' has the wrong type.", property.key),
-                    schema_id: None,
+                    schema_id: resolved.field_sources.get(&property.key).cloned(),
                     key: Some(property.key.clone()),
+                    span: property.value_span.clone(),
                 });
             }
             if !field.enum_values.is_empty() && !field.enum_values.contains(&property.value) {
@@ -1033,8 +1249,9 @@ impl SchemaRegistry {
                         "Property '{}' is not one of its allowed values.",
                         property.key
                     ),
-                    schema_id: None,
+                    schema_id: resolved.field_sources.get(&property.key).cloned(),
                     key: Some(property.key.clone()),
+                    span: property.value_span.clone(),
                 });
             }
             if let Some(n) = property.value.as_f64()
@@ -1044,13 +1261,165 @@ impl SchemaRegistry {
                 out.push(SchemaDiagnostic {
                     code: "property_range".into(),
                     message: format!("Property '{}' is outside its allowed range.", property.key),
-                    schema_id: None,
+                    schema_id: resolved.field_sources.get(&property.key).cloned(),
                     key: Some(property.key.clone()),
+                    span: property.value_span.clone(),
+                });
+            }
+        }
+
+        for (schema_id, shape) in &resolved.shapes {
+            let Some((kind, body)) = shape_constraint(shape) else {
+                continue;
+            };
+            match kind {
+                "exactly_one_of" | "mutually_exclusive" => {
+                    let fields = shape_fields(body);
+                    let present = fields
+                        .iter()
+                        .filter(|key| schema_field_is_asserted(key, resolved, metadata))
+                        .collect::<Vec<_>>();
+                    let invalid = if kind == "exactly_one_of" {
+                        present.len() != 1
+                    } else {
+                        present.len() > 1
+                    };
+                    if invalid {
+                        let offenders = if present.is_empty() {
+                            fields.first().into_iter().collect::<Vec<_>>()
+                        } else {
+                            present
+                        };
+                        for key in offenders {
+                            let span = metadata
+                                .properties
+                                .iter()
+                                .find(|property| {
+                                    property.block_id.is_none()
+                                        && property.key.eq_ignore_ascii_case(key)
+                                })
+                                .and_then(|property| property.value_span.clone());
+                            out.push(SchemaDiagnostic {
+                                code: format!("shape_{kind}"),
+                                message: if kind == "exactly_one_of" {
+                                    format!("Exactly one of {} must be set.", fields.join(", "))
+                                } else {
+                                    format!(
+                                        "These fields cannot be set together: {}.",
+                                        fields.join(", ")
+                                    )
+                                },
+                                schema_id: Some(schema_id.clone()),
+                                key: Some(key.clone()),
+                                span,
+                            });
+                        }
+                    }
+                }
+                "disjoint_with" => {
+                    for disallowed in shape_fields(body) {
+                        if resolved
+                            .matched
+                            .iter()
+                            .any(|matched| matched == &disallowed)
+                        {
+                            out.push(SchemaDiagnostic {
+                                code: "shape_disjoint_with".into(),
+                                message: format!(
+                                    "Schema '{schema_id}' cannot be combined with '{disallowed}'."
+                                ),
+                                schema_id: Some(schema_id.clone()),
+                                key: None,
+                                span: None,
+                            });
+                        }
+                    }
+                }
+                // The expression grammar is a Stage 3 dependency. Its requirements are
+                // loaded here, but evaluation is added with the grammar in that stage.
+                "requires_if" => {}
+                _ => {}
+            }
+        }
+
+        for (schema_id, transition) in &resolved.transitions {
+            let Some(field) = transition.get("field").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(current) = metadata.properties.iter().find(|property| {
+                property.block_id.is_none() && property.key.eq_ignore_ascii_case(field)
+            }) else {
+                continue;
+            };
+            if current.conflicted || is_unset_value(&current.value) {
+                continue;
+            }
+            let edges = transition.get("edges").and_then(Value::as_array);
+            let known_state = edges.into_iter().flatten().any(|edge| {
+                edge.get("from") == Some(&current.value) || edge.get("to") == Some(&current.value)
+            });
+            if !known_state {
+                out.push(SchemaDiagnostic {
+                    code: "transition_state".into(),
+                    message: format!(
+                        "Value of '{field}' is outside the declared transition edges."
+                    ),
+                    schema_id: Some(schema_id.clone()),
+                    key: Some(field.to_string()),
+                    span: current.value_span.clone(),
                 });
             }
         }
         out
     }
+}
+
+fn schema_field_is_asserted(key: &str, resolved: &ResolvedSchema, metadata: &Metadata) -> bool {
+    let found = metadata
+        .properties
+        .iter()
+        .find(|property| property.block_id.is_none() && property.key.eq_ignore_ascii_case(key));
+    if let Some(property) = found {
+        return !property.conflicted && !is_unset_value(&property.value);
+    }
+    resolved
+        .fields
+        .iter()
+        .find(|(field, _)| field.eq_ignore_ascii_case(key))
+        .is_some_and(|(_, schema)| schema.default.is_some())
+}
+
+fn shape_constraint(shape: &Value) -> Option<(&str, &Value)> {
+    let object = shape.as_object()?;
+    if let Some(kind) = object
+        .get("kind")
+        .or_else(|| object.get("constraint"))
+        .and_then(Value::as_str)
+    {
+        return Some((kind, shape));
+    }
+    [
+        "exactly_one_of",
+        "mutually_exclusive",
+        "requires_if",
+        "disjoint_with",
+    ]
+    .into_iter()
+    .find_map(|kind| object.get(kind).map(|body| (kind, body)))
+}
+
+fn shape_fields(body: &Value) -> Vec<String> {
+    body.as_array()
+        .or_else(|| body.get("fields").and_then(Value::as_array))
+        .or_else(|| body.get("schemas").and_then(Value::as_array))
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Resolves a block's properties over its parent chain and file root. `parents` maps each
@@ -1089,6 +1458,9 @@ pub fn resolve_effective_properties(
         if applicable_scopes.contains(&property.block_id) {
             keys.insert(property.key.to_lowercase(), ());
         }
+    }
+    for key in schema.fields.keys() {
+        keys.insert(key.to_lowercase(), ());
     }
     let mut out = Vec::new();
     for normalized in keys.keys() {
@@ -1164,10 +1536,13 @@ pub fn resolve_effective_properties(
             continue;
         }
 
-        let merge_union = field.is_some_and(|f| f.merge == "union");
-        let mut chosen = None;
-        let mut union = Vec::<Value>::new();
+        let strategy = field
+            .map(|field| field.merge.as_str())
+            .unwrap_or("override");
+        let mut chosen: Option<(&ExtractedProperty, u32, bool)> = None;
+        let mut merged: Option<Value> = None;
         let mut blocked = false;
+        let mut cleared = false;
         for (scope, depth) in &scopes {
             let found = scope_candidates(scope);
             if found.is_empty() {
@@ -1182,36 +1557,102 @@ pub fn resolve_effective_properties(
             if chosen.is_none() {
                 chosen = Some((property, *depth, false));
             }
-            if merge_union {
-                let Some(items) = property.value.as_array() else {
+            if is_unset_value(&property.value) {
+                if merged.is_none() {
+                    chosen = Some((property, *depth, false));
+                }
+                cleared = true;
+                break;
+            }
+            match strategy {
+                "override" | "nearest" => {
+                    merged = Some(property.value.clone());
+                    break;
+                }
+                "union" | "intersect" => {
+                    let Some(items) = property.value.as_array() else {
+                        chosen = Some((property, *depth, true));
+                        blocked = true;
+                        break;
+                    };
+                    if let Some(Value::Array(current)) = merged.as_mut() {
+                        if strategy == "union" {
+                            for item in items {
+                                if !current.contains(item) {
+                                    current.push(item.clone());
+                                }
+                            }
+                        } else {
+                            current.retain(|item| items.contains(item));
+                        }
+                    } else {
+                        merged = Some(Value::Array(items.clone()));
+                    }
+                }
+                "min" | "max" => {
+                    let Some(current) = merged.as_ref() else {
+                        merged = Some(property.value.clone());
+                        continue;
+                    };
+                    let Some(ordering) = compare_merge_values(current, &property.value) else {
+                        chosen = Some((property, *depth, true));
+                        blocked = true;
+                        break;
+                    };
+                    let replace = if strategy == "min" {
+                        ordering.is_gt()
+                    } else {
+                        ordering.is_lt()
+                    };
+                    if replace {
+                        merged = Some(property.value.clone());
+                        chosen = Some((property, *depth, false));
+                    }
+                }
+                _ => {
                     chosen = Some((property, *depth, true));
                     blocked = true;
                     break;
-                };
-                for item in items {
-                    if !union.contains(item) {
-                        union.push(item.clone());
-                    }
                 }
-            } else {
-                break;
             }
         }
         let Some((property, depth, conflicted)) = chosen else {
+            if let Some(field) = field
+                && let Some(default) = &field.default
+            {
+                out.push(EffectiveProperty {
+                    key: spelling,
+                    value_type: field.value_type.unwrap_or_else(|| property_type(default)),
+                    value: Some(default.clone()),
+                    source_block_id: None,
+                    origin: PropertyOrigin::Default,
+                    inheritance_depth: 0,
+                    conflicted: false,
+                    diagnostics: Vec::new(),
+                });
+            }
             continue;
         };
         let value = if conflicted {
             None
-        } else if merge_union {
-            Some(Value::Array(union))
+        } else if merged.is_some() {
+            merged
+        } else if cleared {
+            None
         } else {
             Some(property.value.clone())
         };
         let diagnostics = if conflicted {
             vec![MetadataDiagnostic {
-                code: "property_conflict".into(),
+                code: if blocked {
+                    "property_merge_conflict".into()
+                } else {
+                    "property_conflict".into()
+                },
                 message: if blocked {
-                    "Duplicate or invalid value blocks inheritance.".into()
+                    format!(
+                        "The '{strategy}' merge cannot combine this value; inheritance is blocked."
+                    )
                 } else {
                     "Property is conflicted.".into()
                 },
@@ -1237,6 +1678,22 @@ pub fn resolve_effective_properties(
     out
 }
 
+fn is_unset_value(value: &Value) -> bool {
+    value.as_str() == Some("!unset")
+}
+
+fn compare_merge_values(left: &Value, right: &Value) -> Option<std::cmp::Ordering> {
+    match (left, right) {
+        (Value::Number(left), Value::Number(right)) => left.as_f64()?.partial_cmp(&right.as_f64()?),
+        (Value::String(left), Value::String(right))
+            if is_date(left) && is_date(right) || is_datetime(left) && is_datetime(right) =>
+        {
+            Some(left.cmp(right))
+        }
+        _ => None,
+    }
+}
+
 fn parse_schema(bytes: &[u8], path: &Path) -> Result<SchemaDocument> {
     let value: Value = serde_json::from_slice(bytes)
         .map_err(|e| Error::Catalog(format!("{}: {e}", path.display())))?;
@@ -1254,32 +1711,9 @@ fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<SchemaDocument
         .unwrap_or(fallback_id)
         .to_string();
     let notes = value.get("x-notes").and_then(Value::as_object);
-    let matching = notes
-        .and_then(|o| o.get("match"))
-        .and_then(Value::as_object);
-    let kind = matching
-        .and_then(|m| m.get("type"))
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    let tags = matching
-        .and_then(|m| m.get("tags"))
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
-    let folders = matching
-        .and_then(|m| m.get("folders"))
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
+    let selectors = notes
+        .and_then(|notes| notes.get("match"))
+        .map(parse_match_selectors)
         .unwrap_or_default();
     let required = value
         .get("required")
@@ -1290,6 +1724,27 @@ fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<SchemaDocument
                 .map(str::to_string)
                 .collect()
         })
+        .unwrap_or_default();
+    let extends = value
+        .get("extends")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let shapes = notes
+        .and_then(|notes| notes.get("shapes"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let transitions = notes
+        .and_then(|notes| notes.get("transitions"))
+        .and_then(Value::as_array)
+        .cloned()
         .unwrap_or_default();
     let mut fields = BTreeMap::new();
     if let Some(properties) = value.get("properties").and_then(Value::as_object) {
@@ -1336,8 +1791,21 @@ fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<SchemaDocument
                     merge: notes
                         .and_then(|o| o.get("merge"))
                         .and_then(Value::as_str)
-                        .unwrap_or("nearest")
+                        .unwrap_or("override")
                         .to_string(),
+                    default: field.get("default").cloned(),
+                    placement: notes
+                        .and_then(|o| o.get("placement"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                    auto_link: notes
+                        .and_then(|o| o.get("auto_link"))
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                    canonicalize_aliases: notes
+                        .and_then(|o| o.get("canonicalize_aliases"))
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
                     widget: notes
                         .and_then(|o| o.get("widget"))
                         .and_then(Value::as_str)
@@ -1346,6 +1814,14 @@ fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<SchemaDocument
                         .and_then(|o| o.get("mirror"))
                         .and_then(Value::as_str)
                         .map(str::to_string),
+                    relation: notes.and_then(|o| o.get("kind")).and_then(Value::as_str)
+                        == Some("link")
+                        || field
+                            .get("items")
+                            .and_then(|items| items.get("x-notes"))
+                            .and_then(|notes| notes.get("kind"))
+                            .and_then(Value::as_str)
+                            == Some("link"),
                     formula: notes
                         .and_then(|o| o.get("formula"))
                         .and_then(Value::as_str)
@@ -1356,12 +1832,76 @@ fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<SchemaDocument
     }
     Ok(SchemaDocument {
         id,
-        kind,
-        tags,
-        folders,
+        selectors,
+        extends,
         fields,
         required,
+        shapes,
+        transitions,
     })
+}
+
+fn parse_match_selectors(value: &Value) -> Vec<MatchSelector> {
+    let mut selectors = Vec::new();
+    if let Some(items) = value.as_array() {
+        for item in items {
+            let Some(item) = item.as_object() else {
+                continue;
+            };
+            if let Some(property) = item.get("property").and_then(Value::as_str) {
+                for operator in ["equals", "in", "contains", "exists"] {
+                    if let Some(value) = item.get(operator) {
+                        selectors.push(MatchSelector::Property {
+                            property: property.to_string(),
+                            operator: operator.to_string(),
+                            value: Some(value.clone()),
+                        });
+                        break;
+                    }
+                }
+            } else if let Some(tag) = item.get("tag").and_then(Value::as_str) {
+                selectors.push(MatchSelector::Tag(tag.to_string()));
+            } else if let Some(folder) = item.get("folder").and_then(Value::as_str) {
+                selectors.push(MatchSelector::Folder(folder.to_string()));
+            }
+        }
+        return selectors;
+    }
+
+    // Revision 3 schemas used an object form. Read it generically so a key such as
+    // `type` is just a selector named by the schema, not a property name in core code.
+    let Some(matching) = value.as_object() else {
+        return selectors;
+    };
+    for (property, expected) in matching {
+        match property.as_str() {
+            "tags" => {
+                if let Some(tags) = expected.as_array() {
+                    selectors.extend(
+                        tags.iter()
+                            .filter_map(Value::as_str)
+                            .map(|tag| MatchSelector::Tag(tag.to_string())),
+                    );
+                }
+            }
+            "folders" => {
+                if let Some(folders) = expected.as_array() {
+                    selectors.extend(
+                        folders
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(|folder| MatchSelector::Folder(folder.to_string())),
+                    );
+                }
+            }
+            _ => selectors.push(MatchSelector::Property {
+                property: property.clone(),
+                operator: "equals".into(),
+                value: Some(expected.clone()),
+            }),
+        }
+    }
+    selectors
 }
 
 fn compatible_type(expected: PropertyType, actual: PropertyType) -> bool {
@@ -1421,7 +1961,7 @@ fn glob_match(glob: &str, path: &str) -> bool {
     match_parts(&pattern, &parts)
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "scope", content = "block_id", rename_all = "snake_case")]
 pub enum PropertyTarget {
     File,
@@ -2477,6 +3017,43 @@ mod tests {
             .remove(0)
     }
 
+    fn extracted(
+        block_id: Option<&str>,
+        key: &str,
+        value: Value,
+        value_type: PropertyType,
+    ) -> ExtractedProperty {
+        ExtractedProperty {
+            block_id: block_id.map(str::to_string),
+            block_ordinal: None,
+            key: key.into(),
+            origin: if block_id.is_some() {
+                PropertyOrigin::Line
+            } else {
+                PropertyOrigin::Frontmatter
+            },
+            value_type,
+            value,
+            value_span: None,
+            remove_span: ByteSpan { start: 0, end: 0 },
+            conflicted: false,
+        }
+    }
+
+    fn schema_with_field(key: &str, field: Value) -> ResolvedSchema {
+        let mut fields = serde_json::Map::new();
+        fields.insert(key.to_string(), field);
+        SchemaRegistry::from_json_documents([(
+            "rule".into(),
+            serde_json::json!({
+                "$id":"rule",
+                "x-notes":{"match":[{"folder":"**"}]},
+                "properties": Value::Object(fields)
+            }),
+        )])
+        .resolve("A.md", &[])
+    }
+
     #[test]
     fn set_replaces_the_whole_multi_line_value() {
         let cases = [
@@ -2603,6 +3180,45 @@ mod tests {
     }
 
     #[test]
+    fn frontmatter_span_patching_preserves_the_d46_lossless_yaml_corpus() {
+        let source = "---\n# keep this comment\ntarget: old # keep inline comment\nquoted: \"keep quoting\"\nflow: {first: one, second: two}\nbase: &base anchored\nalias: *base\ncustom: !custom tagged\n\nother: last\n---\nBody stays byte-for-byte.\n";
+        let no_op = patched(
+            source,
+            "target",
+            PropertyPatch::Set(Value::String("old".into())),
+        )
+        .expect("no-op patch remains safe");
+        assert_eq!(no_op, source);
+
+        let changed = patched(
+            source,
+            "target",
+            PropertyPatch::Set(Value::String("replacement".into())),
+        )
+        .expect("a scalar value span can be patched without serializing the document");
+        assert_eq!(
+            changed,
+            source.replacen("target: old", "target: replacement", 1)
+        );
+        for preserved in [
+            "# keep this comment",
+            "# keep inline comment",
+            "quoted: \"keep quoting\"",
+            "flow: {first: one, second: two}",
+            "base: &base anchored",
+            "alias: *base",
+            "custom: !custom tagged",
+            "\n\nother: last",
+            "Body stays byte-for-byte.",
+        ] {
+            assert!(
+                changed.contains(preserved),
+                "lost corpus bytes: {preserved}"
+            );
+        }
+    }
+
+    #[test]
     fn extracts_typed_values_and_flags_duplicate_scope_keys() {
         let source = "---\ntitle: Example\ncount: 3\n---\n# H\nstatus:: open\nstatus:: done\nText [priority:: high]";
         let analysis = analyze(source);
@@ -2637,15 +3253,15 @@ mod tests {
         let docs = vec![
             (
                 "folder".into(),
-                serde_json::json!({"$id":"folder","x-notes":{"match":{"folders":["Library/**"]}},"properties":{"rating":{"type":"integer","minimum":1,"maximum":5}}}),
+                serde_json::json!({"$id":"folder","x-notes":{"match":[{"folder":"Library/**"}]},"properties":{"rating":{"type":"integer","minimum":1,"maximum":5}}}),
             ),
             (
                 "tag".into(),
-                serde_json::json!({"$id":"tag","x-notes":{"match":{"tags":["book"]}},"properties":{"status":{"enum":["read"]}}}),
+                serde_json::json!({"$id":"tag","x-notes":{"match":[{"tag":"example"}]},"properties":{"state":{"enum":["first"]}}}),
             ),
             (
-                "type".into(),
-                serde_json::json!({"$id":"type","x-notes":{"match":{"type":"book"}},"properties":{"status":{"enum":["new"]}}}),
+                "property".into(),
+                serde_json::json!({"$id":"property","x-notes":{"match":[{"property":"kind","equals":"example"}]},"properties":{"state":{"enum":["second"]}}}),
             ),
         ];
         let registry = SchemaRegistry::from_json_documents(docs);
@@ -2653,10 +3269,10 @@ mod tests {
         metadata.properties.push(ExtractedProperty {
             block_id: None,
             block_ordinal: None,
-            key: "type".into(),
+            key: "kind".into(),
             origin: PropertyOrigin::Frontmatter,
             value_type: PropertyType::Text,
-            value: Value::String("book".into()),
+            value: Value::String("example".into()),
             value_span: None,
             remove_span: ByteSpan { start: 0, end: 0 },
             conflicted: false,
@@ -2667,7 +3283,7 @@ mod tests {
             key: "tags".into(),
             origin: PropertyOrigin::Frontmatter,
             value_type: PropertyType::List,
-            value: serde_json::json!(["book"]),
+            value: serde_json::json!(["example"]),
             value_span: None,
             remove_span: ByteSpan { start: 0, end: 0 },
             conflicted: false,
@@ -2684,13 +3300,262 @@ mod tests {
             conflicted: false,
         });
         let schema = registry.resolve("Library/One.md", &metadata.properties);
-        assert_eq!(schema.matched, vec!["type", "tag", "folder"]);
+        assert_eq!(schema.matched, vec!["property", "tag", "folder"]);
         assert!(
             registry
                 .validate(&schema, &metadata)
                 .iter()
                 .any(|d| d.code == "property_range")
         );
+    }
+
+    #[test]
+    fn property_match_selectors_support_operators_composition_and_no_default_match() {
+        let registry = SchemaRegistry::from_json_documents([
+            (
+                "by-kind".into(),
+                serde_json::json!({"$id":"by-kind","x-notes":{"match":[{"property":"kind","equals":"claim"}]},"properties":{"from_kind":{"type":"boolean"}}}),
+            ),
+            (
+                "by-topic".into(),
+                serde_json::json!({"$id":"by-topic","x-notes":{"match":[{"property":"topics","contains":"ethics"}]},"properties":{"from_topic":{"type":"boolean"}}}),
+            ),
+            (
+                "by-state".into(),
+                serde_json::json!({"$id":"by-state","x-notes":{"match":[{"property":"state","in":["open","paused"]}]},"properties":{"from_state":{"type":"boolean"}}}),
+            ),
+            (
+                "missing-field".into(),
+                serde_json::json!({"$id":"missing-field","x-notes":{"match":[{"property":"not-present","exists":false}]},"properties":{"from_absence":{"type":"boolean"}}}),
+            ),
+            (
+                "unmatched".into(),
+                serde_json::json!({"$id":"unmatched","properties":{"should_not_apply":{"type":"boolean"}}}),
+            ),
+        ]);
+        let properties = vec![
+            ExtractedProperty {
+                block_id: None,
+                block_ordinal: None,
+                key: "kind".into(),
+                origin: PropertyOrigin::Frontmatter,
+                value_type: PropertyType::Text,
+                value: Value::String("claim".into()),
+                value_span: None,
+                remove_span: ByteSpan { start: 0, end: 0 },
+                conflicted: false,
+            },
+            ExtractedProperty {
+                block_id: None,
+                block_ordinal: None,
+                key: "topics".into(),
+                origin: PropertyOrigin::Frontmatter,
+                value_type: PropertyType::List,
+                value: serde_json::json!(["ethics", "logic"]),
+                value_span: None,
+                remove_span: ByteSpan { start: 0, end: 0 },
+                conflicted: false,
+            },
+            ExtractedProperty {
+                block_id: None,
+                block_ordinal: None,
+                key: "state".into(),
+                origin: PropertyOrigin::Frontmatter,
+                value_type: PropertyType::Text,
+                value: Value::String("open".into()),
+                value_span: None,
+                remove_span: ByteSpan { start: 0, end: 0 },
+                conflicted: false,
+            },
+        ];
+        let resolved = registry.resolve("Inbox/One.md", &properties);
+        assert_eq!(
+            resolved.matched,
+            ["by-kind", "by-state", "by-topic", "missing-field"]
+        );
+        assert!(resolved.fields.contains_key("from_kind"));
+        assert!(resolved.fields.contains_key("from_state"));
+        assert!(resolved.fields.contains_key("from_absence"));
+        assert!(resolved.fields.contains_key("from_topic"));
+        assert!(!resolved.fields.contains_key("should_not_apply"));
+
+        let body_tag = SchemaRegistry::from_json_documents([(
+            "tagged".into(),
+            serde_json::json!({"$id":"tagged","x-notes":{"match":[{"tag":"ethics"}]},"properties":{"tagged_field":{"type":"boolean"}}}),
+        )]);
+        let resolved = body_tag.resolve_with_tags("One.md", &properties, &["Ethics".into()]);
+        assert_eq!(resolved.matched, ["tagged"]);
+    }
+
+    #[test]
+    fn schema_extends_orders_overrides_deduplicates_ancestors_and_reports_cycles() {
+        let registry = SchemaRegistry::from_json_documents([
+            (
+                "base".into(),
+                serde_json::json!({"$id":"base","properties":{"base_field":{"type":"string"},"shared":{"type":"string"}}}),
+            ),
+            (
+                "left".into(),
+                serde_json::json!({"$id":"left","extends":["base"],"properties":{"shared":{"type":"string","enum":["left"]}}}),
+            ),
+            (
+                "right".into(),
+                serde_json::json!({"$id":"right","extends":["base"],"properties":{"shared":{"type":"string","enum":["right"]}}}),
+            ),
+            (
+                "root".into(),
+                serde_json::json!({"$id":"root","extends":["left","right"],"x-notes":{"match":[{"property":"kind","equals":"item"}]},"properties":{"own":{"type":"boolean"}}}),
+            ),
+            (
+                "cycle-a".into(),
+                serde_json::json!({"$id":"cycle-a","extends":["cycle-b"],"x-notes":{"match":[{"property":"kind","equals":"cycle"}]},"properties":{"a":{"type":"boolean"}}}),
+            ),
+            (
+                "cycle-b".into(),
+                serde_json::json!({"$id":"cycle-b","extends":["cycle-a"],"properties":{"b":{"type":"boolean"}}}),
+            ),
+        ]);
+        let item = [ExtractedProperty {
+            block_id: None,
+            block_ordinal: None,
+            key: "kind".into(),
+            origin: PropertyOrigin::Frontmatter,
+            value_type: PropertyType::Text,
+            value: Value::String("item".into()),
+            value_span: None,
+            remove_span: ByteSpan { start: 0, end: 0 },
+            conflicted: false,
+        }];
+        let resolved = registry.resolve("Item.md", &item);
+        assert_eq!(
+            resolved.fields["shared"].enum_values,
+            [Value::String("right".into())]
+        );
+        assert_eq!(resolved.field_sources["base_field"], "base");
+        assert_eq!(resolved.field_sources["own"], "root");
+        assert_eq!(resolved.matched, ["base", "left", "right", "root"]);
+
+        let cycle = [ExtractedProperty {
+            value: Value::String("cycle".into()),
+            ..item[0].clone()
+        }];
+        let resolved = registry.resolve("Cycle.md", &cycle);
+        assert!(resolved.fields.contains_key("a"));
+        assert!(resolved.fields.contains_key("b"));
+        assert!(
+            resolved
+                .diagnostics
+                .iter()
+                .any(|diagnostic| { diagnostic.code == "schema_extends_cycle" })
+        );
+    }
+
+    #[test]
+    fn merge_strategies_and_unset_resolve_structural_scopes_without_mutation() {
+        let parents = HashMap::from([
+            ("child".to_string(), Some("parent".to_string())),
+            ("parent".to_string(), None),
+        ]);
+        let cases = [
+            (
+                "union",
+                serde_json::json!(["near", "shared"]),
+                serde_json::json!(["shared", "far"]),
+                serde_json::json!(["near", "shared", "far"]),
+            ),
+            (
+                "intersect",
+                serde_json::json!(["near", "shared"]),
+                serde_json::json!(["shared", "far"]),
+                serde_json::json!(["shared"]),
+            ),
+            ("min", Value::from(8), Value::from(3), Value::from(3)),
+            ("max", Value::from(8), Value::from(3), Value::from(8)),
+        ];
+        for (merge, child, parent, expected) in cases {
+            let value_type = if matches!(merge, "union" | "intersect") {
+                PropertyType::List
+            } else {
+                PropertyType::Number
+            };
+            let schema = schema_with_field(
+                "field",
+                serde_json::json!({
+                    "type": if value_type == PropertyType::List { "array" } else { "number" },
+                    "x-notes":{"merge":merge}
+                }),
+            );
+            let properties = [
+                extracted(Some("child"), "field", child, value_type),
+                extracted(Some("parent"), "field", parent, value_type),
+            ];
+            let effective =
+                resolve_effective_properties(Some("child"), &parents, &properties, &schema);
+            assert_eq!(effective[0].value, Some(expected), "merge {merge}");
+        }
+
+        let schema = schema_with_field(
+            "field",
+            serde_json::json!({"type":"array","default":["seed"],"x-notes":{"merge":"union"}}),
+        );
+        let unset_child = [
+            extracted(
+                Some("child"),
+                "field",
+                Value::String("!unset".into()),
+                PropertyType::Text,
+            ),
+            extracted(
+                Some("parent"),
+                "field",
+                serde_json::json!(["parent"]),
+                PropertyType::List,
+            ),
+        ];
+        let effective =
+            resolve_effective_properties(Some("child"), &parents, &unset_child, &schema);
+        assert_eq!(effective[0].value, None);
+        assert!(!effective[0].conflicted);
+
+        let parent_unset = [
+            extracted(
+                Some("child"),
+                "field",
+                serde_json::json!(["child"]),
+                PropertyType::List,
+            ),
+            extracted(
+                Some("parent"),
+                "field",
+                Value::String("!unset".into()),
+                PropertyType::Text,
+            ),
+        ];
+        let effective =
+            resolve_effective_properties(Some("child"), &parents, &parent_unset, &schema);
+        assert_eq!(effective[0].value, Some(serde_json::json!(["child"])));
+    }
+
+    #[test]
+    fn seed_defaults_are_lowest_precedence_and_empty_or_null_are_not_unset() {
+        let schema = schema_with_field(
+            "field",
+            serde_json::json!({"type":"string","default":"seed"}),
+        );
+        let default = resolve_effective_properties(None, &HashMap::new(), &[], &schema);
+        assert_eq!(default[0].value, Some(Value::String("seed".into())));
+        assert_eq!(default[0].origin, PropertyOrigin::Default);
+        for value in [Value::Null, Value::String(String::new())] {
+            let properties = [extracted(None, "field", value.clone(), PropertyType::Text)];
+            let effective =
+                resolve_effective_properties(None, &HashMap::new(), &properties, &schema);
+            assert_eq!(effective[0].value, Some(value));
+            assert_ne!(effective[0].origin, PropertyOrigin::Default);
+        }
+        assert_eq!(parse_value("!unset"), Value::String("!unset".into()));
+        assert!(is_unset_value(&Value::String("!unset".into())));
+        assert!(!is_unset_value(&Value::Null));
+        assert!(!is_unset_value(&Value::String(String::new())));
     }
 
     #[test]

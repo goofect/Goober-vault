@@ -72,6 +72,7 @@ export function NoteView() {
               <Editor
                 path={path()}
                 scope={info().root}
+                indexVersion={state.indexVersion}
                 line={state.scrollToLine}
                 backend={hostBackend}
                 onPathChange={notePathChanged}
@@ -81,7 +82,6 @@ export function NoteView() {
                 image={image}
                 suggest={suggest}
                 sanitize={host.htmlSanitize}
-                propertyType={(key) => state.propertyTypes[key] ?? state.propertyTypes[key.toLowerCase()]}
                 onRename={renameFromTitle}
                 focusTitle={titleFocus() === path()}
                 footer={<Backlinks path={path()} />}

@@ -133,7 +133,7 @@ pub struct PropertyKey {
 }
 
 /// Bump when the schema changes; an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 8;
 /// Notes read and parsed in parallel per step, so only this many bodies are in memory.
 const CHUNK: usize = 16;
 /// How long either side waits on a lock before giving up with a retryable error.
@@ -226,9 +226,20 @@ CREATE TABLE field_rules(
   file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
   key TEXT NOT NULL,
   value_type TEXT NOT NULL,
-  merge_mode TEXT NOT NULL DEFAULT 'nearest' CHECK(merge_mode IN ('nearest','union')),
+  merge_mode TEXT NOT NULL DEFAULT 'override' CHECK(merge_mode IN ('override','nearest','union','intersect','min','max')),
   storage TEXT NOT NULL DEFAULT 'markdown' CHECK(storage IN ('markdown','app')),
   schema_id TEXT,
+  default_json TEXT CHECK(default_json IS NULL OR json_valid(default_json)),
+  placement TEXT,
+  enum_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(enum_json)),
+  minimum REAL,
+  maximum REAL,
+  auto_link INTEGER NOT NULL DEFAULT 0 CHECK(auto_link IN (0,1)),
+  canonicalize_aliases INTEGER NOT NULL DEFAULT 0 CHECK(canonicalize_aliases IN (0,1)),
+  widget TEXT,
+  formula TEXT,
+  mirror TEXT,
+  relation INTEGER NOT NULL DEFAULT 0 CHECK(relation IN (0,1)),
   PRIMARY KEY(file_id,key)
 ) WITHOUT ROWID;
 CREATE TABLE metadata_diagnostics(
@@ -239,6 +250,8 @@ CREATE TABLE metadata_diagnostics(
   code TEXT NOT NULL,
   severity TEXT NOT NULL CHECK(severity IN ('error','warning','info')),
   message TEXT NOT NULL,
+  schema_id TEXT,
+  key TEXT,
   span_start INTEGER,
   span_end INTEGER
 );
@@ -715,8 +728,35 @@ fn write_note(
     let source = file.text();
     if let Some(source) = source {
         let mut metadata = extract_properties(source, analysis, options.block_ids);
+        for entry in options
+            .app_properties
+            .get(&entry.path)
+            .into_iter()
+            .flatten()
+        {
+            if entry.state.value.is_none() && !entry.state.conflicted {
+                continue;
+            }
+            let value = entry.state.value.clone().unwrap_or(Value::Null);
+            metadata
+                .properties
+                .push(crate::metadata::ExtractedProperty {
+                    block_id: None,
+                    block_ordinal: None,
+                    key: entry.key.clone(),
+                    origin: PropertyOrigin::Catalog,
+                    value_type: crate::metadata::property_type(&value),
+                    value,
+                    value_span: None,
+                    remove_span: crate::metadata::ByteSpan { start: 0, end: 0 },
+                    conflicted: entry.state.conflicted,
+                });
+        }
         for (ordinal, block_id) in options.block_ids.iter().enumerate() {
             for entry in options.app_properties.get(block_id).into_iter().flatten() {
+                if entry.state.value.is_none() && !entry.state.conflicted {
+                    continue;
+                }
                 let value = entry.state.value.clone().unwrap_or(Value::Null);
                 metadata
                     .properties
@@ -750,7 +790,15 @@ fn write_note(
                 property.conflicted = true;
             }
         }
-        let resolved = options.schemas.resolve(&entry.path, &metadata.properties);
+        let body_tags = analysis
+            .tags
+            .iter()
+            .map(|tag| tag.name.clone())
+            .collect::<Vec<_>>();
+        let resolved =
+            options
+                .schemas
+                .resolve_with_tags(&entry.path, &metadata.properties, &body_tags);
         let mut stmt=tx.prepare_cached("INSERT INTO properties(file_id,block_id,key,origin,value_type,value_text,value_num,value_json,span_start,span_end,conflict) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)")?;
         for p in &metadata.properties {
             let origin = match p.origin {
@@ -758,6 +806,12 @@ fn write_note(
                 crate::metadata::PropertyOrigin::Line => "line",
                 crate::metadata::PropertyOrigin::Span => "span",
                 crate::metadata::PropertyOrigin::Catalog => "catalog",
+                crate::metadata::PropertyOrigin::Virtual => {
+                    unreachable!("virtual properties are query-only")
+                }
+                crate::metadata::PropertyOrigin::Default => {
+                    unreachable!("seed defaults are derived, not extracted rows")
+                }
             };
             let mut property_type = p.value_type;
             if resolved
@@ -811,7 +865,12 @@ fn write_note(
                 d.span.as_ref().map(|s| s.end)
             ])?;
         }
-        let mut rule_stmt=tx.prepare_cached("INSERT INTO field_rules(file_id,key,value_type,merge_mode,storage,schema_id) VALUES(?1,?2,?3,?4,?5,?6)")?;
+        let mut rule_stmt = tx.prepare_cached(
+            "INSERT INTO field_rules(file_id,key,value_type,merge_mode,storage,schema_id,
+              default_json,placement,enum_json,minimum,maximum,auto_link,
+              canonicalize_aliases,widget,formula,mirror,relation)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
+        )?;
         for (key, field) in &resolved.fields {
             let value_type = match field.value_type.unwrap_or(PropertyType::Text) {
                 PropertyType::Text => "text",
@@ -823,11 +882,7 @@ fn write_note(
                 PropertyType::Enum => "enum",
                 PropertyType::List => "list",
             };
-            let merge = if field.merge == "union" {
-                "union"
-            } else {
-                "nearest"
-            };
+            let merge = field.merge.as_str();
             let storage = if field.storage == "app" {
                 "app"
             } else {
@@ -839,7 +894,18 @@ fn write_note(
                 value_type,
                 merge,
                 storage,
-                resolved.field_sources.get(key)
+                resolved.field_sources.get(key),
+                field.default.as_ref().map(Value::to_string),
+                field.placement,
+                Value::Array(field.enum_values.clone()).to_string(),
+                field.minimum,
+                field.maximum,
+                field.auto_link,
+                field.canonicalize_aliases,
+                field.widget,
+                field.formula,
+                field.mirror,
+                field.relation
             ])?;
         }
         drop(rule_stmt);
@@ -849,9 +915,20 @@ fn write_note(
             .iter()
             .chain(validation_diagnostics.iter())
             .collect::<Vec<_>>();
-        let mut diag_stmt=tx.prepare_cached("INSERT INTO metadata_diagnostics(file_id,code,severity,message) VALUES(?1,?2,'warning',?3)")?;
+        let mut diag_stmt = tx.prepare_cached(
+            "INSERT INTO metadata_diagnostics(file_id,code,severity,message,schema_id,key,span_start,span_end)
+             VALUES(?1,?2,'warning',?3,?4,?5,?6,?7)",
+        )?;
         for diagnostic in schema_diagnostics {
-            diag_stmt.execute(params![id, diagnostic.code, diagnostic.message])?;
+            diag_stmt.execute(params![
+                id,
+                diagnostic.code,
+                diagnostic.message,
+                diagnostic.schema_id,
+                diagnostic.key,
+                diagnostic.span.as_ref().map(|span| span.start),
+                diagnostic.span.as_ref().map(|span| span.end),
+            ])?;
         }
     }
     let mut stmt = tx
@@ -1977,7 +2054,10 @@ impl IndexReader {
 
         let mut schema = ResolvedSchema::default();
         let mut stmt = self.conn.prepare_cached(
-            "SELECT key,value_type,merge_mode,storage,schema_id FROM field_rules WHERE file_id=?1",
+            "SELECT key,value_type,merge_mode,storage,schema_id,default_json,placement,
+                    enum_json,minimum,maximum,auto_link,canonicalize_aliases,widget,
+                    formula,mirror,relation
+             FROM field_rules WHERE file_id=?1",
         )?;
         let rows = stmt.query_map([file_id], |row| {
             Ok((
@@ -1986,24 +2066,62 @@ impl IndexReader {
                 row.get::<_, String>(2)?,
                 row.get::<_, String>(3)?,
                 row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<String>>(6)?,
+                row.get::<_, String>(7)?,
+                row.get::<_, Option<f64>>(8)?,
+                row.get::<_, Option<f64>>(9)?,
+                row.get::<_, bool>(10)?,
+                row.get::<_, bool>(11)?,
+                row.get::<_, Option<String>>(12)?,
+                row.get::<_, Option<String>>(13)?,
+                row.get::<_, Option<String>>(14)?,
+                row.get::<_, bool>(15)?,
             ))
         })?;
         for row in rows {
-            let (key, kind, merge, storage, source) = row?;
+            let (
+                key,
+                kind,
+                merge,
+                storage,
+                source,
+                default_json,
+                placement,
+                enum_json,
+                minimum,
+                maximum,
+                auto_link,
+                canonicalize_aliases,
+                widget,
+                formula,
+                mirror,
+                relation,
+            ) = row?;
             let value_type = PropertyType::parse(&kind)
                 .ok_or_else(|| Error::Catalog(format!("unknown indexed property type '{kind}'")))?;
             schema.fields.insert(
                 key.clone(),
                 FieldSchema {
                     value_type: Some(value_type),
-                    enum_values: Vec::new(),
-                    minimum: None,
-                    maximum: None,
+                    enum_values: serde_json::from_str(&enum_json)
+                        .map_err(|error| Error::Catalog(error.to_string()))?,
+                    minimum,
+                    maximum,
                     storage,
                     merge,
-                    widget: None,
-                    mirror: None,
-                    formula: None,
+                    default: default_json
+                        .as_deref()
+                        .map(serde_json::from_str)
+                        .transpose()
+                        .map_err(|error| Error::Catalog(error.to_string()))?,
+                    placement,
+                    auto_link,
+                    canonicalize_aliases,
+                    widget,
+                    mirror,
+                    relation,
+                    formula,
                 },
             );
             if let Some(source) = source {
@@ -2016,6 +2134,193 @@ impl IndexReader {
             &properties,
             &schema,
         ))
+    }
+
+    /// The schema fields and effective values for one selected note scope. With no explicit
+    /// target, the deepest block containing `line` is selected, falling back to file scope.
+    pub fn property_inspector(
+        &self,
+        path: &str,
+        line: Option<u32>,
+        requested_target: Option<crate::metadata::PropertyTarget>,
+    ) -> Result<crate::metadata::PropertyInspector> {
+        use crate::metadata::{InspectorField, PropertyScope};
+
+        let (file_id, revision) = self
+            .conn
+            .query_row(
+                "SELECT id,size,mtime_ms,hash FROM files WHERE path=?1",
+                [path],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        Revision {
+                            size: row.get::<_, i64>(1)? as u64,
+                            mtime_ms: row.get::<_, Option<i64>>(2)?.map(|value| value as u64),
+                            hash: row.get(3)?,
+                        },
+                    ))
+                },
+            )
+            .optional()?
+            .ok_or_else(|| Error::NotANote(path.to_string()))?;
+
+        #[derive(Clone)]
+        struct ScopeRow {
+            block_id: String,
+            parent_id: Option<String>,
+            kind: String,
+            line_start: u32,
+            line_end: u32,
+            heading_path: Option<String>,
+            ordinal: u32,
+        }
+
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT block_id,parent_id,kind,line_start,line_end,heading_path,ordinal
+             FROM blocks WHERE file_id=?1 ORDER BY ordinal",
+        )?;
+        let scope_rows = stmt
+            .query_map([file_id], |row| {
+                Ok(ScopeRow {
+                    block_id: row.get(0)?,
+                    parent_id: row.get(1)?,
+                    kind: row.get(2)?,
+                    line_start: row.get(3)?,
+                    line_end: row.get(4)?,
+                    heading_path: row.get(5)?,
+                    ordinal: row.get(6)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let by_id = scope_rows
+            .iter()
+            .map(|row| (row.block_id.as_str(), row))
+            .collect::<HashMap<_, _>>();
+
+        let chosen = match requested_target {
+            Some(crate::metadata::PropertyTarget::Block(id)) => {
+                let row = by_id.get(id.as_str()).ok_or_else(|| {
+                    Error::UnsafePatch("property scope is not in this note".into())
+                })?;
+                Some(*row)
+            }
+            Some(crate::metadata::PropertyTarget::File) => None,
+            None => line.and_then(|line| {
+                scope_rows
+                    .iter()
+                    .filter(|row| row.line_start <= line && line <= row.line_end)
+                    .min_by_key(|row| {
+                        (
+                            row.line_end.saturating_sub(row.line_start),
+                            std::cmp::Reverse(row.ordinal),
+                        )
+                    })
+            }),
+        };
+
+        let target = chosen.map_or(crate::metadata::PropertyTarget::File, |row| {
+            crate::metadata::PropertyTarget::Block(row.block_id.clone())
+        });
+        let mut chain = Vec::new();
+        let mut current = chosen;
+        let mut seen = HashSet::new();
+        while let Some(row) = current {
+            if !seen.insert(row.block_id.as_str()) {
+                return Err(Error::Catalog("block scope cycle in index".into()));
+            }
+            chain.push(row);
+            current = row
+                .parent_id
+                .as_deref()
+                .and_then(|parent| by_id.get(parent).copied());
+        }
+        chain.reverse();
+        let mut breadcrumb = vec![PropertyScope {
+            target: crate::metadata::PropertyTarget::File,
+            label: path.to_string(),
+        }];
+        breadcrumb.extend(chain.iter().map(|row| {
+            PropertyScope {
+                target: crate::metadata::PropertyTarget::Block(row.block_id.clone()),
+                label: row
+                    .heading_path
+                    .as_deref()
+                    .and_then(|heading| heading.rsplit('#').next())
+                    .filter(|heading| !heading.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("{} · {}", row.kind, row.line_start)),
+            }
+        }));
+
+        let properties = match &target {
+            crate::metadata::PropertyTarget::File => self.note_properties(file_id)?,
+            crate::metadata::PropertyTarget::Block(block_id) => {
+                self.effective_properties(block_id)?
+            }
+        };
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT key,value_type,enum_json,minimum,maximum,storage,placement,widget
+             FROM field_rules WHERE file_id=?1 ORDER BY key COLLATE NOCASE,key",
+        )?;
+        let fields = stmt
+            .query_map([file_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<f64>>(3)?,
+                    row.get::<_, Option<f64>>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, Option<String>>(6)?,
+                    row.get::<_, Option<String>>(7)?,
+                ))
+            })?
+            .map(|row| {
+                let (key, kind, enum_json, minimum, maximum, storage, placement, widget) = row?;
+                Ok(InspectorField {
+                    key,
+                    value_type: PropertyType::parse(&kind)
+                        .ok_or_else(|| Error::Catalog(format!("unknown property type '{kind}'")))?,
+                    enum_values: serde_json::from_str(&enum_json)
+                        .map_err(|error| Error::Catalog(error.to_string()))?,
+                    minimum,
+                    maximum,
+                    storage,
+                    placement,
+                    widget,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT code,message,schema_id,key,span_start,span_end FROM metadata_diagnostics
+             WHERE file_id=?1 AND (schema_id IS NOT NULL OR key IS NOT NULL)
+             ORDER BY diagnostic_id",
+        )?;
+        let diagnostics = stmt
+            .query_map([file_id], |row| {
+                let start = row.get::<_, Option<u32>>(4)?;
+                let end = row.get::<_, Option<u32>>(5)?;
+                Ok(crate::metadata::SchemaDiagnostic {
+                    code: row.get(0)?,
+                    message: row.get(1)?,
+                    schema_id: row.get(2)?,
+                    key: row.get(3)?,
+                    span: start
+                        .zip(end)
+                        .map(|(start, end)| crate::metadata::ByteSpan { start, end }),
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+
+        Ok(crate::metadata::PropertyInspector {
+            revision,
+            target,
+            breadcrumb,
+            fields,
+            properties,
+            diagnostics,
+        })
     }
 
     /// Notes matching every word (as a prefix), best first. Paths only: the caller reads
@@ -2405,6 +2710,83 @@ mod tests {
         };
         check(&idx.conn);
         check(&idx.reader().unwrap().conn);
+    }
+
+    #[test]
+    fn property_inspector_returns_schema_fields_scopes_and_seed_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join("A.md"),
+            "---\nkind: topic\n---\n\n## Heading\nscore:: 2\n\nText.\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/topic.json"),
+            r#"{
+              "$id":"topic",
+              "x-notes":{"match":[{"property":"kind","equals":"topic"}]},
+              "type":"object",
+              "properties":{
+                "score":{"type":"integer","minimum":1,"maximum":5,"default":3,"x-notes":{"widget":"rating"}},
+                "app_value":{"type":"string","x-notes":{"storage":"app"}}
+              }
+            }"#,
+        )
+        .unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        let device_dir = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(dir.path(), &device_dir.path().join("device.json")).unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        index.sync_with_catalog(&vault, &catalog).unwrap();
+        catalog
+            .set_app_property("A.md", "app_value", Value::from("stored"), &[])
+            .unwrap();
+        index.sync_with_catalog(&vault, &catalog).unwrap();
+        let reader = index.reader().unwrap();
+
+        let file_scope = reader.property_inspector("A.md", None, None).unwrap();
+        assert_eq!(file_scope.target, crate::metadata::PropertyTarget::File);
+        let score_field = file_scope
+            .fields
+            .iter()
+            .find(|field| field.key == "score")
+            .unwrap();
+        assert_eq!(score_field.widget.as_deref(), Some("rating"));
+        assert_eq!(score_field.minimum, Some(1.0));
+        assert!(file_scope.properties.iter().any(|property| {
+            property.key == "score"
+                && property.value == Some(Value::from(3))
+                && property.origin == PropertyOrigin::Default
+        }));
+        assert!(file_scope.properties.iter().any(|property| {
+            property.key == "app_value"
+                && property.value == Some(Value::from("stored"))
+                && property.origin == PropertyOrigin::Catalog
+        }));
+
+        let heading = reader
+            .blocks("A.md")
+            .unwrap()
+            .blocks
+            .into_iter()
+            .find(|block| block.kind == "heading")
+            .unwrap();
+        let selected = reader
+            .property_inspector(
+                "A.md",
+                Some(5),
+                Some(crate::metadata::PropertyTarget::Block(
+                    heading.block.block_id.clone(),
+                )),
+            )
+            .unwrap();
+        assert_eq!(selected.breadcrumb.len(), 2);
+        assert!(selected.properties.iter().any(|property| {
+            property.key == "score"
+                && property.value.as_ref().and_then(Value::as_f64) == Some(2.0)
+                && property.source_block_id.as_deref() == Some(heading.block.block_id.as_str())
+        }));
     }
 
     #[test]

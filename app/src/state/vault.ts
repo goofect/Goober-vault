@@ -33,8 +33,6 @@ interface State {
   indexVersion: number;
   /** What the sidebar lists when no search is typed. */
   sidebarView: "files" | "tags";
-  /** Property types from the vault's Obsidian settings, by property name. */
-  propertyTypes: Record<string, string>;
 }
 
 export const [state, setState] = createStore<State>({
@@ -53,7 +51,6 @@ export const [state, setState] = createStore<State>({
   metrics: null,
   indexVersion: 0,
   sidebarView: "files",
-  propertyTypes: {},
 });
 
 /** A read refused because another folder opened meanwhile: its answer no longer applies,
@@ -80,8 +77,7 @@ export async function openFolder(path: string) {
     setState("current", null);
     await vaultLifecycle().beforeSwitch();
     const info = await host.vaultOpen(path);
-    const [types] = await Promise.all([host.propertyTypes().catch(() => ({})), refreshVaultSnapshot()]);
-    setState("propertyTypes", reconcile(types));
+    await refreshVaultSnapshot();
     void vaultLifecycle().opened(info.root).catch(showError);
     batch(() => {
       setState({ expanded: {}, cursor: null, current: null, query: "", hits: [] });

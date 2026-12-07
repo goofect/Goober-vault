@@ -9,6 +9,7 @@ import type { Sanitize } from "./sanitize";
 import type { EmbedContent, ImageSource } from "./livePreview";
 import { dropDraft, park, registerSession, returnParked, takeParked, trackClosing } from "./registry";
 import { EditorSession, type EditorBuffer, type EditorStatus } from "./session";
+import { PropertyInspector } from "./PropertyInspector";
 
 export interface EditorProps {
   path: string;
@@ -29,14 +30,14 @@ export interface EditorProps {
   suggest?: Suggestions;
   /** The Rust HTML sanitiser; note HTML is drawn only through it. */
   sanitize?: Sanitize;
-  /** A property's type from the vault's Obsidian settings. */
-  propertyType?: (key: string) => string | undefined;
   /** The title was changed: rename the note's file to this name (without ".md"). */
   onRename?: (path: string, name: string) => Promise<void>;
   /** Shown under the note's text, scrolling with it (backlinks). */
   footer?: JSX.Element;
   /** Put the cursor in the title with the name selected (a note just created). */
   focusTitle?: boolean;
+  /** Bumps after the index publishes a saved note revision. */
+  indexVersion?: number;
 }
 
 /** The note's title is its file name, without the folder and ".md". */
@@ -49,7 +50,7 @@ function statusLabel(s: EditorStatus): string {
     case "dirty": return "Unsaved changes";
     case "saving": return "Saving…";
     case "read_only":
-      return s.reason === "not_utf8" ? "Read-only: not valid UTF-8" : "Read-only: mixed line endings";
+      return "Read-only: not valid UTF-8";
     case "error": return `Not saved: ${s.message}`;
     case "conflict":
       return s.reason === "removed" ? "Deleted or moved on disk" : "Changed on disk";
@@ -75,7 +76,7 @@ export function Editor(props: EditorProps) {
   const [session, setSession] = createSignal<EditorSession | null>(null);
 
   const extensions = noteEditorExtensions({
-    onEdit: () => session()?.noteEdit(),
+    onEdit: (edits) => session()?.noteEdit(edits),
     onSave: () => void session()?.save(),
     onBlur: () => void session()?.save(),
     onFollowLink: (target) => props.onFollowLink?.(target),
@@ -84,14 +85,13 @@ export function Editor(props: EditorProps) {
     image: (target) => props.image?.(target) ?? Promise.resolve({ problem: target }),
     suggest: props.suggest,
     sanitize: props.sanitize,
-    propertyType: (key) => props.propertyType?.(key),
   });
 
   const buffer: EditorBuffer = {
     getText: () => view!.state.doc.toString(),
     replaceText(text, separator) {
       const v = view!;
-      // Reconfigure first: the replacement is split into lines with the new separator.
+      // CodeMirror sees normalized LF text; Rust preserves the source's actual endings.
       v.dispatch({ effects: lineSeparator.reconfigure(EditorState.lineSeparator.of(separator)) });
       const head = Math.min(v.state.selection.main.head, text.length);
       v.dispatch({
@@ -251,6 +251,16 @@ export function Editor(props: EditorProps) {
           )}
         </Show>
       </header>
+
+      <details class="property-inspector-shell">
+        <summary>Inspect properties</summary>
+        <PropertyInspector
+          path={session()?.path() ?? props.path}
+          line={cursorPosition()?.line ?? null}
+          indexVersion={props.indexVersion ?? 0}
+          disabled={() => session()?.status().kind !== "clean"}
+        />
+      </details>
 
       <Show when={conflict()}>
         {(c) => (
