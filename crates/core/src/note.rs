@@ -124,7 +124,11 @@ fn revision_file(path: &Path) -> io::Result<Revision> {
 
 /// Writes through a hidden temporary file in the same folder, then renames it over the
 /// note, so a crash leaves either the old file or the new one, never half of each.
-fn write_atomic(path: &Path, bytes: &[u8], expected_hash: &str) -> io::Result<Option<Revision>> {
+pub(crate) fn write_atomic(
+    path: &Path,
+    bytes: &[u8],
+    expected_hash: &str,
+) -> io::Result<Option<Revision>> {
     let dir = path
         .parent()
         .ok_or_else(|| io::Error::other("no parent folder"))?;

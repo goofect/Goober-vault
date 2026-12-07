@@ -11,8 +11,8 @@ use std::time::Instant;
 
 use notes_core::{
     Backlink, Diagnostic, EntryKind, LinkSuggestion, LinkTarget, NoteAnchors, NoteSource,
-    NoteState, PropertyKey, RenderedNote, Revision, SaveOutcome, TagCount, TreeEntry, VaultEvent,
-    VaultInfo, VaultSession,
+    NoteState, PropertyKey, RenameReport, RenderedNote, Revision, SaveOutcome, TagCount, TreeEntry,
+    VaultEvent, VaultInfo, VaultSession,
 };
 use serde::Serialize;
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate};
@@ -397,6 +397,40 @@ async fn link_backlinks(path: String, state: State<'_, AppState>) -> HostResult<
 }
 
 #[tauri::command]
+async fn note_create(path: String, text: String, state: State<'_, AppState>) -> HostResult<String> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.create_note(&path, &text)).await??)
+}
+
+#[tauri::command]
+async fn folder_create(path: String, state: State<'_, AppState>) -> HostResult<()> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.create_folder(&path)).await??)
+}
+
+#[tauri::command]
+async fn path_rename(
+    from: String,
+    to: String,
+    state: State<'_, AppState>,
+) -> HostResult<RenameReport> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.rename(&from, &to)).await??)
+}
+
+#[tauri::command]
+async fn rename_undo(state: State<'_, AppState>) -> HostResult<RenameReport> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.undo_rename()).await??)
+}
+
+#[tauri::command]
+async fn path_trash(path: String, state: State<'_, AppState>) -> HostResult<String> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.trash(&path)).await??)
+}
+
+#[tauri::command]
 async fn tag_list(state: State<'_, AppState>) -> HostResult<Vec<TagCount>> {
     let session = state.session()?;
     Ok(spawn_blocking(move || session.tags()).await??)
@@ -690,6 +724,11 @@ pub fn run(started: Instant) {
             link_resolve,
             link_backlinks,
             link_suggest,
+            note_create,
+            folder_create,
+            path_rename,
+            rename_undo,
+            path_trash,
             note_anchors,
             tag_list,
             tag_notes,

@@ -65,6 +65,22 @@ Lookups read derived tables, never note bodies:
 What counts as a link, tag, block ID or heading is fixed by `spec/obsidian-syntax.json`,
 which the core and the editor are both tested against (`docs/obsidian-syntax.md`).
 
+## File operations
+
+`ops.rs` creates notes and folders (never replacing a file), moves things to the vault's
+`.trash` folder, and renames or moves notes, attachments and folders. A rename rewrites
+every link that resolved to what moved: wikilinks, embeds and Markdown links, keeping
+fragments, aliases and labels. The new link uses the bare name when it is unique after the
+move and the old link did not spell out a folder; otherwise the path.
+
+A rename is planned in full (each linking note's text before and after, with its
+revision) and journalled beside the index, outside the vault, before anything moves. Notes
+are rewritten through the revision-checked atomic write. A note edited after planning is
+skipped, never overwritten. Opening a vault finishes an interrupted journal, or drops it if
+the move never happened. The last finished journal is kept for `undo_rename`. The session
+reports the moves as `FileRenamed`, even when rewriting a moved note's own links changed
+its hash.
+
 ## Current limits
 
 - The host keeps one active vault session per app process.
@@ -73,5 +89,5 @@ which the core and the editor are both tested against (`docs/obsidian-syntax.md`
   still needs measurement.
 - The revision check narrows stale-save risk but cannot provide a portable filesystem
   compare-and-swap against an unrelated process that writes at exactly the same time.
-- Multi-file rename journals, editor UI, block-property writes, plugins, and live queries
-  are not implemented.
+- Block-property writes, plugins, and live queries are not implemented. Renames do not
+  re-point links whose resolution changes because a new name now collides with theirs.

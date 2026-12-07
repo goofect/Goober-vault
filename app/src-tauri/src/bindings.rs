@@ -4,8 +4,8 @@ use std::path::Path;
 
 use notes_core::{
     Backlink, BlockAnchor, Diagnostic, DiagnosticKind, EntryKind, HeadingAnchor, Hit, HitKind,
-    LinkSuggestion, LinkTarget, NoteAnchors, NoteSource, NoteState, PropertyKey, RenderedNote,
-    Revision, SaveOutcome, TagCount, TreeEntry, VaultEvent, VaultInfo,
+    LinkSuggestion, LinkTarget, NoteAnchors, NoteSource, NoteState, PropertyKey, RenameReport,
+    RenderedNote, Revision, SaveOutcome, TagCount, TreeEntry, VaultEvent, VaultInfo,
 };
 use ts_rs::{Config, TS};
 
@@ -42,6 +42,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         NoteState,
         RenderedNote,
         PropertyKey,
+        RenameReport,
         Revision,
         SaveOutcome,
         TagCount,

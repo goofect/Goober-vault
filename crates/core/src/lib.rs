@@ -8,6 +8,7 @@ pub mod error;
 pub mod index;
 pub mod markdown;
 pub mod note;
+pub mod ops;
 pub mod search;
 pub mod session;
 pub mod vault;
@@ -21,6 +22,7 @@ pub use markdown::{
     analyze, render_markdown, syntax_facts,
 };
 pub use note::{NoteFile, NoteSource, RenderedNote, Revision, SaveOutcome};
+pub use ops::RenameReport;
 pub use search::{Hit, HitKind};
 pub use session::{LinkTarget, NoteState, VaultEvent, VaultSession, index_path};
 pub use vault::{Diagnostic, DiagnosticKind, EntryKind, TreeEntry, Vault, VaultInfo};

@@ -22,6 +22,12 @@ pub enum Error {
     Index(#[from] rusqlite::Error),
     #[error("could not watch the folder: {0}")]
     Watch(#[from] notify::Error),
+    #[error("not a valid name: {0}")]
+    InvalidPath(String),
+    #[error("already exists: {0}")]
+    AlreadyExists(String),
+    #[error("there is no rename to undo")]
+    NothingToUndo,
 }
 
 impl Error {
@@ -40,6 +46,9 @@ impl Error {
             Error::Index(e) if Self::is_busy(e) => "index_busy",
             Error::Index(_) => "index",
             Error::Watch(_) => "watch",
+            Error::InvalidPath(_) => "invalid_path",
+            Error::AlreadyExists(_) => "already_exists",
+            Error::NothingToUndo => "nothing_to_undo",
         }
     }
 }

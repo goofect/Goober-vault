@@ -4,7 +4,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { Backlink, CloseRequest, Diagnostic, Hit, HostError, LinkSuggestion, LinkTarget, Metrics, NoteAnchors, NoteSource, NoteState, PropertyKey, Rendered, Revision, SaveOutcome, TagCount, TreeEntry, VaultEvent, VaultInfo } from "./types";
+import type { Backlink, CloseRequest, Diagnostic, Hit, HostError, LinkSuggestion, LinkTarget, Metrics, NoteAnchors, NoteSource, NoteState, PropertyKey, RenameReport, Rendered, Revision, SaveOutcome, TagCount, TreeEntry, VaultEvent, VaultInfo } from "./types";
 
 export type * from "./types";
 
@@ -90,6 +90,15 @@ export const host = {
   linkResolve: (target: string) => invoke<LinkTarget | null>("link_resolve", { target }),
   linkBacklinks: (path: string) => invoke<Backlink[]>("link_backlinks", { path }),
   assetUrl: (path: string) => invoke<string>("asset_url", { path }),
+  /** Creates a note (".md" is added if missing); never replaces a file. Returns its path. */
+  noteCreate: (path: string, text = "") => invoke<string>("note_create", { path, text }),
+  folderCreate: (path: string) => invoke<void>("folder_create", { path }),
+  /** Renames or moves a note, attachment or folder and rewrites the links to it. */
+  pathRename: (from: string, to: string) => invoke<RenameReport>("path_rename", { from, to }),
+  /** Undoes the last rename, restoring links in notes not edited since. */
+  renameUndo: () => invoke<RenameReport>("rename_undo"),
+  /** Moves to the vault's .trash folder. Returns the new path. */
+  pathTrash: (path: string) => invoke<string>("path_trash", { path }),
   /** Notes to offer while typing `[[query`, by name or alias. */
   linkSuggest: (query: string, limit = 50) => invoke<LinkSuggestion[]>("link_suggest", { query, limit }),
   /** Headings and block IDs of one note, for `[[Note#` and `[[Note#^`. */

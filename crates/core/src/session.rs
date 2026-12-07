@@ -25,6 +25,7 @@ use crate::index::{
     Backlink, Index, IndexReader, LinkSuggestion, NoteAnchors, PropertyKey, SyncReport, TagCount,
 };
 use crate::note::{NoteSource, RenderedNote, Revision, SaveOutcome};
+use crate::ops::{self, RenameReport};
 use crate::search::{Hit, search};
 use crate::vault::{Diagnostic, EntryKind, TreeEntry, Vault, VaultInfo};
 use crate::{Error, Result};
@@ -125,6 +126,12 @@ struct Shared {
     diagnostic_count: Mutex<usize>,
     reader: Mutex<IndexReader>,
     sink: Sink,
+    /// Where rename journals live: beside the index, outside the vault.
+    journal_dir: PathBuf,
+    /// Moves this app made that the next pass reports as renames, whatever the index's
+    /// content-hash matching makes of them (a moved note whose links were rewritten has
+    /// a new hash).
+    pending_renames: Mutex<Vec<(String, String)>>,
 }
 
 pub struct VaultSession {
@@ -133,6 +140,8 @@ pub struct VaultSession {
     worker: Option<JoinHandle<()>>,
     watcher: Mutex<Option<notify::RecommendedWatcher>>,
     pub opened: SyncReport,
+    /// A rename that was interrupted last time and finished while opening.
+    pub recovered: Option<RenameReport>,
 }
 
 /// The index file for a vault: in `index_dir`, never inside the vault, named by a hash of
@@ -217,10 +226,19 @@ impl Shared {
         let old = std::mem::replace(&mut *self.vault.write().unwrap(), new.clone());
 
         let mut events = Vec::new();
-        let rename_from: HashSet<&str> = report.renamed.iter().map(|(f, _)| f.as_str()).collect();
-        let rename_to: HashSet<&str> = report.renamed.iter().map(|(_, t)| t.as_str()).collect();
         let old_paths: HashSet<&str> = old.entries().iter().map(|e| e.path.as_str()).collect();
         let new_paths: HashSet<&str> = new.entries().iter().map(|e| e.path.as_str()).collect();
+        let mut renamed = report.renamed.clone();
+        for (from, to) in std::mem::take(&mut *self.pending_renames.lock().unwrap()) {
+            let done = old_paths.contains(from.as_str())
+                && !new_paths.contains(from.as_str())
+                && new_paths.contains(to.as_str());
+            if done && !renamed.iter().any(|(f, t)| *f == from && *t == to) {
+                renamed.push((from, to));
+            }
+        }
+        let rename_from: HashSet<&str> = renamed.iter().map(|(f, _)| f.as_str()).collect();
+        let rename_to: HashSet<&str> = renamed.iter().map(|(_, t)| t.as_str()).collect();
         for p in new.entries().iter().map(|e| e.path.as_str()) {
             if !old_paths.contains(p) && !rename_to.contains(p) {
                 events.push(VaultEvent::FileCreated {
@@ -235,7 +253,7 @@ impl Shared {
                 });
             }
         }
-        for (from, to) in &report.renamed {
+        for (from, to) in &renamed {
             events.push(VaultEvent::FileRenamed {
                 from: from.clone(),
                 to: to.clone(),
@@ -324,8 +342,15 @@ impl VaultSession {
         index_dir: &Path,
         on_events: impl Fn(Vec<VaultEvent>) + Send + Sync + 'static,
     ) -> Result<VaultSession> {
-        let vault = Vault::open(root)?;
-        let path = index_path(index_dir, vault.root())?;
+        let root = root.as_ref().canonicalize().map_err(|source| Error::Io {
+            path: root.as_ref().to_path_buf(),
+            source,
+        })?;
+        let path = index_path(index_dir, &root)?;
+        let journal_dir = path.with_extension("ops");
+        // A rename the app did not finish is finished (or dropped) before anything else.
+        let recovered = ops::recover(&root, &journal_dir);
+        let vault = Vault::open(&root)?;
         let (mut index, rebuilt) = Index::open(&path)?;
         let mut opened = index.sync(&vault)?;
         opened.rebuilt = rebuilt;
@@ -340,6 +365,8 @@ impl VaultSession {
             diagnostic_count: Mutex::new(0),
             reader: Mutex::new(reader),
             sink: Arc::new(on_events),
+            journal_dir,
+            pending_renames: Mutex::new(Vec::new()),
         });
         *shared.diagnostic_count.lock().unwrap() = shared.diagnostics().len();
         let worker_shared = shared.clone();
@@ -356,6 +383,7 @@ impl VaultSession {
             worker: Some(worker),
             watcher: Mutex::new(None),
             opened,
+            recovered,
         })
     }
 
@@ -547,6 +575,59 @@ impl VaultSession {
         outcome
     }
 
+    /// Creates a note (adding `.md` if the path has none). Never replaces a file.
+    pub fn create_note(&self, path: &str, text: &str) -> Result<String> {
+        let _save = self.shared.save_lock.lock().unwrap();
+        let created = ops::create_note(&self.shared.root, path, text)?;
+        self.enqueue(Job::Saved);
+        Ok(created)
+    }
+
+    pub fn create_folder(&self, path: &str) -> Result<()> {
+        let _save = self.shared.save_lock.lock().unwrap();
+        ops::create_folder(&self.shared.root, path)?;
+        self.enqueue(Job::Saved);
+        Ok(())
+    }
+
+    /// Renames or moves a note, attachment or folder, rewriting links to it. Notes edited
+    /// meanwhile are left alone and listed as skipped.
+    pub fn rename(&self, from: &str, to: &str) -> Result<RenameReport> {
+        let _save = self.shared.save_lock.lock().unwrap();
+        let vault = Vault::open(&self.shared.root)?;
+        let report = {
+            let reader = self.shared.reader.lock().unwrap();
+            ops::rename(&vault, &reader, &self.shared.journal_dir, from, to)?
+        };
+        self.after_move(&report);
+        Ok(report)
+    }
+
+    /// Undoes the last rename this vault had, if nothing has taken its old place.
+    pub fn undo_rename(&self) -> Result<RenameReport> {
+        let _save = self.shared.save_lock.lock().unwrap();
+        let report = ops::undo_last_rename(&self.shared.root, &self.shared.journal_dir)?;
+        self.after_move(&report);
+        Ok(report)
+    }
+
+    /// Moves a note, attachment or folder to the vault's `.trash` folder.
+    pub fn trash(&self, path: &str) -> Result<String> {
+        let _save = self.shared.save_lock.lock().unwrap();
+        let to = ops::trash(&self.vault(), path)?;
+        self.enqueue(Job::Saved);
+        Ok(to)
+    }
+
+    fn after_move(&self, report: &RenameReport) {
+        self.shared
+            .pending_renames
+            .lock()
+            .unwrap()
+            .extend(report.moved.iter().cloned());
+        self.enqueue(Job::Saved);
+    }
+
     /// Asks the writer for a full reconciliation pass.
     pub fn reconcile(&self) {
         self.enqueue(Job::Reconcile);
@@ -639,6 +720,35 @@ mod tests {
             "{events:?}"
         );
         assert_eq!(s.search("saved", 10).unwrap()[0].path, "A note.md");
+    }
+
+    #[test]
+    fn a_rename_is_reported_as_a_rename_even_when_its_links_were_rewritten() {
+        let dir = sample();
+        fs::write(dir.path().join("A note.md"), "# A\nsee [[A note]]").unwrap();
+        let (_i, s, rx) = open(&dir);
+        let r = s.rename("A note.md", "Moved/B note.md").unwrap();
+        assert_eq!(r.rewritten, ["Moved/B note.md"]);
+        let events = next(&rx);
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, VaultEvent::FileRenamed { from, to }
+                if from == "A note.md" && to == "Moved/B note.md")),
+            "{events:?}"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, VaultEvent::FileRemoved { path } if path == "A note.md")),
+            "{events:?}"
+        );
+        assert_eq!(s.search("note", 10).unwrap()[0].path, "Moved/B note.md");
+        s.undo_rename().unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.path().join("A note.md")).unwrap(),
+            "# A\nsee [[A note]]"
+        );
     }
 
     #[test]

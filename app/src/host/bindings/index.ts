@@ -16,6 +16,7 @@ export type * from "./NoteAnchors";
 export type * from "./NoteSource";
 export type * from "./NoteState";
 export type * from "./PropertyKey";
+export type * from "./RenameReport";
 export type * from "./Rendered";
 export type * from "./Revision";
 export type * from "./SaveOutcome";

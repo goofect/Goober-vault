@@ -30,7 +30,7 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use crate::Result;
-use crate::markdown::{Analysis, AnchorStatus, analyze};
+use crate::markdown::{Analysis, AnchorStatus, LinkKind, analyze, link_name};
 use crate::note::{NoteFile, Revision};
 use crate::vault::{Diagnostic, DiagnosticKind, EntryKind, TreeEntry, Vault};
 
@@ -748,19 +748,10 @@ impl IndexReader {
             return Err(crate::Error::NotANote(target_path.to_string()));
         }
 
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT f.path, l.target, l.line
-             FROM links l JOIN files f ON f.id = l.file_id
-             ORDER BY f.path, l.line, l.ordinal",
-        )?;
-        let mut rows = stmt.query([])?;
         let mut backlinks = Vec::new();
-        while let Some(row) = rows.next()? {
-            let source_path: String = row.get(0)?;
-            let target: String = row.get(1)?;
-            let line: u32 = row.get(2)?;
+        for (source_path, target, kind, line) in self.links()? {
             if vault
-                .resolve_link(&target)
+                .resolve_link(&link_name(&target, kind))
                 .is_some_and(|resolved| resolved.path == target_path)
             {
                 backlinks.push(Backlink {
@@ -771,6 +762,24 @@ impl IndexReader {
             }
         }
         Ok(backlinks)
+    }
+
+    /// Every indexed link: (source note, target as written, kind, line), by note and line.
+    pub fn links(&self) -> Result<Vec<(String, String, LinkKind, u32)>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT f.path, l.target, l.kind, l.line
+             FROM links l JOIN files f ON f.id = l.file_id
+             ORDER BY f.path, l.line, l.ordinal",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            let kind = match r.get::<_, String>(2)?.as_str() {
+                "embed" => LinkKind::Embed,
+                "markdown" => LinkKind::Markdown,
+                _ => LinkKind::Wikilink,
+            };
+            Ok((r.get(0)?, r.get(1)?, kind, r.get(3)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// The line of the block a link fragment points at: `^id` for an authored block ID

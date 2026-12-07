@@ -115,3 +115,7 @@ Index lookups are implemented (Claude, at the person's request, 2026-12-06):
 `linkSuggest(query)`, `noteAnchors(path)`, `tagList()`, `tagNotes(tag)`,
 `propertyNotes(key, value?)`, `propertyKeys()` and `propertyValues(key)`. The editor does
 not use them yet (link, tag and property autocompletion are next on the editor side).
+
+File operations are implemented (same request): `noteCreate`, `folderCreate`,
+`pathRename` (with link rewriting, a recovery journal and `renameUndo`) and `pathTrash`.
+The file tree does not offer them yet.

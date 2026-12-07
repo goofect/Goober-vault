@@ -522,6 +522,95 @@ pub fn analyze(source: &str) -> Analysis {
     a
 }
 
+/// Decodes `%XX` escapes in a Markdown link URL, so `My%20note.md` names `My note.md`.
+/// Invalid escapes and non-UTF-8 results are left as written.
+pub fn percent_decode(s: &str) -> String {
+    if !s.contains('%') {
+        return s.to_string();
+    }
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(h), Some(l)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                bytes.get(i + 2).and_then(|b| (*b as char).to_digit(16)),
+            )
+        {
+            out.push((h * 16 + l) as u8);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| s.to_string())
+}
+
+/// The name a link target resolves by: Markdown URLs are percent-decoded.
+pub fn link_name(target: &str, kind: LinkKind) -> String {
+    match kind {
+        LinkKind::Markdown => percent_decode(target),
+        // A local image is stored as an embed with its URL; decoding a wikilink name with
+        // no `%` escapes changes nothing.
+        _ if target.contains('%') && !target.contains(' ') => percent_decode(target),
+        _ => target.to_string(),
+    }
+}
+
+/// Where a link is in the source: the whole link, `[[…]]` or `[…](…)`, as a byte range.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LinkSpan {
+    pub kind: LinkKind,
+    /// True for `[[wikilinks]]` and `![[embeds]]`, false for `[](…)` and `![](…)`.
+    pub wiki: bool,
+    pub target: String,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// The links of a note with their source ranges: the same links `analyze` indexes.
+pub fn link_spans(source: &str) -> Vec<LinkSpan> {
+    let line_starts: Vec<usize> = std::iter::once(0)
+        .chain(source.match_indices('\n').map(|(i, _)| i + 1))
+        .collect();
+    let arena = Arena::new();
+    let root = parse(&arena, source);
+    let mut out = Vec::new();
+    for node in root.descendants() {
+        let data = node.data.borrow();
+        let (kind, wiki, target) = match &data.value {
+            NodeValue::WikiLink(w) => (
+                if w.embed {
+                    LinkKind::Embed
+                } else {
+                    LinkKind::Wikilink
+                },
+                true,
+                w.url.clone(),
+            ),
+            NodeValue::Link(l) if !l.url.starts_with('#') && !is_external(&l.url) => {
+                (LinkKind::Markdown, false, l.url.clone())
+            }
+            NodeValue::Image(l) if !is_external(&l.url) => (LinkKind::Embed, false, l.url.clone()),
+            _ => continue,
+        };
+        let p = &data.sourcepos;
+        let start = byte_offset(source, &line_starts, p.start.line, p.start.column, false) as usize;
+        let end = byte_offset(source, &line_starts, p.end.line, p.end.column, true) as usize;
+        out.push(LinkSpan {
+            kind,
+            wiki,
+            target,
+            start,
+            end,
+        });
+    }
+    out
+}
+
 /// The syntax facts both parsers must agree on (spec/obsidian-syntax.json): the editor's
 /// Lezer grammar finds the same ones in `app/src/features/editor/syntaxFacts.ts`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
