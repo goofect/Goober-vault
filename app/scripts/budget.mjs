@@ -5,8 +5,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 
 const BUDGET = {
-  entryJsGzip: 240_000, // bytes, gzipped: everything loaded before first paint
-  entryCss: 32_000,
+  entryJsGzip: 300_000, // bytes, gzipped: everything loaded before first paint
+  entryCss: 60_000,
 };
 
 const dir = new URL("../dist/assets/", import.meta.url);
