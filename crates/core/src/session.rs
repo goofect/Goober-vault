@@ -41,6 +41,8 @@ const QUEUE: usize = 64;
 const COALESCE: Duration = Duration::from_millis(120);
 /// A burst never delays a pass longer than this.
 const MAX_DELAY: Duration = Duration::from_millis(1000);
+/// Retry a WAL truncate periodically while the writer has no work queued.
+const IDLE_CHECKPOINT_INTERVAL: Duration = Duration::from_secs(30);
 const WRITE_RETRIES: u32 = 3;
 
 /// Everything the UI is told about the vault. Typed domain events only: no SQL, no
@@ -187,6 +189,8 @@ struct Shared {
     last_report: Mutex<Option<SyncReport>>,
     /// Most recent reports, including the later result of each background referrer sweep.
     block_move_reports: Mutex<HashMap<String, BlockMoveReport>>,
+    /// A startup-only warning if the rebuildable index is under a detected sync root.
+    storage_diagnostic: Option<Diagnostic>,
     /// Held for a whole resume or sweep of a move journal. The journal is read, changed and
     /// rewritten across several steps, so the background retry and a `blockMoveResume`
     /// must not interleave. Taken before `save_lock`, never while holding it.
@@ -221,6 +225,76 @@ pub fn index_path(index_dir: &Path, vault_root: &Path) -> Result<PathBuf> {
     }
     let key = blake3::hash(vault_root.to_string_lossy().as_bytes()).to_hex();
     Ok(dir.join(format!("{}.sqlite", &key[..16])))
+}
+
+fn detected_sync_roots(index_dir: &Path) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    for variable in [
+        "DROPBOX_HOME",
+        "ONEDRIVE",
+        "OneDrive",
+        "GOOGLE_DRIVE_HOME",
+        "ICLOUD_DRIVE_HOME",
+        "SYNCTHING_ROOT",
+    ] {
+        if let Some(path) = std::env::var_os(variable) {
+            candidates.push(PathBuf::from(path));
+        }
+    }
+
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        candidates.extend([
+            home.join("Dropbox"),
+            home.join("OneDrive"),
+            home.join("Google Drive"),
+            home.join("GoogleDrive"),
+            home.join("iCloud Drive"),
+            home.join("Library/Mobile Documents/com~apple~CloudDocs"),
+        ]);
+        let cloud_storage = home.join("Library/CloudStorage");
+        if let Ok(entries) = std::fs::read_dir(cloud_storage) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let name = entry.file_name().to_string_lossy().to_lowercase();
+                if name.starts_with("dropbox")
+                    || name.starts_with("onedrive")
+                    || name.starts_with("googledrive")
+                    || name.starts_with("google drive")
+                {
+                    candidates.push(path);
+                }
+            }
+        }
+    }
+
+    // Syncthing allows an arbitrary root; its marker makes a configured root discoverable.
+    for ancestor in index_dir.ancestors() {
+        if ancestor.join(".stfolder").is_dir() {
+            candidates.push(ancestor.to_path_buf());
+        }
+    }
+
+    let mut roots = Vec::new();
+    for candidate in candidates {
+        if let Ok(root) = candidate.canonicalize()
+            && !roots.contains(&root)
+        {
+            roots.push(root);
+        }
+    }
+    roots
+}
+
+fn index_sync_root_diagnostic(index_dir: &Path, roots: &[PathBuf]) -> Option<Diagnostic> {
+    let root = roots.iter().find(|root| index_dir.starts_with(root))?;
+    Some(Diagnostic {
+        path: index_dir.display().to_string(),
+        kind: crate::vault::DiagnosticKind::IndexInSyncRoot,
+        message: format!(
+            "The SQLite index is inside detected sync root {}. Move the index outside synced folders to avoid database and WAL sync conflicts.",
+            root.display()
+        ),
+    })
 }
 
 /// A watched path as a vault-relative path with `/` separators.
@@ -306,6 +380,9 @@ fn is_hidden_below(root: &Path, path: &Path) -> bool {
 impl Shared {
     fn diagnostics(&self) -> Vec<Diagnostic> {
         let mut out = self.vault.read().unwrap().diagnostics();
+        if let Some(warning) = &self.storage_diagnostic {
+            out.push(warning.clone());
+        }
         match self.reader.lock().unwrap().diagnostics() {
             Ok(more) => out.extend(more),
             Err(e) => out.push(Diagnostic {
@@ -638,9 +715,13 @@ fn run_worker(shared: Arc<Shared>, mut index: Index, jobs: mpsc::Receiver<Job>) 
                 Err(RecvTimeoutError::Timeout) => Job::Reconcile,
                 Err(RecvTimeoutError::Disconnected) => return,
             },
-            None => match jobs.recv() {
+            None => match jobs.recv_timeout(IDLE_CHECKPOINT_INTERVAL) {
                 Ok(job) => job,
-                Err(_) => return,
+                Err(RecvTimeoutError::Timeout) => {
+                    let _ = index.checkpoint_wal_if_idle();
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => return,
             },
         };
         let mut rebuild = false;
@@ -697,6 +778,11 @@ fn run_worker(shared: Arc<Shared>, mut index: Index, jobs: mpsc::Receiver<Job>) 
         let pass = shared
             .pass(&mut index, rebuild)
             .map_err(|error| error.to_string());
+        if pass.is_ok() {
+            // The worker drained the queue before this pass, so no index writes are active.
+            // A live reader may defer TRUNCATE; the next idle interval retries it.
+            let _ = index.checkpoint_wal_if_idle();
+        }
         for barrier in barriers {
             let _ = barrier.send(pass.clone());
         }
@@ -876,7 +962,11 @@ impl VaultSession {
             path: root.as_ref().to_path_buf(),
             source,
         })?;
+        crate::index::ensure_supported_sqlite_version()?;
         let path = index_path(index_dir, &root)?;
+        let index_dir = path.parent().expect("index path has a parent");
+        let storage_diagnostic =
+            index_sync_root_diagnostic(index_dir, &detected_sync_roots(index_dir));
         let journal_dir = path.with_extension("ops");
         // A rename the app did not finish is finished (or dropped) before anything else.
         let recovered = ops::recover(&root, &journal_dir);
@@ -933,6 +1023,7 @@ impl VaultSession {
                     .map(|report| (report.move_id.clone(), report))
                     .collect(),
             ),
+            storage_diagnostic,
             published: RwLock::new(()),
         });
         *shared.diagnostic_count.lock().unwrap() = shared.diagnostics().len();
@@ -1949,6 +2040,35 @@ mod tests {
     fn next(rx: &Receiver<Vec<VaultEvent>>) -> Vec<VaultEvent> {
         rx.recv_timeout(Duration::from_secs(5))
             .expect("an event batch")
+    }
+
+    #[test]
+    fn detected_sync_root_produces_a_startup_warning() {
+        let root = tempfile::tempdir().unwrap();
+        let index_dir = root.path().join("app-data/index");
+        fs::create_dir_all(&index_dir).unwrap();
+        let warning = index_sync_root_diagnostic(&index_dir, &[root.path().to_path_buf()])
+            .expect("warning for an index below a sync root");
+        assert_eq!(warning.kind, crate::vault::DiagnosticKind::IndexInSyncRoot);
+        assert!(warning.message.contains(&root.path().display().to_string()));
+
+        let outside = tempfile::tempdir().unwrap();
+        assert!(index_sync_root_diagnostic(outside.path(), &[root.path().to_path_buf()]).is_none());
+    }
+
+    #[test]
+    fn writer_truncates_wal_after_an_idle_index_batch() {
+        let dir = sample();
+        let (index_dir, session, _rx) = open(&dir);
+        let source = session.read_note_source("A note.md").unwrap();
+        session
+            .save_note("A note.md", "# A\nupdated", &source.revision)
+            .unwrap();
+        session.wait_for_index_barrier().unwrap();
+
+        let database = index_path(index_dir.path(), session.vault().root()).unwrap();
+        let wal = database.with_extension("sqlite-wal");
+        assert_eq!(fs::metadata(wal).unwrap().len(), 0);
     }
 
     fn move_session(

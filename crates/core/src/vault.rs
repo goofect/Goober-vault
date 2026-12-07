@@ -64,6 +64,8 @@ pub enum DiagnosticKind {
     InvalidFrontmatter,
     /// An authored block ID used more than once in one note. Links go to the first.
     DuplicateBlockId,
+    /// The rebuildable SQLite index is inside a folder detected as sync-managed.
+    IndexInSyncRoot,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]

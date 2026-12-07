@@ -18,6 +18,8 @@ pub enum Error {
     },
     #[error("the index must live outside the vault: {0}")]
     IndexInsideVault(PathBuf),
+    #[error("SQLite {0} is too old; this app requires SQLite 3.51.3 or 3.53.0 and later")]
+    UnsupportedSqliteVersion(String),
     #[error("index error: {0}")]
     Index(#[from] rusqlite::Error),
     #[error("could not watch the folder: {0}")]
@@ -72,6 +74,7 @@ impl Error {
             }
             Error::Io { .. } => "io",
             Error::IndexInsideVault(_) => "index_inside_vault",
+            Error::UnsupportedSqliteVersion(_) => "unsupported_sqlite",
             Error::Index(e) if Self::is_busy(e) => "index_busy",
             Error::Index(_) => "index",
             Error::Watch(_) => "watch",

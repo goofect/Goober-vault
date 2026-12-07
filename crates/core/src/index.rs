@@ -138,6 +138,27 @@ const SCHEMA_VERSION: i64 = 4;
 const CHUNK: usize = 16;
 /// How long either side waits on a lock before giving up with a retryable error.
 const BUSY_TIMEOUT: Duration = Duration::from_millis(2000);
+/// Keep a large WAL from lingering after an idle checkpoint.
+const JOURNAL_SIZE_LIMIT_BYTES: i64 = 64 * 1024 * 1024;
+const SQLITE_3_51_3: i32 = 3_051_003;
+const SQLITE_3_52_0: i32 = 3_052_000;
+const SQLITE_3_53_0: i32 = 3_053_000;
+
+fn sqlite_version_is_supported(version: i32) -> bool {
+    (SQLITE_3_51_3..SQLITE_3_52_0).contains(&version) || version >= SQLITE_3_53_0
+}
+
+fn check_sqlite_version(version: i32, label: &str) -> Result<()> {
+    if sqlite_version_is_supported(version) {
+        Ok(())
+    } else {
+        Err(Error::UnsupportedSqliteVersion(label.to_owned()))
+    }
+}
+
+pub(crate) fn ensure_supported_sqlite_version() -> Result<()> {
+    check_sqlite_version(rusqlite::version_number(), rusqlite::version())
+}
 
 const SCHEMA: &str = "
 CREATE TABLE files(
@@ -421,6 +442,7 @@ fn try_open(path: &Path) -> std::result::Result<Connection, OpenFailure> {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
+        conn.pragma_update(None, "journal_size_limit", JOURNAL_SIZE_LIMIT_BYTES)?;
         conn.pragma_query_value(None, "user_version", |r| r.get(0))
     };
     match setup().map_err(OpenFailure::from_sql)? {
@@ -479,6 +501,7 @@ impl DiagnosticKind {
             DiagnosticKind::SpecialFile => "special_file",
             DiagnosticKind::InvalidFrontmatter => "invalid_frontmatter",
             DiagnosticKind::DuplicateBlockId => "duplicate_block_id",
+            DiagnosticKind::IndexInSyncRoot => "index_in_sync_root",
         }
     }
 
@@ -492,6 +515,7 @@ impl DiagnosticKind {
             DiagnosticKind::SpecialFile,
             DiagnosticKind::InvalidFrontmatter,
             DiagnosticKind::DuplicateBlockId,
+            DiagnosticKind::IndexInSyncRoot,
         ]
         .into_iter()
         .find(|k| k.as_str() == s)
@@ -1094,6 +1118,7 @@ impl Index {
     /// Opens the index at `path`, creating it, or rebuilding it if it is unusable.
     /// Returns the reason when it had to start over.
     pub fn open(path: &Path) -> Result<(Index, Option<String>)> {
+        ensure_supported_sqlite_version()?;
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir).map_err(|source| crate::Error::Io {
                 path: dir.to_path_buf(),
@@ -1136,7 +1161,28 @@ impl Index {
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         conn.busy_timeout(BUSY_TIMEOUT)?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        conn.pragma_update(None, "journal_size_limit", JOURNAL_SIZE_LIMIT_BYTES)?;
+        let journal_mode: String =
+            conn.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
+        if !journal_mode.eq_ignore_ascii_case("wal") {
+            return Err(Error::Index(rusqlite::Error::InvalidParameterName(
+                format!("expected WAL journal mode, got {journal_mode}"),
+            )));
+        }
         Ok(IndexReader { conn })
+    }
+
+    /// Truncates the WAL after an idle writer batch. A busy reader can defer the work;
+    /// the next idle interval will retry it.
+    pub(crate) fn checkpoint_wal_if_idle(&self) -> Result<bool> {
+        let (busy, _log_frames, _checkpointed_frames): (i64, i64, i64) =
+            self.conn
+                .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })?;
+        Ok(busy == 0)
     }
 
     /// Clears the index and builds it again from the vault, in one transaction: readers
@@ -2253,6 +2299,71 @@ fn link_targets_block_anchor(
 mod tests {
     use super::*;
     use crate::vault::tests::sample;
+
+    #[test]
+    fn sqlite_version_policy_rejects_releases_without_the_wal_reset_fix() {
+        assert!(!sqlite_version_is_supported(3_051_002));
+        assert!(sqlite_version_is_supported(3_051_003));
+        assert!(!sqlite_version_is_supported(3_052_000));
+        assert!(sqlite_version_is_supported(3_053_000));
+        assert!(sqlite_version_is_supported(3_054_001));
+        assert!(matches!(
+            check_sqlite_version(3_052_000, "3.52.0"),
+            Err(Error::UnsupportedSqliteVersion(version)) if version == "3.52.0"
+        ));
+    }
+
+    #[test]
+    fn linked_bundled_sqlite_meets_the_wal_reset_floor() {
+        ensure_supported_sqlite_version().unwrap_or_else(|error| {
+            panic!(
+                "linked SQLite {} is unsupported: {error}",
+                rusqlite::version()
+            )
+        });
+    }
+
+    #[test]
+    fn index_and_reader_connections_use_the_safe_sqlite_profile() {
+        let dir = sample();
+        let (_d, idx) = index_for(&dir);
+        let check = |conn: &Connection| {
+            let mode: String = conn
+                .pragma_query_value(None, "journal_mode", |row| row.get(0))
+                .unwrap();
+            let synchronous: i64 = conn
+                .pragma_query_value(None, "synchronous", |row| row.get(0))
+                .unwrap();
+            let foreign_keys: i64 = conn
+                .pragma_query_value(None, "foreign_keys", |row| row.get(0))
+                .unwrap();
+            let journal_size_limit: i64 = conn
+                .pragma_query_value(None, "journal_size_limit", |row| row.get(0))
+                .unwrap();
+            assert_eq!(mode.to_lowercase(), "wal");
+            assert_eq!(synchronous, 1, "NORMAL");
+            assert_eq!(foreign_keys, 1);
+            assert_eq!(journal_size_limit, JOURNAL_SIZE_LIMIT_BYTES);
+        };
+        check(&idx.conn);
+        check(&idx.reader().unwrap().conn);
+    }
+
+    #[test]
+    fn idle_wal_checkpoint_truncates_the_sidecar() {
+        let dir = sample();
+        let (_d, idx) = index_for(&dir);
+        idx.conn
+            .execute_batch(
+                "CREATE TABLE checkpoint_probe(value); INSERT INTO checkpoint_probe VALUES (1);",
+            )
+            .unwrap();
+        let wal_path = idx.path.with_extension("sqlite-wal");
+        assert!(fs::metadata(&wal_path).unwrap().len() > 0);
+
+        assert!(idx.checkpoint_wal_if_idle().unwrap());
+        assert_eq!(fs::metadata(wal_path).unwrap().len(), 0);
+    }
 
     fn index_for(dir: &tempfile::TempDir) -> (tempfile::TempDir, Index) {
         let idx_dir = tempfile::tempdir().unwrap();
