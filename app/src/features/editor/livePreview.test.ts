@@ -5,15 +5,22 @@ import { EditorSelection, EditorState, Text } from "@codemirror/state";
 import type { Decoration, DecorationSet } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
 import { blockDecorations, blockPreview } from "./blocks";
-import { focusEffect, focusedField, previewOf } from "./livePreview";
+import { focusEffect, focusedField, type PreviewHooks, previewHooks, previewOf } from "./livePreview";
 import { obsidianMarkdown } from "./markdownSyntax";
 import { readFrontMatter, withValue, writeProperty, yamlScalar } from "./properties";
+
+let hooks: PreviewHooks = {};
 
 /** A parsed state; with `cursor`, focused with the cursor there. */
 function stateOf(doc: string, cursor?: number) {
   let state = EditorState.create({
     doc,
-    extensions: [markdown({ base: markdownLanguage, extensions: obsidianMarkdown }), focusedField, blockPreview()],
+    extensions: [
+      markdown({ base: markdownLanguage, extensions: obsidianMarkdown }),
+      previewHooks.of(hooks),
+      focusedField,
+      blockPreview(),
+    ],
   });
   ensureSyntaxTree(state, doc.length, 5000);
   // A no-op transaction lets the block field see the finished parse.
@@ -149,6 +156,28 @@ describe("live preview", () => {
     expect(seen(fm, 0)).toBe("⟦properties: status, tags⟧\nNote");
     expect(seen(fm, 8)).toBe("---\nstatus: draft\ntags: [a, b]\n---\nNote");
     expect(lineClasses(fm, 2, 8)).toContain("cm-lp-frontmatter");
+  });
+
+  it("styles inline formatting tags and hides them, leaving other HTML as written", () => {
+    expect(seen("Press <kbd>Ctrl</kbd> and x<sup>2</sup>")).toBe("Press Ctrl and x2");
+    expect(markClasses("<kbd>Ctrl</kbd>")).toContain("cm-lp-html cm-lp-html-kbd");
+    expect(seen("Press <kbd>Ctrl</kbd>", 9)).toBe("Press <kbd>Ctrl</kbd>");
+    expect(seen('<span style="color:red">red</span> <b onclick="x()">b</b>')).toBe(
+      '<span style="color:red">red</span> <b onclick="x()">b</b>',
+    );
+    expect(markClasses("a <!-- note --> b")).toContain("cm-lp-comment");
+  });
+
+  it("draws HTML blocks only when the host can sanitise them", () => {
+    const doc = "Text\n\n<div>\n<b>Hi</b>\n</div>\n\nMore";
+    expect(seen(doc)).toBe(doc);
+    hooks = { sanitizeHtml: async (f) => f };
+    try {
+      expect(seen(doc)).toBe("Text\n\n⟦html⟧\n\nMore");
+      expect(seen(doc, 10)).toBe(doc);
+    } finally {
+      hooks = {};
+    }
   });
 
   it("leaves code blocks and block ids as written", () => {

@@ -119,6 +119,32 @@
   .editor .cm-lp-table-widget th { @apply font-semibold bg-bg-raised; }
   .editor .cm-lp-table-widget code { @apply font-code; }
 
+  /* HTML: formatting tags styled by name; blocks drawn from the host's sanitised HTML. */
+  .editor .cm-lp-html-kbd { @apply px-1 border border-line bg-bg-raised font-code; }
+  .editor :is(.cm-lp-html-sup, .cm-lp-html-sub) { font-size: 0.75em; line-height: 0; }
+  .editor .cm-lp-html-sup { vertical-align: super; }
+  .editor .cm-lp-html-sub { vertical-align: sub; }
+  .editor :is(.cm-lp-html-u, .cm-lp-html-ins) { @apply underline; }
+  .editor :is(.cm-lp-html-del, .cm-lp-html-s) { text-decoration: line-through; }
+  .editor .cm-lp-html-mark { background: var(--mark); }
+  .editor :is(.cm-lp-html-b, .cm-lp-html-strong) { @apply font-semibold; }
+  .editor :is(.cm-lp-html-i, .cm-lp-html-em, .cm-lp-html-cite, .cm-lp-html-var) { font-style: italic; }
+  .editor .cm-lp-html-small { font-size: 0.85em; }
+  .editor :is(.cm-lp-html-code, .cm-lp-html-samp) { @apply font-code; }
+  .editor .cm-lp-html-abbr { text-decoration: underline dotted; }
+  .editor .cm-lp-html-br { @apply text-fg-muted; }
+  .editor .cm-lp-html-source { @apply font-code; }
+  .editor .cm-lp-html-block { @apply py-1 cursor-text whitespace-normal; text-indent: 0; }
+  .editor .cm-lp-html-pending { @apply m-0 font-code text-fg-muted whitespace-pre-wrap; }
+  .editor .cm-lp-html-block :is(h1, h2, h3, h4, h5, h6) { @apply font-semibold mt-2; }
+  .editor .cm-lp-html-block :is(p, ul, ol, pre, blockquote, table, details) { @apply my-1; }
+  .editor .cm-lp-html-block ul { @apply list-disc pl-6; }
+  .editor .cm-lp-html-block ol { @apply list-decimal pl-6; }
+  .editor .cm-lp-html-block a { @apply text-accent underline; }
+  .editor .cm-lp-html-block :is(code, kbd) { @apply font-code; }
+  .editor .cm-lp-html-block :is(th, td) { @apply px-2 py-1 border border-line; }
+  .editor .cm-lp-html-block summary { @apply cursor-pointer; }
+
   /* Properties (front matter) */
   .editor .cm-lp-properties { @apply flex flex-col gap-1 pb-3 mb-3 border-b border-line font-ui; }
   .editor .cm-lp-properties-title { @apply text-fg-muted; }

@@ -85,10 +85,10 @@ export const Tag: MarkdownConfig = {
 
 /** `%%comment%%` within a paragraph. */
 export const Comment: MarkdownConfig = {
-  defineNodes: [{ name: "Comment", style: { "Comment/...": t.comment } }, { name: "CommentMark", style: t.comment }],
+  defineNodes: [{ name: "PercentComment", style: { "PercentComment/...": t.comment } }, { name: "CommentMark", style: t.comment }],
   parseInline: [
     {
-      name: "Comment",
+      name: "PercentComment",
       before: "Emphasis",
       parse(cx, next, pos) {
         if (next !== 37 /* % */ || cx.char(pos + 1) !== 37) return -1;
@@ -96,7 +96,7 @@ export const Comment: MarkdownConfig = {
         if (close < 0) return -1;
         const end = pos + 2 + close + 2;
         return cx.addElement(
-          cx.elt("Comment", pos, end, [cx.elt("CommentMark", pos, pos + 2), cx.elt("CommentMark", end - 2, end)]),
+          cx.elt("PercentComment", pos, end, [cx.elt("CommentMark", pos, pos + 2), cx.elt("CommentMark", end - 2, end)]),
         );
       },
     },

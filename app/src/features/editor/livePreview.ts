@@ -34,6 +34,9 @@ export interface PreviewHooks {
   followLink?(target: string): void;
   openTag?(tag: string): void;
   embed?(target: string): Promise<EmbedContent | null>;
+  /** HTML fragments cleaned by the host (the same ammonia rules as rendered notes), in
+   *  order. Without it, HTML blocks stay as source: raw HTML is never drawn. */
+  sanitizeHtml?(fragments: string[]): Promise<string[]>;
 }
 
 export const previewHooks = Facet.define<PreviewHooks, PreviewHooks>({ combine: (v) => v[0] ?? {} });
@@ -212,6 +215,9 @@ const markClass = (cls: string) => Decoration.mark({ class: cls });
 // ---------------------------------------------------------------------------------------
 // Building the decorations
 
+const HTML_TAG = /^<(\/)?([a-zA-Z][a-zA-Z0-9-]*)([^>]*?)(\/)?>$/;
+const INLINE_HTML = new Set(["kbd", "sup", "sub", "u", "ins", "del", "s", "mark", "b", "strong", "i", "em", "small", "code", "q", "cite", "var", "samp", "abbr"]);
+
 const CALLOUT = /^\[!([A-Za-z0-9_-]+)\][+-]?[ \t]*/;
 const BLOCK_ID = /(?:^|\s)(\^[A-Za-z0-9-]+)\s*$/;
 
@@ -249,6 +255,7 @@ export function buildDecorations(
     return end;
   };
   const codeLines = new Set<number>();
+  const htmlTags: Span[] = [];
 
   const fm = frontmatterEnd(state);
 
@@ -293,7 +300,8 @@ export function buildDecorations(
           case "Highlight":
             add(node.from, node.to, markClass("cm-lp-highlight"));
             return;
-          case "Comment":
+          case "PercentComment":
+          case "Comment": // <!-- inline HTML comment -->
             add(node.from, node.to, markClass("cm-lp-comment"));
             return false;
           case "Tag":
@@ -367,7 +375,13 @@ export function buildDecorations(
             return false;
           case "HTMLBlock":
           case "CommentBlock":
-            eachLine(node.from, node.to, (l) => codeLines.add(l.number));
+            eachLine(node.from, node.to, (l) => {
+              codeLines.add(l.number);
+              addLine(l.from, name === "CommentBlock" ? "cm-lp-comment" : "cm-lp-html-source");
+            });
+            return false;
+          case "HTMLTag":
+            htmlTags.push({ from: node.from, to: node.to });
             return false;
         }
       },
@@ -461,6 +475,40 @@ export function buildDecorations(
     if (isActive(node.from, marker ? marker.to : node.to)) return;
     if (marker) add(node.from, markEnd, hide);
     else add(node.from, markEnd, Decoration.replace({ widget: new TextWidget("•", "cm-lp-bullet") }));
+  }
+
+  inlineHtml(htmlTags);
+
+  /** Formatting tags (`<kbd>`, `<sup>`, `<u>`…) without attributes: the text between a
+   *  pair is styled by tag name and the tags are hidden. No HTML is ever inserted, so
+   *  this needs no sanitising. Any other tag stays as written. */
+  function inlineHtml(tags: Span[]) {
+    const open: { name: string; tag: Span }[] = [];
+    for (const tag of tags) {
+      const m = HTML_TAG.exec(doc.sliceString(tag.from, tag.to));
+      if (!m) continue;
+      const [, closing, rawName, attrs, selfClosing] = m;
+      const name = rawName.toLowerCase();
+      if (name === "br" && !closing && !attrs.trim()) {
+        add(tag.from, tag.to, markClass("cm-lp-html-br"));
+        continue;
+      }
+      if (!INLINE_HTML.has(name) || selfClosing) continue;
+      if (!closing) {
+        if (!attrs.trim()) open.push({ name, tag });
+        continue;
+      }
+      const i = open.map((o) => o.name).lastIndexOf(name);
+      if (i < 0) continue;
+      const start = open[i].tag;
+      open.length = i;
+      if (doc.lineAt(start.from).number !== doc.lineAt(tag.to).number) continue;
+      add(start.to, tag.from, markClass(`cm-lp-html cm-lp-html-${name}`));
+      if (!isActive(start.from, tag.to)) {
+        add(start.from, start.to, hide);
+        add(tag.from, tag.to, hide);
+      }
+    }
   }
 
   // Block ids at the end of a paragraph line (`^id`) stay visible but quiet.

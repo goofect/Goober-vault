@@ -16,12 +16,13 @@ import { type FrontMatter, type Property, readFrontMatter, withValue, writePrope
 
 type Block =
   | { kind: "properties"; from: number; to: number; fm: FrontMatter; firstLineEnd: number }
-  | { kind: "table" | "math"; from: number; to: number };
+  | { kind: "table" | "math" | "html"; from: number; to: number };
 
 function findBlocks(state: EditorState): Block[] {
   const doc = state.doc;
   const blocks: Block[] = [];
   const fm = readFrontMatter(doc);
+  const canDrawHtml = !!state.facet(previewHooks).sanitizeHtml;
   if (fm) blocks.push({ kind: "properties", from: 0, to: fm.end, fm, firstLineEnd: doc.line(1).to });
   syntaxTree(state).iterate({
     enter(n) {
@@ -31,7 +32,11 @@ function findBlocks(state: EditorState): Block[] {
         }
         return false;
       }
-      if (n.name === "FencedCode" || n.name === "CodeBlock" || n.name === "HTMLBlock") return false;
+      if (n.name === "HTMLBlock") {
+        if (canDrawHtml && (!fm || n.from > fm.end)) blocks.push({ kind: "html", from: doc.lineAt(n.from).from, to: doc.lineAt(n.to).to });
+        return false;
+      }
+      if (n.name === "FencedCode" || n.name === "CodeBlock") return false;
     },
   });
   return blocks;
@@ -55,7 +60,13 @@ function decorate(state: EditorState, blocks: Block[]): DecorationSet {
     }
     const source = doc.sliceString(b.from, b.to);
     const widget =
-      b.kind === "properties" ? new PropertiesWidget(b.fm, source) : b.kind === "table" ? new TableWidget(source) : new MathBlockWidget(source);
+      b.kind === "properties"
+        ? new PropertiesWidget(b.fm, source)
+        : b.kind === "table"
+          ? new TableWidget(source)
+          : b.kind === "html"
+            ? new HtmlBlockWidget(source)
+            : new MathBlockWidget(source);
     out.push(Decoration.replace({ widget, block: true }).range(b.from, b.to));
   }
   return Decoration.set(out, true);
@@ -310,6 +321,55 @@ class MathBlockWidget extends WidgetType {
     renderMath(box, this.tex, true);
     box.addEventListener("mousedown", (e) => {
       e.preventDefault();
+      editAt(view, view.posAtDOM(box));
+    });
+    return box;
+  }
+}
+
+// ---------------------------------------------------------------------------------------
+// HTML blocks: drawn only as the host's sanitised HTML; until it arrives, the source.
+
+const cleaned = new Map<string, Promise<string>>();
+
+function sanitized(view: EditorView, source: string): Promise<string> | null {
+  const sanitize = view.state.facet(previewHooks).sanitizeHtml;
+  if (!sanitize) return null;
+  let p = cleaned.get(source);
+  if (!p) {
+    p = sanitize([source]).then((out) => out[0] ?? "");
+    p.catch(() => cleaned.delete(source));
+    if (cleaned.size > 200) cleaned.clear();
+    cleaned.set(source, p);
+  }
+  return p;
+}
+
+class HtmlBlockWidget extends WidgetType {
+  constructor(readonly source: string) { super(); }
+  get text() { return "⟦html⟧"; }
+  eq(other: HtmlBlockWidget) { return other.source === this.source; }
+  ignoreEvent() { return true; }
+  toDOM(view: EditorView) {
+    const box = el("div", "cm-lp-html-block");
+    const pending = el("pre", "cm-lp-html-pending", this.source);
+    box.append(pending);
+    sanitized(view, this.source)?.then(
+      (html) => {
+        // Cleaned by the Rust core (ammonia), like every rendered note.
+        box.innerHTML = html;
+        view.requestMeasure();
+      },
+      () => { /* keep showing the source */ },
+    );
+    box.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      const link = (e.target as Element).closest("a");
+      const href = link?.getAttribute("href") ?? "";
+      if (link && href && !href.startsWith("#") && !/^[a-z][a-z0-9+.-]*:/i.test(href)) {
+        view.state.facet(previewHooks).followLink?.(decodeURIComponent(href));
+        return;
+      }
       editAt(view, view.posAtDOM(box));
     });
     return box;
