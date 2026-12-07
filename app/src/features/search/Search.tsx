@@ -1,5 +1,6 @@
 import { For, Show } from "solid-js";
 import { openNote, runSearch, state } from "../../state/vault";
+import { SearchIcon } from "../icons";
 
 let timer: number | undefined;
 
@@ -21,16 +22,22 @@ export function SearchField() {
     }
   }
   return (
-    <input
-      class="search-field"
-      type="search"
-      placeholder="Search"
-      aria-label="Search the folder"
-      spellcheck={false}
-      value={state.query}
-      onInput={onInput}
-      onKeyDown={onKeyDown}
-    />
+    <div class="search">
+      <label class="sidebar-label" for="search-field">Search</label>
+      <div class="search-box">
+        <SearchIcon aria-hidden="true" />
+        <input
+          id="search-field"
+          class="search-field"
+          type="search"
+          placeholder="Note names and text"
+          spellcheck={false}
+          value={state.query}
+          onInput={onInput}
+          onKeyDown={onKeyDown}
+        />
+      </div>
+    </div>
   );
 }
 

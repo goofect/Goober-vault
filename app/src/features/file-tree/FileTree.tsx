@@ -1,24 +1,38 @@
 import { createVirtualizer } from "@tanstack/solid-virtual";
-import { createEffect, createMemo, createSignal, For, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Match, onMount, Show, Switch } from "solid-js";
 import type { TreeEntry } from "../../host";
 import { openNote, setExpanded, setState, state } from "../../state/vault";
 import { commitRename, moveTo, newFolder, newNote, renaming, setRenaming, trash } from "./actions";
 import { openMenu, type MenuItem } from "./ContextMenu";
+import { FileIcon, FolderIcon, FolderOpenIcon, ImageIcon, NewFolderIcon, NewNoteIcon, NoteIcon, RenameIcon, TrashIcon } from "../icons";
 
 /** What can be done to a row, in the order the menu lists it. */
 export function rowActions(e: TreeEntry | undefined): MenuItem[] {
   const folder = e ? (e.kind === "folder" ? e.path : e.path.split("/").slice(0, -1).join("/")) : "";
   const items: MenuItem[] = [
-    { label: "New note", run: () => void newNote(folder) },
-    { label: "New folder", run: () => void newFolder(folder) },
+    { label: "New note", icon: NewNoteIcon, keys: "Mod+N", run: () => void newNote(folder) },
+    { label: "New folder", icon: NewFolderIcon, keys: "Mod+Shift+D", run: () => void newFolder(folder) },
   ];
   if (e) {
     items.push(
-      { label: "Rename", run: () => setRenaming(e.path) },
-      { label: "Move to trash", run: () => void trash(e.path) },
+      { label: "Rename", icon: RenameIcon, keys: "F2", run: () => setRenaming(e.path) },
+      { label: "Move to trash", icon: TrashIcon, keys: "Mod+Backspace", danger: true, run: () => void trash(e.path) },
     );
   }
   return items;
+}
+
+const IMAGE = /\.(png|jpe?g|gif|webp|svg|avif|bmp)$/i;
+
+function RowIcon(props: { entry: TreeEntry; open: boolean }) {
+  return (
+    <Switch fallback={<FileIcon aria-hidden="true" />}>
+      <Match when={props.entry.kind === "folder" && props.open}><FolderOpenIcon aria-hidden="true" /></Match>
+      <Match when={props.entry.kind === "folder"}><FolderIcon aria-hidden="true" /></Match>
+      <Match when={props.entry.kind === "note"}><NoteIcon aria-hidden="true" /></Match>
+      <Match when={IMAGE.test(props.entry.name)}><ImageIcon aria-hidden="true" /></Match>
+    </Switch>
+  );
 }
 
 /** The name as the rename field shows it: a note without ".md". */
@@ -221,7 +235,8 @@ export function FileTree() {
                 }}
                 title={e().path}
               >
-                <Show when={renaming() === e().path} fallback={e().name}>
+                <RowIcon entry={e()} open={!!state.expanded[e().path]} />
+                <Show when={renaming() === e().path} fallback={<span class="tree-name">{e().name}</span>}>
                   <RenameField entry={e()} />
                 </Show>
               </div>

@@ -16,11 +16,19 @@
   --color-line: var(--line);
   --color-accent: var(--accent);
   --color-danger: var(--danger);
+  --color-danger-bg: var(--danger-bg);
+  --color-code-bg: var(--code-bg);
+  --color-selection: var(--selection);
   --font-*: initial;
   --font-ui: var(--font-ui);
   --font-text: var(--font-text);
   --font-code: var(--font-code);
   --text-*: initial;
   --text-base: var(--text-size);
+  --text-label: var(--label-size);
+  --text-code: var(--code-size);
+  --radius-*: initial;
+  --radius-md: var(--radius);
+  --radius-sm: var(--radius-small);
   --spacing: var(--space);
 }

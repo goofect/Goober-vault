@@ -1,28 +1,36 @@
-/* Dark token values. Applied when the system is dark (unless the person chose light),
-   or when they chose dark. PLACEHOLDER VALUES, like tokens.css. */
+/* Dark token values (Claude Design). Applied when the system is dark (unless the person
+   chose light), or when they chose dark. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #1b1b1b;
-    --bg-raised: #242424;
-    --fg: #e6e6e6;
-    --fg-muted: #9b9b9b;
-    --line: #343434;
-    --accent: #7ea6f2;
-    --danger: #ff7a70;
-    --selection: rgb(126 166 242 / 0.2);
+    --bg: #161616;
+    --bg-raised: #1e1e1e;
+    --fg: #e8e8e6;
+    --fg-muted: #a0a09b;
+    --line: #2e2e2e;
+    --accent: #8fadf5;
+    --accent-strong: #b3c8f8;
+    --danger: #ff8a80;
+    --danger-bg: #3a1d1b;
+    --selection: rgb(143 173 245 / 0.18);
     --mark: rgb(240 200 80 / 0.28);
+    --code-bg: #232323;
+    --shadow: 0 8px 24px rgb(0 0 0 / 0.5), 0 0 0 1px rgb(255 255 255 / 0.04);
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #1b1b1b;
-  --bg-raised: #242424;
-  --fg: #e6e6e6;
-  --fg-muted: #9b9b9b;
-  --line: #343434;
-  --accent: #7ea6f2;
-  --danger: #ff7a70;
-  --selection: rgb(126 166 242 / 0.2);
+  --bg: #161616;
+  --bg-raised: #1e1e1e;
+  --fg: #e8e8e6;
+  --fg-muted: #a0a09b;
+  --line: #2e2e2e;
+  --accent: #8fadf5;
+  --accent-strong: #b3c8f8;
+  --danger: #ff8a80;
+  --danger-bg: #3a1d1b;
+  --selection: rgb(143 173 245 / 0.18);
   --mark: rgb(240 200 80 / 0.28);
+  --code-bg: #232323;
+  --shadow: 0 8px 24px rgb(0 0 0 / 0.5), 0 0 0 1px rgb(255 255 255 / 0.04);
 }

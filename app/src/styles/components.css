@@ -1,4 +1,4 @@
-/* Named components. Structure only, built from tokens; the look is a placeholder. */
+/* Named components, built from tokens. Layout and look follow Claude Design's main window. */
 @layer components {
   html, body, #root { @apply h-full; }
   body {
@@ -7,6 +7,10 @@
   }
   ::selection { background: var(--selection); }
   :focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+  button { font: inherit; color: inherit; }
+
+  /* Lucide icons: text-sized, in the text's colour. */
+  .lucide { @apply shrink-0; width: var(--icon-size); height: var(--icon-size); stroke-width: 1.75; }
 
   .app {
     @apply grid h-full;
@@ -19,6 +23,7 @@
   .app > .sidebar-resizer { grid-area: edge; }
   .app > .note-pane { grid-area: note; }
   .app > .status-bar { grid-area: status; }
+  .app[aria-busy="true"] { cursor: progress; }
 
   /* A wide, invisible grip on the sidebar's edge. */
   .sidebar-resizer { @apply relative z-10 cursor-col-resize; width: 0; }
@@ -26,98 +31,138 @@
   .sidebar-resizer:focus-visible::after { @apply bg-accent; }
   .app[data-sidebar="hidden"] .sidebar-resizer { display: none; }
 
-  .sidebar-head { @apply flex items-center px-2 pt-2; }
-  .vault-switch {
-    @apply flex-1 min-w-0 truncate px-1 bg-transparent text-fg text-base font-ui font-semibold text-left border-0 cursor-pointer;
-    height: var(--row-height);
-  }
-  @media (any-hover: hover) { .vault-switch:hover { @apply underline; } }
-  .sidebar-views { @apply flex gap-4 px-3 pb-1; }
-  .sidebar-view { @apply p-0 bg-transparent text-fg-muted text-base font-ui border-0 cursor-pointer; }
-  .sidebar-view[aria-selected="true"] { @apply text-fg underline; }
-
-  .tag-list { @apply flex-1 min-h-0 overflow-auto px-1; }
-  .tag-row {
-    @apply flex w-full gap-2 pr-2 bg-transparent text-fg text-base font-ui text-left border-0 cursor-default;
-    height: var(--row-height);
-    padding-left: calc(var(--depth) * var(--indent) + 2 * var(--space));
-    align-items: center;
-  }
-  .tag-name { @apply flex-1 truncate; }
-  .tag-count { @apply text-fg-muted; }
-  @media (any-hover: hover) { .tag-row:hover { @apply bg-bg; } }
-  .app[aria-busy="true"] { cursor: progress; }
-
+  /* Sidebar */
   .sidebar {
-    @apply flex flex-col min-h-0 min-w-0 overflow-hidden bg-bg-raised border-r border-line;
+    @apply flex flex-col gap-3 min-h-0 min-w-0 overflow-hidden bg-bg-raised border-r border-line;
+    padding: calc(4 * var(--space)) calc(2 * var(--space)) calc(4 * var(--space)) calc(4 * var(--space));
   }
   .sidebar[hidden] { display: none; }
-  .search-field {
-    @apply m-2 px-2 bg-bg text-fg text-base font-ui border border-line;
+  .sidebar-label {
+    @apply text-label font-semibold uppercase text-fg-muted;
+    letter-spacing: var(--label-tracking);
+  }
+  .sidebar-head { @apply flex items-center; }
+  .vault-switch {
+    @apply flex flex-1 min-w-0 items-center gap-2 px-2 -mx-2 bg-transparent font-semibold text-left border-0 rounded-md cursor-pointer;
     height: var(--row-height);
   }
+  .vault-switch-name { @apply flex-1 truncate; }
+  .vault-switch .lucide { @apply text-fg-muted; }
+  @media (any-hover: hover) { .vault-switch:hover { @apply bg-bg; } }
 
+  .search { @apply flex flex-col gap-1; }
+  .search-box { @apply relative flex items-center; }
+  .search-box .lucide { @apply absolute pointer-events-none text-fg-muted; left: calc(2.5 * var(--space)); }
+  .search-field {
+    @apply w-full bg-bg text-fg text-base font-ui border border-line rounded-md;
+    box-sizing: border-box;
+    height: var(--field-height);
+    padding: 0 calc(2.5 * var(--space)) 0 calc(2.5 * var(--space) + var(--icon-size) + 2 * var(--space));
+  }
+  .search-field::placeholder { @apply text-fg-muted; }
+  .search-field:focus-visible { outline: var(--focus-ring); outline-offset: -1px; }
+
+  .sidebar-views { @apply flex gap-1 pt-1; }
+  .sidebar-view {
+    @apply flex items-center gap-1 px-2 -ml-2 bg-transparent border-0 rounded-md text-label font-semibold uppercase text-fg-muted cursor-pointer;
+    letter-spacing: var(--label-tracking);
+    height: calc(6 * var(--space));
+  }
+  .sidebar-view .lucide { width: 14px; height: 14px; }
+  .sidebar-view[aria-selected="true"] { @apply text-fg; }
+  @media (any-hover: hover) { .sidebar-view:hover { @apply text-fg; } }
+
+  /* File tree */
   .tree { @apply relative flex-1 min-h-0 overflow-auto; }
   .tree-canvas { @apply relative w-full; }
   .tree-row {
-    @apply absolute top-0 left-0 right-0 pr-2 truncate cursor-default select-none;
+    @apply absolute top-0 left-0 right-0 flex items-center gap-2 pr-2 rounded-md cursor-pointer select-none whitespace-nowrap;
     height: var(--row-height);
-    line-height: var(--row-height);
     padding-left: calc(var(--depth) * var(--indent) + 2 * var(--space));
   }
-  .tree-row[data-kind="folder"]::before { content: "▸ " / ""; @apply text-fg-muted; }
-  .tree-row[aria-expanded="true"]::before { content: "▾ " / ""; }
+  .tree-row .lucide { @apply text-fg-muted; }
+  .tree-name { @apply flex-1 min-w-0 truncate; }
+  .tree-row[data-kind="folder"] { @apply text-fg-muted; }
   .tree-row[data-kind="attachment"] { @apply text-fg-muted; }
-  .tree-row[aria-current="page"] { @apply text-accent; }
+  .tree-row[aria-current="page"] { @apply bg-selection text-fg; }
+  .tree-row[aria-current="page"] .lucide { @apply text-accent; }
   .tree:focus-visible { outline: none; }
   .tree:focus-visible .tree-row[aria-selected="true"] { outline: var(--focus-ring); outline-offset: -2px; }
-  @media (any-hover: hover) { .tree-row:hover { @apply bg-bg; } }
+  @media (any-hover: hover) { .tree-row:hover { @apply bg-bg; } .tree-row[aria-current="page"]:hover { @apply bg-selection; } }
 
   .tree-rename {
-    @apply w-full p-0 bg-bg text-fg text-base font-ui border-0;
+    @apply flex-1 min-w-0 px-1 bg-bg text-fg text-base font-ui border-0 rounded-sm;
     height: calc(var(--row-height) - 2 * var(--space));
     outline: var(--focus-ring);
   }
-  .tree-row[data-drop] { @apply bg-bg; outline: var(--focus-ring); outline-offset: -2px; }
+  .tree-row[data-drop] { @apply bg-selection; outline: var(--focus-ring); outline-offset: -2px; }
 
-  .context-menu {
-    @apply fixed z-20 flex flex-col py-1 bg-bg-raised border border-line shadow-lg;
-    min-width: 200px;
-  }
-  .context-menu-item {
-    @apply px-3 bg-transparent text-fg text-base font-ui text-left border-0 cursor-default;
+  /* Tags */
+  .tag-list { @apply flex-1 min-h-0 overflow-auto; }
+  .tag-row {
+    @apply flex w-full items-center gap-2 pr-2 bg-transparent text-left border-0 rounded-md cursor-pointer;
     height: var(--row-height);
+    padding-left: calc(var(--depth) * var(--indent) + 2 * var(--space));
   }
-  .context-menu-item:focus-visible { outline: none; @apply bg-bg; }
-  @media (any-hover: hover) { .context-menu-item:hover { @apply bg-bg; } }
+  .tag-row .lucide { @apply text-fg-muted; }
+  .tag-name { @apply flex-1 truncate; }
+  .tag-count { @apply text-fg-muted; font-variant-numeric: tabular-nums; }
+  @media (any-hover: hover) { .tag-row:hover { @apply bg-bg; } }
 
-  .results { @apply flex-1 min-h-0 overflow-auto px-1; }
+  /* Search results */
+  .results { @apply flex-1 min-h-0 overflow-auto; }
   .result {
-    @apply block w-full text-left px-2 py-1 bg-transparent text-fg text-base font-ui border-0 cursor-default;
+    @apply block w-full text-left px-2 py-1 bg-transparent border-0 rounded-md cursor-pointer;
   }
   @media (any-hover: hover) { .result:hover { @apply bg-bg; } }
   .result-path { @apply block truncate; }
   .result-snippet { @apply block truncate text-fg-muted; }
 
+  /* Context menu */
+  .context-menu {
+    @apply fixed z-20 flex flex-col p-1 bg-bg-raised border border-line rounded-md;
+    box-shadow: var(--shadow);
+    min-width: 220px;
+  }
+  .context-menu-item {
+    @apply flex items-center gap-2 px-2 bg-transparent text-left border-0 rounded-sm cursor-default;
+    height: var(--row-height);
+  }
+  .context-menu-item .lucide { @apply text-fg-muted; }
+  .context-menu-label { @apply flex-1; }
+  .context-menu-keys { @apply pl-6 text-label text-fg-muted; }
+  .context-menu-item[data-danger] { @apply text-danger; }
+  .context-menu-item[data-danger] .lucide { @apply text-danger; }
+  .context-menu-item:focus-visible { outline: none; @apply bg-selection; }
+  @media (any-hover: hover) { .context-menu-item:hover { @apply bg-selection; } }
+  .context-menu-separator { @apply my-1 border-0 border-t border-line; }
+
   .note-pane { @apply flex flex-col min-h-0 min-w-0; }
 
   .empty { @apply p-6 text-fg-muted; }
   .link-button {
-    @apply p-0 bg-transparent border-0 text-accent text-base font-ui underline cursor-pointer;
+    @apply inline-flex items-center gap-1 p-0 bg-transparent border-0 text-accent font-ui underline cursor-pointer;
   }
+  @media (any-hover: hover) { .link-button:hover { color: var(--accent-strong); } }
 
+  /* Status bar */
   .status-bar {
-    @apply flex gap-4 px-3 py-1 border-t border-line text-fg-muted whitespace-nowrap overflow-hidden;
+    @apply flex items-center px-4 py-1 bg-bg-raised border-t border-line text-label text-fg-muted whitespace-nowrap overflow-hidden;
+    column-gap: calc(6 * var(--space));
   }
+  .status-bar .link-button { @apply text-label; }
+  .status-bar .lucide { width: 12px; height: 12px; }
   .status-spacer { @apply flex-1; }
   .status-error { @apply text-danger; }
   .status-unsaved { @apply flex gap-2 text-danger; }
   .status-diagnostics { @apply relative; }
-  .status-diagnostics summary { @apply cursor-pointer text-danger; }
+  .status-diagnostics summary { @apply list-none underline cursor-pointer; }
+  .status-diagnostics summary::-webkit-details-marker { display: none; }
   .diagnostic-list {
-    @apply absolute bottom-full left-0 z-10 m-0 mb-2 p-2 w-96 max-h-64 overflow-auto bg-bg-raised border border-line list-none whitespace-normal shadow-lg;
+    @apply absolute bottom-full right-0 z-10 m-0 mb-2 p-2 w-96 max-h-64 overflow-auto bg-bg-raised border border-line rounded-md list-none whitespace-normal text-base;
+    box-shadow: var(--shadow);
   }
   .diagnostic-list li { @apply py-1; }
-  .diagnostic-list strong { @apply block truncate text-fg; }
+  .diagnostic-list strong { @apply block truncate font-normal text-fg; }
   .diagnostic-list span { @apply block text-fg-muted; }
 }

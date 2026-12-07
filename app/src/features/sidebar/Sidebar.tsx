@@ -3,6 +3,7 @@ import { host, type TagCount } from "../../host";
 import { pickAndOpenFolder, runSearch, setState, state } from "../../state/vault";
 import { FileTree } from "../file-tree/FileTree";
 import { SearchField, SearchResults } from "../search/Search";
+import { FilesIcon, TagIcon, VaultIcon } from "../icons";
 
 const WIDTH = "notes.sidebarWidth";
 const HIDDEN = "notes.sidebarHidden";
@@ -72,7 +73,8 @@ function TagList() {
         <For each={tags()}>
           {(t) => (
             <button class="tag-row" role="listitem" style={{ "--depth": String(t.name.split("/").length - 1) }} onClick={() => void runSearch(`#${t.name}`)}>
-              <span class="tag-name">#{t.name}</span>
+              <TagIcon aria-hidden="true" />
+              <span class="tag-name">{t.name.split("/").pop()}</span>
               <span class="tag-count">{t.notes}</span>
             </button>
           )}
@@ -88,7 +90,8 @@ export function Sidebar() {
     <nav class="sidebar" aria-label={state.info?.name ?? "Folder"} hidden={hidden()}>
       <header class="sidebar-head">
         <button class="vault-switch" title="Open another folder (Mod+O)" onClick={() => void pickAndOpenFolder()}>
-          {state.info?.name ?? "Open folder"}
+          <span class="vault-switch-name">{state.info?.name ?? "Open folder"}</span>
+          <VaultIcon aria-hidden="true" />
         </button>
       </header>
       <Show when={state.info}>
@@ -98,8 +101,14 @@ export function Sidebar() {
           fallback={
             <>
               <div class="sidebar-views" role="tablist" aria-label="List">
-                <button role="tab" class="sidebar-view" aria-selected={state.sidebarView === "files"} onClick={() => setState("sidebarView", "files")}>Files</button>
-                <button role="tab" class="sidebar-view" aria-selected={state.sidebarView === "tags"} onClick={() => setState("sidebarView", "tags")}>Tags</button>
+                <button role="tab" class="sidebar-view" aria-selected={state.sidebarView === "files"} onClick={() => setState("sidebarView", "files")}>
+                  <FilesIcon aria-hidden="true" />
+                  Notes
+                </button>
+                <button role="tab" class="sidebar-view" aria-selected={state.sidebarView === "tags"} onClick={() => setState("sidebarView", "tags")}>
+                  <TagIcon aria-hidden="true" />
+                  Tags
+                </button>
               </div>
               <Show when={state.sidebarView === "tags"} fallback={<FileTree />}>
                 <TagList />

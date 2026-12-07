@@ -1,6 +1,7 @@
 import { EditorState, Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { createEffect, createSignal, type JSX, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
+import { createEffect, createSignal, For, type JSX, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
+import { AlertIcon } from "../icons";
 import type { EditorBackend } from "./contract";
 import { fromDisk, lineSeparator, readOnly, noteEditorExtensions } from "./extensions";
 import type { Suggestions } from "./completion";
@@ -53,7 +54,18 @@ function statusLabel(s: EditorStatus): string {
   }
 }
 
-const folderOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
+const [cursorPosition, setCursorPosition] = createSignal<{ line: number; column: number } | null>(null);
+/** Where the cursor is in the open note (1-based), for the status bar. */
+export { cursorPosition };
+
+function publishCursor(view: EditorView) {
+  const head = view.state.selection.main.head;
+  const line = view.state.doc.lineAt(head);
+  setCursorPosition({ line: line.number, column: head - line.from + 1 });
+}
+
+const crumbs = (path: string) => path.split("/").slice(0, -1);
+const fileName = (path: string) => path.split("/").pop()!;
 
 export function Editor(props: EditorProps) {
   let surface!: HTMLDivElement;
@@ -119,7 +131,11 @@ export function Editor(props: EditorProps) {
   }
 
   onMount(() => {
-    view = new EditorView({ parent: surface, state: EditorState.create({ extensions }) });
+    const trackCursor = EditorView.updateListener.of((u) => {
+      if (u.selectionSet || u.docChanged || u.focusChanged) publishCursor(u.view);
+    });
+    view = new EditorView({ parent: surface, state: EditorState.create({ extensions: [extensions, trackCursor] }) });
+    onCleanup(() => setCursorPosition(null));
     const onFocus = () => void session()?.checkDisk();
     // Leaving the window counts as leaving the note: save now rather than on a timer.
     const onLeave = () => void session()?.save();
@@ -218,7 +234,12 @@ export function Editor(props: EditorProps) {
   return (
     <section class="editor" aria-label="Editor">
       <header class="editor-bar">
-        <span class="editor-path">{folderOf(session()?.path() ?? props.path)}</span>
+        <nav class="editor-path" aria-label="Location">
+          <For each={crumbs(session()?.path() ?? props.path)}>
+            {(part) => <span class="editor-crumb">{part} /</span>}
+          </For>
+          <span class="editor-crumb-current">{fileName(session()?.path() ?? props.path)}</span>
+        </nav>
         <Show when={session()}>
           {(s) => (
             <span class="editor-status" data-state={s().status().kind} aria-live="polite">
@@ -231,12 +252,13 @@ export function Editor(props: EditorProps) {
       <Show when={conflict()}>
         {(c) => (
           <div class="editor-banner" role="alert">
+            <AlertIcon aria-hidden="true" />
             <Switch>
               <Match when={c().reason === "removed"}>
                 <p>This note was deleted or moved outside the app. Your text is still here.</p>
                 <div class="editor-actions">
                   <button class="editor-action" onClick={() => void copyMine()}>Copy my text</button>
-                  <button class="editor-action" onClick={() => void session()?.checkDisk()}>Check again</button>
+                  <button class="editor-action" data-kind="link" onClick={() => void session()?.checkDisk()}>Check again</button>
                 </div>
               </Match>
               <Match when={c().reason !== "removed"}>
@@ -250,14 +272,14 @@ export function Editor(props: EditorProps) {
                   <button class="editor-action" onClick={() => void session()?.reloadFromDisk()}>
                     Use the disk version
                   </button>
-                  <button class="editor-action" onClick={() => void session()?.keepMine()}>
+                  <button class="editor-action" data-kind="danger" onClick={() => void session()?.keepMine()}>
                     Keep mine and overwrite
                   </button>
                   <Show
                     when={session()?.diskText() == null}
-                    fallback={<button class="editor-action" onClick={() => session()?.hideDisk()}>Hide disk version</button>}
+                    fallback={<button class="editor-action" data-kind="link" onClick={() => session()?.hideDisk()}>Hide disk version</button>}
                   >
-                    <button class="editor-action" onClick={() => void session()?.showDisk()}>Compare</button>
+                    <button class="editor-action" data-kind="link" onClick={() => void session()?.showDisk()}>Compare</button>
                   </Show>
                 </div>
               </Match>

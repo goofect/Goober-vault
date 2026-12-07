@@ -1,8 +1,23 @@
-import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { type Component, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { Dynamic } from "solid-js/web";
 
 export interface MenuItem {
   label: string;
   run: () => void;
+  icon?: Component;
+  /** Shortcut shown at the right, as written ("F2", "⌘N"). */
+  keys?: string;
+  /** Destroys or removes something: drawn in the danger colour, after a separator. */
+  danger?: boolean;
+}
+
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+/** "Mod+Shift+N" as this platform writes it. */
+export function keyLabel(keys: string): string {
+  if (!MAC) return keys.replace("Mod", "Ctrl");
+  return keys
+    .replace("Mod+", "⌘").replace("Shift+", "⇧").replace("Alt+", "⌥").replace("Backspace", "⌫")
+    .replace(/\+/g, "");
 }
 
 interface Open {
@@ -55,21 +70,29 @@ export function ContextMenu() {
             ref={el}
             class="context-menu"
             role="menu"
-            style={{ left: `${Math.min(m().x, window.innerWidth - 220)}px`, top: `${Math.min(m().y, window.innerHeight - 40 * m().items.length)}px` }}
+            style={{ left: `${Math.max(4, Math.min(m().x, window.innerWidth - 240))}px`, top: `${Math.max(4, Math.min(m().y, window.innerHeight - 30 * m().items.length - 24))}px` }}
             onKeyDown={onKeyDown}
           >
             <For each={m().items}>
-              {(item) => (
-                <button
-                  class="context-menu-item"
-                  role="menuitem"
-                  onClick={() => {
-                    close();
-                    item.run();
-                  }}
-                >
-                  {item.label}
-                </button>
+              {(item, i) => (
+                <>
+                  <Show when={item.danger && i() > 0 && !m().items[i() - 1].danger}>
+                    <hr class="context-menu-separator" role="separator" />
+                  </Show>
+                  <button
+                    class="context-menu-item"
+                    role="menuitem"
+                    data-danger={item.danger ? "" : undefined}
+                    onClick={() => {
+                      close();
+                      item.run();
+                    }}
+                  >
+                    <Show when={item.icon}>{(icon) => <Dynamic component={icon()} aria-hidden="true" />}</Show>
+                    <span class="context-menu-label">{item.label}</span>
+                    <Show when={item.keys}>{(k) => <kbd class="context-menu-keys">{keyLabel(k())}</kbd>}</Show>
+                  </button>
+                </>
               )}
             </For>
           </div>

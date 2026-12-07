@@ -1,0 +1,17 @@
+// The app's icons: Lucide (ISC licence), imported one file per icon so only these ship.
+// Drawn at the text size in the current text colour (`.icon` in components.css).
+export { default as AlertIcon } from "lucide-solid/icons/circle-exclamation-point";
+export { default as FileIcon } from "lucide-solid/icons/file";
+export { default as FilesIcon } from "lucide-solid/icons/files";
+export { default as FolderIcon } from "lucide-solid/icons/folder";
+export { default as FolderOpenIcon } from "lucide-solid/icons/folder-open";
+export { default as ImageIcon } from "lucide-solid/icons/image";
+export { default as NewFolderIcon } from "lucide-solid/icons/folder-plus";
+export { default as NewNoteIcon } from "lucide-solid/icons/file-plus";
+export { default as NoteIcon } from "lucide-solid/icons/file-text";
+export { default as RenameIcon } from "lucide-solid/icons/pencil";
+export { default as SearchIcon } from "lucide-solid/icons/search";
+export { default as TagIcon } from "lucide-solid/icons/hash";
+export { default as TrashIcon } from "lucide-solid/icons/trash";
+export { default as UndoIcon } from "lucide-solid/icons/undo-2";
+export { default as VaultIcon } from "lucide-solid/icons/chevrons-up-down";

@@ -1,202 +1,226 @@
-/* Note editor, live preview. Built from tokens only; one type size (headings differ by weight).
+/* Not in a cascade layer: CodeMirror's own theme is unlayered, and layered rules would
+   lose to it whatever their specificity.
+   Note editor, live preview. Built from tokens only; text is one size (headings differ by
+   weight), after Claude Design's main window.
    CodeMirror's own classes (.cm-*) are styled here rather than through an EditorView
    theme, so user snippets can override them like any other component. */
-@layer components {
-  .editor { @apply flex flex-col min-h-0 min-w-0 h-full; }
+.editor { @apply flex flex-col min-h-0 min-w-0 h-full; }
 
-  .editor-bar { @apply flex gap-4 items-baseline px-6 pt-4 pb-2 text-fg-muted; }
-  .editor-path { @apply flex-1 truncate; }
-  .editor-status { @apply whitespace-nowrap; }
-  .editor-status[data-state="dirty"],
-  .editor-status[data-state="saving"] { @apply text-fg; }
-  .editor-status[data-state="conflict"],
-  .editor-status[data-state="error"] { @apply text-danger; }
-
-  .editor-banner { @apply mx-6 mb-2 px-4 py-2 border-l-2 border-danger bg-bg-raised; }
-  .editor-banner p { @apply m-0; }
-  .editor-actions { @apply flex flex-wrap gap-4 mt-1; }
-  .editor-action {
-    @apply p-0 bg-transparent border-0 text-accent text-base font-ui underline cursor-pointer;
-  }
-
-  .editor-panes { @apply flex flex-1 min-h-0; }
-  /* The title and the text scroll together, as one page. */
-  .editor-scroll { @apply flex flex-col flex-1 min-w-0 min-h-0 overflow-auto; }
-  .editor-surface { @apply min-w-0; }
-  .editor-title {
-    @apply block mx-6 mt-2 mb-2 p-0 bg-transparent text-fg font-text font-semibold border-0;
-    font-size: var(--text-size);
-    width: calc(100% - 12 * var(--space));
-    max-width: var(--measure);
-  }
-  .editor-title:focus-visible { outline: none; }
-  .editor-compare { @apply flex flex-col flex-1 min-w-0 min-h-0 border-l border-line bg-bg-raised; }
-  .editor-compare-title { @apply px-4 py-2 text-fg-muted; }
-  .editor-compare-text { @apply flex-1 m-0 px-4 pb-8 overflow-auto font-code text-base whitespace-pre-wrap; }
-
-  /* CodeMirror */
-  .editor .cm-editor { @apply bg-bg text-fg; }
-  .editor .cm-editor.cm-focused { outline: none; }
-  /* The page (.editor-scroll) scrolls, not CodeMirror, so the title scrolls away too. */
-  .editor .cm-scroller { @apply font-text; overflow: visible; line-height: var(--line-height); }
-  .editor .cm-content { @apply px-6 pb-12; max-width: calc(var(--measure) + 12 * var(--space)); caret-color: var(--fg); }
-  .editor .cm-cursor { border-left-color: var(--fg); }
-  .editor .cm-selectionBackground,
-  .editor .cm-focused .cm-selectionBackground,
-  .editor .cm-content ::selection { background: var(--selection); }
-  .editor .cm-selectionMatch { background: var(--selection); }
-  .editor .cm-panels { @apply bg-bg-raised text-fg border-line; }
-  .editor .cm-panels-top { @apply border-b; }
-  .editor .cm-search { @apply flex flex-wrap gap-2 items-center px-6 py-2 font-ui text-base; }
-  .editor .cm-search input,
-  .editor .cm-search .cm-textfield { @apply px-2 bg-bg text-fg border border-line font-ui text-base; height: var(--row-height); }
-  .editor .cm-search .cm-button { @apply px-2 bg-transparent text-fg border border-line font-ui text-base; background-image: none; }
-  .editor .cm-search label { @apply text-fg-muted; }
-  .editor .cm-searchMatch { background: var(--selection); }
-  .editor .cm-searchMatch-selected { outline: 1px solid var(--accent); }
-
-  /* Markdown syntax (classes from extensions.ts) */
-  .editor .tok-heading { @apply font-semibold; }
-  .editor .tok-emphasis { font-style: italic; }
-  .editor .tok-strong { @apply font-semibold; }
-  .editor .tok-strikethrough { text-decoration: line-through; }
-  .editor .tok-link { @apply text-accent; }
-  .editor .tok-url { @apply text-fg-muted; }
-  .editor .tok-code { @apply font-code; }
-  .editor .tok-quote { @apply text-fg-muted; }
-  .editor .tok-mark,
-  .editor .tok-rule,
-  .editor .tok-comment { @apply text-fg-muted; }
-
-  /* Live preview (classes from livePreview.ts). Syntax is hidden off the edited line. */
-  .editor .cm-lp-heading { @apply font-semibold; }
-  .editor .cm-lp-h1,
-  .editor .cm-lp-h2 { padding-top: calc(3 * var(--space)); }
-  .editor .cm-lp-link { @apply text-accent underline cursor-pointer; }
-  .editor .cm-lp-embed { @apply text-fg-muted; }
-  .editor .cm-lp-highlight { background: var(--mark); }
-  .editor .cm-lp-quote { @apply border-l-2 border-line text-fg-muted; padding-left: calc(3 * var(--space)); }
-  .editor .cm-lp-callout { @apply border-l-2 border-accent bg-bg-raised; padding-left: calc(3 * var(--space)); }
-  .editor .cm-lp-callout-title,
-  .editor .cm-lp-callout-label { @apply font-semibold; }
-  /* Lists: a hanging indent, so wrapped lines start under the text, not the marker. */
-  .editor .cm-live-preview { --lp-col: 0.5em; --lp-marker: 1.5em; }
-  .editor .cm-content .cm-lp-list {
-    padding-left: calc(var(--lp-indent) * var(--lp-col) + var(--lp-marker) + 6px);
-    text-indent: calc(-1 * (var(--lp-indent) * var(--lp-col) + var(--lp-marker)));
-  }
-  .editor .cm-lp-indent { @apply inline-block overflow-hidden align-bottom; width: calc(var(--lp-indent) * var(--lp-col)); text-indent: 0; }
-  .editor .cm-lp-bullet { @apply inline-block text-fg-muted; width: var(--lp-marker); text-indent: 0; }
-  .editor .cm-lp-number { @apply inline-block text-fg-muted; min-width: var(--lp-marker); text-indent: 0; font-variant-numeric: tabular-nums; }
-  .editor .cm-lp-task { width: 1em; height: 1em; margin: 0 0.5em 0 0; vertical-align: middle; accent-color: var(--accent); }
-  .editor .cm-lp-task-done { @apply text-fg-muted; }
-  .editor .cm-lp-hr { @apply inline-block w-full border-t border-line align-middle; }
-  .editor .cm-lp-codeblock,
-  .editor .cm-lp-table { @apply font-code; }
-  .editor .cm-lp-codeblock { @apply bg-bg-raised; padding-left: calc(3 * var(--space)); }
-  .editor .cm-lp-frontmatter { @apply font-code text-fg-muted; }
-  .editor .cm-lp-frontmatter :is(.tok-heading, .tok-rule, .tok-mark) { @apply font-normal text-fg-muted; }
-  .editor .cm-lp-blockid { @apply text-fg-muted; }
-
-  /* Tags, comments, footnotes, math */
-  .editor .cm-lp-tag { @apply text-accent cursor-pointer; }
-  .editor .cm-lp-comment { @apply text-fg-muted; }
-  .editor .cm-lp-footnote { @apply text-accent; vertical-align: super; font-size: 0.75em; line-height: 0; }
-  .editor .cm-lp-footnote-def { @apply text-fg-muted; }
-  .editor .cm-lp-math-source,
-  .editor .cm-lp-math-block-source { @apply font-code; }
-  .editor .cm-lp-math-block { @apply py-2 text-center overflow-x-auto; }
-
-  /* Embeds: the embedded note's rendered HTML, so plain elements need spacing back. */
-  .editor .cm-lp-embed {
-    @apply block my-1 py-1 border-l-2 border-line cursor-text whitespace-normal;
-    padding-left: calc(3 * var(--space));
-    text-indent: 0;
-  }
-  .editor .cm-lp-embed-title { @apply text-fg-muted; }
-  .editor .cm-lp-embed-body :is(h1, h2, h3, h4, h5, h6) { @apply font-semibold mt-2; }
-  .editor .cm-lp-embed-body :is(p, ul, ol, pre, blockquote, table) { @apply my-1; }
-  .editor .cm-lp-embed-body ul { @apply list-disc pl-6; }
-  .editor .cm-lp-embed-body ol { @apply list-decimal pl-6; }
-  .editor .cm-lp-embed-body a { @apply text-accent underline; }
-  .editor .cm-lp-embed-body code { @apply font-code; }
-  .editor .cm-lp-embed-source { @apply text-fg-muted; }
-
-  /* Tables */
-  .editor .cm-lp-table-wrap { @apply overflow-x-auto py-1 cursor-text; }
-  .editor .cm-lp-table-widget { @apply border-collapse; }
-  .editor .cm-lp-table-widget :is(th, td) { @apply px-2 py-1 border border-line align-top; }
-  .editor .cm-lp-table-widget th { @apply font-semibold bg-bg-raised; }
-  .editor .cm-lp-table-widget code { @apply font-code; }
-
-  /* HTML: formatting tags styled by name; blocks drawn from the host's sanitised HTML. */
-  .editor .cm-lp-html-kbd { @apply px-1 border border-line bg-bg-raised font-code; }
-  .editor :is(.cm-lp-html-sup, .cm-lp-html-sub) { font-size: 0.75em; line-height: 0; }
-  .editor .cm-lp-html-sup { vertical-align: super; }
-  .editor .cm-lp-html-sub { vertical-align: sub; }
-  .editor :is(.cm-lp-html-u, .cm-lp-html-ins) { @apply underline; }
-  .editor :is(.cm-lp-html-del, .cm-lp-html-s) { text-decoration: line-through; }
-  .editor .cm-lp-html-mark { background: var(--mark); }
-  .editor :is(.cm-lp-html-b, .cm-lp-html-strong) { @apply font-semibold; }
-  .editor :is(.cm-lp-html-i, .cm-lp-html-em, .cm-lp-html-cite, .cm-lp-html-var) { font-style: italic; }
-  .editor .cm-lp-html-small { font-size: 0.85em; }
-  .editor :is(.cm-lp-html-code, .cm-lp-html-samp) { @apply font-code; }
-  .editor .cm-lp-html-abbr { text-decoration: underline dotted; }
-  .editor .cm-lp-html-br { @apply text-fg-muted; }
-  .editor .cm-lp-html-source { @apply font-code; }
-  .editor .cm-lp-html-block { @apply py-1 cursor-text whitespace-normal; text-indent: 0; }
-  .editor .cm-lp-html-pending { @apply m-0 font-code text-fg-muted whitespace-pre-wrap; }
-  .editor .cm-lp-html-block :is(h1, h2, h3, h4, h5, h6) { @apply font-semibold mt-2; }
-  .editor .cm-lp-html-block :is(p, ul, ol, pre, blockquote, table, details) { @apply my-1; }
-  .editor .cm-lp-html-block ul { @apply list-disc pl-6; }
-  .editor .cm-lp-html-block ol { @apply list-decimal pl-6; }
-  .editor .cm-lp-html-block a { @apply text-accent underline; }
-  .editor .cm-lp-html-block :is(code, kbd) { @apply font-code; }
-  .editor .cm-lp-html-block :is(th, td) { @apply px-2 py-1 border border-line; }
-  .editor .cm-lp-html-block summary { @apply cursor-pointer; }
-
-  /* Properties (front matter) */
-  .editor .cm-lp-properties { @apply flex flex-col gap-1 pb-3 mb-3 border-b border-line font-ui; }
-  .editor .cm-lp-properties-title { @apply text-fg-muted; }
-  .editor .cm-lp-prop { @apply flex items-center gap-2; }
-  .editor .cm-lp-prop-key,
-  .editor .cm-lp-prop-value { @apply px-1 bg-transparent text-fg border border-transparent font-ui text-base; height: var(--row-height); }
-  .editor .cm-lp-prop-key { @apply text-fg-muted; width: 10rem; flex: none; }
-  .editor .cm-lp-prop-value { @apply flex-1 min-w-0; }
-  .editor .cm-lp-prop-key:focus,
-  .editor .cm-lp-prop-value:focus { @apply border-line outline-none; }
-  .editor .cm-lp-prop-key:focus-visible,
-  .editor .cm-lp-prop-value:focus-visible { outline: var(--focus-ring); }
-  .editor .cm-lp-prop-check { accent-color: var(--accent); }
-  .editor .cm-lp-prop-complex { @apply flex-1 min-w-0 font-code text-fg-muted whitespace-pre-wrap; }
-  .editor .cm-lp-prop-action { @apply p-0 bg-transparent border-0 text-accent font-ui text-base underline cursor-pointer; }
-  .editor .cm-lp-properties-actions { @apply flex gap-4 pt-1; }
-
-  /* Images: as large as the text column at most, never stretched. */
-  .cm-lp-image { @apply inline-block align-bottom; }
-  .cm-lp-image img { @apply block max-w-full h-auto; }
-  .cm-lp-image-problem { @apply text-fg-muted; }
+.editor-bar {
+  @apply flex flex-wrap items-center gap-4 px-6 border-b border-line text-fg-muted;
+  padding-block: calc(2.5 * var(--space));
 }
+.editor-path { @apply flex-1 min-w-0 truncate; }
+.editor-crumb { @apply mr-1; }
+.editor-crumb-current { @apply text-fg; }
+.editor-status { @apply whitespace-nowrap text-right; min-width: 110px; }
+.editor-status[data-state="dirty"],
+.editor-status[data-state="saving"] { @apply text-fg; }
+.editor-status[data-state="conflict"],
+.editor-status[data-state="error"] { @apply text-danger; }
+
+.editor-banner {
+  @apply flex flex-wrap items-center px-6 bg-danger-bg border-b border-line;
+  gap: calc(2 * var(--space)) calc(4 * var(--space));
+  padding-block: calc(2.5 * var(--space));
+}
+.editor-banner > .lucide { @apply text-danger; }
+.editor-banner p { @apply m-0; flex: 1 1 320px; }
+.editor-actions { @apply flex flex-wrap items-center gap-2; }
+.editor-action {
+  @apply px-3 bg-bg text-fg border border-line rounded-md font-ui cursor-pointer;
+  height: var(--button-height);
+}
+.editor-action[data-kind="danger"] { @apply text-danger border-danger; }
+.editor-action[data-kind="link"] { @apply px-1 bg-transparent border-0 text-accent underline; }
+@media (any-hover: hover) {
+  .editor-action:hover { @apply bg-bg-raised; }
+  .editor-action[data-kind="link"]:hover { @apply bg-transparent; color: var(--accent-strong); }
+}
+
+.editor-panes { @apply flex flex-1 min-h-0; }
+/* The title and the text scroll together, as one page. */
+/* The text column: the measure wide, centred, with the page's padding around it. */
+.editor-scroll {
+  @apply flex flex-col flex-1 min-w-0 min-h-0 overflow-auto items-center;
+  padding: calc(8 * var(--space)) calc(6 * var(--space)) calc(12 * var(--space));
+}
+.editor-scroll > * { width: 100%; max-width: var(--measure); }
+.editor-surface { @apply min-w-0; }
+.editor-title {
+  @apply block mb-3 p-0 bg-transparent text-fg font-text font-semibold border-0;
+  font-size: var(--text-size);
+  line-height: var(--line-height);
+}
+.editor-title::placeholder { @apply text-fg-muted; }
+.editor-title:focus-visible { outline: none; }
+.editor-compare { @apply flex flex-col flex-1 min-w-0 min-h-0 border-l border-line bg-bg-raised; }
+.editor-compare-title { @apply px-4 py-2 text-fg-muted; }
+.editor-compare-text { @apply flex-1 m-0 px-4 pb-8 overflow-auto font-code text-base whitespace-pre-wrap; }
+
+/* CodeMirror */
+.editor .cm-editor { @apply bg-bg text-fg; }
+.editor .cm-editor.cm-focused { outline: none; }
+/* The page (.editor-scroll) scrolls, not CodeMirror, so the title scrolls away too. */
+.editor .cm-scroller { @apply font-text; overflow: visible; line-height: var(--line-height); }
+.editor .cm-editor .cm-content { padding: 0; caret-color: var(--fg); }
+.editor .cm-editor .cm-line { padding-inline: 0; }
+.editor .cm-cursor { border-left-color: var(--fg); }
+.editor .cm-selectionBackground,
+.editor .cm-focused .cm-selectionBackground,
+.editor .cm-content ::selection { background: var(--selection); }
+.editor .cm-selectionMatch { background: var(--selection); }
+.editor .cm-panels { @apply bg-bg-raised text-fg border-line; }
+.editor .cm-panels-top { @apply border-b; }
+.editor .cm-search { @apply flex flex-wrap gap-2 items-center px-6 py-2 font-ui text-base; }
+.editor .cm-search input,
+.editor .cm-search .cm-textfield { @apply px-2 bg-bg text-fg border border-line font-ui text-base; height: var(--row-height); }
+.editor .cm-search .cm-button { @apply px-2 bg-transparent text-fg border border-line font-ui text-base; background-image: none; }
+.editor .cm-search label { @apply text-fg-muted; }
+.editor .cm-searchMatch { background: var(--selection); }
+.editor .cm-searchMatch-selected { outline: 1px solid var(--accent); }
+
+/* Markdown syntax (classes from extensions.ts) */
+.editor .tok-heading { @apply font-semibold; }
+.editor .tok-emphasis { font-style: italic; }
+.editor .tok-strong { @apply font-semibold; }
+.editor .tok-strikethrough { text-decoration: line-through; }
+.editor .tok-link { @apply text-accent; }
+.editor .tok-url { @apply text-fg-muted; }
+.editor .tok-code { @apply font-code text-code; }
+.editor .cm-line:not(.cm-lp-codeblock) .tok-code { @apply bg-code-bg rounded-sm; padding: 1px 4px; }
+.editor .tok-quote { @apply text-fg-muted; }
+.editor .tok-mark,
+.editor .tok-rule,
+.editor .tok-comment { @apply text-fg-muted; }
+
+/* Live preview (classes from livePreview.ts). Syntax is hidden off the edited line. */
+.editor .cm-lp-heading { @apply font-semibold; }
+.editor .cm-lp-heading { padding-top: calc(3 * var(--space)); }
+.editor .cm-lp-link { @apply text-accent underline cursor-pointer; }
+@media (any-hover: hover) { .editor .cm-lp-link:hover { color: var(--accent-strong); } }
+.editor .cm-lp-embed { @apply text-fg-muted; }
+.editor .cm-lp-highlight { background: var(--mark); }
+.editor .cm-content .cm-lp-quote { @apply border-l-2 border-line text-fg-muted; padding-left: calc(3 * var(--space)); }
+.editor .cm-content .cm-lp-callout { @apply border-l-2 border-accent bg-bg-raised; padding-left: calc(3 * var(--space)); }
+.editor .cm-lp-callout-title,
+.editor .cm-lp-callout-label { @apply font-semibold; }
+/* Lists: a hanging indent, so wrapped lines start under the text, not the marker. */
+.editor .cm-live-preview { --lp-col: 0.5em; --lp-marker: 1.5em; }
+.editor .cm-content .cm-lp-list {
+  padding-left: calc(var(--lp-indent) * var(--lp-col) + var(--lp-marker));
+  text-indent: calc(-1 * (var(--lp-indent) * var(--lp-col) + var(--lp-marker)));
+}
+.editor .cm-lp-indent { @apply inline-block overflow-hidden align-bottom; width: calc(var(--lp-indent) * var(--lp-col)); text-indent: 0; }
+.editor .cm-lp-bullet { @apply inline-block text-fg-muted; width: var(--lp-marker); text-indent: 0; }
+.editor .cm-lp-number { @apply inline-block text-fg-muted; min-width: var(--lp-marker); text-indent: 0; font-variant-numeric: tabular-nums; }
+.editor .cm-lp-task { width: 1em; height: 1em; margin: 0 0.5em 0 0; vertical-align: middle; accent-color: var(--accent); }
+.editor .cm-lp-task-done { @apply text-fg-muted; }
+.editor .cm-lp-hr { @apply inline-block w-full border-t border-line align-middle; }
+.editor .cm-lp-codeblock,
+.editor .cm-lp-table { @apply font-code; }
+.editor .cm-content .cm-lp-codeblock { @apply bg-code-bg text-code; padding-left: calc(3 * var(--space)); }
+.editor .cm-lp-frontmatter { @apply font-code text-code text-fg-muted; }
+.editor .cm-lp-frontmatter :is(.tok-heading, .tok-rule, .tok-mark) { @apply font-normal text-fg-muted; }
+.editor .cm-lp-blockid { @apply text-fg-muted; }
+
+/* Tags, comments, footnotes, math */
+.editor .cm-lp-tag { @apply text-accent cursor-pointer; }
+.editor .cm-lp-comment { @apply text-fg-muted; }
+.editor .cm-lp-footnote { @apply text-accent; vertical-align: super; font-size: 0.75em; line-height: 0; }
+.editor .cm-lp-footnote-def { @apply text-fg-muted; }
+.editor .cm-lp-math-source,
+.editor .cm-lp-math-block-source { @apply font-code; }
+.editor .cm-lp-math-block { @apply py-2 text-center overflow-x-auto; }
+
+/* Embeds: the embedded note's rendered HTML, so plain elements need spacing back. */
+.editor .cm-lp-embed {
+  @apply block my-1 py-1 border-l-2 border-line cursor-text whitespace-normal;
+  padding-left: calc(3 * var(--space));
+  text-indent: 0;
+}
+.editor .cm-lp-embed-title { @apply text-fg-muted; }
+.editor .cm-lp-embed-body :is(h1, h2, h3, h4, h5, h6) { @apply font-semibold mt-2; }
+.editor .cm-lp-embed-body :is(p, ul, ol, pre, blockquote, table) { @apply my-1; }
+.editor .cm-lp-embed-body ul { @apply list-disc pl-6; }
+.editor .cm-lp-embed-body ol { @apply list-decimal pl-6; }
+.editor .cm-lp-embed-body a { @apply text-accent underline; }
+.editor .cm-lp-embed-body code { @apply font-code; }
+.editor .cm-lp-embed-source { @apply text-fg-muted; }
+
+/* Tables */
+.editor .cm-lp-table-wrap { @apply overflow-x-auto py-1 cursor-text; }
+.editor .cm-lp-table-widget { @apply border-collapse; }
+.editor .cm-lp-table-widget :is(th, td) { @apply px-2 py-1 border border-line align-top; }
+.editor .cm-lp-table-widget th { @apply font-semibold bg-bg-raised; }
+.editor .cm-lp-table-widget code { @apply font-code; }
+
+/* HTML: formatting tags styled by name; blocks drawn from the host's sanitised HTML. */
+.editor .cm-lp-html-kbd { @apply px-1 border border-line bg-bg-raised font-code; }
+.editor :is(.cm-lp-html-sup, .cm-lp-html-sub) { font-size: 0.75em; line-height: 0; }
+.editor .cm-lp-html-sup { vertical-align: super; }
+.editor .cm-lp-html-sub { vertical-align: sub; }
+.editor :is(.cm-lp-html-u, .cm-lp-html-ins) { @apply underline; }
+.editor :is(.cm-lp-html-del, .cm-lp-html-s) { text-decoration: line-through; }
+.editor .cm-lp-html-mark { background: var(--mark); }
+.editor :is(.cm-lp-html-b, .cm-lp-html-strong) { @apply font-semibold; }
+.editor :is(.cm-lp-html-i, .cm-lp-html-em, .cm-lp-html-cite, .cm-lp-html-var) { font-style: italic; }
+.editor .cm-lp-html-small { font-size: 0.85em; }
+.editor :is(.cm-lp-html-code, .cm-lp-html-samp) { @apply font-code; }
+.editor .cm-lp-html-abbr { text-decoration: underline dotted; }
+.editor .cm-lp-html-br { @apply text-fg-muted; }
+.editor .cm-lp-html-source { @apply font-code; }
+.editor .cm-lp-html-block { @apply py-1 cursor-text whitespace-normal; text-indent: 0; }
+.editor .cm-lp-html-pending { @apply m-0 font-code text-fg-muted whitespace-pre-wrap; }
+.editor .cm-lp-html-block :is(h1, h2, h3, h4, h5, h6) { @apply font-semibold mt-2; }
+.editor .cm-lp-html-block :is(p, ul, ol, pre, blockquote, table, details) { @apply my-1; }
+.editor .cm-lp-html-block ul { @apply list-disc pl-6; }
+.editor .cm-lp-html-block ol { @apply list-decimal pl-6; }
+.editor .cm-lp-html-block a { @apply text-accent underline; }
+.editor .cm-lp-html-block :is(code, kbd) { @apply font-code; }
+.editor .cm-lp-html-block :is(th, td) { @apply px-2 py-1 border border-line; }
+.editor .cm-lp-html-block summary { @apply cursor-pointer; }
+
+/* Properties (front matter) */
+.editor .cm-lp-properties { @apply flex flex-col gap-1 pb-3 mb-3 border-b border-line font-ui; }
+.editor .cm-lp-properties-title { @apply text-fg-muted; }
+.editor .cm-lp-prop { @apply flex items-center gap-2; }
+.editor .cm-lp-prop-key,
+.editor .cm-lp-prop-value { @apply px-1 bg-transparent text-fg border border-transparent font-ui text-base; height: var(--row-height); }
+.editor .cm-lp-prop-key { @apply text-fg-muted; width: 10rem; flex: none; }
+.editor .cm-lp-prop-value { @apply flex-1 min-w-0; }
+.editor .cm-lp-prop-key:focus,
+.editor .cm-lp-prop-value:focus { @apply border-line outline-none; }
+.editor .cm-lp-prop-key:focus-visible,
+.editor .cm-lp-prop-value:focus-visible { outline: var(--focus-ring); }
+.editor .cm-lp-prop-check { accent-color: var(--accent); }
+.editor .cm-lp-prop-complex { @apply flex-1 min-w-0 font-code text-fg-muted whitespace-pre-wrap; }
+.editor .cm-lp-prop-action { @apply p-0 bg-transparent border-0 text-accent font-ui text-base underline cursor-pointer; }
+.editor .cm-lp-properties-actions { @apply flex gap-4 pt-1; }
+
+/* Images: as large as the text column at most, never stretched. */
+.cm-lp-image { @apply inline-block align-bottom; }
+.cm-lp-image img { @apply block max-w-full h-auto; }
+.cm-lp-image-problem { @apply text-fg-muted; }
 
 /* Suggestions while typing (CodeMirror autocomplete) */
-@layer components {
-  .editor .cm-tooltip-autocomplete { @apply bg-bg-raised border border-line font-ui text-base shadow-lg; }
-  .editor .cm-tooltip-autocomplete > ul > li { @apply px-3; line-height: var(--row-height); }
-  .editor .cm-tooltip-autocomplete > ul > li[aria-selected] { @apply bg-bg text-fg; }
-  .editor .cm-completionDetail { @apply ml-3 text-fg-muted not-italic; }
-  .editor .cm-completionMatchedText { @apply no-underline font-semibold; }
-}
+.editor .cm-tooltip-autocomplete { @apply p-1 bg-bg-raised border border-line rounded-md font-ui text-base; box-shadow: var(--shadow); }
+.editor .cm-tooltip-autocomplete > ul > li { @apply px-2 rounded-sm; line-height: var(--row-height); }
+.editor .cm-tooltip-autocomplete > ul > li[aria-selected] { @apply bg-selection text-fg; }
+.editor .cm-completionDetail { @apply ml-3 text-fg-muted not-italic; }
+.editor .cm-completionMatchedText { @apply no-underline font-semibold; }
 
 /* Notes that link to this one, under its text */
-@layer components {
-  .backlinks { @apply mx-6 mt-4 mb-12 pt-4 border-t border-line; max-width: var(--measure); }
-  .backlinks-title { @apply m-0 mb-2 text-base font-normal text-fg-muted; }
-  .backlink {
-    @apply flex w-full gap-3 px-0 bg-transparent text-fg text-base font-ui text-left border-0 cursor-pointer;
-    min-height: var(--row-height);
-    align-items: center;
-  }
-  .backlink-path { @apply flex-1 truncate text-accent; }
-  .backlink-lines { @apply text-fg-muted; }
-  @media (any-hover: hover) { .backlink:hover .backlink-path { @apply underline; } }
+.backlinks { @apply mt-8 pt-4 border-t border-line; }
+.backlinks-title {
+  @apply m-0 mb-2 text-label font-semibold uppercase text-fg-muted;
+  letter-spacing: var(--label-tracking);
 }
+.backlink {
+  @apply flex w-full gap-3 px-0 bg-transparent text-fg text-base font-ui text-left border-0 cursor-pointer;
+  min-height: var(--row-height);
+  align-items: center;
+}
+.backlink-path { @apply flex-1 truncate text-accent; }
+.backlink-lines { @apply text-fg-muted; }
+@media (any-hover: hover) { .backlink:hover .backlink-path { @apply underline; } }
