@@ -102,9 +102,12 @@ it knowingly:
   or reading mode). Milestone 1 stays on it (roadmap D22).
 - **Characterization tests:**
   - `crates/core/tests/baseline.rs`: parallel indexing stores exactly the links and tags
-    that parsing one note at a time finds; one writer thread takes saves from eight
-    threads at once while four threads search, and every last save lands on disk and in
-    the index.
+    that parsing one note at a time finds (it fails if results are paired with the wrong
+    notes); eight threads save at once while four threads search, no save conflicts with
+    itself, no search fails, and each note's last save reaches the index (a word only that
+    save contains is found) and the file. It does not assert that exactly one thread
+    writes the index; saves are serialized by the session's save lock and indexed by its
+    `index-writer` thread.
   - `index.rs` `reader_connection_cannot_write`: query connections are opened read-only
     and SQLite refuses their writes.
   - `app/src/features/file-tree/FileTree.test.tsx`: with 10,000 notes, the tree puts only

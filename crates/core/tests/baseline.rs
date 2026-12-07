@@ -67,10 +67,7 @@ fn parallel_indexing_matches_parsing_one_note_at_a_time() {
         .into_iter()
         .map(|t| t.name.to_lowercase())
         .collect();
-    assert!(
-        tags.is_subset(&indexed_tags),
-        "{tags:?} vs {indexed_tags:?}"
-    );
+    assert_eq!(tags, indexed_tags);
 }
 
 fn kind(k: LinkKind) -> &'static str {
@@ -118,7 +115,14 @@ fn one_writer_takes_saves_from_many_threads_while_readers_search() {
                 let path = format!("w{i}.md");
                 for round in 0..5 {
                     let base = s.vault().read_note(&path).unwrap().revision;
-                    let text = format!("# w{i}\nround{round} writer{i}marker");
+                    // A word only the last save has, so finding it proves the index
+                    // caught up with that save, not an earlier one.
+                    let last = if round == 4 {
+                        format!(" final{i}token")
+                    } else {
+                        String::new()
+                    };
+                    let text = format!("# w{i}\nround{round} writer{i}marker{last}");
                     match s.save_note(&path, &text, &base).unwrap() {
                         SaveOutcome::Saved { .. } => {}
                         SaveOutcome::Conflict { .. } => panic!("{path} conflicted with itself"),
@@ -131,16 +135,14 @@ fn one_writer_takes_saves_from_many_threads_while_readers_search() {
         w.join().unwrap();
     }
 
-    // Every last save reaches the index.
+    // Every last save reaches the index (snippets come from the file, so only the hit's
+    // presence for the last-save word says anything about the index).
     let deadline = Instant::now() + Duration::from_secs(30);
     for i in 0..8 {
-        let word = format!("writer{i}marker");
+        let word = format!("final{i}token");
         loop {
             let hits = session.search(&word, 5).unwrap();
-            if hits
-                .iter()
-                .any(|h| h.path == format!("w{i}.md") && h.snippet.contains("round4"))
-            {
+            if hits.iter().any(|h| h.path == format!("w{i}.md")) {
                 break;
             }
             assert!(
@@ -151,7 +153,7 @@ fn one_writer_takes_saves_from_many_threads_while_readers_search() {
         }
         assert_eq!(
             fs::read_to_string(vault_dir.path().join(format!("w{i}.md"))).unwrap(),
-            format!("# w{i}\nround4 writer{i}marker")
+            format!("# w{i}\nround4 writer{i}marker final{i}token")
         );
     }
 
