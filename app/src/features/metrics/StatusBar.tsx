@@ -1,5 +1,6 @@
 import { For, onCleanup, onMount, Show } from "solid-js";
 import { parkedPaths } from "../editor";
+import { lastRename, undoRename } from "../file-tree/actions";
 import { openUnsaved, refreshMetrics, state } from "../../state/vault";
 
 const ms = (n: number) => `${n < 10 ? n.toFixed(1) : Math.round(n)} ms`;
@@ -17,6 +18,9 @@ export function StatusBar() {
     <footer class="status-bar" aria-live="polite">
       <Show when={state.error}>{(e) => <span class="status-error">{e()}</span>}</Show>
       <Show when={!state.error && state.notice}>{(n) => <span>{n()}</span>}</Show>
+      <Show when={lastRename()}>
+        <button class="link-button" onClick={() => void undoRename()}>Undo</button>
+      </Show>
       <Show when={state.diagnostics.length > 0}>
         <details class="status-diagnostics">
           <summary>{state.diagnostics.length} {state.diagnostics.length === 1 ? "issue" : "issues"}</summary>

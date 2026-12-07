@@ -39,6 +39,24 @@
   .tree:focus-visible .tree-row[aria-selected="true"] { outline: var(--focus-ring); outline-offset: -2px; }
   @media (any-hover: hover) { .tree-row:hover { @apply bg-bg; } }
 
+  .tree-rename {
+    @apply w-full p-0 bg-bg text-fg text-base font-ui border-0;
+    height: calc(var(--row-height) - 2 * var(--space));
+    outline: var(--focus-ring);
+  }
+  .tree-row[data-drop] { @apply bg-bg; outline: var(--focus-ring); outline-offset: -2px; }
+
+  .context-menu {
+    @apply fixed z-20 flex flex-col py-1 bg-bg-raised border border-line shadow-lg;
+    min-width: 200px;
+  }
+  .context-menu-item {
+    @apply px-3 bg-transparent text-fg text-base font-ui text-left border-0 cursor-default;
+    height: var(--row-height);
+  }
+  .context-menu-item:focus-visible { outline: none; @apply bg-bg; }
+  @media (any-hover: hover) { .context-menu-item:hover { @apply bg-bg; } }
+
   .results { @apply flex-1 min-h-0 overflow-auto px-1; }
   .result {
     @apply block w-full text-left px-2 py-1 bg-transparent text-fg text-base font-ui border-0 cursor-default;

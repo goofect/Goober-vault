@@ -56,6 +56,7 @@ function showError(e: unknown) {
 }
 
 let idByPath = new Map<string, number>();
+let treeTimer: ReturnType<typeof setTimeout> | undefined;
 let refreshSeq = 0;
 
 export async function pickAndOpenFolder() {
@@ -115,6 +116,19 @@ export async function handleVaultEvent(event: VaultEvent) {
     await refreshVaultSnapshot();
     return;
   }
+  // Tree state is keyed by path: follow renames so the cursor and open folders stay.
+  if (event.type === "file_renamed") {
+    batch(() => {
+      if (state.cursor === event.from) setState("cursor", event.to);
+      if (state.expanded[event.from]) setState("expanded", event.to, true);
+    });
+  }
+  // Folders and attachments change the tree without changing the index.
+  if (event.type === "file_created" || event.type === "file_removed" || event.type === "file_renamed") {
+    clearTimeout(treeTimer);
+    treeTimer = setTimeout(() => void refreshVaultSnapshot(), 30);
+    return;
+  }
   // The open note's own changes, renames and removal are the editor's to handle.
   if (event.type === "index_updated") {
     await refreshVaultSnapshot();
@@ -145,6 +159,11 @@ export async function openNote(path: string, line: number | null = null) {
  *  the tree (deleted or moved on disk): the editor shows the text and the choices. */
 export function openUnsaved(path: string) {
   setState({ current: path, scrollToLine: null, error: null, notice: null });
+}
+
+/** A note this app just created: opened at once, before the next tree refresh lists it. */
+export function openCreated(path: string) {
+  setState({ current: path, cursor: path, scrollToLine: null, error: null, notice: null });
 }
 
 /** The editor followed the open note to a new path (renamed or moved on disk). */

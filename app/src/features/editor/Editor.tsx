@@ -20,7 +20,14 @@ export interface EditorProps {
   onTag?: (tag: string) => void;
   /** Content for `![[note]]` embeds. */
   embed?: (target: string) => Promise<EmbedContent | null>;
+  /** The title was changed: rename the note's file to this name (without ".md"). */
+  onRename?: (path: string, name: string) => Promise<void>;
+  /** Put the cursor in the title with the name selected (a note just created). */
+  focusTitle?: boolean;
 }
+
+/** The note's title is its file name, without the folder and ".md". */
+const titleOf = (path: string) => path.split("/").pop()!.replace(/\.md$/i, "");
 
 function statusLabel(s: EditorStatus): string {
   switch (s.kind) {
@@ -35,6 +42,8 @@ function statusLabel(s: EditorStatus): string {
       return s.reason === "removed" ? "Deleted or moved on disk" : "Changed on disk";
   }
 }
+
+const folderOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 
 export function Editor(props: EditorProps) {
   let surface!: HTMLDivElement;
@@ -158,6 +167,37 @@ export function Editor(props: EditorProps) {
     return s?.kind === "conflict" ? s : null;
   };
 
+  let title!: HTMLInputElement;
+
+  /** Leaving the title renames the note when its text changed. Links to it follow. */
+  async function renameTo(input: HTMLInputElement) {
+    const path = session()?.path() ?? props.path;
+    const name = input.value.trim();
+    if (!name || name === titleOf(path) || !props.onRename) {
+      input.value = titleOf(path);
+      return;
+    }
+    await session()?.save(); // the file moves with its latest text
+    try {
+      await props.onRename(path, name);
+    } catch {
+      input.value = titleOf(path); // the reason is shown by the caller
+    }
+  }
+
+  createEffect(
+    on(
+      () => [props.focusTitle, props.path] as const,
+      ([focus]) => {
+        if (!focus) return;
+        requestAnimationFrame(() => {
+          title.focus();
+          title.select();
+        });
+      },
+    ),
+  );
+
   async function copyMine() {
     await navigator.clipboard.writeText(view!.state.doc.toString());
   }
@@ -165,7 +205,7 @@ export function Editor(props: EditorProps) {
   return (
     <section class="editor" aria-label="Editor">
       <header class="editor-bar">
-        <span class="editor-path">{session()?.path() ?? props.path}</span>
+        <span class="editor-path">{folderOf(session()?.path() ?? props.path)}</span>
         <Show when={session()}>
           {(s) => (
             <span class="editor-status" data-state={s().status().kind} aria-live="polite">
@@ -214,7 +254,26 @@ export function Editor(props: EditorProps) {
       </Show>
 
       <div class="editor-panes" data-compare={session()?.diskText() != null ? "" : undefined}>
-        <div class="editor-surface" ref={surface} />
+        <div class="editor-scroll">
+          <input
+            ref={title}
+            class="editor-title"
+            aria-label="Title (renames the note)"
+            spellcheck={false}
+            value={titleOf(session()?.path() ?? props.path)}
+            onKeyDown={(ev) => {
+              if (ev.key === "Enter" || ev.key === "ArrowDown") {
+                ev.preventDefault();
+                view?.focus();
+              } else if (ev.key === "Escape") {
+                ev.currentTarget.value = titleOf(session()?.path() ?? props.path);
+                view?.focus();
+              }
+            }}
+            onBlur={(ev) => void renameTo(ev.currentTarget)}
+          />
+          <div class="editor-surface" ref={surface} />
+        </div>
         <Show when={session()?.diskText()}>
           {(text) => (
             <aside class="editor-compare" aria-label="Version on disk">

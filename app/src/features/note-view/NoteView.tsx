@@ -2,6 +2,7 @@ import { Show } from "solid-js";
 import { host } from "../../host";
 import { Editor, type EmbedContent, hostBackend } from "../editor";
 import { followLink, notePathChanged, pickAndOpenFolder, runSearch, state } from "../../state/vault";
+import { renameFromTitle, titleFocus } from "../file-tree/actions";
 
 /** Markdown link destinations may be percent-encoded; wikilinks are not. */
 function linkTarget(raw: string): string {
@@ -47,6 +48,8 @@ export function NoteView() {
                 onFollowLink={(target) => void followLink(linkTarget(target))}
                 onTag={(tag) => void runSearch(tag)}
                 embed={embed}
+                onRename={renameFromTitle}
+                focusTitle={titleFocus() === path()}
               />
             )}
           </Show>

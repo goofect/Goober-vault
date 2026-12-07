@@ -1,4 +1,5 @@
 import { Show } from "solid-js";
+import { ContextMenu } from "./features/file-tree/ContextMenu";
 import { FileTree } from "./features/file-tree/FileTree";
 import { StatusBar } from "./features/metrics/StatusBar";
 import { NoteView } from "./features/note-view/NoteView";
@@ -18,6 +19,7 @@ export function App() {
       </nav>
       <NoteView />
       <StatusBar />
+      <ContextMenu />
     </div>
   );
 }

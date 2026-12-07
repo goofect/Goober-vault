@@ -1,7 +1,30 @@
 import { createVirtualizer } from "@tanstack/solid-virtual";
-import { createEffect, createMemo, For } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onMount, Show } from "solid-js";
 import type { TreeEntry } from "../../host";
 import { openNote, setExpanded, setState, state } from "../../state/vault";
+import { commitRename, moveTo, newFolder, newNote, renaming, setRenaming, trash } from "./actions";
+import { openMenu, type MenuItem } from "./ContextMenu";
+
+/** What can be done to a row, in the order the menu lists it. */
+export function rowActions(e: TreeEntry | undefined): MenuItem[] {
+  const folder = e ? (e.kind === "folder" ? e.path : e.path.split("/").slice(0, -1).join("/")) : "";
+  const items: MenuItem[] = [
+    { label: "New note", run: () => void newNote(folder) },
+    { label: "New folder", run: () => void newFolder(folder) },
+  ];
+  if (e) {
+    items.push(
+      { label: "Rename", run: () => setRenaming(e.path) },
+      { label: "Move to trash", run: () => void trash(e.path) },
+    );
+  }
+  return items;
+}
+
+/** The name as the rename field shows it: a note without ".md". */
+const editableName = (e: TreeEntry) => (e.kind === "note" ? e.name.replace(/\.md$/i, "") : e.name);
+
+const DRAG_TYPE = "application/x-vault-path";
 
 /** A DOM id for a row: paths contain spaces, which ids may not. */
 const rowId = (path: string) => `tree-${encodeURIComponent(path)}`;
@@ -18,6 +41,47 @@ function visibleRows(): TreeEntry[] {
   }
   return out;
 }
+
+/** A drop on a folder goes into it; a drop on a note goes beside it. */
+function dropFolder(e: TreeEntry): string {
+  return e.kind === "folder" ? e.path : e.path.split("/").slice(0, -1).join("/");
+}
+
+/** Renaming in place: Enter (or leaving the field) renames, Escape keeps the name. A name
+ *  with "/" moves the item to that path from the top of the vault. */
+function RenameField(props: { entry: TreeEntry }) {
+  let input!: HTMLInputElement;
+  let done = false;
+  onMount(() => {
+    input.focus();
+    input.select();
+  });
+  const finish = (keep: boolean) => {
+    if (done) return;
+    done = true;
+    if (keep || input.value === editableName(props.entry)) setRenaming(null);
+    else void commitRename(props.entry, input.value);
+    document.querySelector<HTMLElement>(".tree")?.focus();
+  };
+  return (
+    <input
+      ref={input}
+      class="tree-rename"
+      aria-label={`Rename ${props.entry.name}`}
+      value={editableName(props.entry)}
+      spellcheck={false}
+      onClick={(ev) => ev.stopPropagation()}
+      onKeyDown={(ev) => {
+        ev.stopPropagation();
+        if (ev.key === "Enter") finish(false);
+        else if (ev.key === "Escape") finish(true);
+      }}
+      onBlur={() => finish(false)}
+    />
+  );
+}
+
+const [dropTarget, setDropTarget] = createSignal<string | null>(null);
 
 export function FileTree() {
   let scroller!: HTMLDivElement;
@@ -49,10 +113,12 @@ export function FileTree() {
   }
 
   function onKeyDown(ev: KeyboardEvent) {
+    if (renaming() !== null) return; // the rename field has the keys
     const list = rows();
     if (!list.length) return;
     const i = Math.max(0, cursorIndex());
     const e = list[i];
+    const mod = ev.metaKey || ev.ctrlKey;
     const move = (to: number) => setState("cursor", list[Math.min(list.length - 1, Math.max(0, to))].path);
     switch (ev.key) {
       case "ArrowDown": move(cursorIndex() < 0 ? 0 : i + 1); break;
@@ -60,6 +126,14 @@ export function FileTree() {
       case "Home": move(0); break;
       case "End": move(list.length - 1); break;
       case "Enter": activate(e); break;
+      case "F2": setRenaming(e.path); break;
+      case "Delete": void trash(e.path); break;
+      case "Backspace": if (mod) void trash(e.path); else return; break;
+      case "ContextMenu": {
+        const row = document.getElementById(rowId(e.path))?.getBoundingClientRect();
+        openMenu(row?.left ?? 0, row?.bottom ?? 0, rowActions(e), scroller);
+        break;
+      }
       case "ArrowRight":
         if (e.kind === "folder" && !state.expanded[e.path]) setExpanded(e.path, true);
         else move(i + 1);
@@ -82,6 +156,21 @@ export function FileTree() {
       tabIndex={0}
       aria-activedescendant={state.cursor !== null ? rowId(state.cursor) : undefined}
       onKeyDown={onKeyDown}
+      onContextMenu={(ev) => {
+        if (ev.target !== ev.currentTarget && !(ev.target as HTMLElement).classList.contains("tree-canvas")) return;
+        ev.preventDefault();
+        openMenu(ev.clientX, ev.clientY, rowActions(undefined), scroller);
+      }}
+      onDragOver={(ev) => {
+        if (ev.dataTransfer?.types.includes(DRAG_TYPE)) ev.preventDefault();
+      }}
+      onDrop={(ev) => {
+        // Dropped on the empty part of the tree: to the top of the vault.
+        const from = ev.dataTransfer?.getData(DRAG_TYPE);
+        if (!from) return;
+        ev.preventDefault();
+        void moveTo(from, from.split("/").pop()!);
+      }}
     >
       <div class="tree-canvas" style={{ height: `${virtual.getTotalSize()}px` }}>
         <For each={virtual.getVirtualItems()}>
@@ -98,10 +187,43 @@ export function FileTree() {
                 aria-selected={state.cursor === e().path}
                 aria-current={state.current === e().path ? "page" : undefined}
                 style={{ transform: `translateY(${item.start}px)`, "--depth": String(e().depth) }}
+                data-drop={dropTarget() === e().path ? "" : undefined}
                 onClick={() => activate(e())}
+                onContextMenu={(ev) => {
+                  ev.preventDefault();
+                  ev.stopPropagation();
+                  setState("cursor", e().path);
+                  openMenu(ev.clientX, ev.clientY, rowActions(e()), scroller);
+                }}
+                draggable={renaming() !== e().path}
+                onDragStart={(ev) => {
+                  ev.dataTransfer?.setData(DRAG_TYPE, e().path);
+                  if (ev.dataTransfer) ev.dataTransfer.effectAllowed = "move";
+                }}
+                onDragOver={(ev) => {
+                  const folder = dropFolder(e());
+                  if (!ev.dataTransfer?.types.includes(DRAG_TYPE)) return;
+                  ev.preventDefault();
+                  ev.stopPropagation();
+                  setDropTarget(folder || null);
+                }}
+                onDragLeave={() => setDropTarget(null)}
+                onDrop={(ev) => {
+                  const from = ev.dataTransfer?.getData(DRAG_TYPE);
+                  setDropTarget(null);
+                  if (!from) return;
+                  ev.preventDefault();
+                  ev.stopPropagation();
+                  const folder = dropFolder(e());
+                  const name = from.split("/").pop()!;
+                  if (folder === from || folder.startsWith(`${from}/`)) return;
+                  void moveTo(from, folder ? `${folder}/${name}` : name);
+                }}
                 title={e().path}
               >
-                {e().name}
+                <Show when={renaming() === e().path} fallback={e().name}>
+                  <RenameField entry={e()} />
+                </Show>
               </div>
             );
           }}

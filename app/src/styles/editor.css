@@ -20,15 +20,25 @@
   }
 
   .editor-panes { @apply flex flex-1 min-h-0; }
-  .editor-surface { @apply flex-1 min-w-0 min-h-0; }
+  /* The title and the text scroll together, as one page. */
+  .editor-scroll { @apply flex flex-col flex-1 min-w-0 min-h-0 overflow-auto; }
+  .editor-surface { @apply min-w-0; }
+  .editor-title {
+    @apply block mx-6 mt-2 mb-2 p-0 bg-transparent text-fg font-text font-semibold border-0;
+    font-size: var(--text-size);
+    width: calc(100% - 12 * var(--space));
+    max-width: var(--measure);
+  }
+  .editor-title:focus-visible { outline: none; }
   .editor-compare { @apply flex flex-col flex-1 min-w-0 min-h-0 border-l border-line bg-bg-raised; }
   .editor-compare-title { @apply px-4 py-2 text-fg-muted; }
   .editor-compare-text { @apply flex-1 m-0 px-4 pb-8 overflow-auto font-code text-base whitespace-pre-wrap; }
 
   /* CodeMirror */
-  .editor .cm-editor { @apply h-full bg-bg text-fg; }
+  .editor .cm-editor { @apply bg-bg text-fg; }
   .editor .cm-editor.cm-focused { outline: none; }
-  .editor .cm-scroller { @apply font-text overflow-auto; line-height: var(--line-height); }
+  /* The page (.editor-scroll) scrolls, not CodeMirror, so the title scrolls away too. */
+  .editor .cm-scroller { @apply font-text; overflow: visible; line-height: var(--line-height); }
   .editor .cm-content { @apply px-6 pb-12; max-width: calc(var(--measure) + 12 * var(--space)); caret-color: var(--fg); }
   .editor .cm-cursor { border-left-color: var(--fg); }
   .editor .cm-selectionBackground,

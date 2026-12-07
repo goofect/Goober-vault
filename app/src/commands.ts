@@ -1,7 +1,8 @@
 // Every action is a named command with an optional key. Whether a command palette lists
 // them is a design decision pending from Claude Design (docs/design-request.md).
 
-import { pickAndOpenFolder } from "./state/vault";
+import { lastRename, newFolder, newNote, selected, setRenaming, trash, undoRename } from "./features/file-tree/actions";
+import { pickAndOpenFolder, setState, state } from "./state/vault";
 
 export interface Command {
   id: string;
@@ -31,6 +32,28 @@ export const commands: Command[] = [
   { id: "focus-files", title: "Go to files", keys: "Mod+Shift+E", run: () => focus(".tree") },
   { id: "focus-note", title: "Go to note", keys: "Mod+Shift+N", run: () => focus(".cm-content") },
   { id: "toggle-theme", title: "Switch light and dark", keys: "Mod+Shift+L", run: toggleTheme },
+  { id: "new-note", title: "New note", keys: "Mod+N", run: () => { if (state.info) void newNote(); } },
+  { id: "new-folder", title: "New folder", keys: "Mod+Shift+D", run: () => { if (state.info) void newFolder(); } },
+  {
+    id: "rename",
+    title: "Rename or move",
+    keys: "F2",
+    run: () => {
+      const e = selected();
+      if (!e) return;
+      setState("cursor", e.path);
+      setRenaming(e.path);
+    },
+  },
+  {
+    id: "trash",
+    title: "Move to trash",
+    run: () => {
+      const e = selected();
+      if (e) void trash(e.path);
+    },
+  },
+  { id: "undo-rename", title: "Undo rename or move", run: () => { if (lastRename()) void undoRename(); } },
 ];
 
 function matches(keys: string, e: KeyboardEvent): boolean {
@@ -48,7 +71,8 @@ function matches(keys: string, e: KeyboardEvent): boolean {
 
 export function installKeys() {
   window.addEventListener("keydown", (e) => {
-    const cmd = commands.find((c) => c.keys && matches(c.keys, e));
+    const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+    const cmd = typing ? undefined : commands.find((c) => c.keys && matches(c.keys, e));
     if (cmd) {
       e.preventDefault();
       cmd.run();
