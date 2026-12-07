@@ -26,7 +26,7 @@ use std::time::Instant;
 use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
@@ -83,6 +83,39 @@ pub struct BlockAnchor {
     pub id: String,
     pub kind: String,
     pub line: u32,
+}
+
+/// A revision-independent handle for a block. Authored anchors stay portable; generated
+/// IDs are catalog identities (or deterministic provisional handles until first write).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct BlockRef {
+    pub note: String,
+    pub block_id: String,
+}
+
+/// One block in a note listing. Source ranges stay inside the core.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct IndexedBlock {
+    pub block: BlockRef,
+    pub kind: String,
+    pub line: u32,
+    pub authored_anchor: Option<String>,
+    pub heading_path: Option<String>,
+    pub can_make_portable: bool,
+    pub can_move: bool,
+}
+
+/// Blocks from one exact indexed note revision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct NoteBlocks {
+    pub revision: Revision,
+    pub blocks: Vec<IndexedBlock>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct IndexedBlockReferrer {
+    pub note: String,
+    pub revision: Revision,
 }
 
 /// What can follow `#` in a link to one note.
@@ -1346,6 +1379,18 @@ impl Index {
             tx.execute("DELETE FROM files", [])?; // blocks, links, tags and diagnostics cascade
             tx.execute("INSERT INTO fts(fts) VALUES('delete-all')", [])?;
         }
+        // Block identity is globally unique. A move can assign the source's durable ID to
+        // a destination note that sorts earlier in `pending`; release all rows being
+        // replaced before inserting either side so row order cannot cause a transient
+        // UNIQUE violation inside this transaction.
+        for (_, row) in &pending {
+            if let Some(row) = row {
+                tx.execute("DELETE FROM blocks WHERE file_id=?1", [row.id])?;
+            }
+        }
+        for (_, row) in &gone {
+            tx.execute("DELETE FROM blocks WHERE file_id=?1", [row.id])?;
+        }
         for (row, revision) in unchanged {
             tx.execute(
                 "UPDATE files SET size=?2, mtime_ms=?3 WHERE id=?1",
@@ -1405,8 +1450,9 @@ impl Index {
                     Some(block_fingerprints(&entry.path, &text, analysis))
                 })
                 .collect();
-            let identities_by_note: Vec<Option<Vec<String>>> = if let Some(catalog) = catalog {
-                // Reading must not write into the vault: unminted blocks get derived IDs.
+            let mut identities_by_note: Vec<Option<Vec<String>>> = if let Some(catalog) = catalog {
+                // Unminted blocks use derived IDs; the sole write exception below repairs a
+                // proven portable-anchor save that stopped before its catalog event.
                 catalog.identities_or_provisional_groups(&fingerprint_groups)?
             } else {
                 fingerprint_groups
@@ -1419,6 +1465,24 @@ impl Index {
                     })
                     .collect::<Result<Vec<_>>>()?
             };
+
+            if let Some(catalog) = catalog {
+                for (index, result) in read.iter().enumerate() {
+                    let (Some((_, analysis, false)), Some(fingerprints), Some(block_ids)) = (
+                        result,
+                        fingerprint_groups[index].as_deref(),
+                        identities_by_note[index].as_mut(),
+                    ) else {
+                        continue;
+                    };
+                    crate::metadata::recover_portable_identities(
+                        catalog,
+                        analysis,
+                        fingerprints,
+                        block_ids,
+                    )?;
+                }
+            }
 
             for (index, ((entry, row), result)) in chunk.iter().zip(read).enumerate() {
                 let Some((file, analysis, lossy)) = result else {
@@ -1617,6 +1681,103 @@ pub struct BlockLocation {
 }
 
 impl IndexReader {
+    /// Returns indexed notes with links to an authored block anchor. The rows carry the
+    /// indexed file revision so callers can reject a watcher/index lag before writing.
+    pub(crate) fn block_referrers(
+        &self,
+        vault: &Vault,
+        source_note: &str,
+        anchor: &str,
+    ) -> Result<Vec<IndexedBlockReferrer>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT f.path, f.size, f.mtime_ms, f.hash, l.target, l.kind
+             FROM links l JOIN files f ON f.id = l.file_id
+             WHERE l.target LIKE ?1 COLLATE NOCASE OR instr(l.target, '%') > 0",
+        )?;
+        // Authored anchors are restricted to ASCII letters, digits, and hyphens, so they
+        // need no LIKE escaping. Include percent-encoded targets too: link_name decodes
+        // Markdown URLs before the exact parser-aware check below.
+        let pattern = format!("%#^{anchor}%");
+        let rows = stmt.query_map([pattern], |row| {
+            let kind = match row.get::<_, String>(5)?.as_str() {
+                "embed" => LinkKind::Embed,
+                "markdown" => LinkKind::Markdown,
+                _ => LinkKind::Wikilink,
+            };
+            Ok((
+                row.get::<_, String>(0)?,
+                Revision {
+                    size: row.get::<_, i64>(1)? as u64,
+                    mtime_ms: row.get::<_, Option<i64>>(2)?.map(|value| value as u64),
+                    hash: row.get(3)?,
+                },
+                row.get::<_, String>(4)?,
+                kind,
+            ))
+        })?;
+        let mut referrers = std::collections::BTreeMap::new();
+        for row in rows {
+            let (note, revision, target, kind) = row?;
+            if link_targets_block_anchor(vault, &note, &target, kind, source_note, anchor) {
+                referrers.entry(note).or_insert(revision);
+            }
+        }
+        Ok(referrers
+            .into_iter()
+            .map(|(note, revision)| IndexedBlockReferrer { note, revision })
+            .collect())
+    }
+
+    /// Lists every indexed block in source order with the revision the IDs and locations
+    /// belong to. Internal IDs are exposed as opaque strings; byte ranges are not.
+    pub fn blocks(&self, path: &str) -> Result<NoteBlocks> {
+        let revision = self
+            .conn
+            .query_row(
+                "SELECT size,mtime_ms,hash FROM files WHERE path=?1",
+                [path],
+                |row| {
+                    Ok(Revision {
+                        size: row.get::<_, i64>(0)? as u64,
+                        mtime_ms: row.get::<_, Option<i64>>(1)?.map(|value| value as u64),
+                        hash: row.get(2)?,
+                    })
+                },
+            )
+            .optional()?
+            .ok_or_else(|| Error::NotANote(path.to_string()))?;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT b.block_id,b.kind,b.line_start,b.anchor,b.heading_path,b.anchor_status
+             FROM blocks b JOIN files f ON f.id=b.file_id
+             WHERE f.path=?1 ORDER BY b.ordinal",
+        )?;
+        let rows = stmt.query_map([path], |row| {
+            let kind = row.get::<_, String>(1)?;
+            let authored_anchor = row.get::<_, Option<String>>(3)?;
+            let anchor_status = row.get::<_, Option<String>>(5)?;
+            let can_make_portable = matches!(
+                kind.as_str(),
+                "paragraph" | "list_item" | "task" | "quote" | "callout" | "table" | "code"
+            ) && anchor_status.as_deref() != Some("duplicate");
+            Ok(IndexedBlock {
+                block: BlockRef {
+                    note: path.to_string(),
+                    block_id: row.get(0)?,
+                },
+                kind,
+                line: row.get(2)?,
+                authored_anchor,
+                heading_path: row.get(4)?,
+                can_make_portable,
+                can_move: can_make_portable,
+            })
+        })?;
+        Ok(NoteBlocks {
+            revision,
+            blocks: rows.collect::<rusqlite::Result<_>>()?,
+        })
+    }
+
     /// Current location and source revision for a block in the published index.
     pub fn block_location(&self, block_id: &str) -> Result<Option<BlockLocation>> {
         let row = self
@@ -2061,6 +2222,33 @@ impl IndexReader {
     }
 }
 
+fn link_targets_block_anchor(
+    vault: &Vault,
+    referrer_note: &str,
+    target: &str,
+    kind: LinkKind,
+    source_note: &str,
+    anchor: &str,
+) -> bool {
+    let target = link_name(target, kind);
+    let before_alias = target.split('|').next().unwrap_or(&target);
+    let Some((note_target, fragment)) = before_alias.split_once('#') else {
+        return false;
+    };
+    if !fragment
+        .strip_prefix('^')
+        .is_some_and(|id| id.eq_ignore_ascii_case(anchor))
+    {
+        return false;
+    }
+    if note_target.trim().is_empty() {
+        return referrer_note == source_note;
+    }
+    vault
+        .resolve_link(&target)
+        .is_some_and(|entry| entry.path == source_note)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2204,6 +2392,33 @@ mod tests {
                 ("Other.md", "Projects/Plan.md", 1),
                 ("b note.md", "Plan", 2),
             ]
+        );
+    }
+
+    #[test]
+    fn block_referrers_include_percent_encoded_markdown_fragments() {
+        let dir = sample();
+        fs::write(dir.path().join("Source.md"), "Source block ^block-a\n").unwrap();
+        fs::write(
+            dir.path().join("Other.md"),
+            "[See the block](Source.md%23%5Eblock-a)\n",
+        )
+        .unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+
+        let referrers = index
+            .reader()
+            .unwrap()
+            .block_referrers(&vault, "Source.md", "block-a")
+            .unwrap();
+        assert_eq!(
+            referrers
+                .into_iter()
+                .map(|referrer| referrer.note)
+                .collect::<Vec<_>>(),
+            ["Other.md"]
         );
     }
 
@@ -2408,6 +2623,76 @@ mod tests {
             blocks,
             [("first", "paragraph"), ("tbl", "table")],
             "duplicates are left out"
+        );
+
+        let listing = idx.reader().unwrap().blocks("N.md").unwrap();
+        assert!(!listing.revision.hash.is_empty());
+        assert_eq!(listing.blocks.first().unwrap().kind, "heading");
+        assert!(!listing.blocks.first().unwrap().can_make_portable);
+        assert!(
+            listing
+                .blocks
+                .iter()
+                .all(|block| { block.block.note == "N.md" && !block.block.block_id.is_empty() })
+        );
+        assert!(
+            listing
+                .blocks
+                .iter()
+                .any(|block| block.authored_anchor.as_deref() == Some("tbl"))
+        );
+        assert!(
+            listing
+                .blocks
+                .iter()
+                .find(|block| block.authored_anchor.as_deref() == Some("first"))
+                .unwrap()
+                .can_move
+        );
+        assert!(
+            !listing
+                .blocks
+                .iter()
+                .find(|block| block.authored_anchor.as_deref() == Some("FIRST"))
+                .unwrap()
+                .can_make_portable
+        );
+    }
+
+    #[test]
+    fn indexing_recovers_a_portable_anchor_saved_before_catalog_aliasing() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        let index_dir = tempfile::tempdir().unwrap();
+        let original = "A paragraph.\n";
+        let analysis = analyze(original);
+        let fingerprint =
+            crate::metadata::block_fingerprints("A.md", original, &analysis)[0].clone();
+        let anchor = crate::metadata::portable_anchor(&fingerprint, 0).unwrap();
+        fs::write(
+            vault_dir.path().join("A.md"),
+            format!("A paragraph. ^{anchor}\n"),
+        )
+        .unwrap();
+        let catalog =
+            Catalog::open(vault_dir.path(), &index_dir.path().join("device.json")).unwrap();
+        let (mut index, _) = Index::open(&index_dir.path().join("index.sqlite")).unwrap();
+
+        index
+            .sync_with_catalog(&Vault::open(vault_dir.path()).unwrap(), &catalog)
+            .unwrap();
+
+        let provisional = Catalog::provisional_id(&fingerprint).unwrap();
+        let blocks = index.reader().unwrap().blocks("A.md").unwrap();
+        assert_eq!(blocks.blocks.len(), 1);
+        assert_eq!(
+            catalog.resolve_identity(&provisional).unwrap(),
+            blocks.blocks[0].block.block_id
+        );
+        assert!(
+            !blocks.blocks[0]
+                .block
+                .block_id
+                .starts_with(crate::catalog::PROVISIONAL_PREFIX)
         );
     }
 

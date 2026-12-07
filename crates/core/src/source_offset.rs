@@ -1,0 +1,404 @@
+//! Revision-scoped offsets between the editor's LF-normalized UTF-16 document and the
+//! exact UTF-8 bytes stored in a note.
+
+use std::ops::Range;
+
+use thiserror::Error;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineTerminator {
+    Lf,
+    CrLf,
+    Cr,
+}
+
+impl LineTerminator {
+    fn text(self) -> &'static str {
+        match self {
+            Self::Lf => "\n",
+            Self::CrLf => "\r\n",
+            Self::Cr => "\r",
+        }
+    }
+
+    fn byte_len(self) -> usize {
+        self.text().len()
+    }
+}
+
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum OffsetMapError {
+    #[error("source is not valid UTF-8")]
+    InvalidUtf8,
+    #[error("offset is outside the source document")]
+    OutOfBounds,
+    #[error("offset is inside a UTF-8 character or UTF-16 surrogate pair")]
+    NotCharacterBoundary,
+    #[error("offset is inside a CRLF line ending")]
+    InsideCrLf,
+    #[error("offset is inside the UTF-8 byte-order mark")]
+    InsideBom,
+    #[error("edit range starts after it ends")]
+    ReversedRange,
+}
+
+#[derive(Debug, Clone)]
+struct LineMap {
+    source_start: usize,
+    source_content_end: usize,
+    source_terminator_end: usize,
+    editor_utf16_start: usize,
+    editor_content_utf16_len: usize,
+    terminator: Option<LineTerminator>,
+}
+
+/// Maps one exact source revision to the LF-normalized document an editor sees.
+/// Offsets are absolute UTF-16 code-unit positions on the editor side and UTF-8 byte
+/// offsets on the source side. The map rejects positions inside a character or CRLF.
+#[derive(Debug, Clone)]
+pub struct SourceOffsetMap {
+    source: String,
+    editor_text: String,
+    lines: Vec<LineMap>,
+    terminators: Vec<LineTerminator>,
+    dominant: LineTerminator,
+    bom_len: usize,
+    revision_hash: String,
+    editor_utf16_len: usize,
+}
+
+impl SourceOffsetMap {
+    /// Builds a map from exact file bytes. Invalid UTF-8 is rejected so callers never patch
+    /// through replacement characters.
+    pub fn new(source: &[u8]) -> Result<Self, OffsetMapError> {
+        let source = std::str::from_utf8(source)
+            .map_err(|_| OffsetMapError::InvalidUtf8)?
+            .to_string();
+        let bom_len = if source.starts_with('\u{feff}') { 3 } else { 0 };
+        let body = &source[bom_len..];
+        let bytes = body.as_bytes();
+        let mut editor_text = String::with_capacity(body.len());
+        let mut lines = Vec::new();
+        let mut terminators = Vec::new();
+        let mut source_line_start = 0usize;
+        let mut editor_utf16_start = 0usize;
+        let mut at = 0usize;
+
+        while at < bytes.len() {
+            let terminator = match bytes[at] {
+                b'\n' => Some(LineTerminator::Lf),
+                b'\r' if bytes.get(at + 1) == Some(&b'\n') => Some(LineTerminator::CrLf),
+                b'\r' => Some(LineTerminator::Cr),
+                _ => None,
+            };
+            let Some(terminator) = terminator else {
+                at += 1;
+                continue;
+            };
+
+            let source_content_end = at;
+            let source_terminator_end = at + terminator.byte_len();
+            let line = &body[source_line_start..source_content_end];
+            let editor_content_utf16_len = line.encode_utf16().count();
+            lines.push(LineMap {
+                source_start: bom_len + source_line_start,
+                source_content_end: bom_len + source_content_end,
+                source_terminator_end: bom_len + source_terminator_end,
+                editor_utf16_start,
+                editor_content_utf16_len,
+                terminator: Some(terminator),
+            });
+            editor_text.push_str(line);
+            editor_text.push('\n');
+            editor_utf16_start += editor_content_utf16_len + 1;
+            terminators.push(terminator);
+            source_line_start = source_terminator_end;
+            at = source_terminator_end;
+        }
+
+        let last = &body[source_line_start..];
+        let editor_content_utf16_len = last.encode_utf16().count();
+        lines.push(LineMap {
+            source_start: bom_len + source_line_start,
+            source_content_end: source.len(),
+            source_terminator_end: source.len(),
+            editor_utf16_start,
+            editor_content_utf16_len,
+            terminator: None,
+        });
+        editor_text.push_str(last);
+        editor_utf16_start += editor_content_utf16_len;
+
+        let dominant = dominant_ending(&terminators);
+        let revision_hash = blake3::hash(source.as_bytes()).to_hex().to_string();
+        Ok(Self {
+            source,
+            editor_text,
+            lines,
+            terminators,
+            dominant,
+            bom_len,
+            revision_hash,
+            editor_utf16_len: editor_utf16_start,
+        })
+    }
+
+    /// Text for the editor. Line endings are LF and the BOM is omitted.
+    pub fn editor_text(&self) -> &str {
+        &self.editor_text
+    }
+
+    pub fn source_text(&self) -> &str {
+        &self.source
+    }
+
+    pub fn has_bom(&self) -> bool {
+        self.bom_len != 0
+    }
+
+    pub fn revision_hash(&self) -> &str {
+        &self.revision_hash
+    }
+
+    pub fn line_terminators(&self) -> &[LineTerminator] {
+        &self.terminators
+    }
+
+    pub fn dominant_terminator(&self) -> LineTerminator {
+        self.dominant
+    }
+
+    pub fn editor_utf16_len(&self) -> usize {
+        self.editor_utf16_len
+    }
+
+    /// Converts an absolute editor UTF-16 offset to an exact source byte boundary.
+    pub fn source_byte_from_editor_utf16(&self, position: usize) -> Result<usize, OffsetMapError> {
+        if position > self.editor_utf16_len {
+            return Err(OffsetMapError::OutOfBounds);
+        }
+        let index = self
+            .lines
+            .partition_point(|line| line.editor_utf16_start <= position)
+            .saturating_sub(1);
+        let line = &self.lines[index];
+        let local = position - line.editor_utf16_start;
+        if local <= line.editor_content_utf16_len {
+            let content = &self.source[line.source_start..line.source_content_end];
+            let mut units = 0usize;
+            let mut bytes = 0usize;
+            for ch in content.chars() {
+                if units == local {
+                    return Ok(line.source_start + bytes);
+                }
+                units += ch.len_utf16();
+                bytes += ch.len_utf8();
+                if units > local {
+                    return Err(OffsetMapError::NotCharacterBoundary);
+                }
+            }
+            if units == local {
+                return Ok(line.source_content_end);
+            }
+            return Err(OffsetMapError::NotCharacterBoundary);
+        }
+        if line.terminator.is_some() && local == line.editor_content_utf16_len + 1 {
+            return Ok(line.source_terminator_end);
+        }
+        Err(OffsetMapError::OutOfBounds)
+    }
+
+    /// Converts an exact source byte boundary to an absolute editor UTF-16 offset.
+    pub fn editor_utf16_from_source_byte(&self, offset: usize) -> Result<usize, OffsetMapError> {
+        if offset > self.source.len() {
+            return Err(OffsetMapError::OutOfBounds);
+        }
+        if self.bom_len != 0 && offset < self.bom_len {
+            return Err(OffsetMapError::InsideBom);
+        }
+        let index = self
+            .lines
+            .partition_point(|line| line.source_start <= offset)
+            .saturating_sub(1);
+        let line = &self.lines[index];
+        if offset <= line.source_content_end {
+            let content = &self.source[line.source_start..line.source_content_end];
+            let local_byte = offset - line.source_start;
+            let mut units = 0usize;
+            for (byte, ch) in content.char_indices() {
+                if byte == local_byte {
+                    return Ok(line.editor_utf16_start + units);
+                }
+                if byte > local_byte {
+                    break;
+                }
+                units += ch.len_utf16();
+            }
+            if local_byte == content.len() {
+                return Ok(line.editor_utf16_start + line.editor_content_utf16_len);
+            }
+            return Err(OffsetMapError::NotCharacterBoundary);
+        }
+        if offset < line.source_terminator_end {
+            return if line.terminator == Some(LineTerminator::CrLf) {
+                Err(OffsetMapError::InsideCrLf)
+            } else {
+                Err(OffsetMapError::NotCharacterBoundary)
+            };
+        }
+        if offset == line.source_terminator_end {
+            return Ok(line.editor_utf16_start + line.editor_content_utf16_len + 1);
+        }
+        Err(OffsetMapError::OutOfBounds)
+    }
+
+    /// Applies an editor range while retaining every untouched source byte. New line
+    /// breaks use the file's dominant terminator; ties and files without breaks use LF.
+    pub fn apply_editor_edit(
+        &self,
+        range: Range<usize>,
+        inserted: &str,
+    ) -> Result<String, OffsetMapError> {
+        if range.start > range.end {
+            return Err(OffsetMapError::ReversedRange);
+        }
+        let start = self.source_byte_from_editor_utf16(range.start)?;
+        let end = self.source_byte_from_editor_utf16(range.end)?;
+        let normalized = inserted.replace("\r\n", "\n").replace('\r', "\n");
+        let replacement = normalized.replace('\n', self.dominant.text());
+        let mut output =
+            String::with_capacity(self.source.len() - (end - start) + replacement.len());
+        output.push_str(&self.source[..start]);
+        output.push_str(&replacement);
+        output.push_str(&self.source[end..]);
+        Ok(output)
+    }
+
+    /// Applies an edit described by byte offsets into the exact source revision. Both
+    /// boundaries must map to editor positions, so UTF-8 interiors and the middle of a
+    /// CRLF pair are rejected before any bytes are changed.
+    pub fn apply_source_edit(
+        &self,
+        range: Range<usize>,
+        inserted: &str,
+    ) -> Result<String, OffsetMapError> {
+        if range.start > range.end {
+            return Err(OffsetMapError::ReversedRange);
+        }
+        let start = self.editor_utf16_from_source_byte(range.start)?;
+        let end = self.editor_utf16_from_source_byte(range.end)?;
+        self.apply_editor_edit(start..end, inserted)
+    }
+
+    /// Explicitly normalizes all line endings to LF while preserving a UTF-8 BOM.
+    pub fn normalize_to_lf(&self) -> String {
+        let mut output = String::with_capacity(self.editor_text.len() + self.bom_len);
+        if self.has_bom() {
+            output.push('\u{feff}');
+        }
+        output.push_str(&self.editor_text);
+        output
+    }
+}
+
+fn dominant_ending(terminators: &[LineTerminator]) -> LineTerminator {
+    let mut counts = [0usize; 3];
+    for terminator in terminators {
+        counts[match terminator {
+            LineTerminator::Lf => 0,
+            LineTerminator::CrLf => 1,
+            LineTerminator::Cr => 2,
+        }] += 1;
+    }
+    if counts[1] > counts[0] && counts[1] > counts[2] {
+        LineTerminator::CrLf
+    } else if counts[2] > counts[0] && counts[2] > counts[1] {
+        LineTerminator::Cr
+    } else {
+        LineTerminator::Lf
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_mixed_line_endings_and_preserves_untouched_bytes() {
+        let source = b"one\r\ntwo\nthree\r";
+        let map = SourceOffsetMap::new(source).unwrap();
+        assert_eq!(map.editor_text(), "one\ntwo\nthree\n");
+        assert_eq!(
+            map.line_terminators(),
+            &[LineTerminator::CrLf, LineTerminator::Lf, LineTerminator::Cr]
+        );
+        assert_eq!(map.dominant_terminator(), LineTerminator::Lf);
+        let start = map.editor_text().find("two").unwrap();
+        let updated = map
+            .apply_editor_edit(start..start + 3, "second\nline")
+            .unwrap();
+        assert_eq!(updated, "one\r\nsecond\nline\nthree\r");
+    }
+
+    #[test]
+    fn rejects_offsets_inside_utf8_characters_surrogates_and_crlf() {
+        let map = SourceOffsetMap::new("a😀\r\nb".as_bytes()).unwrap();
+        assert_eq!(map.editor_text(), "a😀\nb");
+        assert_eq!(
+            map.source_byte_from_editor_utf16(2),
+            Err(OffsetMapError::NotCharacterBoundary)
+        );
+        assert_eq!(
+            map.editor_utf16_from_source_byte(2),
+            Err(OffsetMapError::NotCharacterBoundary)
+        );
+        assert_eq!(
+            map.editor_utf16_from_source_byte(6),
+            Err(OffsetMapError::InsideCrLf)
+        );
+    }
+
+    #[test]
+    fn bom_round_trips_and_normalization_is_explicit() {
+        let map = SourceOffsetMap::new(b"\xef\xbb\xbfone\r\ntwo\r").unwrap();
+        assert!(map.has_bom());
+        assert_eq!(map.editor_text(), "one\ntwo\n");
+        assert_eq!(map.source_byte_from_editor_utf16(0), Ok(3));
+        assert_eq!(
+            map.editor_utf16_from_source_byte(1),
+            Err(OffsetMapError::InsideBom)
+        );
+        assert_eq!(map.normalize_to_lf(), "\u{feff}one\ntwo\n");
+        assert_eq!(
+            map.apply_editor_edit(0..0, "start\n").unwrap(),
+            "\u{feff}start\none\r\ntwo\r"
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_utf8_and_uses_lf_on_ties() {
+        assert!(matches!(
+            SourceOffsetMap::new(&[0xff]),
+            Err(OffsetMapError::InvalidUtf8)
+        ));
+        let map = SourceOffsetMap::new(b"a\r\nb\n").unwrap();
+        assert_eq!(map.dominant_terminator(), LineTerminator::Lf);
+    }
+
+    #[test]
+    fn source_byte_edits_validate_boundaries_and_preserve_bom_and_endings() {
+        let map = SourceOffsetMap::new("\u{feff}a\r\nb😀\r\nc\r".as_bytes()).unwrap();
+        assert_eq!(
+            map.apply_source_edit(3..4, "word\nnext").unwrap(),
+            "\u{feff}word\r\nnext\r\nb😀\r\nc\r"
+        );
+        assert_eq!(
+            map.apply_source_edit(5..5, "x"),
+            Err(OffsetMapError::InsideCrLf)
+        );
+        assert_eq!(
+            map.apply_source_edit(8..9, "x"),
+            Err(OffsetMapError::NotCharacterBoundary)
+        );
+    }
+}

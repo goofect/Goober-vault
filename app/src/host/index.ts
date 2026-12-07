@@ -4,7 +4,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { AppPropertyState, Backlink, BackupOptions, BackupReport, CatalogDeviceState, CatalogSyncState, CloseRequest, Diagnostic, EffectiveProperty, EmbedLoad, Hit, HostError, IdentityReview, ImportReport, LinkSuggestion, LinkTarget, Metrics, NoteAnchors, NoteSource, OpenedVault, NoteState, PropertyKey, PropertyPatch, PropertyTarget, RenameReport, Rendered, Revision, SaveOutcome, TagCount, TreeEntry, VaultEnvelope, VaultEvent, VaultInfo, VaultSnapshot } from "./types";
+import type { AppPropertyState, Backlink, BackupOptions, BackupReport, BlockMoveDestination, BlockMovePlanSummary, BlockMoveReport, BlockRef, CatalogDeviceState, CatalogSyncState, CloseRequest, Diagnostic, EffectiveProperty, EmbedLoad, Hit, HostError, IdentityReview, ImportReport, IncompleteBlockMove, LinkSuggestion, LinkTarget, Metrics, NoteAnchors, NoteBlocks, NoteSource, OpenedVault, NoteState, PortableEdit, PropertyKey, PropertyPatch, PropertyTarget, RenameReport, Rendered, Revision, SaveOutcome, SchemaOutcome, SchemaStatus, TagCount, TreeEntry, VaultEnvelope, VaultEvent, VaultInfo, VaultSnapshot } from "./types";
 
 export type * from "./types";
 
@@ -154,6 +154,44 @@ export const host = {
   linkSuggest: (query: string, limit = 50) => read<LinkSuggestion[]>("link_suggest", { query, limit }),
   /** Headings and block IDs of one note, for `[[Note#` and `[[Note#^`. */
   noteAnchors: (path: string) => read<NoteAnchors>("note_anchors", { path }),
+  noteBlocks: (path: string) => read<NoteBlocks>("note_blocks", { path }),
+  noteNormalizeLineEndings: (path: string, base: Revision) =>
+    invoke<SaveOutcome>("note_normalize_line_endings", { path, base }),
+  blockMakePortable: (path: string, base: Revision, blockId: string) =>
+    invoke<PortableEdit>("block_make_portable", { path, base, blockId }),
+  blockMovePlan: (
+    source: BlockRef,
+    destination: BlockMoveDestination,
+    expectedSource: Revision,
+    expectedDestination: Revision,
+  ) => read<BlockMovePlanSummary>("block_move_plan", {
+    source,
+    destination,
+    expectedSource,
+    expectedDestination,
+  }),
+  blockMoveCommit: (moveId: string) => invoke<BlockMoveReport>("block_move_commit", { moveId }),
+  blockMovesIncomplete: () => read<IncompleteBlockMove[]>("block_moves_incomplete"),
+  blockMoveResume: (moveId: string) => invoke<BlockMoveReport>("block_move_resume", { moveId }),
+  schemaStatus: () => read<SchemaStatus[]>("schema_status"),
+  schemaAdoptActive: (
+    schemaId: string,
+    expectedActiveHash: string | null,
+    expectedWorkingHash: string | null,
+  ) => invoke<SchemaOutcome>("schema_adopt_active", {
+    schemaId,
+    expectedActiveHash,
+    expectedWorkingHash,
+  }),
+  schemaKeepWorking: (
+    schemaId: string,
+    expectedWorkingHash: string | null,
+    competingHeads: string[],
+  ) => invoke<SchemaOutcome>("schema_keep_working", {
+    schemaId,
+    expectedWorkingHash,
+    competingHeads,
+  }),
   /** Note HTML made safe for `innerHTML` by the Rust sanitiser; keeps styling. One answer per fragment. */
   htmlSanitize: (fragments: string[]) => invoke<string[]>("html_sanitize", { fragments }),
   /** Property types from the vault's `.obsidian/types.json`, by property name. */

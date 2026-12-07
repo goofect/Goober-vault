@@ -36,6 +36,27 @@ pub enum Error {
     UnsafePatch(String),
     #[error("formula error: {0}")]
     Formula(String),
+    /// A revision or the referrer set changed after a block move was planned. Nothing was written.
+    #[error("{0}")]
+    StalePlan(String),
+    /// The selected block is not in the revision any more.
+    #[error("{0}")]
+    BlockGone(String),
+    /// The selected block identity matches more than one block in the note.
+    #[error("{0}")]
+    BlockAmbiguous(String),
+    /// The block's kind has no safe place for an authored anchor.
+    #[error("{0}")]
+    BlockNotPortable(String),
+    /// An authored anchor is duplicated, so it cannot identify one block.
+    #[error("{0}")]
+    DuplicateAnchor(String),
+    /// More than one working schema file declares this schema ID.
+    #[error("{0}")]
+    DuplicateSchemaId(String),
+    /// No working file or catalog version exists for this schema ID.
+    #[error("{0}")]
+    SchemaNotFound(String),
 }
 
 impl Error {
@@ -61,6 +82,13 @@ impl Error {
             Error::Transfer(_) => "transfer",
             Error::UnsafePatch(_) => "unsafe_patch",
             Error::Formula(_) => "formula",
+            Error::StalePlan(_) => "stale_plan",
+            Error::BlockGone(_) => "block_gone",
+            Error::BlockAmbiguous(_) => "block_ambiguous",
+            Error::BlockNotPortable(_) => "block_not_portable",
+            Error::DuplicateAnchor(_) => "duplicate_anchor",
+            Error::DuplicateSchemaId(_) => "duplicate_schema_id",
+            Error::SchemaNotFound(_) => "schema_not_found",
         }
     }
 }
@@ -88,5 +116,26 @@ mod tests {
             source: std::io::Error::from(std::io::ErrorKind::NotFound),
         };
         assert_eq!(error.code(), "not_found");
+    }
+
+    #[test]
+    fn block_operation_refusals_have_distinct_codes() {
+        let codes = [
+            Error::StalePlan(String::new()).code(),
+            Error::BlockGone(String::new()).code(),
+            Error::BlockAmbiguous(String::new()).code(),
+            Error::BlockNotPortable(String::new()).code(),
+            Error::DuplicateAnchor(String::new()).code(),
+        ];
+        assert_eq!(
+            codes,
+            [
+                "stale_plan",
+                "block_gone",
+                "block_ambiguous",
+                "block_not_portable",
+                "duplicate_anchor"
+            ]
+        );
     }
 }

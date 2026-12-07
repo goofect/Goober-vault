@@ -6,10 +6,10 @@
 //! the same writer connection for its initial sync before handing it to that worker. The
 //! worker drains and coalesces queued changes, re-walks the folder, and syncs by content
 //! hash. If the queue is full or the watcher reports missed events, a flag makes the next
-//! pass a full reconciliation. Nothing here changes a vault file except `save_note`, which
-//! only the editor will call.
+//! pass a full reconciliation. Vault writes are revision-checked explicit operations and
+//! are never an incidental side effect of indexing.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender, TrySendError};
@@ -21,6 +21,7 @@ use notify::{EventKind, RecursiveMode, Watcher};
 use serde::Serialize;
 use ts_rs::TS;
 
+use crate::block_ops::{BlockMoveDestination, BlockMovePlan, BlockMoveReport, IncompleteBlockMove};
 use crate::catalog::{Catalog, CatalogDeviceState, CatalogSyncState};
 use crate::index::{
     Backlink, IdentityReview, Index, IndexReader, LinkSuggestion, NoteAnchors, PropertyKey,
@@ -80,6 +81,12 @@ pub enum VaultEvent {
     CatalogSyncUpdated {
         state: CatalogSyncState,
     },
+    SchemaStatusUpdated {
+        statuses: Vec<crate::metadata::SchemaStatus>,
+    },
+    BlockMoveUpdated {
+        report: Box<BlockMoveReport>,
+    },
     IndexUpdated {
         added: u32,
         changed: u32,
@@ -121,6 +128,10 @@ enum Job {
     Saved,
     Reconcile,
     Rebuild,
+    /// A caller waits for all touched paths observed before this queue position to publish.
+    Barrier(mpsc::Sender<std::result::Result<(), String>>),
+    /// Recover a journaled move, then sweep indexed leftovers when ready.
+    BlockMoveSweep(String),
     Stop,
 }
 
@@ -149,6 +160,7 @@ struct Shared {
     /// Orphaned durable block IDs awaiting an explicit relink or dismissal.
     identity_reviews: Mutex<HashMap<String, IdentityReview>>,
     catalog_sync_state: Mutex<CatalogSyncState>,
+    schema_status: Mutex<Vec<crate::metadata::SchemaStatus>>,
     /// Serializes app-originated file writes before they are sent to the index queue.
     save_lock: Mutex<()>,
     /// Set when events may have been missed; the next pass reconciles everything.
@@ -166,11 +178,15 @@ struct Shared {
     /// that is not a full reconciliation hashes only these and notes whose size or
     /// modification time changed.
     touched: Mutex<HashSet<String>>,
+    /// Serializes watcher-observed events with an index barrier's queue position.
+    watcher_gate: Mutex<()>,
     /// Held for reading by queries that combine the index with the vault snapshot, and
     /// for writing while a pass publishes a new index with its snapshot.
     published: RwLock<()>,
     /// What the last pass did, for measurement.
     last_report: Mutex<Option<SyncReport>>,
+    /// Most recent reports, including the later result of each background referrer sweep.
+    block_move_reports: Mutex<HashMap<String, BlockMoveReport>>,
 }
 
 pub struct VaultSession {
@@ -181,6 +197,8 @@ pub struct VaultSession {
     pub opened: SyncReport,
     /// A rename that was interrupted last time and finished while opening.
     pub recovered: Option<RenameReport>,
+    /// Block moves replayed during open, including moves that still need a retry.
+    pub recovered_block_moves: Vec<BlockMoveReport>,
 }
 
 /// The index file for a vault: in `index_dir`, never inside the vault, named by a hash of
@@ -298,7 +316,7 @@ impl Shared {
     }
 
     /// One writer pass: re-walk, sync (or rebuild), swap the snapshot, emit events.
-    fn pass(&self, index: &mut Index, rebuild: bool) {
+    fn pass(&self, index: &mut Index, rebuild: bool) -> Result<()> {
         let full = self.needs_reconcile.swap(false, Ordering::SeqCst) || rebuild;
         let started = Instant::now();
         let new = match Vault::open(&self.root) {
@@ -307,7 +325,7 @@ impl Shared {
                 (self.sink)(vec![VaultEvent::IndexFailed {
                     message: e.to_string(),
                 }]);
-                return;
+                return Err(e);
             }
         };
         let touched = std::mem::take(&mut *self.touched.lock().unwrap());
@@ -347,7 +365,7 @@ impl Shared {
                     (self.sink)(vec![VaultEvent::IndexFailed {
                         message: e.to_string(),
                     }]);
-                    return;
+                    return Err(e);
                 }
                 Ok(r) => break r,
             }
@@ -389,7 +407,9 @@ impl Shared {
                 true
             }
         };
-        let Some(old) = old else { return };
+        let Some(old) = old else {
+            return Ok(());
+        };
 
         let mut events = Vec::new();
         let old_paths: HashSet<&str> = old.entries().iter().map(|e| e.path.as_str()).collect();
@@ -462,6 +482,21 @@ impl Shared {
                 state: catalog_sync_state,
             });
         }
+        let schema_status = crate::metadata::schema_statuses(new.root(), &self.catalog)?;
+        let schema_status_changed = {
+            let mut previous = self.schema_status.lock().unwrap();
+            if *previous == schema_status {
+                false
+            } else {
+                *previous = schema_status.clone();
+                true
+            }
+        };
+        if schema_status_changed {
+            events.push(VaultEvent::SchemaStatusUpdated {
+                statuses: schema_status,
+            });
+        }
         if !report.is_empty() || full {
             events.push(VaultEvent::IndexUpdated {
                 added: report.added.len() as u32,
@@ -484,42 +519,151 @@ impl Shared {
         if !events.is_empty() {
             (self.sink)(events);
         }
+        Ok(())
     }
 }
 
-fn take_job(job: Job, shared: &Shared, rebuild: &mut bool, stop: &mut bool) {
+fn take_job(
+    job: Job,
+    shared: &Shared,
+    rebuild: &mut bool,
+    stop: &mut bool,
+    barriers: &mut Vec<mpsc::Sender<std::result::Result<(), String>>>,
+    move_sweeps: &mut BTreeSet<String>,
+) {
     match job {
         Job::Stop => *stop = true,
         Job::Rebuild => *rebuild = true,
         Job::Reconcile => shared.needs_reconcile.store(true, Ordering::SeqCst),
+        Job::Barrier(reply) => barriers.push(reply),
+        Job::BlockMoveSweep(move_id) => {
+            move_sweeps.insert(move_id);
+        }
         Job::Changed | Job::Saved => {}
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ScheduledMove {
+    attempts: u32,
+    due: Instant,
+}
+
+fn retry_delay(attempts: u32) -> Duration {
+    let exponent = attempts.saturating_sub(1).min(7);
+    Duration::from_millis(250_u64.saturating_mul(1_u64 << exponent)).min(Duration::from_secs(30))
+}
+
+fn schedule_move(
+    moves: &mut HashMap<String, ScheduledMove>,
+    move_id: String,
+    catalog_pending: bool,
+) {
+    let now = Instant::now();
+    let attempts = if catalog_pending { 1 } else { 0 };
+    let due = now
+        + if catalog_pending {
+            retry_delay(attempts)
+        } else {
+            Duration::ZERO
+        };
+    moves
+        .entry(move_id)
+        .and_modify(|scheduled| scheduled.due = scheduled.due.min(due))
+        .or_insert(ScheduledMove { attempts, due });
+}
+
+fn defer_move(moves: &mut HashMap<String, ScheduledMove>, move_id: &str) {
+    let scheduled = moves.entry(move_id.to_string()).or_insert(ScheduledMove {
+        attempts: 0,
+        due: Instant::now(),
+    });
+    scheduled.attempts = scheduled.attempts.saturating_add(1);
+    scheduled.due = Instant::now() + retry_delay(scheduled.attempts);
+}
+
+fn register_move_writes(shared: &Shared, hashes: &std::collections::BTreeMap<String, String>) {
+    if hashes.is_empty() {
+        return;
+    }
+    // Serialize only the notes the move wrote. If another app save won the lock first,
+    // do not label its newer contents with this move's older write token.
+    let _save = shared.save_lock.lock().unwrap();
+    let vault = shared.vault.read().unwrap().clone();
+    let mut pending = shared.pending_saves.lock().unwrap();
+    let mut touched = shared.touched.lock().unwrap();
+    for (path, hash) in hashes {
+        touched.insert(path.clone());
+        if vault
+            .read_note(path)
+            .is_ok_and(|file| file.revision.hash == *hash)
+        {
+            pending.insert(path.clone(), hash.clone());
+        }
     }
 }
 
 fn run_worker(shared: Arc<Shared>, mut index: Index, jobs: mpsc::Receiver<Job>) {
     let mut retry_catalog_gap = false;
+    let mut pending_moves = HashMap::<String, ScheduledMove>::new();
     loop {
-        let first = if retry_catalog_gap {
-            match jobs.recv_timeout(Duration::from_secs(2)) {
+        let next_due = pending_moves.values().map(|scheduled| scheduled.due).min();
+        let first = match next_due {
+            Some(due) if due <= Instant::now() => Job::Saved,
+            Some(due) => {
+                let wait = due.saturating_duration_since(Instant::now());
+                if retry_catalog_gap {
+                    match jobs.recv_timeout(wait.min(Duration::from_secs(2))) {
+                        Ok(job) => job,
+                        Err(RecvTimeoutError::Timeout) if wait <= Duration::from_secs(2) => {
+                            Job::Saved
+                        }
+                        Err(RecvTimeoutError::Timeout) => Job::Reconcile,
+                        Err(RecvTimeoutError::Disconnected) => return,
+                    }
+                } else {
+                    match jobs.recv_timeout(wait) {
+                        Ok(job) => job,
+                        Err(RecvTimeoutError::Timeout) => Job::Saved,
+                        Err(RecvTimeoutError::Disconnected) => return,
+                    }
+                }
+            }
+            None if retry_catalog_gap => match jobs.recv_timeout(Duration::from_secs(2)) {
                 Ok(job) => job,
                 Err(RecvTimeoutError::Timeout) => Job::Reconcile,
                 Err(RecvTimeoutError::Disconnected) => return,
-            }
-        } else {
-            match jobs.recv() {
+            },
+            None => match jobs.recv() {
                 Ok(job) => job,
                 Err(_) => return,
-            }
+            },
         };
         let mut rebuild = false;
         let mut stop = false;
-        take_job(first, &shared, &mut rebuild, &mut stop);
+        let mut barriers = Vec::new();
+        let mut move_sweeps = BTreeSet::new();
+        take_job(
+            first,
+            &shared,
+            &mut rebuild,
+            &mut stop,
+            &mut barriers,
+            &mut move_sweeps,
+        );
         // Coalesce: keep taking jobs until the queue is quiet, within MAX_DELAY.
         let deadline = Instant::now() + MAX_DELAY;
         while !stop {
             let wait = COALESCE.min(deadline.saturating_duration_since(Instant::now()));
             match jobs.recv_timeout(wait) {
-                Ok(job) => take_job(job, &shared, &mut rebuild, &mut stop),
+                Ok(job) => take_job(
+                    job,
+                    &shared,
+                    &mut rebuild,
+                    &mut stop,
+                    &mut barriers,
+                    &mut move_sweeps,
+                ),
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => {
                     stop = true;
@@ -527,10 +671,161 @@ fn run_worker(shared: Arc<Shared>, mut index: Index, jobs: mpsc::Receiver<Job>) 
             }
         }
         if stop {
+            for barrier in barriers {
+                let _ = barrier.send(Err("indexer stopped before the barrier".into()));
+            }
             return;
         }
-        shared.pass(&mut index, rebuild);
+        for move_id in move_sweeps {
+            let catalog_pending = shared
+                .block_move_reports
+                .lock()
+                .unwrap()
+                .get(&move_id)
+                .is_some_and(|report| report.catalog_pending);
+            schedule_move(&mut pending_moves, move_id, catalog_pending);
+        }
+        let due_moves = pending_moves
+            .iter()
+            .filter(|(_, scheduled)| scheduled.due <= Instant::now())
+            .map(|(move_id, _)| move_id.clone())
+            .collect::<Vec<_>>();
+        let pass = shared
+            .pass(&mut index, rebuild)
+            .map_err(|error| error.to_string());
+        for barrier in barriers {
+            let _ = barrier.send(pass.clone());
+        }
+        if pass.is_ok() {
+            let reader = index.reader();
+            for move_id in &due_moves {
+                let outcome = (|| {
+                    let reader = reader
+                        .as_ref()
+                        .map_err(|error| Error::Catalog(error.to_string()))?;
+                    let vault = shared.vault.read().unwrap().clone();
+                    let mut report = crate::block_ops::resume_block_move_with_save_lock(
+                        &vault,
+                        reader,
+                        &shared.catalog,
+                        &shared.journal_dir,
+                        move_id,
+                        &shared.save_lock,
+                    )?;
+                    let mut wrote_notes = !report.written_hashes.is_empty();
+                    register_move_writes(&shared, &report.written_hashes);
+                    if !wrote_notes && report.sweep_pending {
+                        match crate::block_ops::sweep_block_move_with_save_lock(
+                            &vault,
+                            reader,
+                            &shared.journal_dir,
+                            move_id,
+                            &shared.save_lock,
+                        ) {
+                            Ok(swept) => {
+                                if !swept.sweep_written_hashes.is_empty() {
+                                    register_move_writes(&shared, &swept.sweep_written_hashes);
+                                    wrote_notes = true;
+                                }
+                                report = swept;
+                            }
+                            Err(error) => {
+                                report.sweep_pending = true;
+                                report.sweep_error = Some(error.to_string());
+                            }
+                        }
+                    }
+                    Ok::<_, Error>((report, wrote_notes))
+                })();
+                match outcome {
+                    Ok((report, wrote_notes)) => {
+                        let retry = report.catalog_pending
+                            || report.state == crate::block_ops::BlockMoveState::Incomplete
+                            || report.sweep_pending
+                            || !report.skipped_referrers.is_empty();
+                        publish_move_report(&shared, report);
+                        if wrote_notes {
+                            // Publish these revisions before the next journal retry or sweep.
+                            if let Some(scheduled) = pending_moves.get_mut(move_id) {
+                                scheduled.due = Instant::now();
+                            }
+                        } else if retry {
+                            defer_move(&mut pending_moves, move_id);
+                        } else {
+                            pending_moves.remove(move_id);
+                        }
+                    }
+                    Err(Error::Io { source, .. })
+                        if source.kind() == std::io::ErrorKind::NotFound =>
+                    {
+                        pending_moves.remove(move_id);
+                    }
+                    Err(_error) => {
+                        if pending_moves.contains_key(move_id) {
+                            defer_move(&mut pending_moves, move_id);
+                        }
+                    }
+                }
+            }
+        } else {
+            for move_id in &due_moves {
+                if pending_moves.contains_key(move_id) {
+                    defer_move(&mut pending_moves, move_id);
+                }
+            }
+        }
         retry_catalog_gap = !shared.catalog.sync_state().incomplete_devices.is_empty();
+    }
+}
+
+fn schema_status_for_id(
+    statuses: &[crate::metadata::SchemaStatus],
+    schema_id: &str,
+) -> Result<crate::metadata::SchemaStatus> {
+    statuses
+        .iter()
+        .find(|status| status.schema_id == schema_id)
+        .cloned()
+        .ok_or_else(|| Error::SchemaNotFound(schema_id.to_string()))
+}
+
+fn refuse_duplicate_schema(status: &crate::metadata::SchemaStatus) -> Result<()> {
+    if status
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.code == "duplicate_schema_id")
+    {
+        return Err(Error::DuplicateSchemaId(format!(
+            "schema '{}' is declared by multiple files",
+            status.schema_id
+        )));
+    }
+    Ok(())
+}
+
+fn same_visible_move_report(left: &BlockMoveReport, right: &BlockMoveReport) -> bool {
+    let mut left = left.clone();
+    let mut right = right.clone();
+    left.written_hashes.clear();
+    left.sweep_written_hashes.clear();
+    right.written_hashes.clear();
+    right.sweep_written_hashes.clear();
+    left == right
+}
+
+fn publish_move_report(shared: &Shared, report: BlockMoveReport) {
+    let changed = {
+        let mut reports = shared.block_move_reports.lock().unwrap();
+        let changed = reports
+            .get(&report.move_id)
+            .is_none_or(|previous| !same_visible_move_report(previous, &report));
+        reports.insert(report.move_id.clone(), report.clone());
+        changed
+    };
+    if changed {
+        (shared.sink)(vec![VaultEvent::BlockMoveUpdated {
+            report: Box::new(report),
+        }]);
     }
 }
 
@@ -550,16 +845,26 @@ impl VaultSession {
         let journal_dir = path.with_extension("ops");
         // A rename the app did not finish is finished (or dropped) before anything else.
         let recovered = ops::recover(&root, &journal_dir);
-        let vault = Vault::open(&root)?;
+        let mut vault = Vault::open(&root)?;
         let (mut index, rebuilt) = Index::open(&path)?;
         let catalog = Arc::new(Catalog::open(
             &root,
             &Catalog::device_state_path_for(&path),
         )?);
         let mut opened = index.sync_with_catalog(&vault, &catalog)?;
-        opened.rebuilt = rebuilt;
+        opened.rebuilt = rebuilt.clone();
+        let reader = index.reader()?;
+        let recovered_block_moves =
+            crate::block_ops::recover_block_moves(&vault, &catalog, &reader, &journal_dir)?;
+        if !recovered_block_moves.is_empty() {
+            // Recovery may have rewritten notes after the first index publication.
+            vault = Vault::open(&root)?;
+            opened = index.sync_with_catalog(&vault, &catalog)?;
+            opened.rebuilt = rebuilt;
+        }
         let initial_identity_reviews = opened.identity_reviews.clone();
         let initial_catalog_sync_state = catalog.sync_state();
+        let initial_schema_status = crate::metadata::schema_statuses(vault.root(), &catalog)?;
         let reader = index.reader()?;
         let (jobs, rx) = mpsc::sync_channel(QUEUE);
         let shared = Arc::new(Shared {
@@ -574,6 +879,7 @@ impl VaultSession {
                     .collect(),
             ),
             catalog_sync_state: Mutex::new(initial_catalog_sync_state),
+            schema_status: Mutex::new(initial_schema_status),
             save_lock: Mutex::new(()),
             needs_reconcile: AtomicBool::new(false),
             diagnostic_count: Mutex::new(0),
@@ -582,7 +888,15 @@ impl VaultSession {
             journal_dir,
             pending_renames: Mutex::new(Vec::new()),
             touched: Mutex::new(HashSet::new()),
+            watcher_gate: Mutex::new(()),
             last_report: Mutex::new(None),
+            block_move_reports: Mutex::new(
+                recovered_block_moves
+                    .iter()
+                    .cloned()
+                    .map(|report| (report.move_id.clone(), report))
+                    .collect(),
+            ),
             published: RwLock::new(()),
         });
         *shared.diagnostic_count.lock().unwrap() = shared.diagnostics().len();
@@ -594,6 +908,10 @@ impl VaultSession {
                 path: path.clone(),
                 source,
             })?;
+        for report in &recovered_block_moves {
+            jobs.send(Job::BlockMoveSweep(report.move_id.clone()))
+                .map_err(|_| Error::Catalog("the index worker has stopped".into()))?;
+        }
         Ok(VaultSession {
             shared,
             jobs,
@@ -601,6 +919,7 @@ impl VaultSession {
             watcher: Mutex::new(None),
             opened,
             recovered,
+            recovered_block_moves,
         })
     }
 
@@ -608,6 +927,26 @@ impl VaultSession {
     /// is marked as a full reconciliation so nothing the dropped job stood for is lost.
     fn enqueue(&self, job: Job) {
         enqueue(&self.jobs, &self.shared, job);
+    }
+
+    /// Waits until the index writer publishes all paths the watcher had put in `touched`
+    /// before this barrier was queued.
+    fn wait_for_index_barrier(&self) -> Result<()> {
+        let (reply, result) = mpsc::channel();
+        {
+            // Prior app writes enqueue their Saved job before releasing `save_lock`; prior
+            // watcher events enqueue under `watcher_gate`. Queue behind both, then release
+            // these short locks before waiting or reading any referrers.
+            let _save = self.shared.save_lock.lock().unwrap();
+            let _watcher_gate = self.shared.watcher_gate.lock().unwrap();
+            self.jobs
+                .send(Job::Barrier(reply))
+                .map_err(|_| Error::Catalog("the index worker has stopped".into()))?;
+        }
+        result
+            .recv()
+            .map_err(|_| Error::Catalog("the index worker stopped before the barrier".into()))?
+            .map_err(|message| Error::Catalog(format!("index barrier failed: {message}")))
     }
 
     /// Starts watching the folder for external changes. Events from hidden paths (which
@@ -618,30 +957,37 @@ impl VaultSession {
         let root = self.shared.root.clone();
         let handler_root = root.clone();
         let handler: Arc<dyn Fn(notify::Result<notify::Event>) + Send + Sync> =
-            Arc::new(move |res| match res {
-                Ok(ev) if ev.need_rescan() => enqueue(&jobs, &shared, Job::Reconcile),
-                Ok(ev) => {
-                    if matches!(ev.kind, EventKind::Access(_)) {
-                        return;
-                    }
-                    if ev.paths.is_empty() {
+            Arc::new(move |res| {
+                let _seen = shared.watcher_gate.lock().unwrap();
+                match res {
+                    Ok(ev) if ev.need_rescan() => {
                         enqueue(&jobs, &shared, Job::Reconcile);
-                        return;
                     }
-                    let visible: Vec<String> = ev
-                        .paths
-                        .iter()
-                        .filter(|p| !crate::write_token::is_own_write(p))
-                        .filter(|p| !is_hidden_below(&handler_root, p))
-                        .filter_map(|p| relative(&handler_root, p))
-                        .collect();
-                    if !visible.is_empty() {
-                        shared.touched.lock().unwrap().extend(visible);
-                        enqueue(&jobs, &shared, Job::Changed);
+                    Ok(ev) => {
+                        if matches!(ev.kind, EventKind::Access(_)) {
+                            return;
+                        }
+                        if ev.paths.is_empty() {
+                            enqueue(&jobs, &shared, Job::Reconcile);
+                            return;
+                        }
+                        let visible: Vec<String> = ev
+                            .paths
+                            .iter()
+                            .filter(|p| !crate::write_token::is_own_write(p))
+                            .filter(|p| !is_hidden_below(&handler_root, p))
+                            .filter_map(|p| relative(&handler_root, p))
+                            .collect();
+                        if !visible.is_empty() {
+                            shared.touched.lock().unwrap().extend(visible);
+                            enqueue(&jobs, &shared, Job::Changed);
+                        }
+                    }
+                    // The watcher itself failed: some events may be lost.
+                    Err(_) => {
+                        enqueue(&jobs, &shared, Job::Reconcile);
                     }
                 }
-                // The watcher itself failed: some events may be lost.
-                Err(_) => enqueue(&jobs, &shared, Job::Reconcile),
             });
         let mut watcher = match notify::recommended_watcher({
             let handler = handler.clone();
@@ -802,6 +1148,111 @@ impl VaultSession {
         self.shared.reader.lock().unwrap().anchors(path)
     }
 
+    pub fn blocks(&self, path: &str) -> Result<crate::index::NoteBlocks> {
+        self.shared.reader.lock().unwrap().blocks(path)
+    }
+
+    pub fn schema_status(&self) -> Result<Vec<crate::metadata::SchemaStatus>> {
+        crate::metadata::schema_statuses(&self.shared.root, &self.shared.catalog)
+    }
+
+    pub fn schema_adopt_active(
+        &self,
+        schema_id: &str,
+        expected_active_hash: Option<&str>,
+        expected_working_hash: Option<&str>,
+    ) -> Result<crate::metadata::SchemaOutcome> {
+        let _save = self.shared.save_lock.lock().unwrap();
+        let status = schema_status_for_id(
+            &crate::metadata::schema_statuses(&self.shared.root, &self.shared.catalog)?,
+            schema_id,
+        )?;
+        refuse_duplicate_schema(&status)?;
+        if status.active_hash.as_deref() != expected_active_hash
+            || status.working_hash.as_deref() != expected_working_hash
+        {
+            return Ok(crate::metadata::SchemaOutcome::Stale { status });
+        }
+        let Some(active_hash) = status.active_hash.as_deref() else {
+            return Ok(crate::metadata::SchemaOutcome::Stale { status });
+        };
+        if !self.shared.catalog.adopt_schema_active_file(
+            schema_id,
+            active_hash,
+            &status.path,
+            status.working_hash.as_deref(),
+        )? {
+            let current =
+                crate::metadata::schema_statuses(&self.shared.root, &self.shared.catalog)?;
+            return Ok(crate::metadata::SchemaOutcome::Stale {
+                status: schema_status_for_id(&current, schema_id)?,
+            });
+        }
+        self.enqueue(Job::Reconcile);
+        let current = crate::metadata::schema_statuses(&self.shared.root, &self.shared.catalog)?;
+        Ok(crate::metadata::SchemaOutcome::Done {
+            status: schema_status_for_id(&current, schema_id)?,
+        })
+    }
+
+    pub fn schema_keep_working(
+        &self,
+        schema_id: &str,
+        expected_working_hash: Option<&str>,
+        competing_heads: &[String],
+    ) -> Result<crate::metadata::SchemaOutcome> {
+        let _save = self.shared.save_lock.lock().unwrap();
+        let status = schema_status_for_id(
+            &crate::metadata::schema_statuses(&self.shared.root, &self.shared.catalog)?,
+            schema_id,
+        )?;
+        refuse_duplicate_schema(&status)?;
+        let mut expected_heads = competing_heads.to_vec();
+        expected_heads.sort();
+        expected_heads.dedup();
+        if status.working_hash.as_deref() != expected_working_hash || status.heads != expected_heads
+        {
+            return Ok(crate::metadata::SchemaOutcome::Stale { status });
+        }
+        let Some(working) = self
+            .shared
+            .catalog
+            .working_schema_files()?
+            .into_iter()
+            .find(|file| file.schema_id == schema_id && file.path == status.path)
+        else {
+            return Ok(crate::metadata::SchemaOutcome::Stale { status });
+        };
+        if Some(working.hash.as_str()) != expected_working_hash {
+            let current =
+                crate::metadata::schema_statuses(&self.shared.root, &self.shared.catalog)?;
+            return Ok(crate::metadata::SchemaOutcome::Stale {
+                status: schema_status_for_id(&current, schema_id)?,
+            });
+        }
+        match self.shared.catalog.resolve_schema_version(
+            schema_id,
+            &working.bytes,
+            competing_heads,
+        )? {
+            crate::catalog::SchemaResolution::Resolved { .. } => {
+                self.enqueue(Job::Reconcile);
+                let current =
+                    crate::metadata::schema_statuses(&self.shared.root, &self.shared.catalog)?;
+                Ok(crate::metadata::SchemaOutcome::Done {
+                    status: schema_status_for_id(&current, schema_id)?,
+                })
+            }
+            crate::catalog::SchemaResolution::StaleHeads { .. } => {
+                let current =
+                    crate::metadata::schema_statuses(&self.shared.root, &self.shared.catalog)?;
+                Ok(crate::metadata::SchemaOutcome::Stale {
+                    status: schema_status_for_id(&current, schema_id)?,
+                })
+            }
+        }
+    }
+
     pub fn notes_with_property(&self, key: &str, value: Option<&str>) -> Result<Vec<String>> {
         self.shared
             .reader
@@ -934,6 +1385,172 @@ impl VaultSession {
         self.finish_edit(path, base, edit)
     }
 
+    pub fn normalize_line_endings(&self, path: &str, base: &Revision) -> Result<SaveOutcome> {
+        let _save = self.shared.save_lock.lock().unwrap();
+        self.shared.touched.lock().unwrap().insert(path.to_string());
+        let edit = crate::metadata::normalize_line_endings(&self.vault(), path, base)?;
+        self.finish_edit(path, base, edit)
+    }
+
+    /// Adds or reuses an authored block anchor through the serialized, revision-checked
+    /// core write path. The Host can expose this after the consumer contract is accepted.
+    pub fn make_block_portable(
+        &self,
+        path: &str,
+        base: &Revision,
+        block_id: &str,
+    ) -> Result<crate::metadata::PortableEdit> {
+        let _save = self.shared.save_lock.lock().unwrap();
+        self.shared.touched.lock().unwrap().insert(path.to_string());
+        let edit = crate::metadata::make_block_portable(
+            &self.vault(),
+            &self.shared.catalog,
+            path,
+            base,
+            block_id,
+        )?;
+        if let crate::metadata::PortableEdit::Saved { revision, .. } = &edit {
+            if revision.hash != base.hash {
+                self.shared
+                    .pending_saves
+                    .lock()
+                    .unwrap()
+                    .insert(path.to_string(), revision.hash.clone());
+            }
+            self.enqueue(Job::Saved);
+        }
+        if let crate::metadata::PortableEdit::Saved {
+            identity_warning: Some(warning),
+            ..
+        } = &edit
+        {
+            self.report_identity_failure(path, warning);
+        }
+        Ok(edit)
+    }
+
+    /// Creates a read-only move plan bound to the current source, destination, and
+    /// referrer revisions. The caller keeps this opaque plan until commit or discard.
+    pub fn plan_block_move(
+        &self,
+        source: &crate::index::BlockRef,
+        destination: BlockMoveDestination,
+        expected_source: &Revision,
+        expected_destination: &Revision,
+    ) -> Result<BlockMovePlan> {
+        self.wait_for_index_barrier()?;
+        let _published = self.shared.published.read().unwrap();
+        let vault = self.vault();
+        let reader = self.shared.reader.lock().unwrap();
+        crate::block_ops::plan_block_move(
+            &vault,
+            &self.shared.catalog,
+            &reader,
+            source,
+            destination,
+            expected_source,
+            expected_destination,
+        )
+    }
+
+    /// Commits a reviewed cross-note block move and queues all changed notes for indexing.
+    pub fn commit_block_move(&self, plan: BlockMovePlan) -> Result<BlockMoveReport> {
+        self.wait_for_index_barrier()?;
+        {
+            let _published = self.shared.published.read().unwrap();
+            let vault = self.vault();
+            let reader = self.shared.reader.lock().unwrap();
+            let indexed = match plan.source_anchor() {
+                Some(anchor) => {
+                    reader.block_referrers(&vault, &plan.summary.source.note, anchor)?
+                }
+                None => Vec::new(),
+            };
+            let actual = indexed
+                .into_iter()
+                .filter(|referrer| {
+                    referrer.note != plan.summary.source.note
+                        && referrer.note != plan.summary.destination.note
+                })
+                .map(|referrer| (referrer.note, referrer.revision.hash))
+                .collect::<std::collections::BTreeMap<_, _>>();
+            let expected = plan
+                .summary
+                .referrers
+                .iter()
+                .filter(|referrer| {
+                    referrer.note != plan.summary.source.note
+                        && referrer.note != plan.summary.destination.note
+                })
+                .map(|referrer| (referrer.note.clone(), referrer.revision.hash.clone()))
+                .collect::<std::collections::BTreeMap<_, _>>();
+            if actual != expected {
+                return Err(Error::StalePlan(
+                    "the indexed referrer set changed after planning; review a new plan".into(),
+                ));
+            }
+        }
+        let _save = self.shared.save_lock.lock().unwrap();
+        let report = crate::block_ops::commit_block_move(
+            &self.vault(),
+            &self.shared.catalog,
+            &self.shared.journal_dir,
+            plan,
+        )?;
+        drop(_save);
+        self.after_block_move(&report);
+        Ok(report)
+    }
+
+    pub fn incomplete_block_moves(&self) -> Result<Vec<IncompleteBlockMove>> {
+        crate::block_ops::incomplete_block_moves(&self.shared.journal_dir)
+    }
+
+    /// Returns the latest in-process report, including any completed background sweep.
+    pub fn block_move_report(&self, move_id: &str) -> Option<BlockMoveReport> {
+        self.shared
+            .block_move_reports
+            .lock()
+            .unwrap()
+            .get(move_id)
+            .cloned()
+    }
+
+    /// Retries an incomplete move after an index barrier, discovering indexed referrers
+    /// added since the original plan while leaving changed notes untouched.
+    pub fn resume_block_move(&self, move_id: &str) -> Result<BlockMoveReport> {
+        self.wait_for_index_barrier()?;
+        let _published = self.shared.published.read().unwrap();
+        let vault = self.vault();
+        let reader = self.shared.reader.lock().unwrap();
+        let report = crate::block_ops::resume_block_move_with_save_lock(
+            &vault,
+            &reader,
+            &self.shared.catalog,
+            &self.shared.journal_dir,
+            move_id,
+            &self.shared.save_lock,
+        )?;
+        drop(reader);
+        self.after_block_move(&report);
+        Ok(report)
+    }
+
+    fn after_block_move(&self, report: &BlockMoveReport) {
+        self.shared
+            .block_move_reports
+            .lock()
+            .unwrap()
+            .insert(report.move_id.clone(), report.clone());
+        register_move_writes(&self.shared, &report.written_hashes);
+        if !report.written_hashes.is_empty() {
+            self.enqueue(Job::Saved);
+        }
+        // Recovery, catalog retry, and the background sweep all use the journal, so enqueue
+        // the move regardless of the current report state or which pending flag is set.
+        let _ = self.jobs.send(Job::BlockMoveSweep(report.move_id.clone()));
+    }
+
     /// Queues a committed property or task edit for indexing and reports any trouble
     /// recording identities without hiding the save.
     fn finish_edit(
@@ -960,7 +1577,7 @@ impl VaultSession {
         Ok(edit.outcome)
     }
 
-    fn report_identity_failure(&self, path: &str, error: &Error) {
+    fn report_identity_failure(&self, path: &str, error: impl std::fmt::Display) {
         (self.shared.sink)(vec![VaultEvent::IndexFailed {
             message: format!(
                 "{path} was saved, but its block identities could not be recorded: {error}"
@@ -1298,6 +1915,56 @@ mod tests {
             .expect("an event batch")
     }
 
+    fn move_session(
+        dir: &tempfile::TempDir,
+    ) -> (
+        tempfile::TempDir,
+        VaultSession,
+        crate::index::BlockRef,
+        Revision,
+        Revision,
+    ) {
+        fs::write(
+            dir.path().join("Source.md"),
+            "Before.\n\nMoved paragraph ^block-a\n",
+        )
+        .unwrap();
+        fs::write(dir.path().join("Destination.md"), "Destination.\n").unwrap();
+        let (index_dir, session, _rx) = open(dir);
+        let vault = session.vault();
+        let source_file = vault.read_note("Source.md").unwrap();
+        let source_text = source_file.text().unwrap();
+        let analysis = analyze(source_text);
+        let fingerprints = block_fingerprints("Source.md", source_text, &analysis);
+        let ordinal = analysis
+            .blocks
+            .iter()
+            .position(|block| block.anchor.as_deref() == Some("block-a"))
+            .unwrap();
+        let block_id = session
+            .shared
+            .catalog
+            .mint_identity(&fingerprints[ordinal])
+            .unwrap();
+        let destination_revision = vault.read_note("Destination.md").unwrap().revision;
+        (
+            index_dir,
+            session,
+            crate::index::BlockRef {
+                note: "Source.md".into(),
+                block_id,
+            },
+            source_file.revision,
+            destination_revision,
+        )
+    }
+
+    fn schema_file(root: &Path) -> PathBuf {
+        let dir = root.join(".notes-app/schemas");
+        fs::create_dir_all(&dir).unwrap();
+        dir.join("book.schema.json")
+    }
+
     #[test]
     fn the_index_must_not_live_inside_the_vault() {
         let dir = sample();
@@ -1306,6 +1973,116 @@ mod tests {
             VaultSession::open(dir.path(), &inside, |_| {}),
             Err(Error::IndexInsideVault(_))
         ));
+    }
+
+    #[test]
+    fn schema_adoption_checks_both_hashes_and_replaces_atomically() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = schema_file(dir.path());
+        let active = br#"{"$id":"book","title":"one"}"#;
+        fs::write(&path, active).unwrap();
+        let (index_dir, session, events) = open(&dir);
+        let initial = session.schema_status().unwrap();
+        assert_eq!(initial.len(), 1);
+        assert_eq!(initial[0].schema_id, "book");
+        assert_eq!(initial[0].state, crate::metadata::SchemaState::InSync);
+
+        let changed = br#"{"$id":"book","title":"two"}"#;
+        fs::write(&path, changed).unwrap();
+        session.reconcile();
+        session.wait_for_index_barrier().unwrap();
+        assert!(events.try_iter().flatten().any(|event| {
+            matches!(event, VaultEvent::SchemaStatusUpdated { statuses }
+                if statuses.iter().any(|status| status.schema_id == "book"))
+        }));
+        let indexed = session.schema_status().unwrap();
+        let active_hash = indexed[0].active_hash.clone().unwrap();
+        let working_hash = indexed[0].working_hash.clone().unwrap();
+        assert_eq!(indexed[0].state, crate::metadata::SchemaState::InSync);
+
+        let divergent = br#"{"$id":"book","title":"local edit"}"#;
+        fs::write(&path, divergent).unwrap();
+        let status = session.schema_status().unwrap().remove(0);
+        let divergent_hash = blake3::hash(divergent).to_hex().to_string();
+        assert_eq!(status.state, crate::metadata::SchemaState::WorkingDiffers);
+        assert_eq!(
+            status.working_hash.as_deref(),
+            Some(divergent_hash.as_str())
+        );
+
+        let outcome = session
+            .schema_adopt_active("book", Some(&active_hash), Some(&divergent_hash))
+            .unwrap();
+        assert!(matches!(
+            outcome,
+            crate::metadata::SchemaOutcome::Done { status }
+                if status.state == crate::metadata::SchemaState::InSync
+                    && status.working_hash.as_deref() == Some(working_hash.as_str())
+        ));
+        assert_eq!(fs::read(path).unwrap(), changed);
+
+        let stale = session
+            .schema_adopt_active("book", Some(&active_hash), Some(&divergent_hash))
+            .unwrap();
+        assert!(matches!(
+            stale,
+            crate::metadata::SchemaOutcome::Stale { .. }
+        ));
+        assert_eq!(fs::read(schema_file(dir.path())).unwrap(), changed);
+        drop(session);
+        drop(index_dir);
+    }
+
+    #[test]
+    fn keeping_working_schema_resolves_all_current_heads_and_rejects_duplicates() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = schema_file(dir.path());
+        let base = br#"{"$id":"book","title":"base"}"#;
+        fs::write(&path, base).unwrap();
+        let (index_dir, session, _events) = open(&dir);
+        let base_hash = blake3::hash(base).to_hex().to_string();
+        let left = br#"{"$id":"book","title":"left"}"#;
+        let right = br#"{"$id":"book","title":"right"}"#;
+        session
+            .shared
+            .catalog
+            .store_schema_version("book", left, std::slice::from_ref(&base_hash))
+            .unwrap();
+        let other_local = tempfile::tempdir().unwrap();
+        let other =
+            Catalog::open(dir.path(), &other_local.path().join("catalog-device.json")).unwrap();
+        other
+            .store_schema_version("book", right, std::slice::from_ref(&base_hash))
+            .unwrap();
+        let status = session.schema_status().unwrap().remove(0);
+        assert_eq!(status.state, crate::metadata::SchemaState::Conflict);
+        assert_eq!(status.heads.len(), 2);
+
+        let resolution = session
+            .schema_keep_working("book", Some(&base_hash), &status.heads)
+            .unwrap();
+        assert!(matches!(
+            resolution,
+            crate::metadata::SchemaOutcome::Done { status }
+                if status.state == crate::metadata::SchemaState::InSync
+                    && status.working_hash.as_deref() == Some(base_hash.as_str())
+        ));
+
+        fs::write(dir.path().join(".notes-app/schemas/duplicate.json"), base).unwrap();
+        let duplicate = session.schema_status().unwrap();
+        assert!(duplicate.iter().any(|status| {
+            status.schema_id == "book"
+                && status
+                    .diagnostics
+                    .iter()
+                    .any(|diagnostic| diagnostic.code == "duplicate_schema_id")
+        }));
+        let error = session
+            .schema_keep_working("book", Some(&base_hash), &status.heads)
+            .unwrap_err();
+        assert_eq!(error.code(), "duplicate_schema_id");
+        drop(session);
+        drop(index_dir);
     }
 
     #[test]
@@ -1331,6 +2108,216 @@ mod tests {
             "{events:?}"
         );
         assert_eq!(s.search("saved", 10).unwrap()[0].path, "A note.md");
+    }
+
+    #[test]
+    fn index_barrier_includes_referrers_the_watcher_has_reported() {
+        let dir = sample();
+        let (_i, session, source, source_revision, destination_revision) = move_session(&dir);
+        fs::write(dir.path().join("Referrer.md"), "[[Source#^block-a]]\n").unwrap();
+        session
+            .shared
+            .touched
+            .lock()
+            .unwrap()
+            .insert("Referrer.md".into());
+        session.enqueue(Job::Changed);
+
+        let plan = session
+            .plan_block_move(
+                &source,
+                BlockMoveDestination {
+                    note: "Destination.md".into(),
+                    position: crate::block_ops::BlockMovePosition::EndOfNote,
+                },
+                &source_revision,
+                &destination_revision,
+            )
+            .unwrap();
+        assert!(
+            plan.summary
+                .referrers
+                .iter()
+                .any(|referrer| referrer.note == "Referrer.md")
+        );
+    }
+
+    #[test]
+    fn commit_rejects_an_indexed_referrer_added_after_planning() {
+        let dir = sample();
+        let (_i, session, source, source_revision, destination_revision) = move_session(&dir);
+        let plan = session
+            .plan_block_move(
+                &source,
+                BlockMoveDestination {
+                    note: "Destination.md".into(),
+                    position: crate::block_ops::BlockMovePosition::EndOfNote,
+                },
+                &source_revision,
+                &destination_revision,
+            )
+            .unwrap();
+        fs::write(dir.path().join("Referrer.md"), "[[Source#^block-a]]\n").unwrap();
+        session
+            .shared
+            .touched
+            .lock()
+            .unwrap()
+            .insert("Referrer.md".into());
+        session.enqueue(Job::Changed);
+        session.wait_for_index_barrier().unwrap();
+
+        let error = session.commit_block_move(plan).unwrap_err();
+        assert_eq!(error.code(), "stale_plan");
+        assert!(
+            fs::read_to_string(dir.path().join("Source.md"))
+                .unwrap()
+                .contains("Moved paragraph")
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("Destination.md")).unwrap(),
+            "Destination.\n"
+        );
+    }
+
+    #[test]
+    fn background_move_sweep_rewrites_a_referrer_racing_the_commit_barrier() {
+        let dir = sample();
+        let (_i, session, source, source_revision, destination_revision) = move_session(&dir);
+        let plan = session
+            .plan_block_move(
+                &source,
+                BlockMoveDestination {
+                    note: "Destination.md".into(),
+                    position: crate::block_ops::BlockMovePosition::EndOfNote,
+                },
+                &source_revision,
+                &destination_revision,
+            )
+            .unwrap();
+        let move_id = plan.summary.move_id.clone();
+        fs::write(
+            dir.path().join("LateReferrer.md"),
+            "See [[Source#^block-a]].\n",
+        )
+        .unwrap();
+        // Model a writer landing just after commit's index-set recheck. The commit's
+        // per-note checks still protect every note named in the reviewed plan.
+        let vault = session.vault();
+        let report = crate::block_ops::commit_block_move(
+            &vault,
+            &session.shared.catalog,
+            &session.shared.journal_dir,
+            plan,
+        )
+        .unwrap();
+        session.after_block_move(&report);
+        assert_eq!(report.state, crate::block_ops::BlockMoveState::Completed);
+        assert!(report.sweep_pending);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if session
+                .block_move_report(&move_id)
+                .is_some_and(|report| !report.sweep_pending)
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline, "background sweep did not finish");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let referrer = fs::read_to_string(dir.path().join("LateReferrer.md")).unwrap();
+        assert!(referrer.contains("[[Destination#^block-a]]"));
+    }
+
+    #[test]
+    fn catalog_failure_keeps_move_journal_until_startup_retry_and_sweep() {
+        let dir = sample();
+        let (index_dir, session, source, source_revision, destination_revision) =
+            move_session(&dir);
+        let plan = session
+            .plan_block_move(
+                &source,
+                BlockMoveDestination {
+                    note: "Destination.md".into(),
+                    position: crate::block_ops::BlockMovePosition::EndOfNote,
+                },
+                &source_revision,
+                &destination_revision,
+            )
+            .unwrap();
+        let move_id = plan.summary.move_id.clone();
+        session.shared.catalog.fail_next_append_for_test();
+        let vault = session.vault();
+        let first = crate::block_ops::commit_block_move(
+            &vault,
+            &session.shared.catalog,
+            &session.shared.journal_dir,
+            plan,
+        )
+        .unwrap();
+        assert_eq!(first.state, crate::block_ops::BlockMoveState::Completed);
+        assert!(first.catalog_pending);
+        assert!(first.identity_error.is_none());
+        assert!(first.sweep_pending);
+        assert_eq!(
+            session
+                .incomplete_block_moves()
+                .unwrap()
+                .iter()
+                .map(|move_| move_.move_id.as_str())
+                .collect::<Vec<_>>(),
+            [move_id.as_str()]
+        );
+
+        // A later failed retry is the first point where identity_error is reported.
+        session.shared.catalog.fail_next_append_for_test();
+        let reader = session.shared.reader.lock().unwrap();
+        let retry = crate::block_ops::resume_block_move(
+            &vault,
+            &reader,
+            &session.shared.catalog,
+            &session.shared.journal_dir,
+            &move_id,
+        )
+        .unwrap();
+        assert_eq!(retry.state, crate::block_ops::BlockMoveState::Completed);
+        assert!(retry.catalog_pending);
+        assert!(retry.identity_error.is_some());
+        drop(reader);
+        drop(session);
+
+        let (tx, _rx) = mpsc::channel();
+        let reopened = VaultSession::open(dir.path(), index_dir.path(), move |events| {
+            let _ = tx.send(events);
+        })
+        .unwrap();
+        assert_eq!(reopened.recovered_block_moves.len(), 1);
+        let startup_retry = &reopened.recovered_block_moves[0];
+        assert_eq!(startup_retry.move_id, move_id);
+        assert_eq!(
+            startup_retry.state,
+            crate::block_ops::BlockMoveState::Completed
+        );
+        assert!(!startup_retry.catalog_pending);
+        assert!(startup_retry.identity_error.is_none());
+        assert!(startup_retry.sweep_pending);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let Some(report) = reopened.block_move_report(&move_id) else {
+                panic!("startup recovery report disappeared");
+            };
+            if !report.catalog_pending && !report.sweep_pending {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "startup move sweep did not finish"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(reopened.incomplete_block_moves().unwrap().is_empty());
     }
 
     #[test]

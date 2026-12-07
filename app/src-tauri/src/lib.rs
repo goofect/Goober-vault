@@ -11,12 +11,15 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
 use notes_core::catalog::{AppPropertyState, CatalogDeviceState, CatalogSyncState};
-use notes_core::metadata::{EffectiveProperty, PropertyPatch, PropertyTarget};
+use notes_core::metadata::{
+    EffectiveProperty, PortableEdit, PropertyPatch, PropertyTarget, SchemaOutcome, SchemaStatus,
+};
 use notes_core::transfer::{BackupOptions, BackupReport, ImportReport};
 use notes_core::{
-    Backlink, Diagnostic, EntryKind, LinkSuggestion, LinkTarget, NoteAnchors, NoteSource,
-    NoteState, PropertyKey, RenameReport, RenderedNote, Revision, SaveOutcome, TagCount, TreeEntry,
-    VaultEvent, VaultInfo, VaultSession,
+    Backlink, BlockMoveDestination, BlockMovePlan, BlockMovePlanSummary, BlockMoveReport, BlockRef,
+    Diagnostic, EntryKind, IncompleteBlockMove, LinkSuggestion, LinkTarget, NoteAnchors,
+    NoteBlocks, NoteSource, NoteState, PropertyKey, RenameReport, RenderedNote, Revision,
+    SaveOutcome, TagCount, TreeEntry, VaultEvent, VaultInfo, VaultSession,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -209,6 +212,8 @@ pub struct AppState {
     generations: AtomicU64,
     close: Mutex<CloseCoordinator>,
     images: Mutex<ImageRegistry>,
+    /// The consumer holds one dry-run block move plan until commit or replacement.
+    move_plan: Mutex<Option<(u64, BlockMovePlan)>>,
 }
 
 impl AppState {
@@ -285,6 +290,7 @@ async fn vault_open(
             return Err(vault_changed());
         }
         state.images.lock().unwrap().begin_vault(generation);
+        *state.move_plan.lock().unwrap() = None;
         *current = Some(active);
     }
     state.emit(
@@ -298,6 +304,27 @@ async fn vault_open(
         generation,
         VaultEvent::CatalogSyncUpdated {
             state: session.catalog_sync_state(),
+        },
+    );
+    let recovered_moves = session
+        .recovered_block_moves
+        .iter()
+        .filter_map(|report| session.block_move_report(&report.move_id))
+        .collect::<Vec<_>>();
+    for report in recovered_moves {
+        state.emit(
+            generation,
+            VaultEvent::BlockMoveUpdated {
+                report: Box::new(report),
+            },
+        );
+    }
+    let schema_session = session.clone();
+    let schema_status = spawn_blocking(move || schema_session.schema_status()).await??;
+    state.emit(
+        generation,
+        VaultEvent::SchemaStatusUpdated {
+            statuses: schema_status,
         },
     );
     Ok(OpenedVault { info, generation })
@@ -744,6 +771,175 @@ async fn note_anchors(path: String, state: State<'_, AppState>) -> HostResult<No
 }
 
 #[tauri::command]
+async fn note_blocks(path: String, state: State<'_, AppState>) -> HostResult<NoteBlocks> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.blocks(&path)).await??)
+}
+
+#[tauri::command]
+async fn note_normalize_line_endings(
+    path: String,
+    base: Revision,
+    state: State<'_, AppState>,
+) -> HostResult<SaveOutcome> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.normalize_line_endings(&path, &base)).await??)
+}
+
+#[tauri::command]
+async fn block_make_portable(
+    path: String,
+    base: Revision,
+    block_id: String,
+    state: State<'_, AppState>,
+) -> HostResult<PortableEdit> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.make_block_portable(&path, &base, &block_id)).await??)
+}
+
+#[tauri::command]
+async fn block_move_plan(
+    source: BlockRef,
+    destination: BlockMoveDestination,
+    expected_source: Revision,
+    expected_destination: Revision,
+    state: State<'_, AppState>,
+) -> HostResult<BlockMovePlanSummary> {
+    let active = state.active_vault()?;
+    let generation = active.generation;
+    let session = active.session;
+    let (plan, summary) = spawn_blocking(move || {
+        let plan = session.plan_block_move(
+            &source,
+            destination,
+            &expected_source,
+            &expected_destination,
+        )?;
+        let summary = plan.summary.clone();
+        Ok::<_, notes_core::Error>((plan, summary))
+    })
+    .await??;
+    let current = state.active_vault.read().unwrap();
+    if !current
+        .as_ref()
+        .is_some_and(|active| active.generation == generation)
+    {
+        return Err(vault_changed());
+    }
+    *state.move_plan.lock().unwrap() = Some((generation, plan));
+    Ok(summary)
+}
+
+#[tauri::command]
+async fn block_move_commit(
+    move_id: String,
+    state: State<'_, AppState>,
+) -> HostResult<BlockMoveReport> {
+    let active = state.active_vault()?;
+    let generation = active.generation;
+    let plan = {
+        let mut stored = state.move_plan.lock().unwrap();
+        match stored.as_ref() {
+            Some((plan_generation, plan))
+                if *plan_generation == generation && plan.summary.move_id == move_id =>
+            {
+                stored.take().map(|(_, plan)| plan).unwrap()
+            }
+            _ => {
+                return Err(HostError {
+                    code: "unknown_plan",
+                    message: "No reviewed block move matches that plan ID.".into(),
+                });
+            }
+        }
+    };
+    let session = active.session;
+    Ok(spawn_blocking(move || session.commit_block_move(plan)).await??)
+}
+
+#[tauri::command]
+async fn block_moves_incomplete(
+    state: State<'_, AppState>,
+) -> HostResult<Vec<IncompleteBlockMove>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.incomplete_block_moves()).await??)
+}
+
+#[tauri::command]
+async fn block_move_resume(
+    move_id: String,
+    state: State<'_, AppState>,
+) -> HostResult<BlockMoveReport> {
+    let session = state.session()?;
+    let known_moves = session.clone();
+    let known_move_id = move_id.clone();
+    let known = spawn_blocking(move || {
+        known_moves.incomplete_block_moves().map(|moves| {
+            moves
+                .into_iter()
+                .any(|move_| move_.move_id == known_move_id)
+        })
+    })
+    .await??;
+    if !known {
+        return Err(HostError {
+            code: "unknown_move",
+            message: "No unfinished block move has that ID.".into(),
+        });
+    }
+    match spawn_blocking(move || session.resume_block_move(&move_id)).await? {
+        Ok(report) => Ok(report),
+        Err(error) if error.code() == "not_found" => Err(HostError {
+            code: "unknown_move",
+            message: "No unfinished block move has that ID.".into(),
+        }),
+        Err(error) => Err(error.into()),
+    }
+}
+
+#[tauri::command]
+async fn schema_status(state: State<'_, AppState>) -> HostResult<Vec<SchemaStatus>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.schema_status()).await??)
+}
+
+#[tauri::command]
+async fn schema_adopt_active(
+    schema_id: String,
+    expected_active_hash: Option<String>,
+    expected_working_hash: Option<String>,
+    state: State<'_, AppState>,
+) -> HostResult<SchemaOutcome> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || {
+        session.schema_adopt_active(
+            &schema_id,
+            expected_active_hash.as_deref(),
+            expected_working_hash.as_deref(),
+        )
+    })
+    .await??)
+}
+
+#[tauri::command]
+async fn schema_keep_working(
+    schema_id: String,
+    expected_working_hash: Option<String>,
+    competing_heads: Vec<String>,
+    state: State<'_, AppState>,
+) -> HostResult<SchemaOutcome> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || {
+        session.schema_keep_working(
+            &schema_id,
+            expected_working_hash.as_deref(),
+            &competing_heads,
+        )
+    })
+    .await??)
+}
+
+#[tauri::command]
 async fn property_notes(
     key: String,
     value: Option<String>,
@@ -989,6 +1185,7 @@ pub fn run(started: Instant) {
             generations: AtomicU64::new(0),
             close: Mutex::new(CloseCoordinator::default()),
             images: Mutex::new(ImageRegistry::default()),
+            move_plan: Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
             vault_open,
@@ -1033,6 +1230,16 @@ pub fn run(started: Instant) {
             rename_undo,
             path_trash,
             note_anchors,
+            note_blocks,
+            note_normalize_line_endings,
+            block_make_portable,
+            block_move_plan,
+            block_move_commit,
+            block_moves_incomplete,
+            block_move_resume,
+            schema_status,
+            schema_adopt_active,
+            schema_keep_working,
             tag_list,
             tag_notes,
             property_notes,

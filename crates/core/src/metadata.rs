@@ -1,6 +1,6 @@
 //! Typed Markdown properties, schema matching, and revision-checked byte patches.
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::Path;
 
@@ -12,6 +12,7 @@ use yaml_rust2::{Yaml, YamlLoader};
 use crate::catalog::{BlockFingerprint, Catalog};
 use crate::markdown::{Analysis, AnchorStatus, Block, analyze};
 use crate::note::{Revision, SaveOutcome};
+use crate::source_offset::{LineTerminator, SourceOffsetMap};
 use crate::vault::Vault;
 use crate::{Error, Result};
 
@@ -581,6 +582,145 @@ pub struct SchemaDiagnostic {
     pub key: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SchemaSeverity {
+    Error,
+    Warning,
+    Info,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SchemaState {
+    InSync,
+    WorkingDiffers,
+    Conflict,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(rename = "SchemaDiagnostic")]
+pub struct SchemaStatusDiagnostic {
+    pub code: String,
+    pub severity: SchemaSeverity,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SchemaStatus {
+    pub schema_id: String,
+    pub path: String,
+    pub working_hash: Option<String>,
+    pub active_hash: Option<String>,
+    pub heads: Vec<String>,
+    pub state: SchemaState,
+    pub diagnostics: Vec<SchemaStatusDiagnostic>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum SchemaOutcome {
+    Done { status: SchemaStatus },
+    Stale { status: SchemaStatus },
+}
+
+pub(crate) fn schema_statuses(root: &Path, catalog: &Catalog) -> Result<Vec<SchemaStatus>> {
+    catalog.refresh()?;
+    let working = catalog.working_schema_files()?;
+    let registry = SchemaRegistry::load(root)?;
+    let mut by_id = BTreeMap::<String, Vec<&crate::catalog::WorkingSchemaFile>>::new();
+    for file in &working {
+        by_id.entry(file.schema_id.clone()).or_default().push(file);
+    }
+    let duplicate_ids = by_id
+        .iter()
+        .filter(|(_, files)| files.len() > 1)
+        .map(|(id, _)| id.clone())
+        .collect::<HashSet<_>>();
+    let mut ids = catalog.schema_ids().into_iter().collect::<BTreeSet<_>>();
+    ids.extend(by_id.keys().cloned());
+    let mut statuses = Vec::new();
+    for schema_id in ids {
+        let files = by_id.get(&schema_id).cloned().unwrap_or_default();
+        let missing_path = || {
+            let suffix = blake3::hash(schema_id.as_bytes()).to_hex();
+            format!(".notes-app/schemas/schema-{suffix}.json")
+        };
+        if files.is_empty() {
+            statuses.push(make_schema_status(
+                &schema_id,
+                missing_path(),
+                None,
+                catalog,
+                &registry,
+                false,
+            ));
+        } else {
+            for file in files {
+                statuses.push(make_schema_status(
+                    &schema_id,
+                    file.path.clone(),
+                    Some(file.hash.clone()),
+                    catalog,
+                    &registry,
+                    duplicate_ids.contains(&schema_id),
+                ));
+            }
+        }
+    }
+    statuses.sort_by(|left, right| {
+        left.schema_id
+            .cmp(&right.schema_id)
+            .then_with(|| left.path.cmp(&right.path))
+    });
+    Ok(statuses)
+}
+
+fn make_schema_status(
+    schema_id: &str,
+    path: String,
+    working_hash: Option<String>,
+    catalog: &Catalog,
+    registry: &SchemaRegistry,
+    duplicate_id: bool,
+) -> SchemaStatus {
+    let active_hash = catalog.active_schema_hash(schema_id);
+    let heads = catalog.schema_heads(schema_id);
+    let state = if heads.len() > 1 {
+        SchemaState::Conflict
+    } else if working_hash.is_some() && working_hash == active_hash {
+        SchemaState::InSync
+    } else {
+        SchemaState::WorkingDiffers
+    };
+    let mut diagnostics = registry
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.schema_id.as_deref() == Some(schema_id))
+        .map(|diagnostic| SchemaStatusDiagnostic {
+            code: diagnostic.code.clone(),
+            severity: SchemaSeverity::Error,
+            message: diagnostic.message.clone(),
+        })
+        .collect::<Vec<_>>();
+    if duplicate_id {
+        diagnostics.push(SchemaStatusDiagnostic {
+            code: "duplicate_schema_id".into(),
+            severity: SchemaSeverity::Error,
+            message: format!("More than one schema file declares '{schema_id}'."),
+        });
+    }
+    SchemaStatus {
+        schema_id: schema_id.into(),
+        path,
+        working_hash,
+        active_hash,
+        heads,
+        state,
+        diagnostics,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FieldSchema {
     pub value_type: Option<PropertyType>,
@@ -690,7 +830,7 @@ impl SchemaRegistry {
                     schema_id: path
                         .file_stem()
                         .and_then(|s| s.to_str())
-                        .map(str::to_string),
+                        .map(|stem| stem.strip_suffix(".schema").unwrap_or(stem).to_string()),
                     key: None,
                 }),
             }
@@ -1642,16 +1782,151 @@ fn yaml_string(s: &str) -> String {
     }
 }
 
-fn newline_for(source: &str) -> &'static str {
-    let crlf = source.matches("\r\n").count();
-    let lf = source.matches('\n').count().saturating_sub(crlf);
-    let cr = source.matches('\r').count().saturating_sub(crlf);
-    if crlf >= lf && crlf >= cr && crlf > 0 {
-        "\r\n"
-    } else if cr > lf && cr > 0 {
-        "\r"
-    } else {
-        "\n"
+fn newline_for(offsets: &SourceOffsetMap) -> &'static str {
+    match offsets.dominant_terminator() {
+        LineTerminator::Lf => "\n",
+        LineTerminator::CrLf => "\r\n",
+        LineTerminator::Cr => "\r",
+    }
+}
+
+fn replace_source_span(
+    offsets: &SourceOffsetMap,
+    range: std::ops::Range<usize>,
+    replacement: &str,
+) -> Result<String> {
+    offsets
+        .apply_source_edit(range, replacement)
+        .map_err(|error| {
+            Error::UnsafePatch(format!("source span cannot be edited safely: {error}"))
+        })
+}
+
+pub(crate) fn portable_anchor(fingerprint: &BlockFingerprint, collision: u32) -> Result<String> {
+    const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
+    let key = fingerprint.key()?;
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"notes-app:portable-anchor:v1\0");
+    hasher.update(key.as_bytes());
+    hasher.update(&collision.to_le_bytes());
+    let digest = hasher.finalize();
+    let mut output = String::with_capacity(8);
+    let mut accumulator = 0u32;
+    let mut bits = 0u32;
+    for byte in digest.as_bytes().iter().take(5) {
+        accumulator = (accumulator << 8) | u32::from(*byte);
+        bits += 8;
+        while bits >= 5 {
+            bits -= 5;
+            output.push(ALPHABET[((accumulator >> bits) & 0x1f) as usize] as char);
+        }
+    }
+    Ok(output)
+}
+
+pub(crate) fn unique_portable_anchor(
+    fingerprint: &BlockFingerprint,
+    analysis: &Analysis,
+    target_ordinal: usize,
+) -> Result<String> {
+    let last_collision = analysis.blocks.len().min(u32::MAX as usize) as u32;
+    for collision in 0..=last_collision {
+        let candidate = portable_anchor(fingerprint, collision)?;
+        if analysis.blocks.iter().enumerate().all(|(ordinal, block)| {
+            ordinal == target_ordinal
+                || block
+                    .anchor
+                    .as_deref()
+                    .is_none_or(|anchor| !anchor.eq_ignore_ascii_case(&candidate))
+        }) {
+            return Ok(candidate);
+        }
+    }
+    Err(Error::UnsafePatch(
+        "could not find a unique portable block anchor".into(),
+    ))
+}
+
+fn is_derived_portable_anchor(
+    fingerprint: &BlockFingerprint,
+    anchor: &str,
+    last_collision: u32,
+) -> Result<bool> {
+    if anchor.len() != 8
+        || !anchor
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || (b'2'..=b'7').contains(&byte))
+    {
+        return Ok(false);
+    }
+    for collision in 0..=last_collision {
+        if portable_anchor(fingerprint, collision)?.eq_ignore_ascii_case(anchor) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Repairs the catalog step if the process stopped after the authored-anchor save. Only
+/// an exact match to a deterministic anchor on a unique authored block is evidence.
+pub(crate) fn recover_portable_identities(
+    catalog: &Catalog,
+    analysis: &Analysis,
+    fingerprints: &[BlockFingerprint],
+    block_ids: &mut [String],
+) -> Result<()> {
+    let last_collision = analysis.blocks.len().min(u32::MAX as usize) as u32;
+    for (ordinal, block) in analysis.blocks.iter().enumerate() {
+        let (Some(anchor), Some(fingerprint), Some(block_id)) = (
+            block.anchor.as_deref(),
+            fingerprints.get(ordinal),
+            block_ids.get_mut(ordinal),
+        ) else {
+            continue;
+        };
+        if block.anchor_status != Some(AnchorStatus::Primary)
+            || !is_derived_portable_anchor(fingerprint, anchor, last_collision)?
+        {
+            continue;
+        }
+        let provisional = Catalog::provisional_id(fingerprint)?;
+        let canonical = catalog.mint_identity(fingerprint)?;
+        catalog.add_alias(&provisional, &canonical)?;
+        *block_id = canonical;
+    }
+    Ok(())
+}
+
+fn portable_anchor_edit(
+    source: &str,
+    offsets: &SourceOffsetMap,
+    block: &Block,
+    anchor: &str,
+) -> Result<String> {
+    let lines = line_table(source);
+    let line_index = (block.line_end as usize)
+        .checked_sub(1)
+        .ok_or_else(|| Error::UnsafePatch("target block has no source line".into()))?;
+    let (_, line_end, _) = lines
+        .get(line_index)
+        .copied()
+        .ok_or_else(|| Error::UnsafePatch("target block line is outside the source".into()))?;
+    let marker = format!("^{anchor}");
+    match block.kind {
+        "paragraph" | "list_item" => {
+            replace_source_span(offsets, line_end..line_end, &format!(" {marker}"))
+        }
+        "quote" | "callout" | "table" | "code" => {
+            let newline = newline_for(offsets);
+            let addition = format!("{newline}{newline}{marker}{newline}");
+            replace_source_span(offsets, line_end..line_end, &addition)
+        }
+        "heading" => Err(Error::BlockNotPortable(
+            "headings cannot carry authored block anchors".into(),
+        )),
+        other => Err(Error::BlockNotPortable(format!(
+            "blocks of kind '{other}' cannot be made portable"
+        ))),
     }
 }
 
@@ -1664,6 +1939,8 @@ fn patch_source(
     key: &str,
     patch: &PropertyPatch,
 ) -> Result<String> {
+    let offsets = SourceOffsetMap::new(source.as_bytes())
+        .map_err(|error| Error::UnsafePatch(format!("source cannot be mapped safely: {error}")))?;
     let matches: Vec<_> = metadata
         .properties
         .iter()
@@ -1702,22 +1979,17 @@ fn patch_source(
             if start == end && bytes.get(end) == Some(&b'#') {
                 serialized.push(' ');
             }
-            let mut out = source.to_string();
-            out.replace_range(start..end, &serialized);
-            Ok(out)
+            replace_source_span(&offsets, start..end, &serialized)
         }
         (PropertyPatch::Add(_), Some(_)) => Err(Error::UnsafePatch(format!(
             "property '{key}' already exists in this scope"
         ))),
         (PropertyPatch::Remove, None) => Ok(source.to_string()),
-        (PropertyPatch::Remove, Some(property)) => {
-            let mut out = source.to_string();
-            out.replace_range(
-                property.remove_span.start as usize..property.remove_span.end as usize,
-                "",
-            );
-            Ok(out)
-        }
+        (PropertyPatch::Remove, Some(property)) => replace_source_span(
+            &offsets,
+            property.remove_span.start as usize..property.remove_span.end as usize,
+            "",
+        ),
         (PropertyPatch::Add(value), None) => {
             let serialized = serialize_patch_value(
                 value,
@@ -1730,20 +2002,16 @@ fn patch_source(
                 PropertyTarget::File => {
                     let lines = line_table(source);
                     if let Some((_, fm_end)) = frontmatter_bounds(source, &lines) {
-                        let newline = newline_for(source);
+                        let newline = newline_for(&offsets);
                         let insert = fm_end;
                         let text = format!("{key}: {serialized}{newline}");
-                        let mut out = source.to_string();
-                        out.insert_str(insert, &text);
-                        Ok(out)
+                        replace_source_span(&offsets, insert..insert, &text)
                     } else {
                         let bom = usize::from(source.starts_with('\u{feff}')) * 3;
-                        let newline = newline_for(source);
+                        let newline = newline_for(&offsets);
                         let prefix =
                             format!("---{newline}{key}: {serialized}{newline}---{newline}");
-                        let mut out = source.to_string();
-                        out.insert_str(bom, &prefix);
-                        Ok(out)
+                        replace_source_span(&offsets, bom..bom, &prefix)
                     }
                 }
                 PropertyTarget::Block(id) => {
@@ -1762,7 +2030,7 @@ fn patch_source(
                             "target block ends inside a UTF-8 character".into(),
                         ));
                     }
-                    let newline = newline_for(source);
+                    let newline = newline_for(&offsets);
                     let insertion = if analysis
                         .blocks
                         .get(ordinal)
@@ -1772,9 +2040,7 @@ fn patch_source(
                     } else {
                         format!("{newline}{key}:: {serialized}")
                     };
-                    let mut out = source.to_string();
-                    out.insert_str(at, &insertion);
-                    Ok(out)
+                    replace_source_span(&offsets, at..at, &insertion)
                 }
             }
         }
@@ -1788,6 +2054,136 @@ fn patch_source(
 pub struct Edit {
     pub outcome: SaveOutcome,
     pub identity_error: Option<Error>,
+}
+
+/// Result of making a generated block identity portable in Markdown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum PortableEdit {
+    Saved {
+        revision: Revision,
+        /// The authored anchor the block now carries.
+        anchor: String,
+        already_portable: bool,
+        /// Markdown was saved; catalog bookkeeping trouble is a warning, not an error.
+        identity_warning: Option<String>,
+    },
+    Conflict {
+        disk: Revision,
+    },
+}
+
+/// Explicitly normalizes a note to LF while preserving a UTF-8 BOM and all non-newline
+/// bytes. The exact source revision is checked before the atomic save.
+pub fn normalize_line_endings(vault: &Vault, path: &str, base: &Revision) -> Result<Edit> {
+    let file = vault.read_note(path)?;
+    if file.revision.hash != base.hash {
+        return Ok(Edit {
+            outcome: SaveOutcome::Conflict {
+                disk: file.revision,
+            },
+            identity_error: None,
+        });
+    }
+    let source = file
+        .text()
+        .ok_or_else(|| Error::InvalidEncoding(path.to_string()))?;
+    let offsets = SourceOffsetMap::new(source.as_bytes())
+        .map_err(|error| Error::UnsafePatch(format!("source cannot be mapped safely: {error}")))?;
+    let normalized = offsets.normalize_to_lf();
+    let outcome = vault.save_note(path, &normalized, base)?;
+    Ok(Edit {
+        outcome,
+        identity_error: None,
+    })
+}
+
+/// Adds a deterministic authored anchor to the block identified at `base`. A stale
+/// revision never writes Markdown or records an alias. Catalog identity bookkeeping
+/// follows the successful Markdown commit.
+pub fn make_block_portable(
+    vault: &Vault,
+    catalog: &Catalog,
+    path: &str,
+    base: &Revision,
+    block_id: &str,
+) -> Result<PortableEdit> {
+    let file = vault.read_note(path)?;
+    if file.revision.hash != base.hash {
+        return Ok(PortableEdit::Conflict {
+            disk: file.revision,
+        });
+    }
+    let source = file
+        .text()
+        .ok_or_else(|| Error::InvalidEncoding(path.to_string()))?;
+    let offsets = SourceOffsetMap::new(source.as_bytes())
+        .map_err(|error| Error::UnsafePatch(format!("source cannot be mapped safely: {error}")))?;
+    catalog.refresh()?;
+    let analysis = analyze(source);
+    let fingerprints = block_fingerprints(path, source, &analysis);
+    let raw_ids = catalog.identities_or_provisional(&fingerprints)?;
+    let wanted = catalog.resolve_identity(block_id)?;
+    let matches = raw_ids
+        .iter()
+        .enumerate()
+        .filter_map(|(ordinal, id)| {
+            (catalog.resolve_identity(id).ok().as_deref() == Some(wanted.as_str()))
+                .then_some(ordinal)
+        })
+        .collect::<Vec<_>>();
+    let [ordinal] = matches.as_slice() else {
+        return Err(if matches.is_empty() {
+            Error::BlockGone("the target block is no longer present in this revision".into())
+        } else {
+            Error::BlockAmbiguous("the target block identity is ambiguous in this note".into())
+        });
+    };
+    let ordinal = *ordinal;
+    let block = analysis
+        .blocks
+        .get(ordinal)
+        .ok_or_else(|| Error::BlockGone("the target block is no longer present".into()))?;
+    if block.kind == "heading" {
+        return Err(Error::BlockNotPortable(
+            "headings cannot carry authored block anchors".into(),
+        ));
+    }
+    if let Some(anchor) = block.anchor.as_deref() {
+        if block.anchor_status != Some(AnchorStatus::Primary) {
+            return Err(Error::DuplicateAnchor(
+                "the target block has a duplicate authored anchor".into(),
+            ));
+        }
+        return Ok(PortableEdit::Saved {
+            revision: file.revision,
+            anchor: anchor.to_string(),
+            already_portable: true,
+            identity_warning: None,
+        });
+    }
+    let fingerprint = fingerprints
+        .get(ordinal)
+        .ok_or_else(|| Error::UnsafePatch("the target block fingerprint is missing".into()))?;
+    let anchor = unique_portable_anchor(fingerprint, &analysis, ordinal)?;
+    let edited = portable_anchor_edit(source, &offsets, block, &anchor)?;
+    let outcome = vault.save_note(path, &edited, base)?;
+    match outcome {
+        SaveOutcome::Saved { revision } => {
+            let identity_warning = catalog
+                .mint_identity(fingerprint)
+                .and_then(|canonical| catalog.add_alias(&raw_ids[ordinal], &canonical))
+                .err()
+                .map(|error| error.to_string());
+            Ok(PortableEdit::Saved {
+                revision,
+                anchor,
+                already_portable: false,
+                identity_warning,
+            })
+        }
+        SaveOutcome::Conflict { disk } => Ok(PortableEdit::Conflict { disk }),
+    }
 }
 
 /// Applies one property change to a note after checking its exact Markdown revision.
@@ -1900,6 +2296,8 @@ pub fn toggle_task(
     let source = file
         .text()
         .ok_or_else(|| Error::InvalidEncoding(path.to_string()))?;
+    let offsets = SourceOffsetMap::new(source.as_bytes())
+        .map_err(|error| Error::UnsafePatch(format!("source cannot be mapped safely: {error}")))?;
     catalog.refresh()?;
     let analysis = analyze(source);
     let fingerprints = block_fingerprints(path, source, &analysis);
@@ -1945,11 +2343,11 @@ pub fn toggle_task(
     } else {
         'x'
     };
-    let mut edited = source.to_string();
-    edited.replace_range(
+    let edited = replace_source_span(
+        &offsets,
         status_at..status_at + current.len_utf8(),
         &replacement.to_string(),
-    );
+    )?;
     let outcome = vault.save_note(path, &edited, base)?;
     let mut identity_error = None;
     if matches!(outcome, SaveOutcome::Saved { .. }) {
@@ -2218,6 +2616,159 @@ mod tests {
                 .iter()
                 .any(|d| d.code == "property_range")
         );
+    }
+
+    #[test]
+    fn portable_anchor_format_and_collision_derivation_are_stable() {
+        let source = "target\n\nother\n";
+        let analysis = analyze(source);
+        let fingerprint = block_fingerprints("A.md", source, &analysis)[0].clone();
+        let first = portable_anchor(&fingerprint, 0).unwrap();
+        assert_eq!(portable_anchor(&fingerprint, 0).unwrap(), first);
+        assert_eq!(first.len(), 8);
+        assert!(
+            first
+                .chars()
+                .all(|ch| ch.is_ascii_lowercase() || ('2'..='7').contains(&ch))
+        );
+
+        let with_collision = format!("target\n\nother ^{first}\n");
+        let collision_analysis = analyze(&with_collision);
+        assert_eq!(
+            unique_portable_anchor(&fingerprint, &collision_analysis, 0).unwrap(),
+            portable_anchor(&fingerprint, 1).unwrap()
+        );
+    }
+
+    #[test]
+    fn portable_anchor_placement_matches_block_kinds() {
+        let cases = [
+            ("A paragraph.\n", "paragraph", "A paragraph. ^id\n"),
+            ("- [ ] work\n", "list_item", "- [ ] work ^id\n"),
+        ];
+        for (source, kind, expected) in cases {
+            let analysis = analyze(source);
+            let block = analysis.blocks.iter().find(|b| b.kind == kind).unwrap();
+            let offsets = SourceOffsetMap::new(source.as_bytes()).unwrap();
+            assert_eq!(
+                portable_anchor_edit(source, &offsets, block, "id").unwrap(),
+                expected
+            );
+        }
+
+        for (source, kind) in [
+            ("> quote\n", "quote"),
+            ("| A |\n| --- |\n| B |\n", "table"),
+            ("```txt\nx\n```\n", "code"),
+        ] {
+            let analysis = analyze(source);
+            let block = analysis.blocks.iter().find(|b| b.kind == kind).unwrap();
+            let offsets = SourceOffsetMap::new(source.as_bytes()).unwrap();
+            let edited = portable_anchor_edit(source, &offsets, block, "id").unwrap();
+            assert!(edited.contains("\n\n^id\n"), "{kind}: {edited:?}");
+        }
+
+        let source = "# Heading\n";
+        let analysis = analyze(source);
+        let block = analysis.blocks.first().unwrap();
+        let offsets = SourceOffsetMap::new(source.as_bytes()).unwrap();
+        let refused = portable_anchor_edit(source, &offsets, block, "id").unwrap_err();
+        assert_eq!(refused.code(), "block_not_portable");
+    }
+
+    #[test]
+    fn making_a_block_portable_is_revision_checked_and_idempotent() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("A.md"), "A paragraph.\n").unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let local = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(dir.path(), &local.path().join("device.json")).unwrap();
+        let base = vault.read_note("A.md").unwrap();
+        let analysis = analyze(base.text().unwrap());
+        let fingerprint = block_fingerprints("A.md", base.text().unwrap(), &analysis)[0].clone();
+        let block_id = catalog.identities_or_provisional(&[fingerprint]).unwrap()[0].clone();
+
+        let first =
+            make_block_portable(&vault, &catalog, "A.md", &base.revision, &block_id).unwrap();
+        let PortableEdit::Saved {
+            anchor,
+            already_portable,
+            ..
+        } = first
+        else {
+            panic!("the current revision should save");
+        };
+        assert!(!already_portable);
+        assert_eq!(
+            fs::read_to_string(dir.path().join("A.md")).unwrap(),
+            format!("A paragraph. ^{anchor}\n")
+        );
+        assert!(catalog.resolve_identity(&block_id).unwrap() != block_id);
+
+        let after_first_events = catalog.events().len();
+        let current = vault.read_note("A.md").unwrap();
+        let again =
+            make_block_portable(&vault, &catalog, "A.md", &current.revision, &block_id).unwrap();
+        assert!(matches!(
+            again,
+            PortableEdit::Saved {
+                already_portable: true,
+                anchor: ref found,
+                ..
+            } if found == &anchor
+        ));
+        assert_eq!(catalog.events().len(), after_first_events);
+
+        let stale =
+            make_block_portable(&vault, &catalog, "A.md", &base.revision, &block_id).unwrap();
+        assert!(matches!(stale, PortableEdit::Conflict { .. }));
+        assert_eq!(catalog.events().len(), after_first_events);
+        assert_eq!(
+            fs::read_to_string(dir.path().join("A.md")).unwrap(),
+            format!("A paragraph. ^{anchor}\n")
+        );
+    }
+
+    #[test]
+    fn indexing_recovery_links_a_saved_deterministic_anchor_to_its_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(dir.path(), &local.path().join("device.json")).unwrap();
+        let original = "A paragraph.\n";
+        let original_analysis = analyze(original);
+        let fingerprint = block_fingerprints("A.md", original, &original_analysis)[0].clone();
+        let anchor = portable_anchor(&fingerprint, 0).unwrap();
+        let anchored = format!("A paragraph. ^{anchor}\n");
+        let analysis = analyze(&anchored);
+        let fingerprints = block_fingerprints("A.md", &anchored, &analysis);
+        assert_eq!(fingerprints[0], fingerprint);
+        let provisional = Catalog::provisional_id(&fingerprint).unwrap();
+        let mut ids = vec![provisional.clone()];
+
+        recover_portable_identities(&catalog, &analysis, &fingerprints, &mut ids).unwrap();
+
+        assert!(!ids[0].starts_with(crate::catalog::PROVISIONAL_PREFIX));
+        assert_eq!(catalog.resolve_identity(&provisional).unwrap(), ids[0]);
+    }
+
+    #[test]
+    fn line_ending_normalization_is_revision_checked_and_keeps_bom() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("A.md"),
+            b"\xef\xbb\xbffirst\r\nsecond\rthird\n",
+        )
+        .unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let base = vault.read_note("A.md").unwrap();
+        let edit = normalize_line_endings(&vault, "A.md", &base.revision).unwrap();
+        assert!(matches!(edit.outcome, SaveOutcome::Saved { .. }));
+        assert_eq!(
+            fs::read(dir.path().join("A.md")).unwrap(),
+            b"\xef\xbb\xbffirst\nsecond\nthird\n"
+        );
+        let stale = normalize_line_endings(&vault, "A.md", &base.revision).unwrap();
+        assert!(matches!(stale.outcome, SaveOutcome::Conflict { .. }));
     }
 
     #[test]

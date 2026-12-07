@@ -3,6 +3,7 @@
 //! This crate has no dependency on Tauri or a window. Vault files remain the source of
 //! truth; its SQLite index is rebuildable derived state stored outside the vault.
 
+pub mod block_ops;
 pub mod catalog;
 pub mod census;
 pub mod error;
@@ -15,20 +16,31 @@ pub mod obsidian;
 pub mod ops;
 pub mod search;
 pub mod session;
+pub mod source_offset;
 pub mod transfer;
 pub mod vault;
 mod write_token;
 
+pub use block_ops::{
+    BlockMoveDestination, BlockMovePlan, BlockMovePlanSummary, BlockMovePosition,
+    BlockMoveReferrer, BlockMoveReport, BlockMoveState, IncompleteBlockMove, SkippedBlockReferrer,
+};
+pub use catalog::SchemaResolution;
 pub use error::{Error, Result};
 pub use index::{
-    Backlink, BlockAnchor, HeadingAnchor, LinkSuggestion, NoteAnchors, PropertyKey, TagCount,
+    Backlink, BlockAnchor, BlockRef, HeadingAnchor, IndexedBlock, LinkSuggestion, NoteAnchors,
+    NoteBlocks, PropertyKey, TagCount,
 };
 pub use markdown::{
     Analysis, AnchorStatus, Block, Frontmatter, Link, LinkKind, Rendered, SyntaxFacts, Tag,
     analyze, render_markdown, sanitize_html, syntax_facts,
 };
+pub use metadata::{
+    PortableEdit, SchemaOutcome, SchemaSeverity, SchemaState, SchemaStatus, SchemaStatusDiagnostic,
+};
 pub use note::{NoteFile, NoteSource, RenderedNote, Revision, SaveOutcome};
 pub use ops::RenameReport;
 pub use search::{Hit, HitKind};
 pub use session::{LinkTarget, NoteState, VaultEvent, VaultSession, index_path};
+pub use source_offset::{LineTerminator, OffsetMapError, SourceOffsetMap};
 pub use vault::{Diagnostic, DiagnosticKind, EntryKind, TreeEntry, Vault, VaultInfo};

@@ -59,5 +59,18 @@ the plan is journaled first in `<index>.ops/rename.json`, outside the vault:
 - the last finished rename is kept as `last-rename.json`, and `rename_undo` reverses it
   (the move and the rewritten links, again revision-checked).
 
+Block moves use the link index to find `[[Source#^id]]` referrers. Before planning or
+committing, the session queues an index barrier after app writes already in progress and
+watcher changes already reported. It releases the coordination locks before waiting for
+the index to publish those changes and looking up referrers. The commit rechecks the
+indexed referrer set, then holds the app's save lock only while revision-checking and
+writing the source, destination, and planned referrers. A background sweep checks the index
+again after those writes and rewrites or reports any remaining indexed links. The sweep
+does its index lookup and walk without the save lock, taking it only for each note's
+revision check and atomic rewrite. As with `note_save`,
+another process can write a referrer at the same moment and the index may not see it before
+the sweep finishes; that link can remain pointed at the old note. The block itself has
+already moved, and the normal watcher/reconciliation path can reveal the leftover later.
+
 `note_create` and `folder_create` never overwrite an existing path (`AlreadyExists`).
 `path_trash` moves to the vault's `.trash/` folder, as Obsidian does.

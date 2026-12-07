@@ -163,10 +163,10 @@ File operations are implemented (same request): `noteCreate`, `folderCreate`,
 `pathRename` (with link rewriting, a recovery journal and `renameUndo`) and `pathTrash`,
 all used by the file tree, commands and the editable title.
 
-## Stage 2 Host API — proposed (consumer, 2026-12-07)
+## Stage 2 Host API — implemented (Codex, 2026-12-07)
 
-Consumer proposal for the operations the UI needs. Rust, host client and bindings wait for
-acceptance; the UI builds nothing on these until the status is *implemented*.
+Implemented from the consumer proposal. Rust commands, typed events, host client methods,
+and generated bindings are available; the UI can now build on these APIs.
 
 ### Rules for every operation
 
