@@ -45,3 +45,20 @@ settings should also change.
   `cd app && npm test`, and the Host binding freshness test all pass.
 - **Deferred:** the uncommitted query, formula, schema, and Host API work remains
   for its corresponding stage audit.
+
+## Recheck against the current downloaded revision
+
+Re-read `/Users/goofect/Downloads/implementation-roadmap-3.md` before continuing.
+The Stage 0 requirements are unchanged in this revision; no Stage 0 code changes
+were needed. Rechecked the baseline tests, SQLite version policy and connection
+profile, WAL truncation, sync-root warning, and editor record against §3 and D45.
+
+- `cargo test -p notes-core`: passed (179 unit tests, 2 baseline tests, and the
+  core integration suites; one multi-million-row benchmark remains explicitly
+  ignored unless invoked in release mode).
+- `cd app && npm test -- --run src/features/file-tree/FileTree.test.tsx`:
+  passed (1 test).
+- `cargo fmt --all -- --check`: passed.
+
+The existing question about preferring the newest 3.53 patch versus the locked
+3.54.1 build remains recorded above; the latter satisfies D45's stated minimum.
