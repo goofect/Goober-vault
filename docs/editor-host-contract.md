@@ -250,7 +250,7 @@ type PortableEdit =
 type BlockMovePosition =
   | { kind: "after"; target: BlockRef }          // after a block of the destination note
   | { kind: "end_of_note" }
-  | { kind: "under_heading"; target: string };   // heading path in the destination note
+  | { kind: "under_heading"; target: string };   // a heading_path of the destination note, e.g. "One#Sub"; the block goes at the end of that section, after its subsections. Unknown or ambiguous path: unsafe_patch
 type BlockMoveDestination = { note: string; position: BlockMovePosition };
 
 // Result of blockMovePlan.
