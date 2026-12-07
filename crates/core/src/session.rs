@@ -187,6 +187,10 @@ struct Shared {
     last_report: Mutex<Option<SyncReport>>,
     /// Most recent reports, including the later result of each background referrer sweep.
     block_move_reports: Mutex<HashMap<String, BlockMoveReport>>,
+    /// Held for a whole resume or sweep of a move journal. The journal is read, changed and
+    /// rewritten across several steps, so the background retry and a `blockMoveResume`
+    /// must not interleave. Taken before `save_lock`, never while holding it.
+    move_gate: Mutex<()>,
 }
 
 pub struct VaultSession {
@@ -700,6 +704,7 @@ fn run_worker(shared: Arc<Shared>, mut index: Index, jobs: mpsc::Receiver<Job>) 
             let reader = index.reader();
             for move_id in &due_moves {
                 let outcome = (|| {
+                    let _move = shared.move_gate.lock().unwrap();
                     let reader = reader
                         .as_ref()
                         .map_err(|error| Error::Catalog(error.to_string()))?;
@@ -813,13 +818,43 @@ fn same_visible_move_report(left: &BlockMoveReport, right: &BlockMoveReport) -> 
     left == right
 }
 
+/// Finished moves kept in memory for `block_move_report`; unfinished ones are never dropped.
+const FINISHED_REPORTS_KEPT: usize = 32;
+
+/// Stores the latest report for a move and drops the oldest-arbitrary finished ones beyond
+/// `FINISHED_REPORTS_KEPT`, so a long session does not grow the map without bound.
+fn remember_move_report(reports: &mut HashMap<String, BlockMoveReport>, report: BlockMoveReport) {
+    fn finished(report: &BlockMoveReport) -> bool {
+        report.state == crate::block_ops::BlockMoveState::Completed
+            && !report.catalog_pending
+            && !report.sweep_pending
+            && report.skipped_referrers.is_empty()
+    }
+    let current = report.move_id.clone();
+    reports.insert(current.clone(), report);
+    let extra = reports
+        .values()
+        .filter(|report| finished(report))
+        .count()
+        .saturating_sub(FINISHED_REPORTS_KEPT);
+    let drop = reports
+        .iter()
+        .filter(|(id, report)| **id != current && finished(report))
+        .map(|(id, _)| id.clone())
+        .take(extra)
+        .collect::<Vec<_>>();
+    for id in drop {
+        reports.remove(&id);
+    }
+}
+
 fn publish_move_report(shared: &Shared, report: BlockMoveReport) {
     let changed = {
         let mut reports = shared.block_move_reports.lock().unwrap();
         let changed = reports
             .get(&report.move_id)
             .is_none_or(|previous| !same_visible_move_report(previous, &report));
-        reports.insert(report.move_id.clone(), report.clone());
+        remember_move_report(&mut reports, report.clone());
         changed
     };
     if changed {
@@ -881,6 +916,7 @@ impl VaultSession {
             catalog_sync_state: Mutex::new(initial_catalog_sync_state),
             schema_status: Mutex::new(initial_schema_status),
             save_lock: Mutex::new(()),
+            move_gate: Mutex::new(()),
             needs_reconcile: AtomicBool::new(false),
             diagnostic_count: Mutex::new(0),
             reader: Mutex::new(reader),
@@ -1520,6 +1556,7 @@ impl VaultSession {
     /// added since the original plan while leaving changed notes untouched.
     pub fn resume_block_move(&self, move_id: &str) -> Result<BlockMoveReport> {
         self.wait_for_index_barrier()?;
+        let _move = self.shared.move_gate.lock().unwrap();
         let _published = self.shared.published.read().unwrap();
         let vault = self.vault();
         let reader = self.shared.reader.lock().unwrap();
@@ -1537,11 +1574,10 @@ impl VaultSession {
     }
 
     fn after_block_move(&self, report: &BlockMoveReport) {
-        self.shared
-            .block_move_reports
-            .lock()
-            .unwrap()
-            .insert(report.move_id.clone(), report.clone());
+        remember_move_report(
+            &mut self.shared.block_move_reports.lock().unwrap(),
+            report.clone(),
+        );
         register_move_writes(&self.shared, &report.written_hashes);
         if !report.written_hashes.is_empty() {
             self.enqueue(Job::Saved);
@@ -2108,6 +2144,38 @@ mod tests {
             "{events:?}"
         );
         assert_eq!(s.search("saved", 10).unwrap()[0].path, "A note.md");
+    }
+
+    #[test]
+    fn finished_move_reports_are_pruned_but_unfinished_ones_stay() {
+        fn report(id: usize, finished: bool) -> BlockMoveReport {
+            BlockMoveReport {
+                move_id: format!("move-{id}"),
+                state: crate::block_ops::BlockMoveState::Completed,
+                source: "A.md".into(),
+                destination: "B.md".into(),
+                anchor: "x".into(),
+                source_revision: None,
+                destination_revision: None,
+                rewritten_notes: Vec::new(),
+                skipped_referrers: Vec::new(),
+                pending_notes: Vec::new(),
+                sweep_pending: !finished,
+                sweep_error: None,
+                catalog_pending: false,
+                identity_error: None,
+                written_hashes: Default::default(),
+                sweep_written_hashes: Default::default(),
+            }
+        }
+        let mut reports = HashMap::new();
+        remember_move_report(&mut reports, report(0, false));
+        for id in 1..=(FINISHED_REPORTS_KEPT * 2) {
+            remember_move_report(&mut reports, report(id, true));
+        }
+        assert!(reports.contains_key("move-0"), "an unfinished move is kept");
+        assert!(reports.contains_key(&format!("move-{}", FINISHED_REPORTS_KEPT * 2)));
+        assert_eq!(reports.len(), FINISHED_REPORTS_KEPT + 1);
     }
 
     #[test]

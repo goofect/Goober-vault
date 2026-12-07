@@ -1897,14 +1897,48 @@ pub(crate) fn recover_portable_identities(
     Ok(())
 }
 
+/// The 1-based line an authored anchor goes on. For a list item it is the last line of the
+/// item's own text, before its first nested item: a nested item is a block of its own, and
+/// an anchor on its line would identify the child, not the parent. Every other block uses
+/// its last line.
+pub(crate) fn anchor_line(source: &str, analysis: &Analysis, block: &Block) -> u32 {
+    if block.kind != "list_item" {
+        return block.line_end;
+    }
+    let Some(child_start) = analysis
+        .blocks
+        .iter()
+        .filter(|other| {
+            other.ordinal != block.ordinal
+                && other.line_start > block.line_start
+                && other.line_end <= block.line_end
+        })
+        .map(|other| other.line_start)
+        .min()
+    else {
+        return block.line_end;
+    };
+    let lines = line_table(source);
+    let mut line = child_start - 1;
+    while line > block.line_start
+        && lines
+            .get(line as usize - 1)
+            .is_some_and(|(start, end, _)| source[*start..*end].trim().is_empty())
+    {
+        line -= 1;
+    }
+    line
+}
+
 fn portable_anchor_edit(
     source: &str,
     offsets: &SourceOffsetMap,
+    analysis: &Analysis,
     block: &Block,
     anchor: &str,
 ) -> Result<String> {
     let lines = line_table(source);
-    let line_index = (block.line_end as usize)
+    let line_index = (anchor_line(source, analysis, block) as usize)
         .checked_sub(1)
         .ok_or_else(|| Error::UnsafePatch("target block has no source line".into()))?;
     let (_, line_end, _) = lines
@@ -1918,7 +1952,9 @@ fn portable_anchor_edit(
         }
         "quote" | "callout" | "table" | "code" => {
             let newline = newline_for(offsets);
-            let addition = format!("{newline}{newline}{marker}{newline}");
+            // The block's own line terminator stays after the marker, so no blank line is
+            // added after it.
+            let addition = format!("{newline}{newline}{marker}");
             replace_source_span(offsets, line_end..line_end, &addition)
         }
         "heading" => Err(Error::BlockNotPortable(
@@ -2024,22 +2060,61 @@ fn patch_source(
                     let block = analysis.blocks.get(ordinal).ok_or_else(|| {
                         Error::UnsafePatch("target block has no current source range".into())
                     })?;
-                    let at = (block.byte_end as usize).min(source.len());
+                    let newline = newline_for(&offsets);
+                    let lines = line_table(source);
+                    let mut at = (block.byte_end as usize).min(source.len());
+                    let insertion = if block.kind == "heading" {
+                        // A heading's properties are the `key:: value` paragraph directly
+                        // after it. Add to the end of that paragraph so the existing ones
+                        // stay attached; otherwise start one, separated from what follows.
+                        let last_property = metadata
+                            .properties
+                            .iter()
+                            .filter(|p| {
+                                p.block_id.as_deref() == Some(id.as_str())
+                                    && matches!(p.origin, PropertyOrigin::Line)
+                            })
+                            .map(|p| p.remove_span.start as usize)
+                            .max();
+                        if let Some(start) = last_property {
+                            at = lines
+                                .iter()
+                                .find(|(line_start, line_end, _)| {
+                                    start >= *line_start && start <= *line_end
+                                })
+                                .map(|(_, line_end, _)| *line_end)
+                                .ok_or_else(|| {
+                                    Error::UnsafePatch(
+                                        "the heading's property line is outside the source".into(),
+                                    )
+                                })?;
+                            format!("{newline}{key}:: {serialized}")
+                        } else {
+                            let text_follows = lines.get(block.line_end as usize).is_some_and(
+                                |(start, end, _)| !source[*start..*end].trim().is_empty(),
+                            );
+                            if text_follows {
+                                format!("{newline}{key}:: {serialized}{newline}")
+                            } else {
+                                format!("{newline}{key}:: {serialized}")
+                            }
+                        }
+                    } else if block.kind == "list_item"
+                        && anchor_line(source, analysis, block) != block.line_end
+                    {
+                        return Err(Error::UnsafePatch(
+                            "this list item has nested items, so a property line would attach to \
+                             a nested item"
+                                .into(),
+                        ));
+                    } else {
+                        format!("{newline}{key}:: {serialized}")
+                    };
                     if !source.is_char_boundary(at) {
                         return Err(Error::UnsafePatch(
                             "target block ends inside a UTF-8 character".into(),
                         ));
                     }
-                    let newline = newline_for(&offsets);
-                    let insertion = if analysis
-                        .blocks
-                        .get(ordinal)
-                        .is_some_and(|b| b.kind == "heading")
-                    {
-                        format!("{newline}{key}:: {serialized}{newline}{newline}")
-                    } else {
-                        format!("{newline}{key}:: {serialized}")
-                    };
                     replace_source_span(&offsets, at..at, &insertion)
                 }
             }
@@ -2166,7 +2241,7 @@ pub fn make_block_portable(
         .get(ordinal)
         .ok_or_else(|| Error::UnsafePatch("the target block fingerprint is missing".into()))?;
     let anchor = unique_portable_anchor(fingerprint, &analysis, ordinal)?;
-    let edited = portable_anchor_edit(source, &offsets, block, &anchor)?;
+    let edited = portable_anchor_edit(source, &offsets, &analysis, block, &anchor)?;
     let outcome = vault.save_note(path, &edited, base)?;
     match outcome {
         SaveOutcome::Saved { revision } => {
@@ -2651,7 +2726,7 @@ mod tests {
             let block = analysis.blocks.iter().find(|b| b.kind == kind).unwrap();
             let offsets = SourceOffsetMap::new(source.as_bytes()).unwrap();
             assert_eq!(
-                portable_anchor_edit(source, &offsets, block, "id").unwrap(),
+                portable_anchor_edit(source, &offsets, &analysis, block, "id").unwrap(),
                 expected
             );
         }
@@ -2664,7 +2739,7 @@ mod tests {
             let analysis = analyze(source);
             let block = analysis.blocks.iter().find(|b| b.kind == kind).unwrap();
             let offsets = SourceOffsetMap::new(source.as_bytes()).unwrap();
-            let edited = portable_anchor_edit(source, &offsets, block, "id").unwrap();
+            let edited = portable_anchor_edit(source, &offsets, &analysis, block, "id").unwrap();
             assert!(edited.contains("\n\n^id\n"), "{kind}: {edited:?}");
         }
 
@@ -2672,8 +2747,52 @@ mod tests {
         let analysis = analyze(source);
         let block = analysis.blocks.first().unwrap();
         let offsets = SourceOffsetMap::new(source.as_bytes()).unwrap();
-        let refused = portable_anchor_edit(source, &offsets, block, "id").unwrap_err();
+        let refused = portable_anchor_edit(source, &offsets, &analysis, block, "id").unwrap_err();
         assert_eq!(refused.code(), "block_not_portable");
+    }
+
+    #[test]
+    fn an_anchor_goes_on_the_items_own_line_and_adds_no_blank_lines() {
+        // A parent item keeps its anchor off its nested child's line.
+        let source = "- item\n  - nested\n- other\n";
+        let analysis = analyze(source);
+        let parent = analysis
+            .blocks
+            .iter()
+            .find(|b| b.kind == "list_item")
+            .unwrap();
+        let offsets = SourceOffsetMap::new(source.as_bytes()).unwrap();
+        assert_eq!(
+            portable_anchor_edit(source, &offsets, &analysis, parent, "id").unwrap(),
+            "- item ^id\n  - nested\n- other\n"
+        );
+        // Blank lines between an item's text and its child do not take the anchor.
+        let source = "- item\n\n  - nested\n";
+        let analysis = analyze(source);
+        let parent = analysis
+            .blocks
+            .iter()
+            .find(|b| b.kind == "list_item")
+            .unwrap();
+        let offsets = SourceOffsetMap::new(source.as_bytes()).unwrap();
+        assert_eq!(
+            portable_anchor_edit(source, &offsets, &analysis, parent, "id").unwrap(),
+            "- item ^id\n\n  - nested\n"
+        );
+        // A standalone anchor line keeps the block's own terminator: no extra blank line.
+        for (source, expected) in [
+            ("> quote\n", "> quote\n\n^id\n"),
+            ("> quote\n\nNext\n", "> quote\n\n^id\n\nNext\n"),
+            ("> quote", "> quote\n\n^id"),
+        ] {
+            let analysis = analyze(source);
+            let block = analysis.blocks.iter().find(|b| b.kind == "quote").unwrap();
+            let offsets = SourceOffsetMap::new(source.as_bytes()).unwrap();
+            assert_eq!(
+                portable_anchor_edit(source, &offsets, &analysis, block, "id").unwrap(),
+                expected
+            );
+        }
     }
 
     #[test]

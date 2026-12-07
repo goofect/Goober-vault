@@ -1,0 +1,113 @@
+//! Stage 2 edits through a real session: what the files look like afterwards.
+
+use notes_core::block_ops::{BlockMoveDestination, BlockMovePosition};
+use notes_core::metadata::{PropertyPatch, PropertyTarget};
+use notes_core::session::VaultSession;
+use std::fs;
+
+fn open(files: &[(&str, &str)]) -> (VaultSession, tempfile::TempDir, tempfile::TempDir) {
+    let vault = tempfile::tempdir().unwrap();
+    let index = tempfile::tempdir().unwrap();
+    for (name, text) in files {
+        fs::write(vault.path().join(name), text).unwrap();
+    }
+    let session = VaultSession::open(vault.path(), index.path(), |_| {}).unwrap();
+    (session, vault, index)
+}
+
+fn text(vault: &tempfile::TempDir, name: &str) -> String {
+    fs::read_to_string(vault.path().join(name)).unwrap()
+}
+
+#[test]
+fn adding_a_heading_property_keeps_spacing_and_existing_properties_attached() {
+    for (source, expected) in [
+        ("# H\n\npara\n", "# H\nk:: v\n\npara\n"),
+        ("# H\npara\n", "# H\nk:: v\n\npara\n"),
+        ("# H", "# H\nk:: v"),
+        ("# H\r\n\r\npara\r\n", "# H\r\nk:: v\r\n\r\npara\r\n"),
+        // Added to the existing property paragraph, not split from it.
+        (
+            "# H\nproject:: a\n\ntext\n",
+            "# H\nproject:: a\nk:: v\n\ntext\n",
+        ),
+    ] {
+        let (session, vault, _index) = open(&[("A.md", source)]);
+        let blocks = session.blocks("A.md").unwrap();
+        let heading = blocks.blocks.iter().find(|b| b.kind == "heading").unwrap();
+        session
+            .patch_property(
+                "A.md",
+                &blocks.revision,
+                PropertyTarget::Block(heading.block.block_id.clone()),
+                "k",
+                PropertyPatch::Add("v".into()),
+            )
+            .unwrap();
+        assert_eq!(text(&vault, "A.md"), expected, "{source:?}");
+    }
+}
+
+#[test]
+fn making_a_parent_list_item_portable_anchors_the_parent_line() {
+    let (session, vault, _index) = open(&[("A.md", "- item\n  - nested\n- other\n")]);
+    let blocks = session.blocks("A.md").unwrap();
+    let parent = blocks
+        .blocks
+        .iter()
+        .find(|b| b.kind == "list_item" && b.line == 1)
+        .unwrap();
+    session
+        .make_block_portable("A.md", &blocks.revision, &parent.block.block_id)
+        .unwrap();
+    let after = text(&vault, "A.md");
+    let lines: Vec<_> = after.lines().collect();
+    assert!(lines[0].starts_with("- item ^"), "{after:?}");
+    assert_eq!(lines[1], "  - nested");
+}
+
+#[test]
+fn a_standalone_anchor_adds_no_blank_line() {
+    let (session, vault, _index) = open(&[("A.md", "> quote\n\nNext\n")]);
+    let blocks = session.blocks("A.md").unwrap();
+    let quote = blocks.blocks.iter().find(|b| b.kind == "quote").unwrap();
+    session
+        .make_block_portable("A.md", &blocks.revision, &quote.block.block_id)
+        .unwrap();
+    let after = text(&vault, "A.md");
+    let lines: Vec<_> = after.split('\n').collect();
+    assert_eq!(lines[0], "> quote");
+    assert_eq!(lines[1], "");
+    assert!(lines[2].starts_with('^'));
+    assert_eq!(&lines[3..], ["", "Next", ""], "{after:?}");
+}
+
+#[test]
+fn moving_a_block_leaves_one_blank_line_and_keeps_the_destination_ending() {
+    let (session, vault, _index) = open(&[
+        ("S.md", "Intro.\r\n\r\nMove me.\r\n\r\nTail.\r\n"),
+        ("D.md", "Dest.\n"),
+    ]);
+    let source = session.blocks("S.md").unwrap();
+    let moved = source.blocks.iter().find(|b| b.line == 3).unwrap();
+    let destination = session.blocks("D.md").unwrap();
+    let plan = session
+        .plan_block_move(
+            &moved.block,
+            BlockMoveDestination {
+                note: "D.md".into(),
+                position: BlockMovePosition::EndOfNote,
+            },
+            &source.revision,
+            &destination.revision,
+        )
+        .unwrap();
+    session.commit_block_move(plan).unwrap();
+    assert_eq!(text(&vault, "S.md"), "Intro.\r\n\r\nTail.\r\n");
+    let destination = text(&vault, "D.md");
+    assert!(
+        destination.starts_with("Dest.\n\nMove me. ^"),
+        "{destination:?}"
+    );
+    assert!(destination.ends_with('\n'), "{destination:?}");
+}

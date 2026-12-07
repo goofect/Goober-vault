@@ -275,6 +275,28 @@ fn block_span(
     Ok(block.byte_start as usize..end)
 }
 
+/// The bytes to delete when a block leaves a note: its span, plus the blank lines that
+/// followed it when it was set off by a blank line (or began the note), so a move leaves
+/// one blank line between its neighbours and not two.
+fn removal_range(source: &str, span: &Range<usize>) -> Range<usize> {
+    let lines = line_table(source);
+    let Some(index) = lines.iter().position(|(start, _, _)| *start == span.start) else {
+        return span.clone();
+    };
+    let blank = |(start, end, _): &(usize, usize, usize)| source[*start..*end].trim().is_empty();
+    if index != 0 && !blank(&lines[index - 1]) {
+        return span.clone();
+    }
+    let mut end = span.end;
+    for line in lines.iter().filter(|(start, _, _)| *start >= span.end) {
+        if !blank(line) || line.2 == line.0 {
+            break;
+        }
+        end = line.2;
+    }
+    span.start..end
+}
+
 fn line_ending_text(map: &SourceOffsetMap) -> &'static str {
     match map.dominant_terminator() {
         LineTerminator::Lf => "\n",
@@ -286,10 +308,12 @@ fn line_ending_text(map: &SourceOffsetMap) -> &'static str {
 fn block_fragment(
     source: &str,
     span: Range<usize>,
+    analysis: &Analysis,
     block: &Block,
     anchor: &str,
     newline: &str,
 ) -> Result<String> {
+    let span_start = span.start;
     let mut fragment = source
         .get(span)
         .ok_or_else(|| Error::UnsafePatch("block source range is invalid".into()))?
@@ -299,7 +323,16 @@ fn block_fragment(
         return Ok(fragment);
     }
     match block.kind {
-        "paragraph" | "list_item" => fragment.push_str(&format!(" ^{anchor}")),
+        "paragraph" | "list_item" => {
+            // On the item's own last line, not on a nested item's line inside the fragment.
+            let line = crate::metadata::anchor_line(source, analysis, block) as usize;
+            let at = line_table(source)
+                .get(line.saturating_sub(1))
+                .map(|(_, end, _)| end.saturating_sub(span_start))
+                .filter(|at| *at <= fragment.len() && fragment.is_char_boundary(*at))
+                .unwrap_or(fragment.len());
+            fragment.insert_str(at, &format!(" ^{anchor}"));
+        }
         "quote" | "callout" | "table" | "code" => {
             fragment.push_str(&format!("{newline}{newline}^{anchor}"));
         }
@@ -567,7 +600,12 @@ fn insert_block_text(source: &str, at: usize, fragment: &str, newline: &str) -> 
         }
     };
     let suffix = if after.is_empty() {
-        String::new()
+        // A note that ended with a line break keeps ending with one.
+        if line_break_count_at_end(before) > 0 {
+            newline.to_string()
+        } else {
+            String::new()
+        }
     } else {
         match line_break_count_at_start(after) {
             0 => format!("{newline}{newline}"),
@@ -1427,8 +1465,9 @@ fn refresh_source_steps(vault: &Vault, catalog: &Catalog, journal: &mut MoveJour
                 })
                 .unwrap_or_default();
             let after_refs = apply_patches(source, &patches)?;
-            let start = shift_before(span.start, &patches);
-            let end = shift_before(span.end, &patches);
+            let removal = removal_range(source, &span);
+            let start = shift_before(removal.start, &patches);
+            let end = shift_before(removal.end, &patches);
             let offsets = SourceOffsetMap::new(after_refs.as_bytes())
                 .map_err(|error| Error::UnsafePatch(error.to_string()))?;
             let after_remove = offsets
@@ -1902,6 +1941,7 @@ pub fn plan_block_move(
     let mut fragment = block_fragment(
         source_text,
         source_span.clone(),
+        &selected.analysis,
         block,
         &anchor,
         line_ending_text(&source_offsets),
@@ -1955,8 +1995,9 @@ pub fn plan_block_move(
     )?;
     let source_after_refs = apply_patches(source_text, &source_patches)?;
     let destination_after_refs = apply_patches(destination_text, &destination_patches)?;
-    let source_start = shift_before(source_span.start, &source_patches);
-    let source_end = shift_before(source_span.end, &source_patches);
+    let removal = removal_range(source_text, &source_span);
+    let source_start = shift_before(removal.start, &source_patches);
+    let source_end = shift_before(removal.end, &source_patches);
     let offsets = SourceOffsetMap::new(source_after_refs.as_bytes())
         .map_err(|error| Error::UnsafePatch(error.to_string()))?;
     let source_after_remove = offsets
@@ -2415,6 +2456,22 @@ mod tests {
         assert_eq!(
             incomplete[0].reason,
             "catalog identity transition is pending"
+        );
+    }
+
+    #[test]
+    fn a_moved_list_item_carries_its_anchor_on_its_own_line_not_its_childs() {
+        let source = "- item\n  - nested\n- other\n";
+        let analysis = analyze(source);
+        let block = analysis
+            .blocks
+            .iter()
+            .find(|block| block.kind == "list_item")
+            .unwrap();
+        let span = block_span(source, block, true).unwrap();
+        assert_eq!(
+            block_fragment(source, span, &analysis, block, "id", "\n").unwrap(),
+            "- item ^id\n  - nested"
         );
     }
 
