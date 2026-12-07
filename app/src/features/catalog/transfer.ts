@@ -60,7 +60,7 @@ export async function exportObsidian() {
   });
 }
 
-/** The app's own data (schemas, catalog, themes, rules) with a checked manifest. */
+/** The app's own data with a checked manifest. */
 export async function backupWorkspace() {
   if (!state.info) return;
   await guarded(async () => {
@@ -69,8 +69,12 @@ export async function backupWorkspace() {
     const destination = join(parent, `Workspace backup ${stamp()}`);
     const r = await host.vaultBackupWorkspace(destination, {
       schemas: true,
-      catalog_and_modes: true,
+      predicates: true,
+      catalog: true,
       themes_and_rules: true,
+      views: true,
+      layouts_and_keymap: true,
+      migrations_and_contexts: true,
       yrs_logs: true,
     });
     return {

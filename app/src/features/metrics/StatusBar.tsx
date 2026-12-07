@@ -58,7 +58,11 @@ export function StatusBar() {
       <span class="status-spacer" />
       <Show when={state.diagnostics.length > 0}>
         <details class="status-diagnostics">
-          <summary>{state.diagnostics.length} {state.diagnostics.length === 1 ? "problem" : "problems"} in the vault</summary>
+          <summary>
+            {state.diagnostics.some((issue) => issue.kind === "downloading")
+              ? `${state.diagnostics.filter((issue) => issue.kind === "downloading").length} downloading`
+              : `${state.diagnostics.length} ${state.diagnostics.length === 1 ? "problem" : "problems"} in the vault`}
+          </summary>
           <ul class="diagnostic-list">
             <For each={state.diagnostics}>
               {(issue) => (

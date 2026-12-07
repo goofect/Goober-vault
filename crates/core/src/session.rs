@@ -139,6 +139,26 @@ enum Job {
 
 type Sink = Arc<dyn Fn(Vec<VaultEvent>) + Send + Sync>;
 
+fn attach_hydration_notifier(
+    vault: &Vault,
+    sink: &Sink,
+    active_downloads: &Arc<Mutex<HashSet<String>>>,
+) {
+    let sink = sink.clone();
+    let active_downloads = active_downloads.clone();
+    vault.set_diagnostic_notifier(Arc::new(move |path, active| {
+        let mut paths = active_downloads.lock().unwrap();
+        if active {
+            paths.insert(path);
+        } else {
+            paths.remove(&path);
+        }
+        let count = paths.len() as u32;
+        drop(paths);
+        sink(vec![VaultEvent::DiagnosticsChanged { count }]);
+    }));
+}
+
 enum SessionWatcher {
     Recommended(notify::RecommendedWatcher),
     Poll(notify::PollWatcher),
@@ -157,6 +177,7 @@ struct Shared {
     root: PathBuf,
     catalog: Arc<Catalog>,
     vault: RwLock<Arc<Vault>>,
+    active_downloads: Arc<Mutex<HashSet<String>>>,
     /// Saves this app made that the index has not reported yet: path -> hash written.
     pending_saves: Mutex<HashMap<String, String>>,
     /// Orphaned durable block IDs awaiting an explicit relink or dismissal.
@@ -168,6 +189,7 @@ struct Shared {
     /// Set when events may have been missed; the next pass reconciles everything.
     needs_reconcile: AtomicBool,
     diagnostic_count: Mutex<usize>,
+    hydration_diagnostics: Mutex<Vec<Diagnostic>>,
     reader: Mutex<IndexReader>,
     sink: Sink,
     /// Where rename journals live: beside the index, outside the vault.
@@ -285,6 +307,74 @@ fn detected_sync_roots(index_dir: &Path) -> Vec<PathBuf> {
     roots
 }
 
+fn detected_cloud_sync_roots() -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    for variable in [
+        "DROPBOX_HOME",
+        "ONEDRIVE",
+        "OneDrive",
+        "GOOGLE_DRIVE_HOME",
+        "ICLOUD_DRIVE_HOME",
+    ] {
+        if let Some(path) = std::env::var_os(variable) {
+            candidates.push(PathBuf::from(path));
+        }
+    }
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        candidates.extend([
+            home.join("Dropbox"),
+            home.join("OneDrive"),
+            home.join("Google Drive"),
+            home.join("GoogleDrive"),
+            home.join("iCloud Drive"),
+            home.join("Library/Mobile Documents/com~apple~CloudDocs"),
+        ]);
+        let cloud_storage = home.join("Library/CloudStorage");
+        if let Ok(entries) = std::fs::read_dir(cloud_storage) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let name = entry.file_name().to_string_lossy().to_lowercase();
+                if name.starts_with("dropbox")
+                    || name.starts_with("onedrive")
+                    || name.starts_with("googledrive")
+                    || name.starts_with("google drive")
+                {
+                    candidates.push(path);
+                }
+            }
+        }
+    }
+    candidates
+        .into_iter()
+        .filter_map(|path| path.canonicalize().ok())
+        .collect()
+}
+
+fn layered_sync_diagnostic(vault_root: &Path, cloud_roots: &[PathBuf]) -> Option<Diagnostic> {
+    let root = vault_root.canonicalize().ok()?;
+    let cloud_root = cloud_roots
+        .iter()
+        .filter_map(|cloud| cloud.canonicalize().ok())
+        .find(|cloud| root.starts_with(cloud))?;
+    let marker = root
+        .ancestors()
+        .take_while(|ancestor| ancestor.starts_with(&cloud_root))
+        .find(|ancestor| ancestor.join(".stfolder").is_dir())?;
+    Some(Diagnostic {
+        path: marker
+            .strip_prefix(&root)
+            .ok()
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|| marker.display().to_string()),
+        kind: crate::vault::DiagnosticKind::LayeredSync,
+        message: format!(
+            "This vault is under cloud sync root {} and also under Syncthing marker {}. Eviction can be propagated as a deletion by the other sync engine.",
+            cloud_root.display(),
+            marker.display()
+        ),
+    })
+}
+
 fn index_sync_root_diagnostic(index_dir: &Path, roots: &[PathBuf]) -> Option<Diagnostic> {
     let root = roots.iter().find(|root| index_dir.starts_with(root))?;
     Some(Diagnostic {
@@ -368,9 +458,22 @@ fn is_hidden_below(root: &Path, path: &Path) -> bool {
         && parts.get(1).is_some_and(|part| {
             matches!(
                 part.as_str(),
-                "schemas" | "catalog" | "rules" | "themes" | "modes" | "materializations" | "yrs"
+                "schemas"
+                    | "catalog"
+                    | "rules"
+                    | "themes"
+                    | "views"
+                    | "layouts"
+                    | "migrations"
+                    | "contexts"
+                    | "materializations"
+                    | "yrs"
             )
         })
+        || (parts.first().is_some_and(|part| part == ".notes-app")
+            && parts
+                .get(1)
+                .is_some_and(|part| matches!(part.as_str(), "predicates.json" | "keymap.json")))
     {
         return false;
     }
@@ -380,6 +483,18 @@ fn is_hidden_below(root: &Path, path: &Path) -> bool {
 impl Shared {
     fn diagnostics(&self) -> Vec<Diagnostic> {
         let mut out = self.vault.read().unwrap().diagnostics();
+        out.extend(
+            self.active_downloads
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|path| Diagnostic {
+                    path: path.clone(),
+                    kind: crate::vault::DiagnosticKind::Downloading,
+                    message: "Downloading this note from its sync provider.".into(),
+                }),
+        );
+        out.extend(self.hydration_diagnostics.lock().unwrap().iter().cloned());
         if let Some(warning) = &self.storage_diagnostic {
             out.push(warning.clone());
         }
@@ -401,7 +516,15 @@ impl Shared {
         let full = self.needs_reconcile.swap(false, Ordering::SeqCst) || rebuild;
         let started = Instant::now();
         let new = match Vault::open(&self.root) {
-            Ok(v) => Arc::new(v),
+            Ok(vault) => {
+                attach_hydration_notifier(&vault, &self.sink, &self.active_downloads);
+                if let Some(warning) =
+                    layered_sync_diagnostic(&self.root, &detected_cloud_sync_roots())
+                {
+                    vault.record_diagnostic(&warning.path, warning.kind, warning.message);
+                }
+                Arc::new(vault)
+            }
             Err(e) => {
                 (self.sink)(vec![VaultEvent::IndexFailed {
                     message: e.to_string(),
@@ -443,14 +566,33 @@ impl Shared {
                 Err(e) => {
                     // Try again from scratch on the next pass.
                     self.needs_reconcile.store(true, Ordering::SeqCst);
-                    (self.sink)(vec![VaultEvent::IndexFailed {
-                        message: e.to_string(),
-                    }]);
+                    *self.hydration_diagnostics.lock().unwrap() = new
+                        .diagnostics()
+                        .into_iter()
+                        .filter(|diagnostic| {
+                            matches!(
+                                diagnostic.kind,
+                                crate::vault::DiagnosticKind::FileUnavailable
+                                    | crate::vault::DiagnosticKind::HydrationTimeout
+                            )
+                        })
+                        .collect();
+                    let count = self.diagnostics().len();
+                    *self.diagnostic_count.lock().unwrap() = count;
+                    (self.sink)(vec![
+                        VaultEvent::IndexFailed {
+                            message: e.to_string(),
+                        },
+                        VaultEvent::DiagnosticsChanged {
+                            count: count as u32,
+                        },
+                    ]);
                     return Err(e);
                 }
                 Ok(r) => break r,
             }
         };
+        self.hydration_diagnostics.lock().unwrap().clear();
         *self.last_report.lock().unwrap() = Some(report.clone());
         let mut identity_reviews_changed = false;
         if !report.identity_reviews.is_empty() {
@@ -970,7 +1112,14 @@ impl VaultSession {
         let journal_dir = path.with_extension("ops");
         // A rename the app did not finish is finished (or dropped) before anything else.
         let recovered = ops::recover(&root, &journal_dir);
+        let cloud_roots = detected_cloud_sync_roots();
+        let sink: Sink = Arc::new(on_events);
+        let active_downloads = Arc::new(Mutex::new(HashSet::new()));
         let mut vault = Vault::open(&root)?;
+        attach_hydration_notifier(&vault, &sink, &active_downloads);
+        if let Some(warning) = layered_sync_diagnostic(&root, &cloud_roots) {
+            vault.record_diagnostic(&warning.path, warning.kind, warning.message);
+        }
         let (mut index, rebuilt) = Index::open(&path)?;
         let catalog = Arc::new(Catalog::open(
             &root,
@@ -984,6 +1133,10 @@ impl VaultSession {
         if !recovered_block_moves.is_empty() {
             // Recovery may have rewritten notes after the first index publication.
             vault = Vault::open(&root)?;
+            attach_hydration_notifier(&vault, &sink, &active_downloads);
+            if let Some(warning) = layered_sync_diagnostic(&root, &cloud_roots) {
+                vault.record_diagnostic(&warning.path, warning.kind, warning.message);
+            }
             opened = index.sync_with_catalog(&vault, &catalog)?;
             opened.rebuilt = rebuilt;
         }
@@ -996,6 +1149,7 @@ impl VaultSession {
             root: vault.root().to_path_buf(),
             catalog,
             vault: RwLock::new(Arc::new(vault)),
+            active_downloads,
             pending_saves: Mutex::new(HashMap::new()),
             identity_reviews: Mutex::new(
                 initial_identity_reviews
@@ -1009,8 +1163,9 @@ impl VaultSession {
             move_gate: Mutex::new(()),
             needs_reconcile: AtomicBool::new(false),
             diagnostic_count: Mutex::new(0),
+            hydration_diagnostics: Mutex::new(Vec::new()),
             reader: Mutex::new(reader),
-            sink: Arc::new(on_events),
+            sink,
             journal_dir,
             pending_renames: Mutex::new(Vec::new()),
             touched: Mutex::new(HashSet::new()),
@@ -1148,20 +1303,33 @@ impl VaultSession {
         };
         for name in [
             "schemas",
+            "predicates.json",
             "catalog",
             "rules",
+            "views",
+            "layouts",
+            "keymap.json",
+            "migrations",
+            "contexts",
             "themes",
-            "modes",
             "materializations",
             "yrs",
         ] {
             let path = self.shared.root.join(".notes-app").join(name);
             match std::fs::symlink_metadata(&path) {
-                Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {
+                Ok(metadata)
+                    if (metadata.is_dir() || metadata.is_file())
+                        && !metadata.file_type().is_symlink() =>
+                {
                     // The root recursive watch is the fallback on platforms that refuse
                     // an overlapping child watch; supported backends receive an explicit
                     // watch for each app-owned data directory.
-                    let _ = watcher.watch(&path, RecursiveMode::Recursive);
+                    let mode = if metadata.is_dir() {
+                        RecursiveMode::Recursive
+                    } else {
+                        RecursiveMode::NonRecursive
+                    };
+                    let _ = watcher.watch(&path, mode);
                 }
                 Ok(_) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -1183,7 +1351,7 @@ impl VaultSession {
 
     pub fn info(&self) -> VaultInfo {
         let mut info = self.vault().info().clone();
-        info.diagnostic_count = *self.shared.diagnostic_count.lock().unwrap() as u32;
+        info.diagnostic_count = self.shared.diagnostics().len() as u32;
         info
     }
 
@@ -2054,6 +2222,51 @@ mod tests {
 
         let outside = tempfile::tempdir().unwrap();
         assert!(index_sync_root_diagnostic(outside.path(), &[root.path().to_path_buf()]).is_none());
+    }
+
+    #[test]
+    fn layered_cloud_and_syncthing_roots_produce_a_vault_warning() {
+        let cloud = tempfile::tempdir().unwrap();
+        let vault = cloud.path().join("Vault");
+        fs::create_dir_all(&vault).unwrap();
+        fs::create_dir_all(cloud.path().join(".stfolder")).unwrap();
+        let warning = layered_sync_diagnostic(&vault, &[cloud.path().to_path_buf()])
+            .expect("a layered sync root warning");
+        assert_eq!(warning.kind, crate::vault::DiagnosticKind::LayeredSync);
+        assert!(warning.message.contains("Eviction can be propagated"));
+    }
+
+    #[test]
+    fn explicit_app_watch_paths_are_visible_but_other_hidden_paths_stay_ignored() {
+        let root = tempfile::tempdir().unwrap();
+        let allowed = [
+            ".notes-app/schemas/a.json",
+            ".notes-app/predicates.json",
+            ".notes-app/catalog/device/1.ndjson",
+            ".notes-app/rules/a.toml",
+            ".notes-app/views/a.json",
+            ".notes-app/layouts/a.json",
+            ".notes-app/keymap.json",
+            ".notes-app/migrations/a.json",
+            ".notes-app/contexts/a.json",
+            ".notes-app/themes/a.json",
+            ".notes-app/materializations/a.json",
+            ".notes-app/yrs/a.log",
+        ];
+        for path in allowed {
+            assert!(
+                !is_hidden_below(root.path(), &root.path().join(path)),
+                "{path} should be watched"
+            );
+        }
+        assert!(is_hidden_below(
+            root.path(),
+            &root.path().join(".notes-app/other/settings.json")
+        ));
+        assert!(is_hidden_below(
+            root.path(),
+            &root.path().join(".obsidian/app.json")
+        ));
     }
 
     #[test]

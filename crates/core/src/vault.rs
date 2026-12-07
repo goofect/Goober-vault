@@ -16,6 +16,8 @@ use walkdir::{DirEntry, WalkDir};
 
 use crate::{Error, Result};
 
+type DiagnosticNotifier = std::sync::Arc<dyn Fn(String, bool) + Send + Sync>;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum EntryKind {
@@ -43,6 +45,36 @@ pub struct TreeEntry {
 pub struct FileMeta {
     pub size: u64,
     pub mtime_ms: Option<u64>,
+    pub(crate) availability: ContentAvailability,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum ContentAvailability {
+    #[default]
+    Available,
+    Unavailable,
+}
+
+/// Checks platform metadata without opening the file, which could start a provider download.
+pub(crate) fn content_availability(metadata: &std::fs::Metadata) -> ContentAvailability {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::darwin::fs::MetadataExt;
+        // SF_DATALESS in <sys/stat.h>. APFS keeps metadata while evicting file contents.
+        if crate::note::macos_content_unavailable(metadata.st_flags()) {
+            return ContentAvailability::Unavailable;
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if crate::note::windows_content_unavailable(metadata.file_attributes()) {
+            return ContentAvailability::Unavailable;
+        }
+    }
+
+    ContentAvailability::Available
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, TS)]
@@ -66,6 +98,18 @@ pub enum DiagnosticKind {
     DuplicateBlockId,
     /// The rebuildable SQLite index is inside a folder detected as sync-managed.
     IndexInSyncRoot,
+    /// The provider reports metadata but has evicted this file's contents.
+    FileUnavailable,
+    /// The app is fetching an evicted file's contents.
+    Downloading,
+    /// Hydration did not finish within the configured limit.
+    HydrationTimeout,
+    /// A filename looks like a sync-provider conflict copy; it remains an ordinary file.
+    ConflictCopy,
+    /// Two vault paths differ only by case.
+    CaseCollision,
+    /// The vault appears to use a cloud provider and a second sync engine.
+    LayeredSync,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -89,7 +133,6 @@ pub struct VaultInfo {
     pub scan_ms: f64,
 }
 
-#[derive(Debug)]
 pub struct Vault {
     root: PathBuf,
     entries: Vec<TreeEntry>,
@@ -98,7 +141,20 @@ pub struct Vault {
     /// Lower-cased note name without `.md` -> note ids, for resolving `[[links]]`.
     by_stem: HashMap<String, Vec<u32>>,
     diagnostics: Mutex<Issues>,
+    active_downloads: Mutex<HashSet<String>>,
+    diagnostic_notifier: Mutex<Option<DiagnosticNotifier>>,
     info: VaultInfo,
+}
+
+impl std::fmt::Debug for Vault {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Vault")
+            .field("root", &self.root)
+            .field("entry_count", &self.entries.len())
+            .field("note_count", &self.info.note_count)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Issues in the order found, without repeats of the same path and kind.
@@ -133,6 +189,73 @@ pub(crate) fn mtime_ms(meta: &std::fs::Metadata) -> Option<u64> {
         .duration_since(UNIX_EPOCH)
         .ok()
         .map(|d| d.as_millis() as u64)
+}
+
+fn record_path_diagnostics(
+    entries: &[TreeEntry],
+    by_path: &HashMap<String, u32>,
+    issues: &mut Issues,
+) {
+    let mut paths_by_folded = HashMap::<String, Vec<String>>::new();
+    for entry in entries {
+        paths_by_folded
+            .entry(entry.path.to_lowercase())
+            .or_default()
+            .push(entry.path.clone());
+
+        let lower_name = entry.name.to_lowercase();
+        let marker_copy =
+            lower_name.contains("conflicted copy") || lower_name.contains(".sync-conflict-");
+        let numbered_copy = numbered_duplicate_original(entry).is_some_and(|original| {
+            by_path
+                .get(&original)
+                .and_then(|id| entries.get(*id as usize))
+                .is_some_and(|candidate| candidate.kind == EntryKind::Note)
+        });
+        if marker_copy || numbered_copy {
+            issues.push(Diagnostic {
+                path: entry.path.clone(),
+                kind: DiagnosticKind::ConflictCopy,
+                message: "This file may be a sync-provider conflict copy. It remains an ordinary file and was not changed.".into(),
+            });
+        }
+    }
+
+    for paths in paths_by_folded.values_mut().filter(|paths| paths.len() > 1) {
+        paths.sort();
+        for path in paths.iter() {
+            issues.push(Diagnostic {
+                path: path.clone(),
+                kind: DiagnosticKind::CaseCollision,
+                message: format!(
+                    "This path differs only by letter case from {}.",
+                    paths.iter().find(|other| *other != path).unwrap()
+                ),
+            });
+        }
+    }
+}
+
+fn numbered_duplicate_original(entry: &TreeEntry) -> Option<String> {
+    if entry.kind != EntryKind::Note {
+        return None;
+    }
+    let path = Path::new(&entry.path);
+    let stem = path.file_stem()?.to_str()?;
+    let (base, number) = stem.rsplit_once(" (")?;
+    let number = number.strip_suffix(')')?;
+    if base.is_empty() || number.parse::<u32>().ok().filter(|n| *n > 0).is_none() {
+        return None;
+    }
+    let extension = path.extension()?.to_str()?;
+    let parent = path.parent().filter(|parent| *parent != Path::new("."));
+    Some(match parent {
+        Some(parent) => parent
+            .join(format!("{base}.{extension}"))
+            .to_string_lossy()
+            .replace('\\', "/"),
+        None => format!("{base}.{extension}"),
+    })
 }
 
 impl Vault {
@@ -218,6 +341,11 @@ impl Vault {
                 Ok(m) => FileMeta {
                     size: if ft.is_file() { m.len() } else { 0 },
                     mtime_ms: mtime_ms(&m),
+                    availability: if ft.is_file() {
+                        content_availability(&m)
+                    } else {
+                        ContentAvailability::Available
+                    },
                 },
                 Err(err) => {
                     issues.push(Diagnostic {
@@ -269,6 +397,7 @@ impl Vault {
             meta.push(file_meta);
         }
 
+        record_path_diagnostics(&entries, &by_path, &mut issues);
         let info = VaultInfo {
             name: root
                 .file_name()
@@ -289,6 +418,8 @@ impl Vault {
             by_path,
             by_stem,
             diagnostics: Mutex::new(issues),
+            active_downloads: Mutex::new(HashSet::new()),
+            diagnostic_notifier: Mutex::new(None),
             info,
         })
     }
@@ -315,7 +446,19 @@ impl Vault {
 
     /// Every problem found so far: by the walk, and by later reads.
     pub fn diagnostics(&self) -> Vec<Diagnostic> {
-        self.diagnostics.lock().unwrap().list.clone()
+        let mut diagnostics = self.diagnostics.lock().unwrap().list.clone();
+        diagnostics.extend(
+            self.active_downloads
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|path| Diagnostic {
+                    path: path.clone(),
+                    kind: DiagnosticKind::Downloading,
+                    message: "Downloading this note from its sync provider.".into(),
+                }),
+        );
+        diagnostics
     }
 
     pub fn diagnostic_count(&self) -> usize {
@@ -333,6 +476,74 @@ impl Vault {
             kind,
             message: message.into(),
         });
+    }
+
+    pub(crate) fn clear_diagnostics(&self, path: &str, kinds: &[DiagnosticKind]) {
+        let mut issues = self.diagnostics.lock().unwrap();
+        issues
+            .list
+            .retain(|issue| issue.path != path || !kinds.contains(&issue.kind));
+        for kind in kinds {
+            issues.seen.remove(&(path.to_string(), *kind));
+        }
+    }
+
+    pub(crate) fn needs_hydration(&self, rel: &str) -> bool {
+        let Some(entry) = self.lookup(rel).ok() else {
+            return false;
+        };
+        let cached = self
+            .meta
+            .get(entry.id as usize)
+            .is_some_and(|meta| meta.availability == ContentAvailability::Unavailable);
+        std::fs::metadata(self.abs_path(entry))
+            .map(|metadata| content_availability(&metadata) == ContentAvailability::Unavailable)
+            .unwrap_or(cached)
+    }
+
+    /// An old index path is removed only when metadata confirms that the prior file is gone.
+    pub(crate) fn confirms_note_gone(&self, rel: &str) -> bool {
+        match std::fs::symlink_metadata(self.root.join(rel)) {
+            Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+            Ok(metadata) => !metadata.is_file(),
+        }
+    }
+
+    pub(crate) fn begin_download(&self, rel: &str) -> bool {
+        let inserted = self
+            .active_downloads
+            .lock()
+            .unwrap()
+            .insert(rel.to_string());
+        if inserted {
+            self.notify_diagnostics_changed(rel, true);
+        }
+        inserted
+    }
+
+    pub(crate) fn end_download(&self, rel: &str) {
+        if self.active_downloads.lock().unwrap().remove(rel) {
+            self.notify_diagnostics_changed(rel, false);
+        }
+    }
+
+    pub(crate) fn set_diagnostic_notifier(&self, notifier: DiagnosticNotifier) {
+        *self.diagnostic_notifier.lock().unwrap() = Some(notifier);
+    }
+
+    fn notify_diagnostics_changed(&self, path: &str, active: bool) {
+        if let Some(notifier) = self.diagnostic_notifier.lock().unwrap().clone() {
+            notifier(path.to_string(), active);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn mark_unavailable_for_test(&mut self, rel: &str) {
+        if let Some(entry) = self.by_path.get(rel)
+            && let Some(meta) = self.meta.get_mut(*entry as usize)
+        {
+            meta.availability = ContentAvailability::Unavailable;
+        }
     }
 
     /// Absolute path of an entry found by the walk.
@@ -451,6 +662,65 @@ pub(crate) mod tests {
         fs::write(p.join("Projects/Archive/Plan.md"), "old plan").unwrap();
         fs::write(p.join("Projects/diagram.png"), [0u8, 1, 2]).unwrap();
         dir
+    }
+
+    #[test]
+    fn conflict_copies_and_case_only_collisions_are_flagged_without_renaming() {
+        let entries = [
+            ("Notes.md", EntryKind::Note),
+            ("notes.md", EntryKind::Note),
+            ("Report.md", EntryKind::Note),
+            ("Report (2).md", EntryKind::Note),
+            ("Conflicted copy of Notes.md", EntryKind::Note),
+            ("Notes.sync-conflict-device.md", EntryKind::Note),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(id, (path, kind))| TreeEntry {
+            id: id as u32,
+            path: path.into(),
+            name: path.into(),
+            depth: 0,
+            kind,
+            parent: None,
+        })
+        .collect::<Vec<_>>();
+        let by_path = entries
+            .iter()
+            .map(|entry| (entry.path.clone(), entry.id))
+            .collect::<HashMap<_, _>>();
+        let mut issues = Issues::default();
+        record_path_diagnostics(&entries, &by_path, &mut issues);
+
+        let kinds = issues
+            .list
+            .iter()
+            .map(|issue| (issue.path.as_str(), issue.kind))
+            .collect::<HashSet<_>>();
+        assert!(kinds.contains(&("Notes.md", DiagnosticKind::CaseCollision)));
+        assert!(kinds.contains(&("notes.md", DiagnosticKind::CaseCollision)));
+        assert!(kinds.contains(&("Report (2).md", DiagnosticKind::ConflictCopy)));
+        assert!(kinds.contains(&("Conflicted copy of Notes.md", DiagnosticKind::ConflictCopy)));
+        assert!(kinds.contains(&(
+            "Notes.sync-conflict-device.md",
+            DiagnosticKind::ConflictCopy
+        )));
+        assert_eq!(entries[3].path, "Report (2).md");
+    }
+
+    #[test]
+    fn active_download_is_visible_as_a_diagnostic() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Note.md"), "text").unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        assert!(vault.begin_download("Note.md"));
+        assert!(vault.diagnostics().iter().any(|diagnostic| {
+            diagnostic.path == "Note.md" && diagnostic.kind == DiagnosticKind::Downloading
+        }));
+        vault.end_download("Note.md");
+        assert!(!vault.diagnostics().iter().any(|diagnostic| {
+            diagnostic.path == "Note.md" && diagnostic.kind == DiagnosticKind::Downloading
+        }));
     }
 
     #[test]

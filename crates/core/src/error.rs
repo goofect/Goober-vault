@@ -16,6 +16,8 @@ pub enum Error {
         #[source]
         source: std::io::Error,
     },
+    #[error("file contents are unavailable: {0}")]
+    FileUnavailable(String),
     #[error("the index must live outside the vault: {0}")]
     IndexInsideVault(PathBuf),
     #[error("SQLite {0} is too old; this app requires SQLite 3.51.3 or 3.53.0 and later")]
@@ -73,6 +75,7 @@ impl Error {
                 "not_found"
             }
             Error::Io { .. } => "io",
+            Error::FileUnavailable(_) => "file_unavailable",
             Error::IndexInsideVault(_) => "index_inside_vault",
             Error::UnsupportedSqliteVersion(_) => "unsupported_sqlite",
             Error::Index(e) if Self::is_busy(e) => "index_busy",

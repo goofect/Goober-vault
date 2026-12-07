@@ -9,6 +9,10 @@ use std::borrow::Cow;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::Path;
+use std::sync::mpsc::{self, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread;
+use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -17,6 +21,224 @@ use ts_rs::TS;
 use crate::markdown::render_markdown;
 use crate::vault::{DiagnosticKind, EntryKind, TreeEntry, Vault, mtime_ms};
 use crate::{Error, Result};
+
+const HYDRATION_WORKERS: usize = 4;
+const HYDRATION_QUEUE: usize = 32;
+pub(crate) const HYDRATION_TIMEOUT: Duration = Duration::from_secs(30);
+#[cfg(any(target_os = "macos", test))]
+const MACOS_SF_DATALESS: u32 = 0x4000_0000;
+#[cfg(any(windows, test))]
+const WINDOWS_UNAVAILABLE_ATTRIBUTES: u32 = 0x0000_1000 | 0x0004_0000 | 0x0040_0000;
+
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn macos_content_unavailable(flags: u32) -> bool {
+    flags & MACOS_SF_DATALESS != 0
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn windows_content_unavailable(attributes: u32) -> bool {
+    attributes & WINDOWS_UNAVAILABLE_ATTRIBUTES != 0
+}
+
+struct HydrationJob {
+    operation: HydrationOperation,
+}
+
+enum HydrationOperation {
+    Read {
+        path: std::path::PathBuf,
+        reply: mpsc::Sender<io::Result<NoteFile>>,
+    },
+    Revision {
+        path: std::path::PathBuf,
+        reply: mpsc::Sender<io::Result<Revision>>,
+    },
+    #[cfg(test)]
+    Probe {
+        active: Arc<std::sync::atomic::AtomicUsize>,
+        maximum: Arc<std::sync::atomic::AtomicUsize>,
+        reply: mpsc::Sender<()>,
+    },
+}
+
+#[derive(Debug)]
+pub(crate) enum HydrationFailure {
+    QueueFull,
+    Timeout,
+    Read(io::Error),
+}
+
+fn hydration_sender() -> &'static SyncSender<HydrationJob> {
+    static SENDER: OnceLock<SyncSender<HydrationJob>> = OnceLock::new();
+    SENDER.get_or_init(|| {
+        let (sender, receiver) = mpsc::sync_channel::<HydrationJob>(HYDRATION_QUEUE);
+        let receiver = Arc::new(Mutex::new(receiver));
+        for worker in 0..HYDRATION_WORKERS {
+            let receiver = Arc::clone(&receiver);
+            thread::Builder::new()
+                .name(format!("note-hydration-{worker}"))
+                .spawn(move || {
+                    loop {
+                        let job = receiver.lock().unwrap().recv();
+                        let Ok(job) = job else { break };
+                        match job.operation {
+                            HydrationOperation::Read { path, reply } => {
+                                let _ = reply.send(read_file(&path));
+                            }
+                            HydrationOperation::Revision { path, reply } => {
+                                let _ = reply.send(revision_file(&path));
+                            }
+                            #[cfg(test)]
+                            HydrationOperation::Probe {
+                                active,
+                                maximum,
+                                reply,
+                            } => {
+                                use std::sync::atomic::Ordering;
+                                let count = active.fetch_add(1, Ordering::SeqCst) + 1;
+                                maximum.fetch_max(count, Ordering::SeqCst);
+                                thread::sleep(Duration::from_millis(20));
+                                active.fetch_sub(1, Ordering::SeqCst);
+                                let _ = reply.send(());
+                            }
+                        }
+                    }
+                })
+                .expect("could not start note hydration worker");
+        }
+        sender
+    })
+}
+
+pub(crate) fn read_hydrated_file(path: &Path) -> std::result::Result<NoteFile, HydrationFailure> {
+    let (reply, receiver) = mpsc::channel();
+    match hydration_sender().try_send(HydrationJob {
+        operation: HydrationOperation::Read {
+            path: path.to_path_buf(),
+            reply,
+        },
+    }) {
+        Ok(()) => {}
+        Err(TrySendError::Full(_)) => return Err(HydrationFailure::QueueFull),
+        Err(TrySendError::Disconnected(_)) => {
+            return Err(HydrationFailure::Read(io::Error::other(
+                "the hydration workers stopped",
+            )));
+        }
+    }
+    wait_for_hydration_result(receiver, HYDRATION_TIMEOUT)
+}
+
+fn read_file_bounded(path: &Path) -> io::Result<NoteFile> {
+    read_hydrated_file(path).map_err(|failure| match failure {
+        HydrationFailure::QueueFull => io::Error::new(
+            io::ErrorKind::WouldBlock,
+            "the bounded content-read queue is full",
+        ),
+        HydrationFailure::Timeout => io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!(
+                "the content read exceeded {} seconds",
+                HYDRATION_TIMEOUT.as_secs()
+            ),
+        ),
+        HydrationFailure::Read(error) => error,
+    })
+}
+
+fn read_hydrated_revision(path: &Path) -> std::result::Result<Revision, HydrationFailure> {
+    let (reply, receiver) = mpsc::channel();
+    match hydration_sender().try_send(HydrationJob {
+        operation: HydrationOperation::Revision {
+            path: path.to_path_buf(),
+            reply,
+        },
+    }) {
+        Ok(()) => {}
+        Err(TrySendError::Full(_)) => return Err(HydrationFailure::QueueFull),
+        Err(TrySendError::Disconnected(_)) => {
+            return Err(HydrationFailure::Read(io::Error::other(
+                "the hydration workers stopped",
+            )));
+        }
+    }
+    match receiver.recv_timeout(HYDRATION_TIMEOUT) {
+        Ok(Ok(revision)) => Ok(revision),
+        Ok(Err(error)) => Err(HydrationFailure::Read(error)),
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(HydrationFailure::Timeout),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(HydrationFailure::Read(io::Error::other(
+            "the hydration worker stopped before returning a result",
+        ))),
+    }
+}
+
+fn wait_for_hydration_result(
+    receiver: mpsc::Receiver<io::Result<NoteFile>>,
+    timeout: Duration,
+) -> std::result::Result<NoteFile, HydrationFailure> {
+    match receiver.recv_timeout(timeout) {
+        Ok(Ok(file)) => Ok(file),
+        Ok(Err(error)) => Err(HydrationFailure::Read(error)),
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(HydrationFailure::Timeout),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(HydrationFailure::Read(io::Error::other(
+            "the hydration worker stopped before returning a result",
+        ))),
+    }
+}
+
+#[cfg(test)]
+mod hydration_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn hydration_worker_pool_keeps_bulk_reads_within_its_concurrency_limit() {
+        let active = Arc::new(AtomicUsize::new(0));
+        let maximum = Arc::new(AtomicUsize::new(0));
+        let (reply, replies) = mpsc::channel();
+        let jobs = HYDRATION_WORKERS * 4;
+        for _ in 0..jobs {
+            hydration_sender()
+                .send(HydrationJob {
+                    operation: HydrationOperation::Probe {
+                        active: Arc::clone(&active),
+                        maximum: Arc::clone(&maximum),
+                        reply: reply.clone(),
+                    },
+                })
+                .unwrap();
+        }
+        for _ in 0..jobs {
+            replies.recv_timeout(Duration::from_secs(5)).unwrap();
+        }
+        assert!(maximum.load(Ordering::SeqCst) <= HYDRATION_WORKERS);
+        assert_eq!(active.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_slow_provider_read_becomes_a_timeout_result() {
+        let (reply, receiver) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(25));
+            let _ = reply.send(Err(io::Error::other("still unavailable")));
+        });
+        assert!(matches!(
+            wait_for_hydration_result(receiver, Duration::from_millis(1)),
+            Err(HydrationFailure::Timeout)
+        ));
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn platform_recall_bits_are_recognized() {
+        assert!(macos_content_unavailable(MACOS_SF_DATALESS));
+        assert!(!macos_content_unavailable(0));
+        assert!(windows_content_unavailable(0x0000_1000));
+        assert!(windows_content_unavailable(0x0004_0000));
+        assert!(windows_content_unavailable(0x0040_0000));
+        assert!(!windows_content_unavailable(0));
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Revision {
@@ -129,7 +351,6 @@ pub(crate) fn write_atomic(
     bytes: &[u8],
     expected_hash: &str,
 ) -> io::Result<Option<Revision>> {
-    crate::write_token::issue_bytes(path, bytes);
     let dir = path
         .parent()
         .ok_or_else(|| io::Error::other("no parent folder"))?;
@@ -152,10 +373,11 @@ pub(crate) fn write_atomic(
         // Recheck after preparing the temporary file, as close to replacement as possible.
         // There is no portable filesystem compare-and-swap, so external writers must still
         // coordinate for protection against a change in the final check/rename interval.
-        let current = read_file(path)?;
+        let current = read_file_bounded(path)?;
         if current.revision.hash != expected_hash {
             return Ok(Some(current.revision));
         }
+        crate::write_token::issue_bytes(path, bytes);
         fs::rename(&tmp, path)?;
         #[cfg(unix)]
         File::open(dir)?.sync_all()?;
@@ -178,20 +400,89 @@ impl Vault {
 
     /// Reads a note from disk. A failure is returned and also recorded as an issue.
     pub fn read_note(&self, rel: &str) -> Result<NoteFile> {
-        let path = self.abs_path(self.note_entry(rel)?);
-        read_file(&path).map_err(|source| {
-            self.record_diagnostic(rel, DiagnosticKind::UnreadableFile, source.to_string());
-            Error::Io { path, source }
-        })
+        let entry = self.note_entry(rel)?;
+        let path = self.abs_path(entry);
+        let provider_unavailable = self.needs_hydration(rel);
+        let owns_progress = provider_unavailable && self.begin_download(rel);
+        let result = read_hydrated_file(&path);
+        if owns_progress {
+            self.end_download(rel);
+        }
+        match result {
+            Ok(file) => {
+                if provider_unavailable {
+                    self.clear_availability_diagnostics(rel);
+                }
+                Ok(file)
+            }
+            Err(failure) => Err(self.hydration_error(rel, &path, failure, provider_unavailable)),
+        }
     }
 
     /// Checks the current file revision using bounded memory.
     pub(crate) fn note_revision(&self, rel: &str) -> Result<Revision> {
         let path = self.abs_path(self.note_entry(rel)?);
-        revision_file(&path).map_err(|source| {
-            self.record_diagnostic(rel, DiagnosticKind::UnreadableFile, source.to_string());
-            Error::Io { path, source }
-        })
+        let provider_unavailable = self.needs_hydration(rel);
+        let owns_progress = provider_unavailable && self.begin_download(rel);
+        let result = read_hydrated_revision(&path);
+        if owns_progress {
+            self.end_download(rel);
+        }
+        match result {
+            Ok(revision) => {
+                if provider_unavailable {
+                    self.clear_availability_diagnostics(rel);
+                }
+                Ok(revision)
+            }
+            Err(failure) => Err(self.hydration_error(rel, &path, failure, provider_unavailable)),
+        }
+    }
+
+    fn hydration_error(
+        &self,
+        rel: &str,
+        path: &Path,
+        failure: HydrationFailure,
+        provider_unavailable: bool,
+    ) -> Error {
+        match failure {
+            HydrationFailure::QueueFull => {
+                let message = "The bounded content-read queue is full; retry this note shortly.";
+                self.record_diagnostic(rel, DiagnosticKind::FileUnavailable, message);
+                Error::FileUnavailable(format!("{rel}: {message}"))
+            }
+            HydrationFailure::Timeout => {
+                let message = format!(
+                    "The content read did not finish within {} seconds.",
+                    HYDRATION_TIMEOUT.as_secs()
+                );
+                self.record_diagnostic(rel, DiagnosticKind::HydrationTimeout, message.clone());
+                Error::FileUnavailable(format!("{rel}: {message}"))
+            }
+            HydrationFailure::Read(source) if provider_unavailable => {
+                let message = format!("Could not hydrate this note: {source}");
+                self.record_diagnostic(rel, DiagnosticKind::FileUnavailable, message.clone());
+                Error::FileUnavailable(format!("{rel}: {message}"))
+            }
+            HydrationFailure::Read(source) => {
+                self.record_diagnostic(rel, DiagnosticKind::UnreadableFile, source.to_string());
+                Error::Io {
+                    path: path.to_path_buf(),
+                    source,
+                }
+            }
+        }
+    }
+
+    fn clear_availability_diagnostics(&self, rel: &str) {
+        self.clear_diagnostics(
+            rel,
+            &[
+                DiagnosticKind::FileUnavailable,
+                DiagnosticKind::HydrationTimeout,
+            ],
+        );
     }
 
     /// Reads a note for display or search, recording a non-UTF-8 note as an issue.
@@ -242,7 +533,7 @@ impl Vault {
             path: path.clone(),
             source,
         };
-        let disk = read_file(&path).map_err(io_err)?;
+        let disk = self.read_note(rel)?;
         if disk.revision.hash != base.hash {
             return Ok(SaveOutcome::Conflict {
                 disk: disk.revision,
@@ -261,8 +552,24 @@ impl Vault {
                 revision: disk.revision,
             });
         }
-        if let Some(disk) = write_atomic(&path, text.as_bytes(), &base.hash).map_err(io_err)? {
-            return Ok(SaveOutcome::Conflict { disk });
+        match write_atomic(&path, text.as_bytes(), &base.hash) {
+            Ok(Some(disk)) => return Ok(SaveOutcome::Conflict { disk }),
+            Ok(None) => {}
+            Err(source)
+                if source.kind() == io::ErrorKind::TimedOut
+                    || source.kind() == io::ErrorKind::WouldBlock
+                    || self.needs_hydration(rel) =>
+            {
+                let timeout = source.kind() == io::ErrorKind::TimedOut;
+                let kind = if timeout {
+                    DiagnosticKind::HydrationTimeout
+                } else {
+                    DiagnosticKind::FileUnavailable
+                };
+                self.record_diagnostic(rel, kind, source.to_string());
+                return Err(Error::FileUnavailable(format!("{rel}: {source}")));
+            }
+            Err(source) => return Err(io_err(source)),
         }
         let meta = fs::metadata(&path).map_err(io_err)?;
         Ok(SaveOutcome::Saved {
