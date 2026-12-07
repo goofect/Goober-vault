@@ -28,6 +28,14 @@ pub enum Error {
     AlreadyExists(String),
     #[error("there is no rename to undo")]
     NothingToUndo,
+    #[error("catalog error: {0}")]
+    Catalog(String),
+    #[error("transfer error: {0}")]
+    Transfer(String),
+    #[error("property patch rejected: {0}")]
+    UnsafePatch(String),
+    #[error("formula error: {0}")]
+    Formula(String),
 }
 
 impl Error {
@@ -49,21 +57,11 @@ impl Error {
             Error::InvalidPath(_) => "invalid_path",
             Error::AlreadyExists(_) => "already_exists",
             Error::NothingToUndo => "nothing_to_undo",
+            Error::Catalog(_) => "catalog",
+            Error::Transfer(_) => "transfer",
+            Error::UnsafePatch(_) => "unsafe_patch",
+            Error::Formula(_) => "formula",
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn missing_io_paths_have_a_stable_not_found_code() {
-        let error = Error::Io {
-            path: PathBuf::from("note.md"),
-            source: std::io::Error::from(std::io::ErrorKind::NotFound),
-        };
-        assert_eq!(error.code(), "not_found");
     }
 }
 
@@ -78,3 +76,17 @@ impl Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_io_paths_have_a_stable_not_found_code() {
+        let error = Error::Io {
+            path: PathBuf::from("note.md"),
+            source: std::io::Error::from(std::io::ErrorKind::NotFound),
+        };
+        assert_eq!(error.code(), "not_found");
+    }
+}

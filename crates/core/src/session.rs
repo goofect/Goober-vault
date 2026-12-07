@@ -21,10 +21,12 @@ use notify::{EventKind, RecursiveMode, Watcher};
 use serde::Serialize;
 use ts_rs::TS;
 
+use crate::catalog::Catalog;
 use crate::index::{
     Backlink, Index, IndexReader, LinkSuggestion, NoteAnchors, PropertyKey, SyncReport, SyncScope,
     TagCount,
 };
+use crate::metadata::{PropertyPatch, PropertyTarget};
 use crate::note::{NoteSource, RenderedNote, Revision, SaveOutcome};
 use crate::ops::{self, RenameReport};
 use crate::search::{Hit, search};
@@ -117,6 +119,7 @@ type Sink = Arc<dyn Fn(Vec<VaultEvent>) + Send + Sync>;
 
 struct Shared {
     root: PathBuf,
+    catalog: Arc<Catalog>,
     vault: RwLock<Arc<Vault>>,
     /// Saves this app made that the index has not reported yet: path -> hash written.
     pending_saves: Mutex<HashMap<String, String>>,
@@ -179,13 +182,77 @@ fn relative(root: &Path, path: &Path) -> Option<String> {
     Some(parts?.join("/"))
 }
 
+fn note_identity_snapshots(
+    vault: &Vault,
+    moved_prefix: Option<&str>,
+) -> HashMap<String, crate::metadata::BlockIdentitySnapshot> {
+    let prefix = moved_prefix.map(|path| format!("{path}/"));
+    let mut snapshots = HashMap::new();
+    for entry in vault.notes() {
+        if moved_prefix.is_some_and(|path| {
+            entry.path != path
+                && !prefix
+                    .as_ref()
+                    .is_some_and(|prefix| entry.path.starts_with(prefix))
+        }) {
+            continue;
+        }
+        let Ok(file) = vault.read_note(&entry.path) else {
+            continue;
+        };
+        let Some(source) = file.text() else {
+            continue;
+        };
+        snapshots.insert(
+            entry.path.clone(),
+            crate::metadata::snapshot_block_identities(&entry.path, source),
+        );
+    }
+    snapshots
+}
+
+fn preserve_moved_note_ids(
+    root: &Path,
+    catalog: &Catalog,
+    snapshots: HashMap<String, crate::metadata::BlockIdentitySnapshot>,
+    moved: &[(String, String)],
+) -> Result<()> {
+    catalog.refresh()?;
+    let vault = Vault::open(root)?;
+    for (from, to) in moved {
+        let Some(snapshot) = snapshots.get(from) else {
+            continue;
+        };
+        let Ok(file) = vault.read_note(to) else {
+            continue;
+        };
+        let Some(source) = file.text() else {
+            continue;
+        };
+        crate::metadata::preserve_moved_note_identities(catalog, snapshot, to, source)?;
+    }
+    Ok(())
+}
+
 fn is_hidden_below(root: &Path, path: &Path) -> bool {
-    path.strip_prefix(root)
-        .map(|rel| {
-            rel.components()
-                .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+    let Some(rel) = path.strip_prefix(root).ok() else {
+        return false;
+    };
+    let parts = rel
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    if parts.first().is_some_and(|part| part == ".notes-app")
+        && parts.get(1).is_some_and(|part| {
+            matches!(
+                part.as_str(),
+                "schemas" | "catalog" | "rules" | "themes" | "modes" | "materializations" | "yrs"
+            )
         })
-        .unwrap_or(false)
+    {
+        return false;
+    }
+    parts.iter().any(|part| part.starts_with('.'))
 }
 
 impl Shared {
@@ -230,9 +297,9 @@ impl Shared {
             // write side of `published`: a reader holding the read side sees both before
             // or both after, never the new index with the old file list.
             let r = if rebuild {
-                index.prepare_rebuild(&new)
+                index.prepare_rebuild_with_catalog(&new, &self.catalog)
             } else {
-                index.prepare_sync(&new, scope)
+                index.prepare_sync_with_catalog(&new, scope, &self.catalog)
             }
             .and_then(|pending| {
                 let _publish = self.published.write().unwrap();
@@ -389,12 +456,17 @@ impl VaultSession {
         let recovered = ops::recover(&root, &journal_dir);
         let vault = Vault::open(&root)?;
         let (mut index, rebuilt) = Index::open(&path)?;
-        let mut opened = index.sync(&vault)?;
+        let catalog = Arc::new(Catalog::open(
+            &root,
+            &Catalog::device_state_path_for(&path),
+        )?);
+        let mut opened = index.sync_with_catalog(&vault, &catalog)?;
         opened.rebuilt = rebuilt;
         let reader = index.reader()?;
         let (jobs, rx) = mpsc::sync_channel(QUEUE);
         let shared = Arc::new(Shared {
             root: vault.root().to_path_buf(),
+            catalog,
             vault: RwLock::new(Arc::new(vault)),
             pending_saves: Mutex::new(HashMap::new()),
             save_lock: Mutex::new(()),
@@ -465,6 +537,33 @@ impl VaultSession {
                 Err(_) => enqueue(&jobs, &shared, Job::Reconcile),
             })?;
         watcher.watch(&self.shared.root, RecursiveMode::Recursive)?;
+        for name in [
+            "schemas",
+            "catalog",
+            "rules",
+            "themes",
+            "modes",
+            "materializations",
+            "yrs",
+        ] {
+            let path = self.shared.root.join(".notes-app").join(name);
+            match std::fs::symlink_metadata(&path) {
+                Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {
+                    // The root recursive watch is the fallback on platforms that refuse
+                    // an overlapping child watch; supported backends receive an explicit
+                    // watch for each app-owned data directory.
+                    let _ = watcher.watch(&path, RecursiveMode::Recursive);
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(Error::Io {
+                        path,
+                        source: error,
+                    });
+                }
+            }
+        }
         *self.watcher.lock().unwrap() = Some(watcher);
         Ok(())
     }
@@ -587,6 +686,17 @@ impl VaultSession {
             .property_values(key, limit)
     }
 
+    pub fn effective_properties(
+        &self,
+        block_id: &str,
+    ) -> Result<Vec<crate::metadata::EffectiveProperty>> {
+        self.shared
+            .reader
+            .lock()
+            .unwrap()
+            .effective_properties(block_id)
+    }
+
     /// Has the note changed on disk since `base` was read? Reads and hashes the file now;
     /// does not depend on the watcher.
     pub fn check_note(&self, path: &str, base: &Revision) -> Result<NoteState> {
@@ -606,6 +716,11 @@ impl VaultSession {
     /// notice the app's own writes.
     pub fn save_note(&self, path: &str, text: &str, base: &Revision) -> Result<SaveOutcome> {
         let _save = self.shared.save_lock.lock().unwrap();
+        let vault = self.vault();
+        let old_source = vault
+            .read_note(path)
+            .ok()
+            .and_then(|file| file.text().map(str::to_string));
         let hash = blake3::hash(text.as_bytes()).to_hex().to_string();
         if hash != base.hash {
             self.shared
@@ -615,10 +730,23 @@ impl VaultSession {
                 .insert(path.to_string(), hash.clone());
         }
         self.shared.touched.lock().unwrap().insert(path.to_string());
-        let outcome = self.vault().save_note(path, text, base);
+        let outcome = vault.save_note(path, text, base);
         match &outcome {
             Ok(SaveOutcome::Saved { revision }) if revision.hash != base.hash => {
-                self.enqueue(Job::Saved)
+                let identity_result = if let Some(old_source) = old_source {
+                    self.shared.catalog.refresh().and_then(|_| {
+                        crate::metadata::preserve_app_edit_identities(
+                            &self.shared.catalog,
+                            path,
+                            &old_source,
+                            text,
+                        )
+                    })
+                } else {
+                    Ok(())
+                };
+                self.enqueue(Job::Saved);
+                identity_result?;
             }
             _ => {
                 let mut pending = self.shared.pending_saves.lock().unwrap();
@@ -628,6 +756,96 @@ impl VaultSession {
             }
         }
         outcome
+    }
+
+    /// Revision checked property editing through the same save queue as editor writes.
+    pub fn patch_property(
+        &self,
+        path: &str,
+        base: &Revision,
+        target: PropertyTarget,
+        key: &str,
+        patch: PropertyPatch,
+    ) -> Result<SaveOutcome> {
+        let _save = self.shared.save_lock.lock().unwrap();
+        self.shared.touched.lock().unwrap().insert(path.to_string());
+        let outcome = crate::metadata::patch_property(
+            &self.vault(),
+            &self.shared.catalog,
+            path,
+            base,
+            target,
+            key,
+            patch,
+        );
+        if let Ok(SaveOutcome::Saved { revision }) = &outcome
+            && revision.hash != base.hash
+        {
+            self.shared
+                .pending_saves
+                .lock()
+                .unwrap()
+                .insert(path.to_string(), revision.hash.clone());
+            self.enqueue(Job::Saved);
+        }
+        outcome
+    }
+
+    pub fn toggle_task(&self, path: &str, base: &Revision, block_id: &str) -> Result<SaveOutcome> {
+        let _save = self.shared.save_lock.lock().unwrap();
+        self.shared.touched.lock().unwrap().insert(path.to_string());
+        let outcome =
+            crate::metadata::toggle_task(&self.vault(), &self.shared.catalog, path, base, block_id);
+        if let Ok(SaveOutcome::Saved { revision }) = &outcome
+            && revision.hash != base.hash
+        {
+            self.shared
+                .pending_saves
+                .lock()
+                .unwrap()
+                .insert(path.to_string(), revision.hash.clone());
+            self.enqueue(Job::Saved);
+        }
+        outcome
+    }
+
+    pub fn app_property(
+        &self,
+        entity: &str,
+        key: &str,
+    ) -> Result<crate::catalog::AppPropertyState> {
+        self.shared.catalog.refresh()?;
+        Ok(self.shared.catalog.app_property(entity, key))
+    }
+
+    pub fn set_app_property(
+        &self,
+        entity: &str,
+        key: &str,
+        value: serde_json::Value,
+        expected_heads: &[String],
+    ) -> Result<crate::catalog::AppPropertyState> {
+        let state = self
+            .shared
+            .catalog
+            .set_app_property(entity, key, value, expected_heads)?;
+        self.enqueue(Job::Reconcile);
+        Ok(state)
+    }
+
+    pub fn resolve_app_property(
+        &self,
+        entity: &str,
+        key: &str,
+        value: serde_json::Value,
+        competing_heads: &[String],
+    ) -> Result<crate::catalog::AppPropertyState> {
+        let state =
+            self.shared
+                .catalog
+                .resolve_app_property(entity, key, value, competing_heads)?;
+        self.enqueue(Job::Reconcile);
+        Ok(state)
     }
 
     /// Creates a note (adding `.md` if the path has none). Never replaces a file.
@@ -649,20 +867,37 @@ impl VaultSession {
     /// meanwhile are left alone and listed as skipped.
     pub fn rename(&self, from: &str, to: &str) -> Result<RenameReport> {
         let _save = self.shared.save_lock.lock().unwrap();
-        let vault = Vault::open(&self.shared.root)?;
+        let vault = self.vault();
+        let snapshots = note_identity_snapshots(&vault, Some(from));
         let report = {
             let reader = self.shared.reader.lock().unwrap();
             ops::rename(&vault, &reader, &self.shared.journal_dir, from, to)?
         };
+        let identity_result = preserve_moved_note_ids(
+            &self.shared.root,
+            &self.shared.catalog,
+            snapshots,
+            &report.moved,
+        );
         self.after_move(&report);
+        identity_result?;
         Ok(report)
     }
 
     /// Undoes the last rename this vault had, if nothing has taken its old place.
     pub fn undo_rename(&self) -> Result<RenameReport> {
         let _save = self.shared.save_lock.lock().unwrap();
+        let vault = self.vault();
+        let snapshots = note_identity_snapshots(&vault, None);
         let report = ops::undo_last_rename(&self.shared.root, &self.shared.journal_dir)?;
+        let identity_result = preserve_moved_note_ids(
+            &self.shared.root,
+            &self.shared.catalog,
+            snapshots,
+            &report.moved,
+        );
         self.after_move(&report);
+        identity_result?;
         Ok(report)
     }
 
@@ -783,10 +1018,71 @@ mod tests {
     }
 
     #[test]
+    fn app_edits_keep_generated_ids_for_the_changed_block() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("A.md"), "# Heading\n\nbefore\n").unwrap();
+        let (_index, session, _events) = open(&dir);
+        let old_file = session.vault().read_note("A.md").unwrap();
+        let old_source = old_file.text().unwrap();
+        let old_analysis = crate::markdown::analyze(old_source);
+        let old_fingerprints =
+            crate::metadata::block_fingerprints("A.md", old_source, &old_analysis);
+        let paragraph_ordinal = old_analysis
+            .blocks
+            .iter()
+            .position(|block| block.kind == "paragraph")
+            .unwrap();
+        // Opening mints nothing; an edit aimed at the block (here: minting it) does.
+        assert_eq!(
+            session
+                .shared
+                .catalog
+                .identity_for(&old_fingerprints[paragraph_ordinal])
+                .unwrap(),
+            None
+        );
+        let identity = session
+            .shared
+            .catalog
+            .mint_identity(&old_fingerprints[paragraph_ordinal])
+            .unwrap();
+
+        let changed = "# Heading\n\nafter\n";
+        assert!(matches!(
+            session
+                .save_note("A.md", changed, &old_file.revision)
+                .unwrap(),
+            SaveOutcome::Saved { .. }
+        ));
+        let new_analysis = crate::markdown::analyze(changed);
+        let new_fingerprints = crate::metadata::block_fingerprints("A.md", changed, &new_analysis);
+        assert_eq!(
+            session
+                .shared
+                .catalog
+                .identity_for(&new_fingerprints[paragraph_ordinal])
+                .unwrap(),
+            Some(identity)
+        );
+    }
+
+    #[test]
     fn a_rename_is_reported_as_a_rename_even_when_its_links_were_rewritten() {
         let dir = sample();
-        fs::write(dir.path().join("A note.md"), "# A\nsee [[A note]]").unwrap();
+        let source = "# A\nsee [[A note]]";
+        fs::write(dir.path().join("A note.md"), source).unwrap();
         let (_i, s, rx) = open(&dir);
+        let old_snapshot = crate::metadata::snapshot_block_identities("A note.md", source);
+        let paragraph_ordinal = old_snapshot
+            .fingerprints
+            .iter()
+            .position(|fingerprint| fingerprint.kind == "paragraph")
+            .unwrap();
+        let identity = s
+            .shared
+            .catalog
+            .mint_identity(&old_snapshot.fingerprints[paragraph_ordinal])
+            .unwrap();
         let r = s.rename("A note.md", "Moved/B note.md").unwrap();
         assert_eq!(r.rewritten, ["Moved/B note.md"]);
         let events = next(&rx);
@@ -804,6 +1100,17 @@ mod tests {
             "{events:?}"
         );
         assert_eq!(s.search("note", 10).unwrap()[0].path, "Moved/B note.md");
+        let moved = s.vault().read_note("Moved/B note.md").unwrap();
+        let moved_source = moved.text().unwrap();
+        let moved_snapshot =
+            crate::metadata::snapshot_block_identities("Moved/B note.md", moved_source);
+        assert_eq!(
+            s.shared
+                .catalog
+                .identity_for(&moved_snapshot.fingerprints[paragraph_ordinal])
+                .unwrap(),
+            Some(identity)
+        );
         s.undo_rename().unwrap();
         assert_eq!(
             fs::read_to_string(dir.path().join("A note.md")).unwrap(),

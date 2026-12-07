@@ -271,6 +271,11 @@ pub enum AnchorStatus {
 pub struct Block {
     pub ordinal: u32,
     pub kind: &'static str,
+    /// Structural parent by ordinal in this analysis; the index replaces it with the
+    /// catalog-minted parent ID.
+    pub parent_ordinal: Option<u32>,
+    /// Status character from a task marker such as `[x]`.
+    pub task_status: Option<char>,
     /// 1-based, inclusive.
     pub line_start: u32,
     pub line_end: u32,
@@ -523,7 +528,7 @@ pub fn analyze(source: &str) -> Analysis {
     let root = parse(&arena, source);
     let mut a = Analysis::default();
     let mut block_index: HashMap<*const comrak::nodes::AstNode<'_>, usize> = HashMap::new();
-    let mut headings: Vec<(u8, String)> = Vec::new();
+    let mut headings: Vec<(u8, String, usize)> = Vec::new();
     let mut seen_anchor: HashMap<String, ()> = HashMap::new();
     let mut set_anchor = |a: &mut Analysis, i: usize, name: &str| {
         let key = name.to_lowercase();
@@ -630,25 +635,40 @@ pub fn analyze(source: &str) -> Analysis {
             _ => {}
         }
         if addressable(node) {
+            let nearest_parent = node
+                .ancestors()
+                .skip(1)
+                .find_map(|ancestor| block_index.get(&(ancestor as *const _)).copied());
+            let mut parent =
+                nearest_parent.or_else(|| headings.last().map(|(_, _, ordinal)| *ordinal));
             let heading_path = if let NodeValue::Heading(h) = &data.value {
                 let mut text = String::new();
                 inline_text(node, &mut text);
-                headings.retain(|(level, _)| *level < h.level);
-                headings.push((h.level, text.trim().to_string()));
-                Some(
-                    headings
-                        .iter()
-                        .map(|(_, t)| t.as_str())
-                        .collect::<Vec<_>>()
-                        .join("#"),
-                )
+                headings.retain(|(level, _, _)| *level < h.level);
+                parent = nearest_parent.or_else(|| headings.last().map(|(_, _, ordinal)| *ordinal));
+                let text = text.trim().to_string();
+                let path = headings
+                    .iter()
+                    .map(|(_, t, _)| t.as_str())
+                    .chain(std::iter::once(text.as_str()))
+                    .collect::<Vec<_>>()
+                    .join("#");
+                headings.push((h.level, text, a.blocks.len()));
+                Some(path)
             } else {
                 None
             };
-            block_index.insert(node as *const _, a.blocks.len());
+            let ordinal = a.blocks.len();
+            block_index.insert(node as *const _, ordinal);
             a.blocks.push(Block {
-                ordinal: a.blocks.len() as u32,
+                ordinal: ordinal as u32,
                 kind: block_kind(&data.value).unwrap_or("block"),
+                parent_ordinal: parent.map(|i| i as u32),
+                task_status: if let NodeValue::TaskItem(task) = &data.value {
+                    Some(task.symbol.unwrap_or(' '))
+                } else {
+                    None
+                },
                 line_start: line,
                 line_end: data.sourcepos.end.line as u32,
                 byte_start: byte_offset(

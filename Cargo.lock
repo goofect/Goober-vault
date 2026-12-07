@@ -2269,6 +2269,8 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "ts-rs",
+ "unicode-normalization",
+ "uuid",
  "walkdir",
  "yaml-rust2",
 ]

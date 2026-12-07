@@ -2,6 +2,11 @@
 
 use std::path::Path;
 
+use notes_core::catalog::AppPropertyState;
+use notes_core::metadata::{
+    EffectiveProperty, MetadataDiagnostic, PropertyOrigin, PropertyPatch, PropertyTarget,
+    PropertyType,
+};
 use notes_core::{
     Backlink, BlockAnchor, Diagnostic, DiagnosticKind, EntryKind, HeadingAnchor, Hit, HitKind,
     LinkSuggestion, LinkTarget, NoteAnchors, NoteSource, NoteState, PropertyKey, RenameReport,
@@ -26,6 +31,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
     }
 
     export_all![
+        AppPropertyState,
         Backlink,
         BlockAnchor,
         CloseRequest,
@@ -33,6 +39,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         Diagnostic,
         DiagnosticKind,
         EmbedLoad,
+        EffectiveProperty,
         EntryKind,
         HeadingAnchor,
         Hit,
@@ -45,8 +52,13 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         OpenedVault,
         NoteSource,
         NoteState,
+        MetadataDiagnostic,
         RenderedNote,
         PropertyKey,
+        PropertyOrigin,
+        PropertyPatch,
+        PropertyTarget,
+        PropertyType,
         RenameReport,
         Revision,
         SaveOutcome,

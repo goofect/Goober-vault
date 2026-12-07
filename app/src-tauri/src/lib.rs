@@ -10,12 +10,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
+use notes_core::catalog::AppPropertyState;
+use notes_core::metadata::{EffectiveProperty, PropertyPatch, PropertyTarget};
 use notes_core::{
     Backlink, Diagnostic, EntryKind, LinkSuggestion, LinkTarget, NoteAnchors, NoteSource,
     NoteState, PropertyKey, RenameReport, RenderedNote, Revision, SaveOutcome, TagCount, TreeEntry,
     VaultEvent, VaultInfo, VaultSession,
 };
 use serde::Serialize;
+use serde_json::Value;
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate};
 use tauri::async_runtime::spawn_blocking;
 use tauri::ipc::Channel;
@@ -376,6 +379,81 @@ async fn note_save(
 ) -> HostResult<SaveOutcome> {
     let session = state.session()?;
     Ok(spawn_blocking(move || session.save_note(&path, &text, &base)).await??)
+}
+
+#[tauri::command]
+async fn property_effective(
+    block_id: String,
+    state: State<'_, AppState>,
+) -> HostResult<Vec<EffectiveProperty>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.effective_properties(&block_id)).await??)
+}
+
+#[tauri::command]
+async fn property_app(
+    entity: String,
+    key: String,
+    state: State<'_, AppState>,
+) -> HostResult<AppPropertyState> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.app_property(&entity, &key)).await??)
+}
+
+#[tauri::command]
+async fn property_app_set(
+    entity: String,
+    key: String,
+    value: Value,
+    expected_heads: Vec<String>,
+    state: State<'_, AppState>,
+) -> HostResult<AppPropertyState> {
+    let session = state.session()?;
+    Ok(
+        spawn_blocking(move || session.set_app_property(&entity, &key, value, &expected_heads))
+            .await??,
+    )
+}
+
+#[tauri::command]
+async fn property_app_resolve(
+    entity: String,
+    key: String,
+    value: Value,
+    competing_heads: Vec<String>,
+    state: State<'_, AppState>,
+) -> HostResult<AppPropertyState> {
+    let session = state.session()?;
+    Ok(
+        spawn_blocking(move || {
+            session.resolve_app_property(&entity, &key, value, &competing_heads)
+        })
+        .await??,
+    )
+}
+
+#[tauri::command]
+async fn property_patch(
+    path: String,
+    base: Revision,
+    target: PropertyTarget,
+    key: String,
+    patch: PropertyPatch,
+    state: State<'_, AppState>,
+) -> HostResult<SaveOutcome> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.patch_property(&path, &base, target, &key, patch)).await??)
+}
+
+#[tauri::command]
+async fn task_toggle(
+    path: String,
+    base: Revision,
+    block_id: String,
+    state: State<'_, AppState>,
+) -> HostResult<SaveOutcome> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.toggle_task(&path, &base, &block_id)).await??)
 }
 
 /// Stores conflict text in app data, outside the vault. Reading it does not remove it;
@@ -833,6 +911,12 @@ pub fn run(started: Instant) {
             note_read,
             note_check,
             note_save,
+            property_effective,
+            property_app,
+            property_app_set,
+            property_app_resolve,
+            property_patch,
+            task_toggle,
             draft_put,
             draft_list,
             draft_read,

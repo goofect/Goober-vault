@@ -4,7 +4,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { Backlink, CloseRequest, Diagnostic, EmbedLoad, Hit, HostError, LinkSuggestion, LinkTarget, Metrics, NoteAnchors, NoteSource, OpenedVault, NoteState, PropertyKey, RenameReport, Rendered, Revision, SaveOutcome, TagCount, TreeEntry, VaultEnvelope, VaultEvent, VaultInfo, VaultSnapshot } from "./types";
+import type { AppPropertyState, Backlink, CloseRequest, Diagnostic, EffectiveProperty, EmbedLoad, Hit, HostError, LinkSuggestion, LinkTarget, Metrics, NoteAnchors, NoteSource, OpenedVault, NoteState, PropertyKey, PropertyPatch, PropertyTarget, RenameReport, Rendered, Revision, SaveOutcome, TagCount, TreeEntry, VaultEnvelope, VaultEvent, VaultInfo, VaultSnapshot } from "./types";
 
 export type * from "./types";
 
@@ -56,6 +56,16 @@ export const host = {
   embedLoad: (target: string) => read<EmbedLoad | null>("embed_load", { target }),
   noteSave: (path: string, text: string, base: Revision) =>
     invoke<SaveOutcome>("note_save", { path, text, base }),
+  effectiveProperties: (blockId: string) => read<EffectiveProperty[]>("property_effective", { blockId }),
+  appProperty: (entity: string, key: string) => read<AppPropertyState>("property_app", { entity, key }),
+  setAppProperty: (entity: string, key: string, value: unknown, expectedHeads: string[]) =>
+    invoke<AppPropertyState>("property_app_set", { entity, key, value, expectedHeads }),
+  resolveAppProperty: (entity: string, key: string, value: unknown, competingHeads: string[]) =>
+    invoke<AppPropertyState>("property_app_resolve", { entity, key, value, competingHeads }),
+  propertyPatch: (path: string, base: Revision, target: PropertyTarget, key: string, patch: PropertyPatch) =>
+    invoke<SaveOutcome>("property_patch", { path, base, target, key, patch }),
+  taskToggle: (path: string, base: Revision, blockId: string) =>
+    invoke<SaveOutcome>("task_toggle", { path, base, blockId }),
   draftPut: (path: string, text: string) => invoke<void>("draft_put", { path, text }),
   draftList: () => invoke<string[]>("draft_list"),
   draftRead: (path: string) => invoke<string | null>("draft_read", { path }),

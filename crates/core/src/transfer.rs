@@ -1,0 +1,614 @@
+//! Read-only import, Obsidian export, and verified workspace backups.
+
+use std::collections::HashMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use walkdir::WalkDir;
+
+use crate::{Error, Result};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TransferItem {
+    pub path: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImportReport {
+    pub copied: Vec<String>,
+    pub skipped: Vec<TransferItem>,
+    pub renamed: Vec<(String, String)>,
+    pub mismatched: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupOptions {
+    pub schemas: bool,
+    pub catalog_and_modes: bool,
+    pub themes_and_rules: bool,
+    pub yrs_logs: bool,
+}
+
+impl Default for BackupOptions {
+    fn default() -> Self {
+        Self {
+            schemas: true,
+            catalog_and_modes: true,
+            themes_and_rules: true,
+            yrs_logs: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ManifestEntry {
+    pub path: String,
+    pub size: u64,
+    pub blake3: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupReport {
+    pub files: Vec<ManifestEntry>,
+    pub manifest_blake3: String,
+}
+
+fn io_error(path: &Path, source: io::Error) -> Error {
+    Error::Io {
+        path: path.to_path_buf(),
+        source,
+    }
+}
+
+fn rel_path(root: &Path, path: &Path) -> Option<String> {
+    let rel = path.strip_prefix(root).ok()?;
+    let parts: Option<Vec<&str>> = rel.components().map(|c| c.as_os_str().to_str()).collect();
+    Some(parts?.join("/"))
+}
+
+fn has_hidden_component(path: &str) -> bool {
+    path.split('/').any(|part| part.starts_with('.'))
+}
+
+fn exists_case_insensitive(dir: &Path, name: &str) -> io::Result<Option<PathBuf>> {
+    if !dir.exists() {
+        return Ok(None);
+    }
+    let wanted = name.to_lowercase();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_name().to_string_lossy().to_lowercase() == wanted {
+            return Ok(Some(entry.path()));
+        }
+    }
+    Ok(None)
+}
+
+fn imported_name(dir: &Path, name: &str) -> io::Result<String> {
+    let path = Path::new(name);
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(name);
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|e| format!(".{e}"))
+        .unwrap_or_default();
+    for n in 2u64.. {
+        let candidate = format!("{stem} (imported {n}){ext}");
+        if exists_case_insensitive(dir, &candidate)?.is_none() {
+            return Ok(candidate);
+        }
+    }
+    unreachable!()
+}
+
+fn file_hash(path: &Path) -> io::Result<(u64, String)> {
+    let mut file = File::open(path)?;
+    let mut hasher = blake3::Hasher::new();
+    let mut size = 0u64;
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        size += n as u64;
+    }
+    Ok((size, hasher.finalize().to_hex().to_string()))
+}
+
+/// Copies to an absent destination through a same-directory temporary file, then hashes
+/// the installed bytes. It never follows a source symlink or replaces a destination.
+fn safe_parent(root: &Path, relative_parent: &Path) -> io::Result<PathBuf> {
+    let mut current = root.to_path_buf();
+    for component in relative_parent.components() {
+        let std::path::Component::Normal(name) = component else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "destination path must stay inside its root",
+            ));
+        };
+        current.push(name);
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "destination path contains a symlink or non-folder",
+                ));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => fs::create_dir(&current)?,
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(current)
+}
+
+fn copy_verified(
+    source: &Path,
+    destination_root: &Path,
+    relative: &Path,
+) -> io::Result<(u64, String, bool)> {
+    let parent_rel = relative.parent().unwrap_or_else(|| Path::new(""));
+    let parent = safe_parent(destination_root, parent_rel)?;
+    let name = relative
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "destination has no name"))?;
+    let destination = parent.join(name);
+    let tmp = parent.join(format!(".transfer-{}.tmp", uuid::Uuid::new_v4()));
+    let result = (|| {
+        let mut input = File::open(source)?;
+        let mut output = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        let mut hasher = blake3::Hasher::new();
+        let mut size = 0u64;
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let n = input.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            output.write_all(&buf[..n])?;
+            hasher.update(&buf[..n]);
+            size += n as u64;
+        }
+        output.sync_all()?;
+        let source_hash = hasher.finalize().to_hex().to_string();
+        match fs::hard_link(&tmp, &destination) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),
+            Err(_) => {
+                let mut installed = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&destination)?;
+                let mut prepared = File::open(&tmp)?;
+                io::copy(&mut prepared, &mut installed)?;
+                installed.sync_all()?;
+            }
+        }
+        let (dest_size, dest_hash) = file_hash(&destination)?;
+        let matches = size == dest_size && source_hash == dest_hash;
+        Ok((size, source_hash, matches))
+    })();
+    let _ = fs::remove_file(tmp);
+    result
+}
+
+fn canonical_dir(path: &Path) -> Result<PathBuf> {
+    let canonical = path.canonicalize().map_err(|e| io_error(path, e))?;
+    if !canonical.is_dir() {
+        return Err(Error::Transfer(format!(
+            "{} is not a folder",
+            path.display()
+        )));
+    }
+    Ok(canonical)
+}
+
+fn destination_dir(source_root: &Path, path: &Path, must_be_new: bool) -> Result<PathBuf> {
+    let candidate = match fs::symlink_metadata(path) {
+        Ok(_) if must_be_new => return Err(Error::AlreadyExists(path.display().to_string())),
+        Ok(_) => canonical_dir(path)?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let parent = path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."));
+            let parent = parent.canonicalize().map_err(|e| io_error(parent, e))?;
+            let name = path
+                .file_name()
+                .ok_or_else(|| Error::Transfer("destination must name a new folder".into()))?;
+            let candidate = parent.join(name);
+            if candidate == source_root || candidate.starts_with(source_root) {
+                return Err(Error::Transfer(
+                    "the destination cannot be inside the source vault".into(),
+                ));
+            }
+            fs::create_dir(&candidate).map_err(|e| io_error(&candidate, e))?;
+            canonical_dir(&candidate)?
+        }
+        Err(error) => return Err(io_error(path, error)),
+    };
+    if candidate == source_root || candidate.starts_with(source_root) {
+        return Err(Error::Transfer(
+            "the destination cannot be inside the source vault".into(),
+        ));
+    }
+    Ok(candidate)
+}
+
+/// Copies an entire source vault into `destination`. The source is only read. Hidden files
+/// and `.obsidian` are copied too; symlinks are reported and never followed.
+pub fn import_vault(source: &Path, destination: &Path) -> Result<ImportReport> {
+    let source = canonical_dir(source)?;
+    let destination = destination_dir(&source, destination, false)?;
+    let mut report = ImportReport::default();
+    let mut mapped_dirs = HashMap::<String, PathBuf>::new();
+    for item in WalkDir::new(&source)
+        .follow_links(false)
+        .sort_by_file_name()
+        .into_iter()
+    {
+        let entry = match item {
+            Ok(entry) => entry,
+            Err(error) => {
+                report.skipped.push(TransferItem {
+                    path: error
+                        .path()
+                        .and_then(|p| rel_path(&source, p))
+                        .unwrap_or_default(),
+                    reason: error.to_string(),
+                });
+                continue;
+            }
+        };
+        if entry.depth() == 0 {
+            continue;
+        }
+        let Some(rel) = rel_path(&source, entry.path()) else {
+            report.skipped.push(TransferItem {
+                path: entry.path().display().to_string(),
+                reason: "path is not valid UTF-8".into(),
+            });
+            continue;
+        };
+        let metadata = match fs::symlink_metadata(entry.path()) {
+            Ok(m) => m,
+            Err(e) => {
+                report.skipped.push(TransferItem {
+                    path: rel,
+                    reason: e.to_string(),
+                });
+                continue;
+            }
+        };
+        if metadata.file_type().is_symlink() {
+            report.skipped.push(TransferItem {
+                path: rel,
+                reason: "symbolic links are not followed".into(),
+            });
+            continue;
+        }
+        let parent_rel = Path::new(&rel)
+            .parent()
+            .and_then(|p| p.to_str())
+            .unwrap_or("")
+            .replace('\\', "/");
+        let parent = if parent_rel.is_empty() {
+            destination.clone()
+        } else {
+            mapped_dirs
+                .get(&parent_rel)
+                .cloned()
+                .unwrap_or_else(|| destination.join(parent_rel))
+        };
+        let name = Path::new(&rel)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        if metadata.is_dir() {
+            let mut mapped_name = name.to_string();
+            if let Some(existing) =
+                exists_case_insensitive(&parent, name).map_err(|e| io_error(&parent, e))?
+            {
+                let existing_metadata =
+                    fs::symlink_metadata(&existing).map_err(|e| io_error(&existing, e))?;
+                if existing_metadata.is_dir() && !existing_metadata.file_type().is_symlink() {
+                    mapped_dirs.insert(rel, existing);
+                    continue;
+                }
+                mapped_name = imported_name(&parent, name).map_err(|e| io_error(&parent, e))?;
+            }
+            let output = parent.join(&mapped_name);
+            fs::create_dir(&output).map_err(|e| io_error(&output, e))?;
+            if mapped_name != name {
+                report.renamed.push((
+                    rel.clone(),
+                    output
+                        .strip_prefix(&destination)
+                        .unwrap_or(&output)
+                        .to_string_lossy()
+                        .replace('\\', "/"),
+                ));
+            }
+            mapped_dirs.insert(rel, output);
+        } else if metadata.is_file() {
+            let mut mapped_name = name.to_string();
+            if exists_case_insensitive(&parent, name)
+                .map_err(|e| io_error(&parent, e))?
+                .is_some()
+            {
+                mapped_name = imported_name(&parent, name).map_err(|e| io_error(&parent, e))?;
+            }
+            let output = parent.join(&mapped_name);
+            let output_rel = output.strip_prefix(&destination).unwrap_or(&output);
+            match copy_verified(entry.path(), &destination, output_rel) {
+                Ok((_, _, true)) => {
+                    let new_rel = output
+                        .strip_prefix(&destination)
+                        .unwrap_or(&output)
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    report.copied.push(new_rel.clone());
+                    if mapped_name != name {
+                        report.renamed.push((rel, new_rel));
+                    }
+                }
+                Ok(_) => report.mismatched.push(rel),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                    report.skipped.push(TransferItem {
+                        path: rel,
+                        reason: "destination name was taken during copy".into(),
+                    })
+                }
+                Err(e) => report.skipped.push(TransferItem {
+                    path: rel,
+                    reason: e.to_string(),
+                }),
+            }
+        }
+    }
+    report.copied.sort();
+    report.skipped.sort_by(|a, b| a.path.cmp(&b.path));
+    report.renamed.sort_by(|a, b| a.0.cmp(&b.0));
+    report.mismatched.sort();
+    Ok(report)
+}
+
+/// Exports Markdown notes only. Authored anchors remain in their original text;
+/// `.notes-app/`, attachments, and other hidden files are omitted.
+pub fn export_obsidian(vault: &Path, destination: &Path) -> Result<ImportReport> {
+    let vault = canonical_dir(vault)?;
+    let destination = destination_dir(&vault, destination, false)?;
+    let mut report = ImportReport::default();
+    for item in WalkDir::new(&vault)
+        .follow_links(false)
+        .sort_by_file_name()
+        .into_iter()
+    {
+        let entry = match item {
+            Ok(e) => e,
+            Err(e) => {
+                report.skipped.push(TransferItem {
+                    path: e
+                        .path()
+                        .and_then(|p| rel_path(&vault, p))
+                        .unwrap_or_default(),
+                    reason: e.to_string(),
+                });
+                continue;
+            }
+        };
+        if entry.depth() == 0 {
+            continue;
+        }
+        let Some(rel) = rel_path(&vault, entry.path()) else {
+            continue;
+        };
+        if has_hidden_component(&rel) {
+            continue;
+        }
+        let meta = match fs::symlink_metadata(entry.path()) {
+            Ok(m) => m,
+            Err(e) => {
+                report.skipped.push(TransferItem {
+                    path: rel,
+                    reason: e.to_string(),
+                });
+                continue;
+            }
+        };
+        if meta.file_type().is_symlink() {
+            report.skipped.push(TransferItem {
+                path: rel,
+                reason: "symbolic links are not followed".into(),
+            });
+            continue;
+        }
+        if meta.is_dir() {
+            continue;
+        }
+        if !meta.is_file()
+            || !Path::new(&rel)
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("md"))
+        {
+            continue;
+        }
+        match copy_verified(entry.path(), &destination, Path::new(&rel)) {
+            Ok((_, _, true)) => report.copied.push(rel),
+            Ok(_) => report.mismatched.push(rel),
+            Err(e) => report.skipped.push(TransferItem {
+                path: rel,
+                reason: e.to_string(),
+            }),
+        }
+    }
+    Ok(report)
+}
+
+fn selected_backup_path(path: &str, options: BackupOptions) -> bool {
+    path.starts_with(".notes-app/") && {
+        let tail = &path[".notes-app/".len()..];
+        let top = tail.split('/').next().unwrap_or("");
+        match top {
+            "schemas" => options.schemas,
+            "catalog" | "modes" => options.catalog_and_modes,
+            "themes" | "rules" => options.themes_and_rules,
+            "yrs" | "materializations" => options.yrs_logs,
+            _ => false,
+        }
+    }
+}
+
+/// Writes a selected workspace backup into a new destination folder and verifies every
+/// copied file against a BLAKE3 manifest after the writes finish.
+pub fn backup_workspace(
+    vault: &Path,
+    destination: &Path,
+    options: BackupOptions,
+) -> Result<BackupReport> {
+    let vault = canonical_dir(vault)?;
+    let destination = destination_dir(&vault, destination, true)?;
+    let mut files = Vec::new();
+    let notes_app = vault.join(".notes-app");
+    let notes_app_metadata = match fs::symlink_metadata(&notes_app) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            return Err(Error::Transfer(".notes-app must be a real folder".into()));
+        }
+        Ok(metadata) => Some(metadata),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(io_error(&notes_app, error)),
+    };
+    for item in notes_app_metadata
+        .map(|_| {
+            WalkDir::new(&notes_app)
+                .follow_links(false)
+                .sort_by_file_name()
+                .into_iter()
+        })
+        .into_iter()
+        .flatten()
+    {
+        let entry = match item {
+            Ok(e) => e,
+            Err(e) => return Err(Error::Transfer(e.to_string())),
+        };
+        if entry.depth() == 0 || !entry.file_type().is_file() {
+            continue;
+        }
+        let Some(rel) = rel_path(&vault, entry.path()) else {
+            continue;
+        };
+        if !selected_backup_path(&rel, options) {
+            continue;
+        }
+        let out = destination.join(&rel);
+        let (size, hash, matches) = copy_verified(entry.path(), &destination, Path::new(&rel))
+            .map_err(|e| io_error(&out, e))?;
+        if !matches {
+            return Err(Error::Transfer(format!(
+                "BLAKE3 verification failed for {rel}"
+            )));
+        }
+        files.push(ManifestEntry {
+            path: rel,
+            size,
+            blake3: hash,
+        });
+    }
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    let manifest = serde_json::to_vec_pretty(&files).map_err(|e| Error::Transfer(e.to_string()))?;
+    let manifest_path = destination.join("manifest.json");
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&manifest_path)
+        .and_then(|mut f| {
+            f.write_all(&manifest)?;
+            f.sync_all()
+        })
+        .map_err(|e| io_error(&manifest_path, e))?;
+    for entry in &files {
+        let path = destination.join(&entry.path);
+        let (size, hash) = file_hash(&path).map_err(|e| io_error(&path, e))?;
+        if size != entry.size || hash != entry.blake3 {
+            return Err(Error::Transfer(format!(
+                "BLAKE3 verification failed for {}",
+                entry.path
+            )));
+        }
+    }
+    Ok(BackupReport {
+        files,
+        manifest_blake3: blake3::hash(&manifest).to_hex().to_string(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn import_preserves_hidden_files_and_never_follows_symlinks_or_overwrites() {
+        use std::os::unix::fs::symlink;
+        let source = tempfile::tempdir().unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        fs::create_dir_all(source.path().join(".obsidian")).unwrap();
+        fs::write(source.path().join(".obsidian/app.json"), "keep").unwrap();
+        fs::write(source.path().join(".hidden"), "hidden").unwrap();
+        fs::write(source.path().join("note.md"), "source").unwrap();
+        fs::write(dest.path().join("note.md"), "existing").unwrap();
+        symlink(
+            source.path().join("note.md"),
+            source.path().join("alias.md"),
+        )
+        .unwrap();
+        let report = import_vault(source.path(), dest.path()).unwrap();
+        assert_eq!(fs::read(dest.path().join("note.md")).unwrap(), b"existing");
+        assert_eq!(
+            fs::read(dest.path().join("note (imported 2).md")).unwrap(),
+            b"source"
+        );
+        assert_eq!(
+            fs::read(dest.path().join(".obsidian/app.json")).unwrap(),
+            b"keep"
+        );
+        assert_eq!(fs::read(dest.path().join(".hidden")).unwrap(), b"hidden");
+        assert_eq!(report.skipped.len(), 1);
+    }
+
+    #[test]
+    fn obsidian_export_excludes_app_data_and_backup_verifies_manifest() {
+        let vault = tempfile::tempdir().unwrap();
+        fs::create_dir_all(vault.path().join(".notes-app/schemas")).unwrap();
+        fs::write(vault.path().join("note.md"), "# note ^anchor").unwrap();
+        fs::write(vault.path().join(".notes-app/schemas/a.json"), "{}").unwrap();
+        fs::write(vault.path().join(".notes-app/hidden.md"), "app metadata").unwrap();
+        let export = tempfile::tempdir().unwrap();
+        export_obsidian(vault.path(), export.path()).unwrap();
+        assert!(export.path().join("note.md").exists());
+        assert!(!export.path().join(".notes-app").exists());
+        assert!(!export.path().join(".notes-app/hidden.md").exists());
+        let backup_parent = tempfile::tempdir().unwrap();
+        let backup = backup_parent.path().join("backup");
+        let report = backup_workspace(vault.path(), &backup, BackupOptions::default()).unwrap();
+        assert_eq!(report.files.len(), 1);
+        assert!(backup.join("manifest.json").exists());
+    }
+
+    #[test]
+    fn backup_of_a_vault_without_app_data_is_an_empty_verified_backup() {
+        let vault = tempfile::tempdir().unwrap();
+        let parent = tempfile::tempdir().unwrap();
+        let destination = parent.path().join("backup");
+        let report =
+            backup_workspace(vault.path(), &destination, BackupOptions::default()).unwrap();
+        assert!(report.files.is_empty());
+        assert!(destination.join("manifest.json").exists());
+    }
+}

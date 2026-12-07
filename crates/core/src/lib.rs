@@ -3,15 +3,19 @@
 //! This crate has no dependency on Tauri or a window. Vault files remain the source of
 //! truth; its SQLite index is rebuildable derived state stored outside the vault.
 
+pub mod catalog;
 pub mod census;
 pub mod error;
+pub mod formula;
 pub mod index;
 pub mod markdown;
+pub mod metadata;
 pub mod note;
 pub mod obsidian;
 pub mod ops;
 pub mod search;
 pub mod session;
+pub mod transfer;
 pub mod vault;
 
 pub use error::{Error, Result};

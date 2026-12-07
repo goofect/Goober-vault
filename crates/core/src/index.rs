@@ -18,7 +18,7 @@
 //! deleting the index. `Index::rebuild` clears every table in place and re-syncs from the
 //! vault, so readers keep a valid connection throughout.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -27,12 +27,19 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 use serde::Serialize;
+use serde_json::Value;
 use ts_rs::TS;
 
-use crate::Result;
+use crate::catalog::{AppPropertyEntry, Catalog};
 use crate::markdown::{Analysis, AnchorStatus, LinkKind, analyze, link_name};
+use crate::metadata::{
+    EffectiveProperty, ExtractedProperty, FieldSchema, PropertyOrigin, PropertyType,
+    ResolvedSchema, SchemaRegistry, block_fingerprints, extract_properties,
+    resolve_effective_properties,
+};
 use crate::note::{NoteFile, Revision};
 use crate::vault::{Diagnostic, DiagnosticKind, EntryKind, TreeEntry, Vault};
+use crate::{Error, Result};
 
 /// One indexed link that resolves to a note, without loading either note body.
 #[derive(Debug, Clone, Serialize, TS)]
@@ -93,7 +100,7 @@ pub struct PropertyKey {
 }
 
 /// Bump when the schema changes; an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 4;
 /// Notes read and parsed in parallel per step, so only this many bodies are in memory.
 const CHUNK: usize = 16;
 /// How long either side waits on a lock before giving up with a retryable error.
@@ -113,9 +120,12 @@ CREATE TABLE files(
   frontmatter_json TEXT            -- the same data as a JSON tree, NULL if the YAML is invalid
 );
 CREATE TABLE blocks(
+  block_id TEXT NOT NULL UNIQUE,  -- durable identity minted in the vault catalog
   file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  parent_id TEXT REFERENCES blocks(block_id) DEFERRABLE INITIALLY DEFERRED,
   ordinal INTEGER NOT NULL,        -- location
   kind TEXT NOT NULL,
+  task_status TEXT,
   line_start INTEGER NOT NULL,     -- location (1-based, inclusive)
   line_end INTEGER NOT NULL,
   byte_start INTEGER NOT NULL,     -- location: exact source range, end exclusive,
@@ -126,6 +136,12 @@ CREATE TABLE blocks(
   PRIMARY KEY(file_id, ordinal)
 );
 CREATE INDEX blocks_by_anchor ON blocks(file_id, anchor COLLATE NOCASE) WHERE anchor IS NOT NULL;
+CREATE INDEX blocks_by_id ON blocks(block_id);
+CREATE INDEX blocks_by_parent ON blocks(parent_id);
+CREATE TABLE block_aliases(alias_id TEXT PRIMARY KEY, canonical_id TEXT NOT NULL);
+CREATE VIEW block_resolution AS
+  SELECT block_id AS ref_id, block_id, file_id FROM blocks
+  UNION ALL SELECT a.alias_id, b.block_id, b.file_id FROM block_aliases a JOIN blocks b ON b.block_id=a.canonical_id;
 CREATE TABLE links(
   file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
   ordinal INTEGER NOT NULL,
@@ -135,6 +151,83 @@ CREATE TABLE links(
   PRIMARY KEY(file_id, ordinal)
 );
 CREATE INDEX links_by_target ON links(target);
+CREATE TABLE properties(
+  property_id INTEGER PRIMARY KEY,
+  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  block_id TEXT REFERENCES blocks(block_id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  origin TEXT NOT NULL CHECK(origin IN ('frontmatter','line','span','catalog')),
+  value_type TEXT NOT NULL CHECK(value_type IN ('text','number','boolean','date','datetime','link','enum','list')),
+  value_text TEXT,
+  value_num REAL,
+  value_json TEXT CHECK(value_json IS NULL OR json_valid(value_json)),
+  span_start INTEGER,
+  span_end INTEGER,
+  conflict INTEGER NOT NULL DEFAULT 0 CHECK(conflict IN (0,1)),
+  CHECK((span_start IS NULL)=(span_end IS NULL))
+);
+CREATE INDEX properties_by_block ON properties(block_id,key);
+CREATE INDEX properties_by_file ON properties(file_id,key) WHERE block_id IS NULL;
+CREATE TABLE field_rules(
+  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  value_type TEXT NOT NULL,
+  merge_mode TEXT NOT NULL DEFAULT 'nearest' CHECK(merge_mode IN ('nearest','union')),
+  storage TEXT NOT NULL DEFAULT 'markdown' CHECK(storage IN ('markdown','app')),
+  schema_id TEXT,
+  PRIMARY KEY(file_id,key)
+) WITHOUT ROWID;
+CREATE TABLE metadata_diagnostics(
+  diagnostic_id INTEGER PRIMARY KEY,
+  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  block_id TEXT,
+  property_id INTEGER,
+  code TEXT NOT NULL,
+  severity TEXT NOT NULL CHECK(severity IN ('error','warning','info')),
+  message TEXT NOT NULL,
+  span_start INTEGER,
+  span_end INTEGER
+);
+CREATE TABLE metadata_state(key TEXT PRIMARY KEY,value TEXT NOT NULL) WITHOUT ROWID;
+CREATE VIEW block_ancestry AS
+  WITH RECURSIVE walk(block_id,ancestor_id,depth) AS (
+    SELECT block_id,block_id,0 FROM blocks
+    UNION ALL
+    SELECT w.block_id,b.parent_id,w.depth+1 FROM walk w JOIN blocks b ON b.block_id=w.ancestor_id
+      WHERE b.parent_id IS NOT NULL AND w.depth<256
+  ) SELECT block_id,ancestor_id,depth FROM walk;
+CREATE VIEW property_candidates AS
+  SELECT a.block_id AS target_id,p.key,p.property_id,a.depth FROM block_ancestry a JOIN properties p ON p.block_id=a.ancestor_id
+  UNION ALL
+  SELECT b.block_id,p.key,p.property_id,1+(SELECT MAX(x.depth) FROM block_ancestry x WHERE x.block_id=b.block_id)
+    FROM blocks b JOIN properties p ON p.file_id=b.file_id AND p.block_id IS NULL;
+CREATE VIEW effective_properties AS
+  WITH ranked AS (
+    SELECT c.target_id,c.key,c.property_id,c.depth,
+      ROW_NUMBER() OVER(PARTITION BY c.target_id,c.key ORDER BY c.depth,p.conflict DESC,p.property_id) AS rn
+    FROM property_candidates c JOIN properties p ON p.property_id=c.property_id
+  )
+  SELECT r.target_id,r.key,p.value_type,
+    CASE WHEN p.conflict=1 THEN NULL ELSE p.value_text END AS value_text,
+    CASE WHEN p.conflict=1 THEN NULL ELSE p.value_num END AS value_num,
+    CASE WHEN p.conflict=1 THEN NULL ELSE p.value_json END AS value_json,
+    p.block_id AS source_block_id,p.origin,r.depth AS inheritance_depth,p.conflict AS has_conflict
+  FROM ranked r JOIN properties p ON p.property_id=r.property_id WHERE r.rn=1;
+CREATE TABLE tasks(
+  block_id TEXT PRIMARY KEY REFERENCES blocks(block_id) ON DELETE CASCADE,
+  status_char TEXT NOT NULL,
+  done INTEGER NOT NULL CHECK(done IN (0,1)),
+  counts INTEGER NOT NULL DEFAULT 1 CHECK(counts IN (0,1)),
+  CHECK(counts=1 OR done=0)
+);
+CREATE VIEW block_task_rollup AS
+  SELECT a.ancestor_id AS block_id,SUM(t.counts) AS task_count,SUM(t.done) AS completed_task_count,
+    CASE WHEN SUM(t.counts)=0 THEN NULL ELSE 1.0*SUM(t.done)/SUM(t.counts) END AS task_progress
+  FROM block_ancestry a JOIN tasks t ON t.block_id=a.block_id GROUP BY a.ancestor_id;
+CREATE VIEW file_task_rollup AS
+  SELECT b.file_id,SUM(t.counts) AS task_count,SUM(t.done) AS completed_task_count,
+    CASE WHEN SUM(t.counts)=0 THEN NULL ELSE 1.0*SUM(t.done)/SUM(t.counts) END AS task_progress
+  FROM tasks t JOIN blocks b ON b.block_id=t.block_id GROUP BY b.file_id;
 CREATE TABLE tags(
   file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
   tag TEXT NOT NULL,               -- as written, without '#'
@@ -394,13 +487,21 @@ fn json_key_path(key: &str) -> String {
 }
 
 /// Writes everything the index knows about one note, replacing what was there.
+#[derive(Clone, Copy)]
+struct NoteWriteOptions<'a> {
+    block_ids: &'a [String],
+    app_properties: &'a HashMap<String, Vec<AppPropertyEntry>>,
+    schemas: &'a SchemaRegistry,
+    lossy: bool,
+}
+
 fn write_note(
     tx: &Transaction<'_>,
     id: Option<i64>,
     entry: &TreeEntry,
     file: &NoteFile,
     analysis: &Analysis,
-    lossy: bool,
+    options: NoteWriteOptions<'_>,
 ) -> rusqlite::Result<i64> {
     let fm = analysis.frontmatter.as_ref();
     let fm_raw = fm.map(|f| f.raw.as_str());
@@ -419,13 +520,16 @@ fn write_note(
                     r.mtime_ms.map(|m| m as i64),
                     r.hash,
                     title,
-                    lossy,
+                    options.lossy,
                     fm_raw,
                     fm_json,
                     title.to_lowercase()
                 ],
             )?;
             tx.execute("DELETE FROM blocks WHERE file_id=?1", [id])?;
+            tx.execute("DELETE FROM properties WHERE file_id=?1", [id])?;
+            tx.execute("DELETE FROM metadata_diagnostics WHERE file_id=?1", [id])?;
+            tx.execute("DELETE FROM field_rules WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM tags WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM aliases WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM links WHERE file_id=?1", [id])?;
@@ -437,7 +541,7 @@ fn write_note(
             tx.execute(
                 "INSERT INTO files(path, size, mtime_ms, hash, title, lossy, frontmatter_raw, frontmatter_json, title_key)
                  VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                params![entry.path, r.size as i64, r.mtime_ms.map(|m| m as i64), r.hash, title, lossy, fm_raw, fm_json, title.to_lowercase()],
+                params![entry.path, r.size as i64, r.mtime_ms.map(|m| m as i64), r.hash, title, options.lossy, fm_raw, fm_json, title.to_lowercase()],
             )?;
             tx.last_insert_rowid()
         }
@@ -448,18 +552,33 @@ fn write_note(
     )?;
 
     let mut stmt = tx.prepare_cached(
-        "INSERT INTO blocks(file_id, ordinal, kind, line_start, line_end, byte_start, byte_end, anchor, anchor_status, heading_path)
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        "INSERT INTO blocks(block_id, file_id, parent_id, ordinal, kind, task_status, line_start, line_end, byte_start, byte_end, anchor, anchor_status, heading_path)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
     )?;
     for b in &analysis.blocks {
+        let kind = if b.task_status.is_some() {
+            "task"
+        } else {
+            b.kind
+        };
         let status = b.anchor_status.map(|s| match s {
             AnchorStatus::Primary => "primary",
             AnchorStatus::Duplicate => "duplicate",
         });
+        let parent_id = b
+            .parent_ordinal
+            .and_then(|ordinal| options.block_ids.get(ordinal as usize));
         stmt.execute(params![
+            options
+                .block_ids
+                .get(b.ordinal as usize)
+                .map(String::as_str)
+                .unwrap_or(""),
             id,
+            parent_id,
             b.ordinal,
-            b.kind,
+            kind,
+            b.task_status.map(|c| c.to_string()),
             b.line_start,
             b.line_end,
             b.byte_start,
@@ -468,6 +587,163 @@ fn write_note(
             status,
             b.heading_path
         ])?;
+    }
+    let source = file.text();
+    if let Some(source) = source {
+        let mut metadata = extract_properties(source, analysis, options.block_ids);
+        for (ordinal, block_id) in options.block_ids.iter().enumerate() {
+            for entry in options.app_properties.get(block_id).into_iter().flatten() {
+                let value = entry.state.value.clone().unwrap_or(Value::Null);
+                metadata
+                    .properties
+                    .push(crate::metadata::ExtractedProperty {
+                        block_id: Some(block_id.clone()),
+                        block_ordinal: Some(ordinal as u32),
+                        key: entry.key.clone(),
+                        origin: PropertyOrigin::Catalog,
+                        value_type: crate::metadata::property_type(&value),
+                        value,
+                        value_span: None,
+                        remove_span: crate::metadata::ByteSpan { start: 0, end: 0 },
+                        conflicted: entry.state.conflicted,
+                    });
+            }
+        }
+        let mut origins = HashMap::<String, (bool, bool)>::new();
+        for property in &metadata.properties {
+            let seen = origins.entry(property.key.to_lowercase()).or_default();
+            if property.origin == PropertyOrigin::Catalog {
+                seen.1 = true;
+            } else {
+                seen.0 = true;
+            }
+        }
+        for property in &mut metadata.properties {
+            if origins
+                .get(&property.key.to_lowercase())
+                .is_some_and(|(markdown, catalog)| *markdown && *catalog)
+            {
+                property.conflicted = true;
+            }
+        }
+        let resolved = options.schemas.resolve(&entry.path, &metadata.properties);
+        let mut stmt=tx.prepare_cached("INSERT INTO properties(file_id,block_id,key,origin,value_type,value_text,value_num,value_json,span_start,span_end,conflict) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)")?;
+        for p in &metadata.properties {
+            let origin = match p.origin {
+                crate::metadata::PropertyOrigin::Frontmatter => "frontmatter",
+                crate::metadata::PropertyOrigin::Line => "line",
+                crate::metadata::PropertyOrigin::Span => "span",
+                crate::metadata::PropertyOrigin::Catalog => "catalog",
+            };
+            let mut property_type = p.value_type;
+            if resolved
+                .fields
+                .get(&p.key)
+                .is_some_and(|field| !field.enum_values.is_empty())
+            {
+                property_type = PropertyType::Enum;
+            }
+            let value_type = match property_type {
+                PropertyType::Text => "text",
+                PropertyType::Number => "number",
+                PropertyType::Boolean => "boolean",
+                PropertyType::Date => "date",
+                PropertyType::Datetime => "datetime",
+                PropertyType::Link => "link",
+                PropertyType::Enum => "enum",
+                PropertyType::List => "list",
+            };
+            let value_text = p
+                .value
+                .as_str()
+                .map(str::to_string)
+                .or_else(|| p.value.as_bool().map(|v| v.to_string()));
+            let value_num = p.value.as_f64();
+            let value_json = matches!(property_type, PropertyType::List | PropertyType::Link)
+                .then(|| p.value.to_string());
+            stmt.execute(params![
+                id,
+                p.block_id,
+                p.key,
+                origin,
+                value_type,
+                value_text,
+                value_num,
+                value_json,
+                p.value_span.as_ref().map(|s| s.start),
+                p.value_span.as_ref().map(|s| s.end),
+                p.conflicted
+            ])?;
+        }
+        drop(stmt);
+        let mut stmt=tx.prepare_cached("INSERT INTO metadata_diagnostics(file_id,block_id,code,severity,message,span_start,span_end) VALUES(?1,?2,?3,'warning',?4,?5,?6)")?;
+        for d in &metadata.diagnostics {
+            stmt.execute(params![
+                id,
+                d.block_id,
+                d.code,
+                d.message,
+                d.span.as_ref().map(|s| s.start),
+                d.span.as_ref().map(|s| s.end)
+            ])?;
+        }
+        let mut rule_stmt=tx.prepare_cached("INSERT INTO field_rules(file_id,key,value_type,merge_mode,storage,schema_id) VALUES(?1,?2,?3,?4,?5,?6)")?;
+        for (key, field) in &resolved.fields {
+            let value_type = match field.value_type.unwrap_or(PropertyType::Text) {
+                PropertyType::Text => "text",
+                PropertyType::Number => "number",
+                PropertyType::Boolean => "boolean",
+                PropertyType::Date => "date",
+                PropertyType::Datetime => "datetime",
+                PropertyType::Link => "link",
+                PropertyType::Enum => "enum",
+                PropertyType::List => "list",
+            };
+            let merge = if field.merge == "union" {
+                "union"
+            } else {
+                "nearest"
+            };
+            let storage = if field.storage == "app" {
+                "app"
+            } else {
+                "markdown"
+            };
+            rule_stmt.execute(params![
+                id,
+                key,
+                value_type,
+                merge,
+                storage,
+                resolved.field_sources.get(key)
+            ])?;
+        }
+        drop(rule_stmt);
+        let validation_diagnostics = options.schemas.validate(&resolved, &metadata);
+        let schema_diagnostics = resolved
+            .diagnostics
+            .iter()
+            .chain(validation_diagnostics.iter())
+            .collect::<Vec<_>>();
+        let mut diag_stmt=tx.prepare_cached("INSERT INTO metadata_diagnostics(file_id,code,severity,message) VALUES(?1,?2,'warning',?3)")?;
+        for diagnostic in schema_diagnostics {
+            diag_stmt.execute(params![id, diagnostic.code, diagnostic.message])?;
+        }
+    }
+    let mut stmt = tx
+        .prepare_cached("INSERT INTO tasks(block_id,status_char,done,counts) VALUES(?1,?2,?3,1)")?;
+    for block in &analysis.blocks {
+        if let Some(status) = block.task_status {
+            stmt.execute(params![
+                options
+                    .block_ids
+                    .get(block.ordinal as usize)
+                    .map(String::as_str)
+                    .unwrap_or(""),
+                status.to_string(),
+                matches!(status, 'x' | 'X')
+            ])?;
+        }
     }
     let mut stmt = tx.prepare_cached(
         "INSERT INTO links(file_id, ordinal, target, kind, line) VALUES(?1, ?2, ?3, ?4, ?5)",
@@ -496,7 +772,7 @@ fn write_note(
     let mut stmt = tx.prepare_cached(
         "INSERT INTO file_diagnostics(file_id, kind, message) VALUES(?1, ?2, ?3)",
     )?;
-    if lossy {
+    if options.lossy {
         stmt.execute(params![
             id,
             DiagnosticKind::NotUtf8.as_str(),
@@ -507,6 +783,49 @@ fn write_note(
         stmt.execute(params![id, kind.as_str(), message])?;
     }
     Ok(id)
+}
+
+fn renamed_file_by_identity(
+    tx: &Transaction<'_>,
+    gone: &[(String, Row)],
+    block_ids: &[String],
+) -> rusqlite::Result<Option<usize>> {
+    if block_ids.is_empty() || gone.is_empty() {
+        return Ok(None);
+    }
+    let current = block_ids.iter().map(String::as_str).collect::<HashSet<_>>();
+    let mut stmt = tx.prepare_cached("SELECT block_id FROM blocks WHERE file_id=?1")?;
+    let mut best = 0usize;
+    let mut candidate = None;
+    let mut tied = false;
+    for (index, (_, row)) in gone.iter().enumerate() {
+        let old_ids = stmt.query_map([row.id], |record| record.get::<_, String>(0))?;
+        let mut overlap = 0usize;
+        for id in old_ids {
+            if current.contains(id?.as_str()) {
+                overlap += 1;
+            }
+        }
+        if overlap > best {
+            best = overlap;
+            candidate = Some(index);
+            tied = false;
+        } else if overlap > 0 && overlap == best {
+            tied = true;
+        }
+    }
+    Ok((best > 0 && !tied).then_some(candidate).flatten())
+}
+
+fn legacy_identity_ids(fingerprints: &[crate::catalog::BlockFingerprint]) -> Result<Vec<String>> {
+    fingerprints
+        .iter()
+        .map(|fingerprint| {
+            let encoded =
+                serde_json::to_vec(fingerprint).map_err(|e| Error::Catalog(e.to_string()))?;
+            Ok(format!("legacy:{}", blake3::hash(&encoded).to_hex()))
+        })
+        .collect()
 }
 
 impl Index {
@@ -564,9 +883,23 @@ impl Index {
         self.prepare_rebuild(vault)?.commit()
     }
 
+    pub fn rebuild_with_catalog(&mut self, vault: &Vault, catalog: &Catalog) -> Result<SyncReport> {
+        self.prepare_rebuild_with_catalog(vault, catalog)?.commit()
+    }
+
     /// A rebuild, ready to commit.
     pub fn prepare_rebuild(&mut self, vault: &Vault) -> Result<PendingSync<'_>> {
-        let mut pending = self.prepare(vault, SyncScope::Full, true)?;
+        let mut pending = self.prepare(vault, SyncScope::Full, true, None)?;
+        pending.report.rebuilt = Some("rebuild requested".into());
+        Ok(pending)
+    }
+
+    pub fn prepare_rebuild_with_catalog(
+        &mut self,
+        vault: &Vault,
+        catalog: &Catalog,
+    ) -> Result<PendingSync<'_>> {
+        let mut pending = self.prepare(vault, SyncScope::Full, true, Some(catalog))?;
         pending.report.rebuilt = Some("rebuild requested".into());
         Ok(pending)
     }
@@ -576,18 +909,32 @@ impl Index {
         self.sync_scoped(vault, SyncScope::Full)
     }
 
+    pub fn sync_with_catalog(&mut self, vault: &Vault, catalog: &Catalog) -> Result<SyncReport> {
+        self.prepare(vault, SyncScope::Full, false, Some(catalog))?
+            .commit()
+    }
+
     /// Brings the index in line with the vault. Notes are streamed through BLAKE3 as the
     /// scope says; bodies are loaded and parsed only when the hash changes, in bounded
     /// batches.
     pub fn sync_scoped(&mut self, vault: &Vault, scope: SyncScope<'_>) -> Result<SyncReport> {
-        self.prepare(vault, scope, false)?.commit()
+        self.prepare(vault, scope, false, None)?.commit()
     }
 
     /// A sync, written but not committed: readers keep seeing the index as it was until
     /// `commit`, so the caller can publish it together with the matching vault snapshot.
     /// Dropping it rolls everything back.
     pub fn prepare_sync(&mut self, vault: &Vault, scope: SyncScope<'_>) -> Result<PendingSync<'_>> {
-        self.prepare(vault, scope, false)
+        self.prepare(vault, scope, false, None)
+    }
+
+    pub fn prepare_sync_with_catalog(
+        &mut self,
+        vault: &Vault,
+        scope: SyncScope<'_>,
+        catalog: &Catalog,
+    ) -> Result<PendingSync<'_>> {
+        self.prepare(vault, scope, false, Some(catalog))
     }
 
     fn prepare(
@@ -595,7 +942,65 @@ impl Index {
         vault: &Vault,
         scope: SyncScope<'_>,
         clear: bool,
+        catalog: Option<&Catalog>,
     ) -> Result<PendingSync<'_>> {
+        if let Some(catalog) = catalog {
+            catalog.refresh()?;
+            catalog.observe_schema_versions()?;
+        }
+        let schemas = SchemaRegistry::load(vault.root())?;
+        let app_property_entries = if let Some(catalog) = catalog {
+            catalog
+                .all_app_properties()
+                .into_iter()
+                .map(|mut entry| {
+                    entry.entity = catalog.resolve_identity(&entry.entity)?;
+                    Ok(entry)
+                })
+                .collect::<Result<Vec<_>>>()?
+        } else {
+            Vec::new()
+        };
+        let mut app_properties = HashMap::<String, Vec<AppPropertyEntry>>::new();
+        for entry in app_property_entries.iter().cloned() {
+            app_properties
+                .entry(entry.entity.clone())
+                .or_default()
+                .push(entry);
+        }
+        let app_property_hash = blake3::hash(
+            &serde_json::to_vec(&app_property_entries)
+                .map_err(|error| Error::Catalog(error.to_string()))?,
+        )
+        .to_hex()
+        .to_string();
+        let previous_schema_hash: Option<String> = if clear {
+            None
+        } else {
+            self.conn
+                .query_row(
+                    "SELECT value FROM metadata_state WHERE key='schema_hash'",
+                    [],
+                    |r| r.get(0),
+                )
+                .optional()?
+        };
+        let schemas_changed =
+            clear || previous_schema_hash.as_deref() != Some(schemas.content_hash.as_str());
+        let previous_app_property_hash: Option<String> = if clear {
+            None
+        } else {
+            self.conn
+                .query_row(
+                    "SELECT value FROM metadata_state WHERE key='app_property_hash'",
+                    [],
+                    |r| r.get(0),
+                )
+                .optional()?
+        };
+        let app_properties_changed =
+            clear || previous_app_property_hash.as_deref() != Some(app_property_hash.as_str());
+        let derived_metadata_changed = schemas_changed || app_properties_changed;
         let started = Instant::now();
         let mut report = SyncReport::default();
 
@@ -627,7 +1032,8 @@ impl Index {
         for e in vault.notes() {
             match known.remove(&e.path) {
                 Some(r)
-                    if matches!(scope, SyncScope::Changed(hints) if !hints.contains(&e.path))
+                    if !derived_metadata_changed
+                        && matches!(scope, SyncScope::Changed(hints) if !hints.contains(&e.path))
                         && vault.meta(e.id).is_some_and(|m| {
                             m.size as i64 == r.size
                                 && m.mtime_ms.is_some()
@@ -639,7 +1045,7 @@ impl Index {
                 Some(r) => {
                     report.hashed += 1;
                     match vault.note_revision(&e.path) {
-                        Ok(revision) if revision.hash == r.hash => {
+                        Ok(revision) if revision.hash == r.hash && !derived_metadata_changed => {
                             unchanged.push((r, revision));
                         }
                         Ok(_) => pending.push((e, Some(r))),
@@ -725,7 +1131,56 @@ impl Index {
                     .collect()
             });
 
-            for ((entry, row), result) in chunk.iter().zip(read) {
+            let fingerprint_groups: Vec<Option<Vec<crate::catalog::BlockFingerprint>>> = chunk
+                .iter()
+                .zip(&read)
+                .map(|((entry, row), result)| {
+                    let Some((file, analysis, _)) = result else {
+                        return None;
+                    };
+                    if !derived_metadata_changed
+                        && row.as_ref().is_some_and(|r| r.hash == file.revision.hash)
+                    {
+                        return None;
+                    }
+                    let text = file.text_lossy();
+                    Some(block_fingerprints(&entry.path, &text, analysis))
+                })
+                .collect();
+            let identities_by_note: Vec<Option<Vec<String>>> = if let Some(catalog) = catalog {
+                let all = fingerprint_groups
+                    .iter()
+                    .flatten()
+                    .flatten()
+                    .cloned()
+                    .collect::<Vec<_>>();
+                // Reading must not write into the vault: unminted blocks get derived IDs.
+                let minted = catalog.identities_or_provisional(&all)?;
+                let mut at = 0usize;
+                fingerprint_groups
+                    .iter()
+                    .map(|group| {
+                        group.as_ref().map(|fps| {
+                            let end = at + fps.len();
+                            let ids = minted[at..end].to_vec();
+                            at = end;
+                            ids
+                        })
+                    })
+                    .collect()
+            } else {
+                fingerprint_groups
+                    .iter()
+                    .map(|group| {
+                        group
+                            .as_ref()
+                            .map(|fps| legacy_identity_ids(fps))
+                            .transpose()
+                    })
+                    .collect::<Result<Vec<_>>>()?
+            };
+
+            for (index, ((entry, row), result)) in chunk.iter().zip(read).enumerate() {
                 let Some((file, analysis, lossy)) = result else {
                     // Unreadable now (the read recorded a diagnostic). Drop stale index rows
                     // so search never shows content that can no longer be read.
@@ -736,7 +1191,7 @@ impl Index {
                     continue;
                 };
                 match row {
-                    Some(r) if r.hash == file.revision.hash => {
+                    Some(r) if r.hash == file.revision.hash && !derived_metadata_changed => {
                         tx.execute(
                             "UPDATE files SET size=?2, mtime_ms=?3 WHERE id=?1",
                             params![
@@ -747,21 +1202,79 @@ impl Index {
                         )?;
                         report.unchanged += 1;
                     }
+                    Some(r) if r.hash == file.revision.hash => {
+                        let block_ids = identities_by_note[index].as_deref().unwrap_or(&[]);
+                        write_note(
+                            &tx,
+                            Some(r.id),
+                            entry,
+                            &file,
+                            &analysis,
+                            NoteWriteOptions {
+                                block_ids,
+                                app_properties: &app_properties,
+                                schemas: &schemas,
+                                lossy,
+                            },
+                        )?;
+                        report.unchanged += 1;
+                    }
                     Some(r) => {
-                        write_note(&tx, Some(r.id), entry, &file, &analysis, lossy)?;
+                        let block_ids = identities_by_note[index].as_deref().unwrap_or(&[]);
+                        write_note(
+                            &tx,
+                            Some(r.id),
+                            entry,
+                            &file,
+                            &analysis,
+                            NoteWriteOptions {
+                                block_ids,
+                                app_properties: &app_properties,
+                                schemas: &schemas,
+                                lossy,
+                            },
+                        )?;
                         report
                             .changed
                             .push((entry.path.clone(), file.revision.clone()));
                     }
                     None => {
-                        let renamed_from =
-                            gone.iter().position(|(_, g)| g.hash == file.revision.hash);
+                        let block_ids = identities_by_note[index].as_deref().unwrap_or(&[]);
+                        let renamed_from = gone
+                            .iter()
+                            .position(|(_, g)| g.hash == file.revision.hash)
+                            .or(renamed_file_by_identity(&tx, &gone, block_ids)?);
                         if let Some(i) = renamed_from {
                             let (from, old) = gone.remove(i);
-                            write_note(&tx, Some(old.id), entry, &file, &analysis, lossy)?;
+                            write_note(
+                                &tx,
+                                Some(old.id),
+                                entry,
+                                &file,
+                                &analysis,
+                                NoteWriteOptions {
+                                    block_ids,
+                                    app_properties: &app_properties,
+                                    schemas: &schemas,
+                                    lossy,
+                                },
+                            )?;
                             report.renamed.push((from, entry.path.clone()));
                         } else {
-                            write_note(&tx, None, entry, &file, &analysis, lossy)?;
+                            let block_ids = identities_by_note[index].as_deref().unwrap_or(&[]);
+                            write_note(
+                                &tx,
+                                None,
+                                entry,
+                                &file,
+                                &analysis,
+                                NoteWriteOptions {
+                                    block_ids,
+                                    app_properties: &app_properties,
+                                    schemas: &schemas,
+                                    lossy,
+                                },
+                            )?;
                             report.added.push(entry.path.clone());
                         }
                     }
@@ -773,6 +1286,16 @@ impl Index {
             tx.execute("DELETE FROM files WHERE id=?1", [row.id])?;
             report.removed.push(path);
         }
+        if let Some(catalog) = catalog {
+            tx.execute("DELETE FROM block_aliases", [])?;
+            let mut stmt = tx
+                .prepare_cached("INSERT INTO block_aliases(alias_id,canonical_id) VALUES(?1,?2)")?;
+            for (alias, canonical) in catalog.aliases()? {
+                stmt.execute(params![alias, canonical])?;
+            }
+        }
+        tx.execute("INSERT INTO metadata_state(key,value) VALUES('schema_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[schemas.content_hash])?;
+        tx.execute("INSERT INTO metadata_state(key,value) VALUES('app_property_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[app_property_hash])?;
         Ok(PendingSync {
             tx,
             report,
@@ -804,6 +1327,138 @@ pub struct IndexReader {
 }
 
 impl IndexReader {
+    /// Effective values for a block, nearest scope first. Duplicate conflicts are returned
+    /// with no value and do not fall through to a parent.
+    pub fn effective_properties(&self, block_id: &str) -> Result<Vec<EffectiveProperty>> {
+        let target: Option<(i64, String)> = self
+            .conn
+            .query_row(
+                "SELECT b.file_id,b.block_id FROM block_resolution r
+                 JOIN blocks b ON b.block_id=r.block_id WHERE r.ref_id=?1 LIMIT 1",
+                [block_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((file_id, canonical_id)) = target else {
+            return Ok(Vec::new());
+        };
+
+        let mut parents = HashMap::new();
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT block_id,parent_id FROM blocks WHERE file_id=?1")?;
+        let rows = stmt.query_map([file_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+        })?;
+        for row in rows {
+            let (id, parent) = row?;
+            parents.insert(id, parent);
+        }
+        drop(stmt);
+
+        let mut properties = Vec::new();
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT block_id,key,origin,value_type,value_text,value_num,value_json,
+                    span_start,span_end,conflict
+             FROM properties WHERE file_id=?1 ORDER BY property_id",
+        )?;
+        let rows = stmt.query_map([file_id], |row| {
+            Ok((
+                row.get::<_, Option<String>>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<f64>>(5)?,
+                row.get::<_, Option<String>>(6)?,
+                row.get::<_, Option<u32>>(7)?,
+                row.get::<_, Option<u32>>(8)?,
+                row.get::<_, bool>(9)?,
+            ))
+        })?;
+        for row in rows {
+            let (block_id, key, origin, kind, text, number, json, start, end, conflicted) = row?;
+            let origin = match origin.as_str() {
+                "frontmatter" => PropertyOrigin::Frontmatter,
+                "line" => PropertyOrigin::Line,
+                "span" => PropertyOrigin::Span,
+                "catalog" => PropertyOrigin::Catalog,
+                _ => continue,
+            };
+            let value_type = PropertyType::parse(&kind)
+                .ok_or_else(|| Error::Catalog(format!("unknown indexed property type '{kind}'")))?;
+            let value = match value_type {
+                PropertyType::Number => number.map(Value::from),
+                PropertyType::Boolean => text
+                    .as_deref()
+                    .and_then(|value| value.parse::<bool>().ok())
+                    .map(Value::Bool),
+                PropertyType::List | PropertyType::Link => json
+                    .as_deref()
+                    .and_then(|value| serde_json::from_str(value).ok()),
+                _ => text.map(Value::String),
+            }
+            .unwrap_or(Value::Null);
+            let span = start
+                .zip(end)
+                .map(|(start, end)| crate::metadata::ByteSpan { start, end });
+            properties.push(ExtractedProperty {
+                block_id,
+                block_ordinal: None,
+                key,
+                origin,
+                value_type,
+                value,
+                value_span: span.clone(),
+                remove_span: span.unwrap_or(crate::metadata::ByteSpan { start: 0, end: 0 }),
+                conflicted,
+            });
+        }
+        drop(stmt);
+
+        let mut schema = ResolvedSchema::default();
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT key,value_type,merge_mode,storage,schema_id FROM field_rules WHERE file_id=?1",
+        )?;
+        let rows = stmt.query_map([file_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, Option<String>>(4)?,
+            ))
+        })?;
+        for row in rows {
+            let (key, kind, merge, storage, source) = row?;
+            let value_type = PropertyType::parse(&kind)
+                .ok_or_else(|| Error::Catalog(format!("unknown indexed property type '{kind}'")))?;
+            schema.fields.insert(
+                key.clone(),
+                FieldSchema {
+                    value_type: Some(value_type),
+                    enum_values: Vec::new(),
+                    minimum: None,
+                    maximum: None,
+                    storage,
+                    merge,
+                    widget: None,
+                    mirror: None,
+                    formula: None,
+                },
+            );
+            if let Some(source) = source {
+                schema.field_sources.insert(key, source);
+            }
+        }
+        Ok(resolve_effective_properties(
+            Some(&canonical_id),
+            &parents,
+            &properties,
+            &schema,
+        ))
+    }
+
     /// Notes matching every word (as a prefix), best first. Paths only: the caller reads
     /// the files for snippets.
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<String>> {
@@ -1474,5 +2129,74 @@ mod tests {
             r.property_values("status", 10).unwrap(),
             ["Done", "done", "open", "review"]
         );
+    }
+
+    #[test]
+    fn catalog_properties_and_schema_union_survive_index_sync() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(vault_dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            vault_dir.path().join("A.md"),
+            "---\ntype: book\nlabels: [root]\n---\n# Parent\nlabels:: [parent]\n\n## Child\nbody paragraph\n",
+        )
+        .unwrap();
+        fs::write(
+            vault_dir
+                .path()
+                .join(".notes-app/schemas/book.schema.json"),
+            r#"{
+              "$id": "book",
+              "x-notes": {"match": {"type": "book"}},
+              "properties": {
+                "labels": {"type": "array", "items": {"type": "string"}, "x-notes": {"merge": "union"}},
+                "rating": {"type": "number", "x-notes": {"storage": "app"}}
+              }
+            }"#,
+        )
+        .unwrap();
+
+        let vault = Vault::open(vault_dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&vault_dir);
+        let local = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(vault_dir.path(), &local.path().join("device.json")).unwrap();
+        index.sync_with_catalog(&vault, &catalog).unwrap();
+        let target_id: String = index
+            .conn
+            .query_row(
+                "SELECT b.block_id FROM blocks b JOIN files f ON f.id=b.file_id
+                 WHERE f.path='A.md' AND b.line_start=9",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+
+        let first = catalog
+            .set_app_property(&target_id, "rating", Value::from(3), &[])
+            .unwrap();
+        assert_eq!(first.value, Some(Value::from(3)));
+        let second = catalog
+            .set_app_property(&target_id, "rating", Value::from(4), &first.heads)
+            .unwrap();
+        assert!(!second.conflicted);
+        assert_eq!(second.value, Some(Value::from(4)));
+
+        index.sync_with_catalog(&vault, &catalog).unwrap();
+        let properties = index
+            .reader()
+            .unwrap()
+            .effective_properties(&target_id)
+            .unwrap();
+        let labels = properties
+            .iter()
+            .find(|property| property.key == "labels")
+            .unwrap();
+        assert_eq!(labels.value, Some(serde_json::json!(["parent", "root"])));
+        assert_eq!(labels.inheritance_depth, 2);
+        let rating = properties
+            .iter()
+            .find(|property| property.key == "rating")
+            .unwrap();
+        assert_eq!(rating.value.as_ref().and_then(Value::as_f64), Some(4.0));
+        assert_eq!(rating.origin, PropertyOrigin::Catalog);
     }
 }
