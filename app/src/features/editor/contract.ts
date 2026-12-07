@@ -20,8 +20,9 @@ export const hostBackend: EditorBackend = {
   check: (path, base) => host.noteCheck(path, base),
 };
 
-/** Error codes that mean "this path is not a note in the vault any more". */
-export const NOT_FOUND_CODES = new Set(["not_in_vault"]);
+/** Error codes that mean "this note is gone": `not_found` when the file is missing on
+ *  disk, `not_in_vault` when the path is no longer in the vault snapshot. */
+export const NOT_FOUND_CODES = new Set(["not_found", "not_in_vault"]);
 
 export function hostErrorCode(e: unknown): string | null {
   return e && typeof e === "object" && "code" in e ? String((e as HostError).code) : null;

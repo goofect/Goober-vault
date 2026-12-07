@@ -13,6 +13,7 @@ class FakeDisk implements EditorBackend {
   lossy = false;
   missing = false;
   saves: string[] = [];
+  missingCode = "not_found";
   gate: Promise<void> | null = null;
   private n = 0;
 
@@ -27,7 +28,7 @@ class FakeDisk implements EditorBackend {
   }
   async save(_path: string, text: string, base: Revision): Promise<SaveOutcome> {
     if (this.gate) await this.gate;
-    if (this.missing) throw { code: "io", message: "No such file" };
+    if (this.missing) throw { code: this.missingCode, message: "No such file" };
     if (base.hash !== this.hash) return { outcome: "conflict", disk: rev(this.hash) };
     this.saves.push(text);
     this.text = text;
@@ -176,6 +177,16 @@ describe("EditorSession", () => {
     await s.save();
     expect(s.status()).toMatchObject({ kind: "conflict", reason: "removed" });
     expect(buf.text).toBe("hello kept");
+  });
+
+  it("asks the disk when a save fails with an error that does not say the file is gone", async () => {
+    const { disk, buf, s } = setup();
+    await s.load();
+    buf.type("!");
+    disk.missing = true;
+    disk.missingCode = "io";
+    await s.save();
+    expect(s.status()).toMatchObject({ kind: "conflict", reason: "removed" });
   });
 
   it("opens notes that are not valid UTF-8 read-only and never saves them", async () => {

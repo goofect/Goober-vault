@@ -274,9 +274,10 @@ export class EditorSession {
     this.setStatus({ kind: "conflict", reason, disk });
   }
 
-  /** A failed save may mean the file is gone (the host reports that as a plain I/O
-   *  error); ask the disk before showing a generic error. */
+  /** A failed save may mean the file is gone. The host says so with a not-found code;
+   *  for any other error, ask the disk before showing a generic error. */
   private async saveFailed(path: string, base: Revision, e: unknown): Promise<void> {
+    if (NOT_FOUND_CODES.has(hostErrorCode(e) ?? "")) return this.conflict("removed", null);
     try {
       if ((await this.backend.check(path, base)).state === "missing") {
         this.conflict("removed", null);
