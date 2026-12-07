@@ -16,6 +16,7 @@ Appendix A, and D10–D13, D25, D28, D32–D34, D41–D43, and D46.
 | Shapes and transitions create non-blocking diagnostics and never block saves (D33). | `SchemaRegistry::validate`; indexed `metadata_diagnostics`; save test | drifted | Direct shape constraints, transition-state diagnostics, and type/enum/range checks are implemented. Defer `requires_if` expression evaluation to Stage 3's grammar and test each supported guard there. |
 | Inspector controls derive from schema fields, direct values precede collapsed inherited/computed values with source pills, one add control, and scope breadcrumb (D43). | `app/src/features/editor/PropertyInspector.tsx`; `IndexReader::property_inspector`; component tests | ok | Keep schema-generated controls and the file/heading/block breadcrumb. |
 | Property writes are revision checked, lossless, and validation never blocks saves. | `metadata::patch_property`; `VaultSession::patch_property`; editor `noteSaveEdits`; session and source-offset tests | ok | Preserve exact-revision writes, byte spans, and diagnostics-only validation. |
+| Task completion defaults to `x`/`X`, while status mapping and exclusion from the rollup denominator are configurable (D15). | `crates/core/src/markdown.rs` maps `x`/`X` to complete; `crates/core/src/index.rs` stores every task with `counts=1`; no configuration reader exists | drifted | Keep the specified default; leave status remapping/exclusion open until the roadmap defines its declaration location and shape. |
 | `SourceOffsetMap` is immutable per revision; preserve BOM and untouched LF/CRLF/CR; inserted breaks use dominant ending; invalid UTF-8 stays read-only; normalization is explicit only (D13, D41). | `crates/core/src/source_offset.rs`; explicit normalization command; `EditorSession` transaction queue | ok | Keep one new map per transaction revision; never normalize automatically. |
 | Property/task patches preserve unrelated YAML, prose, spacing, comments, blank lines, and reject stale revisions. | `metadata.rs::patch_source`, `toggle_task`, source-span patcher; property and Stage 2 edit tests | ok | Keep source-span editing; D46 corpus is now a regression test. |
 | D46 frontmatter corpus: no-op and value changes preserve comments, quoting, flow style, order, aliases, and custom tags without a YAML writer. | `metadata::tests::frontmatter_span_patching_preserves_the_d46_lossless_yaml_corpus` | ok | Keep `yaml-rust2` read-only and the span patcher as writer. |
@@ -40,6 +41,9 @@ the closed Obsidian interop exception. The supplied roadmap still uses older
 - App properties on a file use its vault-relative path as catalog entity ID.
   The roadmap does not say whether these values follow a note rename or remain
   attached to the old path.
+- D15 says task statuses can be remapped and excluded from the denominator, but
+  does not say where that configuration lives or how it is represented. The
+  current default recognizes `x`/`X` only and counts all tasks.
 - D27 dual-axis inheritance is marked proposed. It remains unimplemented; Stage
   3 uses structural inheritance unless the roadmap changes.
 - Shape guards that require expressions depend on the Stage 3 grammar. Their
@@ -55,7 +59,8 @@ the closed Obsidian interop exception. The supplied roadmap still uses older
   transactions, D46 regression coverage, and the D42 benchmark were added. The
   old Obsidian `types.json`-driven UI controls were removed while raw YAML edit
   access was retained.
-- **Deferred:** explicit cross-scope placement until clarified; D27 because it
+- **Deferred:** explicit cross-scope placement until clarified; configurable
+  task status mapping until D15 defines its declaration format; D27 because it
   is proposed; expression-guarded shapes until Stage 3; and file-app-property
   rename identity until the roadmap defines it.
 - **Verification:** `cargo test --workspace` (all tests passed; D42 multi-million
