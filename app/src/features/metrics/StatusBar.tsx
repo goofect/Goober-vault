@@ -1,5 +1,6 @@
 import { For, onCleanup, onMount, Show } from "solid-js";
 import { cursorPosition, parkedPaths } from "../editor";
+import { CatalogStatus } from "../catalog";
 import { UndoIcon } from "../icons";
 import { lastRename, undoRename } from "../file-tree/actions";
 import { openUnsaved, refreshMetrics, state } from "../../state/vault";
@@ -43,6 +44,7 @@ export function StatusBar() {
           </For>
         </span>
       </Show>
+      <CatalogStatus />
       <Show when={state.info}>
         {(i) => (
           <span title={metricsText(i().note_count, i().scan_ms)}>

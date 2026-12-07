@@ -2,6 +2,7 @@
 // them is a design decision pending from Claude Design (docs/design-request.md).
 
 import { lastRename, newFolder, newNote, selected, setRenaming, trash, undoRename } from "./features/file-tree/actions";
+import { backupWorkspace, exportObsidian, importVault } from "./features/catalog";
 import { toggleSidebar } from "./features/sidebar/Sidebar";
 import { pickAndOpenFolder, setState, state } from "./state/vault";
 
@@ -56,6 +57,9 @@ export const commands: Command[] = [
       if (e) void trash(e.path);
     },
   },
+  { id: "import-vault", title: "Import a vault into a new folder", run: () => void importVault() },
+  { id: "export-obsidian", title: "Export notes for Obsidian", run: () => void exportObsidian() },
+  { id: "backup-workspace", title: "Back up this vault's app data", run: () => void backupWorkspace() },
   { id: "undo-rename", title: "Undo rename or move", run: () => { if (lastRename()) void undoRename(); } },
 ];
 

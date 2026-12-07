@@ -178,7 +178,9 @@
     @apply absolute bottom-full right-0 z-10 m-0 mb-2 p-2 w-96 max-h-64 overflow-auto bg-bg-raised border border-line rounded-md list-none whitespace-normal text-base;
     box-shadow: var(--shadow);
   }
+  .diagnostic-list.start { @apply left-0 right-auto; }
   .diagnostic-list li { @apply py-1; }
+  .review-actions { @apply flex flex-wrap gap-3 pt-1; }
   .diagnostic-list strong { @apply block truncate font-normal text-fg; }
   .diagnostic-list span { @apply block text-fg-muted; }
 }

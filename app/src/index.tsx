@@ -2,14 +2,24 @@ import { render } from "solid-js/web";
 import { App } from "./App";
 import { installKeys } from "./commands";
 import { host } from "./host";
+import { handleCatalogEvent, loadCatalog, resetCatalog } from "./features/catalog";
 import { dispatchToEditors, flushEditors, loadDrafts } from "./features/editor";
 import { setVaultLifecycle } from "./state/lifecycle";
 import { handleVaultEvent, reopenLastFolder } from "./state/vault";
 import "./styles/index.css";
 
 // Switching folders: editors finish saving first; afterwards, text kept from conflicts in
-// earlier sessions is loaded and listed under "Not saved".
-setVaultLifecycle({ beforeSwitch: flushEditors, opened: loadDrafts });
+// earlier sessions is loaded and listed under "Not saved"; what the catalog already knows
+// (blocks to review, devices) is read too.
+setVaultLifecycle({
+  beforeSwitch: async () => {
+    await flushEditors();
+    resetCatalog();
+  },
+  opened: async (root) => {
+    await Promise.all([loadDrafts(root), loadCatalog()]);
+  },
+});
 
 installKeys();
 render(() => <App />, document.getElementById("root")!);
@@ -23,6 +33,7 @@ requestAnimationFrame(() =>
     // Editors see each event first: they follow renames of the open note themselves.
     void host.subscribe((event) => {
       dispatchToEditors(event);
+      handleCatalogEvent(event);
       void handleVaultEvent(event);
     })
       .then(() => reopenLastFolder())
