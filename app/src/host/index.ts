@@ -89,6 +89,7 @@ export const host = {
   search: (query: string, limit = 200) => invoke<Hit[]>("search", { query, limit }),
   linkResolve: (target: string) => invoke<LinkTarget | null>("link_resolve", { target }),
   linkBacklinks: (path: string) => invoke<Backlink[]>("link_backlinks", { path }),
+  assetUrl: (path: string) => invoke<string>("asset_url", { path }),
   subscribe(onEvent: (e: VaultEvent) => void): Promise<void> {
     eventChannel = new Channel<VaultEvent>();
     eventChannel.onmessage = onEvent;

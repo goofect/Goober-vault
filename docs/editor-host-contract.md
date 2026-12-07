@@ -8,6 +8,7 @@ Code: `app/src/features/editor/`. The editor calls the host only through `Editor
 | `read(path)` | `host.noteRead` → `NoteSource { path, text, revision, lossy }` |
 | `save(path, text, base)` | `host.noteSave` → `SaveOutcome` (`saved { revision }` \| `conflict { disk }`) |
 | `check(path, base)` | `host.noteCheck` → `NoteState` (`unchanged` \| `changed { disk }` \| `missing`) |
+| image attachment URL | `host.linkResolve` → vault-relative `LinkTarget.path`; `host.assetUrl(path)` → current-vault image URL |
 | vault events | `file_changed`, `note_saved`, `file_removed`, `file_renamed`, `file_created` |
 
 ## Editor behaviour this relies on
@@ -87,14 +88,14 @@ Code: `app/src/features/editor/`. The editor calls the host only through `Editor
   comments, footnotes, quotes, callouts, bullet/numbered/task lists (hanging indent),
   rules, tables, inline and block math (KaTeX, loaded on first use), front matter as
   properties, and `![[note]]` embeds (`link_resolve` + `note_render`, sanitised HTML).
-  Images show a placeholder (open request 1).
+  Images still show a placeholder; the Host URL API is ready for editor integration.
 
-## Open requests for the host (proposed)
+## Open request for editor integration
 
-1. **Show vault images in the web view.** `![[diagram.png]]` and `![](diagram.png)` show a
-   placeholder. Proposed: enable Tauri's asset protocol scoped to the open vault (the CSP
-   already allows `asset:` images) and add `host.assetUrl(path) -> string` (via
-   `convertFileSrc`) for a vault-relative path from `link_resolve`.
+1. **Render vault images.** Show images in `![[image.png]]` embeds and Markdown
+   `![](image.png)` nodes. Image widgets should call `linkResolve` then `assetUrl` and
+   handle missing or unsupported attachments. The Host serves URLs only for the active
+   vault, and switching folders invalidates prior image URLs.
 2. ~~Sanitise HTML fragments for live preview.~~ **Withdrawn (2026-12-07).** By the
    person's decision, HTML in notes is drawn as written, `style` included, without
    sanitising. Inline tag pairs render as their element with their attributes; HTML
@@ -105,5 +106,7 @@ Code: `app/src/features/editor/`. The editor calls the host only through `Editor
 
 ## Host implementation status
 
-Both requested Host APIs are implemented. The editor still needs to register the close
-handler and connect its parked-text lifecycle to the draft commands.
+Close flushing and persistent conflict drafts are implemented and integrated in the Host
+and UI. Image resolution and the Host URL endpoint are implemented: `link_resolve` can
+return attachment paths, and `host.assetUrl(path)` serves supported images only from the
+active vault. Switching vaults invalidates URLs from the previous vault.

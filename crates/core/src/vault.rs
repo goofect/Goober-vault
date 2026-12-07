@@ -360,20 +360,27 @@ impl Vault {
     }
 
     /// Resolves a `[[link]]` target the way Obsidian does for the common cases: an exact
-    /// relative path first, then a note name anywhere in the vault, preferring the shortest
-    /// path. Headings (`#`) and block references (`^`) after the name are ignored here.
+    /// relative path first, then a note or attachment name anywhere in the vault,
+    /// preferring the shortest path. Headings (`#`) and aliases (`|`) are ignored here.
     pub fn resolve_link(&self, target: &str) -> Option<&TreeEntry> {
         let name = target.split(['#', '|']).next().unwrap_or("").trim();
         if name.is_empty() {
             return None;
         }
+
+        if let Ok(entry) = self.lookup(name) {
+            if entry.kind == EntryKind::Attachment {
+                return Some(entry);
+            }
+        }
+
         let with_ext = if is_note(Path::new(name)) {
             name.to_string()
         } else {
             format!("{name}.md")
         };
-        if let Ok(e) = self.lookup(&with_ext) {
-            return Some(e);
+        if let Ok(entry) = self.lookup(&with_ext) {
+            return Some(entry);
         }
         let stem = Path::new(&with_ext)
             .file_stem()?
@@ -381,15 +388,33 @@ impl Vault {
             .to_lowercase();
         let wanted = with_ext.to_lowercase();
         let has_folder = with_ext.contains('/');
-        self.by_stem
-            .get(&stem)?
-            .iter()
+        let note = self
+            .by_stem
+            .get(&stem)
+            .into_iter()
+            .flatten()
             .filter_map(|id| self.entry(*id))
-            .filter(|e| {
-                let p = e.path.to_lowercase();
-                !has_folder || p == wanted || p.ends_with(&format!("/{wanted}"))
+            .filter(|entry| {
+                let path = entry.path.to_lowercase();
+                !has_folder || path == wanted || path.ends_with(&format!("/{wanted}"))
             })
-            .min_by_key(|e| (e.path.len(), e.path.clone()))
+            .min_by_key(|entry| (entry.path.len(), entry.path.clone()));
+        if note.is_some() {
+            return note;
+        }
+
+        let filename = Path::new(name).file_name()?.to_str()?.to_lowercase();
+        let wanted = name.to_lowercase();
+        let has_folder = name.contains('/');
+        self.entries
+            .iter()
+            .filter(|entry| entry.kind == EntryKind::Attachment)
+            .filter(|entry| entry.name.to_lowercase() == filename)
+            .filter(|entry| {
+                let path = entry.path.to_lowercase();
+                !has_folder || path == wanted || path.ends_with(&format!("/{wanted}"))
+            })
+            .min_by_key(|entry| (entry.path.len(), entry.path.clone()))
     }
 }
 

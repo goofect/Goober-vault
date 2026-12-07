@@ -421,28 +421,33 @@ impl VaultSession {
         search(&vault, &reader, query, limit)
     }
 
-    /// Resolves `[[Note#Heading]]`, `[[Note#^block]]` or a relative Markdown link.
+    /// Resolves a note or attachment target. Note fragments are looked up in the index;
+    /// attachments resolve to their vault-relative path without a fragment line.
     pub fn resolve_link(&self, target: &str) -> Result<Option<LinkTarget>> {
         let vault = self.vault();
         let Some(entry) = vault.resolve_link(target) else {
             return Ok(None);
         };
-        let fragment = target
-            .split('|')
-            .next()
-            .unwrap_or("")
-            .split_once('#')
-            .map(|(_, f)| f.trim());
-        let (line, fragment_missing) = match fragment.filter(|f| !f.is_empty()) {
-            None => (None, false),
-            Some(f) => {
-                let line = self
-                    .shared
-                    .reader
-                    .lock()
-                    .unwrap()
-                    .fragment_line(&entry.path, f)?;
-                (line, line.is_none())
+        let (line, fragment_missing) = if entry.kind == EntryKind::Attachment {
+            (None, false)
+        } else {
+            let fragment = target
+                .split('|')
+                .next()
+                .unwrap_or("")
+                .split_once('#')
+                .map(|(_, f)| f.trim());
+            match fragment.filter(|f| !f.is_empty()) {
+                None => (None, false),
+                Some(f) => {
+                    let line = self
+                        .shared
+                        .reader
+                        .lock()
+                        .unwrap()
+                        .fragment_line(&entry.path, f)?;
+                    (line, line.is_none())
+                }
             }
         };
         Ok(Some(LinkTarget {

@@ -3,12 +3,15 @@
 pub mod bindings;
 mod drafts;
 
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
 use notes_core::{
-    Backlink, Diagnostic, LinkTarget, NoteSource, NoteState, RenderedNote, Revision, SaveOutcome,
-    TreeEntry, VaultEvent, VaultInfo, VaultSession,
+    Backlink, Diagnostic, EntryKind, LinkTarget, NoteSource, NoteState, RenderedNote, Revision,
+    SaveOutcome, TreeEntry, VaultEvent, VaultInfo, VaultSession,
 };
 use serde::Serialize;
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate};
@@ -77,6 +80,54 @@ type Subscribers = Arc<Mutex<Vec<Channel<VaultEvent>>>>;
 struct ActiveVault {
     session: Arc<VaultSession>,
     drafts: Arc<DraftStore>,
+    generation: u64,
+}
+
+#[derive(Clone)]
+struct VaultImage {
+    path: PathBuf,
+    root: PathBuf,
+    content_type: &'static str,
+}
+
+#[derive(Default)]
+struct ImageRegistry {
+    generation: u64,
+    next_id: u64,
+    by_id: HashMap<u64, VaultImage>,
+    by_path: HashMap<PathBuf, u64>,
+}
+
+impl ImageRegistry {
+    fn begin_vault(&mut self) -> u64 {
+        self.generation = self.generation.wrapping_add(1).max(1);
+        self.by_id.clear();
+        self.by_path.clear();
+        self.generation
+    }
+
+    fn register(&mut self, generation: u64, image: VaultImage) -> HostResult<u64> {
+        if generation != self.generation {
+            return Err(HostError {
+                code: "vault_changed",
+                message: "The open folder changed while the image was loading.".into(),
+            });
+        }
+        if let Some(id) = self.by_path.get(&image.path) {
+            return Ok(*id);
+        }
+        self.next_id = self.next_id.wrapping_add(1).max(1);
+        let id = self.next_id;
+        self.by_path.insert(image.path.clone(), id);
+        self.by_id.insert(id, image);
+        Ok(id)
+    }
+
+    fn get(&self, generation: u64, id: u64) -> Option<VaultImage> {
+        (generation == self.generation)
+            .then(|| self.by_id.get(&id).cloned())
+            .flatten()
+    }
 }
 
 enum CloseTarget {
@@ -114,25 +165,24 @@ pub struct AppState {
     active_vault: RwLock<Option<ActiveVault>>,
     subscribers: Subscribers,
     close: Mutex<CloseCoordinator>,
+    images: Mutex<ImageRegistry>,
 }
 
 impl AppState {
-    fn session(&self) -> HostResult<Arc<VaultSession>> {
+    fn active_vault(&self) -> HostResult<ActiveVault> {
         self.active_vault
             .read()
             .unwrap()
-            .as_ref()
-            .map(|active| active.session.clone())
+            .clone()
             .ok_or_else(no_vault)
     }
 
+    fn session(&self) -> HostResult<Arc<VaultSession>> {
+        Ok(self.active_vault()?.session)
+    }
+
     fn drafts(&self) -> HostResult<Arc<DraftStore>> {
-        self.active_vault
-            .read()
-            .unwrap()
-            .as_ref()
-            .map(|active| active.drafts.clone())
-            .ok_or_else(no_vault)
+        Ok(self.active_vault()?.drafts)
     }
 
     fn emit(&self, event: VaultEvent) {
@@ -150,7 +200,7 @@ async fn vault_open(
 ) -> HostResult<VaultInfo> {
     let index_dir = app.path().app_local_data_dir()?.join("vault-index");
     let subscribers = state.subscribers.clone();
-    let active = spawn_blocking(move || {
+    let mut active = spawn_blocking(move || {
         let session = VaultSession::open(path, &index_dir, move |events| {
             if let Ok(mut channels) = subscribers.lock() {
                 for event in events {
@@ -165,10 +215,12 @@ async fn vault_open(
         Ok::<_, HostError>(ActiveVault {
             session: Arc::new(session),
             drafts: Arc::new(drafts),
+            generation: 0,
         })
     })
     .await??;
 
+    active.generation = state.images.lock().unwrap().begin_vault();
     let session = active.session.clone();
     let info = session.info();
     let index_rebuilt = session.opened.rebuilt.clone();
@@ -343,6 +395,77 @@ async fn link_backlinks(path: String, state: State<'_, AppState>) -> HostResult<
     Ok(spawn_blocking(move || session.backlinks(&path)).await??)
 }
 
+/// Returns a URL for an image attachment resolved inside the currently open vault.
+#[tauri::command]
+async fn asset_url(path: String, state: State<'_, AppState>) -> HostResult<String> {
+    let active = state.active_vault()?;
+    let generation = active.generation;
+    let (root, path, content_type) = spawn_blocking(move || {
+        let vault = active.session.vault();
+        let root = vault.root().to_path_buf();
+        let entry = vault.lookup(&path)?;
+        if entry.kind != EntryKind::Attachment {
+            return Err(HostError {
+                code: "not_an_image",
+                message: "The linked item is not an image attachment.".into(),
+            });
+        }
+        let Some(content_type) = image_content_type(&entry.path) else {
+            return Err(HostError {
+                code: "not_an_image",
+                message: "This image format is not supported in the preview.".into(),
+            });
+        };
+        let candidate = root.join(&entry.path);
+        let path = fs::canonicalize(&candidate).map_err(asset_io_error)?;
+        if !path.starts_with(&root) || !fs::metadata(&path).map_err(asset_io_error)?.is_file() {
+            return Err(HostError {
+                code: "not_in_vault",
+                message: "The image is not a regular file inside the open folder.".into(),
+            });
+        }
+        Ok::<_, HostError>((root, path, content_type))
+    })
+    .await??;
+
+    let id = state.images.lock().unwrap().register(
+        generation,
+        VaultImage {
+            path,
+            root,
+            content_type,
+        },
+    )?;
+    Ok(format!("vault-image://localhost/{generation}/{id}"))
+}
+
+fn image_content_type(path: &str) -> Option<&'static str> {
+    let extension = Path::new(path).extension()?.to_str()?;
+    [
+        ("png", "image/png"),
+        ("jpg", "image/jpeg"),
+        ("jpeg", "image/jpeg"),
+        ("gif", "image/gif"),
+        ("webp", "image/webp"),
+        ("svg", "image/svg+xml"),
+        ("bmp", "image/bmp"),
+        ("avif", "image/avif"),
+    ]
+    .into_iter()
+    .find_map(|(ext, mime)| extension.eq_ignore_ascii_case(ext).then_some(mime))
+}
+
+fn asset_io_error(error: std::io::Error) -> HostError {
+    HostError {
+        code: if error.kind() == std::io::ErrorKind::NotFound {
+            "not_found"
+        } else {
+            "asset_unreadable"
+        },
+        message: error.to_string(),
+    }
+}
+
 #[tauri::command]
 async fn vault_subscribe(
     on_event: Channel<VaultEvent>,
@@ -410,9 +533,61 @@ fn publish_close_request(app: &AppHandle, target: CloseTarget) {
     }
 }
 
+fn vault_image_response(app: &AppHandle, uri_path: &str) -> tauri::http::Response<Vec<u8>> {
+    let mut parts = uri_path.trim_start_matches('/').split('/');
+    let Some(generation) = parts.next().and_then(|part| part.parse::<u64>().ok()) else {
+        return image_not_found();
+    };
+    let Some(id) = parts.next().and_then(|part| part.parse::<u64>().ok()) else {
+        return image_not_found();
+    };
+    if parts.next().is_some() {
+        return image_not_found();
+    }
+
+    let state = app.state::<AppState>();
+    let Some(image) = state.images.lock().unwrap().get(generation, id) else {
+        return image_not_found();
+    };
+    let Ok(path) = fs::canonicalize(&image.path) else {
+        return image_not_found();
+    };
+    if !path.starts_with(&image.root)
+        || !fs::metadata(&path).is_ok_and(|metadata| metadata.is_file())
+    {
+        return image_not_found();
+    }
+    let Ok(bytes) = fs::read(path) else {
+        return image_not_found();
+    };
+
+    tauri::http::Response::builder()
+        .status(tauri::http::StatusCode::OK)
+        .header(tauri::http::header::CONTENT_TYPE, image.content_type)
+        .header(tauri::http::header::CACHE_CONTROL, "no-store")
+        .header(tauri::http::header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .body(bytes)
+        .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+}
+
+fn image_not_found() -> tauri::http::Response<Vec<u8>> {
+    tauri::http::Response::builder()
+        .status(tauri::http::StatusCode::NOT_FOUND)
+        .header(tauri::http::header::CACHE_CONTROL, "no-store")
+        .body(Vec::new())
+        .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+}
+
 pub fn run(started: Instant) {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .register_asynchronous_uri_scheme_protocol("vault-image", |context, request, responder| {
+            let app = context.app_handle().clone();
+            let uri_path = request.uri().path().to_owned();
+            std::thread::spawn(move || {
+                responder.respond(vault_image_response(&app, &uri_path));
+            });
+        })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let app = window.app_handle().clone();
@@ -438,6 +613,7 @@ pub fn run(started: Instant) {
             active_vault: RwLock::new(None),
             subscribers: Arc::new(Mutex::new(Vec::new())),
             close: Mutex::new(CloseCoordinator::default()),
+            images: Mutex::new(ImageRegistry::default()),
         })
         .invoke_handler(tauri::generate_handler![
             vault_open,
@@ -454,6 +630,7 @@ pub fn run(started: Instant) {
             draft_delete,
             close_request_complete,
             close_handler_ready,
+            asset_url,
             search,
             link_resolve,
             link_backlinks,
