@@ -1,0 +1,15 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/cli", "app/src-tauri"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+publish = false
+# Licence is an open decision (see the brief); nothing is distributed yet.
+
+[workspace.dependencies]
+notes-core = { path = "crates/core" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.156"
+thiserror = "2.0.21"

@@ -1,0 +1,28 @@
+// What the editor needs from the host: the agreed note read/check/save commands.
+// The editor depends on this narrow interface (so tests can fake it); `hostBackend`
+// adapts the Host API client. Requirements still open: docs/editor-host-contract.md.
+
+import { host } from "../../host";
+import type { HostError, NoteSource, NoteState, Revision, SaveOutcome } from "../../host/types";
+
+export type { NoteSource, NoteState, Revision, SaveOutcome };
+
+export interface EditorBackend {
+  read(path: string): Promise<NoteSource>;
+  /** Writes only if the file on disk is still `base`; a conflict writes nothing. */
+  save(path: string, text: string, base: Revision): Promise<SaveOutcome>;
+  check(path: string, base: Revision): Promise<NoteState>;
+}
+
+export const hostBackend: EditorBackend = {
+  read: (path) => host.noteRead(path),
+  save: (path, text, base) => host.noteSave(path, text, base),
+  check: (path, base) => host.noteCheck(path, base),
+};
+
+/** Error codes that mean "this path is not a note in the vault any more". */
+export const NOT_FOUND_CODES = new Set(["not_in_vault"]);
+
+export function hostErrorCode(e: unknown): string | null {
+  return e && typeof e === "object" && "code" in e ? String((e as HostError).code) : null;
+}

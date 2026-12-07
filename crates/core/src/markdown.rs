@@ -1,0 +1,543 @@
+//! The one Markdown path. Rendering and indexing both parse with `parse()` below (comrak,
+//! one set of options), so the reading view and the index can never disagree about what a
+//! note contains.
+
+use std::collections::HashMap;
+use std::time::Instant;
+
+use comrak::nodes::NodeValue;
+use comrak::{Arena, Node, Options, format_html, parse_document};
+use serde::Serialize;
+use serde_json::Value;
+use yaml_rust2::{Yaml, YamlLoader};
+
+use crate::vault::DiagnosticKind;
+
+fn options() -> Options<'static> {
+    let mut o = Options::default();
+    let e = &mut o.extension;
+    e.strikethrough = true;
+    e.table = true;
+    e.autolink = true;
+    e.tasklist = true;
+    e.footnotes = true;
+    e.front_matter_delimiter = Some("---".to_string());
+    e.ofm_callouts = true;
+    e.ofm_comments = true;
+    e.ofm_block_ids = true;
+    e.math_dollars = true;
+    e.highlight = true;
+    e.wikilinks_title_after_pipe = true;
+    // Raw HTML in notes is passed to the sanitiser rather than escaped, as Obsidian shows
+    // it. Sanitising in `render_markdown` is what makes this safe.
+    o.render.r#unsafe = true;
+    // Source line numbers on block elements, so the view can jump to a line.
+    o.render.sourcepos = true;
+    o
+}
+
+fn parse<'a>(arena: &'a Arena<'a>, source: &str) -> Node<'a> {
+    parse_document(arena, source, &options())
+}
+
+// ---------------------------------------------------------------- rendering
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Rendered {
+    pub html: String,
+    pub bytes: usize,
+    pub render_ms: f64,
+}
+
+fn sanitize(html: &str) -> String {
+    ammonia::Builder::default()
+        .add_tags(["section", "input"])
+        .add_tag_attributes("input", ["type", "checked", "disabled"])
+        .add_generic_attributes([
+            "class",
+            "id",
+            "aria-label",
+            "data-callout",
+            "data-callout-metadata",
+            "data-callout-fold",
+            "data-wikilink",
+            "data-math-style",
+            "data-footnotes",
+            "data-footnote-ref",
+            "data-footnote-backref",
+            "data-sourcepos",
+        ])
+        .clean(html)
+        .to_string()
+}
+
+/// Markdown to sanitised HTML.
+pub fn render_markdown(source: &str) -> Rendered {
+    let started = Instant::now();
+    let arena = Arena::new();
+    let root = parse(&arena, source);
+    let mut html = String::new();
+    // Writing into a String cannot fail.
+    let _ = format_html(root, &options(), &mut html);
+    Rendered {
+        html: sanitize(&html),
+        bytes: source.len(),
+        render_ms: started.elapsed().as_secs_f64() * 1000.0,
+    }
+}
+
+// ---------------------------------------------------------------- indexing
+
+/// The YAML front matter, kept twice: `raw` is the exact text and stays the authority;
+/// `value` is the same data as a JSON tree (lists and nested maps intact), or `None` with
+/// an error when the YAML does not parse. Nothing is flattened into scalar columns.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Frontmatter {
+    pub raw: String,
+    pub value: Option<Value>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnchorStatus {
+    /// The first block in the note with this authored ID: links to it land here.
+    Primary,
+    /// A later block reusing an ID already used above it in the same note.
+    Duplicate,
+}
+
+/// An addressable block: a top-level block or a list item.
+///
+/// Identity and location are separate. `anchor` is identity: an authored `^id`, stable for
+/// as long as the text keeps it. Everything else (`ordinal`, lines, byte range,
+/// `heading_path`) is location only: it changes when the note is edited and must not be
+/// stored as a reference. The byte range lets a later edit target the exact source text,
+/// checked against the revision it was read from.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Block {
+    pub ordinal: u32,
+    pub kind: &'static str,
+    /// 1-based, inclusive.
+    pub line_start: u32,
+    pub line_end: u32,
+    /// Byte offsets into the file's text, end exclusive.
+    pub byte_start: u32,
+    pub byte_end: u32,
+    pub anchor: Option<String>,
+    pub anchor_status: Option<AnchorStatus>,
+    /// For headings: the generated location Obsidian links use, e.g. "Intro#Details".
+    pub heading_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkKind {
+    Wikilink,
+    Embed,
+    Markdown,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Link {
+    pub target: String,
+    pub kind: LinkKind,
+    pub line: u32,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Analysis {
+    /// Plain text for full-text search: no markup and no front matter.
+    pub text: String,
+    pub frontmatter: Option<Frontmatter>,
+    pub blocks: Vec<Block>,
+    pub links: Vec<Link>,
+    pub diagnostics: Vec<(DiagnosticKind, String)>,
+}
+
+fn block_kind(v: &NodeValue) -> Option<&'static str> {
+    Some(match v {
+        NodeValue::Paragraph => "paragraph",
+        NodeValue::Heading(_) => "heading",
+        NodeValue::Item(_) | NodeValue::TaskItem(_) => "list_item",
+        NodeValue::List(_) => "list",
+        NodeValue::CodeBlock(_) => "code",
+        NodeValue::BlockQuote | NodeValue::MultilineBlockQuote(_) => "quote",
+        NodeValue::Callout(_) => "callout",
+        NodeValue::Table(_) => "table",
+        NodeValue::HtmlBlock(_) => "html",
+        NodeValue::ThematicBreak(_) => "rule",
+        NodeValue::MathBlock(_) => "math",
+        NodeValue::FootnoteDefinition(_) => "footnote",
+        _ => return None,
+    })
+}
+
+/// A block is addressable when it sits directly in the document, or is a list item.
+fn addressable(node: Node<'_>) -> bool {
+    let data = node.data.borrow();
+    match block_kind(&data.value) {
+        Some("list_item") => true,
+        Some(_) => node
+            .parent()
+            .is_some_and(|p| matches!(p.data.borrow().value, NodeValue::Document)),
+        None => false,
+    }
+}
+
+fn inline_text(node: Node<'_>, out: &mut String) {
+    for d in node.descendants() {
+        match &d.data.borrow().value {
+            NodeValue::Text(t) => out.push_str(t),
+            NodeValue::Code(c) => out.push_str(&c.literal),
+            NodeValue::Math(m) => out.push_str(&m.literal),
+            NodeValue::SoftBreak | NodeValue::LineBreak => out.push(' '),
+            _ => {}
+        }
+    }
+}
+
+fn yaml_to_json(y: &Yaml) -> Value {
+    match y {
+        Yaml::Integer(i) => Value::from(*i),
+        Yaml::Real(s) => s
+            .parse::<f64>()
+            .ok()
+            .and_then(serde_json::Number::from_f64)
+            .map(Value::Number)
+            .unwrap_or_else(|| Value::String(s.clone())),
+        Yaml::String(s) => Value::String(s.clone()),
+        Yaml::Boolean(b) => Value::Bool(*b),
+        Yaml::Array(items) => Value::Array(items.iter().map(yaml_to_json).collect()),
+        Yaml::Hash(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| {
+                    let key = match k {
+                        Yaml::String(s) | Yaml::Real(s) => s.clone(),
+                        other => yaml_to_json(other).to_string(),
+                    };
+                    (key, yaml_to_json(v))
+                })
+                .collect(),
+        ),
+        Yaml::Alias(_) | Yaml::Null | Yaml::BadValue => Value::Null,
+    }
+}
+
+fn parse_frontmatter(block: &str) -> Frontmatter {
+    // comrak gives the block with its `---` lines; keep only what is between them.
+    let mut lines: Vec<&str> = block.lines().collect();
+    if lines.first().is_some_and(|l| l.trim_end() == "---") {
+        lines.remove(0);
+    }
+    while lines.last().is_some_and(|l| l.trim().is_empty()) {
+        lines.pop();
+    }
+    if lines.last().is_some_and(|l| l.trim_end() == "---") {
+        lines.pop();
+    }
+    let raw = lines.join("\n");
+    match YamlLoader::load_from_str(&raw) {
+        Ok(docs) => Frontmatter {
+            value: Some(docs.first().map(yaml_to_json).unwrap_or(Value::Null)),
+            raw,
+            error: None,
+        },
+        Err(e) => Frontmatter {
+            raw,
+            value: None,
+            error: Some(e.to_string()),
+        },
+    }
+}
+
+fn is_external(url: &str) -> bool {
+    let scheme_end = url.find(':');
+    let slash = url.find('/');
+    matches!((scheme_end, slash), (Some(c), Some(s)) if c < s)
+        || (scheme_end.is_some() && slash.is_none())
+}
+
+/// Byte offset of a comrak (line, column) position; both are 1-based and columns count
+/// bytes. `inclusive_end` moves past the character at that position.
+fn byte_offset(
+    source: &str,
+    line_starts: &[usize],
+    line: usize,
+    column: usize,
+    inclusive_end: bool,
+) -> u32 {
+    let Some(start) = line.checked_sub(1).and_then(|l| line_starts.get(l)) else {
+        return source.len() as u32;
+    };
+    let mut at = (start + column.saturating_sub(1)).min(source.len());
+    if inclusive_end && column > 0 {
+        at = (at + 1).min(source.len());
+    }
+    while !source.is_char_boundary(at) {
+        at += 1;
+    }
+    at as u32
+}
+
+/// Facts for the index, from the same parse the renderer uses.
+pub fn analyze(source: &str) -> Analysis {
+    let line_starts: Vec<usize> = std::iter::once(0)
+        .chain(source.match_indices('\n').map(|(i, _)| i + 1))
+        .collect();
+    let arena = Arena::new();
+    let root = parse(&arena, source);
+    let mut a = Analysis::default();
+    let mut block_index: HashMap<*const comrak::nodes::AstNode<'_>, usize> = HashMap::new();
+    let mut headings: Vec<(u8, String)> = Vec::new();
+    let mut seen_anchor: HashMap<String, ()> = HashMap::new();
+
+    for node in root.descendants() {
+        let data = node.data.borrow();
+        let line = data.sourcepos.start.line as u32;
+        match &data.value {
+            NodeValue::FrontMatter(fm) => {
+                let parsed = parse_frontmatter(fm);
+                if let Some(err) = &parsed.error {
+                    a.diagnostics.push((
+                        DiagnosticKind::InvalidFrontmatter,
+                        format!("Front matter is not valid YAML: {err}"),
+                    ));
+                }
+                a.frontmatter = Some(parsed);
+                continue;
+            }
+            NodeValue::Text(t) => {
+                a.text.push_str(t);
+            }
+            NodeValue::Code(c) => a.text.push_str(&c.literal),
+            NodeValue::CodeBlock(c) => a.text.push_str(&c.literal),
+            NodeValue::Math(m) => a.text.push_str(&m.literal),
+            NodeValue::MathBlock(m) => a.text.push_str(&m.literal),
+            NodeValue::SoftBreak | NodeValue::LineBreak => a.text.push(' '),
+            NodeValue::WikiLink(w) => a.links.push(Link {
+                target: w.url.clone(),
+                kind: if w.embed {
+                    LinkKind::Embed
+                } else {
+                    LinkKind::Wikilink
+                },
+                line,
+            }),
+            NodeValue::Link(l) if !l.url.starts_with('#') && !is_external(&l.url) => {
+                a.links.push(Link {
+                    target: l.url.clone(),
+                    kind: LinkKind::Markdown,
+                    line,
+                })
+            }
+            NodeValue::Image(l) if !is_external(&l.url) => a.links.push(Link {
+                target: l.url.clone(),
+                kind: LinkKind::Embed,
+                line,
+            }),
+            NodeValue::BlockId(id) => {
+                // The ID belongs to the nearest addressable block around it; a marker on a
+                // line of its own labels the block just before it.
+                let owner = node
+                    .ancestors()
+                    .skip(1)
+                    .find(|n| block_index.contains_key(&(*n as *const _)))
+                    .or_else(|| node.previous_sibling().filter(|s| addressable(s)));
+                if let Some(i) = owner.and_then(|n| block_index.get(&(n as *const _))) {
+                    let key = id.name.to_lowercase();
+                    let status = if seen_anchor.insert(key, ()).is_none() {
+                        AnchorStatus::Primary
+                    } else {
+                        a.diagnostics.push((
+                            DiagnosticKind::DuplicateBlockId,
+                            format!(
+                                "Block ID ^{} is used more than once; links go to the first.",
+                                id.name
+                            ),
+                        ));
+                        AnchorStatus::Duplicate
+                    };
+                    let b = &mut a.blocks[*i];
+                    if b.anchor.is_none() {
+                        b.anchor = Some(id.name.clone());
+                        b.anchor_status = Some(status);
+                    }
+                }
+            }
+            _ => {}
+        }
+        if addressable(node) {
+            let heading_path = if let NodeValue::Heading(h) = &data.value {
+                let mut text = String::new();
+                inline_text(node, &mut text);
+                headings.retain(|(level, _)| *level < h.level);
+                headings.push((h.level, text.trim().to_string()));
+                Some(
+                    headings
+                        .iter()
+                        .map(|(_, t)| t.as_str())
+                        .collect::<Vec<_>>()
+                        .join("#"),
+                )
+            } else {
+                None
+            };
+            block_index.insert(node as *const _, a.blocks.len());
+            a.blocks.push(Block {
+                ordinal: a.blocks.len() as u32,
+                kind: block_kind(&data.value).unwrap_or("block"),
+                line_start: line,
+                line_end: data.sourcepos.end.line as u32,
+                byte_start: byte_offset(
+                    source,
+                    &line_starts,
+                    data.sourcepos.start.line,
+                    data.sourcepos.start.column,
+                    false,
+                ),
+                byte_end: byte_offset(
+                    source,
+                    &line_starts,
+                    data.sourcepos.end.line,
+                    data.sourcepos.end.column,
+                    true,
+                ),
+                anchor: None,
+                anchor_status: None,
+                heading_path,
+            });
+            a.text.push('\n');
+        }
+    }
+    a
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn renders_obsidian_syntax() {
+        let r = render_markdown(
+            "---\ntags: [a]\n---\n> [!note] Title\n> body\n\nSee [[Plan|the plan]] and ==this==.\n",
+        );
+        assert!(
+            !r.html.contains("tags:"),
+            "front matter is not shown: {}",
+            r.html
+        );
+        assert!(r.html.contains("data-callout=\"note\""), "{}", r.html);
+        assert!(r.html.contains("data-wikilink=\"true\""), "{}", r.html);
+        // Source positions are on, so tags carry attributes: `<mark data-sourcepos=…>`.
+        assert!(r.html.contains("<mark"), "{}", r.html);
+        assert!(r.html.contains("data-sourcepos"), "{}", r.html);
+    }
+
+    #[test]
+    fn strips_scripts_and_handlers() {
+        let r = render_markdown(
+            "<script>alert(1)</script><img src=x onerror=alert(1)><a href=\"javascript:alert(1)\">x</a>",
+        );
+        assert!(!r.html.contains("<script"), "{}", r.html);
+        assert!(!r.html.contains("onerror"), "{}", r.html);
+        assert!(!r.html.contains("javascript:"), "{}", r.html);
+    }
+
+    #[test]
+    fn frontmatter_keeps_lists_and_nesting() {
+        let a = analyze(
+            "---\ntitle: Plan\ntags: [a, b]\nauthor:\n  name: Ana\n  roles: [x]\ncount: 3\nratio: 0.5\ndraft: false\n---\nbody\n",
+        );
+        let fm = a.frontmatter.unwrap();
+        assert_eq!(
+            fm.raw,
+            "title: Plan\ntags: [a, b]\nauthor:\n  name: Ana\n  roles: [x]\ncount: 3\nratio: 0.5\ndraft: false"
+        );
+        assert_eq!(
+            fm.value.unwrap(),
+            json!({"title": "Plan", "tags": ["a", "b"], "author": {"name": "Ana", "roles": ["x"]}, "count": 3, "ratio": 0.5, "draft": false})
+        );
+        assert!(a.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn invalid_frontmatter_keeps_raw_and_reports() {
+        let a = analyze("---\ntags: [a, b\n---\nbody\n");
+        let fm = a.frontmatter.unwrap();
+        assert_eq!(fm.raw, "tags: [a, b");
+        assert!(fm.value.is_none() && fm.error.is_some());
+        assert_eq!(a.diagnostics[0].0, DiagnosticKind::InvalidFrontmatter);
+    }
+
+    #[test]
+    fn blocks_separate_identity_from_location() {
+        let a = analyze(
+            "# Intro\n\nFirst para ^keep\n\n## Details\n\n- item one ^li\n- item two\n\nAgain ^KEEP\n",
+        );
+        let kinds: Vec<_> = a.blocks.iter().map(|b| b.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                "heading",
+                "paragraph",
+                "heading",
+                "list",
+                "list_item",
+                "list_item",
+                "paragraph"
+            ]
+        );
+        assert_eq!(a.blocks[2].heading_path.as_deref(), Some("Intro#Details"));
+        assert_eq!(a.blocks[1].anchor.as_deref(), Some("keep"));
+        assert_eq!(a.blocks[1].anchor_status, Some(AnchorStatus::Primary));
+        assert_eq!(a.blocks[4].anchor.as_deref(), Some("li"));
+        assert_eq!(
+            a.blocks[5].anchor, None,
+            "a block without an authored ID has no identity"
+        );
+        assert_eq!(
+            a.blocks[6].anchor_status,
+            Some(AnchorStatus::Duplicate),
+            "IDs compare case-insensitively"
+        );
+        assert_eq!(a.diagnostics[0].0, DiagnosticKind::DuplicateBlockId);
+        assert_eq!(a.blocks[1].line_start, 3);
+    }
+
+    #[test]
+    fn byte_ranges_cover_the_exact_source() {
+        let src = "---\nk: v\n---\n# Café\n\nPara one\nstill one ^p1\n\n- a\n- b\n";
+        let a = analyze(src);
+        let text = |i: usize| &src[a.blocks[i].byte_start as usize..a.blocks[i].byte_end as usize];
+        assert_eq!(text(0), "# Café");
+        assert_eq!(text(1), "Para one\nstill one ^p1");
+        assert_eq!(text(3), "- a");
+    }
+
+    #[test]
+    fn links_and_text_come_from_the_same_parse() {
+        let a = analyze(
+            "See [[Plan#Goals|plan]], ![[img.png]], [doc](Docs/Spec.md) and [web](https://x.y).\n",
+        );
+        let got: Vec<_> = a
+            .links
+            .iter()
+            .map(|l| (l.target.as_str(), l.kind))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("Plan#Goals", LinkKind::Wikilink),
+                ("img.png", LinkKind::Embed),
+                ("Docs/Spec.md", LinkKind::Markdown)
+            ]
+        );
+        assert!(
+            a.text.contains("See") && !a.text.contains("[["),
+            "{}",
+            a.text
+        );
+    }
+}

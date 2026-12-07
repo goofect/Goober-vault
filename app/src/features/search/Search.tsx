@@ -1,0 +1,73 @@
+import { For, Show } from "solid-js";
+import { openNote, runSearch, state } from "../../state/vault";
+
+let timer: number | undefined;
+
+export function SearchField() {
+  function onInput(ev: InputEvent & { currentTarget: HTMLInputElement }) {
+    const q = ev.currentTarget.value;
+    clearTimeout(timer);
+    timer = window.setTimeout(() => void runSearch(q), 80);
+  }
+  function onKeyDown(ev: KeyboardEvent & { currentTarget: HTMLInputElement }) {
+    if (ev.key === "Escape") {
+      ev.currentTarget.value = "";
+      void runSearch("");
+    } else if (ev.key === "Enter" && state.hits[0]) {
+      void openNote(state.hits[0].path, state.hits[0].line);
+    } else if (ev.key === "ArrowDown") {
+      ev.preventDefault();
+      document.querySelector<HTMLElement>(".result")?.focus();
+    }
+  }
+  return (
+    <input
+      class="search-field"
+      type="search"
+      placeholder="Search"
+      aria-label="Search the folder"
+      spellcheck={false}
+      value={state.query}
+      onInput={onInput}
+      onKeyDown={onKeyDown}
+    />
+  );
+}
+
+export function SearchResults() {
+  function onKeyDown(ev: KeyboardEvent) {
+    const el = ev.currentTarget as HTMLElement;
+    const sibling = (next: boolean) =>
+      (next ? el.nextElementSibling : el.previousElementSibling) as HTMLElement | null;
+    if (ev.key === "ArrowDown") sibling(true)?.focus();
+    else if (ev.key === "ArrowUp") (sibling(false) ?? document.querySelector<HTMLElement>(".search-field"))?.focus();
+    else return;
+    ev.preventDefault();
+  }
+  return (
+    <div class="results" role="list" aria-label="Search results">
+      <Show when={state.hits.length === 0}>
+        <p class="empty">Nothing matches “{state.query}”.</p>
+      </Show>
+      <For each={state.hits}>
+        {(hit) => (
+          <button
+            class="result"
+            role="listitem"
+            data-kind={hit.kind}
+            onClick={() => void openNote(hit.path, hit.line)}
+            onKeyDown={onKeyDown}
+          >
+            <span class="result-path">
+              {hit.path}
+              {hit.line !== null ? `:${hit.line}` : ""}
+            </span>
+            <Show when={hit.kind === "text"}>
+              <span class="result-snippet">{hit.snippet}</span>
+            </Show>
+          </button>
+        )}
+      </For>
+    </div>
+  );
+}

@@ -1,0 +1,29 @@
+/* Semantic tokens: the only place colour, type and spacing values live.
+   PLACEHOLDER VALUES: neutral defaults until Claude Design supplies the real set
+   (docs/design-request.md). Components read these names, never raw values, and user
+   CSS snippets override them at :root. */
+:root {
+  color-scheme: light;
+
+  --bg: #ffffff;
+  --bg-raised: #f5f5f4;
+  --fg: #1c1c1c;
+  --fg-muted: #6b6b6b;
+  --line: #e2e2e0;
+  --accent: #2b62c8;
+  --danger: #b3261e;
+  --selection: rgb(43 98 200 / 0.14);
+
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-text: var(--font-ui);
+  --font-code: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --text-size: 14px;          /* the brief: a single type size */
+  --line-height: 1.6;
+
+  --space: 4px;               /* every gap is a multiple of this */
+  --row-height: 28px;         /* tree and list rows; the virtual list reads this */
+  --indent: 16px;             /* per tree level */
+  --sidebar-width: 280px;
+  --measure: 72ch;            /* note text width */
+  --focus-ring: 2px solid var(--accent);
+}

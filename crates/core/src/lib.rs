@@ -1,0 +1,22 @@
+//! notes-core: vault access, Markdown analysis, indexing, and change tracking.
+//!
+//! This crate has no dependency on Tauri or a window. Vault files remain the source of
+//! truth; its SQLite index is rebuildable derived state stored outside the vault.
+
+pub mod census;
+pub mod error;
+pub mod index;
+pub mod markdown;
+pub mod note;
+pub mod search;
+pub mod session;
+pub mod vault;
+
+pub use error::{Error, Result};
+pub use markdown::{
+    Analysis, AnchorStatus, Block, Frontmatter, Link, LinkKind, Rendered, analyze, render_markdown,
+};
+pub use note::{NoteFile, NoteSource, RenderedNote, Revision, SaveOutcome};
+pub use search::{Hit, HitKind};
+pub use session::{LinkTarget, NoteState, VaultEvent, VaultSession, index_path};
+pub use vault::{Diagnostic, DiagnosticKind, EntryKind, TreeEntry, Vault, VaultInfo};

@@ -1,0 +1,60 @@
+/* Editor, source mode. Built from tokens only; one type size (headings differ by weight).
+   CodeMirror's own classes (.cm-*) are styled here rather than through an EditorView
+   theme, so user snippets can override them like any other component. */
+@layer components {
+  .editor { @apply flex flex-col min-h-0 min-w-0 h-full; }
+
+  .editor-bar { @apply flex gap-4 items-baseline px-6 pt-4 pb-2 text-fg-muted; }
+  .editor-path { @apply flex-1 truncate; }
+  .editor-status { @apply whitespace-nowrap; }
+  .editor-status[data-state="dirty"],
+  .editor-status[data-state="saving"] { @apply text-fg; }
+  .editor-status[data-state="conflict"],
+  .editor-status[data-state="error"] { @apply text-danger; }
+
+  .editor-banner { @apply mx-6 mb-2 px-4 py-2 border-l-2 border-danger bg-bg-raised; }
+  .editor-banner p { @apply m-0; }
+  .editor-actions { @apply flex flex-wrap gap-4 mt-1; }
+  .editor-action {
+    @apply p-0 bg-transparent border-0 text-accent text-base font-ui underline cursor-pointer;
+  }
+
+  .editor-panes { @apply flex flex-1 min-h-0; }
+  .editor-surface { @apply flex-1 min-w-0 min-h-0; }
+  .editor-compare { @apply flex flex-col flex-1 min-w-0 min-h-0 border-l border-line bg-bg-raised; }
+  .editor-compare-title { @apply px-4 py-2 text-fg-muted; }
+  .editor-compare-text { @apply flex-1 m-0 px-4 pb-8 overflow-auto font-code text-base whitespace-pre-wrap; }
+
+  /* CodeMirror */
+  .editor .cm-editor { @apply h-full bg-bg text-fg; }
+  .editor .cm-editor.cm-focused { outline: none; }
+  .editor .cm-scroller { @apply font-text overflow-auto; line-height: var(--line-height); }
+  .editor .cm-content { @apply px-6 pb-12; max-width: calc(var(--measure) + 12 * var(--space)); caret-color: var(--fg); }
+  .editor .cm-cursor { border-left-color: var(--fg); }
+  .editor .cm-selectionBackground,
+  .editor .cm-focused .cm-selectionBackground,
+  .editor .cm-content ::selection { background: var(--selection); }
+  .editor .cm-selectionMatch { background: var(--selection); }
+  .editor .cm-panels { @apply bg-bg-raised text-fg border-line; }
+  .editor .cm-panels-top { @apply border-b; }
+  .editor .cm-search { @apply flex flex-wrap gap-2 items-center px-6 py-2 font-ui text-base; }
+  .editor .cm-search input,
+  .editor .cm-search .cm-textfield { @apply px-2 bg-bg text-fg border border-line font-ui text-base; height: var(--row-height); }
+  .editor .cm-search .cm-button { @apply px-2 bg-transparent text-fg border border-line font-ui text-base; background-image: none; }
+  .editor .cm-search label { @apply text-fg-muted; }
+  .editor .cm-searchMatch { background: var(--selection); }
+  .editor .cm-searchMatch-selected { outline: 1px solid var(--accent); }
+
+  /* Markdown syntax (classes from extensions.ts) */
+  .editor .tok-heading { @apply font-semibold; }
+  .editor .tok-emphasis { font-style: italic; }
+  .editor .tok-strong { @apply font-semibold; }
+  .editor .tok-strikethrough { text-decoration: line-through; }
+  .editor .tok-link { @apply text-accent; }
+  .editor .tok-url { @apply text-fg-muted; }
+  .editor .tok-code { @apply font-code; }
+  .editor .tok-quote { @apply text-fg-muted; }
+  .editor .tok-mark,
+  .editor .tok-rule,
+  .editor .tok-comment { @apply text-fg-muted; }
+}

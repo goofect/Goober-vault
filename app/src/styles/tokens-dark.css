@@ -1,0 +1,26 @@
+/* Dark token values. Applied when the system is dark (unless the person chose light),
+   or when they chose dark. PLACEHOLDER VALUES, like tokens.css. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #1b1b1b;
+    --bg-raised: #242424;
+    --fg: #e6e6e6;
+    --fg-muted: #9b9b9b;
+    --line: #343434;
+    --accent: #7ea6f2;
+    --danger: #ff7a70;
+    --selection: rgb(126 166 242 / 0.2);
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #1b1b1b;
+  --bg-raised: #242424;
+  --fg: #e6e6e6;
+  --fg-muted: #9b9b9b;
+  --line: #343434;
+  --accent: #7ea6f2;
+  --danger: #ff7a70;
+  --selection: rgb(126 166 242 / 0.2);
+}

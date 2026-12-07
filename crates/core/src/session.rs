@@ -1,0 +1,682 @@
+//! A vault opened for use: the current tree snapshot, the one index writer, readers for
+//! queries, app saves, and the watcher. The contract it implements is written down in
+//! docs/architecture.md and docs/save-contract.md.
+//!
+//! Runtime index writes go through ONE worker thread fed by a bounded queue. Startup uses
+//! the same writer connection for its initial sync before handing it to that worker. The
+//! worker drains and coalesces queued changes, re-walks the folder, and syncs by content
+//! hash. If the queue is full or the watcher reports missed events, a flag makes the next
+//! pass a full reconciliation. Nothing here changes a vault file except `save_note`, which
+//! only the editor will call.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex, RwLock};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use notify::{EventKind, RecursiveMode, Watcher};
+use serde::Serialize;
+
+use crate::index::{Index, IndexReader, SyncReport};
+use crate::note::{NoteSource, RenderedNote, Revision, SaveOutcome};
+use crate::search::{Hit, search};
+use crate::vault::{Diagnostic, EntryKind, TreeEntry, Vault, VaultInfo};
+use crate::{Error, Result};
+
+/// Jobs waiting for the writer. Small on purpose: overflow is cheap to recover from.
+const QUEUE: usize = 64;
+/// After a job arrives, wait this long for more so a burst becomes one pass.
+const COALESCE: Duration = Duration::from_millis(120);
+/// A burst never delays a pass longer than this.
+const MAX_DELAY: Duration = Duration::from_millis(1000);
+const WRITE_RETRIES: u32 = 3;
+
+/// Everything the UI is told about the vault. Typed domain events only: no SQL, no
+/// query subscriptions.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum VaultEvent {
+    Opened {
+        info: VaultInfo,
+        index_rebuilt: Option<String>,
+    },
+    FileCreated {
+        path: String,
+    },
+    /// Changed on disk by something other than this app.
+    FileChanged {
+        path: String,
+        revision: Revision,
+    },
+    FileRemoved {
+        path: String,
+    },
+    /// A note that disappeared and reappeared with the same bytes in one pass.
+    FileRenamed {
+        from: String,
+        to: String,
+    },
+    /// This app's own save, now indexed.
+    NoteSaved {
+        path: String,
+        revision: Revision,
+    },
+    IndexUpdated {
+        added: u32,
+        changed: u32,
+        removed: u32,
+        renamed: u32,
+        full: bool,
+        ms: f64,
+    },
+    DiagnosticsChanged {
+        count: u32,
+    },
+    IndexFailed {
+        message: String,
+    },
+}
+
+/// What the file on disk is, compared with the revision a view or editor holds.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum NoteState {
+    Unchanged,
+    Changed { disk: Revision },
+    Missing,
+}
+
+/// Where a link goes: a note, and a line if its `#heading` or `#^block` was found.
+#[derive(Debug, Clone, Serialize)]
+pub struct LinkTarget {
+    pub path: String,
+    pub line: Option<u32>,
+    /// The link named a heading or block that the note does not have.
+    pub fragment_missing: bool,
+}
+
+enum Job {
+    /// The watcher saw something under the root.
+    Changed,
+    /// This app saved a note; index that version.
+    Saved,
+    Reconcile,
+    Rebuild,
+    Stop,
+}
+
+type Sink = Arc<dyn Fn(Vec<VaultEvent>) + Send + Sync>;
+
+struct Shared {
+    root: PathBuf,
+    vault: RwLock<Arc<Vault>>,
+    /// Saves this app made that the index has not reported yet: path -> hash written.
+    pending_saves: Mutex<HashMap<String, String>>,
+    /// Serializes app-originated file writes before they are sent to the index queue.
+    save_lock: Mutex<()>,
+    /// Set when events may have been missed; the next pass reconciles everything.
+    needs_reconcile: AtomicBool,
+    diagnostic_count: Mutex<usize>,
+    reader: Mutex<IndexReader>,
+    sink: Sink,
+}
+
+pub struct VaultSession {
+    shared: Arc<Shared>,
+    jobs: SyncSender<Job>,
+    worker: Option<JoinHandle<()>>,
+    watcher: Mutex<Option<notify::RecommendedWatcher>>,
+    pub opened: SyncReport,
+}
+
+/// The index file for a vault: in `index_dir`, never inside the vault, named by a hash of
+/// the vault's path so each vault has its own.
+pub fn index_path(index_dir: &Path, vault_root: &Path) -> Result<PathBuf> {
+    std::fs::create_dir_all(index_dir).map_err(|source| Error::Io {
+        path: index_dir.to_path_buf(),
+        source,
+    })?;
+    let dir = index_dir.canonicalize().map_err(|source| Error::Io {
+        path: index_dir.to_path_buf(),
+        source,
+    })?;
+    if dir.starts_with(vault_root) {
+        return Err(Error::IndexInsideVault(dir));
+    }
+    let key = blake3::hash(vault_root.to_string_lossy().as_bytes()).to_hex();
+    Ok(dir.join(format!("{}.sqlite", &key[..16])))
+}
+
+fn is_hidden_below(root: &Path, path: &Path) -> bool {
+    path.strip_prefix(root)
+        .map(|rel| {
+            rel.components()
+                .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+        })
+        .unwrap_or(false)
+}
+
+impl Shared {
+    fn diagnostics(&self) -> Vec<Diagnostic> {
+        let mut out = self.vault.read().unwrap().diagnostics();
+        match self.reader.lock().unwrap().diagnostics() {
+            Ok(more) => out.extend(more),
+            Err(e) => out.push(Diagnostic {
+                path: String::new(),
+                kind: crate::vault::DiagnosticKind::UnreadableFile,
+                message: format!("Could not read diagnostics from the index: {e}"),
+            }),
+        }
+        let mut seen = HashSet::new();
+        out.retain(|d| seen.insert((d.path.clone(), d.kind)));
+        out
+    }
+
+    /// One writer pass: re-walk, sync (or rebuild), swap the snapshot, emit events.
+    fn pass(&self, index: &mut Index, rebuild: bool) {
+        let full = self.needs_reconcile.swap(false, Ordering::SeqCst) || rebuild;
+        let started = Instant::now();
+        let new = match Vault::open(&self.root) {
+            Ok(v) => Arc::new(v),
+            Err(e) => {
+                (self.sink)(vec![VaultEvent::IndexFailed {
+                    message: e.to_string(),
+                }]);
+                return;
+            }
+        };
+        let mut attempt = 0;
+        let report = loop {
+            let r = if rebuild {
+                index.rebuild(&new)
+            } else {
+                index.sync(&new)
+            };
+            match r {
+                Err(Error::Index(e)) if Error::is_busy(&e) && attempt < WRITE_RETRIES => {
+                    attempt += 1;
+                    std::thread::sleep(Duration::from_millis(100 * attempt as u64));
+                }
+                Err(e) => {
+                    // Try again from scratch on the next pass.
+                    self.needs_reconcile.store(true, Ordering::SeqCst);
+                    (self.sink)(vec![VaultEvent::IndexFailed {
+                        message: e.to_string(),
+                    }]);
+                    return;
+                }
+                Ok(r) => break r,
+            }
+        };
+        let old = std::mem::replace(&mut *self.vault.write().unwrap(), new.clone());
+
+        let mut events = Vec::new();
+        let rename_from: HashSet<&str> = report.renamed.iter().map(|(f, _)| f.as_str()).collect();
+        let rename_to: HashSet<&str> = report.renamed.iter().map(|(_, t)| t.as_str()).collect();
+        let old_paths: HashSet<&str> = old.entries().iter().map(|e| e.path.as_str()).collect();
+        let new_paths: HashSet<&str> = new.entries().iter().map(|e| e.path.as_str()).collect();
+        for p in new.entries().iter().map(|e| e.path.as_str()) {
+            if !old_paths.contains(p) && !rename_to.contains(p) {
+                events.push(VaultEvent::FileCreated {
+                    path: p.to_string(),
+                });
+            }
+        }
+        for p in old.entries().iter().map(|e| e.path.as_str()) {
+            if !new_paths.contains(p) && !rename_from.contains(p) {
+                events.push(VaultEvent::FileRemoved {
+                    path: p.to_string(),
+                });
+            }
+        }
+        for (from, to) in &report.renamed {
+            events.push(VaultEvent::FileRenamed {
+                from: from.clone(),
+                to: to.clone(),
+            });
+        }
+        {
+            let mut pending = self.pending_saves.lock().unwrap();
+            for (path, revision) in &report.changed {
+                if pending.get(path) == Some(&revision.hash) {
+                    pending.remove(path);
+                    events.push(VaultEvent::NoteSaved {
+                        path: path.clone(),
+                        revision: revision.clone(),
+                    });
+                } else {
+                    events.push(VaultEvent::FileChanged {
+                        path: path.clone(),
+                        revision: revision.clone(),
+                    });
+                }
+            }
+        }
+        if !report.is_empty() || full {
+            events.push(VaultEvent::IndexUpdated {
+                added: report.added.len() as u32,
+                changed: report.changed.len() as u32,
+                removed: report.removed.len() as u32,
+                renamed: report.renamed.len() as u32,
+                full,
+                ms: started.elapsed().as_secs_f64() * 1000.0,
+            });
+        }
+        let count = self.diagnostics().len();
+        let mut last = self.diagnostic_count.lock().unwrap();
+        if *last != count {
+            *last = count;
+            events.push(VaultEvent::DiagnosticsChanged {
+                count: count as u32,
+            });
+        }
+        drop(last);
+        if !events.is_empty() {
+            (self.sink)(events);
+        }
+    }
+}
+
+fn take_job(job: Job, shared: &Shared, rebuild: &mut bool, stop: &mut bool) {
+    match job {
+        Job::Stop => *stop = true,
+        Job::Rebuild => *rebuild = true,
+        Job::Reconcile => shared.needs_reconcile.store(true, Ordering::SeqCst),
+        Job::Changed | Job::Saved => {}
+    }
+}
+
+fn run_worker(shared: Arc<Shared>, mut index: Index, jobs: mpsc::Receiver<Job>) {
+    while let Ok(first) = jobs.recv() {
+        let mut rebuild = false;
+        let mut stop = false;
+        take_job(first, &shared, &mut rebuild, &mut stop);
+        // Coalesce: keep taking jobs until the queue is quiet, within MAX_DELAY.
+        let deadline = Instant::now() + MAX_DELAY;
+        while !stop {
+            let wait = COALESCE.min(deadline.saturating_duration_since(Instant::now()));
+            match jobs.recv_timeout(wait) {
+                Ok(job) => take_job(job, &shared, &mut rebuild, &mut stop),
+                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => {
+                    stop = true;
+                }
+            }
+        }
+        if stop {
+            return;
+        }
+        shared.pass(&mut index, rebuild);
+    }
+}
+
+impl VaultSession {
+    /// Walks the folder, opens (or rebuilds) its index outside the vault, syncs it, and
+    /// starts the one writer. `on_events` is called from the writer thread.
+    pub fn open(
+        root: impl AsRef<Path>,
+        index_dir: &Path,
+        on_events: impl Fn(Vec<VaultEvent>) + Send + Sync + 'static,
+    ) -> Result<VaultSession> {
+        let vault = Vault::open(root)?;
+        let path = index_path(index_dir, vault.root())?;
+        let (mut index, rebuilt) = Index::open(&path)?;
+        let mut opened = index.sync(&vault)?;
+        opened.rebuilt = rebuilt;
+        let reader = index.reader()?;
+        let (jobs, rx) = mpsc::sync_channel(QUEUE);
+        let shared = Arc::new(Shared {
+            root: vault.root().to_path_buf(),
+            vault: RwLock::new(Arc::new(vault)),
+            pending_saves: Mutex::new(HashMap::new()),
+            save_lock: Mutex::new(()),
+            needs_reconcile: AtomicBool::new(false),
+            diagnostic_count: Mutex::new(0),
+            reader: Mutex::new(reader),
+            sink: Arc::new(on_events),
+        });
+        *shared.diagnostic_count.lock().unwrap() = shared.diagnostics().len();
+        let worker_shared = shared.clone();
+        let worker = std::thread::Builder::new()
+            .name("index-writer".into())
+            .spawn(move || run_worker(worker_shared, index, rx))
+            .map_err(|source| Error::Io {
+                path: path.clone(),
+                source,
+            })?;
+        Ok(VaultSession {
+            shared,
+            jobs,
+            worker: Some(worker),
+            watcher: Mutex::new(None),
+            opened,
+        })
+    }
+
+    /// Queues a job without ever blocking. A full queue means a pass is already due; it
+    /// is marked as a full reconciliation so nothing the dropped job stood for is lost.
+    fn enqueue(&self, job: Job) {
+        enqueue(&self.jobs, &self.shared, job);
+    }
+
+    /// Starts watching the folder for external changes. Events from hidden paths (which
+    /// include this app's temporary save files) and plain reads are ignored.
+    pub fn watch(&self) -> Result<()> {
+        let jobs = self.jobs.clone();
+        let shared = self.shared.clone();
+        let root = self.shared.root.clone();
+        let mut watcher =
+            notify::recommended_watcher(move |res: notify::Result<notify::Event>| match res {
+                Ok(ev) if ev.need_rescan() => enqueue(&jobs, &shared, Job::Reconcile),
+                Ok(ev) => {
+                    if matches!(ev.kind, EventKind::Access(_)) {
+                        return;
+                    }
+                    if ev.paths.is_empty() || ev.paths.iter().any(|p| !is_hidden_below(&root, p)) {
+                        enqueue(&jobs, &shared, Job::Changed);
+                    }
+                }
+                // The watcher itself failed: some events may be lost.
+                Err(_) => enqueue(&jobs, &shared, Job::Reconcile),
+            })?;
+        watcher.watch(&self.shared.root, RecursiveMode::Recursive)?;
+        *self.watcher.lock().unwrap() = Some(watcher);
+        Ok(())
+    }
+
+    pub fn vault(&self) -> Arc<Vault> {
+        self.shared.vault.read().unwrap().clone()
+    }
+
+    pub fn info(&self) -> VaultInfo {
+        let mut info = self.vault().info().clone();
+        info.diagnostic_count = *self.shared.diagnostic_count.lock().unwrap() as u32;
+        info
+    }
+
+    pub fn entries(&self) -> Vec<TreeEntry> {
+        self.vault().entries().to_vec()
+    }
+
+    pub fn diagnostics(&self) -> Vec<Diagnostic> {
+        self.shared.diagnostics()
+    }
+
+    pub fn render_note(&self, path: &str) -> Result<RenderedNote> {
+        self.vault().render_note(path)
+    }
+
+    /// Loads one note's editable source on demand, with the revision it was read from.
+    pub fn read_note_source(&self, path: &str) -> Result<NoteSource> {
+        self.vault().read_note_source(path)
+    }
+
+    pub fn search(&self, query: &str, limit: usize) -> Result<Vec<Hit>> {
+        let vault = self.vault();
+        let reader = self.shared.reader.lock().unwrap();
+        search(&vault, &reader, query, limit)
+    }
+
+    /// Resolves `[[Note#Heading]]`, `[[Note#^block]]` or a relative Markdown link.
+    pub fn resolve_link(&self, target: &str) -> Result<Option<LinkTarget>> {
+        let vault = self.vault();
+        let Some(entry) = vault.resolve_link(target) else {
+            return Ok(None);
+        };
+        let fragment = target
+            .split('|')
+            .next()
+            .unwrap_or("")
+            .split_once('#')
+            .map(|(_, f)| f.trim());
+        let (line, fragment_missing) = match fragment.filter(|f| !f.is_empty()) {
+            None => (None, false),
+            Some(f) => {
+                let line = self
+                    .shared
+                    .reader
+                    .lock()
+                    .unwrap()
+                    .fragment_line(&entry.path, f)?;
+                (line, line.is_none())
+            }
+        };
+        Ok(Some(LinkTarget {
+            path: entry.path.clone(),
+            line,
+            fragment_missing,
+        }))
+    }
+
+    /// Has the note changed on disk since `base` was read? Reads and hashes the file now;
+    /// does not depend on the watcher.
+    pub fn check_note(&self, path: &str, base: &Revision) -> Result<NoteState> {
+        match self.vault().read_note(path) {
+            Ok(f) if f.revision.hash == base.hash => Ok(NoteState::Unchanged),
+            Ok(f) => Ok(NoteState::Changed { disk: f.revision }),
+            Err(Error::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
+                Ok(NoteState::Missing)
+            }
+            Err(Error::NotInVault(_)) => Ok(NoteState::Missing),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The app's save path. Checks `base` against the file on disk, writes atomically,
+    /// then queues that version for indexing directly: the watcher is not relied on to
+    /// notice the app's own writes.
+    pub fn save_note(&self, path: &str, text: &str, base: &Revision) -> Result<SaveOutcome> {
+        let _save = self.shared.save_lock.lock().unwrap();
+        let hash = blake3::hash(text.as_bytes()).to_hex().to_string();
+        if hash != base.hash {
+            self.shared
+                .pending_saves
+                .lock()
+                .unwrap()
+                .insert(path.to_string(), hash.clone());
+        }
+        let outcome = self.vault().save_note(path, text, base);
+        match &outcome {
+            Ok(SaveOutcome::Saved { revision }) if revision.hash != base.hash => {
+                self.enqueue(Job::Saved)
+            }
+            _ => {
+                let mut pending = self.shared.pending_saves.lock().unwrap();
+                if pending.get(path) == Some(&hash) {
+                    pending.remove(path);
+                }
+            }
+        }
+        outcome
+    }
+
+    /// Asks the writer for a full reconciliation pass.
+    pub fn reconcile(&self) {
+        self.enqueue(Job::Reconcile);
+    }
+
+    /// Asks the writer to clear the index and build it again from the files.
+    pub fn rebuild_index(&self) {
+        self.enqueue(Job::Rebuild);
+    }
+
+    pub fn note_kind(&self, path: &str) -> Option<EntryKind> {
+        self.vault().lookup(path).ok().map(|e| e.kind)
+    }
+}
+
+fn enqueue(jobs: &SyncSender<Job>, shared: &Shared, job: Job) {
+    match jobs.try_send(job) {
+        Ok(()) => {}
+        Err(TrySendError::Full(_)) => shared.needs_reconcile.store(true, Ordering::SeqCst),
+        Err(TrySendError::Disconnected(_)) => {}
+    }
+}
+
+impl Drop for VaultSession {
+    fn drop(&mut self) {
+        self.watcher.lock().unwrap().take();
+        // Stop must get through even if the queue is full, so this one send may wait.
+        let _ = self.jobs.send(Job::Stop);
+        if let Some(w) = self.worker.take() {
+            let _ = w.join();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vault::tests::sample;
+    use std::fs;
+    use std::sync::mpsc::Receiver;
+
+    fn open(
+        dir: &tempfile::TempDir,
+    ) -> (tempfile::TempDir, VaultSession, Receiver<Vec<VaultEvent>>) {
+        let idx = tempfile::tempdir().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let s = VaultSession::open(dir.path(), idx.path(), move |e| {
+            let _ = tx.lock().unwrap().send(e);
+        })
+        .unwrap();
+        (idx, s, rx)
+    }
+
+    fn next(rx: &Receiver<Vec<VaultEvent>>) -> Vec<VaultEvent> {
+        rx.recv_timeout(Duration::from_secs(5))
+            .expect("an event batch")
+    }
+
+    #[test]
+    fn the_index_must_not_live_inside_the_vault() {
+        let dir = sample();
+        let inside = dir.path().join("cache");
+        assert!(matches!(
+            VaultSession::open(dir.path(), &inside, |_| {}),
+            Err(Error::IndexInsideVault(_))
+        ));
+    }
+
+    #[test]
+    fn app_saves_are_reported_as_saves_not_external_changes() {
+        let dir = sample();
+        let (_i, s, rx) = open(&dir);
+        let base = s.vault().read_note("A note.md").unwrap().revision;
+        assert!(matches!(
+            s.save_note("A note.md", "# A\nsaved", &base).unwrap(),
+            SaveOutcome::Saved { .. }
+        ));
+        let events = next(&rx);
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, VaultEvent::NoteSaved { path, .. } if path == "A note.md")),
+            "{events:?}"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, VaultEvent::FileChanged { .. })),
+            "{events:?}"
+        );
+        assert_eq!(s.search("saved", 10).unwrap()[0].path, "A note.md");
+    }
+
+    #[test]
+    fn external_changes_are_detected_without_the_watcher() {
+        let dir = sample();
+        let (_i, s, rx) = open(&dir);
+        let base = s.vault().read_note("A note.md").unwrap().revision;
+        fs::write(dir.path().join("A note.md"), "edited elsewhere").unwrap();
+        assert!(matches!(
+            s.check_note("A note.md", &base).unwrap(),
+            NoteState::Changed { .. }
+        ));
+        // A stale save is a conflict and writes nothing.
+        assert!(matches!(
+            s.save_note("A note.md", "mine", &base).unwrap(),
+            SaveOutcome::Conflict { .. }
+        ));
+        assert_eq!(
+            fs::read_to_string(dir.path().join("A note.md")).unwrap(),
+            "edited elsewhere"
+        );
+
+        s.reconcile();
+        let events = next(&rx);
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, VaultEvent::FileChanged { path, .. } if path == "A note.md")),
+            "{events:?}"
+        );
+        fs::remove_file(dir.path().join("A note.md")).unwrap();
+        assert!(matches!(
+            s.check_note("A note.md", &base).unwrap(),
+            NoteState::Missing
+        ));
+    }
+
+    #[test]
+    fn a_burst_of_jobs_becomes_one_pass() {
+        let dir = sample();
+        let (_i, s, rx) = open(&dir);
+        fs::write(dir.path().join("New.md"), "fresh").unwrap();
+        for _ in 0..(QUEUE * 3) {
+            s.enqueue(Job::Changed); // overflows the queue on purpose
+        }
+        let events = next(&rx);
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, VaultEvent::FileCreated { path } if path == "New.md")),
+            "{events:?}"
+        );
+        // Whatever was dropped turned into a full reconciliation, not lost work.
+        let mut saw_full = events
+            .iter()
+            .any(|e| matches!(e, VaultEvent::IndexUpdated { full: true, .. }));
+        while let Ok(more) = rx.recv_timeout(Duration::from_millis(1500)) {
+            saw_full |= more
+                .iter()
+                .any(|e| matches!(e, VaultEvent::IndexUpdated { full: true, .. }));
+        }
+        assert!(saw_full);
+    }
+
+    #[test]
+    fn renames_and_fragments() {
+        let dir = sample();
+        fs::write(dir.path().join("Doc.md"), "# Top\n\nx ^blk\n").unwrap();
+        let (_i, s, rx) = open(&dir);
+        let t = s.resolve_link("Doc#^blk").unwrap().unwrap();
+        assert_eq!(
+            (t.path.as_str(), t.line, t.fragment_missing),
+            ("Doc.md", Some(3), false)
+        );
+        assert!(
+            s.resolve_link("Doc#^nope")
+                .unwrap()
+                .unwrap()
+                .fragment_missing
+        );
+
+        fs::rename(
+            dir.path().join("Doc.md"),
+            dir.path().join("Projects/Doc.md"),
+        )
+        .unwrap();
+        s.reconcile();
+        let events = next(&rx);
+        assert!(events.iter().any(|e| matches!(e, VaultEvent::FileRenamed { from, to } if from == "Doc.md" && to == "Projects/Doc.md")), "{events:?}");
+        assert_eq!(
+            s.resolve_link("Doc#^blk").unwrap().unwrap().path,
+            "Projects/Doc.md"
+        );
+    }
+}

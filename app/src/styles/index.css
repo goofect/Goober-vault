@@ -1,0 +1,26 @@
+/* Build order: Tailwind's base, tokens, then named components. Tailwind is used only
+   through @apply inside named classes, so the DOM keeps semantic class names that user
+   snippets can target. Its theme points at the tokens, so @apply only resolves to tokens. */
+@import "tailwindcss";
+@import "./tokens.css";
+@import "./tokens-dark.css";
+@import "./components.css";
+@import "./editor.css";
+
+@theme inline {
+  --color-*: initial;
+  --color-bg: var(--bg);
+  --color-bg-raised: var(--bg-raised);
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-line: var(--line);
+  --color-accent: var(--accent);
+  --color-danger: var(--danger);
+  --font-*: initial;
+  --font-ui: var(--font-ui);
+  --font-text: var(--font-text);
+  --font-code: var(--font-code);
+  --text-*: initial;
+  --text-base: var(--text-size);
+  --spacing: var(--space);
+}

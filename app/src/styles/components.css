@@ -1,0 +1,96 @@
+/* Named components. Structure only, built from tokens; the look is a placeholder. */
+@layer components {
+  html, body, #root { @apply h-full; }
+  body {
+    @apply m-0 bg-bg text-fg font-ui text-base overflow-hidden;
+    line-height: var(--line-height);
+  }
+  ::selection { background: var(--selection); }
+  :focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+
+  .app {
+    @apply grid h-full;
+    grid-template-columns: var(--sidebar-width) 1fr;
+    grid-template-rows: 1fr auto;
+  }
+  .app[aria-busy="true"] { cursor: progress; }
+
+  .sidebar {
+    @apply flex flex-col min-h-0 bg-bg-raised border-r border-line;
+  }
+  .search-field {
+    @apply m-2 px-2 bg-bg text-fg text-base font-ui border border-line;
+    height: var(--row-height);
+  }
+
+  .tree { @apply relative flex-1 min-h-0 overflow-auto; }
+  .tree-canvas { @apply relative w-full; }
+  .tree-row {
+    @apply absolute top-0 left-0 right-0 pr-2 truncate cursor-default select-none;
+    height: var(--row-height);
+    line-height: var(--row-height);
+    padding-left: calc(var(--depth) * var(--indent) + 2 * var(--space));
+  }
+  .tree-row[data-kind="folder"]::before { content: "▸ " / ""; @apply text-fg-muted; }
+  .tree-row[aria-expanded="true"]::before { content: "▾ " / ""; }
+  .tree-row[data-kind="attachment"] { @apply text-fg-muted; }
+  .tree-row[aria-current="page"] { @apply text-accent; }
+  .tree:focus-visible { outline: none; }
+  .tree:focus-visible .tree-row[aria-selected="true"] { outline: var(--focus-ring); outline-offset: -2px; }
+  @media (any-hover: hover) { .tree-row:hover { @apply bg-bg; } }
+
+  .results { @apply flex-1 min-h-0 overflow-auto px-1; }
+  .result {
+    @apply block w-full text-left px-2 py-1 bg-transparent text-fg text-base font-ui border-0 cursor-default;
+  }
+  @media (any-hover: hover) { .result:hover { @apply bg-bg; } }
+  .result-path { @apply block truncate; }
+  .result-snippet { @apply block truncate text-fg-muted; }
+
+  .note-pane { @apply flex flex-col min-h-0 min-w-0; }
+  .note-header { @apply px-6 pt-4 pb-2 text-fg-muted truncate; }
+  .note { @apply flex-1 min-h-0 overflow-auto px-6 pb-12 font-text; }
+  .note > * { max-width: var(--measure); }
+
+  .empty { @apply p-6 text-fg-muted; }
+  .link-button {
+    @apply p-0 bg-transparent border-0 text-accent text-base font-ui underline cursor-pointer;
+  }
+
+  .status-bar {
+    @apply col-span-2 flex gap-4 px-3 py-1 border-t border-line text-fg-muted whitespace-nowrap overflow-hidden;
+  }
+  .status-spacer { @apply flex-1; }
+  .status-error { @apply text-danger; }
+  .status-diagnostics { @apply relative; }
+  .status-diagnostics summary { @apply cursor-pointer text-danger; }
+  .diagnostic-list {
+    @apply absolute bottom-full left-0 z-10 m-0 mb-2 p-2 w-96 max-h-64 overflow-auto bg-bg-raised border border-line list-none whitespace-normal shadow-lg;
+  }
+  .diagnostic-list li { @apply py-1; }
+  .diagnostic-list strong { @apply block truncate text-fg; }
+  .diagnostic-list span { @apply block text-fg-muted; }
+}
+
+/* Rendered note content. Tailwind's base resets HTML defaults, so the note puts back
+   what Markdown needs. One type size: headings differ by weight, not size. */
+@layer components {
+  .note :is(h1, h2, h3, h4, h5, h6) { @apply font-semibold mt-6 mb-2; }
+  .note :is(p, ul, ol, pre, blockquote, table, .callout) { @apply my-3; }
+  .note ul { @apply list-disc pl-6; }
+  .note ol { @apply list-decimal pl-6; }
+  .note li > :is(ul, ol) { @apply my-0; }
+  .note a { @apply text-accent underline; }
+  .note code { @apply font-code; }
+  .note pre { @apply p-3 bg-bg-raised overflow-auto; }
+  .note blockquote { @apply pl-4 border-l-2 border-line text-fg-muted; }
+  .note table { @apply border-collapse; }
+  .note :is(th, td) { @apply px-2 py-1 border border-line text-left; }
+  .note hr { @apply my-6 border-line; }
+  .note img { @apply max-w-full; }
+  .note mark { background: var(--selection); color: inherit; }
+  .note input[type="checkbox"] { @apply mr-2; }
+  .note .callout { @apply px-4 py-2 border-l-2 border-accent bg-bg-raised; }
+  .note .callout-title { @apply font-semibold; }
+  .note .footnotes { @apply mt-8 pt-2 border-t border-line text-fg-muted; }
+}

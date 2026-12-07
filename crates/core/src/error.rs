@@ -1,0 +1,54 @@
+use std::path::PathBuf;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("not a folder: {0}")]
+    NotAFolder(PathBuf),
+    #[error("not in this vault: {0}")]
+    NotInVault(String),
+    #[error("not a note: {0}")]
+    NotANote(String),
+    #[error("cannot save a note that is not valid UTF-8: {0}")]
+    InvalidEncoding(String),
+    #[error("could not read {path}: {source}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("the index must live outside the vault: {0}")]
+    IndexInsideVault(PathBuf),
+    #[error("index error: {0}")]
+    Index(#[from] rusqlite::Error),
+    #[error("could not watch the folder: {0}")]
+    Watch(#[from] notify::Error),
+}
+
+impl Error {
+    /// A short, stable code for the Host API, so the UI can tell errors apart without parsing text.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Error::NotAFolder(_) => "not_a_folder",
+            Error::NotInVault(_) => "not_in_vault",
+            Error::NotANote(_) => "not_a_note",
+            Error::InvalidEncoding(_) => "invalid_encoding",
+            Error::Io { .. } => "io",
+            Error::IndexInsideVault(_) => "index_inside_vault",
+            Error::Index(e) if Self::is_busy(e) => "index_busy",
+            Error::Index(_) => "index",
+            Error::Watch(_) => "watch",
+        }
+    }
+}
+
+impl Error {
+    /// A lock timeout: retrying later can succeed.
+    pub fn is_busy(e: &rusqlite::Error) -> bool {
+        matches!(
+            e.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+        )
+    }
+}
+
+pub type Result<T> = std::result::Result<T, Error>;

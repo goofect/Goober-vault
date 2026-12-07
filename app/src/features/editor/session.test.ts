@@ -1,0 +1,219 @@
+// @vitest-environment node
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { NoteSource, NoteState, Revision, SaveOutcome } from "../../host/types";
+import type { EditorBackend } from "./contract";
+import { EditorSession, type EditorBuffer } from "./session";
+
+const rev = (hash: string): Revision => ({ size: hash.length, mtime_ms: 1, hash });
+
+/** A disk with one note; `save` is compare-and-swap like notes-core. */
+class FakeDisk implements EditorBackend {
+  text = "hello";
+  hash = "h0";
+  lossy = false;
+  missing = false;
+  saves: string[] = [];
+  gate: Promise<void> | null = null;
+  private n = 0;
+
+  external(text: string): Revision {
+    this.text = text;
+    this.hash = `x${++this.n}`;
+    return rev(this.hash);
+  }
+  async read(path: string): Promise<NoteSource> {
+    if (this.missing) throw { code: "not_in_vault", message: "gone" };
+    return { path, text: this.text, revision: rev(this.hash), lossy: this.lossy };
+  }
+  async save(_path: string, text: string, base: Revision): Promise<SaveOutcome> {
+    if (this.gate) await this.gate;
+    if (this.missing) throw { code: "io", message: "No such file" };
+    if (base.hash !== this.hash) return { outcome: "conflict", disk: rev(this.hash) };
+    this.saves.push(text);
+    this.text = text;
+    this.hash = `s${++this.n}`;
+    return { outcome: "saved", revision: rev(this.hash) };
+  }
+  async check(_path: string, base: Revision): Promise<NoteState> {
+    if (this.missing) return { state: "missing" };
+    return base.hash === this.hash ? { state: "unchanged" } : { state: "changed", disk: rev(this.hash) };
+  }
+}
+
+class FakeBuffer implements EditorBuffer {
+  text = "";
+  readOnly = false;
+  separator = "";
+  constructor(private session: () => EditorSession) {}
+  getText() { return this.text; }
+  replaceText(t: string, sep: string) { this.text = t; this.separator = sep; }
+  setReadOnly(ro: boolean) { this.readOnly = ro; }
+  type(t: string) { this.text += t; this.session().noteEdit(); }
+}
+
+function setup() {
+  const disk = new FakeDisk();
+  let s!: EditorSession;
+  const buf = new FakeBuffer(() => s);
+  s = new EditorSession("Note.md", disk, buf, 1000);
+  return { disk, buf, s };
+}
+
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
+
+describe("EditorSession", () => {
+  it("loads, autosaves after a pause, and returns to clean", async () => {
+    const { disk, buf, s } = setup();
+    await s.load();
+    expect(s.status().kind).toBe("clean");
+    buf.type(" world");
+    expect(s.status().kind).toBe("dirty");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(disk.saves).toEqual(["hello world"]);
+    expect(s.status().kind).toBe("clean");
+  });
+
+  it("keeps edits made during a save dirty and saves them next", async () => {
+    const { disk, buf, s } = setup();
+    await s.load();
+    let open!: () => void;
+    disk.gate = new Promise((r) => (open = r));
+    buf.type("1");
+    const first = s.save();
+    buf.type("2");
+    void s.save(); // coalesces into one follow-up
+    open();
+    disk.gate = null;
+    await first;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(disk.saves).toEqual(["hello1", "hello12"]);
+    expect(s.status().kind).toBe("clean");
+  });
+
+  it("refuses a stale save and never overwrites the external change", async () => {
+    const { disk, buf, s } = setup();
+    await s.load();
+    disk.external("from elsewhere");
+    buf.type("!");
+    await s.save();
+    expect(s.status()).toMatchObject({ kind: "conflict", reason: "save_rejected" });
+    expect(disk.text).toBe("from elsewhere");
+    // No autosave while in conflict.
+    buf.type("?");
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(disk.text).toBe("from elsewhere");
+  });
+
+  it("reloads a clean buffer silently when the file changes on disk", async () => {
+    const { disk, buf, s } = setup();
+    await s.load();
+    await s.handleEvent({ type: "file_changed", path: "Note.md", revision: disk.external("new text") });
+    expect(buf.text).toBe("new text");
+    expect(s.status().kind).toBe("clean");
+  });
+
+  it("turns an external change into a conflict when the buffer is dirty", async () => {
+    const { disk, buf, s } = setup();
+    await s.load();
+    buf.type(" mine");
+    await s.handleEvent({ type: "file_changed", path: "Note.md", revision: disk.external("theirs") });
+    expect(s.status()).toMatchObject({ kind: "conflict", reason: "changed_on_disk" });
+    expect(buf.text).toBe("hello mine");
+
+    await s.showDisk();
+    expect(s.diskText()).toBe("theirs");
+    await s.keepMine();
+    expect(disk.text).toBe("hello mine");
+    expect(s.status().kind).toBe("clean");
+    expect(s.diskText()).toBeNull();
+  });
+
+  it("can take the disk version instead", async () => {
+    const { disk, buf, s } = setup();
+    await s.load();
+    buf.type(" mine");
+    await s.handleEvent({ type: "file_changed", path: "Note.md", revision: disk.external("theirs") });
+    await s.reloadFromDisk();
+    expect(buf.text).toBe("theirs");
+    expect(s.status().kind).toBe("clean");
+    expect(s.dirty).toBe(false);
+  });
+
+  it("ignores the echo of its own save, even when it arrives mid-save", async () => {
+    const { disk, buf, s } = setup();
+    await s.load();
+    let open!: () => void;
+    disk.gate = new Promise((r) => (open = r));
+    buf.type("!");
+    const saving = s.save();
+    // The watcher reports the write before the save call returns.
+    void s.handleEvent({ type: "note_saved", path: "Note.md", revision: rev("s1") });
+    open();
+    await saving;
+    expect(s.status().kind).toBe("clean");
+    expect(buf.text).toBe("hello!");
+  });
+
+  it("keeps typing that happens while a changed file is being re-read", async () => {
+    const { disk, buf, s } = setup();
+    await s.load();
+    const revision = disk.external("theirs");
+    const reading = s.handleEvent({ type: "file_changed", path: "Note.md", revision });
+    buf.type("x"); // before the read resolves
+    await reading;
+    expect(buf.text).toBe("hellox");
+    expect(s.status()).toMatchObject({ kind: "conflict", reason: "changed_on_disk" });
+  });
+
+  it("follows renames and reports deletions without dropping text", async () => {
+    const { disk, buf, s } = setup();
+    await s.load();
+    await s.handleEvent({ type: "file_renamed", from: "Note.md", to: "Moved.md" });
+    expect(s.path()).toBe("Moved.md");
+    buf.type(" kept");
+    disk.missing = true;
+    await s.save();
+    expect(s.status()).toMatchObject({ kind: "conflict", reason: "removed" });
+    expect(buf.text).toBe("hello kept");
+  });
+
+  it("opens notes that are not valid UTF-8 read-only and never saves them", async () => {
+    const { disk, buf, s } = setup();
+    disk.lossy = true;
+    await s.load();
+    expect(s.status().kind).toBe("read_only");
+    expect(buf.readOnly).toBe(true);
+    await s.save();
+    expect(disk.saves).toEqual([]);
+  });
+
+  it("keeps a file's line endings, and refuses to edit mixed ones", async () => {
+    const { disk, buf, s } = setup();
+    disk.text = "a\r\nb\r\n";
+    await s.load();
+    expect(buf.separator).toBe("\r\n");
+    expect(s.status().kind).toBe("clean");
+
+    disk.external("a\r\nb\nc");
+    await s.reloadFromDisk();
+    expect(s.status()).toEqual({ kind: "read_only", reason: "mixed_line_endings" });
+    expect(buf.readOnly).toBe(true);
+  });
+
+  it("detects changes missed by the watcher when checked directly", async () => {
+    const { disk, buf, s } = setup();
+    await s.load();
+    disk.external("changed while away");
+    await s.checkDisk();
+    expect(buf.text).toBe("changed while away");
+  });
+
+  it("flushes unsaved text when closed", async () => {
+    const { disk, buf, s } = setup();
+    await s.load();
+    buf.type("!");
+    await s.close();
+    expect(disk.saves).toEqual(["hello!"]);
+  });
+});

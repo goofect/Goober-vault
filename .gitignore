@@ -1,0 +1,8 @@
+target/
+node_modules/
+dist/
+.DS_Store
+app/src-tauri/gen/
+*.log
+.claude/settings.local.json
+.claude/output-styles/
