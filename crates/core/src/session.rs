@@ -21,7 +21,9 @@ use notify::{EventKind, RecursiveMode, Watcher};
 use serde::Serialize;
 use ts_rs::TS;
 
-use crate::index::{Backlink, Index, IndexReader, SyncReport};
+use crate::index::{
+    Backlink, Index, IndexReader, LinkSuggestion, NoteAnchors, PropertyKey, SyncReport, TagCount,
+};
 use crate::note::{NoteSource, RenderedNote, Revision, SaveOutcome};
 use crate::search::{Hit, search};
 use crate::vault::{Diagnostic, EntryKind, TreeEntry, Vault, VaultInfo};
@@ -461,6 +463,46 @@ impl VaultSession {
     pub fn backlinks(&self, path: &str) -> Result<Vec<Backlink>> {
         let vault = self.vault();
         self.shared.reader.lock().unwrap().backlinks(&vault, path)
+    }
+
+    pub fn tags(&self) -> Result<Vec<TagCount>> {
+        self.shared.reader.lock().unwrap().tags()
+    }
+
+    pub fn notes_with_tag(&self, tag: &str) -> Result<Vec<String>> {
+        self.shared.reader.lock().unwrap().notes_with_tag(tag)
+    }
+
+    pub fn suggest_links(&self, query: &str, limit: usize) -> Result<Vec<LinkSuggestion>> {
+        self.shared
+            .reader
+            .lock()
+            .unwrap()
+            .suggest_links(query, limit)
+    }
+
+    pub fn anchors(&self, path: &str) -> Result<NoteAnchors> {
+        self.shared.reader.lock().unwrap().anchors(path)
+    }
+
+    pub fn notes_with_property(&self, key: &str, value: Option<&str>) -> Result<Vec<String>> {
+        self.shared
+            .reader
+            .lock()
+            .unwrap()
+            .notes_with_property(key, value)
+    }
+
+    pub fn property_keys(&self) -> Result<Vec<PropertyKey>> {
+        self.shared.reader.lock().unwrap().property_keys()
+    }
+
+    pub fn property_values(&self, key: &str, limit: usize) -> Result<Vec<String>> {
+        self.shared
+            .reader
+            .lock()
+            .unwrap()
+            .property_values(key, limit)
     }
 
     /// Has the note changed on disk since `base` was read? Reads and hashes the file now;

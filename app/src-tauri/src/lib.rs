@@ -10,8 +10,9 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
 use notes_core::{
-    Backlink, Diagnostic, EntryKind, LinkTarget, NoteSource, NoteState, RenderedNote, Revision,
-    SaveOutcome, TreeEntry, VaultEvent, VaultInfo, VaultSession,
+    Backlink, Diagnostic, EntryKind, LinkSuggestion, LinkTarget, NoteAnchors, NoteSource,
+    NoteState, PropertyKey, RenderedNote, Revision, SaveOutcome, TagCount, TreeEntry, VaultEvent,
+    VaultInfo, VaultSession,
 };
 use serde::Serialize;
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate};
@@ -395,6 +396,60 @@ async fn link_backlinks(path: String, state: State<'_, AppState>) -> HostResult<
     Ok(spawn_blocking(move || session.backlinks(&path)).await??)
 }
 
+#[tauri::command]
+async fn tag_list(state: State<'_, AppState>) -> HostResult<Vec<TagCount>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.tags()).await??)
+}
+
+#[tauri::command]
+async fn tag_notes(tag: String, state: State<'_, AppState>) -> HostResult<Vec<String>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.notes_with_tag(&tag)).await??)
+}
+
+#[tauri::command]
+async fn link_suggest(
+    query: String,
+    limit: usize,
+    state: State<'_, AppState>,
+) -> HostResult<Vec<LinkSuggestion>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.suggest_links(&query, limit.min(200))).await??)
+}
+
+#[tauri::command]
+async fn note_anchors(path: String, state: State<'_, AppState>) -> HostResult<NoteAnchors> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.anchors(&path)).await??)
+}
+
+#[tauri::command]
+async fn property_notes(
+    key: String,
+    value: Option<String>,
+    state: State<'_, AppState>,
+) -> HostResult<Vec<String>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.notes_with_property(&key, value.as_deref())).await??)
+}
+
+#[tauri::command]
+async fn property_keys(state: State<'_, AppState>) -> HostResult<Vec<PropertyKey>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.property_keys()).await??)
+}
+
+#[tauri::command]
+async fn property_values(
+    key: String,
+    limit: usize,
+    state: State<'_, AppState>,
+) -> HostResult<Vec<String>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.property_values(&key, limit.min(500))).await??)
+}
+
 /// Returns a URL for an image attachment resolved inside the currently open vault.
 #[tauri::command]
 async fn asset_url(path: String, state: State<'_, AppState>) -> HostResult<String> {
@@ -634,6 +689,13 @@ pub fn run(started: Instant) {
             search,
             link_resolve,
             link_backlinks,
+            link_suggest,
+            note_anchors,
+            tag_list,
+            tag_notes,
+            property_notes,
+            property_keys,
+            property_values,
             vault_subscribe,
             ui_ready,
             metrics

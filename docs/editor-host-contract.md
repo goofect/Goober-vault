@@ -110,3 +110,8 @@ Close flushing and persistent conflict drafts are implemented and integrated in 
 and UI. Image resolution and the Host URL endpoint are implemented: `link_resolve` can
 return attachment paths, and `host.assetUrl(path)` serves supported images only from the
 active vault. Switching vaults invalidates URLs from the previous vault.
+
+Index lookups are implemented (Claude, at the person's request, 2026-12-06):
+`linkSuggest(query)`, `noteAnchors(path)`, `tagList()`, `tagNotes(tag)`,
+`propertyNotes(key, value?)`, `propertyKeys()` and `propertyValues(key)`. The editor does
+not use them yet (link, tag and property autocompletion are next on the editor side).

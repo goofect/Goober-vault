@@ -45,8 +45,55 @@ pub struct Backlink {
     pub line: u32,
 }
 
+/// A tag and how many notes carry it (in the body or in front matter `tags`).
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct TagCount {
+    pub name: String,
+    pub notes: u32,
+}
+
+/// A note offered while typing a link: matched by its name or one of its aliases.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct LinkSuggestion {
+    pub path: String,
+    pub title: String,
+    /// The alias that matched, when it was not the name.
+    pub alias: Option<String>,
+}
+
+/// A heading a link can point at (`[[Note#Heading]]`).
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct HeadingAnchor {
+    pub text: String,
+    /// The full path Obsidian accepts, e.g. "Intro#Details".
+    pub path: String,
+    pub line: u32,
+}
+
+/// An authored block ID a link can point at (`[[Note#^id]]`).
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct BlockAnchor {
+    pub id: String,
+    pub kind: String,
+    pub line: u32,
+}
+
+/// What can follow `#` in a link to one note.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, TS)]
+pub struct NoteAnchors {
+    pub headings: Vec<HeadingAnchor>,
+    pub blocks: Vec<BlockAnchor>,
+}
+
+/// A front matter key and how many notes use it.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct PropertyKey {
+    pub key: String,
+    pub notes: u32,
+}
+
 /// Bump when the schema changes; an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 /// Notes read and parsed in parallel per step, so only this many bodies are in memory.
 const CHUNK: usize = 16;
 /// How long either side waits on a lock before giving up with a retryable error.
@@ -60,6 +107,7 @@ CREATE TABLE files(
   mtime_ms INTEGER,
   hash TEXT NOT NULL,              -- BLAKE3 of the bytes indexed
   title TEXT NOT NULL,
+  title_key TEXT NOT NULL,         -- title in lower case, for lookups
   lossy INTEGER NOT NULL DEFAULT 0,
   frontmatter_raw TEXT,            -- exact YAML text: the authority
   frontmatter_json TEXT            -- the same data as a JSON tree, NULL if the YAML is invalid
@@ -87,6 +135,19 @@ CREATE TABLE links(
   PRIMARY KEY(file_id, ordinal)
 );
 CREATE INDEX links_by_target ON links(target);
+CREATE TABLE tags(
+  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  tag TEXT NOT NULL,               -- as written, without '#'
+  key TEXT NOT NULL,               -- lower case: tags compare case-insensitively
+  line INTEGER                     -- body line; NULL for a front matter tag
+);
+CREATE INDEX tags_by_key ON tags(key);
+CREATE TABLE aliases(
+  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  alias TEXT NOT NULL,             -- from front matter `aliases`
+  key TEXT NOT NULL
+);
+CREATE INDEX aliases_by_key ON aliases(key);
 CREATE TABLE file_diagnostics(
   file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
   kind TEXT NOT NULL,
@@ -252,6 +313,71 @@ impl DiagnosticKind {
     }
 }
 
+/// The strings under a front matter key: a list's items, or a single value (which, for
+/// `tags`, may be several separated by commas or spaces).
+fn frontmatter_strings(
+    value: Option<&serde_json::Value>,
+    keys: &[&str],
+    split: bool,
+) -> Vec<String> {
+    use serde_json::Value;
+    let Some(Value::Object(map)) = value else {
+        return Vec::new();
+    };
+    let scalar = |v: &Value| match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    };
+    let mut out = Vec::new();
+    for key in keys {
+        let found = map
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(key))
+            .map(|(_, v)| v);
+        let items: Vec<String> = match found {
+            Some(Value::Array(items)) => items.iter().filter_map(scalar).collect(),
+            Some(v) => scalar(v).into_iter().collect(),
+            None => continue,
+        };
+        for item in items {
+            if split {
+                out.extend(
+                    item.split(|c: char| c == ',' || c.is_whitespace())
+                        .map(|t| t.trim_start_matches('#'))
+                        .filter(|t| !t.is_empty())
+                        .map(String::from),
+                );
+            } else if !item.trim().is_empty() {
+                out.push(item.trim().to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Front matter tags (`tags`, or the older `tag`), without any `#`.
+pub fn frontmatter_tags(value: Option<&serde_json::Value>) -> Vec<String> {
+    frontmatter_strings(value, &["tags", "tag"], true)
+}
+
+/// Front matter aliases (`aliases`, or the older `alias`).
+pub fn frontmatter_aliases(value: Option<&serde_json::Value>) -> Vec<String> {
+    frontmatter_strings(value, &["aliases", "alias"], false)
+}
+
+/// `LIKE` pattern text with its wildcards escaped (by `\`).
+fn like_escape(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}
+
+/// A JSON path to one top-level key, quoted so any key works.
+fn json_key_path(key: &str) -> String {
+    format!("$.\"{}\"", key.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
 /// Writes everything the index knows about one note, replacing what was there.
 fn write_note(
     tx: &Transaction<'_>,
@@ -270,7 +396,7 @@ fn write_note(
         Some(id) => {
             tx.execute(
                 "UPDATE files SET path=?2, size=?3, mtime_ms=?4, hash=?5, title=?6, lossy=?7,
-                 frontmatter_raw=?8, frontmatter_json=?9 WHERE id=?1",
+                 frontmatter_raw=?8, frontmatter_json=?9, title_key=?10 WHERE id=?1",
                 params![
                     id,
                     entry.path,
@@ -280,10 +406,13 @@ fn write_note(
                     title,
                     lossy,
                     fm_raw,
-                    fm_json
+                    fm_json,
+                    title.to_lowercase()
                 ],
             )?;
             tx.execute("DELETE FROM blocks WHERE file_id=?1", [id])?;
+            tx.execute("DELETE FROM tags WHERE file_id=?1", [id])?;
+            tx.execute("DELETE FROM aliases WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM links WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM file_diagnostics WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM fts WHERE rowid=?1", [id])?;
@@ -291,9 +420,9 @@ fn write_note(
         }
         None => {
             tx.execute(
-                "INSERT INTO files(path, size, mtime_ms, hash, title, lossy, frontmatter_raw, frontmatter_json)
-                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![entry.path, r.size as i64, r.mtime_ms.map(|m| m as i64), r.hash, title, lossy, fm_raw, fm_json],
+                "INSERT INTO files(path, size, mtime_ms, hash, title, lossy, frontmatter_raw, frontmatter_json, title_key)
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![entry.path, r.size as i64, r.mtime_ms.map(|m| m as i64), r.hash, title, lossy, fm_raw, fm_json, title.to_lowercase()],
             )?;
             tx.last_insert_rowid()
         }
@@ -334,6 +463,20 @@ fn write_note(
             .and_then(|v| v.as_str().map(String::from))
             .unwrap_or_default();
         stmt.execute(params![id, i as i64, l.target, kind, l.line])?;
+    }
+    let fm_value = fm.and_then(|f| f.value.as_ref());
+    let mut stmt =
+        tx.prepare_cached("INSERT INTO tags(file_id, tag, key, line) VALUES(?1, ?2, ?3, ?4)")?;
+    for t in frontmatter_tags(fm_value) {
+        stmt.execute(params![id, t, t.to_lowercase(), None::<u32>])?;
+    }
+    for t in &analysis.tags {
+        stmt.execute(params![id, t.name, t.name.to_lowercase(), t.line])?;
+    }
+    let mut stmt =
+        tx.prepare_cached("INSERT INTO aliases(file_id, alias, key) VALUES(?1, ?2, ?3)")?;
+    for a in frontmatter_aliases(fm_value) {
+        stmt.execute(params![id, a, a.to_lowercase()])?;
     }
     let mut stmt = tx.prepare_cached(
         "INSERT INTO file_diagnostics(file_id, kind, message) VALUES(?1, ?2, ?3)",
@@ -681,6 +824,152 @@ impl IndexReader {
         Ok(out)
     }
 
+    /// Every tag in the vault with the number of notes carrying it, by name. Spellings
+    /// that differ only in case count as one tag, shown as most notes write it.
+    pub fn tags(&self) -> Result<Vec<TagCount>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT (SELECT t2.tag FROM tags t2 WHERE t2.key = t.key
+                     GROUP BY t2.tag ORDER BY count(*) DESC, t2.tag LIMIT 1),
+                    count(DISTINCT t.file_id)
+             FROM tags t GROUP BY t.key ORDER BY t.key",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(TagCount {
+                name: r.get(0)?,
+                notes: r.get(1)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Notes tagged `tag` or a tag nested under it (`project` finds `project/alpha`).
+    pub fn notes_with_tag(&self, tag: &str) -> Result<Vec<String>> {
+        let key = tag.trim_start_matches('#').to_lowercase();
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT DISTINCT f.path FROM tags t JOIN files f ON f.id = t.file_id
+             WHERE t.key = ?1 OR t.key LIKE ?2 ESCAPE '\\' ORDER BY f.path",
+        )?;
+        let rows = stmt.query_map(params![key, format!("{}/%", like_escape(&key))], |r| {
+            r.get(0)
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Notes to offer while typing `[[query`: names and aliases containing the query, those
+    /// that start with it first, then shorter names.
+    pub fn suggest_links(&self, query: &str, limit: usize) -> Result<Vec<LinkSuggestion>> {
+        let q = query.trim().to_lowercase();
+        let pattern = format!("%{}%", like_escape(&q));
+        let prefix = format!("{}%", like_escape(&q));
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT path, title, alias FROM (
+               SELECT f.path, f.title, NULL AS alias, f.title_key AS key FROM files f
+               WHERE f.title_key LIKE ?1 ESCAPE '\\'
+               UNION ALL
+               SELECT f.path, f.title, a.alias, a.key FROM aliases a JOIN files f ON f.id = a.file_id
+               WHERE a.key LIKE ?1 ESCAPE '\\'
+             )
+             ORDER BY key LIKE ?2 ESCAPE '\\' DESC, length(key), key, path
+             LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![pattern, prefix, limit as i64], |r| {
+            Ok(LinkSuggestion {
+                path: r.get(0)?,
+                title: r.get(1)?,
+                alias: r.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The headings and block IDs of one note, in order, for `[[Note#` and `[[Note#^`.
+    pub fn anchors(&self, path: &str) -> Result<NoteAnchors> {
+        let mut out = NoteAnchors::default();
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT b.kind, b.line_start, b.anchor, b.heading_path
+             FROM blocks b JOIN files f ON f.id = b.file_id
+             WHERE f.path = ?1 AND (b.kind = 'heading' OR b.anchor_status = 'primary')
+             ORDER BY b.ordinal",
+        )?;
+        let mut rows = stmt.query([path])?;
+        while let Some(r) = rows.next()? {
+            let kind: String = r.get(0)?;
+            let line: u32 = r.get(1)?;
+            let anchor: Option<String> = r.get(2)?;
+            let heading_path: Option<String> = r.get(3)?;
+            if let Some(path) = heading_path.filter(|_| kind == "heading") {
+                let text = path.rsplit('#').next().unwrap_or(&path).to_string();
+                out.headings.push(HeadingAnchor { text, path, line });
+            }
+            if let Some(id) = anchor {
+                out.blocks.push(BlockAnchor { id, kind, line });
+            }
+        }
+        Ok(out)
+    }
+
+    /// Notes whose front matter has `key`; with `value`, only those where it equals the
+    /// value or, for a list, contains it. Text compares case-insensitively.
+    pub fn notes_with_property(&self, key: &str, value: Option<&str>) -> Result<Vec<String>> {
+        let path = json_key_path(key);
+        let rows: Vec<String> = match value {
+            None => {
+                let mut stmt = self.conn.prepare_cached(
+                    "SELECT path FROM files
+                     WHERE json_valid(frontmatter_json) AND json_type(frontmatter_json, ?1) IS NOT NULL
+                     ORDER BY path",
+                )?;
+                stmt.query_map([path], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()?
+            }
+            Some(v) => {
+                let v = match v {
+                    "true" => "1",
+                    "false" => "0",
+                    v => v,
+                };
+                let mut stmt = self.conn.prepare_cached(
+                    "SELECT f.path FROM files f
+                     WHERE json_valid(f.frontmatter_json) AND json_type(f.frontmatter_json, ?1) IS NOT NULL
+                       AND EXISTS (SELECT 1 FROM json_each(f.frontmatter_json, ?1) j
+                                   WHERE lower(CAST(j.value AS TEXT)) = lower(?2))
+                     ORDER BY f.path",
+                )?;
+                stmt.query_map(params![path, v], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()?
+            }
+        };
+        Ok(rows)
+    }
+
+    /// Every front matter key in the vault, with how many notes use it.
+    pub fn property_keys(&self) -> Result<Vec<PropertyKey>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT j.key, count(*) FROM files f, json_each(f.frontmatter_json) j
+             WHERE json_valid(f.frontmatter_json) AND json_type(f.frontmatter_json) = 'object'
+             GROUP BY j.key ORDER BY count(*) DESC, j.key",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(PropertyKey {
+                key: r.get(0)?,
+                notes: r.get(1)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The values used for one front matter key (list items one by one), most used first.
+    pub fn property_values(&self, key: &str, limit: usize) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT CAST(j.value AS TEXT) AS v FROM files f, json_each(f.frontmatter_json, ?1) j
+             WHERE json_valid(f.frontmatter_json) AND json_type(f.frontmatter_json, ?1) IS NOT NULL
+               AND j.type IN ('text', 'integer', 'real', 'true', 'false')
+             GROUP BY v ORDER BY count(*) DESC, v LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![json_key_path(key), limit as i64], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn note_count(&self) -> Result<u64> {
         Ok(self
             .conn
@@ -912,5 +1201,159 @@ mod tests {
         fs::write(&path, b"this is not a database").unwrap();
         let (_idx, rebuilt) = Index::open(&path).unwrap();
         assert!(rebuilt.is_some());
+    }
+
+    fn indexed(files: &[(&str, &str)]) -> (tempfile::TempDir, tempfile::TempDir, Index) {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, text) in files {
+            let p = dir.path().join(path);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, text).unwrap();
+        }
+        let (idx_dir, mut idx) = index_for(&dir);
+        idx.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+        (dir, idx_dir, idx)
+    }
+
+    #[test]
+    fn tags_come_from_body_and_front_matter() {
+        let (_v, _i, idx) = indexed(&[
+            (
+                "A.md",
+                "---\ntags: [project/alpha, '#Draft']\n---\nBody #Project and #idea\n",
+            ),
+            (
+                "B.md",
+                "---\ntags: project, idea\n---\n`#notatag` #project/beta\n",
+            ),
+            ("C.md", "#Idea again #idea\n"),
+        ]);
+        let r = idx.reader().unwrap();
+        let tags: Vec<_> = r
+            .tags()
+            .unwrap()
+            .into_iter()
+            .map(|t| (t.name, t.notes))
+            .collect();
+        assert_eq!(
+            tags,
+            [
+                ("Draft".into(), 1),
+                ("idea".into(), 3),
+                ("Project".into(), 2), // a tie between spellings goes to the first by sort
+                ("project/alpha".into(), 1),
+                ("project/beta".into(), 1)
+            ]
+        );
+        assert_eq!(r.notes_with_tag("#PROJECT").unwrap(), ["A.md", "B.md"]);
+        assert_eq!(r.notes_with_tag("project/beta").unwrap(), ["B.md"]);
+        assert!(
+            r.notes_with_tag("proj").unwrap().is_empty(),
+            "a tag is not a prefix"
+        );
+    }
+
+    #[test]
+    fn link_suggestions_use_names_and_aliases() {
+        let (_v, _i, idx) = indexed(&[
+            ("Plans/Roadmap.md", "---\naliases: [Plan of record]\n---\n"),
+            ("Plan.md", ""),
+            ("Explain 100%.md", ""),
+            ("Other.md", "---\nalias: Planning\n---\n"),
+        ]);
+        let r = idx.reader().unwrap();
+        let got: Vec<_> = r
+            .suggest_links("plan", 10)
+            .unwrap()
+            .into_iter()
+            .map(|s| (s.path, s.alias))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("Plan.md".into(), None),
+                ("Other.md".into(), Some("Planning".into())),
+                ("Plans/Roadmap.md".into(), Some("Plan of record".into())),
+            ]
+        );
+        assert_eq!(
+            r.suggest_links("0%", 10).unwrap().len(),
+            1,
+            "% is not a wildcard"
+        );
+    }
+
+    #[test]
+    fn anchors_list_headings_and_block_ids() {
+        let (_v, _i, idx) = indexed(&[(
+            "N.md",
+            "# Intro\n\nText ^first\n\n## Details\n\n| a |\n| - |\n\n^tbl\n\nAgain ^FIRST\n",
+        )]);
+        let a = idx.reader().unwrap().anchors("N.md").unwrap();
+        let headings: Vec<_> = a
+            .headings
+            .iter()
+            .map(|h| (h.text.as_str(), h.path.as_str(), h.line))
+            .collect();
+        assert_eq!(
+            headings,
+            [("Intro", "Intro", 1), ("Details", "Intro#Details", 5)]
+        );
+        let blocks: Vec<_> = a
+            .blocks
+            .iter()
+            .map(|b| (b.id.as_str(), b.kind.as_str()))
+            .collect();
+        assert_eq!(
+            blocks,
+            [("first", "paragraph"), ("tbl", "table")],
+            "duplicates are left out"
+        );
+    }
+
+    #[test]
+    fn front_matter_queries() {
+        let (_v, _i, idx) = indexed(&[
+            (
+                "A.md",
+                "---\nstatus: Done\nrating: 4\ndraft: false\nup: \"[[Home]]\"\n---\n",
+            ),
+            (
+                "B.md",
+                "---\nstatus: [done, review]\n\"odd \\\" key\": 1\n---\n",
+            ),
+            ("C.md", "---\nstatus: open\n---\n"),
+            ("D.md", "---\nbad: [unclosed\n---\n"),
+            ("E.md", "no front matter"),
+        ]);
+        let r = idx.reader().unwrap();
+        assert_eq!(
+            r.notes_with_property("status", None).unwrap(),
+            ["A.md", "B.md", "C.md"]
+        );
+        assert_eq!(
+            r.notes_with_property("status", Some("done")).unwrap(),
+            ["A.md", "B.md"]
+        );
+        assert_eq!(
+            r.notes_with_property("rating", Some("4")).unwrap(),
+            ["A.md"]
+        );
+        assert_eq!(
+            r.notes_with_property("draft", Some("false")).unwrap(),
+            ["A.md"]
+        );
+        assert_eq!(r.notes_with_property("odd \" key", None).unwrap(), ["B.md"]);
+        let keys: Vec<_> = r
+            .property_keys()
+            .unwrap()
+            .into_iter()
+            .map(|k| (k.key, k.notes))
+            .collect();
+        assert_eq!(keys[0], ("status".into(), 3));
+        assert_eq!(
+            r.property_values("status", 10).unwrap(),
+            ["Done", "done", "open", "review"]
+        );
     }
 }

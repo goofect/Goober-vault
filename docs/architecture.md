@@ -53,6 +53,18 @@ durable block identity. Source ranges are stored with the file hash and must be 
 against the current revision before any future source edit. Front matter is stored as its
 raw YAML text plus a JSON tree when parsing succeeds, preserving nested values and lists.
 
+Lookups read derived tables, never note bodies:
+
+- `tags`: body `#tags` (with their line) and front matter `tags`/`tag`, with a lower-case
+  key, since tags compare case-insensitively. A tag query includes nested tags.
+- `aliases`: front matter `aliases`/`alias`, used with `files.title_key` for link
+  suggestions.
+- Headings and primary block IDs come from `blocks`; front matter queries use SQLite's
+  JSON functions on `frontmatter_json`.
+
+What counts as a link, tag, block ID or heading is fixed by `spec/obsidian-syntax.json`,
+which the core and the editor are both tested against (`docs/obsidian-syntax.md`).
+
 ## Current limits
 
 - The host keeps one active vault session per app process.

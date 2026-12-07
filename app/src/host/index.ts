@@ -4,7 +4,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { Backlink, CloseRequest, Diagnostic, Hit, HostError, LinkTarget, Metrics, NoteSource, NoteState, Rendered, Revision, SaveOutcome, TreeEntry, VaultEvent, VaultInfo } from "./types";
+import type { Backlink, CloseRequest, Diagnostic, Hit, HostError, LinkSuggestion, LinkTarget, Metrics, NoteAnchors, NoteSource, NoteState, PropertyKey, Rendered, Revision, SaveOutcome, TagCount, TreeEntry, VaultEvent, VaultInfo } from "./types";
 
 export type * from "./types";
 
@@ -90,6 +90,17 @@ export const host = {
   linkResolve: (target: string) => invoke<LinkTarget | null>("link_resolve", { target }),
   linkBacklinks: (path: string) => invoke<Backlink[]>("link_backlinks", { path }),
   assetUrl: (path: string) => invoke<string>("asset_url", { path }),
+  /** Notes to offer while typing `[[query`, by name or alias. */
+  linkSuggest: (query: string, limit = 50) => invoke<LinkSuggestion[]>("link_suggest", { query, limit }),
+  /** Headings and block IDs of one note, for `[[Note#` and `[[Note#^`. */
+  noteAnchors: (path: string) => invoke<NoteAnchors>("note_anchors", { path }),
+  tagList: () => invoke<TagCount[]>("tag_list"),
+  /** Notes with the tag or a tag nested under it. */
+  tagNotes: (tag: string) => invoke<string[]>("tag_notes", { tag }),
+  /** Notes whose front matter has `key` (equal to, or for a list containing, `value`). */
+  propertyNotes: (key: string, value?: string) => invoke<string[]>("property_notes", { key, value: value ?? null }),
+  propertyKeys: () => invoke<PropertyKey[]>("property_keys"),
+  propertyValues: (key: string, limit = 100) => invoke<string[]>("property_values", { key, limit }),
   subscribe(onEvent: (e: VaultEvent) => void): Promise<void> {
     eventChannel = new Channel<VaultEvent>();
     eventChannel.onmessage = onEvent;

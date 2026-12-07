@@ -13,7 +13,9 @@ pub mod session;
 pub mod vault;
 
 pub use error::{Error, Result};
-pub use index::Backlink;
+pub use index::{
+    Backlink, BlockAnchor, HeadingAnchor, LinkSuggestion, NoteAnchors, PropertyKey, TagCount,
+};
 pub use markdown::{
     Analysis, AnchorStatus, Block, Frontmatter, Link, LinkKind, Rendered, SyntaxFacts, Tag,
     analyze, render_markdown, syntax_facts,
