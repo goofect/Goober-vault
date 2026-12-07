@@ -28,8 +28,12 @@ pub struct ImportReport {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct BackupOptions {
     pub schemas: bool,
-    pub catalog_and_modes: bool,
+    pub predicates: bool,
+    pub catalog: bool,
     pub themes_and_rules: bool,
+    pub views: bool,
+    pub layouts_and_keymap: bool,
+    pub migrations_and_contexts: bool,
     pub yrs_logs: bool,
 }
 
@@ -37,8 +41,12 @@ impl Default for BackupOptions {
     fn default() -> Self {
         Self {
             schemas: true,
-            catalog_and_modes: true,
+            predicates: true,
+            catalog: true,
             themes_and_rules: true,
+            views: true,
+            layouts_and_keymap: true,
+            migrations_and_contexts: true,
             yrs_logs: true,
         }
     }
@@ -481,8 +489,12 @@ fn selected_backup_path(path: &str, options: BackupOptions) -> bool {
         let top = tail.split('/').next().unwrap_or("");
         match top {
             "schemas" => options.schemas,
-            "catalog" | "modes" => options.catalog_and_modes,
+            "predicates.json" => options.predicates,
+            "catalog" => options.catalog,
             "themes" | "rules" => options.themes_and_rules,
+            "views" => options.views,
+            "layouts" | "keymap.json" => options.layouts_and_keymap,
+            "migrations" | "contexts" => options.migrations_and_contexts,
             "yrs" | "materializations" => options.yrs_logs,
             _ => false,
         }
@@ -859,9 +871,14 @@ mod tests {
             ("schemas/a.schema.json", "{}"),
             ("schemas/.versions/h.json", "{}"),
             ("catalog/dev/00000000000000000001.json", "{}"),
-            ("modes/focus.json", "{}"),
+            ("predicates.json", "{}"),
             ("themes/t.tokens.json", "{}"),
             ("rules/r.toml", ""),
+            ("views/v.json", "{}"),
+            ("layouts/main.json", "{}"),
+            ("keymap.json", "{}"),
+            ("migrations/m.json", "{}"),
+            ("contexts/c.json", "{}"),
             ("yrs/log", "y"),
             ("materializations/m", "m"),
             ("other/ignored", "x"),
@@ -877,8 +894,12 @@ mod tests {
             &backup,
             BackupOptions {
                 schemas: true,
-                catalog_and_modes: false,
+                predicates: true,
+                catalog: true,
                 themes_and_rules: true,
+                views: true,
+                layouts_and_keymap: true,
+                migrations_and_contexts: true,
                 yrs_logs: false,
             },
         )
@@ -891,10 +912,17 @@ mod tests {
         assert_eq!(
             paths,
             [
+                ".notes-app/catalog/dev/00000000000000000001.json",
+                ".notes-app/contexts/c.json",
+                ".notes-app/keymap.json",
+                ".notes-app/layouts/main.json",
+                ".notes-app/migrations/m.json",
+                ".notes-app/predicates.json",
                 ".notes-app/rules/r.toml",
                 ".notes-app/schemas/.versions/h.json",
                 ".notes-app/schemas/a.schema.json",
                 ".notes-app/themes/t.tokens.json",
+                ".notes-app/views/v.json",
             ]
         );
         let manifest = fs::read(backup.join("manifest.json")).unwrap();
@@ -913,5 +941,36 @@ mod tests {
             backup_workspace(vault.path(), &backup, BackupOptions::default()).is_err(),
             "a backup never goes into a folder that exists"
         );
+    }
+
+    #[test]
+    fn default_workspace_backup_covers_every_declared_app_data_area() {
+        let vault = tempfile::tempdir().unwrap();
+        for path in [
+            "schemas/a.json",
+            "predicates.json",
+            "catalog/device/00000000000000000001.json",
+            "themes/a.tokens.json",
+            "rules/a.toml",
+            "views/a.json",
+            "layouts/a.json",
+            "keymap.json",
+            "migrations/a.json",
+            "contexts/a.json",
+            "materializations/a.json",
+            "yrs/a.log",
+        ] {
+            let full = vault.path().join(".notes-app").join(path);
+            fs::create_dir_all(full.parent().unwrap()).unwrap();
+            fs::write(full, "data").unwrap();
+        }
+        let parent = tempfile::tempdir().unwrap();
+        let report = backup_workspace(
+            vault.path(),
+            &parent.path().join("backup"),
+            BackupOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(report.files.len(), 12);
     }
 }

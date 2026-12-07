@@ -143,7 +143,7 @@ UI behaviour this relies on:
   folder is for.
 - After a clean import the imported folder is opened; any `mismatched` file stops that and
   is shown as an error. Reports stay in the status bar until closed.
-- Not built yet (later stages): named modes (`mode.save`/`mode.delete`). Block-ID lookups
+- There are no named or built-in workspace modes. Block-ID lookups
   and schema resolution (`schema.resolve`) are in the Stage 2 proposal below.
 
 ## Host implementation status

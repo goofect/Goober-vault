@@ -502,6 +502,12 @@ impl DiagnosticKind {
             DiagnosticKind::InvalidFrontmatter => "invalid_frontmatter",
             DiagnosticKind::DuplicateBlockId => "duplicate_block_id",
             DiagnosticKind::IndexInSyncRoot => "index_in_sync_root",
+            DiagnosticKind::FileUnavailable => "file_unavailable",
+            DiagnosticKind::Downloading => "downloading",
+            DiagnosticKind::HydrationTimeout => "hydration_timeout",
+            DiagnosticKind::ConflictCopy => "conflict_copy",
+            DiagnosticKind::CaseCollision => "case_collision",
+            DiagnosticKind::LayeredSync => "layered_sync",
         }
     }
 
@@ -516,6 +522,12 @@ impl DiagnosticKind {
             DiagnosticKind::InvalidFrontmatter,
             DiagnosticKind::DuplicateBlockId,
             DiagnosticKind::IndexInSyncRoot,
+            DiagnosticKind::FileUnavailable,
+            DiagnosticKind::Downloading,
+            DiagnosticKind::HydrationTimeout,
+            DiagnosticKind::ConflictCopy,
+            DiagnosticKind::CaseCollision,
+            DiagnosticKind::LayeredSync,
         ]
         .into_iter()
         .find(|k| k.as_str() == s)
@@ -1326,35 +1338,33 @@ impl Index {
         let identities_changed =
             clear || previous_identity_hash.as_deref() != Some(identity_hash.as_str());
         let derived_metadata_changed =
-            schemas_changed || app_properties_changed || identities_changed;
+            clear || schemas_changed || app_properties_changed || identities_changed;
         let started = Instant::now();
         let mut report = SyncReport::default();
 
         let mut known: HashMap<String, Row> = HashMap::new();
-        if !clear {
-            let mut stmt = self
-                .conn
-                .prepare("SELECT id, path, hash, size, mtime_ms FROM files")?;
-            let rows = stmt.query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(1)?,
-                    Row {
-                        id: r.get(0)?,
-                        hash: r.get(2)?,
-                        size: r.get(3)?,
-                        mtime_ms: r.get(4)?,
-                    },
-                ))
-            })?;
-            for row in rows {
-                let (path, row) = row?;
-                known.insert(path, row);
-            }
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, path, hash, size, mtime_ms FROM files")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(1)?,
+                Row {
+                    id: r.get(0)?,
+                    hash: r.get(2)?,
+                    size: r.get(3)?,
+                    mtime_ms: r.get(4)?,
+                },
+            ))
+        })?;
+        for row in rows {
+            let (path, row) = row?;
+            known.insert(path, row);
         }
+        drop(stmt);
 
         let mut pending: Vec<(&TreeEntry, Option<Row>)> = Vec::new();
         let mut unchanged = Vec::new();
-        let mut unreadable = Vec::new();
         for e in vault.notes() {
             match known.remove(&e.path) {
                 Some(r)
@@ -1375,7 +1385,14 @@ impl Index {
                             unchanged.push((r, revision));
                         }
                         Ok(_) => pending.push((e, Some(r))),
-                        Err(_) => unreadable.push((e.path.clone(), r)),
+                        Err(Error::FileUnavailable(_)) => {
+                            // The old rows and identities stay in place until hydration succeeds.
+                        }
+                        Err(_) => {
+                            // A read failure does not confirm deletion. Keep the old indexed
+                            // note and identity until metadata can distinguish absence.
+                            let _ = r;
+                        }
                     }
                 }
                 None => {
@@ -1393,7 +1410,10 @@ impl Index {
             .filter(|d| {
                 matches!(
                     d.kind,
-                    DiagnosticKind::UnreadableFolder | DiagnosticKind::UnreadableFile
+                    DiagnosticKind::UnreadableFolder
+                        | DiagnosticKind::UnreadableFile
+                        | DiagnosticKind::FileUnavailable
+                        | DiagnosticKind::HydrationTimeout
                 )
             })
             .map(|d| d.path)
@@ -1401,10 +1421,12 @@ impl Index {
         let mut gone: Vec<(String, Row)> = known
             .into_iter()
             .filter(|(path, _)| {
-                !unavailable.iter().any(|unreadable| {
-                    path == unreadable
-                        || (!unreadable.is_empty() && path.starts_with(&format!("{unreadable}/")))
-                })
+                vault.confirms_note_gone(path)
+                    && !unavailable.iter().any(|unreadable| {
+                        path == unreadable
+                            || (!unreadable.is_empty()
+                                && path.starts_with(&format!("{unreadable}/")))
+                    })
             })
             .collect();
         gone.sort_by(|a, b| a.0.cmp(&b.0));
@@ -1421,10 +1443,8 @@ impl Index {
         };
 
         let tx = self.conn.transaction()?;
-        if clear {
-            tx.execute("DELETE FROM files", [])?; // blocks, links, tags and diagnostics cascade
-            tx.execute("INSERT INTO fts(fts) VALUES('delete-all')", [])?;
-        }
+        // A rebuild re-reads every available note, but leaves unavailable or unreadable rows
+        // in place. A path is removed only after the metadata walk confirms it is gone.
         // Block identity is globally unique. A move can assign the source's durable ID to
         // a destination note that sorts earlier in `pending`; release all rows being
         // replaced before inserting either side so row order cannot cause a transient
@@ -1448,11 +1468,6 @@ impl Index {
             )?;
             report.unchanged += 1;
         }
-        for (path, row) in unreadable {
-            tx.execute("DELETE FROM fts WHERE rowid=?1", [row.id])?;
-            tx.execute("DELETE FROM files WHERE id=?1", [row.id])?;
-            report.removed.push(path);
-        }
         let threads = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(4);
@@ -1465,7 +1480,7 @@ impl Index {
                         s.spawn(move || {
                             part.iter()
                                 .map(|(e, _)| {
-                                    vault.read_note_lossy(&e.path).ok().map(|(file, lossy)| {
+                                    vault.read_note_lossy(&e.path).map(|(file, lossy)| {
                                         let analysis = analyze(&file.text_lossy());
                                         (file, analysis, lossy)
                                     })
@@ -1484,9 +1499,7 @@ impl Index {
                 .iter()
                 .zip(&read)
                 .map(|((entry, row), result)| {
-                    let Some((file, analysis, _)) = result else {
-                        return None;
-                    };
+                    let (file, analysis, _) = result.as_ref().ok()?;
                     if !derived_metadata_changed
                         && row.as_ref().is_some_and(|r| r.hash == file.revision.hash)
                     {
@@ -1515,7 +1528,7 @@ impl Index {
             if let Some(catalog) = catalog {
                 for (index, result) in read.iter().enumerate() {
                     let (Some((_, analysis, false)), Some(fingerprints), Some(block_ids)) = (
-                        result,
+                        result.as_ref().ok(),
                         fingerprint_groups[index].as_deref(),
                         identities_by_note[index].as_mut(),
                     ) else {
@@ -1531,14 +1544,27 @@ impl Index {
             }
 
             for (index, ((entry, row), result)) in chunk.iter().zip(read).enumerate() {
-                let Some((file, analysis, lossy)) = result else {
-                    // Unreadable now (the read recorded a diagnostic). Drop stale index rows
-                    // so search never shows content that can no longer be read.
-                    if let Some(r) = row {
-                        tx.execute("DELETE FROM fts WHERE rowid=?1", [r.id])?;
-                        tx.execute("DELETE FROM files WHERE id=?1", [r.id])?;
+                let (file, analysis, lossy) = match result {
+                    Ok(result) => result,
+                    Err(Error::FileUnavailable(message)) => {
+                        // Returning drops the transaction, including any pre-delete done for
+                        // a possible identity move, so neither rows nor IDs are lost.
+                        if row.is_some() {
+                            return Err(Error::FileUnavailable(message));
+                        }
+                        // A new placeholder has no prior rows to preserve. Leave it out of
+                        // the index until a later read can hydrate its contents.
+                        continue;
                     }
-                    continue;
+                    Err(error) => {
+                        // Keep an existing note intact if the file became unavailable or
+                        // unreadable after hashing. Dropping this transaction restores its
+                        // blocks and identity before returning the diagnostic.
+                        if row.is_some() {
+                            return Err(error);
+                        }
+                        continue;
+                    }
                 };
                 match row {
                     Some(r) if r.hash == file.revision.hash && !derived_metadata_changed => {
@@ -2321,6 +2347,38 @@ mod tests {
                 rusqlite::version()
             )
         });
+    }
+
+    #[test]
+    fn rebuilding_with_an_unavailable_note_keeps_its_index_rows_and_block_identity() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        let index_dir = tempfile::tempdir().unwrap();
+        fs::write(vault_dir.path().join("A.md"), "A paragraph.\n").unwrap();
+        let catalog =
+            Catalog::open(vault_dir.path(), &index_dir.path().join("device.json")).unwrap();
+        let (mut index, _) = Index::open(&index_dir.path().join("index.sqlite")).unwrap();
+        index
+            .sync_with_catalog(&Vault::open(vault_dir.path()).unwrap(), &catalog)
+            .unwrap();
+        let before = index.reader().unwrap().blocks("A.md").unwrap();
+        let block_id = before.blocks[0].block.block_id.clone();
+
+        let mut unavailable = Vault::open(vault_dir.path()).unwrap();
+        unavailable.mark_unavailable_for_test("A.md");
+        fs::remove_file(vault_dir.path().join("A.md")).unwrap();
+        index.rebuild_with_catalog(&unavailable, &catalog).unwrap();
+
+        let after = index.reader().unwrap().blocks("A.md").unwrap();
+        assert_eq!(after.blocks[0].block.block_id, block_id);
+        assert_eq!(index.reader().unwrap().note_count().unwrap(), 1);
+        assert!(unavailable.diagnostics().iter().any(|diagnostic| {
+            diagnostic.path == "A.md" && diagnostic.kind == DiagnosticKind::FileUnavailable
+        }));
+
+        let recovered_walk = Vault::open(vault_dir.path()).unwrap();
+        let report = index.sync_with_catalog(&recovered_walk, &catalog).unwrap();
+        assert_eq!(report.removed, ["A.md"]);
+        assert_eq!(index.reader().unwrap().note_count().unwrap(), 0);
     }
 
     #[test]

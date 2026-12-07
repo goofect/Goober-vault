@@ -135,7 +135,16 @@ describe("transfer", () => {
     await backupWorkspace();
     const [destination, options] = host.vaultBackupWorkspace.mock.calls[0];
     expect(destination).toMatch(/^\/backups\/Workspace backup \d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}$/);
-    expect(options).toEqual({ schemas: true, catalog_and_modes: true, themes_and_rules: true, yrs_logs: true });
+    expect(options).toEqual({
+      schemas: true,
+      predicates: true,
+      catalog: true,
+      themes_and_rules: true,
+      views: true,
+      layouts_and_keymap: true,
+      migrations_and_contexts: true,
+      yrs_logs: true,
+    });
     expect(catalog.transfer?.copied).toEqual([".notes-app/schemas/a.json"]);
   });
 
