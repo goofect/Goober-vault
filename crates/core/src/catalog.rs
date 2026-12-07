@@ -595,7 +595,7 @@ fn read_catalog(root: &Path) -> Result<CatalogRead> {
             tail_stats: HashMap::new(),
         });
     };
-    let mut sequence_files_by_device = BTreeMap::<String, BTreeMap<u64, PathBuf>>::new();
+    let mut sequence_files_by_device = BTreeMap::<String, BTreeMap<u64, Vec<PathBuf>>>::new();
     let mut checkpoints = BTreeMap::<String, CatalogCheckpoint>::new();
     let mut incomplete = BTreeSet::new();
     let entries = match fs::read_dir(&dir) {
@@ -651,14 +651,18 @@ fn read_catalog(root: &Path) -> Result<CatalogRead> {
                 } else {
                     checkpoints.insert(hash.to_string(), checkpoint);
                 }
-            } else if let Some(n) = name.strip_suffix(".json")
+            } else if let Some(n) = name
+                .strip_suffix(".json")
+                .or_else(|| name.strip_suffix(".ndjson"))
                 && let Ok(sequence) = n.parse::<u64>()
                 && sequence > 0
             {
                 sequence_files_by_device
                     .entry(device_id.clone())
                     .or_default()
-                    .insert(sequence, path);
+                    .entry(sequence)
+                    .or_default()
+                    .push(path);
             }
         }
     }
@@ -686,36 +690,115 @@ fn read_catalog(root: &Path) -> Result<CatalogRead> {
     for (device_id, sequence_files) in sequence_files_by_device {
         let base = vector_clock.get(&device_id).copied().unwrap_or_default();
         let mut expected = base.saturating_add(1);
-        for (sequence, path) in sequence_files.range((base.saturating_add(1))..) {
-            if *sequence != expected {
-                incomplete.insert(device_id.clone());
+        let mut stopped = false;
+        for (first_sequence, paths) in sequence_files {
+            if stopped {
                 break;
             }
-            let bytes = fs::read(path).map_err(|e| io_error(path, e))?;
-            let event: CatalogEvent = match serde_json::from_slice(&bytes) {
-                Ok(event) => event,
-                Err(_) => {
-                    incomplete.insert(device_id.clone());
+            let mut paths = paths;
+            paths.sort();
+            for path in paths {
+                if stopped {
                     break;
                 }
-            };
-            if event.format_version != FORMAT_VERSION
-                || event.device_id != device_id
-                || event.sequence != *sequence
-            {
-                return Err(Error::Catalog(format!(
-                    "invalid event identity in {}",
-                    path.display()
-                )));
+                let is_segment = path.extension().is_some_and(|ext| ext == "ndjson");
+                if !is_segment {
+                    if first_sequence <= base {
+                        continue;
+                    }
+                    if first_sequence != expected {
+                        incomplete.insert(device_id.clone());
+                        stopped = true;
+                        break;
+                    }
+                    let bytes = fs::read(&path).map_err(|e| io_error(&path, e))?;
+                    let event: CatalogEvent = match serde_json::from_slice(&bytes) {
+                        Ok(event) => event,
+                        Err(_) => {
+                            incomplete.insert(device_id.clone());
+                            stopped = true;
+                            break;
+                        }
+                    };
+                    if event.format_version != FORMAT_VERSION
+                        || event.device_id != device_id
+                        || event.sequence != first_sequence
+                    {
+                        incomplete.insert(device_id.clone());
+                        stopped = true;
+                        break;
+                    }
+                    record_catalog_tail_event(
+                        event,
+                        bytes.len() as u64,
+                        &device_id,
+                        &mut expected,
+                        &mut lamport,
+                        &mut vector_clock,
+                        &mut events,
+                        &mut tail_events,
+                        &mut tail_stats,
+                    );
+                    continue;
+                }
+
+                if first_sequence > expected {
+                    incomplete.insert(device_id.clone());
+                    stopped = true;
+                    break;
+                }
+                let bytes = fs::read(&path).map_err(|e| io_error(&path, e))?;
+                let mut line_sequence = first_sequence;
+                let mut saw_line = false;
+                for raw_line in bytes.split_inclusive(|byte| *byte == b'\n') {
+                    saw_line = true;
+                    if !raw_line.ends_with(b"\n") {
+                        // A sync client may have copied only part of the active segment.
+                        incomplete.insert(device_id.clone());
+                        stopped = true;
+                        break;
+                    }
+                    let line = raw_line[..raw_line.len() - 1]
+                        .strip_suffix(b"\r")
+                        .unwrap_or(&raw_line[..raw_line.len() - 1]);
+                    if line_sequence > base {
+                        if line_sequence != expected {
+                            incomplete.insert(device_id.clone());
+                            stopped = true;
+                            break;
+                        }
+                        let Some(event) = parse_hashed_catalog_event(line) else {
+                            incomplete.insert(device_id.clone());
+                            stopped = true;
+                            break;
+                        };
+                        if event.format_version != FORMAT_VERSION
+                            || event.device_id != device_id
+                            || event.sequence != line_sequence
+                        {
+                            incomplete.insert(device_id.clone());
+                            stopped = true;
+                            break;
+                        }
+                        record_catalog_tail_event(
+                            event,
+                            raw_line.len() as u64,
+                            &device_id,
+                            &mut expected,
+                            &mut lamport,
+                            &mut vector_clock,
+                            &mut events,
+                            &mut tail_events,
+                            &mut tail_stats,
+                        );
+                    }
+                    line_sequence = line_sequence.saturating_add(1);
+                }
+                if !saw_line && first_sequence > base {
+                    incomplete.insert(device_id.clone());
+                    stopped = true;
+                }
             }
-            let stats = tail_stats.entry(device_id.clone()).or_default();
-            stats.0 += 1;
-            stats.1 += bytes.len() as u64;
-            tail_events.push(event.clone());
-            lamport = lamport.max(event.lamport);
-            events.push(event);
-            vector_clock.insert(device_id.clone(), *sequence);
-            expected = expected.saturating_add(1);
         }
     }
     events.sort_by(|a, b| {
@@ -754,6 +837,39 @@ fn read_catalog(root: &Path) -> Result<CatalogRead> {
         checkpoints,
         tail_stats,
     })
+}
+
+fn parse_hashed_catalog_event(line: &[u8]) -> Option<CatalogEvent> {
+    let mut value: Value = serde_json::from_slice(line).ok()?;
+    let object = value.as_object_mut()?;
+    let expected_hash = object.remove("line_hash")?.as_str()?.to_string();
+    let canonical = serde_json::to_vec(&value).ok()?;
+    if blake3::hash(&canonical).to_hex().as_str() != expected_hash {
+        return None;
+    }
+    serde_json::from_value(value).ok()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_catalog_tail_event(
+    event: CatalogEvent,
+    encoded_size: u64,
+    device_id: &str,
+    expected: &mut u64,
+    lamport: &mut u64,
+    vector_clock: &mut BTreeMap<String, u64>,
+    events: &mut Vec<CatalogEvent>,
+    tail_events: &mut Vec<CatalogEvent>,
+    tail_stats: &mut HashMap<String, (u64, u64)>,
+) {
+    let stats = tail_stats.entry(device_id.to_string()).or_default();
+    stats.0 += 1;
+    stats.1 += encoded_size;
+    tail_events.push(event.clone());
+    *lamport = (*lamport).max(event.lamport);
+    events.push(event.clone());
+    vector_clock.insert(device_id.to_string(), event.sequence);
+    *expected = expected.saturating_add(1);
 }
 
 /// The last sequence of a retired device that the retiring device had seen. Anything the
@@ -2264,6 +2380,42 @@ mod tests {
             .join(format!("{sequence:020}.json"))
     }
 
+    fn test_event(device_id: &str, sequence: u64) -> CatalogEvent {
+        CatalogEvent {
+            format_version: FORMAT_VERSION,
+            device_id: device_id.to_string(),
+            sequence,
+            lamport: sequence,
+            kind: "property.set".into(),
+            entity: format!("entity-{sequence}"),
+            payload: serde_json::json!({"key": format!("key-{sequence}"), "value": sequence}),
+        }
+    }
+
+    fn hashed_event_line(event: &CatalogEvent) -> Vec<u8> {
+        let mut value = serde_json::to_value(event).unwrap();
+        let hash = blake3::hash(&serde_json::to_vec(&value).unwrap())
+            .to_hex()
+            .to_string();
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("line_hash".into(), Value::String(hash));
+        let mut bytes = serde_json::to_vec(&value).unwrap();
+        bytes.push(b'\n');
+        bytes
+    }
+
+    fn write_segment(root: &Path, device_id: &str, first: u64, events: &[CatalogEvent]) {
+        let dir = root.join(CATALOG_DIR).join(device_id);
+        fs::create_dir_all(&dir).unwrap();
+        let mut bytes = Vec::new();
+        for event in events {
+            bytes.extend(hashed_event_line(event));
+        }
+        fs::write(dir.join(format!("{first:020}.ndjson")), bytes).unwrap();
+    }
+
     fn copy_tree(source: &Path, destination: &Path) {
         fs::create_dir_all(destination).unwrap();
         for entry in fs::read_dir(source).unwrap() {
@@ -2275,6 +2427,248 @@ mod tests {
             } else {
                 fs::copy(source, destination).unwrap();
             }
+        }
+    }
+
+    #[test]
+    fn catalog_reader_accepts_hashed_ndjson_segments_and_old_event_files_together() {
+        let vault = tempfile::tempdir().unwrap();
+        let device = "device-segments";
+        let dir = vault.path().join(CATALOG_DIR).join(device);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            event_path(vault.path(), device, 1),
+            serde_json::to_vec(&test_event(device, 1)).unwrap(),
+        )
+        .unwrap();
+        write_segment(
+            vault.path(),
+            device,
+            2,
+            &[test_event(device, 2), test_event(device, 3)],
+        );
+
+        let read = read_catalog(vault.path()).unwrap();
+        assert_eq!(
+            read.events
+                .iter()
+                .map(|event| event.sequence)
+                .collect::<Vec<_>>(),
+            [1, 2, 3]
+        );
+        assert_eq!(read.vector_clock.get(device), Some(&3));
+        assert!(read.sync_state.incomplete_devices.is_empty());
+    }
+
+    #[test]
+    fn catalog_reader_stops_at_a_bad_or_unterminated_segment_line() {
+        for terminate_bad_line in [true, false] {
+            let vault = tempfile::tempdir().unwrap();
+            let device = "device-partial";
+            let dir = vault.path().join(CATALOG_DIR).join(device);
+            fs::create_dir_all(&dir).unwrap();
+            let mut bytes = hashed_event_line(&test_event(device, 1));
+            let mut bad = hashed_event_line(&test_event(device, 2));
+            if terminate_bad_line {
+                let value_end = bad.iter().position(|byte| *byte == b'\n').unwrap();
+                let prefix = b"\"line_hash\":\"";
+                let hash_start = bad
+                    .windows(prefix.len())
+                    .position(|window| window == prefix)
+                    .unwrap()
+                    + prefix.len();
+                bad[hash_start] = if bad[hash_start] == b'0' { b'1' } else { b'0' };
+                bad.truncate(value_end + 1);
+                bytes.extend(bad);
+            } else {
+                bad.pop();
+                bytes.extend(bad);
+            }
+            bytes.extend(hashed_event_line(&test_event(device, 3)));
+            fs::write(dir.join("00000000000000000001.ndjson"), bytes).unwrap();
+
+            let read = read_catalog(vault.path()).unwrap();
+            assert_eq!(
+                read.events
+                    .iter()
+                    .map(|event| event.sequence)
+                    .collect::<Vec<_>>(),
+                [1]
+            );
+            assert_eq!(read.vector_clock.get(device), Some(&1));
+            assert_eq!(read.sync_state.incomplete_devices, [device]);
+        }
+    }
+
+    #[test]
+    fn current_writer_keeps_closed_segments_unchanged_and_uses_event_files() {
+        let vault = tempfile::tempdir().unwrap();
+        let device = "segment-owner";
+        let segment = [test_event(device, 1), test_event(device, 2)];
+        write_segment(vault.path(), device, 1, &segment);
+        let segment_path = vault
+            .path()
+            .join(CATALOG_DIR)
+            .join(device)
+            .join("00000000000000000001.ndjson");
+        let before = fs::read(&segment_path).unwrap();
+
+        let local = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(vault.path(), &local.path().join("device.json")).unwrap();
+        catalog
+            .mint_identity(&fingerprint("new local block"))
+            .unwrap();
+
+        assert_eq!(fs::read(segment_path).unwrap(), before);
+        let local_files = fs::read_dir(vault.path().join(CATALOG_DIR).join(catalog.device_id()))
+            .unwrap()
+            .map(|item| item.unwrap().file_name().to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        assert!(local_files.iter().any(|name| name.ends_with(".json")));
+        assert!(!local_files.iter().any(|name| name.ends_with(".ndjson")));
+    }
+
+    /// Optional provider harness. Point NOTES_CATALOG_SPIKE_ROOT at a disposable folder
+    /// inside one real provider root; this writes uniquely named fixtures and leaves them
+    /// there so a second device can observe the sync behavior.
+    #[test]
+    fn catalog_sync_provider_spike_harness() {
+        let Some(provider_root) = std::env::var_os("NOTES_CATALOG_SPIKE_ROOT") else {
+            eprintln!("provider spike skipped: NOTES_CATALOG_SPIKE_ROOT is not set");
+            return;
+        };
+        let provider_root = PathBuf::from(provider_root);
+        fs::create_dir_all(&provider_root).unwrap();
+        let run_id = format!(
+            "{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis()
+        );
+        let vault = provider_root.join(format!("catalog-spike-{run_id}"));
+        let device = "spike-device";
+        let device_dir = vault.join(CATALOG_DIR).join(device);
+        fs::create_dir_all(&device_dir).unwrap();
+        let append_started = std::time::Instant::now();
+        for sequence in 1..=1_000 {
+            let first = ((sequence - 1) / 500) * 500 + 1;
+            let path = device_dir.join(format!("{first:020}.ndjson"));
+            use std::io::Write as _;
+            fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+                .unwrap()
+                .write_all(&hashed_event_line(&test_event(device, sequence)))
+                .unwrap();
+        }
+        let append_ms = append_started.elapsed().as_secs_f64() * 1_000.0;
+        let first_segment_bytes = fs::metadata(device_dir.join("00000000000000000001.ndjson"))
+            .unwrap()
+            .len();
+        let second_segment_bytes = fs::metadata(device_dir.join("00000000000000000501.ndjson"))
+            .unwrap()
+            .len();
+
+        const SEGMENT_BYTE_LIMIT: usize = 1_048_576;
+        let size_device = "spike-size-device";
+        let size_dir = vault.join(CATALOG_DIR).join(size_device);
+        fs::create_dir_all(&size_dir).unwrap();
+        let mut segment_first = 1u64;
+        let mut segment_events = 0usize;
+        let mut segment_bytes = 0usize;
+        let mut segment = Vec::new();
+        let mut size_segment_count = 0usize;
+        let mut largest_size_segment = 0usize;
+        for sequence in 1..=100 {
+            let mut event = test_event(size_device, sequence);
+            event.payload = serde_json::json!({"padding": "x".repeat(12_000)});
+            let line = hashed_event_line(&event);
+            if segment_events > 0 && segment_bytes + line.len() > SEGMENT_BYTE_LIMIT {
+                fs::write(
+                    size_dir.join(format!("{segment_first:020}.ndjson")),
+                    &segment,
+                )
+                .unwrap();
+                size_segment_count += 1;
+                largest_size_segment = largest_size_segment.max(segment_bytes);
+                segment.clear();
+                segment_first = sequence;
+                segment_events = 0;
+            }
+            segment.extend(line);
+            segment_events += 1;
+            segment_bytes = segment.len();
+        }
+        if !segment.is_empty() {
+            fs::write(
+                size_dir.join(format!("{segment_first:020}.ndjson")),
+                &segment,
+            )
+            .unwrap();
+            size_segment_count += 1;
+            largest_size_segment = largest_size_segment.max(segment_bytes);
+        }
+        assert!(
+            size_segment_count >= 2,
+            "the byte limit must cause rollover"
+        );
+        assert!(largest_size_segment <= SEGMENT_BYTE_LIMIT);
+        let mut interrupted = hashed_event_line(&test_event(device, 1_001));
+        let mut partial = hashed_event_line(&test_event(device, 1_002));
+        partial.pop();
+        interrupted.extend(partial);
+        fs::write(device_dir.join("00000000000000001001.ndjson"), interrupted).unwrap();
+        write_segment(&vault, device, 1_003, &[test_event(device, 1_003)]);
+
+        let scan_started = std::time::Instant::now();
+        let read = read_catalog(&vault).unwrap();
+        let scan_ms = scan_started.elapsed().as_secs_f64() * 1_000.0;
+        assert_eq!(read.vector_clock.get(device), Some(&1_001));
+        assert_eq!(read.vector_clock.get(size_device), Some(&100));
+        assert!(read.sync_state.incomplete_devices.contains(&device.into()));
+        let provider = std::env::var("NOTES_CATALOG_SPIKE_PROVIDER")
+            .unwrap_or_else(|_| "unspecified local provider root".into());
+        eprintln!(
+            "catalog spike provider={provider} path={} appended=1000 rollover_events=500+500 size_rollover_segments={size_segment_count} largest_size_segment_bytes={largest_size_segment} first_segment_bytes={first_segment_bytes} second_segment_bytes={second_segment_bytes} append_ms={append_ms:.3} read_ms={scan_ms:.3} interrupted_sync=stopped_at_1001",
+            vault.display()
+        );
+        if let Some(probe) = std::env::var_os("NOTES_CATALOG_SPIKE_DATALESS_FILE") {
+            match fs::metadata(&probe) {
+                Ok(metadata) => {
+                    let availability = crate::vault::content_availability(&metadata);
+                    eprintln!(
+                        "dataless probe={} metadata_present=true bytes={} platform_flag={availability:?}",
+                        PathBuf::from(&probe).display(),
+                        metadata.len(),
+                    );
+                    if availability == crate::vault::ContentAvailability::Unavailable {
+                        let hydration_started = std::time::Instant::now();
+                        match crate::note::read_hydrated_file(Path::new(&probe)) {
+                            Ok(file) => eprintln!(
+                                "dataless hydration=success bytes={} elapsed_ms={:.3}",
+                                file.bytes.len(),
+                                hydration_started.elapsed().as_secs_f64() * 1_000.0
+                            ),
+                            Err(error) => eprintln!(
+                                "dataless hydration=error result={error:?} elapsed_ms={:.3}",
+                                hydration_started.elapsed().as_secs_f64() * 1_000.0
+                            ),
+                        }
+                    } else {
+                        eprintln!(
+                            "dataless hydration not attempted because the platform did not mark the probe unavailable"
+                        );
+                    }
+                }
+                Err(error) => eprintln!("dataless probe metadata failed: {error}"),
+            }
+        } else {
+            eprintln!(
+                "dataless probe not exercised: set NOTES_CATALOG_SPIKE_DATALESS_FILE to an intentionally evicted test file"
+            );
         }
     }
 
