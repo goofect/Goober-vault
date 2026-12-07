@@ -170,6 +170,8 @@ pub struct SyncReport {
     /// same bytes in the same sync. The index keeps its identity (files.id).
     pub renamed: Vec<(String, String)>,
     pub unchanged: u32,
+    /// Notes read from disk to check their content hash.
+    pub hashed: u32,
     /// Why the index was rebuilt from scratch, if it was.
     pub rebuilt: Option<String>,
     pub ms: f64,
@@ -187,6 +189,19 @@ impl SyncReport {
 struct Row {
     id: i64,
     hash: String,
+    size: i64,
+    mtime_ms: Option<i64>,
+}
+
+/// How much of the vault a sync re-reads.
+#[derive(Debug, Clone, Copy)]
+pub enum SyncScope<'a> {
+    /// Hash every note, even those whose size and modification time look unchanged
+    /// (external tools can preserve both). Used on open, after missed events, on request.
+    Full,
+    /// Hash only notes that are new, whose size or modification time changed, or that are
+    /// named here (paths the watcher or the app reported). Used for passes after events.
+    Changed(&'a std::collections::HashSet<String>),
 }
 
 pub struct Index {
@@ -556,22 +571,31 @@ impl Index {
         Ok(report)
     }
 
-    /// Brings the index in line with the vault. Existing notes are streamed through BLAKE3
-    /// even when size and mtime match, since external tools can preserve both. Bodies are
-    /// loaded and parsed only when the hash changes, in bounded batches.
+    /// Brings the index in line with the vault, hashing every note (`SyncScope::Full`).
     pub fn sync(&mut self, vault: &Vault) -> Result<SyncReport> {
+        self.sync_scoped(vault, SyncScope::Full)
+    }
+
+    /// Brings the index in line with the vault. Notes are streamed through BLAKE3 as the
+    /// scope says; bodies are loaded and parsed only when the hash changes, in bounded
+    /// batches.
+    pub fn sync_scoped(&mut self, vault: &Vault, scope: SyncScope<'_>) -> Result<SyncReport> {
         let started = Instant::now();
         let mut report = SyncReport::default();
 
         let mut known: HashMap<String, Row> = HashMap::new();
         {
-            let mut stmt = self.conn.prepare("SELECT id, path, hash FROM files")?;
+            let mut stmt = self
+                .conn
+                .prepare("SELECT id, path, hash, size, mtime_ms FROM files")?;
             let rows = stmt.query_map([], |r| {
                 Ok((
                     r.get::<_, String>(1)?,
                     Row {
                         id: r.get(0)?,
                         hash: r.get(2)?,
+                        size: r.get(3)?,
+                        mtime_ms: r.get(4)?,
                     },
                 ))
             })?;
@@ -586,14 +610,30 @@ impl Index {
         let mut unreadable = Vec::new();
         for e in vault.notes() {
             match known.remove(&e.path) {
-                Some(r) => match vault.note_revision(&e.path) {
-                    Ok(revision) if revision.hash == r.hash => {
-                        unchanged.push((r, revision));
+                Some(r)
+                    if matches!(scope, SyncScope::Changed(hints) if !hints.contains(&e.path))
+                        && vault.meta(e.id).is_some_and(|m| {
+                            m.size as i64 == r.size
+                                && m.mtime_ms.is_some()
+                                && m.mtime_ms.map(|t| t as i64) == r.mtime_ms
+                        }) =>
+                {
+                    report.unchanged += 1;
+                }
+                Some(r) => {
+                    report.hashed += 1;
+                    match vault.note_revision(&e.path) {
+                        Ok(revision) if revision.hash == r.hash => {
+                            unchanged.push((r, revision));
+                        }
+                        Ok(_) => pending.push((e, Some(r))),
+                        Err(_) => unreadable.push((e.path.clone(), r)),
                     }
-                    Ok(_) => pending.push((e, Some(r))),
-                    Err(_) => unreadable.push((e.path.clone(), r)),
-                },
-                None => pending.push((e, None)),
+                }
+                None => {
+                    report.hashed += 1;
+                    pending.push((e, None));
+                }
             }
         }
         // Whatever is left in `known` is gone from the vault, unless the walk could not

@@ -22,7 +22,8 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use crate::index::{
-    Backlink, Index, IndexReader, LinkSuggestion, NoteAnchors, PropertyKey, SyncReport, TagCount,
+    Backlink, Index, IndexReader, LinkSuggestion, NoteAnchors, PropertyKey, SyncReport, SyncScope,
+    TagCount,
 };
 use crate::note::{NoteSource, RenderedNote, Revision, SaveOutcome};
 use crate::ops::{self, RenameReport};
@@ -132,6 +133,12 @@ struct Shared {
     /// content-hash matching makes of them (a moved note whose links were rewritten has
     /// a new hash).
     pending_renames: Mutex<Vec<(String, String)>>,
+    /// Vault-relative paths the watcher or the app reported since the last pass. A pass
+    /// that is not a full reconciliation hashes only these and notes whose size or
+    /// modification time changed.
+    touched: Mutex<HashSet<String>>,
+    /// What the last pass did, for measurement.
+    last_report: Mutex<Option<SyncReport>>,
 }
 
 pub struct VaultSession {
@@ -160,6 +167,13 @@ pub fn index_path(index_dir: &Path, vault_root: &Path) -> Result<PathBuf> {
     }
     let key = blake3::hash(vault_root.to_string_lossy().as_bytes()).to_hex();
     Ok(dir.join(format!("{}.sqlite", &key[..16])))
+}
+
+/// A watched path as a vault-relative path with `/` separators.
+fn relative(root: &Path, path: &Path) -> Option<String> {
+    let rel = path.strip_prefix(root).ok()?;
+    let parts: Option<Vec<&str>> = rel.components().map(|c| c.as_os_str().to_str()).collect();
+    Some(parts?.join("/"))
 }
 
 fn is_hidden_below(root: &Path, path: &Path) -> bool {
@@ -200,12 +214,18 @@ impl Shared {
                 return;
             }
         };
+        let touched = std::mem::take(&mut *self.touched.lock().unwrap());
+        let scope = if full {
+            SyncScope::Full
+        } else {
+            SyncScope::Changed(&touched)
+        };
         let mut attempt = 0;
         let report = loop {
             let r = if rebuild {
                 index.rebuild(&new)
             } else {
-                index.sync(&new)
+                index.sync_scoped(&new, scope)
             };
             match r {
                 Err(Error::Index(e)) if Error::is_busy(&e) && attempt < WRITE_RETRIES => {
@@ -223,6 +243,7 @@ impl Shared {
                 Ok(r) => break r,
             }
         };
+        *self.last_report.lock().unwrap() = Some(report.clone());
         let old = std::mem::replace(&mut *self.vault.write().unwrap(), new.clone());
 
         let mut events = Vec::new();
@@ -367,6 +388,8 @@ impl VaultSession {
             sink: Arc::new(on_events),
             journal_dir,
             pending_renames: Mutex::new(Vec::new()),
+            touched: Mutex::new(HashSet::new()),
+            last_report: Mutex::new(None),
         });
         *shared.diagnostic_count.lock().unwrap() = shared.diagnostics().len();
         let worker_shared = shared.clone();
@@ -406,7 +429,18 @@ impl VaultSession {
                     if matches!(ev.kind, EventKind::Access(_)) {
                         return;
                     }
-                    if ev.paths.is_empty() || ev.paths.iter().any(|p| !is_hidden_below(&root, p)) {
+                    if ev.paths.is_empty() {
+                        enqueue(&jobs, &shared, Job::Reconcile);
+                        return;
+                    }
+                    let visible: Vec<String> = ev
+                        .paths
+                        .iter()
+                        .filter(|p| !is_hidden_below(&root, p))
+                        .filter_map(|p| relative(&root, p))
+                        .collect();
+                    if !visible.is_empty() {
+                        shared.touched.lock().unwrap().extend(visible);
                         enqueue(&jobs, &shared, Job::Changed);
                     }
                 }
@@ -560,6 +594,7 @@ impl VaultSession {
                 .unwrap()
                 .insert(path.to_string(), hash.clone());
         }
+        self.shared.touched.lock().unwrap().insert(path.to_string());
         let outcome = self.vault().save_note(path, text, base);
         match &outcome {
             Ok(SaveOutcome::Saved { revision }) if revision.hash != base.hash => {
@@ -620,6 +655,11 @@ impl VaultSession {
     }
 
     fn after_move(&self, report: &RenameReport) {
+        self.shared
+            .touched
+            .lock()
+            .unwrap()
+            .extend(report.rewritten.iter().cloned());
         self.shared
             .pending_renames
             .lock()
@@ -748,6 +788,41 @@ mod tests {
         assert_eq!(
             fs::read_to_string(dir.path().join("A note.md")).unwrap(),
             "# A\nsee [[A note]]"
+        );
+    }
+
+    #[test]
+    fn a_pass_after_an_edit_hashes_only_what_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..200 {
+            fs::write(dir.path().join(format!("n{i}.md")), format!("note {i}")).unwrap();
+        }
+        let (_i, s, rx) = open(&dir);
+        assert_eq!(s.opened.hashed, 200, "opening checks everything");
+        let base = s.vault().read_note("n7.md").unwrap().revision;
+        s.save_note("n7.md", "note seven, edited", &base).unwrap();
+        next(&rx);
+        let r = s.shared.last_report.lock().unwrap().clone().unwrap();
+        assert_eq!((r.hashed, r.changed.len()), (1, 1), "{r:?}");
+        assert_eq!(r.unchanged, 199);
+        // A full reconciliation still reads everything.
+        s.reconcile();
+        s.save_note(
+            "n8.md",
+            "x",
+            &s.vault().read_note("n8.md").unwrap().revision,
+        )
+        .unwrap();
+        next(&rx);
+        assert_eq!(
+            s.shared
+                .last_report
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .hashed,
+            200
         );
     }
 
