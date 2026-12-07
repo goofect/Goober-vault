@@ -1750,7 +1750,7 @@ fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<SchemaDocument
     if let Some(properties) = value.get("properties").and_then(Value::as_object) {
         for (key, field) in properties {
             let notes = field.get("x-notes").and_then(Value::as_object);
-            let value_type = field
+            let mut value_type = field
                 .get("enum")
                 .and_then(Value::as_array)
                 .filter(|values| !values.is_empty())
@@ -1772,6 +1772,14 @@ fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<SchemaDocument
                         .and_then(Value::as_str)
                         .map(|_| PropertyType::List)
                 });
+            if field.get("type").and_then(Value::as_str) == Some("string")
+                && notes
+                    .and_then(|notes| notes.get("kind"))
+                    .and_then(Value::as_str)
+                    == Some("link")
+            {
+                value_type = Some(PropertyType::Link);
+            }
             fields.insert(
                 key.clone(),
                 FieldSchema {
@@ -3306,6 +3314,58 @@ mod tests {
                 .validate(&schema, &metadata)
                 .iter()
                 .any(|d| d.code == "property_range")
+        );
+    }
+
+    #[test]
+    fn schema_link_annotations_keep_scalar_links_typed_as_links() {
+        let registry = SchemaRegistry::from_json_documents([(
+            "fixture".into(),
+            serde_json::json!({
+                "$id":"fixture",
+                "x-notes":{"match":[{"property":"kind","equals":"fixture"}]},
+                "properties":{
+                    "edge":{"type":"string","x-notes":{"kind":"link"}},
+                    "edge_list":{"type":"array","items":{"type":"string","x-notes":{"kind":"link"}}}
+                }
+            }),
+        )]);
+        let mut metadata = Metadata::default();
+        metadata.properties.extend([
+            ExtractedProperty {
+                block_id: None,
+                block_ordinal: None,
+                key: "kind".into(),
+                origin: PropertyOrigin::Frontmatter,
+                value_type: PropertyType::Text,
+                value: Value::String("fixture".into()),
+                value_span: None,
+                remove_span: ByteSpan { start: 0, end: 0 },
+                conflicted: false,
+            },
+            ExtractedProperty {
+                block_id: None,
+                block_ordinal: None,
+                key: "edge".into(),
+                origin: PropertyOrigin::Frontmatter,
+                value_type: PropertyType::Link,
+                value: Value::String("[[Target]]".into()),
+                value_span: None,
+                remove_span: ByteSpan { start: 0, end: 0 },
+                conflicted: false,
+            },
+        ]);
+        let resolved = registry.resolve("A.md", &metadata.properties);
+        assert_eq!(resolved.fields["edge"].value_type, Some(PropertyType::Link));
+        assert_eq!(
+            resolved.fields["edge_list"].value_type,
+            Some(PropertyType::List)
+        );
+        assert!(
+            registry
+                .validate(&resolved, &metadata)
+                .iter()
+                .all(|diagnostic| diagnostic.code != "property_type")
         );
     }
 
