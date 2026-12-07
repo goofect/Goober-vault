@@ -69,8 +69,16 @@
   .editor .cm-lp-callout { @apply border-l-2 border-accent bg-bg-raised; padding-left: calc(3 * var(--space)); }
   .editor .cm-lp-callout-title,
   .editor .cm-lp-callout-label { @apply font-semibold; }
-  .editor .cm-lp-bullet { @apply inline-block text-fg-muted; width: calc(4 * var(--space)); }
-  .editor .cm-lp-task { margin: 0 calc(2 * var(--space)) 0 0; vertical-align: middle; accent-color: var(--accent); }
+  /* Lists: a hanging indent, so wrapped lines start under the text, not the marker. */
+  .editor .cm-live-preview { --lp-col: 0.5em; --lp-marker: 1.5em; }
+  .editor .cm-content .cm-lp-list {
+    padding-left: calc(var(--lp-indent) * var(--lp-col) + var(--lp-marker) + 6px);
+    text-indent: calc(-1 * (var(--lp-indent) * var(--lp-col) + var(--lp-marker)));
+  }
+  .editor .cm-lp-indent { @apply inline-block overflow-hidden align-bottom; width: calc(var(--lp-indent) * var(--lp-col)); text-indent: 0; }
+  .editor .cm-lp-bullet { @apply inline-block text-fg-muted; width: var(--lp-marker); text-indent: 0; }
+  .editor .cm-lp-number { @apply inline-block text-fg-muted; min-width: var(--lp-marker); text-indent: 0; font-variant-numeric: tabular-nums; }
+  .editor .cm-lp-task { width: 1em; height: 1em; margin: 0 0.5em 0 0; vertical-align: middle; accent-color: var(--accent); }
   .editor .cm-lp-task-done { @apply text-fg-muted; }
   .editor .cm-lp-hr { @apply inline-block w-full border-t border-line align-middle; }
   .editor .cm-lp-codeblock,
@@ -79,4 +87,52 @@
   .editor .cm-lp-frontmatter { @apply font-code text-fg-muted; }
   .editor .cm-lp-frontmatter :is(.tok-heading, .tok-rule, .tok-mark) { @apply font-normal text-fg-muted; }
   .editor .cm-lp-blockid { @apply text-fg-muted; }
+
+  /* Tags, comments, footnotes, math */
+  .editor .cm-lp-tag { @apply text-accent cursor-pointer; }
+  .editor .cm-lp-comment { @apply text-fg-muted; }
+  .editor .cm-lp-footnote { @apply text-accent; vertical-align: super; font-size: 0.75em; line-height: 0; }
+  .editor .cm-lp-footnote-def { @apply text-fg-muted; }
+  .editor .cm-lp-math-source,
+  .editor .cm-lp-math-block-source { @apply font-code; }
+  .editor .cm-lp-math-block { @apply py-2 text-center overflow-x-auto; }
+
+  /* Embeds: the embedded note's rendered HTML, so plain elements need spacing back. */
+  .editor .cm-lp-embed {
+    @apply block my-1 py-1 border-l-2 border-line cursor-text whitespace-normal;
+    padding-left: calc(3 * var(--space));
+    text-indent: 0;
+  }
+  .editor .cm-lp-embed-title { @apply text-fg-muted; }
+  .editor .cm-lp-embed-body :is(h1, h2, h3, h4, h5, h6) { @apply font-semibold mt-2; }
+  .editor .cm-lp-embed-body :is(p, ul, ol, pre, blockquote, table) { @apply my-1; }
+  .editor .cm-lp-embed-body ul { @apply list-disc pl-6; }
+  .editor .cm-lp-embed-body ol { @apply list-decimal pl-6; }
+  .editor .cm-lp-embed-body a { @apply text-accent underline; }
+  .editor .cm-lp-embed-body code { @apply font-code; }
+  .editor .cm-lp-embed-source { @apply text-fg-muted; }
+
+  /* Tables */
+  .editor .cm-lp-table-wrap { @apply overflow-x-auto py-1 cursor-text; }
+  .editor .cm-lp-table-widget { @apply border-collapse; }
+  .editor .cm-lp-table-widget :is(th, td) { @apply px-2 py-1 border border-line align-top; }
+  .editor .cm-lp-table-widget th { @apply font-semibold bg-bg-raised; }
+  .editor .cm-lp-table-widget code { @apply font-code; }
+
+  /* Properties (front matter) */
+  .editor .cm-lp-properties { @apply flex flex-col gap-1 pb-3 mb-3 border-b border-line font-ui; }
+  .editor .cm-lp-properties-title { @apply text-fg-muted; }
+  .editor .cm-lp-prop { @apply flex items-center gap-2; }
+  .editor .cm-lp-prop-key,
+  .editor .cm-lp-prop-value { @apply px-1 bg-transparent text-fg border border-transparent font-ui text-base; height: var(--row-height); }
+  .editor .cm-lp-prop-key { @apply text-fg-muted; width: 10rem; flex: none; }
+  .editor .cm-lp-prop-value { @apply flex-1 min-w-0; }
+  .editor .cm-lp-prop-key:focus,
+  .editor .cm-lp-prop-value:focus { @apply border-line outline-none; }
+  .editor .cm-lp-prop-key:focus-visible,
+  .editor .cm-lp-prop-value:focus-visible { outline: var(--focus-ring); }
+  .editor .cm-lp-prop-check { accent-color: var(--accent); }
+  .editor .cm-lp-prop-complex { @apply flex-1 min-w-0 font-code text-fg-muted whitespace-pre-wrap; }
+  .editor .cm-lp-prop-action { @apply p-0 bg-transparent border-0 text-accent font-ui text-base underline cursor-pointer; }
+  .editor .cm-lp-properties-actions { @apply flex gap-4 pt-1; }
 }

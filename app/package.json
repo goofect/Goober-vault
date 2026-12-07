@@ -27,6 +27,7 @@
     "@tanstack/solid-virtual": "3.13.59",
     "@tauri-apps/api": "2.13.0",
     "@tauri-apps/plugin-dialog": "2.9.0",
+    "katex": "0.19.1",
     "solid-js": "1.9.20"
   },
   "devDependencies": {

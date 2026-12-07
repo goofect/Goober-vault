@@ -3,6 +3,7 @@ import { EditorView } from "@codemirror/view";
 import { createEffect, createSignal, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
 import type { EditorBackend } from "./contract";
 import { fromDisk, lineSeparator, readOnly, noteEditorExtensions } from "./extensions";
+import type { EmbedContent } from "./livePreview";
 import { park, registerSession, takeParked, trackClosing } from "./registry";
 import { EditorSession, type EditorBuffer, type EditorStatus } from "./session";
 
@@ -16,6 +17,9 @@ export interface EditorProps {
   /** The open note was renamed or moved on disk; the editor followed it. */
   onPathChange?: (path: string) => void;
   onFollowLink?: (target: string) => void;
+  onTag?: (tag: string) => void;
+  /** Content for `![[note]]` embeds. */
+  embed?: (target: string) => Promise<EmbedContent | null>;
 }
 
 function statusLabel(s: EditorStatus): string {
@@ -42,6 +46,8 @@ export function Editor(props: EditorProps) {
     onSave: () => void session()?.save(),
     onBlur: () => void session()?.save(),
     onFollowLink: (target) => props.onFollowLink?.(target),
+    onTag: (tag) => props.onTag?.(tag),
+    embed: (target) => props.embed?.(target) ?? Promise.resolve(null),
   });
 
   const buffer: EditorBuffer = {

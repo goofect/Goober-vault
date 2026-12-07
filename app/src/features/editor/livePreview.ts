@@ -1,80 +1,80 @@
 // Live preview: the note is edited as formatted text. Markdown syntax (`#`, `**`, `[[ ]]`,
 // link destinations, `> `, list marks) is hidden except where the cursor or selection is
 // in, or right against, the element it belongs to: the bold word, the link, the heading.
-// The rest of the line stays formatted.
+// The rest of the line stays formatted. While the editor does not have focus, nothing is
+// revealed: the note reads fully formatted.
 //
 // Only decorations: the document is never changed to draw the preview, so what is saved
-// is exactly what was typed. The one exception is a click on a task checkbox, which is
-// an ordinary edit (`[ ]` <-> `[x]`).
+// is exactly what was typed. Exceptions are things a person clicks on purpose: a task
+// checkbox (`[ ]` <-> `[x]`) and the properties panel (blocks.ts).
+//
+// This file draws inline syntax and per-line styling. Blocks that replace whole lines
+// (properties, tables, math blocks) are in blocks.ts.
 
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
-import type { EditorState, Extension, Range } from "@codemirror/state";
+import { type EditorState, type Extension, Facet, type Range, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
-import { tags as t } from "@lezer/highlight";
-import type { MarkdownConfig } from "@lezer/markdown";
-import type { SyntaxNode } from "@lezer/common";
+import type { SyntaxNode, Tree } from "@lezer/common";
+import { renderMath } from "./math";
+import { readFrontMatter } from "./properties";
 
 // ---------------------------------------------------------------------------------------
-// Obsidian syntax the Markdown parser does not know: [[wikilinks]], ![[embeds]], ==highlight==
+// What the preview needs from the app
 
-/** `[[target]]`, `[[target|alias]]`, `![[embed]]`. */
-export const Wikilink: MarkdownConfig = {
-  defineNodes: [
-    { name: "Wikilink", style: { "Wikilink/...": t.link } },
-    { name: "Embed", style: { "Embed/...": t.link } },
-    { name: "WikilinkMark", style: t.processingInstruction },
-    { name: "WikilinkTarget" },
-    { name: "WikilinkAlias" },
-  ],
-  parseInline: [
-    {
-      name: "Wikilink",
-      before: "Link",
-      parse(cx, next, pos) {
-        const embed = next === 33 /* ! */ && cx.char(pos + 1) === 91 && cx.char(pos + 2) === 91;
-        if (!embed && !(next === 91 /* [ */ && cx.char(pos + 1) === 91)) return -1;
-        const open = pos + (embed ? 3 : 2);
-        const close = cx.slice(open, cx.end).indexOf("]]");
-        if (close <= 0) return -1;
-        const inner = cx.slice(open, open + close);
-        if (/[[\]\n]/.test(inner)) return -1;
-        const end = open + close + 2;
-        const bar = inner.indexOf("|");
-        const children = [cx.elt("WikilinkMark", pos, open)];
-        if (bar < 0) {
-          children.push(cx.elt("WikilinkTarget", open, open + close));
-        } else {
-          children.push(
-            cx.elt("WikilinkTarget", open, open + bar),
-            cx.elt("WikilinkMark", open + bar, open + bar + 1),
-            cx.elt("WikilinkAlias", open + bar + 1, open + close),
-          );
-        }
-        children.push(cx.elt("WikilinkMark", open + close, end));
-        return cx.addElement(cx.elt(embed ? "Embed" : "Wikilink", pos, end, children));
-      },
-    },
-  ],
-};
+/** A note embedded with `![[…]]`: its sanitised HTML (from the host's renderer), or
+ *  null `html` when the target is an attachment, not a note. */
+export interface EmbedContent {
+  path: string;
+  html: string | null;
+  /** 1-based line of the `#heading` or `#^block` named, if any. */
+  line: number | null;
+}
 
-const HighlightDelim = { resolve: "Highlight", mark: "HighlightMark" };
+export interface PreviewHooks {
+  followLink?(target: string): void;
+  openTag?(tag: string): void;
+  embed?(target: string): Promise<EmbedContent | null>;
+}
 
-/** `==highlighted==`, delimited like GFM strikethrough. */
-export const Highlight: MarkdownConfig = {
-  defineNodes: [{ name: "Highlight" }, { name: "HighlightMark", style: t.processingInstruction }],
-  parseInline: [
-    {
-      name: "Highlight",
-      after: "Emphasis",
-      parse(cx, next, pos) {
-        if (next !== 61 /* = */ || cx.char(pos + 1) !== 61 || cx.char(pos + 2) === 61) return -1;
-        const before = cx.slice(pos - 1, pos);
-        const after = cx.slice(pos + 2, pos + 3);
-        return cx.addDelimiter(HighlightDelim, pos, pos + 2, !/\s|^$/.test(after), !/\s|^$/.test(before));
-      },
-    },
-  ],
-};
+export const previewHooks = Facet.define<PreviewHooks, PreviewHooks>({ combine: (v) => v[0] ?? {} });
+
+// ---------------------------------------------------------------------------------------
+// Where syntax is revealed
+
+export type Span = { readonly from: number; readonly to: number };
+
+const setFocused = StateEffect.define<boolean>();
+
+/** Whether the editor has focus. Without focus no syntax is revealed. */
+export const focusedField = StateField.define<boolean>({
+  create: () => false,
+  update(value, tr) {
+    for (const e of tr.effects) if (e.is(setFocused)) value = e.value;
+    return value;
+  },
+});
+
+const focusTracking: Extension = [focusedField, EditorView.focusChangeEffect.of((_state, focusing) => setFocused.of(focusing))];
+
+/** The selection that reveals syntax: none while the editor is not focused. */
+export function revealingSelection(state: EditorState): readonly Span[] {
+  return state.field(focusedField, false) ? state.selection.ranges : [];
+}
+
+/** The effect the editor dispatches when it gains or loses focus; for tests. */
+export function focusEffect(focused: boolean): StateEffect<boolean> {
+  return setFocused.of(focused);
+}
+
+export function focusChanged(tr: { effects: readonly StateEffect<unknown>[] }): boolean {
+  return tr.effects.some((e) => e.is(setFocused));
+}
+
+/** True when a selection range is inside or right against `from..to` (edges count, so
+ *  a cursor just before `**` or just after `]]` shows the syntax). */
+export function touches(selection: readonly Span[], from: number, to: number): boolean {
+  return selection.some((r) => r.from <= to && r.to >= from);
+}
 
 // ---------------------------------------------------------------------------------------
 // Widgets. Each has `text`, what it stands for, so tests can read the preview as text.
@@ -114,40 +114,117 @@ class TextWidget extends WidgetType {
   }
 }
 
+class MathWidget extends WidgetType {
+  constructor(readonly tex: string) { super(); }
+  get text() { return `⟨${this.tex}⟩`; }
+  eq(other: MathWidget) { return other.tex === this.tex; }
+  toDOM() {
+    const el = document.createElement("span");
+    el.className = "cm-lp-math";
+    renderMath(el, this.tex, false);
+    return el;
+  }
+}
+
+const IMAGE = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;
+
+/** `![[note]]` drawn as the note's content; `![[image.png]]` as a placeholder until the
+ *  host can serve vault files to the web view. A click puts the cursor on the source. */
+class EmbedWidget extends WidgetType {
+  constructor(readonly target: string, readonly label: string) { super(); }
+  get text() { return `⟦${this.label}⟧`; }
+  eq(other: EmbedWidget) { return other.target === this.target && other.label === this.label; }
+  toDOM(view: EditorView) {
+    const box = document.createElement("div");
+    box.className = "cm-lp-embed";
+    const title = document.createElement("div");
+    title.className = "cm-lp-embed-title";
+    title.textContent = this.label;
+    box.append(title);
+    const body = document.createElement("div");
+    body.className = "cm-lp-embed-body";
+    box.append(body);
+    const hooks = view.state.facet(previewHooks);
+    const file = this.target.split("#")[0];
+
+    if (IMAGE.test(file)) {
+      body.textContent = "Images are not shown yet.";
+    } else if (!hooks.embed) {
+      body.textContent = "";
+    } else {
+      body.textContent = "Loading…";
+      hooks.embed(this.target).then(
+        (content) => {
+          if (!content) body.textContent = `No note called “${file}”.`;
+          else if (content.html === null) body.textContent = "Attachments are not shown yet.";
+          else showSection(body, content.html, content.line);
+        },
+        () => { body.textContent = "Could not load this note."; },
+      );
+    }
+
+    box.addEventListener("mousedown", (e) => {
+      const link = (e.target as Element).closest("a");
+      e.preventDefault();
+      if (link) {
+        const href = link.getAttribute("href") ?? "";
+        if (href && !href.startsWith("#")) hooks.followLink?.(decodeURIComponent(href));
+        return;
+      }
+      view.dispatch({ selection: { anchor: view.posAtDOM(box) } });
+      view.focus();
+    });
+    return box;
+  }
+  ignoreEvent() { return true; }
+}
+
+/** Puts the sanitised note HTML into `body`; with a line, only that heading's section
+ *  (or the block on that line). The HTML was sanitised by the Rust core (ammonia). */
+function showSection(body: HTMLElement, html: string, line: number | null) {
+  const all = document.createElement("div");
+  all.innerHTML = html;
+  body.textContent = "";
+  if (line === null) {
+    body.append(...all.childNodes);
+    return;
+  }
+  const blocks = [...all.children] as HTMLElement[];
+  const startOf = (el: HTMLElement) => parseInt(el.dataset.sourcepos ?? "0", 10);
+  let i = blocks.findIndex((el, k) => startOf(el) <= line && (k + 1 >= blocks.length || startOf(blocks[k + 1]) > line));
+  if (i < 0) i = 0;
+  const first = blocks[i];
+  const level = /^H([1-6])$/.exec(first.tagName)?.[1];
+  const picked = [first];
+  if (level) {
+    for (let k = i + 1; k < blocks.length; k++) {
+      const l = /^H([1-6])$/.exec(blocks[k].tagName)?.[1];
+      if (l && l <= level) break;
+      picked.push(blocks[k]);
+    }
+  }
+  body.append(...picked);
+}
+
 const hide = Decoration.replace({});
-const lineClass = (cls: string) => Decoration.line({ class: cls });
 const markClass = (cls: string) => Decoration.mark({ class: cls });
 
 // ---------------------------------------------------------------------------------------
 // Building the decorations
 
-export type Span = { readonly from: number; readonly to: number };
-
-/** True when a selection range is inside or right against `from..to` (edges count, so
- *  a cursor just before `**` or just after `]]` shows the syntax). */
-export function touches(selection: readonly Span[], from: number, to: number): boolean {
-  return selection.some((r) => r.from <= to && r.to >= from);
-}
-
-/** Front matter: `---` on the first line, up to the next `---` or `...` line. */
-export function frontmatterEnd(state: EditorState): number {
-  const doc = state.doc;
-  if (doc.lines < 2 || doc.line(1).text.trimEnd() !== "---") return 0;
-  for (let n = 2; n <= doc.lines; n++) {
-    const text = doc.line(n).text.trimEnd();
-    if (text === "---" || text === "...") return doc.line(n).to;
-  }
-  return 0;
-}
-
 const CALLOUT = /^\[!([A-Za-z0-9_-]+)\][+-]?[ \t]*/;
 const BLOCK_ID = /(?:^|\s)(\^[A-Za-z0-9-]+)\s*$/;
 
+/** Front matter end (0 when the note has none). */
+export function frontmatterEnd(state: EditorState): number {
+  return readFrontMatter(state.doc)?.end ?? 0;
+}
+
 export function buildDecorations(
   state: EditorState,
-  selection: readonly Span[] = state.selection.ranges,
+  selection: readonly Span[] = revealingSelection(state),
   ranges: readonly Span[] = [{ from: 0, to: state.doc.length }],
-  tree = syntaxTree(state),
+  tree: Tree = syntaxTree(state),
 ): DecorationSet {
   const doc = state.doc;
   const out: Range<Decoration>[] = [];
@@ -162,17 +239,18 @@ export function buildDecorations(
     if ((deco === hide || deco.spec.widget) && doc.sliceString(from, to).includes("\n")) return;
     out.push(deco.range(from, to));
   };
-  const addLine = (pos: number, cls: string) => out.push(lineClass(cls).range(doc.lineAt(pos).from));
-  /** Hides a mark and the spaces after it (`# `, `> `, `- `). */
-  const hideWithSpace = (from: number, to: number) => {
-    let end = to;
-    while (end < doc.lineAt(from).to && /[ \t]/.test(doc.sliceString(end, end + 1))) end++;
-    add(from, end, hide);
+  const addLine = (pos: number, cls: string, attributes?: Record<string, string>) =>
+    out.push(Decoration.line({ class: cls, attributes }).range(doc.lineAt(pos).from));
+  /** End of the spaces after `pos` on its line. */
+  const spacesAfter = (pos: number) => {
+    let end = pos;
+    const lineEnd = doc.lineAt(pos).to;
+    while (end < lineEnd && /[ \t]/.test(doc.sliceString(end, end + 1))) end++;
+    return end;
   };
   const codeLines = new Set<number>();
 
   const fm = frontmatterEnd(state);
-  if (fm > 0) eachLine(0, fm, (l) => addLine(l.from, "cm-lp-frontmatter"));
 
   for (const { from, to } of ranges) {
     tree.iterate({
@@ -182,7 +260,7 @@ export function buildDecorations(
         const node = ref.node;
         const name = node.name;
         if (name === "Document") return;
-        if (node.from < fm) return false; // the parser does not know front matter; leave it raw
+        if (node.from < fm) return false; // properties are drawn by blocks.ts
 
         const heading = /^ATXHeading(\d)$/.exec(name) ?? /^SetextHeading(\d)$/.exec(name);
         if (heading) {
@@ -194,14 +272,15 @@ export function buildDecorations(
           case "HeaderMark": {
             const parent = node.parent!;
             if (!parent.name.startsWith("ATXHeading") || isActive(parent.from, parent.to)) return;
-            if (node.from === parent.from) hideWithSpace(node.from, node.to);
+            if (node.from === parent.from) add(node.from, spacesAfter(node.to), hide);
             else add(Math.max(parent.from, node.from - 1), node.to, hide); // closing `##`
             return;
           }
           case "EmphasisMark":
           case "StrikethroughMark":
           case "HighlightMark":
-          case "WikilinkMark": {
+          case "WikilinkMark":
+          case "FootnoteMark": {
             const parent = node.parent!;
             if (!isActive(parent.from, parent.to)) add(node.from, node.to, hide);
             return;
@@ -214,6 +293,22 @@ export function buildDecorations(
           case "Highlight":
             add(node.from, node.to, markClass("cm-lp-highlight"));
             return;
+          case "Comment":
+            add(node.from, node.to, markClass("cm-lp-comment"));
+            return false;
+          case "Tag":
+            add(node.from, node.to, markClass("cm-lp-tag"));
+            return false;
+          case "FootnoteRef":
+            add(node.from, node.to, markClass("cm-lp-footnote"));
+            return;
+          case "LinkReference":
+            if (doc.sliceString(node.from, node.from + 2) === "[^") addLine(node.from, "cm-lp-footnote-def");
+            return false;
+          case "InlineMath":
+            if (isActive(node.from, node.to)) add(node.from, node.to, markClass("cm-lp-math-source"));
+            else add(node.from, node.to, Decoration.replace({ widget: new MathWidget(doc.sliceString(node.from + 1, node.to - 1)) }));
+            return false;
           case "Escape":
             if (!isActive(node.from, node.to)) add(node.from, node.from + 1, hide);
             return false;
@@ -224,8 +319,15 @@ export function buildDecorations(
             wikilink(node);
             return false;
           case "Embed":
+            embed(node);
+            return false;
           case "Image":
-            add(node.from, node.to, markClass("cm-lp-embed"));
+            if (isActive(node.from, node.to)) add(node.from, node.to, markClass("cm-lp-embed-source"));
+            else {
+              const url = node.getChild("URL");
+              const src = url ? doc.sliceString(url.from, url.to) : "";
+              add(node.from, node.to, Decoration.replace({ widget: new EmbedWidget(src, src) }));
+            }
             return false;
           case "URL":
             if (node.parent?.name !== "Link" && node.parent?.name !== "Image") add(node.from, node.to, markClass("cm-lp-link"));
@@ -239,10 +341,10 @@ export function buildDecorations(
           case "TaskMarker": {
             // `- [ ] ` is one unit: the cursor anywhere on it shows all of it.
             const mark = node.parent?.parent?.getChild("ListMark");
+            const checked = /x/i.test(doc.sliceString(node.from, node.to));
+            if (checked) addLine(node.from, "cm-lp-task-done");
             if (!isActive(mark ? mark.from : node.from, node.to)) {
-              add(node.from, node.to, Decoration.replace({ widget: new CheckboxWidget(/x/i.test(doc.sliceString(node.from, node.to))) }));
-              if (/x/i.test(doc.sliceString(node.from, node.to))) addLine(node.from, "cm-lp-task-done");
-              hideWithSpace(node.to, node.to); // the space after `]`
+              add(node.from, spacesAfter(node.to), Decoration.replace({ widget: new CheckboxWidget(checked) }));
             }
             return;
           }
@@ -257,7 +359,11 @@ export function buildDecorations(
             });
             return false;
           case "Table":
-            eachLine(node.from, node.to, (l) => addLine(l.from, "cm-lp-table"));
+          case "MathBlock":
+            eachLine(node.from, node.to, (l) => {
+              codeLines.add(l.number);
+              addLine(l.from, name === "Table" ? "cm-lp-table" : "cm-lp-math-block-source");
+            });
             return false;
           case "HTMLBlock":
           case "CommentBlock":
@@ -270,10 +376,14 @@ export function buildDecorations(
 
   function link(node: SyntaxNode) {
     const marks = node.getChildren("LinkMark");
-    if (marks.length < 2) return;
-    const textFrom = marks[0].to;
-    const textTo = marks[1].from;
-    add(textFrom, textTo, markClass("cm-lp-link"));
+    if (doc.sliceString(node.from, node.from + 2) === "[^") {
+      // `[^1]: …` at the start of a line: a footnote definition.
+      if (doc.sliceString(node.to, node.to + 1) === ":" && doc.lineAt(node.from).from === node.from) addLine(node.from, "cm-lp-footnote-def");
+      return;
+    }
+    // Only inline links (`[text](destination)`); `[text]` and `[text][ref]` stay as written.
+    if (marks.length < 3 || !node.getChild("URL")) return;
+    add(marks[0].to, marks[1].from, markClass("cm-lp-link"));
     if (isActive(node.from, node.to)) return;
     add(marks[0].from, marks[0].to, hide);
     add(marks[1].from, node.to, hide); // `](destination "title")`
@@ -292,6 +402,19 @@ export function buildDecorations(
     } else {
       for (const m of marks) add(m.from, m.to, hide);
     }
+  }
+
+  function embed(node: SyntaxNode) {
+    if (isActive(node.from, node.to)) {
+      add(node.from, node.to, markClass("cm-lp-embed-source"));
+      return;
+    }
+    const target = node.getChild("WikilinkTarget");
+    const alias = node.getChild("WikilinkAlias");
+    if (!target) return;
+    const t = doc.sliceString(target.from, target.to).trim();
+    const label = alias ? doc.sliceString(alias.from, alias.to).trim() : t;
+    add(node.from, node.to, Decoration.replace({ widget: new EmbedWidget(t, label) }));
   }
 
   function blockquote(node: SyntaxNode) {
@@ -313,17 +436,31 @@ export function buildDecorations(
     add(start, start + callout[0].length, hasTitle ? hide : Decoration.replace({ widget: new TextWidget(type, "cm-lp-callout-label") }));
   }
 
+  /** List items get a hanging indent, so wrapped lines line up with the text after the
+   *  marker. Bullets draw as dots, numbers stay as typed. */
   function listMark(node: SyntaxNode) {
     const item = node.parent;
     if (!item) return;
+    const line = doc.lineAt(node.from);
+    const ordered = item.parent?.name === "OrderedList";
     const task = item.getChild("Task");
-    const marker = task?.getChild("TaskMarker");
-    if (isActive(node.from, marker && task!.from <= doc.lineAt(node.from).to ? marker.to : node.to)) return;
-    if (task && task.from <= doc.lineAt(node.from).to) {
-      hideWithSpace(node.from, node.to);
-    } else if (item.parent?.name === "BulletList") {
-      add(node.from, node.to, Decoration.replace({ widget: new TextWidget("•", "cm-lp-bullet") }));
+    const marker = task && task.from <= line.to ? task.getChild("TaskMarker") : null;
+    const markEnd = spacesAfter(node.to);
+
+    const lead = line.text.slice(0, node.from - line.from);
+    if (/^[ \t]*$/.test(lead)) {
+      const cols = [...lead].reduce((n, ch) => n + (ch === "\t" ? 4 : 1), 0);
+      addLine(line.from, "cm-lp-list", { style: `--lp-indent: ${cols}` });
+      if (cols > 0) add(line.from, node.from, Decoration.mark({ class: "cm-lp-indent", attributes: { style: `--lp-indent: ${cols}` } }));
     }
+
+    if (ordered) {
+      add(node.from, markEnd, markClass("cm-lp-number"));
+      return;
+    }
+    if (isActive(node.from, marker ? marker.to : node.to)) return;
+    if (marker) add(node.from, markEnd, hide);
+    else add(node.from, markEnd, Decoration.replace({ widget: new TextWidget("•", "cm-lp-bullet") }));
   }
 
   // Block ids at the end of a paragraph line (`^id`) stay visible but quiet.
@@ -342,7 +479,7 @@ export function buildDecorations(
 }
 
 /** The whole document, fully parsed; for tests and short notes. */
-export function previewOf(state: EditorState, selection: readonly Span[] = state.selection.ranges): DecorationSet {
+export function previewOf(state: EditorState, selection: readonly Span[] = revealingSelection(state)): DecorationSet {
   const tree = ensureSyntaxTree(state, state.doc.length, 5000) ?? syntaxTree(state);
   return buildDecorations(state, selection, undefined, tree);
 }
@@ -354,17 +491,23 @@ const livePreviewPlugin = ViewPlugin.fromClass(
       this.decorations = this.build(view);
     }
     update(u: ViewUpdate) {
-      if (u.docChanged || u.selectionSet || u.viewportChanged || syntaxTree(u.startState) !== syntaxTree(u.state)) {
+      if (
+        u.docChanged ||
+        u.selectionSet ||
+        u.viewportChanged ||
+        u.transactions.some(focusChanged) ||
+        syntaxTree(u.startState) !== syntaxTree(u.state)
+      ) {
         this.decorations = this.build(u.view);
       }
     }
     build(view: EditorView) {
-      return buildDecorations(view.state, view.state.selection.ranges, view.visibleRanges);
+      return buildDecorations(view.state, revealingSelection(view.state), view.visibleRanges);
     }
   },
   { decorations: (v) => v.decorations },
 );
 
 export function livePreview(): Extension {
-  return [livePreviewPlugin, EditorView.editorAttributes.of({ class: "cm-live-preview" })];
+  return [focusTracking, livePreviewPlugin, EditorView.editorAttributes.of({ class: "cm-live-preview" })];
 }

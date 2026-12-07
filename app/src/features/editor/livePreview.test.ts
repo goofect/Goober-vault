@@ -1,42 +1,72 @@
 // @vitest-environment node
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { EditorSelection, EditorState } from "@codemirror/state";
+import { ensureSyntaxTree } from "@codemirror/language";
+import { EditorSelection, EditorState, Text } from "@codemirror/state";
+import type { Decoration, DecorationSet } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
-import { Highlight, previewOf, Wikilink } from "./livePreview";
+import { blockDecorations, blockPreview } from "./blocks";
+import { focusEffect, focusedField, previewOf } from "./livePreview";
+import { obsidianMarkdown } from "./markdownSyntax";
+import { readFrontMatter, withValue, writeProperty, yamlScalar } from "./properties";
 
+/** A parsed state; with `cursor`, focused with the cursor there. */
 function stateOf(doc: string, cursor?: number) {
-  return EditorState.create({
+  let state = EditorState.create({
     doc,
-    selection: cursor === undefined ? undefined : EditorSelection.cursor(cursor),
-    extensions: markdown({ base: markdownLanguage, extensions: [Wikilink, Highlight] }),
+    extensions: [markdown({ base: markdownLanguage, extensions: obsidianMarkdown }), focusedField, blockPreview()],
   });
+  ensureSyntaxTree(state, doc.length, 5000);
+  // A no-op transaction lets the block field see the finished parse.
+  state = state.update({ effects: focusEffect(cursor !== undefined) }).state;
+  if (cursor !== undefined) state = state.update({ selection: EditorSelection.cursor(cursor) }).state;
+  return state;
 }
 
-/** The text a person sees with the cursor at `cursor` (none: no cursor in the note):
+function replacements(set: DecorationSet, to: number) {
+  const out: { from: number; to: number; deco: Decoration }[] = [];
+  set.between(0, to, (from, end, deco) => {
+    const replaces = deco.spec.widget !== undefined || (from < end && !deco.spec.class && !deco.spec.attributes);
+    if (replaces) out.push({ from, to: end, deco });
+  });
+  return out;
+}
+
+/** The text a person sees with the cursor at `cursor` (none: editor not focused):
  *  hidden syntax removed, widgets as their `text`. */
 function seen(doc: string, cursor?: number): string {
-  const state = stateOf(doc);
-  const decos = previewOf(state, cursor === undefined ? [] : [{ from: cursor, to: cursor }]);
+  const state = stateOf(doc, cursor);
+  const inline = previewOf(state, cursor === undefined ? [] : [{ from: cursor, to: cursor }]);
+  const all = [...replacements(blockDecorations(state), doc.length), ...replacements(inline, doc.length)].sort(
+    (a, b) => a.from - b.from || b.to - a.to,
+  );
   let out = "";
   let pos = 0;
-  decos.between(0, doc.length, (from, to, deco) => {
-    const widget = deco.spec.widget as { text?: string } | undefined;
-    const replaces = deco.spec.widget !== undefined || (from < to && !deco.spec.class && !deco.spec.attributes);
-    if (!replaces || from < pos) return;
-    out += doc.slice(pos, from) + (widget?.text ?? "");
-    pos = to;
-  });
+  for (const r of all) {
+    if (r.from < pos) continue;
+    out += doc.slice(pos, r.from) + ((r.deco.spec.widget as { text?: string } | undefined)?.text ?? "");
+    pos = r.to;
+  }
   return out + doc.slice(pos);
 }
 
-function lineClasses(doc: string, line: number): string {
-  const state = stateOf(doc);
+function lineClasses(doc: string, line: number, cursor?: number): string {
+  const state = stateOf(doc, cursor);
   const at = state.doc.line(line).from;
   const classes: string[] = [];
-  previewOf(state, []).between(at, at, (from, _to, deco) => {
-    if (from === at && deco.spec.class && deco.point) classes.push(deco.spec.class);
-  });
+  for (const set of [previewOf(state, cursor === undefined ? [] : [{ from: cursor, to: cursor }]), blockDecorations(state)]) {
+    set.between(at, at, (from, _to, deco) => {
+      if (from === at && deco.spec.class && deco.point) classes.push(deco.spec.class);
+    });
+  }
   return classes.join(" ");
+}
+
+function markClasses(doc: string): string[] {
+  const classes: string[] = [];
+  previewOf(stateOf(doc), []).between(0, doc.length, (_f, _t, deco) => {
+    if (!deco.point && deco.spec.class) classes.push(deco.spec.class);
+  });
+  return classes;
 }
 
 describe("live preview", () => {
@@ -53,11 +83,11 @@ describe("live preview", () => {
 
   it("shows only the syntax of the element the cursor is in, not the whole line", () => {
     const doc = "**bold** and *em* and [[Note|alias]]";
-    expect(seen(doc, 4)).toBe("**bold** and em and alias"); // inside "bold"
-    expect(seen(doc, 15)).toBe("bold and *em* and alias"); // inside "em"
-    expect(seen(doc, 30)).toBe("bold and em and [[Note|alias]]"); // inside the link
-    expect(seen(doc, 10)).toBe("bold and em and alias"); // in plain text between them
-    expect(seen(doc, 8)).toBe("**bold** and em and alias"); // right after the closing **
+    expect(seen(doc, 4)).toBe("**bold** and em and alias");
+    expect(seen(doc, 15)).toBe("bold and *em* and alias");
+    expect(seen(doc, 30)).toBe("bold and em and [[Note|alias]]");
+    expect(seen(doc, 10)).toBe("bold and em and alias");
+    expect(seen(doc, 8)).toBe("**bold** and em and alias");
   });
 
   it("shows links by their text", () => {
@@ -67,10 +97,17 @@ describe("live preview", () => {
     expect(seen("[docs](a.md)", 2)).toBe("[docs](a.md)");
   });
 
-  it("draws tasks as checkboxes and bullets as dots", () => {
-    expect(seen("- [ ] open\n- [x] done\n- plain")).toBe("☐ open\n☑ done\n• plain");
+  it("draws tasks as checkboxes, bullets as dots, and keeps numbers", () => {
+    expect(seen("- [ ] open\n- [x] done\n- plain")).toBe("☐ open\n☑ done\n•plain"); // the dot has its own width
     expect(seen("- [ ] open", 3)).toBe("- [ ] open");
-    expect(seen("- [ ] open", 8)).toBe("☐ open"); // in the task's text
+    expect(seen("- [ ] open", 8)).toBe("☐ open");
+    expect(seen("1. one\n2. two\n10. ten")).toBe("1. one\n2. two\n10. ten");
+    expect(markClasses("1. one")).toContain("cm-lp-number");
+  });
+
+  it("indents list items so wrapped lines hang under the text", () => {
+    expect(lineClasses("- a\n  - b", 2)).toContain("cm-lp-list");
+    expect(markClasses("- a\n  - b")).toContain("cm-lp-indent");
   });
 
   it("hides quote marks and turns a callout header into its title", () => {
@@ -80,18 +117,106 @@ describe("live preview", () => {
     expect(lineClasses("> [!tip] T\n> b", 1)).toContain("cm-lp-callout-title");
   });
 
-  it("leaves front matter, code blocks and block ids as written", () => {
-    const fm = "---\nstatus: draft\n---\n# Note";
-    expect(seen(fm)).toBe("---\nstatus: draft\n---\nNote");
-    expect(lineClasses(fm, 2)).toContain("cm-lp-frontmatter");
+  it("marks tags, comments and footnotes", () => {
+    expect(markClasses("A #project/notes tag")).toContain("cm-lp-tag");
+    expect(markClasses("Not a tag: #123 or a#b")).not.toContain("cm-lp-tag");
+    expect(markClasses("Text %%hidden note%% more")).toContain("cm-lp-comment");
+    expect(seen("A claim.[^1]\n\n[^1]: The source.")).toBe("A claim.1\n\n[^1]: The source.");
+    expect(lineClasses("A[^1]\n\n[^1]: Source.", 3)).toContain("cm-lp-footnote-def");
+  });
+
+  it("draws inline math, and leaves dollar amounts alone", () => {
+    expect(seen("Area $\\pi r^2$ here")).toBe("Area ⟨\\pi r^2⟩ here");
+    expect(seen("Area $\\pi r^2$ here", 8)).toBe("Area $\\pi r^2$ here");
+    expect(seen("It cost $5 and $10.")).toBe("It cost $5 and $10.");
+  });
+
+  it("draws math blocks and tables, and shows their source when the cursor is in them", () => {
+    expect(seen("Before\n\n$$\nE = mc^2\n$$\n\nAfter")).toBe("Before\n\n⟦math: E = mc^2⟧\n\nAfter");
+    const table = "| a | b |\n| - | -: |\n| 1 | **2** |";
+    expect(seen(`${table}\n\nAfter`)).toBe("⟦table⟧\n\nAfter");
+    expect(seen(`${table}\n\nAfter`, 3)).toBe(`${table}\n\nAfter`);
+  });
+
+  it("draws embeds", () => {
+    expect(seen("![[Save contract#Index]]")).toBe("⟦Save contract#Index⟧");
+    expect(seen("![[diagram.png|Diagram]]")).toBe("⟦Diagram⟧");
+  });
+
+  it("draws front matter as properties, and as YAML when edited", () => {
+    const fm = "---\nstatus: draft\ntags: [a, b]\n---\n# Note";
+    expect(seen(fm)).toBe("⟦properties: status, tags⟧\nNote");
+    expect(seen(fm, 0)).toBe("⟦properties: status, tags⟧\nNote");
+    expect(seen(fm, 8)).toBe("---\nstatus: draft\ntags: [a, b]\n---\nNote");
+    expect(lineClasses(fm, 2, 8)).toContain("cm-lp-frontmatter");
+  });
+
+  it("leaves code blocks and block ids as written", () => {
     expect(seen("```js\nconst a = **b**;\n```")).toBe("```js\nconst a = **b**;\n```");
     expect(seen("A rule. ^save-rule")).toBe("A rule. ^save-rule");
   });
 
   it("never changes the document", () => {
-    const doc = "# T\n- [ ] a\n> [!note]\n[[x|y]] **b**\n---\n";
+    const doc = "---\na: 1\n---\n# T\n- [ ] a\n> [!note]\n[[x|y]] **b** $x$\n---\n| a |\n| - |\n";
     const state = stateOf(doc);
     previewOf(state, []);
     expect(state.doc.toString()).toBe(doc);
+  });
+});
+
+describe("properties", () => {
+  const doc = Text.of([
+    "---",
+    "title: Notes app",
+    "count: 3",
+    "draft: true",
+    "tags: [phase-0, editor]",
+    "aliases:",
+    "  - Notes",
+    "  - \"App: main\"",
+    "empty:",
+    "nested:",
+    "  a: 1",
+    "---",
+    "Body",
+  ]);
+
+  it("reads the YAML people write for properties", () => {
+    const fm = readFrontMatter(doc)!;
+    expect(fm.properties.map((p) => [p.key, p.kind])).toEqual([
+      ["title", "text"],
+      ["count", "number"],
+      ["draft", "bool"],
+      ["tags", "list"],
+      ["aliases", "list"],
+      ["empty", "empty"],
+      ["nested", "complex"],
+    ]);
+    expect(fm.properties[3].items).toEqual(["phase-0", "editor"]);
+    expect(fm.properties[4].items).toEqual(["Notes", "App: main"]);
+  });
+
+  it("writes a property back in the style it was written", () => {
+    const [title, count, draft, tags, aliases] = readFrontMatter(doc)!.properties;
+    expect(writeProperty(title, "\n")).toBe("title: Notes app");
+    expect(writeProperty(count, "\n")).toBe("count: 3");
+    expect(writeProperty(draft, "\n")).toBe("draft: true");
+    expect(writeProperty(tags, "\n")).toBe("tags: [phase-0, editor]");
+    expect(writeProperty(aliases, "\r\n")).toBe('aliases:\r\n  - Notes\r\n  - "App: main"');
+    expect(writeProperty(withValue(tags, "a, b c, d"), "\n")).toBe("tags: [a, b c, d]");
+    expect(writeProperty(withValue(count, "four"), "\n")).toBe("count: four");
+  });
+
+  it("quotes values that would read back as something else", () => {
+    expect(yamlScalar("plain words")).toBe("plain words");
+    expect(yamlScalar("true")).toBe('"true"');
+    expect(yamlScalar("42")).toBe('"42"');
+    expect(yamlScalar("a: b")).toBe('"a: b"');
+    expect(yamlScalar("#tag")).toBe('"#tag"');
+    expect(yamlScalar("")).toBe('""');
+  });
+
+  it("is not front matter without a closing line", () => {
+    expect(readFrontMatter(Text.of(["---", "a: 1", "text"]))).toBeNull();
   });
 });

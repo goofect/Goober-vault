@@ -1,11 +1,13 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { syntaxHighlighting } from "@codemirror/language";
+import { syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
 import { Annotation, Compartment, EditorState, type Extension } from "@codemirror/state";
 import { drawSelection, EditorView, highlightSpecialChars, keymap } from "@codemirror/view";
 import { tagHighlighter, tags as t } from "@lezer/highlight";
-import { Highlight, livePreview, touches, Wikilink } from "./livePreview";
+import { blockPreview } from "./blocks";
+import { type EmbedContent, livePreview, previewHooks, revealingSelection, touches } from "./livePreview";
+import { obsidianMarkdown } from "./markdownSyntax";
 
 /** Marks transactions that load text from disk, so they are not counted as edits. */
 export const fromDisk = Annotation.define<boolean>();
@@ -41,6 +43,10 @@ export interface EditorHooks {
   /** A `[[wikilink]]` target (with any `#heading` or `#^block`) or a Markdown link's
    *  destination, as written. */
   onFollowLink(target: string): void;
+  /** A `#tag` was clicked (with the `#`). */
+  onTag?(tag: string): void;
+  /** Content for a `![[note]]` embed. */
+  embed?(target: string): Promise<EmbedContent | null>;
 }
 
 const WIKILINK = /!?\[\[([^\[\]|]+)(?:\|[^\[\]]*)?\]\]/g;
@@ -70,8 +76,28 @@ function followAt(view: EditorView, pos: number, hooks: EditorHooks, always: boo
   const line = view.state.doc.lineAt(pos);
   const link = linkSpanAt(line.text, pos - line.from);
   if (!link) return false;
-  if (!always && touches(view.state.selection.ranges, line.from + link.from, line.from + link.to)) return false;
+  if (!always && touches(revealingSelection(view.state), line.from + link.from, line.from + link.to)) return false;
   hooks.onFollowLink(link.target);
+  return true;
+}
+
+/** Opens the `#tag` at `pos`, unless it is being edited (its text is under the cursor). */
+function openTagAt(view: EditorView, pos: number, hooks: EditorHooks): boolean {
+  if (!hooks.onTag) return false;
+  for (let n: ReturnType<ReturnType<typeof syntaxTree>["resolveInner"]> | null = syntaxTree(view.state).resolveInner(pos, 1); n; n = n.parent) {
+    if (n.name !== "Tag") continue;
+    if (touches(revealingSelection(view.state), n.from, n.to)) return false;
+    hooks.onTag(view.state.sliceDoc(n.from, n.to));
+    return true;
+  }
+  return false;
+}
+
+/** Starts properties on a note that has none: an empty front matter block, cursor in it. */
+function addProperties(view: EditorView): boolean {
+  if (view.state.readOnly || view.state.doc.line(1).text.trimEnd() === "---") return false;
+  const br = view.state.lineBreak;
+  view.dispatch({ changes: { from: 0, insert: `---${br}${br}---${br}` }, selection: { anchor: 3 + br.length } });
   return true;
 }
 
@@ -83,14 +109,17 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
     highlightSpecialChars(),
     EditorView.lineWrapping,
     // GFM base: tables, strikethrough, task lists. Enter continues lists (markdownKeymap).
-    markdown({ base: markdownLanguage, extensions: [Wikilink, Highlight] }),
+    markdown({ base: markdownLanguage, extensions: obsidianMarkdown }),
     syntaxHighlighting(markdownClasses),
+    previewHooks.of({ followLink: (t) => hooks.onFollowLink(t), openTag: (t) => hooks.onTag?.(t), embed: hooks.embed }),
     livePreview(),
+    blockPreview(),
     search({ top: true }),
     highlightSelectionMatches(),
     keymap.of([
       { key: "Mod-s", preventDefault: true, run: () => (hooks.onSave(), true) },
       { key: "Mod-Enter", run: (v) => followAt(v, v.state.selection.main.head, hooks, true) },
+      { key: "Mod-;", run: addProperties },
       ...searchKeymap,
       ...historyKeymap,
       ...defaultKeymap,
@@ -112,7 +141,7 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
         if (e.button !== 0 || e.shiftKey || e.altKey) return false;
         const pos = view.posAtCoords(e);
         if (pos === null) return false;
-        if (!followAt(view, pos, hooks, isMac ? e.metaKey : e.ctrlKey)) return false;
+        if (!followAt(view, pos, hooks, isMac ? e.metaKey : e.ctrlKey) && !openTagAt(view, pos, hooks)) return false;
         e.preventDefault();
         return true;
       },
