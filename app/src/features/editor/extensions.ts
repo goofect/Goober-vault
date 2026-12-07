@@ -5,6 +5,7 @@ import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/sea
 import { Annotation, Compartment, EditorState, type Extension } from "@codemirror/state";
 import { drawSelection, EditorView, highlightSpecialChars, keymap } from "@codemirror/view";
 import { tagHighlighter, tags as t } from "@lezer/highlight";
+import { activeLines, Highlight, livePreview, Wikilink } from "./livePreview";
 
 /** Marks transactions that load text from disk, so they are not counted as edits. */
 export const fromDisk = Annotation.define<boolean>();
@@ -57,6 +58,7 @@ export function linkAt(line: string, offset: number): string | null {
 
 const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.platform);
 
+/** Follows the link at `pos`, if there is one. */
 function followAt(view: EditorView, pos: number, hooks: EditorHooks): boolean {
   const line = view.state.doc.lineAt(pos);
   const target = linkAt(line.text, pos - line.from);
@@ -65,16 +67,17 @@ function followAt(view: EditorView, pos: number, hooks: EditorHooks): boolean {
   return true;
 }
 
-/** Source mode: plain Markdown text with syntax classes; nothing is hidden or replaced. */
-export function sourceModeExtensions(hooks: EditorHooks): Extension[] {
+/** The note editor: live preview over plain Markdown (see livePreview.ts). */
+export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
   return [
     history(),
     drawSelection(),
     highlightSpecialChars(),
     EditorView.lineWrapping,
     // GFM base: tables, strikethrough, task lists. Enter continues lists (markdownKeymap).
-    markdown({ base: markdownLanguage }),
+    markdown({ base: markdownLanguage, extensions: [Wikilink, Highlight] }),
     syntaxHighlighting(markdownClasses),
+    livePreview(),
     search({ top: true }),
     highlightSelectionMatches(),
     keymap.of([
@@ -94,12 +97,16 @@ export function sourceModeExtensions(hooks: EditorHooks): Extension[] {
       autocorrect: "off",
       autocapitalize: "off",
     }),
-    // Mod-click follows a link; a plain click just places the cursor, as in any editor.
+    // A click on a link follows it where the link is shown formatted. On the line being
+    // edited, where its syntax shows, a click places the cursor; Mod-click still follows.
     EditorView.domEventHandlers({
       mousedown(e, view) {
-        if (e.button !== 0 || !(isMac ? e.metaKey : e.ctrlKey)) return false;
+        if (e.button !== 0 || e.shiftKey || e.altKey) return false;
         const pos = view.posAtCoords(e);
-        if (pos === null || !followAt(view, pos, hooks)) return false;
+        if (pos === null) return false;
+        const mod = isMac ? e.metaKey : e.ctrlKey;
+        if (!mod && activeLines(view.state).has(view.state.doc.lineAt(pos).number)) return false;
+        if (!followAt(view, pos, hooks)) return false;
         e.preventDefault();
         return true;
       },

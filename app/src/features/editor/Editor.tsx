@@ -2,7 +2,7 @@ import { EditorState, Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { createEffect, createSignal, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
 import type { EditorBackend } from "./contract";
-import { fromDisk, lineSeparator, readOnly, sourceModeExtensions } from "./extensions";
+import { fromDisk, lineSeparator, readOnly, noteEditorExtensions } from "./extensions";
 import { park, registerSession, takeParked, trackClosing } from "./registry";
 import { EditorSession, type EditorBuffer, type EditorStatus } from "./session";
 
@@ -37,7 +37,7 @@ export function Editor(props: EditorProps) {
   let view: EditorView | undefined;
   const [session, setSession] = createSignal<EditorSession | null>(null);
 
-  const extensions = sourceModeExtensions({
+  const extensions = noteEditorExtensions({
     onEdit: () => session()?.noteEdit(),
     onSave: () => void session()?.save(),
     onBlur: () => void session()?.save(),

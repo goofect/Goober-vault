@@ -13,6 +13,7 @@
   --accent: #2b62c8;
   --danger: #b3261e;
   --selection: rgb(43 98 200 / 0.14);
+  --mark: rgb(240 200 80 / 0.45);   /* ==highlight== */
 
   --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --font-text: var(--font-ui);

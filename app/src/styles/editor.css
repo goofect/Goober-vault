@@ -1,4 +1,4 @@
-/* Editor, source mode. Built from tokens only; one type size (headings differ by weight).
+/* Note editor, live preview. Built from tokens only; one type size (headings differ by weight).
    CodeMirror's own classes (.cm-*) are styled here rather than through an EditorView
    theme, so user snippets can override them like any other component. */
 @layer components {
@@ -57,4 +57,26 @@
   .editor .tok-mark,
   .editor .tok-rule,
   .editor .tok-comment { @apply text-fg-muted; }
+
+  /* Live preview (classes from livePreview.ts). Syntax is hidden off the edited line. */
+  .editor .cm-lp-heading { @apply font-semibold; }
+  .editor .cm-lp-h1,
+  .editor .cm-lp-h2 { padding-top: calc(3 * var(--space)); }
+  .editor .cm-lp-link { @apply text-accent underline cursor-pointer; }
+  .editor .cm-lp-embed { @apply text-fg-muted; }
+  .editor .cm-lp-highlight { background: var(--mark); }
+  .editor .cm-lp-quote { @apply border-l-2 border-line text-fg-muted; padding-left: calc(3 * var(--space)); }
+  .editor .cm-lp-callout { @apply border-l-2 border-accent bg-bg-raised; padding-left: calc(3 * var(--space)); }
+  .editor .cm-lp-callout-title,
+  .editor .cm-lp-callout-label { @apply font-semibold; }
+  .editor .cm-lp-bullet { @apply inline-block text-fg-muted; width: calc(4 * var(--space)); }
+  .editor .cm-lp-task { margin: 0 calc(2 * var(--space)) 0 0; vertical-align: middle; accent-color: var(--accent); }
+  .editor .cm-lp-task-done { @apply text-fg-muted; }
+  .editor .cm-lp-hr { @apply inline-block w-full border-t border-line align-middle; }
+  .editor .cm-lp-codeblock,
+  .editor .cm-lp-table { @apply font-code; }
+  .editor .cm-lp-codeblock { @apply bg-bg-raised; padding-left: calc(3 * var(--space)); }
+  .editor .cm-lp-frontmatter { @apply font-code text-fg-muted; }
+  .editor .cm-lp-frontmatter :is(.tok-heading, .tok-rule, .tok-mark) { @apply font-normal text-fg-muted; }
+  .editor .cm-lp-blockid { @apply text-fg-muted; }
 }

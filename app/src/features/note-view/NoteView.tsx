@@ -11,7 +11,7 @@ function linkTarget(raw: string): string {
   }
 }
 
-/** The open note, in source mode. There is no separate reading view. */
+/** The open note, in live preview. There is no source mode and no separate reading view. */
 export function NoteView() {
   return (
     <main class="note-pane">

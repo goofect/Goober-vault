@@ -1,4 +1,4 @@
-# Editor ↔ host contract (source mode)
+# Editor ↔ host contract (live preview)
 
 Code: `app/src/features/editor/`. The editor calls the host only through `EditorBackend`
 (`contract.ts`), which `hostBackend` maps onto the existing Host API:
@@ -53,12 +53,17 @@ Code: `app/src/features/editor/`. The editor calls the host only through `Editor
 
 ## Integration (done)
 
-- The note pane is source mode only: `NoteView` mounts `<Editor>`; there is no rendered
+- The note pane is live preview only: `NoteView` mounts `<Editor>`; there is no source mode and no rendered
   reading view in the UI. `note_render` is no longer called by the UI.
 - `index.tsx` sends every `VaultEvent` to `dispatchToEditors` before `handleVaultEvent`;
   the editor follows renames of the open note and reports the new path back.
 - Opening another folder closes the note and awaits `flushEditors()` first.
-- Links: Mod-click or Mod-Enter on a `[[wikilink]]` or `[text](path)` follows it.
+- Links: a click on a formatted `[[wikilink]]` or `[text](path)` follows it; on the line
+  being edited (syntax visible) Mod-click or Mod-Enter does.
+- Live preview is decorations only (`livePreview.ts`); the text saved is exactly the
+  text typed. A task checkbox click is an ordinary edit (`[ ]` ↔ `[x]`). Not drawn yet:
+  tables, images and embeds, math, footnotes; they show as Markdown. Front matter shows
+  as raw YAML until there is a properties view.
 
 ## Open requests for the host (proposed)
 

@@ -11,7 +11,7 @@ doc your task needs.
   (FTS5), notify 9, blake3, yaml-rust2.
 - UI in `app/` (the only frontend package): SolidJS 1.9 (stay on 1.x),
   Vite 8, TypeScript 7, Tailwind 4 via `@apply` in semantic classes only,
-  TanStack Virtual, CodeMirror 6 (source mode), vitest.
+  TanStack Virtual, CodeMirror 6 (live preview only: no source or reading mode), vitest.
 
 ## Invariants
 - Files in the vault are the source of truth. The core never holds every

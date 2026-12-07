@@ -11,6 +11,7 @@
     --accent: #7ea6f2;
     --danger: #ff7a70;
     --selection: rgb(126 166 242 / 0.2);
+    --mark: rgb(240 200 80 / 0.28);
   }
 }
 :root[data-theme="dark"] {
@@ -23,4 +24,5 @@
   --accent: #7ea6f2;
   --danger: #ff7a70;
   --selection: rgb(126 166 242 / 0.2);
+  --mark: rgb(240 200 80 / 0.28);
 }
