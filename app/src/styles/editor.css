@@ -177,3 +177,12 @@
   .cm-lp-image img { @apply block max-w-full h-auto; }
   .cm-lp-image-problem { @apply text-fg-muted; }
 }
+
+/* Suggestions while typing (CodeMirror autocomplete) */
+@layer components {
+  .editor .cm-tooltip-autocomplete { @apply bg-bg-raised border border-line font-ui text-base shadow-lg; }
+  .editor .cm-tooltip-autocomplete > ul > li { @apply px-3; line-height: var(--row-height); }
+  .editor .cm-tooltip-autocomplete > ul > li[aria-selected] { @apply bg-bg text-fg; }
+  .editor .cm-completionDetail { @apply ml-3 text-fg-muted not-italic; }
+  .editor .cm-completionMatchedText { @apply no-underline font-semibold; }
+}

@@ -1,3 +1,4 @@
+import { completionKeymap } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { syntaxHighlighting, syntaxTree } from "@codemirror/language";
@@ -6,6 +7,7 @@ import { Annotation, Compartment, EditorState, type Extension } from "@codemirro
 import { drawSelection, EditorView, highlightSpecialChars, keymap } from "@codemirror/view";
 import { tagHighlighter, tags as t } from "@lezer/highlight";
 import { blockPreview } from "./blocks";
+import { suggestions, type Suggestions } from "./completion";
 import { type EmbedContent, type ImageSource, livePreview, previewHooks, revealingSelection, touches } from "./livePreview";
 import { obsidianMarkdown } from "./markdownSyntax";
 
@@ -49,6 +51,8 @@ export interface EditorHooks {
   embed?(target: string): Promise<EmbedContent | null>;
   /** A URL for an image link, or why there is none. */
   image?(target: string): Promise<ImageSource>;
+  /** Index data for link and tag suggestions while typing. */
+  suggest?: Suggestions;
 }
 
 const WIKILINK = /!?\[\[([^\[\]|]+)(?:\|[^\[\]]*)?\]\]/g;
@@ -116,12 +120,14 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
     previewHooks.of({ followLink: (t) => hooks.onFollowLink(t), openTag: (t) => hooks.onTag?.(t), embed: hooks.embed, image: hooks.image }),
     livePreview(),
     blockPreview(),
+    hooks.suggest ? suggestions(hooks.suggest) : [],
     search({ top: true }),
     highlightSelectionMatches(),
     keymap.of([
       { key: "Mod-s", preventDefault: true, run: () => (hooks.onSave(), true) },
       { key: "Mod-Enter", run: (v) => followAt(v, v.state.selection.main.head, hooks, true) },
       { key: "Mod-;", run: addProperties },
+      ...completionKeymap,
       ...searchKeymap,
       ...historyKeymap,
       ...defaultKeymap,

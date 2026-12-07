@@ -1,0 +1,85 @@
+// Suggestions while typing: note names and aliases after `[[` (and `![[`), headings after
+// `[[Note#`, block IDs after `[[Note#^`, and tags after `#`. The data comes from the
+// index through hooks, so this file knows nothing about the host.
+
+import { autocompletion, type Completion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
+import type { Extension } from "@codemirror/state";
+
+export interface Suggestions {
+  notes(query: string): Promise<{ path: string; title: string; alias: string | null }[]>;
+  /** Headings and block IDs of the note a link names, or null if it names none. */
+  anchors(note: string): Promise<{ headings: { text: string }[]; blocks: { id: string }[] } | null>;
+  tags(): Promise<{ name: string; notes: number }[]>;
+}
+
+/** Text the link should hold for a note: its name, or its path when that name is shared. */
+function linkName(path: string, title: string, sameTitle: number): string {
+  return sameTitle > 1 ? path.replace(/\.md$/i, "") : title;
+}
+
+/** Completes the target and, if the link is not closed yet, closes it. */
+function closing(context: CompletionContext, to: number): string {
+  return context.state.sliceDoc(to, to + 2) === "]]" ? "" : "]]";
+}
+
+export function linkSource(s: Suggestions) {
+  return async (context: CompletionContext): Promise<CompletionResult | null> => {
+    const line = context.state.doc.lineAt(context.pos);
+    const before = line.text.slice(0, context.pos - line.from);
+    const m = /!?\[\[([^\[\]|\n]*)$/.exec(before);
+    if (!m) return null;
+    const inner = m[1];
+    const from = context.pos - inner.length;
+    const hash = inner.indexOf("#");
+
+    if (hash < 0) {
+      const found = await s.notes(inner);
+      if (context.aborted) return null;
+      const counts = new Map<string, number>();
+      for (const n of found) counts.set(n.title.toLowerCase(), (counts.get(n.title.toLowerCase()) ?? 0) + 1);
+      const options: Completion[] = found.map((n) => {
+        const name = linkName(n.path, n.title, counts.get(n.title.toLowerCase()) ?? 1);
+        const text = n.alias ? `${name}|${n.alias}` : name;
+        return {
+          label: n.alias ?? n.title,
+          detail: n.alias ? n.title : n.path.includes("/") ? n.path.slice(0, n.path.lastIndexOf("/")) : undefined,
+          apply: (view, _c, f, t) => {
+            const insert = text + closing(context, t);
+            view.dispatch({ changes: { from: f, to: t, insert }, selection: { anchor: f + insert.length } });
+          },
+        };
+      });
+      return { from, options, filter: false };
+    }
+
+    const note = inner.slice(0, hash);
+    const fragment = inner.slice(hash + 1);
+    const anchors = await s.anchors(note);
+    if (context.aborted || !anchors) return null;
+    const block = fragment.startsWith("^");
+    const options: Completion[] = block
+      ? anchors.blocks.map((b) => ({ label: `^${b.id}`, apply: `^${b.id}${closing(context, context.pos)}` }))
+      : anchors.headings.map((h) => ({ label: h.text, apply: `${h.text}${closing(context, context.pos)}` }));
+    return { from: from + hash + 1, options, validFor: block ? /^\^[\w-]*$/ : /^[^\]#|]*$/ };
+  };
+}
+
+export function tagSource(s: Suggestions) {
+  return async (context: CompletionContext): Promise<CompletionResult | null> => {
+    const m = context.matchBefore(/(?:^|[\s([{,;])#[\p{Alphabetic}\p{N}_/-]*$/u);
+    if (!m) return null;
+    const hashAt = m.text.indexOf("#");
+    if (!context.explicit && m.text.length - hashAt < 2) return null; // "#" alone: a heading, maybe
+    const tags = await s.tags();
+    if (context.aborted) return null;
+    return {
+      from: m.from + hashAt + 1,
+      options: tags.map((t) => ({ label: t.name, detail: `${t.notes}` })),
+      validFor: /^[\p{Alphabetic}\p{N}_/-]*$/u,
+    };
+  };
+}
+
+export function suggestions(s: Suggestions): Extension {
+  return autocompletion({ override: [linkSource(s), tagSource(s)], icons: false, activateOnTypingDelay: 50 });
+}

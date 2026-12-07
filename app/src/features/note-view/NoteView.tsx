@@ -1,6 +1,6 @@
 import { Show } from "solid-js";
 import { host } from "../../host";
-import { Editor, type EmbedContent, hostBackend, type ImageSource } from "../editor";
+import { Editor, type EmbedContent, hostBackend, type ImageSource, type Suggestions } from "../editor";
 import { followLink, notePathChanged, pickAndOpenFolder, runSearch, state } from "../../state/vault";
 import { renameFromTitle, titleFocus } from "../file-tree/actions";
 
@@ -33,6 +33,20 @@ async function image(target: string): Promise<ImageSource> {
   }
 }
 
+/** Suggestions from the index. A refused read (another folder opened) offers nothing. */
+const suggest: Suggestions = {
+  notes: (q) => host.linkSuggest(q, 30).catch(() => []),
+  async anchors(note) {
+    try {
+      const target = note.trim() ? await host.linkResolve(note) : state.current ? { path: state.current } : null;
+      return target ? await host.noteAnchors(target.path) : null;
+    } catch {
+      return null;
+    }
+  },
+  tags: () => host.tagList().catch(() => []),
+};
+
 /** The open note, in live preview. There is no source mode and no separate reading view. */
 export function NoteView() {
   return (
@@ -61,6 +75,7 @@ export function NoteView() {
                 onTag={(tag) => void runSearch(tag)}
                 embed={embed}
                 image={image}
+                suggest={suggest}
                 onRename={renameFromTitle}
                 focusTitle={titleFocus() === path()}
               />

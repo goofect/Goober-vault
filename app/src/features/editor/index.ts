@@ -3,3 +3,4 @@ export { hostBackend, type EditorBackend } from "./contract";
 export { dispatchToEditors, flushEditors, loadDrafts, parkedPaths } from "./registry";
 export { EditorSession, type EditorStatus } from "./session";
 export type { EmbedContent, ImageSource } from "./livePreview";
+export type { Suggestions } from "./completion";
