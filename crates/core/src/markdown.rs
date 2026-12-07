@@ -49,26 +49,179 @@ pub struct Rendered {
     pub render_ms: f64,
 }
 
-fn sanitize(html: &str) -> String {
-    ammonia::Builder::default()
-        .add_tags(["section", "input"])
-        .add_tag_attributes("input", ["type", "checked", "disabled"])
+/// Tags kept beyond ammonia's defaults: formatting and layout people write in notes.
+const EXTRA_TAGS: &[&str] = &[
+    "section",
+    "input",
+    "span",
+    "font",
+    "kbd",
+    "mark",
+    "u",
+    "ins",
+    "s",
+    "small",
+    "big",
+    "center",
+    "details",
+    "summary",
+    "figure",
+    "figcaption",
+    "label",
+    "meter",
+    "progress",
+    "wbr",
+    "picture",
+    "source",
+    "video",
+    "audio",
+    "track",
+];
+
+/// CSS properties a `style` attribute may set: colour, type, spacing, borders, size,
+/// alignment and simple layout. Left out: `position`, `inset`/`top`/`left`…, `z-index`,
+/// `content`, `behavior` and the like, so a note can style itself but cannot cover or
+/// imitate the app around it.
+const STYLE_PROPERTIES: &[&str] = &[
+    "color",
+    "background",
+    "background-color",
+    "background-image",
+    "background-size",
+    "background-position",
+    "background-repeat",
+    "opacity",
+    "font",
+    "font-family",
+    "font-size",
+    "font-style",
+    "font-weight",
+    "font-variant",
+    "line-height",
+    "letter-spacing",
+    "word-spacing",
+    "text-align",
+    "text-decoration",
+    "text-decoration-color",
+    "text-decoration-line",
+    "text-decoration-style",
+    "text-transform",
+    "text-indent",
+    "text-shadow",
+    "white-space",
+    "word-break",
+    "overflow-wrap",
+    "vertical-align",
+    "direction",
+    "writing-mode",
+    "margin",
+    "margin-top",
+    "margin-right",
+    "margin-bottom",
+    "margin-left",
+    "padding",
+    "padding-top",
+    "padding-right",
+    "padding-bottom",
+    "padding-left",
+    "border",
+    "border-top",
+    "border-right",
+    "border-bottom",
+    "border-left",
+    "border-color",
+    "border-style",
+    "border-width",
+    "border-radius",
+    "border-collapse",
+    "border-spacing",
+    "outline",
+    "box-shadow",
+    "width",
+    "height",
+    "min-width",
+    "min-height",
+    "max-width",
+    "max-height",
+    "box-sizing",
+    "display",
+    "float",
+    "clear",
+    "overflow",
+    "overflow-x",
+    "overflow-y",
+    "flex",
+    "flex-direction",
+    "flex-wrap",
+    "flex-grow",
+    "flex-shrink",
+    "flex-basis",
+    "justify-content",
+    "align-items",
+    "align-self",
+    "align-content",
+    "gap",
+    "row-gap",
+    "column-gap",
+    "order",
+    "grid-template-columns",
+    "grid-template-rows",
+    "grid-column",
+    "grid-row",
+    "columns",
+    "column-count",
+    "column-width",
+    "list-style",
+    "list-style-type",
+    "table-layout",
+    "caption-side",
+    "object-fit",
+    "aspect-ratio",
+    "filter",
+    "transform",
+    "cursor",
+];
+
+/// The one HTML sanitiser, for note HTML the editor draws and for rendered embeds. It
+/// keeps formatting, classes, `data-`/`aria-` attributes and inline `style` (filtered to
+/// `STYLE_PROPERTIES`), and removes scripts, event handlers, `javascript:` URLs, frames,
+/// objects, forms and `<style>` elements (which would restyle the whole app).
+fn sanitizer() -> ammonia::Builder<'static> {
+    let mut b = ammonia::Builder::default();
+    b.add_tags(EXTRA_TAGS)
         .add_generic_attributes([
-            "class",
-            "id",
-            "aria-label",
-            "data-callout",
-            "data-callout-metadata",
-            "data-callout-fold",
-            "data-wikilink",
-            "data-math-style",
-            "data-footnotes",
-            "data-footnote-ref",
-            "data-footnote-backref",
-            "data-sourcepos",
+            "class", "id", "style", "title", "lang", "dir", "align", "role",
         ])
-        .clean(html)
-        .to_string()
+        .add_generic_attribute_prefixes(["data-", "aria-"])
+        .add_tag_attributes("input", ["type", "checked", "disabled"])
+        .add_tag_attributes("font", ["color", "face", "size"])
+        .add_tag_attributes("details", ["open"])
+        .add_tag_attributes("img", ["loading", "style"])
+        .add_tag_attributes(
+            "video",
+            [
+                "src", "controls", "width", "height", "poster", "loop", "muted",
+            ],
+        )
+        .add_tag_attributes("audio", ["src", "controls", "loop"])
+        .add_tag_attributes("source", ["src", "type", "srcset", "media"])
+        .add_tag_attributes("meter", ["value", "min", "max", "low", "high", "optimum"])
+        .add_tag_attributes("progress", ["value", "max"])
+        .add_tag_attributes("td", ["style", "bgcolor", "width"])
+        .add_tag_attributes("th", ["style", "bgcolor", "width"])
+        .filter_style_properties(STYLE_PROPERTIES.iter().copied().collect())
+        // Inputs are shown, never used: a checkbox in a task list, not a form.
+        .set_tag_attribute_value("input", "disabled", "");
+    b
+}
+
+/// Sanitises note HTML (see `sanitizer`). Safe to set as `innerHTML`.
+pub fn sanitize_html(html: &str) -> String {
+    sanitizer().clean(html).to_string()
+}
+
+fn sanitize(html: &str) -> String {
+    sanitize_html(html)
 }
 
 /// Markdown to sanitised HTML.
@@ -654,6 +807,55 @@ pub fn syntax_facts(source: &str) -> SyntaxFacts {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn sanitizer_keeps_styling() {
+        let out = sanitize_html(
+            r#"<span style="color: red; font-weight: bold" class="x" data-k="v">hi</span><font color="blue">b</font><details open><summary>s</summary><kbd>K</kbd></details><mark>m</mark><table><tr><td style="background-color: #eee">c</td></tr></table>"#,
+        );
+        assert!(
+            out.contains("color:red") || out.contains("color: red"),
+            "{out}"
+        );
+        assert!(out.contains("font-weight"), "{out}");
+        assert!(
+            out.contains(r#"class="x""#) && out.contains(r#"data-k="v""#),
+            "{out}"
+        );
+        assert!(out.contains(r#"<font color="blue">"#), "{out}");
+        assert!(
+            out.contains("<details open") && out.contains("<summary>") && out.contains("<kbd>"),
+            "{out}"
+        );
+        assert!(
+            out.contains("<mark>") && out.contains("background-color"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn sanitizer_removes_active_content() {
+        let out = sanitize_html(
+            r#"<img src="x.png" onerror="alert(1)"><a href="javascript:alert(1)">a</a><script>alert(1)</script><style>body{display:none}</style><iframe src="https://e.com"></iframe><form><button>b</button></form><span style="position: fixed; inset: 0; z-index: 9; color: red">o</span><input type="checkbox" checked>"#,
+        );
+        for bad in [
+            "onerror",
+            "javascript:",
+            "<script",
+            "alert(1)</",
+            "<style",
+            "display:none",
+            "<iframe",
+            "<form",
+            "position",
+            "inset",
+            "z-index",
+        ] {
+            assert!(!out.contains(bad), "{bad} survived: {out}");
+        }
+        assert!(out.contains("color"), "{out}");
+        assert!(out.contains("disabled"), "{out}");
+    }
 
     #[test]
     fn renders_obsidian_syntax() {

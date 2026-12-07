@@ -130,6 +130,8 @@ export const host = {
   linkSuggest: (query: string, limit = 50) => read<LinkSuggestion[]>("link_suggest", { query, limit }),
   /** Headings and block IDs of one note, for `[[Note#` and `[[Note#^`. */
   noteAnchors: (path: string) => read<NoteAnchors>("note_anchors", { path }),
+  /** Note HTML made safe for `innerHTML` by the Rust sanitiser; keeps styling. One answer per fragment. */
+  htmlSanitize: (fragments: string[]) => invoke<string[]>("html_sanitize", { fragments }),
   tagList: () => read<TagCount[]>("tag_list"),
   /** Notes with the tag or a tag nested under it. */
   tagNotes: (tag: string) => read<string[]>("tag_notes", { tag }),

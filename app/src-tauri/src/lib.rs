@@ -525,6 +525,19 @@ async fn path_trash(path: String, state: State<'_, AppState>) -> HostResult<Stri
     Ok(spawn_blocking(move || session.trash(&path)).await??)
 }
 
+/// Sanitises HTML fragments from a note (see `notes_core::sanitize_html`) for the editor
+/// to set as `innerHTML`. Needs no vault; one answer per fragment, in order.
+#[tauri::command]
+async fn html_sanitize(fragments: Vec<String>) -> HostResult<Vec<String>> {
+    Ok(spawn_blocking(move || {
+        fragments
+            .iter()
+            .map(|f| notes_core::sanitize_html(f))
+            .collect::<Vec<_>>()
+    })
+    .await?)
+}
+
 #[tauri::command]
 async fn tag_list(state: State<'_, AppState>) -> HostResult<Vec<TagCount>> {
     let session = state.session()?;
@@ -833,6 +846,7 @@ pub fn run(started: Instant) {
             property_notes,
             property_keys,
             property_values,
+            html_sanitize,
             vault_subscribe,
             ui_ready,
             metrics

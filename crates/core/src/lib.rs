@@ -19,7 +19,7 @@ pub use index::{
 };
 pub use markdown::{
     Analysis, AnchorStatus, Block, Frontmatter, Link, LinkKind, Rendered, SyntaxFacts, Tag,
-    analyze, render_markdown, syntax_facts,
+    analyze, render_markdown, sanitize_html, syntax_facts,
 };
 pub use note::{NoteFile, NoteSource, RenderedNote, Revision, SaveOutcome};
 pub use ops::RenameReport;

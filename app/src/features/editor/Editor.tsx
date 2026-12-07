@@ -4,6 +4,7 @@ import { createEffect, createSignal, type JSX, Match, on, onCleanup, onMount, Sh
 import type { EditorBackend } from "./contract";
 import { fromDisk, lineSeparator, readOnly, noteEditorExtensions } from "./extensions";
 import type { Suggestions } from "./completion";
+import type { Sanitize } from "./sanitize";
 import type { EmbedContent, ImageSource } from "./livePreview";
 import { dropDraft, park, registerSession, returnParked, takeParked, trackClosing } from "./registry";
 import { EditorSession, type EditorBuffer, type EditorStatus } from "./session";
@@ -25,6 +26,8 @@ export interface EditorProps {
   image?: (target: string) => Promise<ImageSource>;
   /** Index data for link and tag suggestions while typing. */
   suggest?: Suggestions;
+  /** The Rust HTML sanitiser; note HTML is drawn only through it. */
+  sanitize?: Sanitize;
   /** The title was changed: rename the note's file to this name (without ".md"). */
   onRename?: (path: string, name: string) => Promise<void>;
   /** Shown under the note's text, scrolling with it (backlinks). */
@@ -66,6 +69,7 @@ export function Editor(props: EditorProps) {
     embed: (target) => props.embed?.(target) ?? Promise.resolve(null),
     image: (target) => props.image?.(target) ?? Promise.resolve({ problem: target }),
     suggest: props.suggest,
+    sanitize: props.sanitize,
   });
 
   const buffer: EditorBuffer = {

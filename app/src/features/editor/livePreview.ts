@@ -17,6 +17,7 @@ import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate
 import type { SyntaxNode, Tree } from "@lezer/common";
 import { renderMath } from "./math";
 import { readFrontMatter } from "./properties";
+import { cleaned, openingAttributes, requestClean, type Sanitize } from "./sanitize";
 
 // ---------------------------------------------------------------------------------------
 // What the preview needs from the app
@@ -36,6 +37,8 @@ export interface PreviewHooks {
   embed?(target: string): Promise<EmbedContent | null>;
   /** A URL the window can show for an image link, or why there is none. */
   image?(target: string): Promise<ImageSource>;
+  /** The Rust HTML sanitiser: note HTML is drawn only once it has been through it. */
+  sanitize?: Sanitize;
 }
 
 export type ImageSource = { url: string } | { problem: string };
@@ -270,16 +273,6 @@ const INLINE_HTML = new Set([
   "span", "font", "kbd", "sup", "sub", "u", "ins", "del", "s", "mark", "b", "strong", "i", "em",
   "small", "big", "code", "q", "cite", "var", "samp", "abbr", "dfn", "time", "bdi", "bdo",
 ]);
-const ATTRIBUTE = /([^\s=/]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+))?/g;
-
-function parseAttributes(text: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const m of text.matchAll(ATTRIBUTE)) {
-    const value = m[2] ?? "";
-    out[m[1].toLowerCase()] = /^["']/.test(value) ? value.slice(1, -1) : value;
-  }
-  return out;
-}
 
 const CALLOUT = /^\[!([A-Za-z0-9_-]+)\][+-]?[ \t]*/;
 
@@ -293,6 +286,8 @@ export function buildDecorations(
   selection: readonly Span[] = revealingSelection(state),
   ranges: readonly Span[] = [{ from: 0, to: state.doc.length }],
   tree: Tree = syntaxTree(state),
+  /** Collects HTML fragments not yet sanitised, for the caller to request. */
+  unsanitized: string[] = [],
 ): DecorationSet {
   const doc = state.doc;
   const out: Range<Decoration>[] = [];
@@ -554,12 +549,12 @@ export function buildDecorations(
   inlineHtml(htmlTags);
 
   /** Inline HTML tag pairs on one line (`<kbd>`, `<sup>`, `<span style="…">`…): the text
-   *  between them is drawn inside that element, with the attributes as written, and the
-   *  tags hide unless the cursor is on them. HTML is not sanitised (a decision of the
-   *  person; the window's CSP blocks scripts). Tags that are not inline text formatting
-   *  stay as written. */
+   *  between them is drawn inside that element, with its attributes as the Rust sanitiser
+   *  returned them (styles kept; handlers and the like removed), and the tags hide unless
+   *  the cursor is on them. Until the sanitiser has answered, the element is drawn
+   *  without attributes. Tags that are not inline text formatting stay as written. */
   function inlineHtml(tags: Span[]) {
-    const open: { name: string; tag: Span; attrs: Record<string, string> }[] = [];
+    const open: { name: string; tag: Span; attrs: string }[] = [];
     for (const tag of tags) {
       const m = HTML_TAG.exec(doc.sliceString(tag.from, tag.to));
       if (!m) continue;
@@ -571,13 +566,13 @@ export function buildDecorations(
       }
       if (!INLINE_HTML.has(name) || selfClosing) continue;
       if (!closing) {
-        open.push({ name, tag, attrs: parseAttributes(attrs) });
+        open.push({ name, tag, attrs: attrs.trim() });
         continue;
       }
       const i = open.map((o) => o.name).lastIndexOf(name);
       if (i < 0) continue;
       const start = open[i].tag;
-      const attributes = { ...open[i].attrs };
+      const attributes = sanitizedAttributes(name, open[i].attrs, unsanitized);
       open.length = i;
       if (doc.lineAt(start.from).number !== doc.lineAt(tag.to).number) continue;
       attributes.class = `cm-lp-html cm-lp-html-${name}${attributes.class ? ` ${attributes.class}` : ""}`;
@@ -591,6 +586,21 @@ export function buildDecorations(
 
   return Decoration.set(out, true);
 }
+
+/** An inline tag's attributes, through the sanitiser's cache; while not yet cleaned, none
+ *  (and the fragment is added to `unsanitized`). */
+function sanitizedAttributes(name: string, attrs: string, unsanitized: string[]): Record<string, string> {
+  if (!attrs) return {};
+  const fragment = `<${name} ${attrs}></${name}>`;
+  const html = cleaned(fragment);
+  if (html === undefined) {
+    unsanitized.push(fragment);
+    return {};
+  }
+  return openingAttributes(html, name);
+}
+
+const htmlCleaned = StateEffect.define<null>();
 
 /** The whole document, fully parsed; for tests and short notes. */
 export function previewOf(state: EditorState, selection: readonly Span[] = revealingSelection(state)): DecorationSet {
@@ -610,13 +620,34 @@ const livePreviewPlugin = ViewPlugin.fromClass(
         u.selectionSet ||
         u.viewportChanged ||
         u.transactions.some(focusChanged) ||
+        u.transactions.some((tr) => tr.effects.some((e) => e.is(htmlCleaned))) ||
         syntaxTree(u.startState) !== syntaxTree(u.state)
       ) {
         this.decorations = this.build(u.view);
       }
     }
+    redrawing = false;
+    destroyed = false;
+    destroy() {
+      this.destroyed = true;
+    }
     build(view: EditorView) {
-      return buildDecorations(view.state, revealingSelection(view.state), view.visibleRanges);
+      const unsanitized: string[] = [];
+      const deco = buildDecorations(view.state, revealingSelection(view.state), view.visibleRanges, undefined, unsanitized);
+      const sanitize = view.state.facet(previewHooks).sanitize;
+      if (sanitize) {
+        for (const fragment of unsanitized) {
+          requestClean(sanitize, fragment, (html) => {
+            if (html === null || this.redrawing) return;
+            this.redrawing = true;
+            queueMicrotask(() => {
+              this.redrawing = false;
+              if (!this.destroyed) view.dispatch({ effects: htmlCleaned.of(null) });
+            });
+          });
+        }
+      }
+      return deco;
     }
   },
   { decorations: (v) => v.decorations },

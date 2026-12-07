@@ -11,6 +11,7 @@ import { type EditorState, type Extension, type Range, StateField, type Transact
 import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
 import { renderInline } from "./inlineRender";
 import { focusChanged, previewHooks, revealingSelection, type Span, touches } from "./livePreview";
+import { requestClean } from "./sanitize";
 import { renderMath } from "./math";
 import { type FrontMatter, type Property, readFrontMatter, withValue, writeProperty } from "./properties";
 
@@ -327,9 +328,10 @@ class MathBlockWidget extends WidgetType {
 }
 
 // ---------------------------------------------------------------------------------------
-// HTML blocks: drawn as written. Not sanitised, by the person's decision; the window's
-// CSP blocks scripts, event handlers and javascript: URLs. Links and forms never
-// navigate the app away.
+// HTML blocks: drawn after the Rust sanitiser (host `html_sanitize`) has cleaned them,
+// which keeps styling and formatting and removes scripts, handlers and the like. Until it
+// answers the block is empty; if it cannot answer, the source shows as text. Links and
+// forms never navigate the app away.
 
 class HtmlBlockWidget extends WidgetType {
   constructor(readonly source: string) { super(); }
@@ -338,7 +340,14 @@ class HtmlBlockWidget extends WidgetType {
   ignoreEvent() { return true; }
   toDOM(view: EditorView) {
     const box = el("div", "cm-lp-html-block");
-    box.innerHTML = this.source;
+    const sanitize = view.state.facet(previewHooks).sanitize;
+    if (sanitize) {
+      requestClean(sanitize, this.source, (html) => {
+        if (html === null) box.textContent = this.source;
+        else box.innerHTML = html;
+        view.requestMeasure();
+      });
+    } else box.textContent = this.source;
     const follow = (link: HTMLAnchorElement) => {
       const href = link.getAttribute("href") ?? "";
       if (href && !href.startsWith("#") && !/^[a-z][a-z0-9+.-]*:/i.test(href)) {

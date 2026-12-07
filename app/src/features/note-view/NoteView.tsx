@@ -77,6 +77,7 @@ export function NoteView() {
                 embed={embed}
                 image={image}
                 suggest={suggest}
+                sanitize={host.htmlSanitize}
                 onRename={renameFromTitle}
                 focusTitle={titleFocus() === path()}
                 footer={<Backlinks path={path()} />}

@@ -99,13 +99,17 @@ Code: `app/src/features/editor/`. The editor calls the host only through `Editor
    `![](image.png)` nodes. Image widgets should call `linkResolve` then `assetUrl` and
    handle missing or unsupported attachments. The Host serves URLs only for the active
    vault, and switching folders invalidates prior image URLs.
-2. ~~Sanitise HTML fragments for live preview.~~ **Withdrawn (2026-12-07).** By the
-   person's decision, HTML in notes is drawn as written, `style` included, without
-   sanitising. Inline tag pairs render as their element with their attributes; HTML
-   blocks are set as `innerHTML`. The window's CSP is what blocks scripts, `on*`
-   handlers and `javascript:` URLs, so it must keep `script-src` without
-   `'unsafe-inline'`. Links and forms in note HTML never navigate the window.
-   `render_markdown` (used for embeds) still sanitises.
+2. ~~Sanitise HTML fragments for live preview.~~ **Implemented (2026-12-06).** At the
+   person's request the sanitiser is in Rust: `notes_core::sanitize_html` (ammonia),
+   exposed as `html_sanitize(fragments) -> Vec<String>` / `host.htmlSanitize`, and used by
+   `render_markdown` for embeds as well. It keeps formatting tags (`details`, `kbd`,
+   `mark`, `font`, tables, media…), `class`, `id`, `data-*`, `aria-*` and inline `style`
+   filtered to visual CSS properties (colour, type, spacing, borders, size, flex/grid).
+   It removes scripts, `on*` handlers, `javascript:` URLs, frames, objects, forms,
+   `<style>` elements and layout-escaping properties (`position`, `inset`, `z-index`).
+   The editor draws HTML blocks only from the sanitised answer (the source as text if
+   the host fails) and inline tag attributes only once cleaned, caching by source. The
+   CSP still keeps `script-src` without `'unsafe-inline'` as a second line.
 
 ## Host implementation status
 

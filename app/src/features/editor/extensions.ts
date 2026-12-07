@@ -8,6 +8,7 @@ import { drawSelection, EditorView, highlightSpecialChars, keymap } from "@codem
 import { tagHighlighter, tags as t } from "@lezer/highlight";
 import { blockPreview } from "./blocks";
 import { suggestions, type Suggestions } from "./completion";
+import type { Sanitize } from "./sanitize";
 import { type EmbedContent, type ImageSource, livePreview, previewHooks, revealingSelection, touches } from "./livePreview";
 import { obsidianMarkdown } from "./markdownSyntax";
 
@@ -53,6 +54,8 @@ export interface EditorHooks {
   image?(target: string): Promise<ImageSource>;
   /** Index data for link and tag suggestions while typing. */
   suggest?: Suggestions;
+  /** The Rust HTML sanitiser; without it, note HTML shows as text. */
+  sanitize?: Sanitize;
 }
 
 const WIKILINK = /!?\[\[([^\[\]|]+)(?:\|[^\[\]]*)?\]\]/g;
@@ -117,7 +120,7 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
     // GFM base: tables, strikethrough, task lists. Enter continues lists (markdownKeymap).
     markdown({ base: markdownLanguage, extensions: obsidianMarkdown }),
     syntaxHighlighting(markdownClasses),
-    previewHooks.of({ followLink: (t) => hooks.onFollowLink(t), openTag: (t) => hooks.onTag?.(t), embed: hooks.embed, image: hooks.image }),
+    previewHooks.of({ followLink: (t) => hooks.onFollowLink(t), openTag: (t) => hooks.onTag?.(t), embed: hooks.embed, image: hooks.image, sanitize: hooks.sanitize }),
     livePreview(),
     blockPreview(),
     hooks.suggest ? suggestions(hooks.suggest) : [],
