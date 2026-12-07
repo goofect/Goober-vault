@@ -5,7 +5,7 @@ import { batch } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { errorText, host } from "../host";
 import type { Diagnostic, Hit, Metrics, TreeEntry, VaultEvent, VaultInfo } from "../host";
-import { flushEditors } from "../features/editor";
+import { flushEditors, loadDrafts } from "../features/editor";
 
 const LAST_FOLDER = "notes.lastFolder"; // a preference only; the vault holds all content
 
@@ -63,6 +63,8 @@ export async function openFolder(path: string) {
     await flushEditors();
     await host.vaultOpen(path);
     await refreshVaultSnapshot();
+    // Text kept from conflicts in earlier sessions, listed under "Not saved".
+    if (state.info) void loadDrafts(state.info.root).catch((e) => setState("error", errorText(e)));
     batch(() => {
       setState({ expanded: {}, cursor: null, current: null, query: "", hits: [] });
     });

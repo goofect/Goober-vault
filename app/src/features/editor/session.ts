@@ -86,6 +86,11 @@ export class EditorSession {
     return this.editGen !== this.savedGen;
   }
 
+  /** The text that is not on disk (edits not yet saved, or a conflict), or null. */
+  unsavedText(): string | null {
+    return this.dirty || this.status().kind === "conflict" ? this.buffer.getText() : null;
+  }
+
   get baseRevision(): Revision | null {
     return this.base;
   }
@@ -222,15 +227,17 @@ export class EditorSession {
 
   /** Puts back text that close() returned for this note. It is never saved on its own:
    *  when it differs from the disk, the person chooses, as in any conflict. */
-  restore(mine: string): void {
+  restore(mine: string): boolean {
     const kind = this.status().kind;
-    if (kind === "loading" || kind === "read_only") return;
-    if (kind !== "conflict" && mine === this.buffer.getText()) return;
+    if (kind === "loading" || kind === "read_only") return false;
+    if (kind !== "conflict" && mine === this.buffer.getText()) return true;
     this.buffer.replaceText(mine, lineSeparatorOf(mine) ?? "\n");
     this.editGen++;
-    if (kind === "conflict") return;
-    if (this.base) this.conflict("changed_on_disk", this.base);
-    else this.conflict("removed", null);
+    if (kind !== "conflict") {
+      if (this.base) this.conflict("changed_on_disk", this.base);
+      else this.conflict("removed", null);
+    }
+    return true;
   }
 
   private adoptDisk(text: string, revision: Revision, utf8: boolean): void {

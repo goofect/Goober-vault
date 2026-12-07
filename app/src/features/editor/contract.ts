@@ -20,6 +20,22 @@ export const hostBackend: EditorBackend = {
   check: (path, base) => host.noteCheck(path, base),
 };
 
+/** Text that could not be saved (a conflict), kept outside the vault by the host for the
+ *  open vault, so it survives closing the note, switching folders, and quitting. */
+export interface DraftStore {
+  put(path: string, text: string): Promise<void>;
+  read(path: string): Promise<string | null>;
+  list(): Promise<string[]>;
+  remove(path: string): Promise<void>;
+}
+
+export const hostDrafts: DraftStore = {
+  put: (path, text) => host.draftPut(path, text),
+  read: (path) => host.draftRead(path),
+  list: () => host.draftList(),
+  remove: (path) => host.draftDelete(path),
+};
+
 /** Error codes that mean "this note is gone": `not_found` when the file is missing on
  *  disk, `not_in_vault` when the path is no longer in the vault snapshot. */
 export const NOT_FOUND_CODES = new Set(["not_found", "not_in_vault"]);

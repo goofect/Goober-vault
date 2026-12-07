@@ -4,7 +4,7 @@ import { createEffect, createSignal, Match, on, onCleanup, onMount, Show, Switch
 import type { EditorBackend } from "./contract";
 import { fromDisk, lineSeparator, readOnly, noteEditorExtensions } from "./extensions";
 import type { EmbedContent } from "./livePreview";
-import { park, registerSession, takeParked, trackClosing } from "./registry";
+import { dropDraft, park, registerSession, returnParked, takeParked, trackClosing } from "./registry";
 import { EditorSession, type EditorBuffer, type EditorStatus } from "./session";
 
 export interface EditorProps {
@@ -75,18 +75,23 @@ export function Editor(props: EditorProps) {
     view.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: "start" }) });
   }
 
-  let open: { s: EditorSession; unregister: () => void } | null = null;
+  /** `hadDraft`: the note was opened with parked text, whose draft is still stored. */
+  let open: { s: EditorSession; unregister: () => void; hadDraft: boolean } | null = null;
 
   /** Leaving a note never asks anything: its text is saved, or, if it cannot be (a
-   *  conflict), parked and offered again when the note is reopened. */
+   *  conflict), kept as a draft and offered again when the note is reopened. */
   function closeOpen() {
     if (!open) return;
     const { s, unregister } = open;
+    const hadDraft = open.hadDraft;
     const scope = props.scope;
     open = null;
     trackClosing(
       s.close()
-        .then((left) => { if (left !== null) park(scope, s.path(), left); })
+        .then(async (left) => {
+          if (left !== null) await park(scope, s.path(), left);
+          else if (hadDraft) await dropDraft(s.path());
+        })
         .finally(unregister),
     );
   }
@@ -118,14 +123,17 @@ export function Editor(props: EditorProps) {
         closeOpen(); // snapshots its text before the view is reset below
         view!.setState(EditorState.create({ extensions }));
         const s = new EditorSession(path, props.backend, buffer);
-        open = { s, unregister: registerSession(s) };
+        const entry = { s, unregister: registerSession(s), hadDraft: false };
+        open = entry;
         setSession(s);
-        const left = takeParked(props.scope, path);
+        const scope = props.scope;
         const line = props.line;
-        void s.load().then(() => {
-          if (open?.s !== s) return;
-          if (left !== null) s.restore(left);
-          goToLine(line);
+        void Promise.all([s.load(), takeParked(scope, path).catch(() => null)]).then(([, left]) => {
+          if (left !== null) {
+            if (open === entry && s.restore(left)) entry.hadDraft = true;
+            else returnParked(scope, path, left); // not restored: keep it listed
+          }
+          if (open === entry) goToLine(line);
         });
       },
     ),

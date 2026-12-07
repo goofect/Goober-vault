@@ -67,17 +67,34 @@ Code: `app/src/features/editor/`. The editor calls the host only through `Editor
 ## Integration (done)
 
 - The note pane is live preview only: `NoteView` mounts `<Editor>`; there is no source mode and no rendered
-  reading view in the UI. `note_render` is no longer called by the UI.
+  reading view in the UI. `note_render` is used only for `![[note]]` embeds.
 - `index.tsx` sends every `VaultEvent` to `dispatchToEditors` before `handleVaultEvent`;
   the editor follows renames of the open note and reports the new path back.
 - Opening another folder closes the note and awaits `flushEditors()` first.
-- Frontend registration of the close handler and draft restore/park hooks is pending.
+- `index.tsx` registers `flushEditors` with `host.onCloseRequested`. A flush saves every
+  open note, waits for notes just closed, and writes the text of any note still in
+  conflict with `draft_put`; if a draft cannot be written it rejects, which cancels the
+  close (text is never dropped).
+- Drafts: leaving a note in conflict writes `draft_put`; opening a folder lists
+  `draft_list` under *Not saved*; reopening the note reads `draft_read` and restores it as
+  a conflict; `draft_delete` runs only when that note is later closed with nothing unsaved.
 - Links: a click on a formatted `[[wikilink]]` or `[text](path)` follows it; on the line
   being edited (syntax visible) Mod-click or Mod-Enter does.
-- Live preview is decorations only (`livePreview.ts`); the text saved is exactly the
-  text typed. A task checkbox click is an ordinary edit (`[ ]` ↔ `[x]`). Not drawn yet:
-  tables, images and embeds, math, footnotes; they show as Markdown. Front matter shows
-  as raw YAML until there is a properties view.
+- Live preview is decorations only (`livePreview.ts`, `blocks.ts`); the text saved is
+  exactly the text typed. Edits come only from deliberate clicks: a task checkbox
+  (`[ ]` ↔ `[x]`) and the properties panel, which rewrites only that property's lines.
+- Drawn: headings, emphasis, highlight, code, links, wikilinks, tags (click: search),
+  comments, footnotes, quotes, callouts, bullet/numbered/task lists (hanging indent),
+  rules, tables, inline and block math (KaTeX, loaded on first use), front matter as
+  properties, and `![[note]]` embeds (`link_resolve` + `note_render`, sanitised HTML).
+  Images show a placeholder (open request 1).
+
+## Open requests for the host (proposed)
+
+1. **Show vault images in the web view.** `![[diagram.png]]` and `![](diagram.png)` show a
+   placeholder. Proposed: enable Tauri's asset protocol scoped to the open vault (the CSP
+   already allows `asset:` images) and add `host.assetUrl(path) -> string` (via
+   `convertFileSrc`) for a vault-relative path from `link_resolve`.
 
 ## Host implementation status
 

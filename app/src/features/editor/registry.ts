@@ -1,17 +1,25 @@
 // Open editors, editors still finishing their last save, and text that could not be
 // saved. Nothing here ever asks the person anything: saving is automatic, and text left
-// in conflict is kept ("parked") until its note is opened again.
+// in conflict is kept ("parked") as a draft outside the vault until its note is opened
+// again, across note switches, folder switches and quits.
 
 import { createSignal } from "solid-js";
 import type { VaultEvent } from "../../host/types";
+import { type DraftStore, hostDrafts } from "./contract";
 import type { EditorSession } from "./session";
 
 const live = new Set<EditorSession>();
 const closing = new Set<Promise<unknown>>();
+let drafts: DraftStore = hostDrafts;
 
-/** Unsaved text by vault root, then note path. */
-const [parked, setParked] = createSignal<ReadonlyMap<string, string>>(new Map());
+/** Parked notes by vault root and path; the text, or null while it is only in the store. */
+const [parked, setParked] = createSignal<ReadonlyMap<string, string | null>>(new Map());
 const key = (scope: string, path: string) => `${scope}\u0000${path}`;
+
+/** Replaces the host's draft store; for tests. */
+export function useDraftStore(store: DraftStore): void {
+  drafts = store;
+}
 
 export function registerSession(s: EditorSession): () => void {
   live.add(s);
@@ -21,7 +29,10 @@ export function registerSession(s: EditorSession): () => void {
 /** Keeps a closing editor's last save visible to flushEditors() until it settles. */
 export function trackClosing(p: Promise<unknown>): void {
   closing.add(p);
-  void p.finally(() => closing.delete(p));
+  void p.then(
+    () => closing.delete(p),
+    () => closing.delete(p),
+  );
 }
 
 /** Forward every vault event here; each open editor picks out its own note's events. */
@@ -30,26 +41,58 @@ export function dispatchToEditors(e: VaultEvent): void {
 }
 
 /** Saves every open editor now and waits for every save, including those of editors
- *  that were just closed. Call before the vault changes or the window goes away. */
+ *  just closed. Text that still cannot be saved (a conflict) is written as a draft.
+ *  Rejects if a draft could not be written: the caller must not let the text go. Call
+ *  before the vault changes or the window closes. */
 export async function flushEditors(): Promise<void> {
-  await Promise.allSettled([...[...live].map((s) => s.save()), ...closing]);
+  const settled = await Promise.allSettled([...[...live].map((s) => s.save()), ...closing]);
+  const kept = [...live].flatMap((s) => {
+    const text = s.unsavedText();
+    return text === null ? [] : [drafts.put(s.path(), text)];
+  });
+  const failed = [...settled, ...(await Promise.allSettled(kept))].find((r) => r.status === "rejected");
+  if (failed) throw (failed as PromiseRejectedResult).reason;
 }
 
-export function park(scope: string, path: string, text: string): void {
+/** Keeps text that could not be saved: listed at once, written to the draft store. */
+export async function park(scope: string, path: string, text: string): Promise<void> {
   setParked((m) => new Map(m).set(key(scope, path), text));
+  await drafts.put(path, text);
 }
 
-/** Returns and forgets the text parked for a note, if any. */
-export function takeParked(scope: string, path: string): string | null {
-  const k = key(scope, path);
-  const text = parked().get(k);
-  if (text === undefined) return null;
+/** Lists the open vault's drafts (from earlier sessions) as parked notes. */
+export async function loadDrafts(scope: string): Promise<void> {
+  const paths = await drafts.list();
   setParked((m) => {
     const next = new Map(m);
+    for (const p of paths) if (!next.has(key(scope, p))) next.set(key(scope, p), null);
+    return next;
+  });
+}
+
+/** The text parked for a note, if any, taken off the list (the note is being opened).
+ *  The draft itself stays until the note is closed with everything saved. */
+export async function takeParked(scope: string, path: string): Promise<string | null> {
+  const k = key(scope, path);
+  const m = parked();
+  if (!m.has(k)) return null;
+  const text = m.get(k) ?? (await drafts.read(path));
+  setParked((cur) => {
+    const next = new Map(cur);
     next.delete(k);
     return next;
   });
   return text;
+}
+
+/** Puts a taken draft back on the list, when it could not be restored into the editor. */
+export function returnParked(scope: string, path: string, text: string): void {
+  setParked((m) => new Map(m).set(key(scope, path), text));
+}
+
+/** The note was closed with everything saved: its draft is no longer needed. */
+export function dropDraft(path: string): Promise<void> {
+  return drafts.remove(path);
 }
 
 /** Paths in this vault with parked text, for a list the person can reopen them from. */

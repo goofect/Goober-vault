@@ -2,7 +2,7 @@ import { render } from "solid-js/web";
 import { App } from "./App";
 import { installKeys } from "./commands";
 import { host } from "./host";
-import { dispatchToEditors } from "./features/editor";
+import { dispatchToEditors, flushEditors } from "./features/editor";
 import { handleVaultEvent, reopenLastFolder } from "./state/vault";
 import "./styles/index.css";
 
@@ -13,6 +13,8 @@ render(() => <App />, document.getElementById("root")!);
 requestAnimationFrame(() =>
   requestAnimationFrame(() => {
     void host.uiReady();
+    // Closing the window or quitting waits for saves; unsaved conflict text becomes a draft.
+    void host.onCloseRequested(flushEditors).catch((error) => console.error("Could not register the close handler:", error));
     // Editors see each event first: they follow renames of the open note themselves.
     void host.subscribe((event) => {
       dispatchToEditors(event);
