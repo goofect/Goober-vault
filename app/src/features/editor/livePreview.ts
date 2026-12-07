@@ -39,6 +39,8 @@ export interface PreviewHooks {
   image?(target: string): Promise<ImageSource>;
   /** The Rust HTML sanitiser: note HTML is drawn only once it has been through it. */
   sanitize?: Sanitize;
+  /** A property's type from the vault's Obsidian settings (`multitext`, `date`…). */
+  propertyType?(key: string): string | undefined;
 }
 
 export type ImageSource = { url: string } | { problem: string };

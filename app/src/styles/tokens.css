@@ -36,6 +36,13 @@
   --icon-size: 16px;
   --indent: 16px;             /* per tree level */
   --sidebar-width: 280px;
-  --measure: 72ch;            /* note text width */
+  --measure: 700px;           /* note text width (the same for every font in the column) */
+  --title-size: 1.85em;
+  --h1-size: 1.6em;
+  --h2-size: 1.4em;
+  --h3-size: 1.25em;
+  --h4-size: 1.1em;
+  --h5-size: 1em;
+  --h6-size: 0.95em;
   --focus-ring: 2px solid var(--accent);
 }

@@ -56,6 +56,8 @@ export interface EditorHooks {
   suggest?: Suggestions;
   /** The Rust HTML sanitiser; without it, note HTML shows as text. */
   sanitize?: Sanitize;
+  /** A property's type from the vault's Obsidian settings. */
+  propertyType?: (key: string) => string | undefined;
 }
 
 const WIKILINK = /!?\[\[([^\[\]|]+)(?:\|[^\[\]]*)?\]\]/g;
@@ -120,7 +122,7 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
     // GFM base: tables, strikethrough, task lists. Enter continues lists (markdownKeymap).
     markdown({ base: markdownLanguage, extensions: obsidianMarkdown }),
     syntaxHighlighting(markdownClasses),
-    previewHooks.of({ followLink: (t) => hooks.onFollowLink(t), openTag: (t) => hooks.onTag?.(t), embed: hooks.embed, image: hooks.image, sanitize: hooks.sanitize }),
+    previewHooks.of({ followLink: (t) => hooks.onFollowLink(t), openTag: (t) => hooks.onTag?.(t), embed: hooks.embed, image: hooks.image, sanitize: hooks.sanitize, propertyType: hooks.propertyType }),
     livePreview(),
     blockPreview(),
     hooks.suggest ? suggestions(hooks.suggest) : [],

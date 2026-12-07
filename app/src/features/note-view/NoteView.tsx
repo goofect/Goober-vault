@@ -81,6 +81,7 @@ export function NoteView() {
                 image={image}
                 suggest={suggest}
                 sanitize={host.htmlSanitize}
+                propertyType={(key) => state.propertyTypes[key] ?? state.propertyTypes[key.toLowerCase()]}
                 onRename={renameFromTitle}
                 focusTitle={titleFocus() === path()}
                 footer={<Backlinks path={path()} />}

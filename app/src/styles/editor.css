@@ -14,6 +14,8 @@
 .editor-crumb { @apply mr-1; }
 .editor-crumb-current { @apply text-fg; }
 .editor-status { @apply whitespace-nowrap text-right; min-width: 110px; }
+/* Saving is automatic, so "Saved" says nothing: only other states show. */
+.editor-status[data-state="clean"] { visibility: hidden; }
 .editor-status[data-state="dirty"],
 .editor-status[data-state="saving"] { @apply text-fg; }
 .editor-status[data-state="conflict"],
@@ -48,9 +50,9 @@
 .editor-scroll > * { width: 100%; max-width: var(--measure); }
 .editor-surface { @apply min-w-0; }
 .editor-title {
-  @apply block mb-3 p-0 bg-transparent text-fg font-text font-semibold border-0;
-  font-size: var(--text-size);
-  line-height: var(--line-height);
+  @apply block mb-4 p-0 bg-transparent text-fg font-text font-bold border-0;
+  font-size: var(--title-size);
+  line-height: 1.2;
 }
 .editor-title::placeholder { @apply text-fg-muted; }
 .editor-title:focus-visible { outline: none; }
@@ -96,7 +98,13 @@
 
 /* Live preview (classes from livePreview.ts). Syntax is hidden off the edited line. */
 .editor .cm-lp-heading { @apply font-semibold; }
-.editor .cm-lp-heading { padding-top: calc(3 * var(--space)); }
+.editor .cm-lp-heading { padding-top: calc(3 * var(--space)); line-height: 1.3; }
+.editor .cm-lp-h1 { font-size: var(--h1-size); }
+.editor .cm-lp-h2 { font-size: var(--h2-size); }
+.editor .cm-lp-h3 { font-size: var(--h3-size); }
+.editor .cm-lp-h4 { font-size: var(--h4-size); }
+.editor .cm-lp-h5 { font-size: var(--h5-size); }
+.editor .cm-lp-h6 { font-size: var(--h6-size); @apply text-fg-muted; }
 .editor .cm-lp-link { @apply text-accent underline cursor-pointer; }
 @media (any-hover: hover) { .editor .cm-lp-link:hover { color: var(--accent-strong); } }
 .editor .cm-lp-embed { @apply text-fg-muted; }
@@ -181,22 +189,57 @@
 .editor .cm-lp-html-block :is(th, td) { @apply px-2 py-1 border border-line; }
 .editor .cm-lp-html-block summary { @apply cursor-pointer; }
 
-/* Properties (front matter) */
-.editor .cm-lp-properties { @apply flex flex-col gap-1 pb-3 mb-3 border-b border-line font-ui; }
-.editor .cm-lp-properties-title { @apply text-fg-muted; }
-.editor .cm-lp-prop { @apply flex items-center gap-2; }
-.editor .cm-lp-prop-key,
-.editor .cm-lp-prop-value { @apply px-1 bg-transparent text-fg border border-transparent font-ui text-base; height: var(--row-height); }
-.editor .cm-lp-prop-key { @apply text-fg-muted; width: 10rem; flex: none; }
-.editor .cm-lp-prop-value { @apply flex-1 min-w-0; }
-.editor .cm-lp-prop-key:focus,
-.editor .cm-lp-prop-value:focus { @apply border-line outline-none; }
-.editor .cm-lp-prop-key:focus-visible,
-.editor .cm-lp-prop-value:focus-visible { outline: var(--focus-ring); }
-.editor .cm-lp-prop-check { accent-color: var(--accent); }
-.editor .cm-lp-prop-complex { @apply flex-1 min-w-0 font-code text-fg-muted whitespace-pre-wrap; }
-.editor .cm-lp-prop-action { @apply p-0 bg-transparent border-0 text-accent font-ui text-base underline cursor-pointer; }
-.editor .cm-lp-properties-actions { @apply flex gap-4 pt-1; }
+/* Properties: a strip of facets under the title, not a table. Each facet is the name in
+   small capitals and its value; lists are chips. Empty ones are dashed and quiet. */
+.editor .cm-lp-properties {
+  @apply flex flex-wrap items-center gap-2 pb-4 mb-4 border-b border-line font-ui;
+  white-space: normal;
+  text-indent: 0;
+}
+.editor .cm-lp-facet {
+  @apply relative inline-flex flex-wrap items-center gap-1 pl-3 pr-1 border border-line rounded-full bg-bg-raised;
+  min-height: var(--button-height);
+  max-width: 100%;
+}
+.editor .cm-lp-facet[data-empty] { @apply bg-transparent border-dashed; }
+.editor .cm-lp-facet:focus-within { border-color: var(--accent); }
+.editor .cm-lp-facet-key {
+  @apply text-label font-semibold uppercase text-fg-muted mr-1;
+  letter-spacing: var(--label-tracking);
+}
+.editor .cm-lp-facet-value,
+.editor .cm-lp-facet-add,
+.editor .cm-lp-facet-new {
+  @apply p-0 px-1 bg-transparent text-fg border-0 font-ui text-base rounded-sm;
+  height: calc(var(--button-height) - 8px);
+  min-width: 0;
+}
+.editor :is(.cm-lp-facet-value, .cm-lp-facet-add, .cm-lp-facet-new)::placeholder { @apply text-fg-muted; }
+.editor :is(.cm-lp-facet-value, .cm-lp-facet-add, .cm-lp-facet-new):focus { outline: none; }
+.editor .cm-lp-facet-value[type="date"],
+.editor .cm-lp-facet-value[type="datetime-local"] { color-scheme: inherit; }
+.editor .cm-lp-facet-value[type="number"] { width: 7ch; }
+.editor .cm-lp-facet-check { @apply m-0 mx-1; accent-color: var(--accent); }
+.editor .cm-lp-facet-raw { @apply px-1 bg-transparent border-0 font-code text-code text-fg-muted cursor-pointer truncate; max-width: 40ch; }
+.editor .cm-lp-chip {
+  @apply inline-flex items-center gap-1 pl-2 pr-1 rounded-full bg-selection text-fg;
+  height: calc(var(--button-height) - 8px);
+}
+.editor .cm-lp-facet[data-type="tags"] .cm-lp-chip { @apply text-accent cursor-pointer; }
+.editor .cm-lp-chip-remove,
+.editor .cm-lp-facet-remove {
+  @apply inline-flex items-center justify-center p-0 bg-transparent border-0 rounded-full text-fg-muted cursor-pointer;
+  width: 18px;
+  height: 18px;
+  line-height: 1;
+}
+.editor .cm-lp-facet-remove { visibility: hidden; }
+.editor .cm-lp-facet:is(:hover, :focus-within) .cm-lp-facet-remove { visibility: visible; }
+@media (any-hover: hover) {
+  .editor :is(.cm-lp-chip-remove, .cm-lp-facet-remove):hover { @apply bg-bg text-fg; }
+}
+.editor .cm-lp-facet-new { @apply px-3 border border-dashed border-line rounded-full; height: var(--button-height); }
+.editor .cm-lp-facet-yaml { @apply px-2 bg-transparent border-0 text-label text-fg-muted underline cursor-pointer; }
 
 /* Images: as large as the text column at most, never stretched. */
 .cm-lp-image { @apply inline-block align-bottom; }

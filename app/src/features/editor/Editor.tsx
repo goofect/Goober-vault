@@ -29,6 +29,8 @@ export interface EditorProps {
   suggest?: Suggestions;
   /** The Rust HTML sanitiser; note HTML is drawn only through it. */
   sanitize?: Sanitize;
+  /** A property's type from the vault's Obsidian settings. */
+  propertyType?: (key: string) => string | undefined;
   /** The title was changed: rename the note's file to this name (without ".md"). */
   onRename?: (path: string, name: string) => Promise<void>;
   /** Shown under the note's text, scrolling with it (backlinks). */
@@ -82,6 +84,7 @@ export function Editor(props: EditorProps) {
     image: (target) => props.image?.(target) ?? Promise.resolve({ problem: target }),
     suggest: props.suggest,
     sanitize: props.sanitize,
+    propertyType: (key) => props.propertyType?.(key),
   });
 
   const buffer: EditorBuffer = {

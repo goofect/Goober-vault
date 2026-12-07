@@ -132,6 +132,8 @@ export const host = {
   noteAnchors: (path: string) => read<NoteAnchors>("note_anchors", { path }),
   /** Note HTML made safe for `innerHTML` by the Rust sanitiser; keeps styling. One answer per fragment. */
   htmlSanitize: (fragments: string[]) => invoke<string[]>("html_sanitize", { fragments }),
+  /** Property types from the vault's `.obsidian/types.json`, by property name. */
+  propertyTypes: () => read<Record<string, string>>("property_types"),
   tagList: () => read<TagCount[]>("tag_list"),
   /** Notes with the tag or a tag nested under it. */
   tagNotes: (tag: string) => read<string[]>("tag_notes", { tag }),

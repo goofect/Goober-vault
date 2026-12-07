@@ -538,6 +538,15 @@ async fn html_sanitize(fragments: Vec<String>) -> HostResult<Vec<String>> {
     .await?)
 }
 
+/// Property types the vault's Obsidian settings give (`.obsidian/types.json`).
+#[tauri::command]
+async fn property_types(
+    state: State<'_, AppState>,
+) -> HostResult<std::collections::BTreeMap<String, String>> {
+    let root = std::path::PathBuf::from(state.session()?.info().root);
+    Ok(spawn_blocking(move || notes_core::obsidian::property_types(&root)).await?)
+}
+
 #[tauri::command]
 async fn tag_list(state: State<'_, AppState>) -> HostResult<Vec<TagCount>> {
     let session = state.session()?;
@@ -847,6 +856,7 @@ pub fn run(started: Instant) {
             property_keys,
             property_values,
             html_sanitize,
+            property_types,
             vault_subscribe,
             ui_ready,
             metrics

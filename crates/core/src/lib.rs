@@ -8,6 +8,7 @@ pub mod error;
 pub mod index;
 pub mod markdown;
 pub mod note;
+pub mod obsidian;
 pub mod ops;
 pub mod search;
 pub mod session;
