@@ -10,6 +10,7 @@ Appendix A, and D10–D13, D25, D28, D32–D34, D41–D43, and D46.
 | `override`, `union`, `intersect`, `min`, and `max`; `!unset` clears inherited/default values while empty and null remain values (D28). | `metadata.rs::resolve_effective_properties` and `merge_values`; merge/unset tests | ok | Keep all strategies and sentinel behavior; tests cover empty and null as ordinary values. |
 | Schema-local selectors, property operators, property/tag/folder precedence, deterministic specificity and ID ties (D10, D25). | `SchemaRegistry::resolve` and `MatchSelector` in `metadata.rs`; selector tests | ok | Keep the user-confirmed selector-array form. The roadmap still says “type > tag > folder”; do not edit it. |
 | Ordered `extends`, shared-ancestor deduplication, overrides, and cycle/missing-parent diagnostics (D32). | `SchemaRegistry::compose_document`; extends tests | ok | Keep graph composition and non-blocking diagnostics. |
+| Scalar and list link fields retain their declared link/list types (D26). | `parse_schema_value`; schema-link test | ok | A scalar `string` annotated `x-notes.kind: link` resolves as a link; link-valued arrays remain lists. |
 | Schema storage authority, app-only declaration checks, and both-stores conflict diagnostics. | `SchemaRegistry::validate`; catalog-backed index properties; index tests | ok | Keep diagnostics-only validation and full/incremental indexing coverage. |
 | Placement defaults and explicit placement; revision-checked promote/demote (D32). | Field placement is parsed in `metadata.rs`, persisted in `field_rules`, and exposed by `property_inspector`; `VaultSession::{promote_property,demote_property}` and catalog tombstones | drifted | Keep scope defaults and promotion commands. Explicit placement that disagrees with the selected scope is not applied until its behavior is specified; see Questions. |
 | Seed defaults are lowest-precedence effective values, cleared by `!unset`, and never written by indexing (D34). | `FieldSchema.default`, `resolve_effective_properties`, index reader; default/unset tests | ok | Keep defaults virtual and non-persistent. |
@@ -56,7 +57,8 @@ the closed Obsidian interop exception. The supplied roadmap still uses older
   immutable offset maps, and explicit line-ending normalization.
 - **Changed:** schema selectors/composition/merges/defaults/diagnostics, the
   schema-driven inspector, promotion/demotion, lossless revision-checked editor
-  transactions, D46 regression coverage, and the D42 benchmark were added. The
+  transactions, scalar/link schema typing, D46 regression coverage, and the D42
+  benchmark were added. The
   old Obsidian `types.json`-driven UI controls were removed while raw YAML edit
   access was retained.
 - **Deferred:** explicit cross-scope placement until clarified; configurable
