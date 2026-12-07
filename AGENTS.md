@@ -49,6 +49,10 @@ cargo clippy --workspace -- -D warnings
 cd app && npm run typecheck && npm test
 ```
 
+Speed and size budgets (run before handing over work that touches indexing or the
+bundle): `cargo test --release -p notes-core --test budgets -- --nocapture` and
+`cd app && npm run budget`. Syntax rules shared by both parsers: `docs/obsidian-syntax.md`.
+
 Regenerate Host API types with `cargo run -p notes-app --example export_host_bindings`.
 The Host API binding test fails if the checked-in output is stale or a serialized
 64-bit integer is emitted as `bigint`.

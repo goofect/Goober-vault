@@ -12,7 +12,8 @@
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "tauri": "tauri",
-    "test": "vitest run"
+    "test": "vitest run",
+    "budget": "vite build && node scripts/budget.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "6.11.2",
