@@ -95,22 +95,13 @@ Code: `app/src/features/editor/`. The editor calls the host only through `Editor
    placeholder. Proposed: enable Tauri's asset protocol scoped to the open vault (the CSP
    already allows `asset:` images) and add `host.assetUrl(path) -> string` (via
    `convertFileSrc`) for a vault-relative path from `link_resolve`.
-2. **Sanitise HTML fragments for live preview.** HTML blocks in a note (`<div>…</div>`,
-   `<details>`, tables written in HTML) stay as source until the host can clean them.
-   Proposed:
-   - Rust: `html_sanitize(fragments: Vec<String>) -> Vec<String>`, output in input order.
-     The same ammonia policy as `render_markdown` (share `sanitize()` in
-     `crates/core/src/markdown.rs`, made `pub`), applied to the fragment as HTML with no
-     Markdown processing. Pure: no vault access, no index, works with no vault open.
-   - Bound fragment count and total size (e.g. 64 fragments, 1 MiB) and return an
-     error code for over-limit input rather than truncating.
-   - Host client: `htmlSanitize(fragments: string[]): Promise<string[]>`.
-   - Tests: `<script>`, `on*=` handlers, `javascript:` URLs, `<iframe>`, `<form>` and
-     `style` attributes are removed; `<kbd>`, `<details>`/`<summary>`, `<table>` survive.
-   - Editor side is built: `previewHooks.sanitizeHtml` (`livePreview.ts`); HTML blocks
-     are drawn only when it is set, so nothing changes until `NoteView` wires it to
-     `host.htmlSanitize`. Inline formatting tags (`<kbd>`, `<sup>`, `<u>`…) do not need
-     the host: the editor styles the text between them and never inserts HTML.
+2. ~~Sanitise HTML fragments for live preview.~~ **Withdrawn (2026-12-07).** By the
+   person's decision, HTML in notes is drawn as written, `style` included, without
+   sanitising. Inline tag pairs render as their element with their attributes; HTML
+   blocks are set as `innerHTML`. The window's CSP is what blocks scripts, `on*`
+   handlers and `javascript:` URLs, so it must keep `script-src` without
+   `'unsafe-inline'`. Links and forms in note HTML never navigate the window.
+   `render_markdown` (used for embeds) still sanitises.
 
 ## Host implementation status
 

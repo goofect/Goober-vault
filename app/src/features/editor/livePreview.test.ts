@@ -32,7 +32,7 @@ function stateOf(doc: string, cursor?: number) {
 function replacements(set: DecorationSet, to: number) {
   const out: { from: number; to: number; deco: Decoration }[] = [];
   set.between(0, to, (from, end, deco) => {
-    const replaces = deco.spec.widget !== undefined || (from < end && !deco.spec.class && !deco.spec.attributes);
+    const replaces = deco.spec.widget !== undefined || (from < end && !deco.spec.class && !deco.spec.attributes && !deco.spec.tagName);
     if (replaces) out.push({ from, to: end, deco });
   });
   return out;
@@ -71,7 +71,8 @@ function lineClasses(doc: string, line: number, cursor?: number): string {
 function markClasses(doc: string): string[] {
   const classes: string[] = [];
   previewOf(stateOf(doc), []).between(0, doc.length, (_f, _t, deco) => {
-    if (!deco.point && deco.spec.class) classes.push(deco.spec.class);
+    const cls = deco.spec.class ?? deco.spec.attributes?.class;
+    if (!deco.point && cls) classes.push(cls);
   });
   return classes;
 }
@@ -158,26 +159,18 @@ describe("live preview", () => {
     expect(lineClasses(fm, 2, 8)).toContain("cm-lp-frontmatter");
   });
 
-  it("styles inline formatting tags and hides them, leaving other HTML as written", () => {
+  it("draws inline HTML tags with their attributes, leaving block tags inline as written", () => {
     expect(seen("Press <kbd>Ctrl</kbd> and x<sup>2</sup>")).toBe("Press Ctrl and x2");
     expect(markClasses("<kbd>Ctrl</kbd>")).toContain("cm-lp-html cm-lp-html-kbd");
     expect(seen("Press <kbd>Ctrl</kbd>", 9)).toBe("Press <kbd>Ctrl</kbd>");
-    expect(seen('<span style="color:red">red</span> <b onclick="x()">b</b>')).toBe(
-      '<span style="color:red">red</span> <b onclick="x()">b</b>',
-    );
+    expect(seen('<span style="color:red">red</span> and <div>x</div>')).toBe("red and <div>x</div>");
     expect(markClasses("a <!-- note --> b")).toContain("cm-lp-comment");
   });
 
-  it("draws HTML blocks only when the host can sanitise them", () => {
+  it("draws HTML blocks, and shows their source when the cursor is in them", () => {
     const doc = "Text\n\n<div>\n<b>Hi</b>\n</div>\n\nMore";
-    expect(seen(doc)).toBe(doc);
-    hooks = { sanitizeHtml: async (f) => f };
-    try {
-      expect(seen(doc)).toBe("Text\n\n⟦html⟧\n\nMore");
-      expect(seen(doc, 10)).toBe(doc);
-    } finally {
-      hooks = {};
-    }
+    expect(seen(doc)).toBe("Text\n\n⟦html⟧\n\nMore");
+    expect(seen(doc, 10)).toBe(doc);
   });
 
   it("leaves code blocks and block ids as written", () => {

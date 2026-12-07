@@ -34,9 +34,6 @@ export interface PreviewHooks {
   followLink?(target: string): void;
   openTag?(tag: string): void;
   embed?(target: string): Promise<EmbedContent | null>;
-  /** HTML fragments cleaned by the host (the same ammonia rules as rendered notes), in
-   *  order. Without it, HTML blocks stay as source: raw HTML is never drawn. */
-  sanitizeHtml?(fragments: string[]): Promise<string[]>;
 }
 
 export const previewHooks = Facet.define<PreviewHooks, PreviewHooks>({ combine: (v) => v[0] ?? {} });
@@ -216,7 +213,20 @@ const markClass = (cls: string) => Decoration.mark({ class: cls });
 // Building the decorations
 
 const HTML_TAG = /^<(\/)?([a-zA-Z][a-zA-Z0-9-]*)([^>]*?)(\/)?>$/;
-const INLINE_HTML = new Set(["kbd", "sup", "sub", "u", "ins", "del", "s", "mark", "b", "strong", "i", "em", "small", "code", "q", "cite", "var", "samp", "abbr"]);
+const INLINE_HTML = new Set([
+  "span", "font", "kbd", "sup", "sub", "u", "ins", "del", "s", "mark", "b", "strong", "i", "em",
+  "small", "big", "code", "q", "cite", "var", "samp", "abbr", "dfn", "time", "bdi", "bdo",
+]);
+const ATTRIBUTE = /([^\s=/]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+))?/g;
+
+function parseAttributes(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const m of text.matchAll(ATTRIBUTE)) {
+    const value = m[2] ?? "";
+    out[m[1].toLowerCase()] = /^["']/.test(value) ? value.slice(1, -1) : value;
+  }
+  return out;
+}
 
 const CALLOUT = /^\[!([A-Za-z0-9_-]+)\][+-]?[ \t]*/;
 const BLOCK_ID = /(?:^|\s)(\^[A-Za-z0-9-]+)\s*$/;
@@ -479,11 +489,13 @@ export function buildDecorations(
 
   inlineHtml(htmlTags);
 
-  /** Formatting tags (`<kbd>`, `<sup>`, `<u>`…) without attributes: the text between a
-   *  pair is styled by tag name and the tags are hidden. No HTML is ever inserted, so
-   *  this needs no sanitising. Any other tag stays as written. */
+  /** Inline HTML tag pairs on one line (`<kbd>`, `<sup>`, `<span style="…">`…): the text
+   *  between them is drawn inside that element, with the attributes as written, and the
+   *  tags hide unless the cursor is on them. HTML is not sanitised (a decision of the
+   *  person; the window's CSP blocks scripts). Tags that are not inline text formatting
+   *  stay as written. */
   function inlineHtml(tags: Span[]) {
-    const open: { name: string; tag: Span }[] = [];
+    const open: { name: string; tag: Span; attrs: Record<string, string> }[] = [];
     for (const tag of tags) {
       const m = HTML_TAG.exec(doc.sliceString(tag.from, tag.to));
       if (!m) continue;
@@ -495,15 +507,17 @@ export function buildDecorations(
       }
       if (!INLINE_HTML.has(name) || selfClosing) continue;
       if (!closing) {
-        if (!attrs.trim()) open.push({ name, tag });
+        open.push({ name, tag, attrs: parseAttributes(attrs) });
         continue;
       }
       const i = open.map((o) => o.name).lastIndexOf(name);
       if (i < 0) continue;
       const start = open[i].tag;
+      const attributes = { ...open[i].attrs };
       open.length = i;
       if (doc.lineAt(start.from).number !== doc.lineAt(tag.to).number) continue;
-      add(start.to, tag.from, markClass(`cm-lp-html cm-lp-html-${name}`));
+      attributes.class = `cm-lp-html cm-lp-html-${name}${attributes.class ? ` ${attributes.class}` : ""}`;
+      add(start.to, tag.from, Decoration.mark({ tagName: name, attributes }));
       if (!isActive(start.from, tag.to)) {
         add(start.from, start.to, hide);
         add(tag.from, tag.to, hide);

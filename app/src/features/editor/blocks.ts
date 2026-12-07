@@ -22,7 +22,6 @@ function findBlocks(state: EditorState): Block[] {
   const doc = state.doc;
   const blocks: Block[] = [];
   const fm = readFrontMatter(doc);
-  const canDrawHtml = !!state.facet(previewHooks).sanitizeHtml;
   if (fm) blocks.push({ kind: "properties", from: 0, to: fm.end, fm, firstLineEnd: doc.line(1).to });
   syntaxTree(state).iterate({
     enter(n) {
@@ -33,7 +32,7 @@ function findBlocks(state: EditorState): Block[] {
         return false;
       }
       if (n.name === "HTMLBlock") {
-        if (canDrawHtml && (!fm || n.from > fm.end)) blocks.push({ kind: "html", from: doc.lineAt(n.from).from, to: doc.lineAt(n.to).to });
+        if (!fm || n.from > fm.end) blocks.push({ kind: "html", from: doc.lineAt(n.from).from, to: doc.lineAt(n.to).to });
         return false;
       }
       if (n.name === "FencedCode" || n.name === "CodeBlock") return false;
@@ -328,22 +327,9 @@ class MathBlockWidget extends WidgetType {
 }
 
 // ---------------------------------------------------------------------------------------
-// HTML blocks: drawn only as the host's sanitised HTML; until it arrives, the source.
-
-const cleaned = new Map<string, Promise<string>>();
-
-function sanitized(view: EditorView, source: string): Promise<string> | null {
-  const sanitize = view.state.facet(previewHooks).sanitizeHtml;
-  if (!sanitize) return null;
-  let p = cleaned.get(source);
-  if (!p) {
-    p = sanitize([source]).then((out) => out[0] ?? "");
-    p.catch(() => cleaned.delete(source));
-    if (cleaned.size > 200) cleaned.clear();
-    cleaned.set(source, p);
-  }
-  return p;
-}
+// HTML blocks: drawn as written. Not sanitised, by the person's decision; the window's
+// CSP blocks scripts, event handlers and javascript: URLs. Links and forms never
+// navigate the app away.
 
 class HtmlBlockWidget extends WidgetType {
   constructor(readonly source: string) { super(); }
@@ -352,26 +338,28 @@ class HtmlBlockWidget extends WidgetType {
   ignoreEvent() { return true; }
   toDOM(view: EditorView) {
     const box = el("div", "cm-lp-html-block");
-    const pending = el("pre", "cm-lp-html-pending", this.source);
-    box.append(pending);
-    sanitized(view, this.source)?.then(
-      (html) => {
-        // Cleaned by the Rust core (ammonia), like every rendered note.
-        box.innerHTML = html;
-        view.requestMeasure();
-      },
-      () => { /* keep showing the source */ },
-    );
-    box.addEventListener("mousedown", (e) => {
-      e.preventDefault();
-      const link = (e.target as Element).closest("a");
-      const href = link?.getAttribute("href") ?? "";
-      if (link && href && !href.startsWith("#") && !/^[a-z][a-z0-9+.-]*:/i.test(href)) {
+    box.innerHTML = this.source;
+    const follow = (link: HTMLAnchorElement) => {
+      const href = link.getAttribute("href") ?? "";
+      if (href && !href.startsWith("#") && !/^[a-z][a-z0-9+.-]*:/i.test(href)) {
         view.state.facet(previewHooks).followLink?.(decodeURIComponent(href));
-        return;
       }
-      editAt(view, view.posAtDOM(box));
+    };
+    box.addEventListener("mousedown", (e) => {
+      const target = e.target as Element;
+      if (target.closest("summary, input, select, textarea, button")) return; // let them work
+      e.preventDefault();
+      const link = target.closest("a");
+      if (link) follow(link);
+      else editAt(view, view.posAtDOM(box));
     });
+    box.addEventListener("click", (e) => {
+      const link = (e.target as Element).closest("a");
+      if (!link) return;
+      e.preventDefault(); // keyboard activation of a link: never navigate the window
+      if (e.detail === 0) follow(link);
+    });
+    box.addEventListener("submit", (e) => e.preventDefault());
     return box;
   }
 }
