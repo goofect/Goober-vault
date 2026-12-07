@@ -10,8 +10,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
-use notes_core::catalog::AppPropertyState;
+use notes_core::catalog::{AppPropertyState, CatalogDeviceState, CatalogSyncState};
 use notes_core::metadata::{EffectiveProperty, PropertyPatch, PropertyTarget};
+use notes_core::transfer::{BackupOptions, BackupReport, ImportReport};
 use notes_core::{
     Backlink, Diagnostic, EntryKind, LinkSuggestion, LinkTarget, NoteAnchors, NoteSource,
     NoteState, PropertyKey, RenameReport, RenderedNote, Revision, SaveOutcome, TagCount, TreeEntry,
@@ -293,6 +294,12 @@ async fn vault_open(
             index_rebuilt,
         },
     );
+    state.emit(
+        generation,
+        VaultEvent::CatalogSyncUpdated {
+            state: session.catalog_sync_state(),
+        },
+    );
     Ok(OpenedVault { info, generation })
 }
 
@@ -456,6 +463,52 @@ async fn task_toggle(
     Ok(spawn_blocking(move || session.toggle_task(&path, &base, &block_id)).await??)
 }
 
+#[tauri::command]
+async fn block_identity_reviews(
+    state: State<'_, AppState>,
+) -> HostResult<Vec<notes_core::index::IdentityReview>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.identity_reviews()).await?)
+}
+
+#[tauri::command]
+async fn block_identity_relink(
+    block_id: String,
+    candidate_id: String,
+    state: State<'_, AppState>,
+) -> HostResult<String> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.confirm_identity_relink(&block_id, &candidate_id)).await??)
+}
+
+#[tauri::command]
+async fn block_identity_dismiss(block_id: String, state: State<'_, AppState>) -> HostResult<()> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.dismiss_identity_review(&block_id)).await??)
+}
+
+#[tauri::command]
+async fn catalog_sync_status(state: State<'_, AppState>) -> HostResult<CatalogSyncState> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.catalog_sync_state()).await?)
+}
+
+#[tauri::command]
+async fn catalog_devices(state: State<'_, AppState>) -> HostResult<Vec<CatalogDeviceState>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.catalog_devices()).await??)
+}
+
+#[tauri::command]
+async fn catalog_device_retire(
+    device_id: String,
+    confirmed: bool,
+    state: State<'_, AppState>,
+) -> HostResult<Vec<CatalogDeviceState>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.retire_catalog_device(&device_id, confirmed)).await??)
+}
+
 /// Stores conflict text in app data, outside the vault. Reading it does not remove it;
 /// the UI deletes it only after restoring, discarding, or saving the text.
 #[tauri::command]
@@ -573,6 +626,43 @@ async fn link_backlinks(path: String, state: State<'_, AppState>) -> HostResult<
 async fn note_create(path: String, text: String, state: State<'_, AppState>) -> HostResult<String> {
     let session = state.session()?;
     Ok(spawn_blocking(move || session.create_note(&path, &text)).await??)
+}
+
+/// Copies a source vault without modifying it. The destination may already exist; name
+/// collisions are suffixed and every copied file is checked against BLAKE3.
+#[tauri::command]
+async fn vault_import(source: String, destination: String) -> HostResult<ImportReport> {
+    Ok(spawn_blocking(move || {
+        notes_core::transfer::import_vault(Path::new(&source), Path::new(&destination))
+    })
+    .await??)
+}
+
+#[tauri::command]
+async fn vault_export_obsidian(
+    destination: String,
+    state: State<'_, AppState>,
+) -> HostResult<ImportReport> {
+    let session = state.session()?;
+    let root = session.vault().root().to_path_buf();
+    Ok(spawn_blocking(move || {
+        notes_core::transfer::export_obsidian(&root, Path::new(&destination))
+    })
+    .await??)
+}
+
+#[tauri::command]
+async fn vault_backup_workspace(
+    destination: String,
+    options: BackupOptions,
+    state: State<'_, AppState>,
+) -> HostResult<BackupReport> {
+    let session = state.session()?;
+    let root = session.vault().root().to_path_buf();
+    Ok(spawn_blocking(move || {
+        notes_core::transfer::backup_workspace(&root, Path::new(&destination), options)
+    })
+    .await??)
 }
 
 #[tauri::command]
@@ -917,6 +1007,12 @@ pub fn run(started: Instant) {
             property_app_resolve,
             property_patch,
             task_toggle,
+            block_identity_reviews,
+            block_identity_relink,
+            block_identity_dismiss,
+            catalog_sync_status,
+            catalog_devices,
+            catalog_device_retire,
             draft_put,
             draft_list,
             draft_read,
@@ -929,6 +1025,9 @@ pub fn run(started: Instant) {
             link_backlinks,
             link_suggest,
             note_create,
+            vault_import,
+            vault_export_obsidian,
+            vault_backup_workspace,
             folder_create,
             path_rename,
             rename_undo,

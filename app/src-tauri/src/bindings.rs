@@ -2,10 +2,14 @@
 
 use std::path::Path;
 
-use notes_core::catalog::AppPropertyState;
+use notes_core::catalog::{AppPropertyState, CatalogDeviceState, CatalogSyncState};
+use notes_core::index::{IdentityCandidate, IdentityMatch, IdentityReview};
 use notes_core::metadata::{
     EffectiveProperty, MetadataDiagnostic, PropertyOrigin, PropertyPatch, PropertyTarget,
     PropertyType,
+};
+use notes_core::transfer::{
+    BackupOptions, BackupReport, ImportReport, ManifestEntry, TransferItem,
 };
 use notes_core::{
     Backlink, BlockAnchor, Diagnostic, DiagnosticKind, EntryKind, HeadingAnchor, Hit, HitKind,
@@ -32,6 +36,8 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
 
     export_all![
         AppPropertyState,
+        CatalogDeviceState,
+        CatalogSyncState,
         Backlink,
         BlockAnchor,
         CloseRequest,
@@ -44,6 +50,14 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         HeadingAnchor,
         Hit,
         HitKind,
+        IdentityCandidate,
+        IdentityMatch,
+        IdentityReview,
+        ImportReport,
+        TransferItem,
+        BackupOptions,
+        BackupReport,
+        ManifestEntry,
         HostError,
         LinkSuggestion,
         LinkTarget,

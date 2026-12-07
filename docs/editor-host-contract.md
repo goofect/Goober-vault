@@ -117,6 +117,35 @@ Code: `app/src/features/editor/`. The editor calls the host only through `Editor
    the host fails) and inline tag attributes only once cleaned, caching by source. The
    CSP still keeps `script-src` without `'unsafe-inline'` as a second line.
 
+## Catalog and transfer Host API (roadmap Stage 1) — implemented
+
+Commands (`host.*`) and events are in the generated bindings. Status: **implemented**
+(Rust, host client and bindings); the renderer side is `app/src/features/catalog/`.
+
+| Need | Host API |
+| --- | --- |
+| Blocks whose identity an outside edit lost, with exact candidates | `blockIdentityReviews()`; events `identity_review_updated` |
+| Person says it is the same block | `blockIdentityRelink(blockId, candidateId)`; the core re-checks the candidate against the published index and refuses a stale choice |
+| Person says it is not | `blockIdentityDismiss(blockId)` |
+| "Sync incomplete" and competing identities | `catalogSyncStatus()`; event `catalog_sync_updated` (also sent right after `opened`) |
+| Devices that share the vault | `catalogDevices()` (`is_local` marks this one); `catalogDeviceRetire(deviceId, confirmed)` refuses `confirmed = false` and the local device |
+| Import another vault (source only read) | `vaultImport(source, destination)` → `ImportReport` |
+| Obsidian export (Markdown only) | `vaultExportObsidian(destination)` → `ImportReport` |
+| Backup of `.notes-app` with a checked manifest | `vaultBackupWorkspace(destination, options)` → `BackupReport`; destination must not exist |
+
+UI behaviour this relies on:
+
+- Reviews are never applied without a click on a listed candidate. A refusal (the target
+  changed) is shown as an error and the list is read again.
+- A save that succeeded is never turned into an error by catalog trouble; the trouble is an
+  `index_failed` event.
+- `pickFolder(title)` takes a title so the import, export and backup dialogs say what the
+  folder is for.
+- After a clean import the imported folder is opened; any `mismatched` file stops that and
+  is shown as an error. Reports stay in the status bar until closed.
+- Not built yet (later stages): block-ID lookups for the property inspector, schema
+  resolution (`schema.resolve`), named modes (`mode.save`/`mode.delete`).
+
 ## Host implementation status
 
 Close flushing and persistent conflict drafts are implemented and integrated in the Host

@@ -6,17 +6,18 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 use walkdir::WalkDir;
 
 use crate::{Error, Result};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct TransferItem {
     pub path: String,
     pub reason: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ImportReport {
     pub copied: Vec<String>,
     pub skipped: Vec<TransferItem>,
@@ -24,7 +25,7 @@ pub struct ImportReport {
     pub mismatched: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct BackupOptions {
     pub schemas: bool,
     pub catalog_and_modes: bool,
@@ -43,14 +44,15 @@ impl Default for BackupOptions {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ManifestEntry {
     pub path: String,
+    #[ts(type = "number")]
     pub size: u64,
     pub blake3: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct BackupReport {
     pub files: Vec<ManifestEntry>,
     pub manifest_blake3: String,
@@ -147,10 +149,15 @@ fn safe_parent(root: &Path, relative_parent: &Path) -> io::Result<PathBuf> {
     Ok(current)
 }
 
+/// Runs after a copy is installed and before it is read back and compared. Production
+/// code does nothing here; tests use it to corrupt the copy.
+type AfterInstall<'a> = &'a dyn Fn(&Path);
+
 fn copy_verified(
     source: &Path,
     destination_root: &Path,
     relative: &Path,
+    after_install: AfterInstall<'_>,
 ) -> io::Result<(u64, String, bool)> {
     let parent_rel = relative.parent().unwrap_or_else(|| Path::new(""));
     let parent = safe_parent(destination_root, parent_rel)?;
@@ -189,8 +196,13 @@ fn copy_verified(
                 installed.sync_all()?;
             }
         }
+        after_install(&destination);
         let (dest_size, dest_hash) = file_hash(&destination)?;
         let matches = size == dest_size && source_hash == dest_hash;
+        if !matches {
+            // A copy that does not match the source is not left behind to be mistaken for it.
+            let _ = fs::remove_file(&destination);
+        }
         Ok((size, source_hash, matches))
     })();
     let _ = fs::remove_file(tmp);
@@ -243,6 +255,14 @@ fn destination_dir(source_root: &Path, path: &Path, must_be_new: bool) -> Result
 /// Copies an entire source vault into `destination`. The source is only read. Hidden files
 /// and `.obsidian` are copied too; symlinks are reported and never followed.
 pub fn import_vault(source: &Path, destination: &Path) -> Result<ImportReport> {
+    import_vault_with(source, destination, &|_| {})
+}
+
+fn import_vault_with(
+    source: &Path,
+    destination: &Path,
+    after_install: AfterInstall<'_>,
+) -> Result<ImportReport> {
     let source = canonical_dir(source)?;
     let destination = destination_dir(&source, destination, false)?;
     let mut report = ImportReport::default();
@@ -345,7 +365,7 @@ pub fn import_vault(source: &Path, destination: &Path) -> Result<ImportReport> {
             }
             let output = parent.join(&mapped_name);
             let output_rel = output.strip_prefix(&destination).unwrap_or(&output);
-            match copy_verified(entry.path(), &destination, output_rel) {
+            match copy_verified(entry.path(), &destination, output_rel, after_install) {
                 Ok((_, _, true)) => {
                     let new_rel = output
                         .strip_prefix(&destination)
@@ -369,6 +389,11 @@ pub fn import_vault(source: &Path, destination: &Path) -> Result<ImportReport> {
                     reason: e.to_string(),
                 }),
             }
+        } else {
+            report.skipped.push(TransferItem {
+                path: rel,
+                reason: "not a regular file or folder".into(),
+            });
         }
     }
     report.copied.sort();
@@ -438,7 +463,7 @@ pub fn export_obsidian(vault: &Path, destination: &Path) -> Result<ImportReport>
         {
             continue;
         }
-        match copy_verified(entry.path(), &destination, Path::new(&rel)) {
+        match copy_verified(entry.path(), &destination, Path::new(&rel), &|_| {}) {
             Ok((_, _, true)) => report.copied.push(rel),
             Ok(_) => report.mismatched.push(rel),
             Err(e) => report.skipped.push(TransferItem {
@@ -470,6 +495,15 @@ pub fn backup_workspace(
     vault: &Path,
     destination: &Path,
     options: BackupOptions,
+) -> Result<BackupReport> {
+    backup_workspace_with(vault, destination, options, &|_| {})
+}
+
+fn backup_workspace_with(
+    vault: &Path,
+    destination: &Path,
+    options: BackupOptions,
+    after_install: AfterInstall<'_>,
 ) -> Result<BackupReport> {
     let vault = canonical_dir(vault)?;
     let destination = destination_dir(&vault, destination, true)?;
@@ -507,8 +541,9 @@ pub fn backup_workspace(
             continue;
         }
         let out = destination.join(&rel);
-        let (size, hash, matches) = copy_verified(entry.path(), &destination, Path::new(&rel))
-            .map_err(|e| io_error(&out, e))?;
+        let (size, hash, matches) =
+            copy_verified(entry.path(), &destination, Path::new(&rel), after_install)
+                .map_err(|e| io_error(&out, e))?;
         if !matches {
             return Err(Error::Transfer(format!(
                 "BLAKE3 verification failed for {rel}"
@@ -610,5 +645,273 @@ mod tests {
             backup_workspace(vault.path(), &destination, BackupOptions::default()).unwrap();
         assert!(report.files.is_empty());
         assert!(destination.join("manifest.json").exists());
+    }
+
+    /// Everything about a tree that a read-only operation must leave alone.
+    fn snapshot(root: &Path) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for entry in WalkDir::new(root).follow_links(false).sort_by_file_name() {
+            let entry = entry.unwrap();
+            let rel = rel_path(root, entry.path()).unwrap();
+            let meta = fs::symlink_metadata(entry.path()).unwrap();
+            let detail = if meta.file_type().is_symlink() {
+                format!("link to {:?}", fs::read_link(entry.path()).unwrap())
+            } else if meta.is_file() {
+                format!(
+                    "{} {:?}",
+                    blake3::hash(&fs::read(entry.path()).unwrap()).to_hex(),
+                    meta.modified().unwrap()
+                )
+            } else {
+                "dir".into()
+            };
+            out.push((rel, detail));
+        }
+        out
+    }
+
+    #[test]
+    fn import_and_export_leave_the_source_untouched() {
+        let source = tempfile::tempdir().unwrap();
+        fs::create_dir_all(source.path().join("Folder/.hidden")).unwrap();
+        fs::create_dir_all(source.path().join(".obsidian")).unwrap();
+        fs::write(source.path().join("a.md"), "# a ^anchor").unwrap();
+        fs::write(source.path().join("Folder/b.md"), "b").unwrap();
+        fs::write(source.path().join("Folder/.hidden/c.md"), "c").unwrap();
+        fs::write(source.path().join(".obsidian/app.json"), "{}").unwrap();
+        fs::write(source.path().join("image.png"), [0u8, 159, 146, 150]).unwrap();
+        let before = snapshot(source.path());
+
+        let imported = tempfile::tempdir().unwrap();
+        let report = import_vault(source.path(), imported.path()).unwrap();
+        assert!(report.skipped.is_empty() && report.mismatched.is_empty());
+        assert_eq!(report.copied.len(), 5);
+        assert_eq!(
+            fs::read(imported.path().join("image.png")).unwrap(),
+            [0u8, 159, 146, 150],
+            "bytes that are not UTF-8 are copied exactly"
+        );
+        let exported = tempfile::tempdir().unwrap();
+        let report = export_obsidian(source.path(), exported.path()).unwrap();
+        assert_eq!(report.copied, ["Folder/b.md", "a.md"]);
+        assert_eq!(
+            fs::read_to_string(exported.path().join("a.md")).unwrap(),
+            "# a ^anchor"
+        );
+        assert!(!exported.path().join("image.png").exists());
+        assert!(!exported.path().join(".obsidian").exists());
+        assert_eq!(snapshot(source.path()), before);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_loops_and_links_leaving_the_vault_are_skipped_not_followed() {
+        use std::os::unix::fs::symlink;
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("secret.md"), "outside the vault").unwrap();
+        let source = tempfile::tempdir().unwrap();
+        fs::create_dir(source.path().join("Folder")).unwrap();
+        fs::write(source.path().join("Folder/in.md"), "inside").unwrap();
+        symlink(source.path(), source.path().join("Folder/loop")).unwrap();
+        symlink(outside.path(), source.path().join("escape")).unwrap();
+        symlink(
+            outside.path().join("secret.md"),
+            source.path().join("secret.md"),
+        )
+        .unwrap();
+        symlink(
+            source.path().join("missing.md"),
+            source.path().join("dangling.md"),
+        )
+        .unwrap();
+
+        let destination = tempfile::tempdir().unwrap();
+        let report = import_vault(source.path(), destination.path()).unwrap();
+        assert_eq!(report.copied, ["Folder/in.md"]);
+        let mut skipped = report
+            .skipped
+            .iter()
+            .map(|item| item.path.as_str())
+            .collect::<Vec<_>>();
+        skipped.sort();
+        assert_eq!(
+            skipped,
+            ["Folder/loop", "dangling.md", "escape", "secret.md"]
+        );
+        assert!(!destination.path().join("secret.md").exists());
+        assert!(!destination.path().join("escape").exists());
+        assert!(!destination.path().join("Folder/loop").exists());
+
+        let exported = tempfile::tempdir().unwrap();
+        let report = export_obsidian(source.path(), exported.path()).unwrap();
+        assert_eq!(report.copied, ["Folder/in.md"]);
+        assert!(!exported.path().join("secret.md").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn special_files_are_reported_as_skipped() {
+        let source = tempfile::tempdir().unwrap();
+        fs::write(source.path().join("a.md"), "a").unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(source.path().join("pipe"))
+            .status()
+            .is_ok_and(|status| status.success());
+        if !made {
+            return;
+        }
+        let destination = tempfile::tempdir().unwrap();
+        let report = import_vault(source.path(), destination.path()).unwrap();
+        assert_eq!(report.copied, ["a.md"]);
+        assert_eq!(report.skipped.len(), 1);
+        assert_eq!(report.skipped[0].path, "pipe");
+    }
+
+    #[test]
+    fn a_name_that_differs_only_by_case_is_a_collision_and_nothing_is_overwritten() {
+        let source = tempfile::tempdir().unwrap();
+        fs::create_dir(source.path().join("notes")).unwrap();
+        fs::write(source.path().join("note.md"), "from the source").unwrap();
+        fs::write(source.path().join("notes/x.md"), "inner").unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        fs::write(destination.path().join("NOTE.md"), "already here").unwrap();
+        fs::write(
+            destination.path().join("Notes"),
+            "a file with a folder's name",
+        )
+        .unwrap();
+
+        let report = import_vault(source.path(), destination.path()).unwrap();
+        assert_eq!(
+            fs::read_to_string(destination.path().join("NOTE.md")).unwrap(),
+            "already here"
+        );
+        assert_eq!(
+            fs::read_to_string(destination.path().join("Notes")).unwrap(),
+            "a file with a folder's name"
+        );
+        assert_eq!(
+            fs::read_to_string(destination.path().join("note (imported 2).md")).unwrap(),
+            "from the source"
+        );
+        assert_eq!(
+            fs::read_to_string(destination.path().join("notes (imported 2)/x.md")).unwrap(),
+            "inner"
+        );
+        assert_eq!(
+            report.renamed,
+            [
+                ("note.md".to_string(), "note (imported 2).md".to_string()),
+                ("notes".to_string(), "notes (imported 2)".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_copy_that_fails_verification_is_reported_and_not_left_behind() {
+        let source = tempfile::tempdir().unwrap();
+        fs::write(source.path().join("good.md"), "good").unwrap();
+        fs::write(source.path().join("bad.md"), "bad").unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        let report = import_vault_with(source.path(), destination.path(), &|installed| {
+            if installed.file_name().is_some_and(|name| name == "bad.md") {
+                fs::OpenOptions::new()
+                    .append(true)
+                    .open(installed)
+                    .and_then(|mut file| file.write_all(b" corrupted"))
+                    .unwrap();
+            }
+        })
+        .unwrap();
+        assert_eq!(report.copied, ["good.md"]);
+        assert_eq!(report.mismatched, ["bad.md"]);
+        assert!(!destination.path().join("bad.md").exists());
+        assert_eq!(
+            fs::read_to_string(source.path().join("bad.md")).unwrap(),
+            "bad",
+            "the source is never touched"
+        );
+    }
+
+    #[test]
+    fn a_backup_that_fails_verification_is_an_error() {
+        let vault = tempfile::tempdir().unwrap();
+        fs::create_dir_all(vault.path().join(".notes-app/schemas")).unwrap();
+        fs::write(vault.path().join(".notes-app/schemas/a.json"), "{}").unwrap();
+        let parent = tempfile::tempdir().unwrap();
+        let result = backup_workspace_with(
+            vault.path(),
+            &parent.path().join("backup"),
+            BackupOptions::default(),
+            &|installed| {
+                fs::write(installed, "tampered").unwrap();
+            },
+        );
+        assert!(
+            matches!(result, Err(Error::Transfer(message)) if message.contains("verification failed"))
+        );
+    }
+
+    #[test]
+    fn backup_options_choose_what_is_included_and_the_manifest_matches_the_files() {
+        let vault = tempfile::tempdir().unwrap();
+        for (path, text) in [
+            ("schemas/a.schema.json", "{}"),
+            ("schemas/.versions/h.json", "{}"),
+            ("catalog/dev/00000000000000000001.json", "{}"),
+            ("modes/focus.json", "{}"),
+            ("themes/t.tokens.json", "{}"),
+            ("rules/r.toml", ""),
+            ("yrs/log", "y"),
+            ("materializations/m", "m"),
+            ("other/ignored", "x"),
+        ] {
+            let path = vault.path().join(".notes-app").join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        let parent = tempfile::tempdir().unwrap();
+        let backup = parent.path().join("backup");
+        let report = backup_workspace(
+            vault.path(),
+            &backup,
+            BackupOptions {
+                schemas: true,
+                catalog_and_modes: false,
+                themes_and_rules: true,
+                yrs_logs: false,
+            },
+        )
+        .unwrap();
+        let paths = report
+            .files
+            .iter()
+            .map(|f| f.path.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            paths,
+            [
+                ".notes-app/rules/r.toml",
+                ".notes-app/schemas/.versions/h.json",
+                ".notes-app/schemas/a.schema.json",
+                ".notes-app/themes/t.tokens.json",
+            ]
+        );
+        let manifest = fs::read(backup.join("manifest.json")).unwrap();
+        assert_eq!(
+            report.manifest_blake3,
+            blake3::hash(&manifest).to_hex().to_string()
+        );
+        let listed: Vec<ManifestEntry> = serde_json::from_slice(&manifest).unwrap();
+        assert_eq!(listed, report.files);
+        for entry in &listed {
+            let bytes = fs::read(backup.join(&entry.path)).unwrap();
+            assert_eq!(blake3::hash(&bytes).to_hex().to_string(), entry.blake3);
+            assert_eq!(bytes.len() as u64, entry.size);
+        }
+        assert!(
+            backup_workspace(vault.path(), &backup, BackupOptions::default()).is_err(),
+            "a backup never goes into a folder that exists"
+        );
     }
 }

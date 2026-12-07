@@ -37,7 +37,9 @@
   or watcher rescan request schedules a full reconciliation so dropped notifications are
   recoverable.
 - The watcher ignores access-only events and hidden paths (including this app's temporary
-  save files). External edits are discovered by re-walking and comparing hashes; they are
+  save files). It explicitly watches app-owned `.notes-app` folders and ignores other
+  hidden paths. Short-lived write tokens compare current bytes before an app write echo is
+  ignored. External edits are discovered by re-walking and comparing hashes; they are
   never written back automatically. A pass after events hashes only notes that are new,
   whose size or modification time changed, or whose path the watcher or the app
   reported; opening, missed events and requested reconciliations hash everything.
@@ -76,6 +78,47 @@ Lookups read derived tables, never note bodies:
 
 What counts as a link, tag, block ID or heading is fixed by `spec/obsidian-syntax.json`,
 which the core and the editor are both tested against (`docs/obsidian-syntax.md`).
+
+## Catalog and transfer
+
+Generated block IDs live in `.notes-app/catalog`, not in Markdown or SQLite. The per-user
+device ID, sequence and identity counter live beside the index. Fingerprints use the
+vault-relative note path, normalized heading path, Comrak node kind, NFC/LF content hash,
+and occurrence rank; authored anchors are not part of that fingerprint. A vault read uses
+provisional IDs and does not mint catalog identities. Explicit edits mint an ID, and app
+edits or moves append identity transitions.
+
+External edits can leave a durable block ID without a current block. The index reports that
+orphan and lists exact candidates matching its authored anchor or normalized content hash.
+One unique candidate elsewhere is marked as a probable move, but the catalog changes only
+after `block_identity_relink` confirms the chosen candidate. Competing fingerprint IDs and
+catalog sequence gaps are reported through `CatalogSyncUpdated`; gaps are retried after a
+short delay. Checkpoints carry a vector clock and compacted identity, alias, schema, device,
+and property state. Each registered active device acknowledges a checkpoint before its
+covered event files can be pruned. Device retirement requires explicit confirmation. A
+retirement records the last sequence the retiring device had seen from the retired one;
+anything the retired device wrote after that is never applied. If it returns, it starts a
+new device ID and writes those events to `.notes-app/catalog/conflicts/` instead of
+publishing them. Restoring a device's local counters from a backup is detected the same
+way (events in the vault above the local sequence): it also starts a new device ID, and the
+old one is retired with every event already in the vault kept.
+
+A fingerprint's heading path is the chain of headings a block sits under (a heading
+includes itself), kept as separate texts, so identical blocks in different sections have
+different fingerprints and deleting one section never hands its identity to the other.
+
+A save, property edit or task toggle is committed by the file write. If recording the
+identities afterwards fails (for example a local catalog gap pauses new events), the
+save still reports `saved`; the failure arrives as an `index_failed` event and the block
+is reviewed by the next reconciliation. `block_identity_dismiss` drops a review the person
+does not want to act on.
+
+The Host API exposes `vault_import` (read-only source, collision-safe copy and per-file
+BLAKE3 checks), `vault_export_obsidian` (visible Markdown only), and
+`vault_backup_workspace` (selected `.notes-app` data with a verified manifest). `.obsidian`
+and other hidden files are preserved by import, while hidden paths are never indexed.
+A copy that does not match its source is removed and listed under `mismatched`; symlinks,
+special files and unreadable entries are listed under `skipped` with the reason.
 
 ## File operations
 

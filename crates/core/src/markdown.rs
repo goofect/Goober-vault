@@ -3,6 +3,7 @@
 //! note contains.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Instant;
 
 use comrak::nodes::NodeValue;
@@ -286,6 +287,10 @@ pub struct Block {
     pub anchor_status: Option<AnchorStatus>,
     /// For headings: the generated location Obsidian links use, e.g. "Intro#Details".
     pub heading_path: Option<String>,
+    /// The headings this block sits under, outermost first (a heading includes itself).
+    /// Kept as separate texts because a heading may itself contain a `#`.
+    #[serde(skip)]
+    pub enclosing_headings: Arc<[String]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -529,6 +534,7 @@ pub fn analyze(source: &str) -> Analysis {
     let mut a = Analysis::default();
     let mut block_index: HashMap<*const comrak::nodes::AstNode<'_>, usize> = HashMap::new();
     let mut headings: Vec<(u8, String, usize)> = Vec::new();
+    let mut enclosing: Arc<[String]> = Arc::from(Vec::new());
     let mut seen_anchor: HashMap<String, ()> = HashMap::new();
     let mut set_anchor = |a: &mut Analysis, i: usize, name: &str| {
         let key = name.to_lowercase();
@@ -654,6 +660,7 @@ pub fn analyze(source: &str) -> Analysis {
                     .collect::<Vec<_>>()
                     .join("#");
                 headings.push((h.level, text, a.blocks.len()));
+                enclosing = headings.iter().map(|(_, t, _)| t.clone()).collect();
                 Some(path)
             } else {
                 None
@@ -688,6 +695,7 @@ pub fn analyze(source: &str) -> Analysis {
                 anchor: None,
                 anchor_status: None,
                 heading_path,
+                enclosing_headings: enclosing.clone(),
             });
             a.text.push('\n');
         }

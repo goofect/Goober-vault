@@ -3,11 +3,12 @@
 //! The catalog is synced with a vault. Device sequence/counter state lives beside the
 //! rebuildable local index, so an index rebuild cannot mint different block identities.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -17,9 +18,29 @@ use unicode_normalization::UnicodeNormalization;
 use crate::{Error, Result};
 
 const FORMAT_VERSION: u32 = 1;
+/// A device checkpoints after this many events or bytes of its own since the last one.
+const CHECKPOINT_EVENTS: u64 = 1_000;
+const CHECKPOINT_BYTES: u64 = 16 * 1024 * 1024;
 /// Prefix of IDs that were derived from a fingerprint and not yet minted.
 pub const PROVISIONAL_PREFIX: &str = "provisional:";
 const CATALOG_DIR: &str = ".notes-app/catalog";
+static CATALOG_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+
+fn operation_lock(state_path: &Path) -> Arc<Mutex<()>> {
+    let filename = state_path.file_name().unwrap_or_default();
+    let parent = state_path.parent().unwrap_or_else(|| Path::new("."));
+    let parent = parent
+        .canonicalize()
+        .unwrap_or_else(|_| parent.to_path_buf());
+    let key = parent.join(filename);
+    CATALOG_LOCKS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap()
+        .entry(key)
+        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .clone()
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogEvent {
@@ -39,7 +60,7 @@ struct DeviceState {
     local_counter: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 pub struct BlockFingerprint {
     pub path: String,
     pub heading_path: Vec<String>,
@@ -56,14 +77,23 @@ impl BlockFingerprint {
         source: &str,
         occurrence_rank: u32,
     ) -> Self {
-        let normalized: String = source
-            .replace("\r\n", "\n")
-            .replace('\r', "\n")
-            .nfc()
-            .collect();
+        let normalized: Cow<'_, str> = if source.is_ascii() && !source.as_bytes().contains(&b'\r') {
+            Cow::Borrowed(source)
+        } else {
+            Cow::Owned(
+                source
+                    .replace("\r\n", "\n")
+                    .replace('\r', "\n")
+                    .nfc()
+                    .collect(),
+            )
+        };
         Self {
-            path: path.nfc().collect(),
-            heading_path: heading_path.iter().map(|s| s.nfc().collect()).collect(),
+            path: normalize_fingerprint_text(path),
+            heading_path: heading_path
+                .iter()
+                .map(|part| normalize_fingerprint_text(part))
+                .collect(),
             kind: kind.to_string(),
             content_hash: blake3::hash(normalized.as_bytes()).to_hex().to_string(),
             occurrence_rank,
@@ -71,9 +101,38 @@ impl BlockFingerprint {
     }
 
     pub(crate) fn key(&self) -> Result<String> {
-        serde_json::to_value(self)
-            .and_then(|value| serde_json::to_string(&value))
-            .map_err(|e| Error::Catalog(e.to_string()))
+        // Keep the sorted key order used by the prior Value-based encoding. These strings
+        // are catalog map keys, so changing their byte representation would break lookup.
+        serde_json::to_string(&self.key_view()).map_err(|e| Error::Catalog(e.to_string()))
+    }
+}
+
+#[derive(Serialize)]
+struct FingerprintKey<'a> {
+    content_hash: &'a str,
+    heading_path: &'a [String],
+    kind: &'a str,
+    occurrence_rank: u32,
+    path: &'a str,
+}
+
+impl BlockFingerprint {
+    fn key_view(&self) -> FingerprintKey<'_> {
+        FingerprintKey {
+            content_hash: &self.content_hash,
+            heading_path: &self.heading_path,
+            kind: &self.kind,
+            occurrence_rank: self.occurrence_rank,
+            path: &self.path,
+        }
+    }
+}
+
+fn normalize_fingerprint_text(text: &str) -> String {
+    if text.is_ascii() {
+        text.to_string()
+    } else {
+        text.nfc().collect()
     }
 }
 
@@ -92,9 +151,42 @@ pub struct AppPropertyEntry {
     pub state: AppPropertyState,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
 pub struct CatalogSyncState {
     pub incomplete_devices: Vec<String>,
+    pub ambiguous_fingerprints: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct CatalogDeviceState {
+    pub device_id: String,
+    pub retired: bool,
+    /// The device this app is running on; it cannot be retired from itself.
+    pub is_local: bool,
+    #[ts(type = "number")]
+    pub last_sequence: u64,
+    pub acknowledged_checkpoints: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CatalogCheckpoint {
+    format_version: u32,
+    vector_clock: BTreeMap<String, u64>,
+    lamport: u64,
+    state: Vec<CatalogEvent>,
+}
+
+struct CatalogRead {
+    events: Vec<CatalogEvent>,
+    tail_events: Vec<CatalogEvent>,
+    /// Events a retired device wrote after the point where it was retired. They are never
+    /// applied; the device reports them in a conflict file when it returns.
+    ignored_events: Vec<CatalogEvent>,
+    sync_state: CatalogSyncState,
+    vector_clock: BTreeMap<String, u64>,
+    lamport: u64,
+    checkpoints: BTreeMap<String, CatalogCheckpoint>,
+    tail_stats: HashMap<String, (u64, u64)>,
 }
 
 /// The local device's serialized event writer. Keep one instance per open vault session.
@@ -104,57 +196,143 @@ pub struct Catalog {
     state: Mutex<DeviceState>,
     events: Mutex<Vec<CatalogEvent>>,
     identities: Mutex<HashMap<String, String>>,
+    ambiguous_identities: Mutex<BTreeSet<String>>,
     pending_identities: Mutex<Vec<Value>>,
     sync_state: Mutex<CatalogSyncState>,
-    operation: Mutex<()>,
+    vector_clock: Mutex<BTreeMap<String, u64>>,
+    lamport: Mutex<u64>,
+    checkpoints: Mutex<BTreeMap<String, CatalogCheckpoint>>,
+    tail_stats: Mutex<HashMap<String, (u64, u64)>>,
+    operation: Arc<Mutex<()>>,
+    /// (events, bytes) since the last checkpoint that trigger the next one.
+    checkpoint_limits: (u64, u64),
 }
 
-fn identity_map_from_events(events: &[CatalogEvent]) -> HashMap<String, String> {
-    let mut identities = HashMap::new();
+fn checkpoint_due(stats: (u64, u64), limits: (u64, u64)) -> bool {
+    stats.0 >= limits.0 || stats.1 >= limits.1
+}
+
+fn identity_candidates_from_events(events: &[CatalogEvent]) -> HashMap<String, BTreeSet<String>> {
+    let mut identities = HashMap::<String, BTreeSet<String>>::new();
     for event in events {
         match event.kind.as_str() {
-            "identity.mint" => {
+            "identity.mint" | "checkpoint.identities" => {
                 if let Some(items) = event.payload.get("identities").and_then(Value::as_array) {
                     for item in items {
                         if let (Some(fingerprint), Some(id)) = (
                             item.get("fingerprint"),
                             item.get("block_id").and_then(Value::as_str),
                         ) {
-                            identities.insert(fingerprint.to_string(), id.to_string());
+                            identities
+                                .entry(fingerprint.to_string())
+                                .or_default()
+                                .insert(id.to_string());
                         }
                     }
                 }
                 if let Some(fingerprint) = event.payload.get("fingerprint") {
-                    identities.insert(fingerprint.to_string(), event.entity.clone());
+                    identities
+                        .entry(fingerprint.to_string())
+                        .or_default()
+                        .insert(event.entity.clone());
                 }
             }
-            "identity.transition" => apply_identity_transition(&mut identities, event),
+            "identity.transition" => {
+                if let Some(transitions) =
+                    event.payload.get("transitions").and_then(Value::as_array)
+                {
+                    for transition in transitions {
+                        if let (Some(from), Some(to), Some(id)) = (
+                            transition.get("from"),
+                            transition.get("to"),
+                            transition.get("block_id").and_then(Value::as_str),
+                        ) {
+                            remove_identity_candidate(&mut identities, &from.to_string(), id);
+                            identities
+                                .entry(to.to_string())
+                                .or_default()
+                                .insert(id.to_string());
+                        }
+                    }
+                } else if let Some(to) = event.payload.get("to") {
+                    if let Some(from) = event.payload.get("from") {
+                        remove_identity_candidate(
+                            &mut identities,
+                            &from.to_string(),
+                            &event.entity,
+                        );
+                    }
+                    identities
+                        .entry(to.to_string())
+                        .or_default()
+                        .insert(event.entity.clone());
+                }
+            }
             _ => {}
         }
     }
+    let aliases = alias_map_from_events(events);
     identities
+        .into_iter()
+        .map(|(fingerprint, candidates)| {
+            let canonical = candidates
+                .into_iter()
+                .map(|id| canonical_alias(&aliases, &id))
+                .collect();
+            (fingerprint, canonical)
+        })
+        .collect()
 }
 
-fn apply_identity_transition(current: &mut HashMap<String, String>, event: &CatalogEvent) {
-    if let Some(transitions) = event.payload.get("transitions").and_then(Value::as_array) {
-        for transition in transitions {
-            if let (Some(from), Some(to), Some(id)) = (
-                transition.get("from"),
-                transition.get("to"),
-                transition.get("block_id").and_then(Value::as_str),
-            ) {
-                current.remove(&from.to_string());
-                current.insert(to.to_string(), id.to_string());
-            }
-        }
-    } else {
-        if let Some(from) = event.payload.get("from") {
-            current.remove(&from.to_string());
-        }
-        if let Some(to) = event.payload.get("to") {
-            current.insert(to.to_string(), event.entity.clone());
+fn alias_map_from_events(events: &[CatalogEvent]) -> HashMap<String, String> {
+    let mut aliases = HashMap::new();
+    for event in events.iter().filter(|event| event.kind == "alias.add") {
+        if let Some(canonical) = event.payload.get("canonical_id").and_then(Value::as_str) {
+            aliases.insert(event.entity.clone(), canonical.to_string());
         }
     }
+    aliases
+}
+
+fn canonical_alias(aliases: &HashMap<String, String>, id: &str) -> String {
+    let mut current = id.to_string();
+    let mut seen = BTreeSet::new();
+    while let Some(next) = aliases.get(&current) {
+        if !seen.insert(current.clone()) {
+            break;
+        }
+        current = next.clone();
+    }
+    current
+}
+
+fn remove_identity_candidate(
+    identities: &mut HashMap<String, BTreeSet<String>>,
+    fingerprint: &str,
+    block_id: &str,
+) {
+    if let Some(candidates) = identities.get_mut(fingerprint) {
+        candidates.remove(block_id);
+        if candidates.is_empty() {
+            identities.remove(fingerprint);
+        }
+    }
+}
+
+fn identity_map_from_events(events: &[CatalogEvent]) -> HashMap<String, String> {
+    identity_candidates_from_events(events)
+        .into_iter()
+        .filter_map(|(fingerprint, ids)| {
+            (ids.len() == 1).then(|| (fingerprint, ids.into_iter().next().unwrap()))
+        })
+        .collect()
+}
+
+fn ambiguous_identity_keys(events: &[CatalogEvent]) -> BTreeSet<String> {
+    identity_candidates_from_events(events)
+        .into_iter()
+        .filter_map(|(fingerprint, ids)| (ids.len() > 1).then_some(fingerprint))
+        .collect()
 }
 
 fn io_error(path: &Path, source: io::Error) -> Error {
@@ -215,6 +393,7 @@ fn ensure_vault_dir(root: &Path, relative: &Path) -> Result<PathBuf> {
 }
 
 fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    crate::write_token::issue_bytes(path, bytes);
     let mut f = OpenOptions::new().write(true).create_new(true).open(path)?;
     f.write_all(bytes)?;
     f.sync_all()?;
@@ -226,6 +405,7 @@ fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    crate::write_token::issue_bytes(path, bytes);
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("path has no parent directory"))?;
@@ -250,16 +430,125 @@ fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     result
 }
 
-fn read_events(root: &Path) -> Result<(Vec<CatalogEvent>, CatalogSyncState)> {
+fn checkpoint_hash(vector_clock: &BTreeMap<String, u64>) -> Result<String> {
+    let bytes = serde_json::to_vec(vector_clock).map_err(|e| Error::Catalog(e.to_string()))?;
+    Ok(blake3::hash(&bytes).to_hex().to_string())
+}
+
+fn clock_dominates(a: &BTreeMap<String, u64>, b: &BTreeMap<String, u64>) -> bool {
+    b.iter()
+        .all(|(device, sequence)| a.get(device).copied().unwrap_or_default() >= *sequence)
+}
+
+fn maximal_checkpoint_hashes(checkpoints: &BTreeMap<String, CatalogCheckpoint>) -> Vec<String> {
+    checkpoints
+        .iter()
+        .filter(|(hash, checkpoint)| {
+            !checkpoints.iter().any(|(other_hash, other)| {
+                other_hash != *hash
+                    && clock_dominates(&other.vector_clock, &checkpoint.vector_clock)
+                    && other.vector_clock != checkpoint.vector_clock
+            })
+        })
+        .map(|(hash, _)| hash.clone())
+        .collect()
+}
+
+fn compact_checkpoint_state(events: &[CatalogEvent]) -> Result<Vec<CatalogEvent>> {
+    let identities = identity_candidates_from_events(events)
+        .into_iter()
+        .collect::<BTreeMap<_, _>>();
+    let entries = identities
+        .into_iter()
+        .flat_map(|(fingerprint, block_ids)| {
+            let fingerprint = serde_json::from_str::<Value>(&fingerprint);
+            block_ids.into_iter().map(move |block_id| {
+                fingerprint.as_ref().map(|fingerprint| {
+                    serde_json::json!({"fingerprint":fingerprint,"block_id":block_id})
+                }).map_err(|error| Error::Catalog(error.to_string()))
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut state = Vec::new();
+    if !entries.is_empty() {
+        state.push(CatalogEvent {
+            format_version: FORMAT_VERSION,
+            device_id: "checkpoint".into(),
+            sequence: 0,
+            lamport: 0,
+            kind: "checkpoint.identities".into(),
+            entity: "blocks".into(),
+            payload: serde_json::json!({"identities":entries}),
+        });
+    }
+
+    let mut property_keys = BTreeSet::new();
+    for event in events
+        .iter()
+        .filter(|event| matches!(event.kind.as_str(), "property.set" | "property.resolve"))
+    {
+        if let Some(key) = event.payload.get("key").and_then(Value::as_str) {
+            property_keys.insert((event.entity.clone(), key.to_string()));
+        }
+    }
+    for (entity, key) in property_keys {
+        state.extend(property_heads_from_events(events, &entity, &key));
+    }
+
+    // These event kinds already represent compact current state or small immutable graphs.
+    // Keeping them preserves device acknowledgements, schema ancestry and future event kinds.
+    state.extend(
+        events
+            .iter()
+            .filter(|event| {
+                !matches!(
+                    event.kind.as_str(),
+                    "identity.mint"
+                        | "identity.transition"
+                        | "checkpoint.identities"
+                        | "property.set"
+                        | "property.resolve"
+                )
+            })
+            .cloned(),
+    );
+
+    let mut seen = BTreeSet::new();
+    state.retain(|event| {
+        let id = if event.sequence == 0 {
+            format!("{}:{}:{}", event.device_id, event.kind, event.entity)
+        } else {
+            format!("{}:{}", event.device_id, event.sequence)
+        };
+        seen.insert(id)
+    });
+    state.sort_by(|a, b| {
+        a.lamport
+            .cmp(&b.lamport)
+            .then_with(|| a.device_id.cmp(&b.device_id))
+            .then_with(|| a.sequence.cmp(&b.sequence))
+    });
+    Ok(state)
+}
+
+fn read_catalog(root: &Path) -> Result<CatalogRead> {
     let Some(dir) = checked_vault_dir(root, Path::new(CATALOG_DIR))? else {
-        return Ok((
-            Vec::new(),
-            CatalogSyncState {
+        return Ok(CatalogRead {
+            events: Vec::new(),
+            tail_events: Vec::new(),
+            ignored_events: Vec::new(),
+            sync_state: CatalogSyncState {
                 incomplete_devices: Vec::new(),
+                ambiguous_fingerprints: Vec::new(),
             },
-        ));
+            vector_clock: BTreeMap::new(),
+            lamport: 0,
+            checkpoints: BTreeMap::new(),
+            tail_stats: HashMap::new(),
+        });
     };
-    let mut events = Vec::new();
+    let mut sequence_files_by_device = BTreeMap::<String, BTreeMap<u64, PathBuf>>::new();
+    let mut checkpoints = BTreeMap::<String, CatalogCheckpoint>::new();
     let mut incomplete = BTreeSet::new();
     let entries = match fs::read_dir(&dir) {
         Ok(entries) => entries,
@@ -276,7 +565,6 @@ fn read_events(root: &Path) -> Result<(Vec<CatalogEvent>, CatalogSyncState)> {
             continue;
         }
         let device_id = device_entry.file_name().to_string_lossy().into_owned();
-        let mut sequence_files = BTreeMap::<u64, PathBuf>::new();
         for file in fs::read_dir(&device_path).map_err(|e| io_error(&device_path, e))? {
             let file = file.map_err(|e| io_error(&device_path, e))?;
             let path = file.path();
@@ -284,19 +572,78 @@ fn read_events(root: &Path) -> Result<(Vec<CatalogEvent>, CatalogSyncState)> {
                 continue;
             }
             let name = file.file_name().to_string_lossy().into_owned();
-            if let Some(n) = name.strip_suffix(".json")
+            if let Some(hash) = name
+                .strip_prefix("checkpoint-")
+                .and_then(|name| name.strip_suffix(".json"))
+            {
+                let bytes = fs::read(&path).map_err(|e| io_error(&path, e))?;
+                let checkpoint: CatalogCheckpoint = match serde_json::from_slice(&bytes) {
+                    Ok(checkpoint) => checkpoint,
+                    Err(_) => {
+                        incomplete.insert(device_id.clone());
+                        continue;
+                    }
+                };
+                if checkpoint.format_version != FORMAT_VERSION
+                    || checkpoint_hash(&checkpoint.vector_clock)? != hash
+                {
+                    incomplete.insert(device_id.clone());
+                    continue;
+                }
+                if let Some(existing) = checkpoints.get(hash) {
+                    let old = serde_json::to_vec(existing)
+                        .map_err(|error| Error::Catalog(error.to_string()))?;
+                    let new = serde_json::to_vec(&checkpoint)
+                        .map_err(|error| Error::Catalog(error.to_string()))?;
+                    if old != new {
+                        return Err(Error::Catalog(format!(
+                            "conflicting catalog checkpoints for clock {hash}"
+                        )));
+                    }
+                } else {
+                    checkpoints.insert(hash.to_string(), checkpoint);
+                }
+            } else if let Some(n) = name.strip_suffix(".json")
                 && let Ok(sequence) = n.parse::<u64>()
                 && sequence > 0
             {
-                sequence_files.insert(sequence, path);
+                sequence_files_by_device
+                    .entry(device_id.clone())
+                    .or_default()
+                    .insert(sequence, path);
             }
         }
-        for (expected, (sequence, path)) in (1u64..).zip(sequence_files) {
-            if sequence != expected {
+    }
+
+    let maximal = maximal_checkpoint_hashes(&checkpoints)
+        .iter()
+        .filter_map(|hash| checkpoints.get(hash))
+        .collect::<Vec<_>>();
+    let mut vector_clock = BTreeMap::<String, u64>::new();
+    let mut lamport = 0u64;
+    let mut base_state = Vec::new();
+    for checkpoint in maximal {
+        lamport = lamport.max(checkpoint.lamport);
+        for (device, sequence) in &checkpoint.vector_clock {
+            vector_clock
+                .entry(device.clone())
+                .and_modify(|current| *current = (*current).max(*sequence))
+                .or_insert(*sequence);
+        }
+        base_state.extend(checkpoint.state.iter().cloned());
+    }
+    let mut events = compact_checkpoint_state(&base_state)?;
+    let mut tail_events = Vec::new();
+    let mut tail_stats = HashMap::<String, (u64, u64)>::new();
+    for (device_id, sequence_files) in sequence_files_by_device {
+        let base = vector_clock.get(&device_id).copied().unwrap_or_default();
+        let mut expected = base.saturating_add(1);
+        for (sequence, path) in sequence_files.range((base.saturating_add(1))..) {
+            if *sequence != expected {
                 incomplete.insert(device_id.clone());
                 break;
             }
-            let bytes = fs::read(&path).map_err(|e| io_error(&path, e))?;
+            let bytes = fs::read(path).map_err(|e| io_error(path, e))?;
             let event: CatalogEvent = match serde_json::from_slice(&bytes) {
                 Ok(event) => event,
                 Err(_) => {
@@ -306,14 +653,21 @@ fn read_events(root: &Path) -> Result<(Vec<CatalogEvent>, CatalogSyncState)> {
             };
             if event.format_version != FORMAT_VERSION
                 || event.device_id != device_id
-                || event.sequence != sequence
+                || event.sequence != *sequence
             {
                 return Err(Error::Catalog(format!(
                     "invalid event identity in {}",
                     path.display()
                 )));
             }
+            let stats = tail_stats.entry(device_id.clone()).or_default();
+            stats.0 += 1;
+            stats.1 += bytes.len() as u64;
+            tail_events.push(event.clone());
+            lamport = lamport.max(event.lamport);
             events.push(event);
+            vector_clock.insert(device_id.clone(), *sequence);
+            expected = expected.saturating_add(1);
         }
     }
     events.sort_by(|a, b| {
@@ -322,29 +676,110 @@ fn read_events(root: &Path) -> Result<(Vec<CatalogEvent>, CatalogSyncState)> {
             .then_with(|| a.device_id.cmp(&b.device_id))
             .then_with(|| a.sequence.cmp(&b.sequence))
     });
-    Ok((
+    let cutoffs = retirement_cutoffs(&events);
+    let mut ignored_events = Vec::new();
+    if !cutoffs.is_empty() {
+        let after_retirement = |event: &CatalogEvent| {
+            cutoffs
+                .get(&event.device_id)
+                .is_some_and(|cutoff| event.sequence > *cutoff)
+        };
+        ignored_events = events
+            .iter()
+            .filter(|event| after_retirement(event))
+            .cloned()
+            .collect();
+        events.retain(|event| !after_retirement(event));
+        tail_events.retain(|event| !after_retirement(event));
+    }
+    let ambiguous_fingerprints = ambiguous_identity_keys(&events).into_iter().collect();
+    Ok(CatalogRead {
         events,
-        CatalogSyncState {
+        tail_events,
+        ignored_events,
+        sync_state: CatalogSyncState {
             incomplete_devices: incomplete.into_iter().collect(),
+            ambiguous_fingerprints,
         },
-    ))
+        vector_clock,
+        lamport,
+        checkpoints,
+        tail_stats,
+    })
+}
+
+/// The last sequence of a retired device that the retiring device had seen. Anything the
+/// retired device wrote beyond it was never published to the others.
+fn retirement_cutoffs(events: &[CatalogEvent]) -> HashMap<String, u64> {
+    let mut cutoffs = HashMap::<String, u64>::new();
+    for event in events.iter().filter(|event| event.kind == "device.retire") {
+        if let Some(last) = event.payload.get("last_sequence").and_then(Value::as_u64) {
+            cutoffs
+                .entry(event.entity.clone())
+                .and_modify(|cutoff| *cutoff = (*cutoff).min(last))
+                .or_insert(last);
+        }
+    }
+    cutoffs
+}
+
+fn property_heads_from_events(
+    events: &[CatalogEvent],
+    entity: &str,
+    key: &str,
+) -> Vec<CatalogEvent> {
+    let mut by_id = BTreeMap::<String, CatalogEvent>::new();
+    let mut superseded = BTreeSet::<String>::new();
+    for event in events {
+        if event.entity != entity
+            || event.payload.get("key").and_then(Value::as_str) != Some(key)
+            || !matches!(event.kind.as_str(), "property.set" | "property.resolve")
+        {
+            continue;
+        }
+        let id = format!("{}:{}", event.device_id, event.sequence);
+        if let Some(parents) = event
+            .payload
+            .get("parents")
+            .or_else(|| event.payload.get("resolves"))
+            .and_then(Value::as_array)
+        {
+            superseded.extend(parents.iter().filter_map(Value::as_str).map(str::to_string));
+        }
+        by_id.insert(id, event.clone());
+    }
+    by_id
+        .into_iter()
+        .filter_map(|(id, event)| (!superseded.contains(&id)).then_some(event))
+        .collect()
+}
+
+fn has_checkpoint_ack(events: &[CatalogEvent], device_id: &str, checkpoint_hash: &str) -> bool {
+    events.iter().any(|event| {
+        event.kind == "device.ack"
+            && event.device_id == device_id
+            && event.entity == checkpoint_hash
+    })
 }
 
 fn last_local_counter(events: &[CatalogEvent], device_id: &str) -> u64 {
     events
         .iter()
-        .filter(|e| e.device_id == device_id && e.kind == "identity.mint")
+        .filter(|e| {
+            (e.device_id == device_id && e.kind == "identity.mint")
+                || e.kind == "checkpoint.identities"
+        })
         .flat_map(|e| {
             let mut counters = Vec::new();
             if let Some(counter) = e.payload.get("counter").and_then(Value::as_u64) {
                 counters.push(counter);
             }
             if let Some(items) = e.payload.get("identities").and_then(Value::as_array) {
-                counters.extend(
-                    items
-                        .iter()
-                        .filter_map(|v| v.get("counter").and_then(Value::as_u64)),
-                );
+                counters.extend(items.iter().filter_map(|v| {
+                    let block_id = v.get("block_id").and_then(Value::as_str)?;
+                    let prefix = format!("{device_id}:");
+                    block_id.strip_prefix(&prefix)?.parse::<u64>().ok()
+                }));
             }
             counters
         })
@@ -353,10 +788,40 @@ fn last_local_counter(events: &[CatalogEvent], device_id: &str) -> u64 {
 }
 
 impl Catalog {
+    fn from_read(
+        vault_root: &Path,
+        state_path: &Path,
+        state: DeviceState,
+        read: CatalogRead,
+        operation: Arc<Mutex<()>>,
+    ) -> Self {
+        let identities = identity_map_from_events(&read.events);
+        let ambiguous_identities = ambiguous_identity_keys(&read.events);
+        let lamport = read.lamport;
+        Self {
+            vault_root: vault_root.to_path_buf(),
+            state_path: state_path.to_path_buf(),
+            state: Mutex::new(state),
+            events: Mutex::new(read.events),
+            identities: Mutex::new(identities),
+            ambiguous_identities: Mutex::new(ambiguous_identities),
+            pending_identities: Mutex::new(Vec::new()),
+            sync_state: Mutex::new(read.sync_state),
+            vector_clock: Mutex::new(read.vector_clock),
+            lamport: Mutex::new(lamport),
+            checkpoints: Mutex::new(read.checkpoints),
+            tail_stats: Mutex::new(read.tail_stats),
+            operation,
+            checkpoint_limits: (CHECKPOINT_EVENTS, CHECKPOINT_BYTES),
+        }
+    }
+
     /// Opens the synced catalog and local device state. `state_path` belongs beside the
     /// per-user index, outside the vault.
     pub fn open(vault_root: &Path, state_path: &Path) -> Result<Self> {
-        let (all_events, sync_state) = read_events(vault_root)?;
+        let operation = operation_lock(state_path);
+        let _writer = operation.lock().unwrap();
+        let read = read_catalog(vault_root)?;
         let stored: Option<DeviceState> = match fs::read(state_path) {
             Ok(bytes) => Some(serde_json::from_slice(&bytes).map_err(|e| {
                 Error::Catalog(format!(
@@ -373,36 +838,49 @@ impl Catalog {
             last_sequence: 0,
             local_counter: 0,
         });
-        let local: Vec<_> = all_events
+        let local_sequence = read
+            .vector_clock
+            .get(&state.device_id)
+            .copied()
+            .unwrap_or_default();
+        let local_unpublished: Vec<_> = read
+            .tail_events
             .iter()
-            .filter(|e| e.device_id == state.device_id)
+            .filter(|event| {
+                event.device_id == state.device_id && event.sequence > state.last_sequence
+            })
             .collect();
-        let max_sequence = local.iter().map(|e| e.sequence).max().unwrap_or(0);
-        if max_sequence > state.last_sequence {
+        let retired = read
+            .events
+            .iter()
+            .any(|event| event.kind == "device.retire" && event.entity == state.device_id);
+        if retired || local_sequence > state.last_sequence {
             // A single event can be ahead when a process stopped after the immutable event
             // reached disk but before its local counter file was replaced. Repair that
             // narrow crash window; multiple unpublished events indicate a restored backup.
-            if max_sequence == state.last_sequence + 1
-                && local
-                    .iter()
-                    .filter(|e| e.sequence > state.last_sequence)
-                    .count()
-                    == 1
+            if !retired
+                && state.last_sequence.checked_add(1) == Some(local_sequence)
+                && local_unpublished.len() == 1
             {
-                state.last_sequence = max_sequence;
+                state.last_sequence = local_sequence;
                 state.local_counter = state
                     .local_counter
-                    .max(last_local_counter(&all_events, &state.device_id));
+                    .max(last_local_counter(&read.events, &state.device_id));
                 let bytes =
                     serde_json::to_vec(&state).map_err(|e| Error::Catalog(e.to_string()))?;
                 replace_file(state_path, &bytes).map_err(|e| io_error(state_path, e))?;
             } else {
                 let old_device = state.device_id.clone();
-                let unpublished: Vec<_> = local
-                    .iter()
-                    .filter(|e| e.sequence > state.last_sequence)
-                    .map(|e| (*e).clone())
-                    .collect();
+                let mut unpublished: Vec<CatalogEvent> =
+                    local_unpublished.into_iter().cloned().collect();
+                // A retired device's later events were never accepted: keep them for the
+                // person to look at instead of publishing them under a new identity.
+                unpublished.extend(
+                    read.ignored_events
+                        .iter()
+                        .filter(|event| event.device_id == old_device)
+                        .cloned(),
+                );
                 if !unpublished.is_empty() {
                     let report_dir =
                         ensure_vault_dir(vault_root, &Path::new(CATALOG_DIR).join("conflicts"))?;
@@ -417,16 +895,8 @@ impl Catalog {
                     last_sequence: 0,
                     local_counter: 0,
                 };
-                let catalog = Self {
-                    vault_root: vault_root.to_path_buf(),
-                    state_path: state_path.to_path_buf(),
-                    state: Mutex::new(state),
-                    identities: Mutex::new(identity_map_from_events(&all_events)),
-                    events: Mutex::new(all_events),
-                    pending_identities: Mutex::new(Vec::new()),
-                    sync_state: Mutex::new(sync_state),
-                    operation: Mutex::new(()),
-                };
+                let catalog =
+                    Self::from_read(vault_root, state_path, state, read, operation.clone());
                 catalog.persist_state()?;
                 catalog.append(
                     "device.register",
@@ -436,21 +906,15 @@ impl Catalog {
                 catalog.append(
                     "device.retire",
                     &old_device,
-                    serde_json::json!({"reason":"device state restored from backup"}),
+                    serde_json::json!({
+                        "reason":"device state restored from backup",
+                        "last_sequence": local_sequence
+                    }),
                 )?;
                 return Ok(catalog);
             }
         }
-        let catalog = Self {
-            vault_root: vault_root.to_path_buf(),
-            state_path: state_path.to_path_buf(),
-            state: Mutex::new(state),
-            identities: Mutex::new(identity_map_from_events(&all_events)),
-            events: Mutex::new(all_events),
-            pending_identities: Mutex::new(Vec::new()),
-            sync_state: Mutex::new(sync_state),
-            operation: Mutex::new(()),
-        };
+        let catalog = Self::from_read(vault_root, state_path, state, read, operation.clone());
         catalog.persist_state()?;
         Ok(catalog)
     }
@@ -469,6 +933,327 @@ impl Catalog {
         self.sync_state.lock().unwrap().clone()
     }
 
+    /// Stable digest used by the rebuildable index to notice identity transitions and
+    /// aliases even when note bytes did not change.
+    pub fn identity_state_hash(&self) -> Result<String> {
+        let events = self.events.lock().unwrap().clone();
+        let identities = identity_candidates_from_events(&events)
+            .into_iter()
+            .collect::<BTreeMap<_, _>>();
+        let aliases = alias_map_from_events(&events)
+            .into_iter()
+            .collect::<BTreeMap<_, _>>();
+        let bytes = serde_json::to_vec(&(identities, aliases))
+            .map_err(|error| Error::Catalog(error.to_string()))?;
+        Ok(blake3::hash(&bytes).to_hex().to_string())
+    }
+
+    /// Fingerprints associated with each durable ID, including IDs folded through aliases.
+    /// The index uses this when it needs to review a block that disappeared externally.
+    pub fn identity_fingerprints_by_id(
+        &self,
+        relevant_ids: &HashSet<String>,
+    ) -> Result<HashMap<String, Vec<BlockFingerprint>>> {
+        if relevant_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let events = self.events.lock().unwrap().clone();
+        let aliases = alias_map_from_events(&events);
+        let identities = self.identities.lock().unwrap();
+        let mut requested_by_root = HashMap::<String, Vec<String>>::new();
+        for requested in relevant_ids {
+            requested_by_root
+                .entry(canonical_alias(&aliases, requested))
+                .or_default()
+                .push(requested.clone());
+        }
+        let mut by_id = HashMap::<String, Vec<BlockFingerprint>>::new();
+        for (encoded, id) in identities.iter() {
+            let canonical = canonical_alias(&aliases, id);
+            let Some(requested) = requested_by_root.get(&canonical) else {
+                continue;
+            };
+            let fingerprint: BlockFingerprint =
+                serde_json::from_str(encoded).map_err(|e| Error::Catalog(e.to_string()))?;
+            by_id
+                .entry(canonical.clone())
+                .or_default()
+                .push(fingerprint.clone());
+            for raw_id in requested {
+                by_id
+                    .entry(raw_id.clone())
+                    .or_default()
+                    .push(fingerprint.clone());
+            }
+        }
+        for fingerprints in by_id.values_mut() {
+            fingerprints.sort_by(|a, b| {
+                a.path
+                    .cmp(&b.path)
+                    .then_with(|| a.heading_path.cmp(&b.heading_path))
+                    .then_with(|| a.kind.cmp(&b.kind))
+                    .then_with(|| a.content_hash.cmp(&b.content_hash))
+                    .then_with(|| a.occurrence_rank.cmp(&b.occurrence_rank))
+            });
+            fingerprints.dedup();
+        }
+        Ok(by_id)
+    }
+
+    pub fn devices(&self) -> Vec<CatalogDeviceState> {
+        let events = self.events.lock().unwrap().clone();
+        let vector_clock = self.vector_clock.lock().unwrap().clone();
+        let mut registered = BTreeSet::new();
+        let mut retired = BTreeSet::new();
+        let mut acknowledgements = BTreeMap::<String, BTreeSet<String>>::new();
+        for event in &events {
+            match event.kind.as_str() {
+                "device.register" => {
+                    registered.insert(event.entity.clone());
+                }
+                "device.retire" => {
+                    retired.insert(event.entity.clone());
+                }
+                "device.ack" => {
+                    acknowledgements
+                        .entry(event.device_id.clone())
+                        .or_default()
+                        .insert(event.entity.clone());
+                }
+                _ => {}
+            }
+        }
+        let local = self.device_id();
+        registered
+            .into_iter()
+            .map(|device_id| CatalogDeviceState {
+                last_sequence: vector_clock.get(&device_id).copied().unwrap_or_default(),
+                retired: retired.contains(&device_id),
+                is_local: device_id == local,
+                acknowledged_checkpoints: acknowledgements
+                    .remove(&device_id)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect(),
+                device_id,
+            })
+            .collect()
+    }
+
+    /// A device retirement is an explicit action; callers should invoke it only after
+    /// showing the confirmation step to the user.
+    pub fn retire_device(&self, device_id: &str, confirmed: bool) -> Result<()> {
+        if !confirmed {
+            return Err(Error::Catalog("device retirement was not confirmed".into()));
+        }
+        let _operation = self.operation.lock().unwrap();
+        self.refresh_locked()?;
+        let local = self.device_id();
+        if local == device_id {
+            return Err(Error::Catalog("a device cannot retire itself".into()));
+        }
+        let active = self
+            .devices()
+            .into_iter()
+            .any(|device| device.device_id == device_id && !device.retired);
+        if !active {
+            return Err(Error::Catalog(format!("device {device_id} is not active")));
+        }
+        let last_sequence = self
+            .vector_clock
+            .lock()
+            .unwrap()
+            .get(device_id)
+            .copied()
+            .unwrap_or_default();
+        self.append(
+            "device.retire",
+            device_id,
+            serde_json::json!({"reason":"retired by user","last_sequence":last_sequence}),
+        )?;
+        self.refresh_locked()?;
+        self.prune_acked_events()
+    }
+
+    /// Creates a checkpoint immediately. Normal writes checkpoint after 1,000 local
+    /// events or 16 MiB since the last checkpoint, whichever comes first.
+    pub fn checkpoint_now(&self) -> Result<String> {
+        let _operation = self.operation.lock().unwrap();
+        self.create_checkpoint_locked()
+    }
+
+    pub fn acknowledge_checkpoint(&self, checkpoint_hash: &str) -> Result<()> {
+        let _operation = self.operation.lock().unwrap();
+        self.refresh_locked()?;
+        if !self
+            .checkpoints
+            .lock()
+            .unwrap()
+            .contains_key(checkpoint_hash)
+        {
+            return Err(Error::Catalog(format!(
+                "unknown catalog checkpoint {checkpoint_hash}"
+            )));
+        }
+        let device_id = self.device_id();
+        if !has_checkpoint_ack(&self.events.lock().unwrap(), &device_id, checkpoint_hash) {
+            self.append(
+                "device.ack",
+                checkpoint_hash,
+                serde_json::json!({"checkpoint":checkpoint_hash}),
+            )?;
+        }
+        self.prune_acked_events()
+    }
+
+    fn maybe_checkpoint_locked(&self) -> Result<()> {
+        let device_id = self.device_id();
+        let stats = self
+            .tail_stats
+            .lock()
+            .unwrap()
+            .get(&device_id)
+            .copied()
+            .unwrap_or_default();
+        if checkpoint_due(stats, self.checkpoint_limits) {
+            self.create_checkpoint_locked()?;
+        }
+        Ok(())
+    }
+
+    fn create_checkpoint_locked(&self) -> Result<String> {
+        self.refresh_locked()?;
+        let device_id = self.device_id();
+        let registered = self
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|event| event.kind == "device.register" && event.entity == device_id);
+        if !registered {
+            self.append_raw("device.register", &device_id, serde_json::json!({}))?;
+        }
+        let vector_clock = self.vector_clock.lock().unwrap().clone();
+        let hash = checkpoint_hash(&vector_clock)?;
+        let state = compact_checkpoint_state(&self.events.lock().unwrap())?;
+        let checkpoint = CatalogCheckpoint {
+            format_version: FORMAT_VERSION,
+            vector_clock: vector_clock.clone(),
+            lamport: *self.lamport.lock().unwrap(),
+            state,
+        };
+        let directory =
+            ensure_vault_dir(&self.vault_root, &Path::new(CATALOG_DIR).join(&device_id))?;
+        let path = directory.join(format!("checkpoint-{hash}.json"));
+        let bytes = serde_json::to_vec(&checkpoint).map_err(|e| Error::Catalog(e.to_string()))?;
+        crate::write_token::issue_bytes(&path, &bytes);
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut file) => {
+                file.write_all(&bytes).map_err(|e| io_error(&path, e))?;
+                file.sync_all().map_err(|e| io_error(&path, e))?;
+                #[cfg(unix)]
+                File::open(&directory)
+                    .and_then(|dir| dir.sync_all())
+                    .map_err(|e| io_error(&directory, e))?;
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                let existing = fs::read(&path).map_err(|e| io_error(&path, e))?;
+                if existing != bytes {
+                    return Err(Error::Catalog(format!(
+                        "checkpoint hash collision at {}",
+                        path.display()
+                    )));
+                }
+            }
+            Err(error) => return Err(io_error(&path, error)),
+        }
+        self.checkpoints
+            .lock()
+            .unwrap()
+            .insert(hash.clone(), checkpoint);
+        {
+            let mut stats = self.tail_stats.lock().unwrap();
+            for device in vector_clock.keys() {
+                stats.insert(device.clone(), (0, 0));
+            }
+        }
+        if !has_checkpoint_ack(&self.events.lock().unwrap(), &device_id, &hash) {
+            self.append_raw("device.ack", &hash, serde_json::json!({"checkpoint":hash}))?;
+        }
+        self.prune_acked_events()?;
+        Ok(hash)
+    }
+
+    fn prune_acked_events(&self) -> Result<()> {
+        let events = self.events.lock().unwrap().clone();
+        let mut registered = BTreeSet::new();
+        let mut retired = BTreeSet::new();
+        for event in &events {
+            match event.kind.as_str() {
+                "device.register" => {
+                    registered.insert(event.entity.clone());
+                }
+                "device.retire" => {
+                    retired.insert(event.entity.clone());
+                }
+                _ => {}
+            }
+        }
+        registered.retain(|device| !retired.contains(device));
+        if registered.is_empty() {
+            return Ok(());
+        }
+        let checkpoints = self.checkpoints.lock().unwrap().clone();
+        for (hash, checkpoint) in checkpoints {
+            let acknowledged_by_all = registered
+                .iter()
+                .all(|device| has_checkpoint_ack(&events, device, &hash));
+            if !acknowledged_by_all {
+                continue;
+            }
+            for (device_id, covered) in checkpoint.vector_clock {
+                let Some(device_dir) =
+                    checked_vault_dir(&self.vault_root, &Path::new(CATALOG_DIR).join(&device_id))?
+                else {
+                    continue;
+                };
+                let entries = fs::read_dir(&device_dir).map_err(|e| io_error(&device_dir, e))?;
+                let mut removed = false;
+                for entry in entries {
+                    let entry = entry.map_err(|e| io_error(&device_dir, e))?;
+                    if !entry
+                        .file_type()
+                        .map_err(|e| io_error(&entry.path(), e))?
+                        .is_file()
+                    {
+                        continue;
+                    }
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    let Some(sequence) = name
+                        .strip_suffix(".json")
+                        .and_then(|name| name.parse::<u64>().ok())
+                    else {
+                        continue;
+                    };
+                    if sequence <= covered {
+                        crate::write_token::issue_absent(&entry.path());
+                        fs::remove_file(entry.path()).map_err(|e| io_error(&entry.path(), e))?;
+                        removed = true;
+                    }
+                }
+                #[cfg(unix)]
+                if removed {
+                    File::open(&device_dir)
+                        .and_then(|dir| dir.sync_all())
+                        .map_err(|e| io_error(&device_dir, e))?;
+                }
+                #[cfg(not(unix))]
+                let _ = removed;
+            }
+        }
+        Ok(())
+    }
+
     pub fn events(&self) -> Vec<CatalogEvent> {
         self.events.lock().unwrap().clone()
     }
@@ -476,12 +1261,45 @@ impl Catalog {
     /// Reloads synced event files. Each device contributes only its contiguous prefix.
     pub fn refresh(&self) -> Result<CatalogSyncState> {
         let _operation = self.operation.lock().unwrap();
+        self.refresh_locked()
+    }
+
+    fn refresh_locked(&self) -> Result<CatalogSyncState> {
         self.flush_identity_mints_locked()?;
-        let (events, state) = read_events(&self.vault_root)?;
-        *self.identities.lock().unwrap() = identity_map_from_events(&events);
-        *self.events.lock().unwrap() = events;
-        *self.sync_state.lock().unwrap() = state.clone();
-        Ok(state)
+        match fs::read(&self.state_path) {
+            Ok(bytes) => {
+                let state: DeviceState = serde_json::from_slice(&bytes).map_err(|e| {
+                    Error::Catalog(format!(
+                        "invalid local device state {}: {e}",
+                        self.state_path.display()
+                    ))
+                })?;
+                *self.state.lock().unwrap() = state;
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(io_error(&self.state_path, error)),
+        }
+        let read = read_catalog(&self.vault_root)?;
+        let maximal = maximal_checkpoint_hashes(&read.checkpoints);
+        let sync_state = read.sync_state.clone();
+        *self.lamport.lock().unwrap() = read.lamport;
+        *self.identities.lock().unwrap() = identity_map_from_events(&read.events);
+        *self.ambiguous_identities.lock().unwrap() = ambiguous_identity_keys(&read.events);
+        *self.events.lock().unwrap() = read.events;
+        *self.sync_state.lock().unwrap() = read.sync_state;
+        *self.vector_clock.lock().unwrap() = read.vector_clock;
+        *self.checkpoints.lock().unwrap() = read.checkpoints;
+        *self.tail_stats.lock().unwrap() = read.tail_stats;
+
+        let device_id = self.device_id();
+        for hash in maximal {
+            let acked = has_checkpoint_ack(&self.events.lock().unwrap(), &device_id, &hash);
+            if !acked {
+                self.append("device.ack", &hash, serde_json::json!({"checkpoint":hash}))?;
+            }
+        }
+        self.prune_acked_events()?;
+        Ok(sync_state)
     }
 
     fn append(&self, kind: &str, entity: &str, payload: Value) -> Result<CatalogEvent> {
@@ -494,9 +1312,17 @@ impl Catalog {
                 .iter()
                 .any(|event| event.device_id == device_id && event.kind == "device.register");
             if !registered {
-                self.append("device.register", &device_id, serde_json::json!({}))?;
+                self.append_raw("device.register", &device_id, serde_json::json!({}))?;
             }
         }
+        let event = self.append_raw(kind, entity, payload)?;
+        if !matches!(kind, "device.register" | "device.ack") {
+            self.maybe_checkpoint_locked()?;
+        }
+        Ok(event)
+    }
+
+    fn append_raw(&self, kind: &str, entity: &str, payload: Value) -> Result<CatalogEvent> {
         let local_counter = payload
             .get("counter_end")
             .and_then(Value::as_u64)
@@ -514,16 +1340,16 @@ impl Catalog {
                 "local device catalog has a sequence gap; event creation is paused".into(),
             ));
         }
-        let sequence = state.last_sequence + 1;
+        let sequence = state
+            .last_sequence
+            .checked_add(1)
+            .ok_or_else(|| Error::Catalog("device sequence exhausted".into()))?;
         let lamport = self
-            .events
+            .lamport
             .lock()
             .unwrap()
-            .iter()
-            .map(|e| e.lamport)
-            .max()
-            .unwrap_or(0)
-            + 1;
+            .checked_add(1)
+            .ok_or_else(|| Error::Catalog("catalog Lamport clock exhausted".into()))?;
         let event = CatalogEvent {
             format_version: FORMAT_VERSION,
             device_id: state.device_id.clone(),
@@ -539,6 +1365,7 @@ impl Catalog {
         )?;
         let path = dir.join(format!("{sequence:020}.json"));
         let bytes = serde_json::to_vec(&event).map_err(|e| Error::Catalog(e.to_string()))?;
+        let event_size = bytes.len() as u64;
         write_new(&path, &bytes).map_err(|e| io_error(&path, e))?;
         state.last_sequence = sequence;
         if kind == "identity.mint" {
@@ -548,11 +1375,23 @@ impl Catalog {
         replace_file(&self.state_path, &state_bytes).map_err(|e| io_error(&self.state_path, e))?;
         drop(state);
         self.events.lock().unwrap().push(event.clone());
+        *self.lamport.lock().unwrap() = event.lamport;
+        self.vector_clock
+            .lock()
+            .unwrap()
+            .insert(event.device_id.clone(), event.sequence);
+        let mut tail_stats = self.tail_stats.lock().unwrap();
+        let stats = tail_stats.entry(event.device_id.clone()).or_default();
+        stats.0 += 1;
+        stats.1 += event_size;
         Ok(event)
     }
 
     pub fn identity_for(&self, fingerprint: &BlockFingerprint) -> Result<Option<String>> {
         let key = fingerprint.key()?;
+        if self.ambiguous_identities.lock().unwrap().contains(&key) {
+            return Ok(None);
+        }
         Ok(self.identities.lock().unwrap().get(&key).cloned())
     }
 
@@ -560,10 +1399,34 @@ impl Catalog {
     /// Reading a vault must not write to it, so the index uses these until an explicit
     /// action (a property edit, a task toggle) needs a durable identity.
     pub fn provisional_id(fingerprint: &BlockFingerprint) -> Result<String> {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(b"notes-app:provisional-block:v1\0");
+        hash_fingerprint_part(&mut hasher, &fingerprint.path);
+        hasher.update(&(fingerprint.heading_path.len() as u64).to_le_bytes());
+        for heading in &fingerprint.heading_path {
+            hash_fingerprint_part(&mut hasher, heading);
+        }
+        hash_fingerprint_part(&mut hasher, &fingerprint.kind);
+        hash_fingerprint_part(&mut hasher, &fingerprint.content_hash);
+        hasher.update(&fingerprint.occurrence_rank.to_le_bytes());
         Ok(format!(
             "{PROVISIONAL_PREFIX}{}",
-            blake3::hash(fingerprint.key()?.as_bytes()).to_hex()
+            hasher.finalize().to_hex()
         ))
+    }
+
+    fn provisional_or_catalog_id(
+        fingerprint: &BlockFingerprint,
+        identities: &HashMap<String, String>,
+    ) -> Result<String> {
+        if identities.is_empty() {
+            return Self::provisional_id(fingerprint);
+        }
+        let key = fingerprint.key()?;
+        match identities.get(&key) {
+            Some(id) => Ok(id.clone()),
+            None => Self::provisional_id(fingerprint),
+        }
     }
 
     /// Minted IDs where they exist, provisional ones elsewhere. Writes nothing.
@@ -574,9 +1437,30 @@ impl Catalog {
         let identities = self.identities.lock().unwrap();
         fingerprints
             .iter()
-            .map(|fingerprint| match identities.get(&fingerprint.key()?) {
-                Some(id) => Ok(id.clone()),
-                None => Self::provisional_id(fingerprint),
+            .map(|fingerprint| Self::provisional_or_catalog_id(fingerprint, &identities))
+            .collect()
+    }
+
+    /// The chunked index form avoids cloning every fingerprint into a second flat vector.
+    pub fn identities_or_provisional_groups(
+        &self,
+        groups: &[Option<Vec<BlockFingerprint>>],
+    ) -> Result<Vec<Option<Vec<String>>>> {
+        let identities = self.identities.lock().unwrap();
+        groups
+            .iter()
+            .map(|group| {
+                group
+                    .as_ref()
+                    .map(|fingerprints| {
+                        fingerprints
+                            .iter()
+                            .map(|fingerprint| {
+                                Self::provisional_or_catalog_id(fingerprint, &identities)
+                            })
+                            .collect::<Result<Vec<_>>>()
+                    })
+                    .transpose()
             })
             .collect()
     }
@@ -589,6 +1473,7 @@ impl Catalog {
     /// Mints all missing IDs and persists them in one immutable event.
     pub fn mint_identities(&self, fingerprints: &[BlockFingerprint]) -> Result<Vec<String>> {
         let _operation = self.operation.lock().unwrap();
+        self.refresh_locked()?;
         let ids = self.reserve_identities(fingerprints)?;
         self.flush_identity_mints_locked()?;
         Ok(ids)
@@ -617,6 +1502,11 @@ impl Catalog {
         let mut new = Vec::new();
         for fingerprint in fingerprints {
             let key = fingerprint.key()?;
+            if self.ambiguous_identities.lock().unwrap().contains(&key) {
+                return Err(Error::Catalog(format!(
+                    "block fingerprint has conflicting identities: {key}"
+                )));
+            }
             if let Some(id) = identities.get(&key) {
                 ids.push(id.clone());
                 continue;
@@ -683,6 +1573,7 @@ impl Catalog {
             return Ok(());
         }
         let _operation = self.operation.lock().unwrap();
+        self.refresh_locked()?;
         let transitions = transitions
             .iter()
             .map(|(id, from, to)| {
@@ -693,20 +1584,52 @@ impl Catalog {
                 Ok(serde_json::json!({"block_id":id,"from":from,"to":to}))
             })
             .collect::<Result<Vec<_>>>()?;
-        let event = self.append(
+        self.append(
             "identity.transition",
             "blocks",
             serde_json::json!({"transitions":transitions}),
         )?;
-        apply_identity_transition(&mut self.identities.lock().unwrap(), &event);
+        let events = self.events.lock().unwrap().clone();
+        *self.identities.lock().unwrap() = identity_map_from_events(&events);
+        *self.ambiguous_identities.lock().unwrap() = ambiguous_identity_keys(&events);
         Ok(())
     }
 
     /// Adds an immutable alias after the caller has established the relationship.
     pub fn add_alias(&self, alias_id: &str, canonical_id: &str) -> Result<()> {
         let _operation = self.operation.lock().unwrap();
+        self.refresh_locked()?;
+        self.append_alias_locked(alias_id, canonical_id)?;
+        let events = self.events.lock().unwrap().clone();
+        *self.identities.lock().unwrap() = identity_map_from_events(&events);
+        *self.ambiguous_identities.lock().unwrap() = ambiguous_identity_keys(&events);
+        Ok(())
+    }
+
+    fn append_alias_locked(&self, alias_id: &str, canonical_id: &str) -> Result<()> {
         if alias_id == canonical_id {
             return Ok(());
+        }
+        let events = self.events.lock().unwrap().clone();
+        let aliases = alias_map_from_events(&events);
+        if let Some(existing) = aliases.get(alias_id) {
+            if canonical_alias(&aliases, existing) == canonical_alias(&aliases, canonical_id) {
+                return Ok(());
+            }
+            return Err(Error::Catalog(format!(
+                "identity alias already exists for {alias_id}"
+            )));
+        }
+        let mut cursor = canonical_id.to_string();
+        let mut seen = BTreeSet::new();
+        while seen.insert(cursor.clone()) {
+            if cursor == alias_id {
+                return Err(Error::Catalog("alias cycle detected".into()));
+            }
+            let Some(next) = aliases.get(&cursor) else {
+                break;
+            };
+            cursor = next.clone();
         }
         self.append(
             "alias.add",
@@ -717,18 +1640,8 @@ impl Catalog {
     }
 
     pub fn resolve_identity(&self, id: &str) -> Result<String> {
-        let mut aliases = HashMap::<String, String>::new();
-        for event in self
-            .events
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|e| e.kind == "alias.add")
-        {
-            if let Some(canonical) = event.payload.get("canonical_id").and_then(Value::as_str) {
-                aliases.insert(event.entity.clone(), canonical.to_string());
-            }
-        }
+        let events = self.events.lock().unwrap();
+        let aliases = alias_map_from_events(&events);
         let mut current = id.to_string();
         let mut seen = BTreeSet::new();
         while let Some(next) = aliases.get(&current) {
@@ -757,6 +1670,62 @@ impl Catalog {
         raw.into_iter()
             .map(|(from, to)| Ok((from, self.resolve_identity(&to)?)))
             .collect()
+    }
+
+    /// Relinks an orphaned identity after an explicit user confirmation. If the target
+    /// fingerprint already has another identity, that ID is aliased to the orphan first.
+    pub fn confirm_identity_relink(
+        &self,
+        from: &BlockFingerprint,
+        to: &BlockFingerprint,
+    ) -> Result<String> {
+        let _operation = self.operation.lock().unwrap();
+        self.refresh_locked()?;
+        let from_key = from.key()?;
+        let to_key = to.key()?;
+        if self
+            .ambiguous_identities
+            .lock()
+            .unwrap()
+            .contains(&from_key)
+        {
+            return Err(Error::Catalog(
+                "the source fingerprint has more than one identity".into(),
+            ));
+        }
+        if self.ambiguous_identities.lock().unwrap().contains(&to_key) {
+            return Err(Error::Catalog(
+                "the target fingerprint has more than one identity".into(),
+            ));
+        }
+        let mut identity = self.identities.lock().unwrap().get(&from_key).cloned();
+        let target_identity = self.identities.lock().unwrap().get(&to_key).cloned();
+        if identity.is_none() {
+            identity = Some(self.reserve_identities(std::slice::from_ref(from))?[0].clone());
+            self.flush_identity_mints_locked()?;
+        }
+        let identity = identity.expect("identity was reserved above");
+        if let Some(target_identity) = target_identity
+            && self.resolve_identity(&target_identity)? != self.resolve_identity(&identity)?
+        {
+            let target_root = self.resolve_identity(&target_identity)?;
+            self.append_alias_locked(&target_root, &identity)?;
+        }
+        let from_value: Value =
+            serde_json::from_str(&from_key).map_err(|error| Error::Catalog(error.to_string()))?;
+        let to_value: Value =
+            serde_json::from_str(&to_key).map_err(|error| Error::Catalog(error.to_string()))?;
+        self.append(
+            "identity.transition",
+            "blocks",
+            serde_json::json!({
+                "transitions":[{"block_id":identity,"from":from_value,"to":to_value}]
+            }),
+        )?;
+        let events = self.events.lock().unwrap().clone();
+        *self.identities.lock().unwrap() = identity_map_from_events(&events);
+        *self.ambiguous_identities.lock().unwrap() = ambiguous_identity_keys(&events);
+        Ok(identity)
     }
 
     fn property_heads(&self, entity: &str, key: &str) -> Vec<CatalogEvent> {
@@ -841,6 +1810,7 @@ impl Catalog {
         expected_heads: &[String],
     ) -> Result<AppPropertyState> {
         let _operation = self.operation.lock().unwrap();
+        self.refresh_locked()?;
         let current = self.app_property(entity, key);
         let mut expected = expected_heads.to_vec();
         let mut actual = current.heads.clone();
@@ -865,6 +1835,7 @@ impl Catalog {
         competing_heads: &[String],
     ) -> Result<AppPropertyState> {
         let _operation = self.operation.lock().unwrap();
+        self.refresh_locked()?;
         let current = self.app_property(entity, key);
         let mut expected = competing_heads.to_vec();
         let mut actual = current.heads.clone();
@@ -890,6 +1861,7 @@ impl Catalog {
         parents: &[String],
     ) -> Result<String> {
         let _operation = self.operation.lock().unwrap();
+        self.refresh_locked()?;
         let hash = blake3::hash(bytes).to_hex().to_string();
         let known = self.events.lock().unwrap().iter().any(|event| {
             event.kind == "schema.version"
@@ -907,19 +1879,13 @@ impl Catalog {
             }
         }
         if !known {
+            // A hand edit descends from the head this device knows (the active one), not
+            // only from versions this device wrote itself, so an edit made after syncing
+            // someone else's version is a child of it and not a competing branch.
             let inferred = if parents.is_empty() {
-                self.events
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .rfind(|event| {
-                        event.device_id == self.device_id()
-                            && event.kind == "schema.version"
-                            && event.entity == schema_id
-                    })
-                    .and_then(|event| event.payload.get("hash").and_then(Value::as_str))
-                    .map(|parent| vec![parent.to_string()])
-                    .unwrap_or_default()
+                active_schema_hash_from(&self.events.lock().unwrap(), schema_id)
+                    .into_iter()
+                    .collect()
             } else {
                 parents.to_vec()
             };
@@ -969,33 +1935,49 @@ impl Catalog {
         Ok(())
     }
 
+    /// The lexicographically smallest content hash among the known leaf versions.
     pub fn active_schema_hash(&self, schema_id: &str) -> Option<String> {
-        let events = self.events.lock().unwrap();
-        let mut versions = HashMap::<String, Vec<String>>::new();
-        let mut parents = BTreeSet::<String>::new();
-        for event in events
-            .iter()
-            .filter(|event| event.entity == schema_id && event.kind == "schema.version")
-        {
-            if let Some(hash) = event.payload.get("hash").and_then(Value::as_str) {
-                versions.entry(hash.to_string()).or_default();
-                if let Some(items) = event.payload.get("parents").and_then(Value::as_array) {
-                    for parent in items.iter().filter_map(Value::as_str) {
-                        parents.insert(parent.to_string());
-                    }
-                }
-            }
-        }
-        versions
-            .keys()
-            .filter(|hash| !parents.contains(*hash))
-            .min()
-            .cloned()
+        active_schema_hash_from(&self.events.lock().unwrap(), schema_id)
+    }
+
+    /// Every known leaf version of a schema. More than one means concurrent branches that
+    /// no version has resolved yet.
+    pub fn schema_heads(&self, schema_id: &str) -> Vec<String> {
+        schema_heads_from(&self.events.lock().unwrap(), schema_id)
     }
 
     pub fn device_state_path_for(index_path: &Path) -> PathBuf {
         index_path.with_extension("device.json")
     }
+}
+
+fn schema_heads_from(events: &[CatalogEvent], schema_id: &str) -> Vec<String> {
+    let mut versions = BTreeSet::<String>::new();
+    let mut parents = BTreeSet::<String>::new();
+    for event in events
+        .iter()
+        .filter(|event| event.entity == schema_id && event.kind == "schema.version")
+    {
+        if let Some(hash) = event.payload.get("hash").and_then(Value::as_str) {
+            versions.insert(hash.to_string());
+            if let Some(items) = event.payload.get("parents").and_then(Value::as_array) {
+                parents.extend(items.iter().filter_map(Value::as_str).map(str::to_string));
+            }
+        }
+    }
+    versions
+        .into_iter()
+        .filter(|hash| !parents.contains(hash))
+        .collect()
+}
+
+fn active_schema_hash_from(events: &[CatalogEvent], schema_id: &str) -> Option<String> {
+    schema_heads_from(events, schema_id).into_iter().min()
+}
+
+fn hash_fingerprint_part(hasher: &mut blake3::Hasher, value: &str) {
+    hasher.update(&(value.len() as u64).to_le_bytes());
+    hasher.update(value.as_bytes());
 }
 
 #[cfg(test)]
@@ -1010,6 +1992,27 @@ mod tests {
         BlockFingerprint::new("A.md", &["Heading".into()], "paragraph", body, 0)
     }
 
+    fn event_path(vault: &Path, device: &str, sequence: u64) -> PathBuf {
+        vault
+            .join(CATALOG_DIR)
+            .join(device)
+            .join(format!("{sequence:020}.json"))
+    }
+
+    fn copy_tree(source: &Path, destination: &Path) {
+        fs::create_dir_all(destination).unwrap();
+        for entry in fs::read_dir(source).unwrap() {
+            let entry = entry.unwrap();
+            let source = entry.path();
+            let destination = destination.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_tree(&source, &destination);
+            } else {
+                fs::copy(source, destination).unwrap();
+            }
+        }
+    }
+
     #[test]
     fn block_ids_survive_reopen_and_aliases_resolve_transitively() {
         let dir = tempfile::tempdir().unwrap();
@@ -1020,6 +2023,51 @@ mod tests {
         catalog.add_alias("old", "middle").unwrap();
         catalog.add_alias("middle", &id).unwrap();
         assert_eq!(catalog.resolve_identity("old").unwrap(), id);
+    }
+
+    #[test]
+    fn confirmed_relink_aliases_a_second_id_and_keeps_the_orphan_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = open(&dir);
+        let from = fingerprint("old wording");
+        let mut to = fingerprint("new wording");
+        to.path = "B.md".into();
+        let orphan = catalog.mint_identity(&from).unwrap();
+        let copied = catalog.mint_identity(&to).unwrap();
+
+        assert_eq!(catalog.confirm_identity_relink(&from, &to).unwrap(), orphan);
+        assert_eq!(catalog.identity_for(&from).unwrap(), None);
+        assert_eq!(catalog.identity_for(&to).unwrap(), Some(orphan.clone()));
+        assert_eq!(catalog.resolve_identity(&copied).unwrap(), orphan);
+    }
+
+    #[test]
+    fn sequence_gaps_hold_later_events_and_pause_local_writes_until_repaired() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = open(&dir);
+        catalog
+            .set_app_property("note-a", "rating", Value::from(4), &[])
+            .unwrap();
+        let device = catalog.device_id();
+        let first_path = event_path(dir.path(), &device, 1);
+        let first = fs::read(&first_path).unwrap();
+        fs::remove_file(&first_path).unwrap();
+
+        let state = catalog.refresh().unwrap();
+        assert_eq!(state.incomplete_devices, std::slice::from_ref(&device));
+        assert_eq!(catalog.app_property("note-a", "rating").value, None);
+        assert!(
+            catalog
+                .set_app_property("note-a", "rating", Value::from(5), &[])
+                .is_err()
+        );
+
+        fs::write(&first_path, first).unwrap();
+        assert!(catalog.refresh().unwrap().incomplete_devices.is_empty());
+        assert_eq!(
+            catalog.app_property("note-a", "rating").value,
+            Some(Value::from(4))
+        );
     }
 
     #[test]
@@ -1084,11 +2132,361 @@ mod tests {
     }
 
     #[test]
+    fn checkpoints_compact_state_and_wait_for_each_active_device_before_pruning() {
+        let vault = tempfile::tempdir().unwrap();
+        let local_a = tempfile::tempdir().unwrap();
+        let local_b = tempfile::tempdir().unwrap();
+        let a = Catalog::open(vault.path(), &local_a.path().join("device.json")).unwrap();
+        let b = Catalog::open(vault.path(), &local_b.path().join("device.json")).unwrap();
+        a.set_app_property("note-a", "rating", Value::from(4), &[])
+            .unwrap();
+        b.set_app_property("note-b", "rating", Value::from(5), &[])
+            .unwrap();
+        let a_device = a.device_id();
+        let b_device = b.device_id();
+
+        let checkpoint = a.checkpoint_now().unwrap();
+        let checkpoint_path = vault
+            .path()
+            .join(CATALOG_DIR)
+            .join(&a_device)
+            .join(format!("checkpoint-{checkpoint}.json"));
+        assert!(checkpoint_path.is_file());
+        assert!(event_path(vault.path(), &a_device, 1).is_file());
+        assert!(event_path(vault.path(), &a_device, 2).is_file());
+        assert!(event_path(vault.path(), &b_device, 1).is_file());
+        assert!(event_path(vault.path(), &b_device, 2).is_file());
+
+        b.refresh().unwrap();
+        assert!(!event_path(vault.path(), &a_device, 1).exists());
+        assert!(!event_path(vault.path(), &a_device, 2).exists());
+        assert!(!event_path(vault.path(), &b_device, 1).exists());
+        assert!(!event_path(vault.path(), &b_device, 2).exists());
+
+        let reopened = Catalog::open(vault.path(), &local_a.path().join("device.json")).unwrap();
+        reopened.refresh().unwrap();
+        assert_eq!(
+            reopened.app_property("note-a", "rating").value,
+            Some(Value::from(4))
+        );
+        assert_eq!(
+            reopened.app_property("note-b", "rating").value,
+            Some(Value::from(5))
+        );
+    }
+
+    #[test]
+    fn retired_devices_cannot_resume_with_their_old_identity() {
+        let vault = tempfile::tempdir().unwrap();
+        let local_a = tempfile::tempdir().unwrap();
+        let local_b = tempfile::tempdir().unwrap();
+        let a = Catalog::open(vault.path(), &local_a.path().join("device.json")).unwrap();
+        let b = Catalog::open(vault.path(), &local_b.path().join("device.json")).unwrap();
+        a.set_app_property("note-a", "rating", Value::from(4), &[])
+            .unwrap();
+        b.set_app_property("note-b", "rating", Value::from(5), &[])
+            .unwrap();
+        let old_id = b.device_id();
+        assert!(a.retire_device(&old_id, false).is_err());
+        a.retire_device(&old_id, true).unwrap();
+        drop(b);
+
+        let returned = Catalog::open(vault.path(), &local_b.path().join("device.json")).unwrap();
+        assert_ne!(returned.device_id(), old_id);
+        assert!(
+            returned
+                .devices()
+                .iter()
+                .any(|device| { device.device_id == old_id && device.retired })
+        );
+    }
+
+    #[test]
+    fn incomparable_checkpoints_merge_their_resolved_state() {
+        let vault_a = tempfile::tempdir().unwrap();
+        let vault_b = tempfile::tempdir().unwrap();
+        let local_a = tempfile::tempdir().unwrap();
+        let local_b = tempfile::tempdir().unwrap();
+        let a = Catalog::open(vault_a.path(), &local_a.path().join("device.json")).unwrap();
+        let b = Catalog::open(vault_b.path(), &local_b.path().join("device.json")).unwrap();
+        a.set_app_property("note-a", "rating", Value::from(4), &[])
+            .unwrap();
+        b.set_app_property("note-b", "rating", Value::from(5), &[])
+            .unwrap();
+        a.checkpoint_now().unwrap();
+        b.checkpoint_now().unwrap();
+
+        let merged_vault = tempfile::tempdir().unwrap();
+        let catalog_dir = merged_vault.path().join(CATALOG_DIR);
+        for source in [vault_a.path(), vault_b.path()] {
+            let source_catalog = source.join(CATALOG_DIR);
+            for device in fs::read_dir(&source_catalog).unwrap() {
+                let device = device.unwrap();
+                copy_tree(&device.path(), &catalog_dir.join(device.file_name()));
+            }
+        }
+
+        let merged =
+            Catalog::open(merged_vault.path(), &local_a.path().join("device.json")).unwrap();
+        merged.refresh().unwrap();
+        assert_eq!(
+            merged.app_property("note-a", "rating").value,
+            Some(Value::from(4))
+        );
+        assert_eq!(
+            merged.app_property("note-b", "rating").value,
+            Some(Value::from(5))
+        );
+    }
+
+    #[test]
+    fn competing_fingerprint_ids_are_not_silently_merged() {
+        let vault = tempfile::tempdir().unwrap();
+        let local_a = tempfile::tempdir().unwrap();
+        let local_b = tempfile::tempdir().unwrap();
+        let fingerprint = fingerprint("same block on two devices");
+        let a = Catalog::open(vault.path(), &local_a.path().join("device.json")).unwrap();
+        let b = Catalog::open(vault.path(), &local_b.path().join("device.json")).unwrap();
+        let first = a
+            .mint_identities_buffered(std::slice::from_ref(&fingerprint))
+            .unwrap()[0]
+            .clone();
+        let second = b
+            .mint_identities_buffered(std::slice::from_ref(&fingerprint))
+            .unwrap()[0]
+            .clone();
+        assert_ne!(first, second);
+        a.flush_identity_mints().unwrap();
+        b.flush_identity_mints().unwrap();
+
+        a.refresh().unwrap();
+        assert_eq!(a.identity_for(&fingerprint).unwrap(), None);
+        assert_eq!(a.sync_state().ambiguous_fingerprints.len(), 1);
+        assert!(a.mint_identity(&fingerprint).is_err());
+    }
+
+    #[test]
     fn fingerprint_normalizes_line_endings_and_unicode() {
         assert_eq!(
             fingerprint("cafe\u{301}\r\nline"),
             fingerprint("café\nline")
         );
+    }
+
+    #[test]
+    fn fingerprint_key_stays_compatible_and_provisional_ids_are_stable() {
+        let value = fingerprint("plain ASCII block");
+        let previous_key = serde_json::to_value(&value).unwrap().to_string();
+        assert_eq!(value.key().unwrap(), previous_key);
+
+        let expected = Catalog::provisional_id(&value).unwrap();
+        let vault = tempfile::tempdir().unwrap();
+        let catalog = open(&vault);
+        assert_eq!(
+            catalog
+                .identities_or_provisional(std::slice::from_ref(&value))
+                .unwrap(),
+            [expected]
+        );
+        let minted = catalog.mint_identity(&value).unwrap();
+        assert_eq!(
+            catalog.identities_or_provisional(&[value]).unwrap(),
+            [minted]
+        );
+    }
+
+    fn checkpoint_files(vault: &Path, device: &str) -> usize {
+        fs::read_dir(vault.join(CATALOG_DIR).join(device))
+            .unwrap()
+            .filter(|entry| {
+                entry
+                    .as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("checkpoint-")
+            })
+            .count()
+    }
+
+    fn conflict_reports(vault: &Path) -> Vec<Vec<CatalogEvent>> {
+        let dir = vault.join(CATALOG_DIR).join("conflicts");
+        let Ok(entries) = fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        entries
+            .map(|entry| serde_json::from_slice(&fs::read(entry.unwrap().path()).unwrap()).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_device_checkpoints_after_a_thousand_events_or_sixteen_mebibytes() {
+        let limits = (CHECKPOINT_EVENTS, CHECKPOINT_BYTES);
+        assert_eq!(limits, (1_000, 16 * 1024 * 1024));
+        assert!(!checkpoint_due((999, 0), limits));
+        assert!(checkpoint_due((1_000, 0), limits));
+        assert!(!checkpoint_due((1, CHECKPOINT_BYTES - 1), limits));
+        assert!(checkpoint_due((1, CHECKPOINT_BYTES), limits));
+
+        // The same rule is what an append checks: a small limit shows it takes effect.
+        let dir = tempfile::tempdir().unwrap();
+        let mut by_events = open(&dir);
+        by_events.checkpoint_limits = (4, u64::MAX);
+        let device = by_events.device_id();
+        for key in ["a", "b"] {
+            by_events
+                .set_app_property("note", key, 1.into(), &[])
+                .unwrap();
+        }
+        assert_eq!(checkpoint_files(dir.path(), &device), 0);
+        by_events
+            .set_app_property("note", "c", 1.into(), &[])
+            .unwrap();
+        assert_eq!(checkpoint_files(dir.path(), &device), 1);
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut by_bytes = open(&dir);
+        by_bytes.checkpoint_limits = (u64::MAX, 2_000);
+        let device = by_bytes.device_id();
+        by_bytes
+            .set_app_property("note", "small", 1.into(), &[])
+            .unwrap();
+        assert_eq!(checkpoint_files(dir.path(), &device), 0);
+        by_bytes
+            .set_app_property("note", "large", "x".repeat(3_000).into(), &[])
+            .unwrap();
+        assert_eq!(checkpoint_files(dir.path(), &device), 1);
+    }
+
+    #[test]
+    fn restoring_device_state_from_a_backup_starts_a_new_device_and_retires_the_old_one() {
+        let vault = tempfile::tempdir().unwrap();
+        let local = tempfile::tempdir().unwrap();
+        let state_path = local.path().join("device.json");
+        let original = Catalog::open(vault.path(), &state_path).unwrap();
+        original
+            .set_app_property("note", "one", 1.into(), &[])
+            .unwrap();
+        let backup = fs::read(&state_path).unwrap();
+        original
+            .set_app_property("note", "two", 2.into(), &[])
+            .unwrap();
+        original
+            .set_app_property("note", "three", 3.into(), &[])
+            .unwrap();
+        let old = original.device_id();
+        drop(original);
+
+        // The device's counters come back from a backup that predates two events.
+        fs::write(&state_path, backup).unwrap();
+        let restored = Catalog::open(vault.path(), &state_path).unwrap();
+        let new = restored.device_id();
+        assert_ne!(new, old);
+        let devices = restored.devices();
+        assert!(devices.iter().any(|d| d.device_id == old && d.retired));
+        assert!(devices.iter().any(|d| d.device_id == new && !d.retired));
+        assert_eq!(
+            restored.app_property("note", "three").value,
+            Some(Value::from(3)),
+            "events that were already published stay applied"
+        );
+        let reports = conflict_reports(vault.path());
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].len(), 2, "the events the backup did not know");
+
+        // Sequence numbers under the old ID are never reused.
+        restored
+            .set_app_property("note", "four", 4.into(), &[])
+            .unwrap();
+        assert!(!event_path(vault.path(), &old, 5).exists());
+        assert!(event_path(vault.path(), &new, 3).exists());
+    }
+
+    #[test]
+    fn a_retired_device_that_returns_reports_what_it_never_published() {
+        let vault = tempfile::tempdir().unwrap();
+        let local_a = tempfile::tempdir().unwrap();
+        let local_b = tempfile::tempdir().unwrap();
+        let a = Catalog::open(vault.path(), &local_a.path().join("device.json")).unwrap();
+        let b = Catalog::open(vault.path(), &local_b.path().join("device.json")).unwrap();
+        let b_id = b.device_id();
+        let first = b.set_app_property("note", "one", 1.into(), &[]).unwrap();
+        a.refresh().unwrap();
+        a.retire_device(&b_id, true).unwrap();
+
+        // B was offline when it was retired and kept writing.
+        b.set_app_property("note", "two", 2.into(), &[]).unwrap();
+        a.refresh().unwrap();
+        assert_eq!(a.app_property("note", "one").value, first.value);
+        assert_eq!(
+            a.app_property("note", "two").value,
+            None,
+            "events after the retirement are never applied"
+        );
+        assert!(a.sync_state().incomplete_devices.is_empty());
+
+        drop(b);
+        let returned = Catalog::open(vault.path(), &local_b.path().join("device.json")).unwrap();
+        assert_ne!(returned.device_id(), b_id);
+        assert_eq!(returned.app_property("note", "two").value, None);
+        let reports = conflict_reports(vault.path());
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].len(), 1);
+        assert_eq!(reports[0][0].device_id, b_id);
+        assert_eq!(reports[0][0].payload["key"], "two");
+    }
+
+    #[test]
+    fn retiring_a_silent_device_lets_covered_events_be_pruned() {
+        let vault = tempfile::tempdir().unwrap();
+        let local_a = tempfile::tempdir().unwrap();
+        let local_b = tempfile::tempdir().unwrap();
+        let a = Catalog::open(vault.path(), &local_a.path().join("device.json")).unwrap();
+        let b = Catalog::open(vault.path(), &local_b.path().join("device.json")).unwrap();
+        a.set_app_property("note", "a", 1.into(), &[]).unwrap();
+        b.set_app_property("note", "b", 1.into(), &[]).unwrap();
+        let (a_id, b_id) = (a.device_id(), b.device_id());
+
+        a.checkpoint_now().unwrap();
+        assert!(
+            event_path(vault.path(), &a_id, 1).is_file(),
+            "B has not acknowledged the checkpoint, so nothing is pruned"
+        );
+        a.retire_device(&b_id, true).unwrap();
+        assert!(!event_path(vault.path(), &a_id, 1).exists());
+        assert!(!event_path(vault.path(), &b_id, 1).exists());
+    }
+
+    #[test]
+    fn a_schema_edit_made_after_syncing_descends_from_the_version_it_saw() {
+        let vault = tempfile::tempdir().unwrap();
+        let local_a = tempfile::tempdir().unwrap();
+        let local_b = tempfile::tempdir().unwrap();
+        let a = Catalog::open(vault.path(), &local_a.path().join("device.json")).unwrap();
+        let b = Catalog::open(vault.path(), &local_b.path().join("device.json")).unwrap();
+        let first = a.store_schema_version("book", b"{\"v\":1}", &[]).unwrap();
+        // B never wrote a version before, yet its edit continues A's line.
+        let second = b.store_schema_version("book", b"{\"v\":2}", &[]).unwrap();
+        assert_eq!(b.schema_heads("book"), std::slice::from_ref(&second));
+        assert_eq!(b.active_schema_hash("book"), Some(second.clone()));
+        assert!(
+            b.events().iter().any(|e| e.kind == "schema.version"
+                && e.payload["parents"] == serde_json::json!([first]))
+        );
+
+        // Two edits that both start from the second version are concurrent heads.
+        let third = a
+            .store_schema_version("book", b"{\"v\":3}", std::slice::from_ref(&second))
+            .unwrap();
+        let fourth = b
+            .store_schema_version("book", b"{\"v\":4}", std::slice::from_ref(&second))
+            .unwrap();
+        let mut heads = b.schema_heads("book");
+        heads.sort();
+        let mut expected = vec![third.clone(), fourth.clone()];
+        expected.sort();
+        assert_eq!(heads, expected);
+        assert_eq!(b.active_schema_hash("book"), expected.first().cloned());
     }
 
     #[cfg(unix)]

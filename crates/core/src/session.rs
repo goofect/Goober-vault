@@ -21,12 +21,13 @@ use notify::{EventKind, RecursiveMode, Watcher};
 use serde::Serialize;
 use ts_rs::TS;
 
-use crate::catalog::Catalog;
+use crate::catalog::{Catalog, CatalogDeviceState, CatalogSyncState};
 use crate::index::{
-    Backlink, Index, IndexReader, LinkSuggestion, NoteAnchors, PropertyKey, SyncReport, SyncScope,
-    TagCount,
+    Backlink, IdentityReview, Index, IndexReader, LinkSuggestion, NoteAnchors, PropertyKey,
+    SyncReport, SyncScope, TagCount,
 };
-use crate::metadata::{PropertyPatch, PropertyTarget};
+use crate::markdown::analyze;
+use crate::metadata::{PropertyPatch, PropertyTarget, block_fingerprints};
 use crate::note::{NoteSource, RenderedNote, Revision, SaveOutcome};
 use crate::ops::{self, RenameReport};
 use crate::search::{Hit, search};
@@ -70,6 +71,14 @@ pub enum VaultEvent {
     NoteSaved {
         path: String,
         revision: Revision,
+    },
+    /// Exact candidates for block identities lost during external edits or moves.
+    IdentityReviewUpdated {
+        reviews: Vec<IdentityReview>,
+    },
+    /// Reports catalog gaps and competing identities discovered while syncing.
+    CatalogSyncUpdated {
+        state: CatalogSyncState,
     },
     IndexUpdated {
         added: u32,
@@ -117,12 +126,29 @@ enum Job {
 
 type Sink = Arc<dyn Fn(Vec<VaultEvent>) + Send + Sync>;
 
+enum SessionWatcher {
+    Recommended(notify::RecommendedWatcher),
+    Poll(notify::PollWatcher),
+}
+
+impl SessionWatcher {
+    fn watch(&mut self, path: &Path, mode: RecursiveMode) -> notify::Result<()> {
+        match self {
+            Self::Recommended(watcher) => watcher.watch(path, mode),
+            Self::Poll(watcher) => watcher.watch(path, mode),
+        }
+    }
+}
+
 struct Shared {
     root: PathBuf,
     catalog: Arc<Catalog>,
     vault: RwLock<Arc<Vault>>,
     /// Saves this app made that the index has not reported yet: path -> hash written.
     pending_saves: Mutex<HashMap<String, String>>,
+    /// Orphaned durable block IDs awaiting an explicit relink or dismissal.
+    identity_reviews: Mutex<HashMap<String, IdentityReview>>,
+    catalog_sync_state: Mutex<CatalogSyncState>,
     /// Serializes app-originated file writes before they are sent to the index queue.
     save_lock: Mutex<()>,
     /// Set when events may have been missed; the next pass reconciles everything.
@@ -151,7 +177,7 @@ pub struct VaultSession {
     shared: Arc<Shared>,
     jobs: SyncSender<Job>,
     worker: Option<JoinHandle<()>>,
-    watcher: Mutex<Option<notify::RecommendedWatcher>>,
+    watcher: Mutex<Option<SessionWatcher>>,
     pub opened: SyncReport,
     /// A rename that was interrupted last time and finished while opening.
     pub recovered: Option<RenameReport>,
@@ -327,6 +353,42 @@ impl Shared {
             }
         };
         *self.last_report.lock().unwrap() = Some(report.clone());
+        let mut identity_reviews_changed = false;
+        if !report.identity_reviews.is_empty() {
+            let mut reviews = self.identity_reviews.lock().unwrap();
+            for review in &report.identity_reviews {
+                if reviews
+                    .insert(review.block_id.clone(), review.clone())
+                    .as_ref()
+                    != Some(review)
+                {
+                    identity_reviews_changed = true;
+                }
+            }
+        }
+        {
+            let reader = self.reader.lock().unwrap();
+            let mut reviews = self.identity_reviews.lock().unwrap();
+            let resolved = reviews
+                .keys()
+                .filter(|block_id| reader.contains_block_id(block_id).unwrap_or(false))
+                .cloned()
+                .collect::<Vec<_>>();
+            for block_id in resolved {
+                reviews.remove(&block_id);
+                identity_reviews_changed = true;
+            }
+        }
+        let catalog_sync_state = self.catalog.sync_state();
+        let catalog_state_changed = {
+            let mut current = self.catalog_sync_state.lock().unwrap();
+            if *current == catalog_sync_state {
+                false
+            } else {
+                *current = catalog_sync_state.clone();
+                true
+            }
+        };
         let Some(old) = old else { return };
 
         let mut events = Vec::new();
@@ -380,6 +442,26 @@ impl Shared {
                 }
             }
         }
+        if identity_reviews_changed {
+            let mut reviews = self
+                .identity_reviews
+                .lock()
+                .unwrap()
+                .values()
+                .cloned()
+                .collect::<Vec<_>>();
+            reviews.sort_by(|a, b| {
+                a.from_path
+                    .cmp(&b.from_path)
+                    .then_with(|| a.block_id.cmp(&b.block_id))
+            });
+            events.push(VaultEvent::IdentityReviewUpdated { reviews });
+        }
+        if catalog_state_changed {
+            events.push(VaultEvent::CatalogSyncUpdated {
+                state: catalog_sync_state,
+            });
+        }
         if !report.is_empty() || full {
             events.push(VaultEvent::IndexUpdated {
                 added: report.added.len() as u32,
@@ -415,7 +497,20 @@ fn take_job(job: Job, shared: &Shared, rebuild: &mut bool, stop: &mut bool) {
 }
 
 fn run_worker(shared: Arc<Shared>, mut index: Index, jobs: mpsc::Receiver<Job>) {
-    while let Ok(first) = jobs.recv() {
+    let mut retry_catalog_gap = false;
+    loop {
+        let first = if retry_catalog_gap {
+            match jobs.recv_timeout(Duration::from_secs(2)) {
+                Ok(job) => job,
+                Err(RecvTimeoutError::Timeout) => Job::Reconcile,
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        } else {
+            match jobs.recv() {
+                Ok(job) => job,
+                Err(_) => return,
+            }
+        };
         let mut rebuild = false;
         let mut stop = false;
         take_job(first, &shared, &mut rebuild, &mut stop);
@@ -435,6 +530,7 @@ fn run_worker(shared: Arc<Shared>, mut index: Index, jobs: mpsc::Receiver<Job>) 
             return;
         }
         shared.pass(&mut index, rebuild);
+        retry_catalog_gap = !shared.catalog.sync_state().incomplete_devices.is_empty();
     }
 }
 
@@ -462,6 +558,8 @@ impl VaultSession {
         )?);
         let mut opened = index.sync_with_catalog(&vault, &catalog)?;
         opened.rebuilt = rebuilt;
+        let initial_identity_reviews = opened.identity_reviews.clone();
+        let initial_catalog_sync_state = catalog.sync_state();
         let reader = index.reader()?;
         let (jobs, rx) = mpsc::sync_channel(QUEUE);
         let shared = Arc::new(Shared {
@@ -469,6 +567,13 @@ impl VaultSession {
             catalog,
             vault: RwLock::new(Arc::new(vault)),
             pending_saves: Mutex::new(HashMap::new()),
+            identity_reviews: Mutex::new(
+                initial_identity_reviews
+                    .into_iter()
+                    .map(|review| (review.block_id.clone(), review))
+                    .collect(),
+            ),
+            catalog_sync_state: Mutex::new(initial_catalog_sync_state),
             save_lock: Mutex::new(()),
             needs_reconcile: AtomicBool::new(false),
             diagnostic_count: Mutex::new(0),
@@ -511,8 +616,9 @@ impl VaultSession {
         let jobs = self.jobs.clone();
         let shared = self.shared.clone();
         let root = self.shared.root.clone();
-        let mut watcher =
-            notify::recommended_watcher(move |res: notify::Result<notify::Event>| match res {
+        let handler_root = root.clone();
+        let handler: Arc<dyn Fn(notify::Result<notify::Event>) + Send + Sync> =
+            Arc::new(move |res| match res {
                 Ok(ev) if ev.need_rescan() => enqueue(&jobs, &shared, Job::Reconcile),
                 Ok(ev) => {
                     if matches!(ev.kind, EventKind::Access(_)) {
@@ -525,8 +631,9 @@ impl VaultSession {
                     let visible: Vec<String> = ev
                         .paths
                         .iter()
-                        .filter(|p| !is_hidden_below(&root, p))
-                        .filter_map(|p| relative(&root, p))
+                        .filter(|p| !crate::write_token::is_own_write(p))
+                        .filter(|p| !is_hidden_below(&handler_root, p))
+                        .filter_map(|p| relative(&handler_root, p))
                         .collect();
                     if !visible.is_empty() {
                         shared.touched.lock().unwrap().extend(visible);
@@ -535,8 +642,37 @@ impl VaultSession {
                 }
                 // The watcher itself failed: some events may be lost.
                 Err(_) => enqueue(&jobs, &shared, Job::Reconcile),
-            })?;
-        watcher.watch(&self.shared.root, RecursiveMode::Recursive)?;
+            });
+        let mut watcher = match notify::recommended_watcher({
+            let handler = handler.clone();
+            move |event| handler(event)
+        }) {
+            Ok(mut watcher) => match watcher.watch(&root, RecursiveMode::Recursive) {
+                Ok(()) => SessionWatcher::Recommended(watcher),
+                Err(_) => {
+                    let mut watcher = notify::PollWatcher::new(
+                        {
+                            let handler = handler.clone();
+                            move |event| handler(event)
+                        },
+                        notify::Config::default().with_poll_interval(Duration::from_secs(2)),
+                    )?;
+                    watcher.watch(&root, RecursiveMode::Recursive)?;
+                    SessionWatcher::Poll(watcher)
+                }
+            },
+            Err(_) => {
+                let mut watcher = notify::PollWatcher::new(
+                    {
+                        let handler = handler.clone();
+                        move |event| handler(event)
+                    },
+                    notify::Config::default().with_poll_interval(Duration::from_secs(2)),
+                )?;
+                watcher.watch(&root, RecursiveMode::Recursive)?;
+                SessionWatcher::Poll(watcher)
+            }
+        };
         for name in [
             "schemas",
             "catalog",
@@ -746,7 +882,11 @@ impl VaultSession {
                     Ok(())
                 };
                 self.enqueue(Job::Saved);
-                identity_result?;
+                // The write is committed and the file is the source of truth: a catalog
+                // problem is reported, never turned into a failed save.
+                if let Err(error) = identity_result {
+                    self.report_identity_failure(path, &error);
+                }
             }
             _ => {
                 let mut pending = self.shared.pending_saves.lock().unwrap();
@@ -769,7 +909,7 @@ impl VaultSession {
     ) -> Result<SaveOutcome> {
         let _save = self.shared.save_lock.lock().unwrap();
         self.shared.touched.lock().unwrap().insert(path.to_string());
-        let outcome = crate::metadata::patch_property(
+        let edit = crate::metadata::patch_property(
             &self.vault(),
             &self.shared.catalog,
             path,
@@ -777,36 +917,55 @@ impl VaultSession {
             target,
             key,
             patch,
-        );
-        if let Ok(SaveOutcome::Saved { revision }) = &outcome
-            && revision.hash != base.hash
-        {
-            self.shared
-                .pending_saves
-                .lock()
-                .unwrap()
-                .insert(path.to_string(), revision.hash.clone());
-            self.enqueue(Job::Saved);
-        }
-        outcome
+        )?;
+        self.finish_edit(path, base, edit)
     }
 
     pub fn toggle_task(&self, path: &str, base: &Revision, block_id: &str) -> Result<SaveOutcome> {
         let _save = self.shared.save_lock.lock().unwrap();
         self.shared.touched.lock().unwrap().insert(path.to_string());
-        let outcome =
-            crate::metadata::toggle_task(&self.vault(), &self.shared.catalog, path, base, block_id);
-        if let Ok(SaveOutcome::Saved { revision }) = &outcome
-            && revision.hash != base.hash
-        {
-            self.shared
-                .pending_saves
-                .lock()
-                .unwrap()
-                .insert(path.to_string(), revision.hash.clone());
+        let edit = crate::metadata::toggle_task(
+            &self.vault(),
+            &self.shared.catalog,
+            path,
+            base,
+            block_id,
+        )?;
+        self.finish_edit(path, base, edit)
+    }
+
+    /// Queues a committed property or task edit for indexing and reports any trouble
+    /// recording identities without hiding the save.
+    fn finish_edit(
+        &self,
+        path: &str,
+        base: &Revision,
+        edit: crate::metadata::Edit,
+    ) -> Result<SaveOutcome> {
+        if let SaveOutcome::Saved { revision } = &edit.outcome {
+            if revision.hash != base.hash {
+                self.shared
+                    .pending_saves
+                    .lock()
+                    .unwrap()
+                    .insert(path.to_string(), revision.hash.clone());
+            }
+            // Even an edit that left the bytes alone may have minted a block's identity.
+            // Catalog writes are the app's own, so the watcher will not report them.
             self.enqueue(Job::Saved);
         }
-        outcome
+        if let Some(error) = &edit.identity_error {
+            self.report_identity_failure(path, error);
+        }
+        Ok(edit.outcome)
+    }
+
+    fn report_identity_failure(&self, path: &str, error: &Error) {
+        (self.shared.sink)(vec![VaultEvent::IndexFailed {
+            message: format!(
+                "{path} was saved, but its block identities could not be recorded: {error}"
+            ),
+        }]);
     }
 
     pub fn app_property(
@@ -816,6 +975,147 @@ impl VaultSession {
     ) -> Result<crate::catalog::AppPropertyState> {
         self.shared.catalog.refresh()?;
         Ok(self.shared.catalog.app_property(entity, key))
+    }
+
+    pub fn catalog_sync_state(&self) -> CatalogSyncState {
+        self.shared.catalog_sync_state.lock().unwrap().clone()
+    }
+
+    pub fn catalog_devices(&self) -> Result<Vec<CatalogDeviceState>> {
+        self.shared.catalog.refresh()?;
+        Ok(self.shared.catalog.devices())
+    }
+
+    pub fn retire_catalog_device(
+        &self,
+        device_id: &str,
+        confirmed: bool,
+    ) -> Result<Vec<CatalogDeviceState>> {
+        self.shared.catalog.retire_device(device_id, confirmed)?;
+        self.enqueue(Job::Reconcile);
+        Ok(self.shared.catalog.devices())
+    }
+
+    /// Orphaned durable identities and their exact current candidates.
+    pub fn identity_reviews(&self) -> Vec<IdentityReview> {
+        let mut reviews = self
+            .shared
+            .identity_reviews
+            .lock()
+            .unwrap()
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        reviews.sort_by(|a, b| {
+            a.from_path
+                .cmp(&b.from_path)
+                .then_with(|| a.block_id.cmp(&b.block_id))
+        });
+        reviews
+    }
+
+    /// Drops a review the person decided not to act on. The block's ID stays in the
+    /// catalog; the review returns only if that ID disappears again.
+    pub fn dismiss_identity_review(&self, block_id: &str) -> Result<()> {
+        let removed = self
+            .shared
+            .identity_reviews
+            .lock()
+            .unwrap()
+            .remove(block_id)
+            .is_some();
+        if !removed {
+            return Err(Error::Catalog(
+                "identity review is no longer available".into(),
+            ));
+        }
+        (self.shared.sink)(vec![VaultEvent::IdentityReviewUpdated {
+            reviews: self.identity_reviews(),
+        }]);
+        Ok(())
+    }
+
+    /// Confirms one candidate for an orphaned block, preserving the old ID in the catalog.
+    /// The target must still match the published index revision when confirmation arrives.
+    pub fn confirm_identity_relink(&self, block_id: &str, candidate_id: &str) -> Result<String> {
+        let review = self
+            .shared
+            .identity_reviews
+            .lock()
+            .unwrap()
+            .get(block_id)
+            .cloned()
+            .ok_or_else(|| Error::Catalog("identity review is no longer available".into()))?;
+        let candidate = review
+            .candidates
+            .iter()
+            .find(|candidate| candidate.block_id == candidate_id)
+            .cloned()
+            .ok_or_else(|| {
+                Error::Catalog("the selected identity candidate is not listed".into())
+            })?;
+        let _published = self.shared.published.read().unwrap();
+        let reader = self.shared.reader.lock().unwrap();
+        if reader.contains_block_id(block_id)? {
+            return Err(Error::Catalog(
+                "the source block is present again; refresh identity review".into(),
+            ));
+        }
+        let location = reader
+            .block_location(candidate_id)?
+            .filter(|location| location.path == candidate.path)
+            .ok_or_else(|| {
+                Error::Catalog("the selected block changed; refresh identity review".into())
+            })?;
+        drop(reader);
+
+        let vault = self.shared.vault.read().unwrap();
+        let (file, lossy) = vault.read_note_lossy(&candidate.path)?;
+        if lossy || file.revision.hash != location.revision_hash {
+            return Err(Error::Catalog(
+                "the selected block changed; refresh identity review".into(),
+            ));
+        }
+        let text = file.text_lossy();
+        let analysis = analyze(&text);
+        let fingerprint = block_fingerprints(&candidate.path, &text, &analysis)
+            .get(location.ordinal as usize)
+            .cloned()
+            .ok_or_else(|| {
+                Error::Catalog("the selected block changed; refresh identity review".into())
+            })?;
+        match candidate.matched_by {
+            crate::index::IdentityMatch::AuthoredAnchor
+                if location.anchor.as_deref() != review.anchor.as_deref() =>
+            {
+                return Err(Error::Catalog(
+                    "the selected block no longer has the reviewed anchor".into(),
+                ));
+            }
+            crate::index::IdentityMatch::ContentHash
+                if fingerprint.content_hash != review.fingerprint.content_hash =>
+            {
+                return Err(Error::Catalog(
+                    "the selected block no longer matches the reviewed content".into(),
+                ));
+            }
+            _ => {}
+        }
+        drop(vault);
+        let identity = self
+            .shared
+            .catalog
+            .confirm_identity_relink(&review.fingerprint, &fingerprint)?;
+        self.shared
+            .identity_reviews
+            .lock()
+            .unwrap()
+            .remove(block_id);
+        (self.shared.sink)(vec![VaultEvent::IdentityReviewUpdated {
+            reviews: self.identity_reviews(),
+        }]);
+        self.enqueue(Job::Reconcile);
+        Ok(identity)
     }
 
     pub fn set_app_property(
@@ -852,6 +1152,7 @@ impl VaultSession {
     pub fn create_note(&self, path: &str, text: &str) -> Result<String> {
         let _save = self.shared.save_lock.lock().unwrap();
         let created = ops::create_note(&self.shared.root, path, text)?;
+        crate::write_token::issue_bytes(&self.shared.root.join(&created), text.as_bytes());
         self.enqueue(Job::Saved);
         Ok(created)
     }
@@ -905,11 +1206,26 @@ impl VaultSession {
     pub fn trash(&self, path: &str) -> Result<String> {
         let _save = self.shared.save_lock.lock().unwrap();
         let to = ops::trash(&self.vault(), path)?;
+        crate::write_token::issue_absent(&self.shared.root.join(path));
+        if let Ok(bytes) = std::fs::read(self.shared.root.join(&to)) {
+            crate::write_token::issue_bytes(&self.shared.root.join(&to), &bytes);
+        }
         self.enqueue(Job::Saved);
         Ok(to)
     }
 
     fn after_move(&self, report: &RenameReport) {
+        for (from, to) in &report.moved {
+            crate::write_token::issue_absent(&self.shared.root.join(from));
+            if let Ok(bytes) = std::fs::read(self.shared.root.join(to)) {
+                crate::write_token::issue_bytes(&self.shared.root.join(to), &bytes);
+            }
+        }
+        for path in &report.rewritten {
+            if let Ok(bytes) = std::fs::read(self.shared.root.join(path)) {
+                crate::write_token::issue_bytes(&self.shared.root.join(path), &bytes);
+            }
+        }
         self.shared
             .touched
             .lock()
@@ -1064,6 +1380,76 @@ mod tests {
                 .unwrap(),
             Some(identity)
         );
+    }
+
+    #[test]
+    fn a_catalog_failure_after_a_save_is_reported_and_does_not_hide_the_save() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("A.md"), "# Heading\n\nbefore\n").unwrap();
+        let (_index, session, events) = open(&dir);
+        let old_file = session.vault().read_note("A.md").unwrap();
+        let old_source = old_file.text().unwrap();
+        let fingerprints = crate::metadata::block_fingerprints(
+            "A.md",
+            old_source,
+            &crate::markdown::analyze(old_source),
+        );
+        let paragraph = fingerprints
+            .iter()
+            .position(|fingerprint| fingerprint.kind == "paragraph")
+            .unwrap();
+        session
+            .shared
+            .catalog
+            .mint_identity(&fingerprints[paragraph])
+            .unwrap();
+
+        // A later event file goes missing (a sync gap): the minted ID is still known, but
+        // local event creation pauses until the gap is repaired.
+        for key in ["first", "second"] {
+            session
+                .shared
+                .catalog
+                .set_app_property("note", key, 1.into(), &[])
+                .unwrap();
+        }
+        let device = session.shared.catalog.device_id();
+        let gap = dir
+            .path()
+            .join(".notes-app/catalog")
+            .join(&device)
+            .join(format!("{:020}.json", 3));
+        assert!(gap.is_file());
+        fs::remove_file(gap).unwrap();
+        session.shared.catalog.refresh().unwrap();
+        assert!(
+            !session
+                .shared
+                .catalog
+                .sync_state()
+                .incomplete_devices
+                .is_empty()
+        );
+
+        let outcome = session
+            .save_note("A.md", "# Heading\n\nafter\n", &old_file.revision)
+            .expect("the file was written, so the save must not fail");
+        assert!(matches!(outcome, SaveOutcome::Saved { .. }));
+        assert_eq!(
+            fs::read_to_string(dir.path().join("A.md")).unwrap(),
+            "# Heading\n\nafter\n"
+        );
+        let mut reported = false;
+        while let Ok(batch) = events.recv_timeout(Duration::from_secs(2)) {
+            reported |= batch.iter().any(|event| {
+                matches!(event, VaultEvent::IndexFailed { message }
+                    if message.contains("A.md was saved"))
+            });
+            if reported {
+                break;
+            }
+        }
+        assert!(reported, "the identity problem is reported as an event");
     }
 
     #[test]

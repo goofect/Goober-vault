@@ -4,7 +4,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { AppPropertyState, Backlink, CloseRequest, Diagnostic, EffectiveProperty, EmbedLoad, Hit, HostError, LinkSuggestion, LinkTarget, Metrics, NoteAnchors, NoteSource, OpenedVault, NoteState, PropertyKey, PropertyPatch, PropertyTarget, RenameReport, Rendered, Revision, SaveOutcome, TagCount, TreeEntry, VaultEnvelope, VaultEvent, VaultInfo, VaultSnapshot } from "./types";
+import type { AppPropertyState, Backlink, BackupOptions, BackupReport, CatalogDeviceState, CatalogSyncState, CloseRequest, Diagnostic, EffectiveProperty, EmbedLoad, Hit, HostError, IdentityReview, ImportReport, LinkSuggestion, LinkTarget, Metrics, NoteAnchors, NoteSource, OpenedVault, NoteState, PropertyKey, PropertyPatch, PropertyTarget, RenameReport, Rendered, Revision, SaveOutcome, TagCount, TreeEntry, VaultEnvelope, VaultEvent, VaultInfo, VaultSnapshot } from "./types";
 
 export type * from "./types";
 
@@ -35,8 +35,8 @@ async function read<T>(command: string, args?: Record<string, unknown>): Promise
 }
 
 export const host = {
-  async pickFolder(): Promise<string | null> {
-    const picked = await open({ directory: true, multiple: false, title: "Open folder" });
+  async pickFolder(title = "Open folder"): Promise<string | null> {
+    const picked = await open({ directory: true, multiple: false, title });
     return typeof picked === "string" ? picked : null;
   },
   async vaultOpen(path: string): Promise<VaultInfo> {
@@ -66,6 +66,14 @@ export const host = {
     invoke<SaveOutcome>("property_patch", { path, base, target, key, patch }),
   taskToggle: (path: string, base: Revision, blockId: string) =>
     invoke<SaveOutcome>("task_toggle", { path, base, blockId }),
+  blockIdentityReviews: () => read<IdentityReview[]>("block_identity_reviews"),
+  blockIdentityRelink: (blockId: string, candidateId: string) =>
+    invoke<string>("block_identity_relink", { blockId, candidateId }),
+  blockIdentityDismiss: (blockId: string) => invoke<void>("block_identity_dismiss", { blockId }),
+  catalogSyncStatus: () => read<CatalogSyncState>("catalog_sync_status"),
+  catalogDevices: () => read<CatalogDeviceState[]>("catalog_devices"),
+  catalogDeviceRetire: (deviceId: string, confirmed: boolean) =>
+    invoke<CatalogDeviceState[]>("catalog_device_retire", { deviceId, confirmed }),
   draftPut: (path: string, text: string) => invoke<void>("draft_put", { path, text }),
   draftList: () => invoke<string[]>("draft_list"),
   draftRead: (path: string) => invoke<string | null>("draft_read", { path }),
@@ -129,6 +137,12 @@ export const host = {
   assetUrl: (path: string) => read<string>("asset_url", { path }),
   /** Creates a note (".md" is added if missing); never replaces a file. Returns its path. */
   noteCreate: (path: string, text = "") => invoke<string>("note_create", { path, text }),
+  vaultImport: (source: string, destination: string) =>
+    invoke<ImportReport>("vault_import", { source, destination }),
+  vaultExportObsidian: (destination: string) =>
+    invoke<ImportReport>("vault_export_obsidian", { destination }),
+  vaultBackupWorkspace: (destination: string, options: BackupOptions) =>
+    invoke<BackupReport>("vault_backup_workspace", { destination, options }),
   folderCreate: (path: string) => invoke<void>("folder_create", { path }),
   /** Renames or moves a note, attachment or folder and rewrites the links to it. */
   pathRename: (from: string, to: string) => invoke<RenameReport>("path_rename", { from, to }),

@@ -17,6 +17,7 @@ pub mod search;
 pub mod session;
 pub mod transfer;
 pub mod vault;
+mod write_token;
 
 pub use error::{Error, Result};
 pub use index::{

@@ -1342,14 +1342,7 @@ pub(crate) fn block_fingerprints(
                 })
                 .map(|(prefix, _)| prefix.trim_end())
                 .unwrap_or(raw);
-            let headings = block
-                .heading_path
-                .as_deref()
-                .unwrap_or("")
-                .split('#')
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-                .collect::<Vec<_>>();
+            let headings = block.enclosing_headings.to_vec();
             let base_fingerprint = BlockFingerprint::new(
                 path,
                 &headings,
@@ -1363,7 +1356,7 @@ pub(crate) fn block_fingerprints(
             );
             let base = (
                 block.kind.to_string(),
-                headings.join("#"),
+                headings.join("\u{1f}"),
                 base_fingerprint.content_hash.clone(),
             );
             let rank = ranks.entry(base).or_default();
@@ -1788,6 +1781,15 @@ fn patch_source(
     }
 }
 
+/// A committed (or refused) edit. The note is the source of truth, so trouble recording
+/// block identities after the write must not hide that the write happened: it is carried
+/// here for the caller to report, and the next reconciliation reviews the block instead.
+#[derive(Debug)]
+pub struct Edit {
+    pub outcome: SaveOutcome,
+    pub identity_error: Option<Error>,
+}
+
 /// Applies one property change to a note after checking its exact Markdown revision.
 /// Existing YAML formatting, comments, and all unrelated bytes are preserved.
 pub fn patch_property(
@@ -1798,11 +1800,14 @@ pub fn patch_property(
     target: PropertyTarget,
     key: &str,
     patch: PropertyPatch,
-) -> Result<SaveOutcome> {
+) -> Result<Edit> {
     let file = vault.read_note(path)?;
     if file.revision.hash != base.hash {
-        return Ok(SaveOutcome::Conflict {
-            disk: file.revision,
+        return Ok(Edit {
+            outcome: SaveOutcome::Conflict {
+                disk: file.revision,
+            },
+            identity_error: None,
         });
     }
     let source = file
@@ -1856,6 +1861,7 @@ pub fn patch_property(
         &patch,
     )?;
     let outcome = vault.save_note(path, &edited, base)?;
+    let mut identity_error = None;
     if let (SaveOutcome::Saved { .. }, Some(ordinal), Some(old)) =
         (&outcome, target_ordinal, old_fingerprint)
     {
@@ -1863,10 +1869,15 @@ pub fn patch_property(
         if let Some(new) = block_fingerprints(path, &edited, &new_analysis).get(ordinal)
             && *new != old
         {
-            catalog.transition_identity(&block_ids[ordinal], &old, new)?;
+            identity_error = catalog
+                .transition_identity(&block_ids[ordinal], &old, new)
+                .err();
         }
     }
-    Ok(outcome)
+    Ok(Edit {
+        outcome,
+        identity_error,
+    })
 }
 
 /// Toggles only the status character in a task marker such as `[ ]` or `[x]`.
@@ -1876,11 +1887,14 @@ pub fn toggle_task(
     path: &str,
     base: &Revision,
     block_id: &str,
-) -> Result<SaveOutcome> {
+) -> Result<Edit> {
     let file = vault.read_note(path)?;
     if file.revision.hash != base.hash {
-        return Ok(SaveOutcome::Conflict {
-            disk: file.revision,
+        return Ok(Edit {
+            outcome: SaveOutcome::Conflict {
+                disk: file.revision,
+            },
+            identity_error: None,
         });
     }
     let source = file
@@ -1937,6 +1951,7 @@ pub fn toggle_task(
         &replacement.to_string(),
     );
     let outcome = vault.save_note(path, &edited, base)?;
+    let mut identity_error = None;
     if matches!(outcome, SaveOutcome::Saved { .. }) {
         let changed = analyze(&edited);
         if let (Some(old), Some(new)) = (
@@ -1945,12 +1960,19 @@ pub fn toggle_task(
         ) && old != new
         {
             // A task that was never minted has no durable identity to carry across.
-            if let Some(id) = catalog.identity_for(old)? {
-                catalog.transition_identity(&id, old, new)?;
-            }
+            identity_error = catalog
+                .identity_for(old)
+                .and_then(|id| match id {
+                    Some(id) => catalog.transition_identity(&id, old, new),
+                    None => Ok(()),
+                })
+                .err();
         }
     }
-    Ok(outcome)
+    Ok(Edit {
+        outcome,
+        identity_error,
+    })
 }
 
 #[cfg(test)]
@@ -2219,7 +2241,8 @@ mod tests {
             "title",
             PropertyPatch::Set(Value::String("New".into())),
         )
-        .unwrap();
+        .unwrap()
+        .outcome;
         assert!(matches!(outcome, SaveOutcome::Saved { .. }));
         assert_eq!(
             fs::read_to_string(dir.path().join("A.md")).unwrap(),
@@ -2234,7 +2257,8 @@ mod tests {
             "title",
             PropertyPatch::Set(Value::String("Again".into())),
         )
-        .unwrap();
+        .unwrap()
+        .outcome;
         assert!(matches!(stale, SaveOutcome::Conflict { .. }));
     }
 
@@ -2295,5 +2319,59 @@ mod tests {
         )
         .unwrap();
         assert_eq!(minted(&catalog), 1, "only the targeted block is minted");
+    }
+
+    fn fingerprints_of(path: &str, source: &str) -> Vec<BlockFingerprint> {
+        block_fingerprints(path, source, &analyze(source))
+    }
+
+    #[test]
+    fn fingerprints_ignore_position_but_not_the_section_a_block_sits_in() {
+        let source = "# One\n\nshared\n\n## Two\n\nshared\n";
+        let before = fingerprints_of("A.md", source);
+        let shifted = fingerprints_of("A.md", &format!("intro line\n\nanother line\n\n{source}"));
+        // Unrelated lines above move every byte offset but change no existing identity.
+        assert_eq!(&shifted[2..], &before[..]);
+
+        let shared = before
+            .iter()
+            .filter(|f| f.kind == "paragraph")
+            .collect::<Vec<_>>();
+        assert_eq!(shared.len(), 2);
+        assert_eq!(shared[0].content_hash, shared[1].content_hash);
+        assert_ne!(shared[0].heading_path, shared[1].heading_path);
+        assert_eq!(shared[0].heading_path, ["One"]);
+        assert_eq!(shared[1].heading_path, ["One", "Two"]);
+        // The sections differ, so neither needs a rank to tell them apart.
+        assert_eq!(
+            (shared[0].occurrence_rank, shared[1].occurrence_rank),
+            (0, 0)
+        );
+    }
+
+    #[test]
+    fn deleting_one_of_two_identical_blocks_does_not_pass_its_identity_to_the_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(dir.path(), &dir.path().join("local-device.json")).unwrap();
+        let both = "# A\n\nTODO\n\n# B\n\nTODO\n";
+        let fingerprints = fingerprints_of("N.md", both);
+        let ids = fingerprints
+            .iter()
+            .map(|f| catalog.mint_identity(f).unwrap())
+            .collect::<Vec<_>>();
+        let (in_a, in_b) = (ids[1].clone(), ids[3].clone());
+        assert_ne!(in_a, in_b);
+
+        // Section A is deleted outside the app: B's block keeps B's identity.
+        let remaining = fingerprints_of("N.md", "# B\n\nTODO\n");
+        let found = catalog.identities_or_provisional(&remaining).unwrap();
+        assert_eq!(found[1], in_b);
+        assert_ne!(found[1], in_a);
+    }
+
+    #[test]
+    fn a_hash_in_a_heading_does_not_split_its_path() {
+        let fingerprints = fingerprints_of("N.md", "# C# and F#\n\ntext\n");
+        assert_eq!(fingerprints[1].heading_path, ["C# and F#"]);
     }
 }

@@ -129,6 +129,7 @@ pub(crate) fn write_atomic(
     bytes: &[u8],
     expected_hash: &str,
 ) -> io::Result<Option<Revision>> {
+    crate::write_token::issue_bytes(path, bytes);
     let dir = path
         .parent()
         .ok_or_else(|| io::Error::other("no parent folder"))?;

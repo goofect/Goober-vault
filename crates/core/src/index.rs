@@ -30,7 +30,7 @@ use serde::Serialize;
 use serde_json::Value;
 use ts_rs::TS;
 
-use crate::catalog::{AppPropertyEntry, Catalog};
+use crate::catalog::{AppPropertyEntry, BlockFingerprint, Catalog};
 use crate::markdown::{Analysis, AnchorStatus, LinkKind, analyze, link_name};
 use crate::metadata::{
     EffectiveProperty, ExtractedProperty, FieldSchema, PropertyOrigin, PropertyType,
@@ -262,12 +262,56 @@ pub struct SyncReport {
     /// Detected by content hash: a note that disappeared and one that appeared with the
     /// same bytes in the same sync. The index keeps its identity (files.id).
     pub renamed: Vec<(String, String)>,
+    /// Durable block IDs that disappeared during this pass, with exact candidates only.
+    pub identity_reviews: Vec<IdentityReview>,
     pub unchanged: u32,
     /// Notes read from disk to check their content hash.
     pub hashed: u32,
     /// Why the index was rebuilt from scratch, if it was.
     pub rebuilt: Option<String>,
     pub ms: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum IdentityMatch {
+    AuthoredAnchor,
+    ContentHash,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct IdentityCandidate {
+    pub block_id: String,
+    pub path: String,
+    pub matched_by: IdentityMatch,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct IdentityReview {
+    pub block_id: String,
+    pub from_path: String,
+    pub anchor: Option<String>,
+    pub fingerprint: BlockFingerprint,
+    pub candidates: Vec<IdentityCandidate>,
+    /// True only when one exact anchor/content candidate exists elsewhere and the
+    /// same evidence is gone from the source note.
+    pub probable_move: bool,
+}
+
+#[derive(Debug, Clone)]
+struct PreviousBlockIdentity {
+    block_id: String,
+    path: String,
+    anchor: Option<String>,
+    fingerprint: BlockFingerprint,
+}
+
+#[derive(Debug, Clone)]
+struct CurrentBlockIdentity {
+    block_id: String,
+    path: String,
+    anchor: Option<String>,
+    fingerprint: BlockFingerprint,
 }
 
 impl SyncReport {
@@ -538,18 +582,29 @@ fn write_note(
             id
         }
         None => {
-            tx.execute(
+            let mut stmt = tx.prepare_cached(
                 "INSERT INTO files(path, size, mtime_ms, hash, title, lossy, frontmatter_raw, frontmatter_json, title_key)
                  VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                params![entry.path, r.size as i64, r.mtime_ms.map(|m| m as i64), r.hash, title, options.lossy, fm_raw, fm_json, title.to_lowercase()],
             )?;
+            stmt.execute(params![
+                entry.path,
+                r.size as i64,
+                r.mtime_ms.map(|m| m as i64),
+                r.hash,
+                title,
+                options.lossy,
+                fm_raw,
+                fm_json,
+                title.to_lowercase()
+            ])?;
+            drop(stmt);
             tx.last_insert_rowid()
         }
     };
-    tx.execute(
-        "INSERT INTO fts(rowid, title, body) VALUES(?1, ?2, ?3)",
-        params![id, title, analysis.text],
-    )?;
+    let mut fts_stmt =
+        tx.prepare_cached("INSERT INTO fts(rowid, title, body) VALUES(?1, ?2, ?3)")?;
+    fts_stmt.execute(params![id, title, analysis.text])?;
+    drop(fts_stmt);
 
     let mut stmt = tx.prepare_cached(
         "INSERT INTO blocks(block_id, file_id, parent_id, ordinal, kind, task_status, line_start, line_end, byte_start, byte_end, anchor, anchor_status, heading_path)
@@ -828,6 +883,180 @@ fn legacy_identity_ids(fingerprints: &[crate::catalog::BlockFingerprint]) -> Res
         .collect()
 }
 
+fn previous_block_identities(
+    conn: &Connection,
+    paths: &HashSet<String>,
+    all: bool,
+    catalog: &Catalog,
+) -> Result<Vec<PreviousBlockIdentity>> {
+    if !all && paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let sql = if all {
+        "SELECT f.path,b.block_id,b.anchor FROM blocks b JOIN files f ON f.id=b.file_id ORDER BY f.path,b.ordinal"
+    } else {
+        "SELECT f.path,b.block_id,b.anchor FROM blocks b JOIN files f ON f.id=b.file_id WHERE f.path=?1 ORDER BY b.ordinal"
+    };
+    let mut stmt = conn.prepare(sql)?;
+    let mut previous_rows = Vec::new();
+    let mut append_rows = |mut rows: rusqlite::Rows<'_>| -> Result<()> {
+        while let Some(row) = rows.next()? {
+            previous_rows.push((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ));
+        }
+        Ok(())
+    };
+    if all {
+        append_rows(stmt.query([])?)?;
+    } else {
+        for path in paths {
+            append_rows(stmt.query([path])?)?;
+        }
+    }
+    let relevant_ids = previous_rows
+        .iter()
+        .map(|(_, block_id, _)| block_id.clone())
+        .collect::<HashSet<_>>();
+    let fingerprints_by_id = catalog.identity_fingerprints_by_id(&relevant_ids)?;
+    let mut identities = previous_rows
+        .into_iter()
+        .filter_map(|(path, block_id, anchor)| {
+            let candidates = fingerprints_by_id.get(&block_id)?;
+            let fingerprint = candidates
+                .iter()
+                .find(|candidate| candidate.path == path)
+                .or_else(|| candidates.first())
+                .cloned()?;
+            Some(PreviousBlockIdentity {
+                block_id,
+                path,
+                anchor,
+                fingerprint,
+            })
+        })
+        .collect::<Vec<_>>();
+    identities.sort_by(|a, b| {
+        a.path
+            .cmp(&b.path)
+            .then_with(|| a.block_id.cmp(&b.block_id))
+    });
+    Ok(identities)
+}
+
+fn current_identity_evidence(
+    vault: &Vault,
+    tx: &Transaction<'_>,
+    previous: &[PreviousBlockIdentity],
+) -> Result<Vec<CurrentBlockIdentity>> {
+    let wanted_anchors = previous
+        .iter()
+        .filter_map(|identity| identity.anchor.as_deref())
+        .filter(|anchor| !anchor.is_empty())
+        .map(str::to_string)
+        .collect::<HashSet<_>>();
+    let wanted_hashes = previous
+        .iter()
+        .map(|identity| identity.fingerprint.content_hash.clone())
+        .collect::<HashSet<_>>();
+    let mut stmt = tx.prepare(
+        "SELECT b.block_id,b.anchor FROM blocks b JOIN files f ON f.id=b.file_id
+         WHERE f.path=?1 ORDER BY b.ordinal",
+    )?;
+    let mut evidence = Vec::new();
+    for entry in vault.notes() {
+        let Ok((file, _lossy)) = vault.read_note_lossy(&entry.path) else {
+            continue;
+        };
+        let text = file.text_lossy();
+        let analysis = analyze(&text);
+        let fingerprints = block_fingerprints(&entry.path, &text, &analysis);
+        let rows = stmt.query_map([&entry.path], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+        })?;
+        for (fingerprint, row) in fingerprints.into_iter().zip(rows) {
+            let (block_id, anchor) = row?;
+            if anchor
+                .as_deref()
+                .is_some_and(|anchor| wanted_anchors.contains(anchor))
+                || wanted_hashes.contains(&fingerprint.content_hash)
+            {
+                evidence.push(CurrentBlockIdentity {
+                    block_id,
+                    path: entry.path.clone(),
+                    anchor,
+                    fingerprint,
+                });
+            }
+        }
+    }
+    evidence.sort_by(|a, b| {
+        a.path
+            .cmp(&b.path)
+            .then_with(|| a.block_id.cmp(&b.block_id))
+    });
+    Ok(evidence)
+}
+
+fn identity_candidates(
+    evidence: &[CurrentBlockIdentity],
+    previous: &PreviousBlockIdentity,
+) -> (Vec<IdentityCandidate>, IdentityMatch, bool) {
+    let anchor = previous
+        .anchor
+        .as_deref()
+        .filter(|anchor| !anchor.is_empty());
+    let anchor_candidates = anchor
+        .map(|anchor| {
+            evidence
+                .iter()
+                .filter(|current| {
+                    current.path != previous.path
+                        && current.block_id != previous.block_id
+                        && current.anchor.as_deref() == Some(anchor)
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let (matches, matched_by) = if anchor_candidates.is_empty() {
+        (
+            evidence
+                .iter()
+                .filter(|current| {
+                    current.path != previous.path
+                        && current.block_id != previous.block_id
+                        && current.fingerprint.content_hash == previous.fingerprint.content_hash
+                })
+                .collect::<Vec<_>>(),
+            IdentityMatch::ContentHash,
+        )
+    } else {
+        (anchor_candidates, IdentityMatch::AuthoredAnchor)
+    };
+    let source_evidence = evidence.iter().any(|current| {
+        current.path == previous.path
+            && match matched_by {
+                IdentityMatch::AuthoredAnchor => {
+                    anchor.is_some() && current.anchor.as_deref() == anchor
+                }
+                IdentityMatch::ContentHash => {
+                    current.fingerprint.content_hash == previous.fingerprint.content_hash
+                }
+            }
+    });
+    let candidates = matches
+        .into_iter()
+        .map(|current| IdentityCandidate {
+            block_id: current.block_id.clone(),
+            path: current.path.clone(),
+            matched_by: matched_by.clone(),
+        })
+        .collect();
+    (candidates, matched_by, source_evidence)
+}
+
 impl Index {
     /// Opens the index at `path`, creating it, or rebuilding it if it is unusable.
     /// Returns the reason when it had to start over.
@@ -974,6 +1203,10 @@ impl Index {
         )
         .to_hex()
         .to_string();
+        let identity_hash = match catalog {
+            Some(catalog) => catalog.identity_state_hash()?,
+            None => "legacy-identities".into(),
+        };
         let previous_schema_hash: Option<String> = if clear {
             None
         } else {
@@ -1000,7 +1233,21 @@ impl Index {
         };
         let app_properties_changed =
             clear || previous_app_property_hash.as_deref() != Some(app_property_hash.as_str());
-        let derived_metadata_changed = schemas_changed || app_properties_changed;
+        let previous_identity_hash: Option<String> = if clear {
+            None
+        } else {
+            self.conn
+                .query_row(
+                    "SELECT value FROM metadata_state WHERE key='identity_hash'",
+                    [],
+                    |r| r.get(0),
+                )
+                .optional()?
+        };
+        let identities_changed =
+            clear || previous_identity_hash.as_deref() != Some(identity_hash.as_str());
+        let derived_metadata_changed =
+            schemas_changed || app_properties_changed || identities_changed;
         let started = Instant::now();
         let mut report = SyncReport::default();
 
@@ -1083,6 +1330,17 @@ impl Index {
             .collect();
         gone.sort_by(|a, b| a.0.cmp(&b.0));
 
+        let mut identity_paths = pending
+            .iter()
+            .filter_map(|(entry, row)| row.as_ref().map(|_| entry.path.clone()))
+            .collect::<HashSet<_>>();
+        identity_paths.extend(gone.iter().map(|(path, _)| path.clone()));
+        let previous_identities = if let Some(catalog) = catalog {
+            previous_block_identities(&self.conn, &identity_paths, clear, catalog)?
+        } else {
+            Vec::new()
+        };
+
         let tx = self.conn.transaction()?;
         if clear {
             tx.execute("DELETE FROM files", [])?; // blocks, links, tags and diagnostics cascade
@@ -1148,26 +1406,8 @@ impl Index {
                 })
                 .collect();
             let identities_by_note: Vec<Option<Vec<String>>> = if let Some(catalog) = catalog {
-                let all = fingerprint_groups
-                    .iter()
-                    .flatten()
-                    .flatten()
-                    .cloned()
-                    .collect::<Vec<_>>();
                 // Reading must not write into the vault: unminted blocks get derived IDs.
-                let minted = catalog.identities_or_provisional(&all)?;
-                let mut at = 0usize;
-                fingerprint_groups
-                    .iter()
-                    .map(|group| {
-                        group.as_ref().map(|fps| {
-                            let end = at + fps.len();
-                            let ids = minted[at..end].to_vec();
-                            at = end;
-                            ids
-                        })
-                    })
-                    .collect()
+                catalog.identities_or_provisional_groups(&fingerprint_groups)?
             } else {
                 fingerprint_groups
                     .iter()
@@ -1286,6 +1526,47 @@ impl Index {
             tx.execute("DELETE FROM files WHERE id=?1", [row.id])?;
             report.removed.push(path);
         }
+        if catalog.is_some() {
+            let mut seen = HashSet::new();
+            let mut orphaned = Vec::new();
+            for previous in &previous_identities {
+                if previous
+                    .block_id
+                    .starts_with(crate::catalog::PROVISIONAL_PREFIX)
+                    || previous.block_id.starts_with("legacy:")
+                    || !seen.insert(previous.block_id.clone())
+                {
+                    continue;
+                }
+                let still_present: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM blocks WHERE block_id=?1)",
+                    [&previous.block_id],
+                    |row| row.get(0),
+                )?;
+                if still_present {
+                    continue;
+                }
+                orphaned.push(previous.clone());
+            }
+            let evidence = if orphaned.is_empty() {
+                Vec::new()
+            } else {
+                current_identity_evidence(vault, &tx, &orphaned)?
+            };
+            for previous in orphaned {
+                let (candidates, _matched_by, source_evidence) =
+                    identity_candidates(&evidence, &previous);
+                let probable_move = candidates.len() == 1 && !source_evidence;
+                report.identity_reviews.push(IdentityReview {
+                    block_id: previous.block_id.clone(),
+                    from_path: previous.path.clone(),
+                    anchor: previous.anchor.clone(),
+                    fingerprint: previous.fingerprint.clone(),
+                    candidates,
+                    probable_move,
+                });
+            }
+        }
         if let Some(catalog) = catalog {
             tx.execute("DELETE FROM block_aliases", [])?;
             let mut stmt = tx
@@ -1296,6 +1577,7 @@ impl Index {
         }
         tx.execute("INSERT INTO metadata_state(key,value) VALUES('schema_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[schemas.content_hash])?;
         tx.execute("INSERT INTO metadata_state(key,value) VALUES('app_property_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[app_property_hash])?;
+        tx.execute("INSERT INTO metadata_state(key,value) VALUES('identity_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[identity_hash])?;
         Ok(PendingSync {
             tx,
             report,
@@ -1326,7 +1608,51 @@ pub struct IndexReader {
     conn: Connection,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockLocation {
+    pub path: String,
+    pub ordinal: u32,
+    pub anchor: Option<String>,
+    pub revision_hash: String,
+}
+
 impl IndexReader {
+    /// Current location and source revision for a block in the published index.
+    pub fn block_location(&self, block_id: &str) -> Result<Option<BlockLocation>> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT f.path,b.ordinal,b.anchor,f.hash FROM blocks b
+                 JOIN files f ON f.id=b.file_id WHERE b.block_id=?1",
+                [block_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, u32>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, String>(3)?,
+                    ))
+                },
+            )
+            .optional()?;
+        Ok(
+            row.map(|(path, ordinal, anchor, revision_hash)| BlockLocation {
+                path,
+                ordinal,
+                anchor,
+                revision_hash,
+            }),
+        )
+    }
+
+    pub fn contains_block_id(&self, block_id: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM blocks WHERE block_id=?1)",
+            [block_id],
+            |row| row.get(0),
+        )?)
+    }
+
     /// Effective values for a block, nearest scope first. Duplicate conflicts are returned
     /// with no value and do not fall through to a parent.
     pub fn effective_properties(&self, block_id: &str) -> Result<Vec<EffectiveProperty>> {
@@ -2198,5 +2524,58 @@ mod tests {
             .unwrap();
         assert_eq!(rating.value.as_ref().and_then(Value::as_f64), Some(4.0));
         assert_eq!(rating.origin, PropertyOrigin::Catalog);
+    }
+
+    #[test]
+    fn external_anchor_move_is_suggested_then_keeps_id_after_confirmation() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        let local_dir = tempfile::tempdir().unwrap();
+        let index_dir = tempfile::tempdir().unwrap();
+        let source = "old wording ^move-me\n";
+        fs::write(vault_dir.path().join("A.md"), source).unwrap();
+        let old_fingerprint = block_fingerprints("A.md", source, &analyze(source))[0].clone();
+        let catalog =
+            Catalog::open(vault_dir.path(), &local_dir.path().join("device.json")).unwrap();
+        let old_id = catalog.mint_identity(&old_fingerprint).unwrap();
+        let (mut index, _) = Index::open(&index_dir.path().join("index.sqlite")).unwrap();
+        index
+            .sync_with_catalog(&Vault::open(vault_dir.path()).unwrap(), &catalog)
+            .unwrap();
+
+        fs::write(vault_dir.path().join("A.md"), "").unwrap();
+        let moved_source = "new wording ^move-me\n";
+        fs::write(vault_dir.path().join("B.md"), moved_source).unwrap();
+        let target_fingerprint =
+            block_fingerprints("B.md", moved_source, &analyze(moved_source))[0].clone();
+        let report = index
+            .sync_with_catalog(&Vault::open(vault_dir.path()).unwrap(), &catalog)
+            .unwrap();
+        let review = report
+            .identity_reviews
+            .iter()
+            .find(|review| review.block_id == old_id)
+            .expect("the removed durable block is reported");
+        assert!(review.probable_move);
+        assert_eq!(review.candidates.len(), 1);
+        let candidate = &review.candidates[0];
+        assert_eq!(candidate.path, "B.md");
+        assert_eq!(candidate.matched_by, IdentityMatch::AuthoredAnchor);
+        assert_ne!(candidate.block_id, old_id);
+
+        catalog
+            .confirm_identity_relink(&review.fingerprint, &target_fingerprint)
+            .unwrap();
+        index
+            .sync_with_catalog(&Vault::open(vault_dir.path()).unwrap(), &catalog)
+            .unwrap();
+        assert_eq!(
+            index
+                .reader()
+                .unwrap()
+                .block_location(&old_id)
+                .unwrap()
+                .map(|location| location.path),
+            Some("B.md".into())
+        );
     }
 }
