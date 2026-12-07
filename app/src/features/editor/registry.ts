@@ -46,11 +46,11 @@ export function dispatchToEditors(e: VaultEvent): void {
  *  before the vault changes or the window closes. */
 export async function flushEditors(): Promise<void> {
   const settled = await Promise.allSettled([...[...live].map((s) => s.save()), ...closing]);
-  const kept = [...live].flatMap((s) => {
-    const text = s.unsavedText();
-    return text === null ? [] : [drafts.put(s.path(), text)];
-  });
-  const failed = [...settled, ...(await Promise.allSettled(kept))].find((r) => r.status === "rejected");
+  const kept = await Promise.allSettled([...live].map(async (s) => {
+    const text = await s.unsavedText();
+    if (text !== null) await drafts.put(s.path(), text);
+  }));
+  const failed = [...settled, ...kept].find((r) => r.status === "rejected");
   if (failed) throw (failed as PromiseRejectedResult).reason;
 }
 

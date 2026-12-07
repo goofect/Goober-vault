@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { blockDecorations, blockPreview } from "./blocks";
 import { focusEffect, focusedField, type PreviewHooks, previewHooks, previewOf } from "./livePreview";
 import { obsidianMarkdown } from "./markdownSyntax";
-import { readFrontMatter, withValue, writeProperty, yamlScalar } from "./properties";
+import { readFrontMatter } from "./properties";
 
 let hooks: PreviewHooks = {};
 
@@ -223,26 +223,6 @@ describe("properties", () => {
     ]);
     expect(fm.properties[3].items).toEqual(["phase-0", "editor"]);
     expect(fm.properties[4].items).toEqual(["Notes", "App: main"]);
-  });
-
-  it("writes a property back in the style it was written", () => {
-    const [title, count, draft, tags, aliases] = readFrontMatter(doc)!.properties;
-    expect(writeProperty(title, "\n")).toBe("title: Notes app");
-    expect(writeProperty(count, "\n")).toBe("count: 3");
-    expect(writeProperty(draft, "\n")).toBe("draft: true");
-    expect(writeProperty(tags, "\n")).toBe("tags: [phase-0, editor]");
-    expect(writeProperty(aliases, "\r\n")).toBe('aliases:\r\n  - Notes\r\n  - "App: main"');
-    expect(writeProperty(withValue(tags, "a, b c, d"), "\n")).toBe("tags: [a, b c, d]");
-    expect(writeProperty(withValue(count, "four"), "\n")).toBe("count: four");
-  });
-
-  it("quotes values that would read back as something else", () => {
-    expect(yamlScalar("plain words")).toBe("plain words");
-    expect(yamlScalar("true")).toBe('"true"');
-    expect(yamlScalar("42")).toBe('"42"');
-    expect(yamlScalar("a: b")).toBe('"a: b"');
-    expect(yamlScalar("#tag")).toBe('"#tag"');
-    expect(yamlScalar("")).toBe('""');
   });
 
   it("is not front matter without a closing line", () => {

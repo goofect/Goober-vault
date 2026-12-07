@@ -4,7 +4,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { AppPropertyState, Backlink, BackupOptions, BackupReport, BlockMoveDestination, BlockMovePlanSummary, BlockMoveReport, BlockRef, CatalogDeviceState, CatalogSyncState, CloseRequest, Diagnostic, EffectiveProperty, EmbedLoad, Hit, HostError, IdentityReview, ImportReport, IncompleteBlockMove, LinkSuggestion, LinkTarget, Metrics, NoteAnchors, NoteBlocks, NoteSource, OpenedVault, NoteState, PortableEdit, PropertyKey, PropertyPatch, PropertyTarget, RenameReport, Rendered, Revision, SaveOutcome, SchemaOutcome, SchemaStatus, TagCount, TreeEntry, VaultEnvelope, VaultEvent, VaultInfo, VaultSnapshot } from "./types";
+import type { AppPropertyState, Backlink, BackupOptions, BackupReport, BlockMoveDestination, BlockMovePlanSummary, BlockMoveReport, BlockRef, CatalogDeviceState, CatalogSyncState, CloseRequest, Diagnostic, EffectiveProperty, EmbedLoad, Hit, HostError, IdentityReview, ImportReport, IncompleteBlockMove, LinkSuggestion, LinkTarget, Metrics, NoteAnchors, NoteBlocks, NoteSource, OpenedVault, NoteState, PortableEdit, PropertyInspector, PropertyKey, PropertyPatch, PropertyTarget, RenameReport, Rendered, Revision, SaveOutcome, SchemaOutcome, SchemaStatus, SourceEdit, TagCount, TreeEntry, VaultEnvelope, VaultEvent, VaultInfo, VaultSnapshot } from "./types";
 
 export type * from "./types";
 
@@ -56,7 +56,13 @@ export const host = {
   embedLoad: (target: string) => read<EmbedLoad | null>("embed_load", { target }),
   noteSave: (path: string, text: string, base: Revision) =>
     invoke<SaveOutcome>("note_save", { path, text, base }),
+  noteSaveEdits: (path: string, batches: SourceEdit[][], base: Revision) =>
+    invoke<SaveOutcome>("note_save_edits", { path, batches, base }),
+  noteApplyEdits: (source: string, batches: SourceEdit[][]) =>
+    invoke<string>("note_apply_edits", { source, batches }),
   effectiveProperties: (blockId: string) => read<EffectiveProperty[]>("property_effective", { blockId }),
+  propertyInspector: (path: string, line?: number, target?: PropertyTarget) =>
+    read<PropertyInspector>("property_inspector", { path, line: line ?? null, target: target ?? null }),
   appProperty: (entity: string, key: string) => read<AppPropertyState>("property_app", { entity, key }),
   setAppProperty: (entity: string, key: string, value: unknown, expectedHeads: string[]) =>
     invoke<AppPropertyState>("property_app_set", { entity, key, value, expectedHeads }),
@@ -64,6 +70,10 @@ export const host = {
     invoke<AppPropertyState>("property_app_resolve", { entity, key, value, competingHeads }),
   propertyPatch: (path: string, base: Revision, target: PropertyTarget, key: string, patch: PropertyPatch) =>
     invoke<SaveOutcome>("property_patch", { path, base, target, key, patch }),
+  propertyPromote: (path: string, base: Revision, target: PropertyTarget, key: string, expectedHeads: string[]) =>
+    invoke<SaveOutcome>("property_promote", { path, base, target, key, expectedHeads }),
+  propertyDemote: (path: string, base: Revision, target: PropertyTarget, key: string, expectedHeads: string[]) =>
+    invoke<SaveOutcome>("property_demote", { path, base, target, key, expectedHeads }),
   taskToggle: (path: string, base: Revision, blockId: string) =>
     invoke<SaveOutcome>("task_toggle", { path, base, blockId }),
   blockIdentityReviews: () => read<IdentityReview[]>("block_identity_reviews"),
@@ -194,8 +204,7 @@ export const host = {
   }),
   /** Note HTML made safe for `innerHTML` by the Rust sanitiser; keeps styling. One answer per fragment. */
   htmlSanitize: (fragments: string[]) => invoke<string[]>("html_sanitize", { fragments }),
-  /** Property types from the vault's `.obsidian/types.json`, by property name. */
-  propertyTypes: () => read<Record<string, string>>("property_types"),
+  /** Indexed tags and their note counts. */
   tagList: () => read<TagCount[]>("tag_list"),
   /** Notes with the tag or a tag nested under it. */
   tagNotes: (tag: string) => read<string[]>("tag_notes", { tag }),

@@ -12,14 +12,17 @@ use std::time::Instant;
 
 use notes_core::catalog::{AppPropertyState, CatalogDeviceState, CatalogSyncState};
 use notes_core::metadata::{
-    EffectiveProperty, PortableEdit, PropertyPatch, PropertyTarget, SchemaOutcome, SchemaStatus,
+    EffectiveProperty, PortableEdit, PropertyInspector, PropertyPatch, PropertyTarget,
+    SchemaOutcome, SchemaStatus,
 };
+use notes_core::source_offset::{SourceEdit, apply_editor_batches};
 use notes_core::transfer::{BackupOptions, BackupReport, ImportReport};
 use notes_core::{
     Backlink, BlockMoveDestination, BlockMovePlan, BlockMovePlanSummary, BlockMoveReport, BlockRef,
     Diagnostic, EntryKind, IncompleteBlockMove, LinkSuggestion, LinkTarget, NoteAnchors,
-    NoteBlocks, NoteSource, NoteState, PropertyKey, RenameReport, RenderedNote, Revision,
-    SaveOutcome, TagCount, TreeEntry, VaultEvent, VaultInfo, VaultSession,
+    NoteBlocks, NoteSource, NoteState, PropertyKey,
+    RenameReport, RenderedNote, Revision, SaveOutcome, TagCount, TreeEntry, VaultEvent, VaultInfo,
+    VaultSession,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -416,12 +419,43 @@ async fn note_save(
 }
 
 #[tauri::command]
+async fn note_save_edits(
+    path: String,
+    batches: Vec<Vec<SourceEdit>>,
+    base: Revision,
+    state: State<'_, AppState>,
+) -> HostResult<SaveOutcome> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.save_note_edits(&path, &batches, &base)).await??)
+}
+
+#[tauri::command]
+async fn note_apply_edits(source: String, batches: Vec<Vec<SourceEdit>>) -> HostResult<String> {
+    Ok(spawn_blocking(move || {
+        apply_editor_batches(&source, &batches)
+            .map_err(|error| notes_core::Error::UnsafePatch(error.to_string()))
+    })
+    .await??)
+}
+
+#[tauri::command]
 async fn property_effective(
     block_id: String,
     state: State<'_, AppState>,
 ) -> HostResult<Vec<EffectiveProperty>> {
     let session = state.session()?;
     Ok(spawn_blocking(move || session.effective_properties(&block_id)).await??)
+}
+
+#[tauri::command]
+async fn property_inspector(
+    path: String,
+    line: Option<u32>,
+    target: Option<PropertyTarget>,
+    state: State<'_, AppState>,
+) -> HostResult<PropertyInspector> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.property_inspector(&path, line, target)).await??)
 }
 
 #[tauri::command]
@@ -477,6 +511,40 @@ async fn property_patch(
 ) -> HostResult<SaveOutcome> {
     let session = state.session()?;
     Ok(spawn_blocking(move || session.patch_property(&path, &base, target, &key, patch)).await??)
+}
+
+#[tauri::command]
+async fn property_promote(
+    path: String,
+    base: Revision,
+    target: PropertyTarget,
+    key: String,
+    expected_heads: Vec<String>,
+    state: State<'_, AppState>,
+) -> HostResult<SaveOutcome> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || {
+        session.promote_property(&path, &base, target, &key, &expected_heads)
+    })
+    .await??)
+}
+
+#[tauri::command]
+async fn property_demote(
+    path: String,
+    base: Revision,
+    target: PropertyTarget,
+    key: String,
+    expected_heads: Vec<String>,
+    state: State<'_, AppState>,
+) -> HostResult<SaveOutcome> {
+    let session = state.session()?;
+    Ok(
+        spawn_blocking(move || {
+            session.demote_property(&path, &base, target, &key, &expected_heads)
+        })
+        .await??,
+    )
 }
 
 #[tauri::command]
@@ -731,15 +799,6 @@ async fn html_sanitize(fragments: Vec<String>) -> HostResult<Vec<String>> {
             .collect::<Vec<_>>()
     })
     .await?)
-}
-
-/// Property types the vault's Obsidian settings give (`.obsidian/types.json`).
-#[tauri::command]
-async fn property_types(
-    state: State<'_, AppState>,
-) -> HostResult<std::collections::BTreeMap<String, String>> {
-    let root = std::path::PathBuf::from(state.session()?.info().root);
-    Ok(spawn_blocking(move || notes_core::obsidian::property_types(&root)).await?)
 }
 
 #[tauri::command]
@@ -1198,11 +1257,16 @@ pub fn run(started: Instant) {
             note_read,
             note_check,
             note_save,
+            note_save_edits,
+            note_apply_edits,
             property_effective,
+            property_inspector,
             property_app,
             property_app_set,
             property_app_resolve,
             property_patch,
+            property_promote,
+            property_demote,
             task_toggle,
             block_identity_reviews,
             block_identity_relink,
@@ -1246,7 +1310,6 @@ pub fn run(started: Instant) {
             property_keys,
             property_values,
             html_sanitize,
-            property_types,
             vault_subscribe,
             ui_ready,
             metrics

@@ -1,11 +1,51 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { NoteSource, NoteState, Revision, SaveOutcome } from "../../host/types";
+import type { NoteSource, NoteState, Revision, SaveOutcome, SourceEdit } from "../../host/types";
 import type { EditorBackend } from "./contract";
 import { linkAt } from "./extensions";
-import { EditorSession, type EditorBuffer } from "./session";
+import { EditorSession, editorTextOf, type EditorBuffer } from "./session";
 
 const rev = (hash: string): Revision => ({ size: hash.length, mtime_ms: 1, hash });
+
+function applyBatches(source: string, batches: SourceEdit[][]): string {
+  let current = source;
+  for (const batch of batches) {
+    const bom = current.startsWith("\uFEFF") ? 1 : 0;
+    let rawAt = bom;
+    let editorAt = 0;
+    const offsets = new Map<number, number>([[0, bom]]);
+    const terminators: string[] = [];
+    while (rawAt < current.length) {
+      if (current.startsWith("\r\n", rawAt)) {
+        terminators.push("\r\n");
+        rawAt += 2;
+        editorAt += 1;
+        offsets.set(editorAt, rawAt);
+      } else if (current[rawAt] === "\r" || current[rawAt] === "\n") {
+        terminators.push(current[rawAt]);
+        rawAt += 1;
+        editorAt += 1;
+        offsets.set(editorAt, rawAt);
+      } else {
+        const point = String.fromCodePoint(current.codePointAt(rawAt)!);
+        rawAt += point.length;
+        editorAt += point.length;
+        offsets.set(editorAt, rawAt);
+      }
+    }
+    const counts = new Map<string, number>();
+    for (const ending of terminators) counts.set(ending, (counts.get(ending) ?? 0) + 1);
+    const dominant = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "\n";
+    for (const edit of [...batch].sort((a, b) => b.from - a.from)) {
+      const from = offsets.get(edit.from);
+      const to = offsets.get(edit.to);
+      if (from === undefined || to === undefined) throw new Error("test edit was not a character boundary");
+      const insert = edit.insert.replace(/\r\n|\r/g, "\n").replace(/\n/g, dominant);
+      current = current.slice(0, from) + insert + current.slice(to);
+    }
+  }
+  return current;
+}
 
 /** A disk with one note; `save` is compare-and-swap like notes-core. */
 class FakeDisk implements EditorBackend {
@@ -36,6 +76,12 @@ class FakeDisk implements EditorBackend {
     this.hash = `s${++this.n}`;
     return { outcome: "saved", revision: rev(this.hash) };
   }
+  async saveEdits(_path: string, batches: SourceEdit[][], base: Revision): Promise<SaveOutcome> {
+    return this.save("Note.md", applyBatches(this.text, batches), base);
+  }
+  async applyEdits(source: string, batches: SourceEdit[][]): Promise<string> {
+    return applyBatches(source, batches);
+  }
   async check(_path: string, base: Revision): Promise<NoteState> {
     if (this.missing) return { state: "missing" };
     return base.hash === this.hash ? { state: "unchanged" } : { state: "changed", disk: rev(this.hash) };
@@ -48,9 +94,19 @@ class FakeBuffer implements EditorBuffer {
   separator = "";
   constructor(private session: () => EditorSession) {}
   getText() { return this.text; }
-  replaceText(t: string, sep: string) { this.text = t; this.separator = sep; }
+  replaceText(t: string, sep: string) { this.text = editorTextOf(t); this.separator = sep; }
   setReadOnly(ro: boolean) { this.readOnly = ro; }
-  type(t: string) { this.text += t; this.session().noteEdit(); }
+  type(t: string) {
+    const from = this.text.length;
+    this.text += t;
+    this.session().noteEdit([{ from, to: from, insert: t }]);
+  }
+  apply(edits: SourceEdit[]) {
+    for (const edit of [...edits].sort((a, b) => b.from - a.from)) {
+      this.text = this.text.slice(0, edit.from) + edit.insert + this.text.slice(edit.to);
+    }
+    this.session().noteEdit(edits);
+  }
 }
 
 function setup() {
@@ -200,17 +256,29 @@ describe("EditorSession", () => {
     expect(disk.saves).toEqual([]);
   });
 
-  it("keeps a file's line endings, and refuses to edit mixed ones", async () => {
+  it("edits mixed line endings without normalizing untouched lines, BOM, or later revisions", async () => {
     const { disk, buf, s } = setup();
-    disk.text = "a\r\nb\r\n";
+    disk.text = "\uFEFFa\r\nb\r\nc\nd\re";
     await s.load();
-    expect(buf.separator).toBe("\r\n");
+    expect(buf.separator).toBe("\n");
+    expect(buf.text).toBe("a\nb\nc\nd\ne");
     expect(s.status().kind).toBe("clean");
+    expect(disk.saves).toEqual([]);
 
-    disk.external("a\r\nb\nc");
-    await s.reloadFromDisk();
-    expect(s.status()).toEqual({ kind: "read_only", reason: "mixed_line_endings" });
-    expect(buf.readOnly).toBe(true);
+    buf.apply([
+      { from: 0, to: 1, insert: "A" },
+      { from: 2, to: 3, insert: "B" },
+    ]);
+    buf.apply([
+      { from: 2, to: 3, insert: "β\nrow" },
+      { from: 6, to: 7, insert: "D" },
+    ]);
+    buf.apply([{ from: 12, to: 13, insert: "E" }]);
+    await s.save();
+
+    expect(disk.text).toBe("\uFEFFA\r\nβ\r\nrow\r\nc\nD\rE");
+    expect(disk.saves).toEqual(["\uFEFFA\r\nβ\r\nrow\r\nc\nD\rE"]);
+    expect(s.status().kind).toBe("clean");
   });
 
   it("detects changes missed by the watcher when checked directly", async () => {

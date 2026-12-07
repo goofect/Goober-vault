@@ -531,10 +531,12 @@ fn compact_checkpoint_state(events: &[CatalogEvent]) -> Result<Vec<CatalogEvent>
     }
 
     let mut property_keys = BTreeSet::new();
-    for event in events
-        .iter()
-        .filter(|event| matches!(event.kind.as_str(), "property.set" | "property.resolve"))
-    {
+    for event in events.iter().filter(|event| {
+        matches!(
+            event.kind.as_str(),
+            "property.set" | "property.resolve" | "property.retire"
+        )
+    }) {
         if let Some(key) = event.payload.get("key").and_then(Value::as_str) {
             property_keys.insert((event.entity.clone(), key.to_string()));
         }
@@ -556,6 +558,7 @@ fn compact_checkpoint_state(events: &[CatalogEvent]) -> Result<Vec<CatalogEvent>
                         | "checkpoint.identities"
                         | "property.set"
                         | "property.resolve"
+                        | "property.retire"
                 )
             })
             .cloned(),
@@ -897,7 +900,10 @@ fn property_heads_from_events(
     for event in events {
         if event.entity != entity
             || event.payload.get("key").and_then(Value::as_str) != Some(key)
-            || !matches!(event.kind.as_str(), "property.set" | "property.resolve")
+            || !matches!(
+                event.kind.as_str(),
+                "property.set" | "property.resolve" | "property.retire"
+            )
         {
             continue;
         }
@@ -1916,7 +1922,10 @@ impl Catalog {
             {
                 continue;
             }
-            if !matches!(event.kind.as_str(), "property.set" | "property.resolve") {
+            if !matches!(
+                event.kind.as_str(),
+                "property.set" | "property.resolve" | "property.retire"
+            ) {
                 continue;
             }
             let id = format!("{}:{}", event.device_id, event.sequence);
@@ -1963,7 +1972,12 @@ impl Catalog {
             .lock()
             .unwrap()
             .iter()
-            .filter(|event| matches!(event.kind.as_str(), "property.set" | "property.resolve"))
+            .filter(|event| {
+                matches!(
+                    event.kind.as_str(),
+                    "property.set" | "property.resolve" | "property.retire"
+                )
+            })
             .filter_map(|event| {
                 event
                     .payload
@@ -2029,6 +2043,30 @@ impl Catalog {
             "property.resolve",
             entity,
             serde_json::json!({"key":key,"value":value,"parents":expected,"resolves":expected}),
+        )?;
+        Ok(self.app_property(entity, key))
+    }
+
+    pub fn retire_app_property(
+        &self,
+        entity: &str,
+        key: &str,
+        expected_heads: &[String],
+    ) -> Result<AppPropertyState> {
+        let _operation = self.operation.lock().unwrap();
+        self.refresh_locked()?;
+        let current = self.app_property(entity, key);
+        let mut expected = expected_heads.to_vec();
+        let mut actual = current.heads.clone();
+        expected.sort();
+        actual.sort();
+        if expected != actual || expected.is_empty() || current.conflicted {
+            return Err(Error::Catalog("app-property revision conflict".into()));
+        }
+        self.append(
+            "property.retire",
+            entity,
+            serde_json::json!({"key":key,"parents":expected}),
         )?;
         Ok(self.app_property(entity, key))
     }
@@ -2726,6 +2764,35 @@ mod tests {
         assert_eq!(
             catalog.app_property("note-a", "rating").value,
             Some(Value::from(4))
+        );
+    }
+
+    #[test]
+    fn retiring_an_app_property_keeps_a_revisioned_tombstone() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = open(&dir);
+        let first = catalog
+            .set_app_property("note-a", "rating", Value::from(4), &[])
+            .unwrap();
+        let retired = catalog
+            .retire_app_property("note-a", "rating", &first.heads)
+            .unwrap();
+        assert_eq!(retired.value, None);
+        assert!(!retired.conflicted);
+        assert_eq!(retired.heads.len(), 1);
+        assert_ne!(retired.heads, first.heads);
+
+        let next = catalog
+            .set_app_property("note-a", "rating", Value::from(5), &retired.heads)
+            .unwrap();
+        assert_eq!(next.value, Some(Value::from(5)));
+        assert!(!next.conflicted);
+        drop(catalog);
+
+        let reopened = open(&dir);
+        assert_eq!(
+            reopened.app_property("note-a", "rating").value,
+            Some(Value::from(5))
         );
     }
 

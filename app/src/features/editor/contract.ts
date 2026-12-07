@@ -3,7 +3,7 @@
 // adapts the Host API client. Requirements still open: docs/editor-host-contract.md.
 
 import { host } from "../../host";
-import type { HostError, NoteSource, NoteState, Revision, SaveOutcome } from "../../host/types";
+import type { HostError, NoteSource, NoteState, Revision, SaveOutcome, SourceEdit } from "../../host/types";
 
 export type { NoteSource, NoteState, Revision, SaveOutcome };
 
@@ -11,12 +11,18 @@ export interface EditorBackend {
   read(path: string): Promise<NoteSource>;
   /** Writes only if the file on disk is still `base`; a conflict writes nothing. */
   save(path: string, text: string, base: Revision): Promise<SaveOutcome>;
+  /** Writes transaction edits against the exact base file, preserving untouched bytes. */
+  saveEdits(path: string, batches: SourceEdit[][], base: Revision): Promise<SaveOutcome>;
+  /** Materializes edits against exact source text, used for a parked draft or explicit overwrite. */
+  applyEdits(source: string, batches: SourceEdit[][]): Promise<string>;
   check(path: string, base: Revision): Promise<NoteState>;
 }
 
 export const hostBackend: EditorBackend = {
   read: (path) => host.noteRead(path),
   save: (path, text, base) => host.noteSave(path, text, base),
+  saveEdits: (path, batches, base) => host.noteSaveEdits(path, batches, base),
+  applyEdits: (source, batches) => host.noteApplyEdits(source, batches),
   check: (path, base) => host.noteCheck(path, base),
 };
 

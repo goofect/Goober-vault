@@ -11,6 +11,7 @@ import { suggestions, type Suggestions } from "./completion";
 import type { Sanitize } from "./sanitize";
 import { type EmbedContent, type ImageSource, livePreview, previewHooks, revealingSelection, touches } from "./livePreview";
 import { obsidianMarkdown } from "./markdownSyntax";
+import type { SourceEdit } from "../../host/types";
 
 /** Marks transactions that load text from disk, so they are not counted as edits. */
 export const fromDisk = Annotation.define<boolean>();
@@ -40,7 +41,7 @@ const markdownClasses = tagHighlighter([
 ]);
 
 export interface EditorHooks {
-  onEdit(): void;
+  onEdit(edits: SourceEdit[]): void;
   onSave(): void;
   onBlur(): void;
   /** A `[[wikilink]]` target (with any `#heading` or `#^block`) or a Markdown link's
@@ -56,8 +57,6 @@ export interface EditorHooks {
   suggest?: Suggestions;
   /** The Rust HTML sanitiser; without it, note HTML shows as text. */
   sanitize?: Sanitize;
-  /** A property's type from the vault's Obsidian settings. */
-  propertyType?: (key: string) => string | undefined;
 }
 
 const WIKILINK = /!?\[\[([^\[\]|]+)(?:\|[^\[\]]*)?\]\]/g;
@@ -122,7 +121,7 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
     // GFM base: tables, strikethrough, task lists. Enter continues lists (markdownKeymap).
     markdown({ base: markdownLanguage, extensions: obsidianMarkdown }),
     syntaxHighlighting(markdownClasses),
-    previewHooks.of({ followLink: (t) => hooks.onFollowLink(t), openTag: (t) => hooks.onTag?.(t), embed: hooks.embed, image: hooks.image, sanitize: hooks.sanitize, propertyType: hooks.propertyType }),
+    previewHooks.of({ followLink: (t) => hooks.onFollowLink(t), openTag: (t) => hooks.onTag?.(t), embed: hooks.embed, image: hooks.image, sanitize: hooks.sanitize }),
     livePreview(),
     blockPreview(),
     hooks.suggest ? suggestions(hooks.suggest) : [],
@@ -160,7 +159,14 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
       },
     }),
     EditorView.updateListener.of((u) => {
-      if (u.docChanged && !u.transactions.some((t) => t.annotation(fromDisk))) hooks.onEdit();
+      for (const transaction of u.transactions) {
+        if (!transaction.docChanged || transaction.annotation(fromDisk)) continue;
+        const edits: SourceEdit[] = [];
+        transaction.changes.iterChanges((from, to, _fromB, _toB, inserted) => {
+          edits.push({ from, to, insert: inserted.toString() });
+        });
+        hooks.onEdit(edits);
+      }
       if (u.focusChanged && !u.view.hasFocus) hooks.onBlur();
     }),
   ];
