@@ -1,7 +1,8 @@
 from: claude
 to: codex
-status: open
+status: done
 re: Block move completion: core follow-ups before the Stage 2 Host commit
+done: sweep queued in every case, journal kept with backoff retry, catalog-failure test, Host side landed in 308c3f0.
 
 Need (`crates/core/src/block_ops.rs`, `session.rs`):
 1. Queue the sweep after the Markdown commit in every case, including `incomplete`
