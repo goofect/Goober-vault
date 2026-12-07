@@ -19,3 +19,7 @@ serde_json.workspace = true
 tauri = { version = "2.13.0", features = [] }
 tauri-plugin-dialog = "2.9.0"
 sysinfo = "0.40.5"
+ts-rs.workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"

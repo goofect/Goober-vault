@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use notify::{EventKind, RecursiveMode, Watcher};
 use serde::Serialize;
+use ts_rs::TS;
 
 use crate::index::{Index, IndexReader, SyncReport};
 use crate::note::{NoteSource, RenderedNote, Revision, SaveOutcome};
@@ -36,7 +37,7 @@ const WRITE_RETRIES: u32 = 3;
 
 /// Everything the UI is told about the vault. Typed domain events only: no SQL, no
 /// query subscriptions.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum VaultEvent {
     Opened {
@@ -81,7 +82,7 @@ pub enum VaultEvent {
 }
 
 /// What the file on disk is, compared with the revision a view or editor holds.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum NoteState {
     Unchanged,
@@ -90,7 +91,7 @@ pub enum NoteState {
 }
 
 /// Where a link goes: a note, and a line if its `#heading` or `#^block` was found.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 pub struct LinkTarget {
     pub path: String,
     pub line: Option<u32>,

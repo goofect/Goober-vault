@@ -1,5 +1,7 @@
 //! Thin Tauri Host API over the window-independent notes-core.
 
+pub mod bindings;
+
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
@@ -12,9 +14,10 @@ use sysinfo::{ProcessRefreshKind, ProcessesToUpdate};
 use tauri::async_runtime::spawn_blocking;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
+use ts_rs::TS;
 
 /// The error shape every command returns: a stable code plus words a person can read.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct HostError {
     code: &'static str,
     message: String,
@@ -48,12 +51,13 @@ fn no_vault() -> HostError {
 type HostResult<T> = Result<T, HostError>;
 type Subscribers = Arc<Mutex<Vec<Channel<VaultEvent>>>>;
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct Metrics {
     /// From process start to the UI's first paint, once the UI has reported it.
     startup_ms: Option<f64>,
     /// Resident memory of the core process only. On macOS the web view's own processes
     /// are separate; scripts/measure-macos.sh adds them up.
+    #[ts(type = "number")]
     core_rss_bytes: u64,
 }
 

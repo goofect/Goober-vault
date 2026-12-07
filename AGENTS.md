@@ -16,7 +16,8 @@ doc your task needs.
 ## Invariants
 - Files in the vault are the source of truth. The core never holds every
   note body in memory and writes inside the vault only through
-  revision-checked saves (compare-and-swap, atomic temp-file rename).
+  revision-checked saves using atomic temp-file replacement. The final
+  revision check cannot prevent a simultaneous write by another process.
 - The SQLite index lives outside the vault and can always be rebuilt.
   One writer thread owns it; readers use a separate read-only connection.
 - The UI talks to Rust only through `app/src/host/`. Events are typed
@@ -29,14 +30,16 @@ doc your task needs.
 - Codex: `crates/`, `app/src-tauri/`, `app/src/host/` (client and types).
 - Claude: `app/src/features/`, `app/src/styles/`.
 - Shared, one agent at a time, announced first: `app/src/state/`,
-  `app/src/App.tsx`, `app/src/index.tsx`, `docs/architecture.md`.
+  `app/src/App.tsx`, `app/src/index.tsx`, `docs/architecture.md`, and
+  `docs/editor-host-contract.md`. The consumer proposes contract changes;
+  Codex owns accepted Host API implementation and status updates there.
 - Do not edit another owner's files. Write the need in
   `docs/editor-host-contract.md` (status: proposed) and wait.
 
 ## Changing the Host API
 1. Consumer proposes it in `docs/editor-host-contract.md`.
-2. Owner lands Rust, host client, types, tests and the doc (status:
-   implemented) in one commit.
+2. Owner lands Rust, host client, generated bindings, tests and the doc
+   (status: implemented) in one commit. Do not hand-edit generated bindings.
 3. Consumer adapts in its own commit, from that diff.
 
 ## Verify before handing over
@@ -45,6 +48,10 @@ cargo test --workspace
 cargo clippy --workspace -- -D warnings
 cd app && npm run typecheck && npm test
 ```
+
+Regenerate Host API types with `cargo run -p notes-app --example export_host_bindings`.
+The Host API binding test fails if the checked-in output is stale or a serialized
+64-bit integer is emitted as `bigint`.
 Report failures only. Commit small, one concern per commit.
 
 ## Docs

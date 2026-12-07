@@ -11,11 +11,12 @@ use std::sync::Mutex;
 use std::time::{Instant, UNIX_EPOCH};
 
 use serde::Serialize;
+use ts_rs::TS;
 use walkdir::{DirEntry, WalkDir};
 
 use crate::{Error, Result};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum EntryKind {
     Folder,
@@ -25,7 +26,7 @@ pub enum EntryKind {
 
 /// One row of the tree. The list is in display order (pre-order), so a UI can draw it
 /// directly and skip the children of collapsed folders by depth.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 pub struct TreeEntry {
     pub id: u32,
     /// Path relative to the vault root, with `/` separators on every OS.
@@ -44,7 +45,7 @@ pub struct FileMeta {
     pub mtime_ms: Option<u64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum DiagnosticKind {
     /// A folder the walk could not list (permissions, I/O error). Its contents are missing.
@@ -65,20 +66,21 @@ pub enum DiagnosticKind {
     DuplicateBlockId,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 pub struct Diagnostic {
     pub path: String,
     pub kind: DiagnosticKind,
     pub message: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 pub struct VaultInfo {
     pub root: String,
     pub name: String,
     pub folder_count: u32,
     pub note_count: u32,
     pub attachment_count: u32,
+    #[ts(type = "number")]
     pub note_bytes: u64,
     /// Problems found by the walk. More can be found later, when a note is read.
     pub diagnostic_count: u32,

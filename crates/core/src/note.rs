@@ -12,14 +12,17 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use crate::markdown::render_markdown;
 use crate::vault::{DiagnosticKind, EntryKind, TreeEntry, Vault, mtime_ms};
 use crate::{Error, Result};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Revision {
+    #[ts(type = "number")]
     pub size: u64,
+    #[ts(type = "number | null")]
     pub mtime_ms: Option<u64>,
     /// BLAKE3 of the file's bytes, lower-case hex.
     pub hash: String,
@@ -55,7 +58,8 @@ impl NoteFile {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(rename = "Rendered")]
 pub struct RenderedNote {
     pub path: String,
     pub html: String,
@@ -67,7 +71,7 @@ pub struct RenderedNote {
 }
 
 /// The complete source of one note, loaded only when the caller requests it.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 pub struct NoteSource {
     pub path: String,
     pub text: String,
@@ -77,7 +81,7 @@ pub struct NoteSource {
 }
 
 /// The answer to a save. A conflict writes nothing.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum SaveOutcome {
     Saved { revision: Revision },

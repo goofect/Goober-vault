@@ -18,6 +18,8 @@ Run Rust commands from the repo root, and JavaScript commands from `app/`.
 | Build the app | `npm run tauri build` | `app/` |
 | Type-check the UI | `npm run typecheck` | `app/` |
 | Build the UI only | `npm run build` | `app/` |
+| Regenerate Host API types | `cargo run -p notes-app --example export_host_bindings` | root |
+| Check generated Host API types | `cargo test -p notes-app --test host_bindings` | root |
 | Rust tests | `cargo test --workspace` | root |
 | Lints | `cargo clippy --workspace -- -D warnings` | root |
 | Core without a window | `cargo run -p notes-cli -- <tree\|search\|render\|census> <vault> …` | root |

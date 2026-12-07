@@ -32,12 +32,29 @@ impl Error {
             Error::NotInVault(_) => "not_in_vault",
             Error::NotANote(_) => "not_a_note",
             Error::InvalidEncoding(_) => "invalid_encoding",
+            Error::Io { source, .. } if source.kind() == std::io::ErrorKind::NotFound => {
+                "not_found"
+            }
             Error::Io { .. } => "io",
             Error::IndexInsideVault(_) => "index_inside_vault",
             Error::Index(e) if Self::is_busy(e) => "index_busy",
             Error::Index(_) => "index",
             Error::Watch(_) => "watch",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_io_paths_have_a_stable_not_found_code() {
+        let error = Error::Io {
+            path: PathBuf::from("note.md"),
+            source: std::io::Error::from(std::io::ErrorKind::NotFound),
+        };
+        assert_eq!(error.code(), "not_found");
     }
 }
 

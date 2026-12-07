@@ -2,19 +2,20 @@
 //! a note is read only when it is needed to create a result snippet.
 
 use serde::Serialize;
+use ts_rs::TS;
 
 use crate::Result;
 use crate::index::IndexReader;
 use crate::vault::{EntryKind, Vault};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum HitKind {
     Name,
     Text,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 pub struct Hit {
     pub path: String,
     pub kind: HitKind,

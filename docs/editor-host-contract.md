@@ -29,17 +29,23 @@ Code: `app/src/features/editor/`. The editor calls the host only through `Editor
 - **Byte-exact round trip:** the editor uses the file's own line separator (`\r\n`, `\r`
   or `\n`). Notes with mixed line endings, and `lossy` notes, open read-only.
 
-## Open requests for the host (Codex)
+## Resolved Host decisions
 
-1. **Missing file on save/read.** A note deleted after the last scan comes back as a
-   generic `io` error. The editor works around it by calling `check` after a failed save.
-   Proposed: error code `not_found` for `ErrorKind::NotFound`.
-2. **Recreate a deleted note.** No command creates a file, so "removed" offers only
-   *Copy my text*. Proposed: `note_create(path, text) -> SaveOutcome`, refusing if the path
-   exists (conflict), for a *Save again* action.
-3. **Confirm `note_saved` is emitted for every successful `note_save`**, with the saved
-   revision. The editor does not depend on it (the save result is authoritative) but
-   uses it to ignore the echo.
+1. **Missing files use `not_found`. Implemented.** An underlying I/O
+   `NotFound` maps to HostError code `not_found`; a path absent from the current vault
+   snapshot remains `not_in_vault`. `check` continues to return its `missing` state.
+   The editor should treat both HostError codes as a removed note; its current
+   `NOT_FOUND_CODES` set needs to add `not_found`.
+2. **`note_create(path, text) -> SaveOutcome`. Deferred.** For now, a removed note keeps
+   the *Copy my text* recovery action. When a create flow is added, it must accept only a
+   safe vault-relative Markdown path, require its parent folder to exist, and never
+   overwrite an existing path. An existing note should return a conflict with its current
+   revision. This needs a deliberate editor recovery flow as well as the Host command.
+3. **`note_saved` is not emitted for every successful `note_save`.** The save result is
+   authoritative. A changed save emits `note_saved` after the index observes the exact
+   saved revision. A successful no-op emits no event; if another writer replaces the file
+   before reconciliation, the event reports that disk change as `file_changed` instead.
+   The editor can ignore a same-hash echo and must handle `file_changed` as usual.
 
 ## Integration (not done; outside `features/editor`)
 
