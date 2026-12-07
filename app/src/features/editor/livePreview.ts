@@ -1,6 +1,7 @@
 // Live preview: the note is edited as formatted text. Markdown syntax (`#`, `**`, `[[ ]]`,
-// link destinations, `> `, list marks) is hidden everywhere except on the lines the
-// cursor or selection touches, where it shows so it can be edited.
+// link destinations, `> `, list marks) is hidden except where the cursor or selection is
+// in, or right against, the element it belongs to: the bold word, the link, the heading.
+// The rest of the line stays formatted.
 //
 // Only decorations: the document is never changed to draw the preview, so what is saved
 // is exactly what was typed. The one exception is a click on a task checkbox, which is
@@ -120,14 +121,12 @@ const markClass = (cls: string) => Decoration.mark({ class: cls });
 // ---------------------------------------------------------------------------------------
 // Building the decorations
 
-/** Lines (1-based) that the selection touches: their syntax stays visible. */
-export function activeLines(state: EditorState): Set<number> {
-  const lines = new Set<number>();
-  for (const r of state.selection.ranges) {
-    const last = state.doc.lineAt(r.to).number;
-    for (let n = state.doc.lineAt(r.from).number; n <= last; n++) lines.add(n);
-  }
-  return lines;
+export type Span = { readonly from: number; readonly to: number };
+
+/** True when a selection range is inside or right against `from..to` (edges count, so
+ *  a cursor just before `**` or just after `]]` shows the syntax). */
+export function touches(selection: readonly Span[], from: number, to: number): boolean {
+  return selection.some((r) => r.from <= to && r.to >= from);
 }
 
 /** Front matter: `---` on the first line, up to the next `---` or `...` line. */
@@ -146,17 +145,14 @@ const BLOCK_ID = /(?:^|\s)(\^[A-Za-z0-9-]+)\s*$/;
 
 export function buildDecorations(
   state: EditorState,
-  active: Set<number>,
-  ranges: readonly { from: number; to: number }[] = [{ from: 0, to: state.doc.length }],
+  selection: readonly Span[] = state.selection.ranges,
+  ranges: readonly Span[] = [{ from: 0, to: state.doc.length }],
   tree = syntaxTree(state),
 ): DecorationSet {
   const doc = state.doc;
   const out: Range<Decoration>[] = [];
   const lineOf = (pos: number) => doc.lineAt(pos).number;
-  const isActive = (from: number, to: number) => {
-    for (let n = lineOf(from), last = lineOf(to); n <= last; n++) if (active.has(n)) return true;
-    return false;
-  };
+  const isActive = (from: number, to: number) => touches(selection, from, to);
   const eachLine = (from: number, to: number, fn: (line: { from: number; to: number; number: number; text: string }) => void) => {
     for (let n = lineOf(from), last = lineOf(to); n <= last; n++) fn(doc.line(n));
   };
@@ -240,13 +236,16 @@ export function buildDecorations(
           case "ListMark":
             listMark(node);
             return;
-          case "TaskMarker":
-            if (!isActive(node.from, node.to)) {
+          case "TaskMarker": {
+            // `- [ ] ` is one unit: the cursor anywhere on it shows all of it.
+            const mark = node.parent?.parent?.getChild("ListMark");
+            if (!isActive(mark ? mark.from : node.from, node.to)) {
               add(node.from, node.to, Decoration.replace({ widget: new CheckboxWidget(/x/i.test(doc.sliceString(node.from, node.to))) }));
               if (/x/i.test(doc.sliceString(node.from, node.to))) addLine(node.from, "cm-lp-task-done");
               hideWithSpace(node.to, node.to); // the space after `]`
             }
             return;
+          }
           case "HorizontalRule":
             if (!isActive(node.from, node.to)) add(node.from, node.to, Decoration.replace({ widget: new TextWidget("", "cm-lp-hr") }));
             return false;
@@ -302,15 +301,13 @@ export function buildDecorations(
     const callout = CALLOUT.exec(afterMark);
     eachLine(node.from, node.to, (l) => {
       addLine(l.from, callout ? "cm-lp-callout" : "cm-lp-quote");
-      if (!active.has(l.number)) {
-        const m = /^\s*(?:>[ \t]?)+/.exec(l.text);
-        if (m) add(l.from, l.from + m[0].length, hide);
-      }
+      const m = /^\s*(?:>[ \t]?)+/.exec(l.text);
+      if (m && !isActive(l.from, l.from + m[0].length)) add(l.from, l.from + m[0].length, hide);
     });
     if (!callout) return;
     addLine(first.from, `cm-lp-callout-title cm-lp-callout-${callout[1].toLowerCase()}`);
-    if (active.has(first.number)) return;
     const start = first.from + (first.text.length - afterMark.length);
+    if (isActive(start, start + callout[0].length)) return;
     const hasTitle = afterMark.slice(callout[0].length).trim().length > 0;
     const type = callout[1].charAt(0).toUpperCase() + callout[1].slice(1).toLowerCase();
     add(start, start + callout[0].length, hasTitle ? hide : Decoration.replace({ widget: new TextWidget(type, "cm-lp-callout-label") }));
@@ -318,8 +315,10 @@ export function buildDecorations(
 
   function listMark(node: SyntaxNode) {
     const item = node.parent;
-    if (!item || isActive(node.from, node.to)) return;
+    if (!item) return;
     const task = item.getChild("Task");
+    const marker = task?.getChild("TaskMarker");
+    if (isActive(node.from, marker && task!.from <= doc.lineAt(node.from).to ? marker.to : node.to)) return;
     if (task && task.from <= doc.lineAt(node.from).to) {
       hideWithSpace(node.from, node.to);
     } else if (item.parent?.name === "BulletList") {
@@ -343,9 +342,9 @@ export function buildDecorations(
 }
 
 /** The whole document, fully parsed; for tests and short notes. */
-export function previewOf(state: EditorState, active = activeLines(state)): DecorationSet {
+export function previewOf(state: EditorState, selection: readonly Span[] = state.selection.ranges): DecorationSet {
   const tree = ensureSyntaxTree(state, state.doc.length, 5000) ?? syntaxTree(state);
-  return buildDecorations(state, active, undefined, tree);
+  return buildDecorations(state, selection, undefined, tree);
 }
 
 const livePreviewPlugin = ViewPlugin.fromClass(
@@ -360,7 +359,7 @@ const livePreviewPlugin = ViewPlugin.fromClass(
       }
     }
     build(view: EditorView) {
-      return buildDecorations(view.state, activeLines(view.state), view.visibleRanges);
+      return buildDecorations(view.state, view.state.selection.ranges, view.visibleRanges);
     }
   },
   { decorations: (v) => v.decorations },

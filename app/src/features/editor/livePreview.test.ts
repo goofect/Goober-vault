@@ -12,10 +12,11 @@ function stateOf(doc: string, cursor?: number) {
   });
 }
 
-/** The text a person sees: hidden syntax removed, widgets as their `text`. */
-function seen(doc: string, active: number[] = []): string {
+/** The text a person sees with the cursor at `cursor` (none: no cursor in the note):
+ *  hidden syntax removed, widgets as their `text`. */
+function seen(doc: string, cursor?: number): string {
   const state = stateOf(doc);
-  const decos = previewOf(state, new Set(active));
+  const decos = previewOf(state, cursor === undefined ? [] : [{ from: cursor, to: cursor }]);
   let out = "";
   let pos = 0;
   decos.between(0, doc.length, (from, to, deco) => {
@@ -28,20 +29,21 @@ function seen(doc: string, active: number[] = []): string {
   return out + doc.slice(pos);
 }
 
-function lineClasses(doc: string, line: number, active: number[] = []): string {
+function lineClasses(doc: string, line: number): string {
   const state = stateOf(doc);
   const at = state.doc.line(line).from;
   const classes: string[] = [];
-  previewOf(state, new Set(active)).between(at, at, (from, _to, deco) => {
+  previewOf(state, []).between(at, at, (from, _to, deco) => {
     if (from === at && deco.spec.class && deco.point) classes.push(deco.spec.class);
   });
   return classes.join(" ");
 }
 
 describe("live preview", () => {
-  it("hides heading marks except on the line being edited", () => {
+  it("shows a heading's marks only while the cursor is in the heading", () => {
     expect(seen("# Title\ntext")).toBe("Title\ntext");
-    expect(seen("# Title\ntext", [1])).toBe("# Title\ntext");
+    expect(seen("# Title\ntext", 4)).toBe("# Title\ntext");
+    expect(seen("# Title\ntext", 9)).toBe("Title\ntext");
     expect(lineClasses("## Sub", 1)).toContain("cm-lp-h2");
   });
 
@@ -49,16 +51,26 @@ describe("live preview", () => {
     expect(seen("**bold**, *em*, ~~old~~, ==hi== and `code`")).toBe("bold, em, old, hi and code");
   });
 
+  it("shows only the syntax of the element the cursor is in, not the whole line", () => {
+    const doc = "**bold** and *em* and [[Note|alias]]";
+    expect(seen(doc, 4)).toBe("**bold** and em and alias"); // inside "bold"
+    expect(seen(doc, 15)).toBe("bold and *em* and alias"); // inside "em"
+    expect(seen(doc, 30)).toBe("bold and em and [[Note|alias]]"); // inside the link
+    expect(seen(doc, 10)).toBe("bold and em and alias"); // in plain text between them
+    expect(seen(doc, 8)).toBe("**bold** and em and alias"); // right after the closing **
+  });
+
   it("shows links by their text", () => {
     expect(seen("[[Save contract]] [[Notes app|the app]] [docs](Notes%20app.md#Index)")).toBe(
       "Save contract the app docs",
     );
-    expect(seen("[docs](a.md)", [1])).toBe("[docs](a.md)");
+    expect(seen("[docs](a.md)", 2)).toBe("[docs](a.md)");
   });
 
   it("draws tasks as checkboxes and bullets as dots", () => {
     expect(seen("- [ ] open\n- [x] done\n- plain")).toBe("☐ open\n☑ done\n• plain");
-    expect(seen("- [ ] open", [1])).toBe("- [ ] open");
+    expect(seen("- [ ] open", 3)).toBe("- [ ] open");
+    expect(seen("- [ ] open", 8)).toBe("☐ open"); // in the task's text
   });
 
   it("hides quote marks and turns a callout header into its title", () => {
@@ -79,7 +91,7 @@ describe("live preview", () => {
   it("never changes the document", () => {
     const doc = "# T\n- [ ] a\n> [!note]\n[[x|y]] **b**\n---\n";
     const state = stateOf(doc);
-    previewOf(state, new Set());
+    previewOf(state, []);
     expect(state.doc.toString()).toBe(doc);
   });
 });
