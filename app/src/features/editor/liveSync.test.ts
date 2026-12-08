@@ -49,6 +49,25 @@ describe("LiveSync", () => {
     expect(live.parse()?.revision).toBe(3);
   });
 
+  it("keeps the full source of a 10,000-word note while debouncing edits", async () => {
+    const source = Array.from({ length: 10_000 }, (_, n) => `item${n}`).join(" ");
+    const host = backend();
+    const live = new LiveSync("k", "Large.md", host);
+    await live.reset(source);
+    expect(host.calls[0]).toEqual({ kind: "open", revision: 1, source });
+
+    live.push(edit(0, "wide "));
+    live.push(edit(source.length + 5, " tail"));
+    await vi.advanceTimersByTimeAsync(150);
+
+    expect(host.calls.filter((call) => call.kind === "edit")).toEqual([{
+      kind: "edit",
+      revision: 3,
+      batches: [edit(0, "wide "), edit(source.length + 5, " tail")],
+    }]);
+    expect(live.parse()?.revision).toBe(3);
+  });
+
   it("drops an answer that arrives after newer edits, and sends those next", async () => {
     const host = backend();
     const live = new LiveSync("k", "Alpha.md", host);

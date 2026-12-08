@@ -29,6 +29,17 @@ describe("live mirror binding", () => {
     expect(boundary.requiresResolve).toBe(true);
   });
 
+  it("maps a multi-line Unicode edit inside the slice and leaves later text outside", () => {
+    const mapped = mapSliceEdits(10, 30, 40, [
+      { from: 14, to: 16, insert: "🙂\nnext" },
+      { from: 35, to: 35, insert: "tail" },
+    ]);
+
+    expect(mapped.local).toEqual([{ from: 4, to: 6, insert: "🙂\nnext" }]);
+    expect([mapped.from, mapped.to]).toEqual([10, 35]);
+    expect(mapped.requiresResolve).toBe(false);
+  });
+
   it("re-resolves moved anchors and heading sections from the latest LiveParse", () => {
     const content: EmbedContent = {
       path: "Target.md",
