@@ -1385,7 +1385,7 @@ impl VaultSession {
         let identity = crate::identity::resolve(
             &data_dir,
             &root,
-            crate::identity::read_or_mint(&root),
+            crate::identity::read_or_mint(&root)?,
             storage.duplicate,
         )?;
         let store_dir = crate::identity::store_dir(&data_dir, &identity.key);
@@ -1473,7 +1473,7 @@ impl VaultSession {
             storage_diagnostics: RwLock::new(storage_diagnostics),
             conflict_patterns: RwLock::new(conflict_patterns),
             storage: storage_paths,
-            identity_diagnostic: identity.diagnostic,
+            identity_diagnostic: None,
             read_only: false,
             published: RwLock::new(()),
         });
@@ -1515,10 +1515,18 @@ impl VaultSession {
             .settings_dir
             .clone()
             .unwrap_or_else(|| storage.data_dir.clone());
-        let key = crate::identity::read_vault_id(&root)
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| crate::identity::path_key(&root));
+        let (key, identity_diagnostic) = match crate::identity::read_vault_id(&root) {
+            Ok(Some(id)) => (id, None),
+            Ok(None) => (crate::identity::path_key(&root), None),
+            Err(error) => (
+                crate::identity::path_key(&root),
+                Some(Diagnostic {
+                    path: format!(".notes-app/{}", crate::identity::VAULT_FILE),
+                    kind: crate::vault::DiagnosticKind::InvalidVaultIdentity,
+                    message: error.to_string(),
+                }),
+            ),
+        };
         let sync_settings = crate::storage::SyncSettings::load(&settings_dir);
         let mut storage_diagnostics =
             settings_diagnostics(&storage.data_dir, &settings_dir, &sync_settings);
@@ -1580,7 +1588,7 @@ impl VaultSession {
                 store_dir: None,
                 key,
             },
-            identity_diagnostic: None,
+            identity_diagnostic,
             read_only: true,
             published: RwLock::new(()),
         });
@@ -1781,8 +1789,8 @@ impl VaultSession {
         Ok(())
     }
 
-    /// The key naming this vault's device-local stores: its vault ID (D67), or its path
-    /// key when `vault.json` is unusable.
+    /// The key naming this vault's device-local stores: its vault ID (D67). A read-only
+    /// D66 session without a usable ID uses an in-memory path key only.
     pub fn vault_key(&self) -> &str {
         &self.shared.storage.key
     }
@@ -4775,6 +4783,12 @@ mod tests {
     #[test]
     fn a_read_only_vault_has_an_in_memory_index_and_writes_nothing() {
         let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/vault.json"),
+            r#"{ "vault_id": "../escape" }"#,
+        )
+        .unwrap();
         fs::write(
             dir.path().join("Alpha.md"),
             "# Alpha\n\n- item ^first\n\nSee [[entry]].\n",
@@ -4803,6 +4817,12 @@ mod tests {
                     .iter()
                     .any(|d| d.kind == crate::vault::DiagnosticKind::ReadOnlyVault)
             );
+            assert!(
+                session
+                    .diagnostics()
+                    .iter()
+                    .any(|d| d.kind == crate::vault::DiagnosticKind::InvalidVaultIdentity)
+            );
             let refused = [
                 session
                     .save_note("Alpha.md", "changed", &source.revision)
@@ -4827,5 +4847,27 @@ mod tests {
             tree_snapshot(data.path()).is_empty(),
             "no device ID, index or drafts written"
         );
+    }
+
+    #[test]
+    fn a_writable_open_refuses_an_invalid_vault_identity_before_creating_a_store() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app")).unwrap();
+        let identity = dir.path().join(".notes-app/vault.json");
+        let contents = r#"{ "vault_id": "../escape" }"#;
+        fs::write(&identity, contents).unwrap();
+        fs::write(dir.path().join("item.md"), "item\n").unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let storage = SessionStorage {
+            data_dir: data.path().to_path_buf(),
+            ..SessionStorage::default()
+        };
+
+        let error = VaultSession::open_with(dir.path(), &storage, |_| {})
+            .err()
+            .unwrap();
+        assert_eq!(error.code(), "invalid_vault_identity");
+        assert_eq!(fs::read_to_string(identity).unwrap(), contents);
+        assert!(!data.path().join("vaults").exists());
     }
 }
