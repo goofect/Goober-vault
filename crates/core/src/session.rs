@@ -362,6 +362,14 @@ struct StoragePaths {
 /// The index folder for a vault: created, never inside the vault, and never on a network
 /// drive, because SQLite WAL needs shared memory on one host (D65).
 fn checked_index_dir(index_dir: &Path, vault_root: &Path) -> Result<PathBuf> {
+    // Refused before anything is created: no folder appears inside the vault.
+    if index_dir
+        .ancestors()
+        .find_map(|dir| dir.canonicalize().ok())
+        .is_some_and(|existing| existing.starts_with(vault_root))
+    {
+        return Err(Error::IndexInsideVault(index_dir.to_path_buf()));
+    }
     std::fs::create_dir_all(index_dir).map_err(|source| Error::Io {
         path: index_dir.to_path_buf(),
         source,
@@ -3509,11 +3517,14 @@ mod tests {
     #[test]
     fn the_index_must_not_live_inside_the_vault() {
         let dir = sample();
-        let inside = dir.path().join("cache");
+        let inside = dir.path().join("cache").join("index");
         assert!(matches!(
             VaultSession::open(dir.path(), &inside, |_| {}),
             Err(Error::IndexInsideVault(_))
         ));
+        // Refused before anything is created in the vault.
+        assert!(!dir.path().join("cache").exists());
+        assert!(!dir.path().join(".notes-app/vault.json").exists());
     }
 
     #[test]

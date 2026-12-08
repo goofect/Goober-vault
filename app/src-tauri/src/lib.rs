@@ -307,17 +307,32 @@ fn index_location_needed(error: &dyn std::fmt::Display) -> HostError {
 }
 
 /// Remembers a local folder for the index and drafts in `sync.json` (D66), after
-/// checking it can be used. When `sync.json` cannot be written (the app-data folder is
-/// the one that failed), the folder is still used for the rest of this session.
+/// checking it can be used, and is not inside `vault`, the folder being opened. When
+/// `sync.json` cannot be written (the app-data folder is the one that failed), the folder
+/// is still used for the rest of this session.
 #[tauri::command]
 async fn index_location_set(
     path: String,
+    vault: Option<String>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> HostResult<()> {
     let app_data = app.path().app_local_data_dir()?;
     let usable = spawn_blocking(move || {
-        let usable = notes_core::storage::usable_index_dir(Path::new(&path))
+        // Checked before anything is created or probed there: nothing is written into
+        // the vault. The picker returns an existing folder; a missing one is checked by
+        // its nearest existing ancestor.
+        let chosen = Path::new(&path);
+        let vault_root = vault.and_then(|vault| Path::new(&vault).canonicalize().ok());
+        let existing = chosen.ancestors().find_map(|dir| dir.canonicalize().ok());
+        if let (Some(root), Some(existing)) = (vault_root, existing)
+            && existing.starts_with(&root)
+        {
+            return Err(index_location_needed(&notes_core::Error::IndexInsideVault(
+                chosen.to_path_buf(),
+            )));
+        }
+        let usable = notes_core::storage::usable_index_dir(chosen)
             .map_err(|error| index_location_needed(&error))?;
         let remembered = notes_core::storage::remember_index_location(&app_data, &usable);
         Ok::<_, HostError>((usable, remembered.is_ok()))

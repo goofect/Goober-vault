@@ -97,7 +97,7 @@ async function openAnswering(
         const folder = await host.pickFolder(`${errorText(e)} Choose a local folder for this device's index and drafts`);
         if (folder) {
           try {
-            await host.indexLocationSet(folder);
+            await host.indexLocationSet(folder, path);
             return openAnswering(path, duplicate);
           } catch (chosen) {
             // The chosen folder cannot be used either: open read-only and say why.
@@ -129,7 +129,7 @@ export async function chooseDataFolder() {
   try {
     const folder = await host.pickFolder("Choose a local folder for this device's index and drafts");
     if (!folder) return;
-    await host.indexLocationSet(folder);
+    await host.indexLocationSet(folder, root);
     await openFolder(root);
   } catch (e) {
     setState("error", errorText(e));
