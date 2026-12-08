@@ -44,3 +44,20 @@ test oracles. Benchmark relation closure and promoted-edge maintenance once
 Stage 3 relation and promotion inputs exist; this harness does not model their
 predicate-specific limits or selectors, so it does not justify a cache choice
 for those tables yet.
+
+## Recheck (2026-12-07)
+
+Command: `cargo test --release -p notes-core --test index_cache_bench -- --ignored --nocapture`.
+The run passed on an ARM64 host with bundled SQLite 3.54.1. The test measured:
+
+| Blocks | Ancestry view/cache | Ancestry full/incremental build | Effective-property view/cache | Effective-property full/incremental build |
+| ---: | ---: | ---: | ---: | ---: |
+| 50,000 | 77.375 / 0.013 ms | 122.0 / 0.205 ms | 104.010 / 0.009 ms | 457.0 / 0.139 ms |
+| 500,000 | 2,535.956 / 0.018 ms | 1,597.0 / 0.862 ms | 1,266.170 / 0.007 ms | 9,037.1 / 0.655 ms |
+| 1,500,000 | 2,648.434 / 0.013 ms | 4,185.1 / 0.189 ms | 2,626.693 / 0.007 ms | 12,159.3 / 0.117 ms |
+
+These are local single-run build timings; compare them with the earlier table
+only as a repeatability check. The filtered plans still scan the recursive
+`walk` result before returning the requested rows. This benchmark covers
+ancestry and effective-property caches, not relation-closure cost; D58 remains
+deferred pending its separate relation benchmark.
