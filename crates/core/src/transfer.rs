@@ -27,29 +27,48 @@ pub struct ImportReport {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct BackupOptions {
-    pub schemas: bool,
-    pub predicates: bool,
+    /// The data model: schemas, predicates, and task statuses (D61).
+    pub data_model: bool,
     pub catalog: bool,
     pub themes_and_rules: bool,
     pub views: bool,
     pub layouts_and_keymap: bool,
     pub migrations_and_contexts: bool,
     pub yrs_logs: bool,
+    /// A snapshot of the device-local unsaved-draft store. Off by default (D61).
+    pub drafts: bool,
 }
 
 impl Default for BackupOptions {
     fn default() -> Self {
         Self {
-            schemas: true,
-            predicates: true,
+            data_model: true,
             catalog: true,
             themes_and_rules: true,
             views: true,
             layouts_and_keymap: true,
             migrations_and_contexts: true,
             yrs_logs: true,
+            drafts: false,
         }
     }
+}
+
+/// Where the backed-up draft store sits inside a workspace backup.
+pub const DRAFT_BACKUP_PATH: &str = "unsaved-drafts.sqlite";
+
+/// The device-local draft store to snapshot, and the identity of the vault it belongs to.
+#[derive(Debug, Clone, Copy)]
+pub struct DraftSource<'a> {
+    pub path: &'a Path,
+    pub vault_identity: &'a str,
+}
+
+/// A verified draft snapshot found in a workspace backup.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftBackup {
+    pub path: PathBuf,
+    pub vault_identity: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -58,6 +77,10 @@ pub struct ManifestEntry {
     #[ts(type = "number")]
     pub size: u64,
     pub blake3: String,
+    /// Set only on the draft snapshot: the vault (on this device) the drafts belong to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub vault_identity: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -303,6 +326,14 @@ fn import_vault_with(
             });
             continue;
         };
+        if rel == format!(".notes-app/{}", crate::identity::VAULT_FILE) {
+            // An import is a copy, and a copy gets its own vault ID on first open (D67).
+            report.skipped.push(TransferItem {
+                path: rel,
+                reason: "an imported copy gets its own vault identity".into(),
+            });
+            continue;
+        }
         let metadata = match fs::symlink_metadata(entry.path()) {
             Ok(m) => m,
             Err(e) => {
@@ -488,8 +519,9 @@ fn selected_backup_path(path: &str, options: BackupOptions) -> bool {
         let tail = &path[".notes-app/".len()..];
         let top = tail.split('/').next().unwrap_or("");
         match top {
-            "schemas" => options.schemas,
-            "predicates.json" => options.predicates,
+            // The vault identity always goes with a backup (D67).
+            crate::identity::VAULT_FILE => true,
+            "schemas" | "predicates.json" | "tasks.json" => options.data_model,
             "catalog" => options.catalog,
             "themes" | "rules" => options.themes_and_rules,
             "views" => options.views,
@@ -508,15 +540,84 @@ pub fn backup_workspace(
     destination: &Path,
     options: BackupOptions,
 ) -> Result<BackupReport> {
-    backup_workspace_with(vault, destination, options, &|_| {})
+    backup_workspace_with(vault, destination, options, None, &|_| {})
+}
+
+/// A workspace backup that may include the unsaved-draft store. `drafts` is required when
+/// `options.drafts` is set. The index and `sync.json` are never included.
+pub fn backup_workspace_with_drafts(
+    vault: &Path,
+    destination: &Path,
+    options: BackupOptions,
+    drafts: Option<DraftSource<'_>>,
+) -> Result<BackupReport> {
+    backup_workspace_with(vault, destination, options, drafts, &|_| {})
+}
+
+/// Copies a consistent snapshot of the draft store with SQLite's online backup API, so a
+/// write in progress never leaves a torn copy.
+fn snapshot_drafts(source: &Path, out: &Path) -> Result<()> {
+    let storage = |error: rusqlite::Error| Error::Transfer(format!("draft snapshot: {error}"));
+    let connection = rusqlite::Connection::open_with_flags(
+        source,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(storage)?;
+    connection
+        .backup(
+            rusqlite::MAIN_DB,
+            out,
+            None::<fn(rusqlite::backup::Progress)>,
+        )
+        .map_err(storage)?;
+    File::open(out)
+        .and_then(|file| file.sync_all())
+        .map_err(|error| io_error(out, error))
+}
+
+/// Finds the draft snapshot in a workspace backup and checks it against the manifest.
+pub fn find_draft_backup(backup: &Path) -> Result<DraftBackup> {
+    let manifest_path = backup.join("manifest.json");
+    let bytes = fs::read(&manifest_path).map_err(|e| io_error(&manifest_path, e))?;
+    let entries: Vec<ManifestEntry> =
+        serde_json::from_slice(&bytes).map_err(|e| Error::Transfer(e.to_string()))?;
+    let entry = entries
+        .into_iter()
+        .find(|entry| entry.path == DRAFT_BACKUP_PATH)
+        .ok_or_else(|| Error::Transfer("this backup has no unsaved drafts".into()))?;
+    let vault_identity = entry
+        .vault_identity
+        .clone()
+        .ok_or_else(|| Error::Transfer("the draft snapshot names no vault".into()))?;
+    let path = backup.join(DRAFT_BACKUP_PATH);
+    let (size, hash) = file_hash(&path).map_err(|e| io_error(&path, e))?;
+    if size != entry.size || hash != entry.blake3 {
+        return Err(Error::Transfer(
+            "BLAKE3 verification failed for the draft snapshot".into(),
+        ));
+    }
+    Ok(DraftBackup {
+        path,
+        vault_identity,
+    })
 }
 
 fn backup_workspace_with(
     vault: &Path,
     destination: &Path,
     options: BackupOptions,
+    drafts: Option<DraftSource<'_>>,
     after_install: AfterInstall<'_>,
 ) -> Result<BackupReport> {
+    let drafts = match (options.drafts, drafts) {
+        (true, None) => {
+            return Err(Error::Transfer(
+                "unsaved drafts were requested but no draft store is open".into(),
+            ));
+        }
+        (true, Some(drafts)) => Some(drafts),
+        (false, _) => None,
+    };
     let vault = canonical_dir(vault)?;
     let destination = destination_dir(&vault, destination, true)?;
     let mut files = Vec::new();
@@ -565,6 +666,18 @@ fn backup_workspace_with(
             path: rel,
             size,
             blake3: hash,
+            vault_identity: None,
+        });
+    }
+    if let Some(drafts) = drafts {
+        let out = destination.join(DRAFT_BACKUP_PATH);
+        snapshot_drafts(drafts.path, &out)?;
+        let (size, hash) = file_hash(&out).map_err(|e| io_error(&out, e))?;
+        files.push(ManifestEntry {
+            path: DRAFT_BACKUP_PATH.into(),
+            size,
+            blake3: hash,
+            vault_identity: Some(drafts.vault_identity.to_string()),
         });
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
@@ -855,6 +968,7 @@ mod tests {
             vault.path(),
             &parent.path().join("backup"),
             BackupOptions::default(),
+            None,
             &|installed| {
                 fs::write(installed, "tampered").unwrap();
             },
@@ -872,6 +986,7 @@ mod tests {
             ("schemas/.versions/h.json", "{}"),
             ("catalog/dev/00000000000000000001.json", "{}"),
             ("predicates.json", "{}"),
+            ("tasks.json", "[]"),
             ("themes/t.tokens.json", "{}"),
             ("rules/r.toml", ""),
             ("views/v.json", "{}"),
@@ -893,14 +1008,14 @@ mod tests {
             vault.path(),
             &backup,
             BackupOptions {
-                schemas: true,
-                predicates: true,
+                data_model: true,
                 catalog: true,
                 themes_and_rules: true,
                 views: true,
                 layouts_and_keymap: true,
                 migrations_and_contexts: true,
                 yrs_logs: false,
+                drafts: false,
             },
         )
         .unwrap();
@@ -921,6 +1036,7 @@ mod tests {
                 ".notes-app/rules/r.toml",
                 ".notes-app/schemas/.versions/h.json",
                 ".notes-app/schemas/a.schema.json",
+                ".notes-app/tasks.json",
                 ".notes-app/themes/t.tokens.json",
                 ".notes-app/views/v.json",
             ]
@@ -944,11 +1060,64 @@ mod tests {
     }
 
     #[test]
+    fn an_import_does_not_carry_the_source_vault_identity() {
+        let source = tempfile::tempdir().unwrap();
+        fs::create_dir_all(source.path().join(".notes-app")).unwrap();
+        fs::write(
+            source.path().join(".notes-app/vault.json"),
+            r#"{"vault_id":"a1"}"#,
+        )
+        .unwrap();
+        fs::write(source.path().join("entry.md"), "x").unwrap();
+        let parent = tempfile::tempdir().unwrap();
+        let destination = parent.path().join("copy");
+        let report = import_vault(source.path(), &destination).unwrap();
+        assert_eq!(report.copied, ["entry.md"]);
+        assert_eq!(report.skipped[0].path, ".notes-app/vault.json");
+        assert!(!destination.join(".notes-app/vault.json").exists());
+    }
+
+    #[test]
+    fn the_vault_identity_is_backed_up_whatever_the_options() {
+        let vault = tempfile::tempdir().unwrap();
+        fs::create_dir_all(vault.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            vault.path().join(".notes-app/vault.json"),
+            r#"{"vault_id":"a1"}"#,
+        )
+        .unwrap();
+        fs::write(vault.path().join(".notes-app/schemas/a.schema.json"), "{}").unwrap();
+        let parent = tempfile::tempdir().unwrap();
+        let report = backup_workspace(
+            vault.path(),
+            &parent.path().join("backup"),
+            BackupOptions {
+                data_model: false,
+                catalog: false,
+                themes_and_rules: false,
+                views: false,
+                layouts_and_keymap: false,
+                migrations_and_contexts: false,
+                yrs_logs: false,
+                drafts: false,
+            },
+        )
+        .unwrap();
+        let paths = report
+            .files
+            .iter()
+            .map(|f| f.path.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(paths, [".notes-app/vault.json"]);
+    }
+
+    #[test]
     fn default_workspace_backup_covers_every_declared_app_data_area() {
         let vault = tempfile::tempdir().unwrap();
         for path in [
             "schemas/a.json",
             "predicates.json",
+            "tasks.json",
             "catalog/device/00000000000000000001.json",
             "themes/a.tokens.json",
             "rules/a.toml",
@@ -971,6 +1140,86 @@ mod tests {
             BackupOptions::default(),
         )
         .unwrap();
-        assert_eq!(report.files.len(), 12);
+        assert_eq!(report.files.len(), 13);
+    }
+
+    #[test]
+    fn draft_snapshot_is_off_by_default_listed_with_the_vault_and_verified() {
+        let vault = tempfile::tempdir().unwrap();
+        fs::create_dir_all(vault.path().join(".notes-app/schemas")).unwrap();
+        fs::write(vault.path().join(".notes-app/schemas/a.json"), "{}").unwrap();
+        let app_data = tempfile::tempdir().unwrap();
+        let drafts = app_data.path().join("vault.drafts.sqlite");
+        let connection = rusqlite::Connection::open(&drafts).unwrap();
+        connection
+            .execute_batch(
+                "PRAGMA journal_mode=WAL;
+                 CREATE TABLE drafts(path TEXT PRIMARY KEY, text TEXT NOT NULL);
+                 INSERT INTO drafts VALUES('A.md','unsaved');",
+            )
+            .unwrap();
+        fs::write(app_data.path().join("sync.json"), "{}").unwrap();
+        let source = DraftSource {
+            path: &drafts,
+            vault_identity: "vault-key",
+        };
+
+        let parent = tempfile::tempdir().unwrap();
+        let default = backup_workspace_with_drafts(
+            vault.path(),
+            &parent.path().join("default"),
+            BackupOptions::default(),
+            Some(source),
+        )
+        .unwrap();
+        assert!(!default.files.iter().any(|f| f.path == DRAFT_BACKUP_PATH));
+        assert!(find_draft_backup(&parent.path().join("default")).is_err());
+
+        let backup = parent.path().join("with-drafts");
+        let report = backup_workspace_with_drafts(
+            vault.path(),
+            &backup,
+            BackupOptions {
+                drafts: true,
+                ..BackupOptions::default()
+            },
+            Some(source),
+        )
+        .unwrap();
+        let entry = report
+            .files
+            .iter()
+            .find(|f| f.path == DRAFT_BACKUP_PATH)
+            .unwrap();
+        assert_eq!(entry.vault_identity.as_deref(), Some("vault-key"));
+        assert!(
+            report
+                .files
+                .iter()
+                .all(|f| !f.path.ends_with("sync.json") && !f.path.ends_with(".sqlite-wal"))
+        );
+        // The snapshot is a complete database, readable on its own.
+        let found = find_draft_backup(&backup).unwrap();
+        assert_eq!(found.vault_identity, "vault-key");
+        let copy = rusqlite::Connection::open(&found.path).unwrap();
+        let text: String = copy
+            .query_row("SELECT text FROM drafts WHERE path='A.md'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(text, "unsaved");
+
+        assert!(
+            backup_workspace_with_drafts(
+                vault.path(),
+                &parent.path().join("missing"),
+                BackupOptions {
+                    drafts: true,
+                    ..BackupOptions::default()
+                },
+                None,
+            )
+            .is_err()
+        );
     }
 }

@@ -32,7 +32,7 @@ enum Command {
     /// Render one note to sanitised HTML.
     Render {
         vault: PathBuf,
-        /// Path relative to the vault, e.g. "Projects/Plan.md".
+        /// Path relative to the vault, e.g. "Group/Entry.md".
         note: String,
     },
     /// Count which Markdown syntax the vault uses.

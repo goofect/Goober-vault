@@ -141,6 +141,15 @@ impl PredicateRegistry {
                 promote: promotion_selectors(object, name, &mut registry),
                 ..PredicateDefinition::default()
             };
+            if definition.inherits {
+                registry.diagnostics.push(PredicateDiagnostic {
+                    code: "inheritance_axis_deferred_info".into(),
+                    message: format!(
+                        "Predicate '{name}' is marked for inheritance, but the second inheritance axis is deferred; the declaration is loaded and ignored."
+                    ),
+                    predicate: Some(name.clone()),
+                });
+            }
             if definition.transitive {
                 let requested_depth = object
                     .get("max_depth")
@@ -380,6 +389,12 @@ mod tests {
                 .diagnostics
                 .iter()
                 .any(|d| d.code == "predicate_depth_capped")
+        );
+        assert!(
+            registry
+                .diagnostics
+                .iter()
+                .any(|diagnostic| { diagnostic.code == "inheritance_axis_deferred_info" })
         );
     }
 

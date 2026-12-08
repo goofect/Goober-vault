@@ -110,6 +110,22 @@ pub enum DiagnosticKind {
     CaseCollision,
     /// The vault appears to use a cloud provider and a second sync engine.
     LayeredSync,
+    /// The vault is on a network drive, UNC path, or FUSE filesystem. It opens in the
+    /// conservative mode: a failed or slow read means unavailable, never deleted (D65).
+    PossiblyRemote,
+    /// The device-local `sync.json` could not be read or is malformed; it is ignored and
+    /// the defaults apply (D61, D68).
+    InvalidSyncSettings,
+    /// `.notes-app/vault.json` could not be read or created (D67).
+    InvalidVaultIdentity,
+    /// The vault is open read-only: no local folder can hold its index and drafts (D66).
+    ReadOnlyVault,
+    /// `.notes-app/tasks.json` could not be read or did not match its declared shape.
+    InvalidTaskStatuses,
+    /// A task uses a status character not declared in `.notes-app/tasks.json`.
+    UndeclaredTaskStatus,
+    /// A declaration of the proposed second inheritance axis was loaded and ignored.
+    DeferredInheritanceAxis,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -140,6 +156,11 @@ pub struct Vault {
     by_path: HashMap<String, u32>,
     /// Lower-cased note name without `.md` -> note ids, for resolving `[[links]]`.
     by_stem: HashMap<String, Vec<u32>>,
+    /// Same-size probable conflict copies; the index hashes decide (D51).
+    conflict_candidates: Vec<ConflictCandidate>,
+    /// The root is on a network or FUSE filesystem, which has no placeholder flag: reads
+    /// take the conservative path and a failed read means unavailable, not broken (D51).
+    possibly_remote: bool,
     diagnostics: Mutex<Issues>,
     active_downloads: Mutex<HashSet<String>>,
     diagnostic_notifier: Mutex<Option<DiagnosticNotifier>>,
@@ -191,32 +212,145 @@ pub(crate) fn mtime_ms(meta: &std::fs::Metadata) -> Option<u64> {
         .map(|d| d.as_millis() as u64)
 }
 
-fn record_path_diagnostics(
+/// A sync provider's conflict-copy name, kept as data (D51). `suffix` matches what the
+/// provider appends to the original file's stem; the extension is unchanged.
+#[derive(Debug, Clone)]
+pub struct ConflictPattern {
+    pub provider: String,
+    suffix: regex::Regex,
+}
+
+impl ConflictPattern {
+    pub fn new(provider: &str, suffix: &str) -> std::result::Result<Self, regex::Error> {
+        Ok(Self {
+            provider: provider.to_string(),
+            suffix: regex::Regex::new(&format!("^(?:{suffix})$"))?,
+        })
+    }
+}
+
+/// The shipped defaults (D51), each to be confirmed in the provider spike. Google Drive
+/// has no verified rule and falls under the generic numbered duplicate.
+pub fn default_conflict_patterns() -> Vec<ConflictPattern> {
+    [
+        ("Dropbox", r"(?i) \([^()]*conflicted copy[^()]*\)"),
+        (
+            "Syncthing",
+            r"\.sync-conflict-\d{8}-\d{6}(?:-[A-Za-z0-9]+)?",
+        ),
+        ("iCloud Drive", r" (?:[2-9]|[1-9]\d+)"),
+        ("OneDrive", r"-[A-Za-z0-9][A-Za-z0-9-]*"),
+        ("numbered duplicate", r" \([1-9]\d*\)"),
+    ]
+    .into_iter()
+    .map(|(provider, suffix)| {
+        ConflictPattern::new(provider, suffix).expect("shipped conflict patterns compile")
+    })
+    .collect()
+}
+
+/// A probable conflict copy whose original has the same size: only the indexed content
+/// hashes can tell whether they differ.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ConflictCandidate {
+    pub copy: String,
+    pub original: String,
+    pub provider: String,
+}
+
+/// The original a conflict-copy name points at, if that file exists beside it with the
+/// same kind. The longest matching original wins.
+fn conflict_original<'a>(
+    entry: &TreeEntry,
     entries: &[TreeEntry],
     by_path: &HashMap<String, u32>,
+    patterns: &'a [ConflictPattern],
+) -> Option<(String, &'a str)> {
+    if entry.kind == EntryKind::Folder {
+        return None;
+    }
+    let (folder, name) = match entry.path.rsplit_once('/') {
+        Some((folder, name)) => (Some(folder), name),
+        None => (None, entry.path.as_str()),
+    };
+    let (stem, extension) = match name.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() => (stem, Some(extension)),
+        _ => (name, None),
+    };
+    for pattern in patterns {
+        for (split, character) in stem.char_indices().rev() {
+            if split == 0 || !matches!(character, ' ' | '.' | '-') {
+                continue;
+            }
+            if !pattern.suffix.is_match(&stem[split..]) {
+                continue;
+            }
+            let base = &stem[..split];
+            let file = match extension {
+                Some(extension) => format!("{base}.{extension}"),
+                None => base.to_string(),
+            };
+            let original = match folder {
+                Some(folder) => format!("{folder}/{file}"),
+                None => file,
+            };
+            if by_path
+                .get(&original)
+                .and_then(|id| entries.get(*id as usize))
+                .is_some_and(|candidate| candidate.kind == entry.kind)
+            {
+                return Some((original, pattern.provider.as_str()));
+            }
+        }
+    }
+    None
+}
+
+fn conflict_copy_diagnostic(copy: &str, original: &str, provider: &str) -> Diagnostic {
+    Diagnostic {
+        path: copy.to_string(),
+        kind: DiagnosticKind::ConflictCopy,
+        message: format!(
+            "This file may be a {provider} conflict copy of {original}. It remains an ordinary file and was not changed."
+        ),
+    }
+}
+
+/// Records case collisions, and conflict copies whose original exists beside them with
+/// different content (D51). A name match alone never decides. Sizes come from the walk;
+/// same-size notes are returned so the indexed hashes can decide.
+fn record_path_diagnostics(
+    entries: &[TreeEntry],
+    meta: &[FileMeta],
+    by_path: &HashMap<String, u32>,
+    patterns: &[ConflictPattern],
     issues: &mut Issues,
-) {
+) -> Vec<ConflictCandidate> {
     let mut paths_by_folded = HashMap::<String, Vec<String>>::new();
+    let mut same_size = Vec::new();
     for entry in entries {
         paths_by_folded
             .entry(entry.path.to_lowercase())
             .or_default()
             .push(entry.path.clone());
 
-        let lower_name = entry.name.to_lowercase();
-        let marker_copy =
-            lower_name.contains("conflicted copy") || lower_name.contains(".sync-conflict-");
-        let numbered_copy = numbered_duplicate_original(entry).is_some_and(|original| {
+        let Some((original, provider)) = conflict_original(entry, entries, by_path, patterns)
+        else {
+            continue;
+        };
+        let size = |path: &str| {
             by_path
-                .get(&original)
-                .and_then(|id| entries.get(*id as usize))
-                .is_some_and(|candidate| candidate.kind == EntryKind::Note)
-        });
-        if marker_copy || numbered_copy {
-            issues.push(Diagnostic {
-                path: entry.path.clone(),
-                kind: DiagnosticKind::ConflictCopy,
-                message: "This file may be a sync-provider conflict copy. It remains an ordinary file and was not changed.".into(),
+                .get(path)
+                .and_then(|id| meta.get(*id as usize))
+                .map(|meta| meta.size)
+        };
+        if size(&entry.path) != size(&original) {
+            issues.push(conflict_copy_diagnostic(&entry.path, &original, provider));
+        } else if entry.kind == EntryKind::Note {
+            same_size.push(ConflictCandidate {
+                copy: entry.path.clone(),
+                original,
+                provider: provider.to_string(),
             });
         }
     }
@@ -234,33 +368,21 @@ fn record_path_diagnostics(
             });
         }
     }
-}
-
-fn numbered_duplicate_original(entry: &TreeEntry) -> Option<String> {
-    if entry.kind != EntryKind::Note {
-        return None;
-    }
-    let path = Path::new(&entry.path);
-    let stem = path.file_stem()?.to_str()?;
-    let (base, number) = stem.rsplit_once(" (")?;
-    let number = number.strip_suffix(')')?;
-    if base.is_empty() || number.parse::<u32>().ok().filter(|n| *n > 0).is_none() {
-        return None;
-    }
-    let extension = path.extension()?.to_str()?;
-    let parent = path.parent().filter(|parent| *parent != Path::new("."));
-    Some(match parent {
-        Some(parent) => parent
-            .join(format!("{base}.{extension}"))
-            .to_string_lossy()
-            .replace('\\', "/"),
-        None => format!("{base}.{extension}"),
-    })
+    same_size
 }
 
 impl Vault {
-    /// Walks `root` once, reading metadata only. Symlinks are not followed.
+    /// Walks `root` once, reading metadata only. Symlinks are not followed. Conflict copies
+    /// are recognized by the shipped patterns.
     pub fn open(root: impl AsRef<Path>) -> Result<Vault> {
+        Self::open_with_conflict_patterns(root, &default_conflict_patterns())
+    }
+
+    /// `open` with the conflict-copy patterns from the device-local `sync.json` (D61).
+    pub fn open_with_conflict_patterns(
+        root: impl AsRef<Path>,
+        conflict_patterns: &[ConflictPattern],
+    ) -> Result<Vault> {
         let started = Instant::now();
         let given = root.as_ref();
         let root = given.canonicalize().map_err(|source| Error::Io {
@@ -290,6 +412,8 @@ impl Vault {
         let mut by_path = HashMap::new();
         let mut by_stem: HashMap<String, Vec<u32>> = HashMap::new();
         let mut issues = Issues::default();
+        // Set when a folder in the walk carries cloud-files attributes (D65).
+        let mut possibly_remote = false;
         let mut folder_at_depth: Vec<u32> = Vec::new(); // latest folder id at each depth
         let (mut folders, mut notes, mut attachments, mut note_bytes) = (0u32, 0u32, 0u32, 0u64);
 
@@ -338,15 +462,20 @@ impl Vault {
                 continue;
             }
             let file_meta = match entry.metadata() {
-                Ok(m) => FileMeta {
-                    size: if ft.is_file() { m.len() } else { 0 },
-                    mtime_ms: mtime_ms(&m),
-                    availability: if ft.is_file() {
-                        content_availability(&m)
-                    } else {
-                        ContentAvailability::Available
-                    },
-                },
+                Ok(m) => {
+                    if ft.is_dir() && crate::storage::has_cloud_attributes(&m) {
+                        possibly_remote = true;
+                    }
+                    FileMeta {
+                        size: if ft.is_file() { m.len() } else { 0 },
+                        mtime_ms: mtime_ms(&m),
+                        availability: if ft.is_file() {
+                            content_availability(&m)
+                        } else {
+                            ContentAvailability::Available
+                        },
+                    }
+                }
                 Err(err) => {
                     issues.push(Diagnostic {
                         path: rel,
@@ -397,7 +526,18 @@ impl Vault {
             meta.push(file_meta);
         }
 
-        record_path_diagnostics(&entries, &by_path, &mut issues);
+        let conflict_candidates =
+            record_path_diagnostics(&entries, &meta, &by_path, conflict_patterns, &mut issues);
+        let possibly_remote = possibly_remote
+            || crate::storage::filesystem_kind(&root).possibly_remote()
+            || crate::storage::has_cloud_attributes_above(&root);
+        if possibly_remote {
+            issues.push(Diagnostic {
+                path: String::new(),
+                kind: DiagnosticKind::PossiblyRemote,
+                message: "This vault is on a network drive or remote filesystem. It opens in a cautious mode: slow or failed reads mark a note unavailable, never deleted.".into(),
+            });
+        }
         let info = VaultInfo {
             name: root
                 .file_name()
@@ -417,6 +557,8 @@ impl Vault {
             meta,
             by_path,
             by_stem,
+            conflict_candidates,
+            possibly_remote,
             diagnostics: Mutex::new(issues),
             active_downloads: Mutex::new(HashSet::new()),
             diagnostic_notifier: Mutex::new(None),
@@ -445,6 +587,21 @@ impl Vault {
     }
 
     /// Every problem found so far: by the walk, and by later reads.
+    /// True when the vault is on a network or FUSE filesystem (D51).
+    pub fn possibly_remote(&self) -> bool {
+        self.possibly_remote
+    }
+
+    /// Probable conflict copies whose original has the same size. A caller with indexed
+    /// hashes reports the ones whose content differs.
+    pub(crate) fn conflict_candidates(&self) -> &[ConflictCandidate] {
+        &self.conflict_candidates
+    }
+
+    pub(crate) fn conflict_copy_diagnostic(candidate: &ConflictCandidate) -> Diagnostic {
+        conflict_copy_diagnostic(&candidate.copy, &candidate.original, &candidate.provider)
+    }
+
     pub fn diagnostics(&self) -> Vec<Diagnostic> {
         let mut diagnostics = self.diagnostics.lock().unwrap().list.clone();
         diagnostics.extend(
@@ -653,44 +810,77 @@ pub(crate) mod tests {
     pub(crate) fn sample() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path();
-        fs::create_dir_all(p.join("Projects/Archive")).unwrap();
+        fs::create_dir_all(p.join("Group/Archive")).unwrap();
         fs::create_dir_all(p.join(".obsidian")).unwrap();
         fs::write(p.join(".obsidian/app.json"), "{}").unwrap();
-        fs::write(p.join("b note.md"), "# B\nsee [[Plan]]").unwrap();
+        fs::write(p.join("b note.md"), "# B\nsee [[Entry]]").unwrap();
         fs::write(p.join("A note.md"), "# A").unwrap();
-        fs::write(p.join("Projects/Plan.md"), "plan text").unwrap();
-        fs::write(p.join("Projects/Archive/Plan.md"), "old plan").unwrap();
-        fs::write(p.join("Projects/diagram.png"), [0u8, 1, 2]).unwrap();
+        fs::write(p.join("Group/Entry.md"), "entry text").unwrap();
+        fs::write(p.join("Group/Archive/Entry.md"), "old entry").unwrap();
+        fs::write(p.join("Group/diagram.png"), [0u8, 1, 2]).unwrap();
         dir
     }
 
     #[test]
-    fn conflict_copies_and_case_only_collisions_are_flagged_without_renaming() {
-        let entries = [
-            ("Notes.md", EntryKind::Note),
-            ("notes.md", EntryKind::Note),
-            ("Report.md", EntryKind::Note),
-            ("Report (2).md", EntryKind::Note),
-            ("Conflicted copy of Notes.md", EntryKind::Note),
-            ("Notes.sync-conflict-device.md", EntryKind::Note),
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(id, (path, kind))| TreeEntry {
-            id: id as u32,
-            path: path.into(),
-            name: path.into(),
-            depth: 0,
-            kind,
-            parent: None,
-        })
-        .collect::<Vec<_>>();
+    fn conflict_copies_need_an_original_beside_them_and_case_collisions_are_flagged() {
+        let files = [
+            ("Notes.md", EntryKind::Note, 10),
+            ("notes.md", EntryKind::Note, 10),
+            ("Report.md", EntryKind::Note, 10),
+            ("Report (2).md", EntryKind::Note, 12),
+            ("Report 2.md", EntryKind::Note, 11),
+            (
+                "Notes (Alex's conflicted copy 2026-12-07).md",
+                EntryKind::Note,
+                9,
+            ),
+            (
+                "Notes.sync-conflict-20261207-101500-ABCDEF7.md",
+                EntryKind::Note,
+                9,
+            ),
+            ("Notes-DESKTOP-AB12.md", EntryKind::Note, 10),
+            ("Orphan (2).md", EntryKind::Note, 4),
+            (
+                "Orphan.sync-conflict-20261207-101500-ABCDEF7.md",
+                EntryKind::Note,
+                4,
+            ),
+            ("Report-draft.md", EntryKind::Note, 10),
+            ("img.png", EntryKind::Attachment, 3),
+            ("img 2.png", EntryKind::Attachment, 3),
+        ];
+        let entries = files
+            .iter()
+            .enumerate()
+            .map(|(id, (path, kind, _))| TreeEntry {
+                id: id as u32,
+                path: (*path).into(),
+                name: (*path).into(),
+                depth: 0,
+                kind: *kind,
+                parent: None,
+            })
+            .collect::<Vec<_>>();
+        let meta = files
+            .iter()
+            .map(|(_, _, size)| FileMeta {
+                size: *size,
+                ..FileMeta::default()
+            })
+            .collect::<Vec<_>>();
         let by_path = entries
             .iter()
             .map(|entry| (entry.path.clone(), entry.id))
             .collect::<HashMap<_, _>>();
         let mut issues = Issues::default();
-        record_path_diagnostics(&entries, &by_path, &mut issues);
+        let same_size = record_path_diagnostics(
+            &entries,
+            &meta,
+            &by_path,
+            &default_conflict_patterns(),
+            &mut issues,
+        );
 
         let kinds = issues
             .list
@@ -699,12 +889,41 @@ pub(crate) mod tests {
             .collect::<HashSet<_>>();
         assert!(kinds.contains(&("Notes.md", DiagnosticKind::CaseCollision)));
         assert!(kinds.contains(&("notes.md", DiagnosticKind::CaseCollision)));
-        assert!(kinds.contains(&("Report (2).md", DiagnosticKind::ConflictCopy)));
-        assert!(kinds.contains(&("Conflicted copy of Notes.md", DiagnosticKind::ConflictCopy)));
-        assert!(kinds.contains(&(
-            "Notes.sync-conflict-device.md",
+        for copy in [
+            "Report (2).md",
+            "Report 2.md",
+            "Notes (Alex's conflicted copy 2026-12-07).md",
+            "Notes.sync-conflict-20261207-101500-ABCDEF7.md",
+        ] {
+            assert!(
+                kinds.contains(&(copy, DiagnosticKind::ConflictCopy)),
+                "{copy}"
+            );
+        }
+        // No original beside it: a name match alone never decides.
+        assert!(!kinds.contains(&("Orphan (2).md", DiagnosticKind::ConflictCopy)));
+        assert!(!kinds.contains(&(
+            "Orphan.sync-conflict-20261207-101500-ABCDEF7.md",
             DiagnosticKind::ConflictCopy
         )));
+        // Same size: the indexed hashes decide; an attachment of the same size is left alone.
+        assert!(!kinds.contains(&("Notes-DESKTOP-AB12.md", DiagnosticKind::ConflictCopy)));
+        assert!(!kinds.contains(&("img 2.png", DiagnosticKind::ConflictCopy)));
+        assert_eq!(
+            same_size,
+            [
+                ConflictCandidate {
+                    copy: "Notes-DESKTOP-AB12.md".into(),
+                    original: "Notes.md".into(),
+                    provider: "OneDrive".into(),
+                },
+                ConflictCandidate {
+                    copy: "Report-draft.md".into(),
+                    original: "Report.md".into(),
+                    provider: "OneDrive".into(),
+                },
+            ]
+        );
         assert_eq!(entries[3].path, "Report (2).md");
     }
 
@@ -731,11 +950,11 @@ pub(crate) mod tests {
         assert_eq!(
             paths,
             [
-                "Projects",
-                "Projects/Archive",
-                "Projects/Archive/Plan.md",
-                "Projects/diagram.png",
-                "Projects/Plan.md",
+                "Group",
+                "Group/Archive",
+                "Group/Archive/Entry.md",
+                "Group/diagram.png",
+                "Group/Entry.md",
                 "A note.md",
                 "b note.md",
             ]
@@ -745,14 +964,11 @@ pub(crate) mod tests {
             (info.folder_count, info.note_count, info.attachment_count),
             (2, 4, 1)
         );
-        assert_eq!(info.note_bytes, (16 + 3 + 9 + 8) as u64);
+        assert_eq!(info.note_bytes, (17 + 3 + 10 + 9) as u64);
         assert_eq!(info.diagnostic_count, 0);
-        let plan = v.lookup("Projects/Archive/Plan.md").unwrap();
+        let plan = v.lookup("Group/Archive/Entry.md").unwrap();
         assert_eq!(plan.depth, 2);
-        assert_eq!(
-            v.entry(plan.parent.unwrap()).unwrap().path,
-            "Projects/Archive"
-        );
+        assert_eq!(v.entry(plan.parent.unwrap()).unwrap().path, "Group/Archive");
     }
 
     #[test]
@@ -768,14 +984,14 @@ pub(crate) mod tests {
     fn links_resolve_to_the_shortest_path() {
         let dir = sample();
         let v = Vault::open(dir.path()).unwrap();
-        assert_eq!(v.resolve_link("Plan").unwrap().path, "Projects/Plan.md");
+        assert_eq!(v.resolve_link("Entry").unwrap().path, "Group/Entry.md");
         assert_eq!(
-            v.resolve_link("plan#Heading").unwrap().path,
-            "Projects/Plan.md"
+            v.resolve_link("Entry#Heading").unwrap().path,
+            "Group/Entry.md"
         );
         assert_eq!(
-            v.resolve_link("Archive/Plan").unwrap().path,
-            "Projects/Archive/Plan.md"
+            v.resolve_link("Archive/Entry").unwrap().path,
+            "Group/Archive/Entry.md"
         );
         assert!(v.resolve_link("Missing").is_none());
     }

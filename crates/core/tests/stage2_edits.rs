@@ -2,6 +2,7 @@
 
 use notes_core::block_ops::{BlockMoveDestination, BlockMovePosition};
 use notes_core::metadata::{PropertyPatch, PropertyTarget};
+use notes_core::note::SaveOutcome;
 use notes_core::session::VaultSession;
 use std::fs;
 
@@ -20,6 +21,47 @@ fn text(vault: &tempfile::TempDir, name: &str) -> String {
 }
 
 #[test]
+fn task_toggle_uses_the_declared_complete_character() {
+    let vault = tempfile::tempdir().unwrap();
+    let index = tempfile::tempdir().unwrap();
+    fs::write(vault.path().join("A.md"), "- [?] One item\n").unwrap();
+    fs::create_dir_all(vault.path().join(".notes-app")).unwrap();
+    fs::write(
+        vault.path().join(".notes-app/tasks.json"),
+        r#"[
+          {"char":"?","label":"Open","counts":"open"},
+          {"char":"!","label":"Complete","counts":"complete"},
+          {"char":"~","label":"Cancelled","counts":"excluded"}
+        ]"#,
+    )
+    .unwrap();
+    let session = VaultSession::open(vault.path(), index.path(), |_| {}).unwrap();
+    let blocks = session.blocks("A.md").unwrap();
+    let task = blocks
+        .blocks
+        .iter()
+        .find(|block| block.kind == "task")
+        .unwrap();
+    let completed = session
+        .toggle_task("A.md", &blocks.revision, &task.block.block_id)
+        .unwrap();
+    let completed_revision = match completed {
+        SaveOutcome::Saved { revision } => revision,
+        other => panic!("expected task save, got {other:?}"),
+    };
+    assert_eq!(text(&vault, "A.md"), "- [!] One item\n");
+
+    let reopened = session
+        .toggle_task("A.md", &completed_revision, &task.block.block_id)
+        .unwrap();
+    assert!(
+        matches!(reopened, SaveOutcome::Saved { .. }),
+        "{reopened:?}"
+    );
+    assert_eq!(text(&vault, "A.md"), "- [ ] One item\n");
+}
+
+#[test]
 fn adding_a_heading_property_keeps_spacing_and_existing_properties_attached() {
     for (source, expected) in [
         ("# H\n\npara\n", "# H\nk:: v\n\npara\n"),
@@ -28,8 +70,8 @@ fn adding_a_heading_property_keeps_spacing_and_existing_properties_attached() {
         ("# H\r\n\r\npara\r\n", "# H\r\nk:: v\r\n\r\npara\r\n"),
         // Added to the existing property paragraph, not split from it.
         (
-            "# H\nproject:: a\n\ntext\n",
-            "# H\nproject:: a\nk:: v\n\ntext\n",
+            "# H\nfixture_value:: a\n\ntext\n",
+            "# H\nfixture_value:: a\nk:: v\n\ntext\n",
         ),
     ] {
         let (session, vault, _index) = open(&[("A.md", source)]);

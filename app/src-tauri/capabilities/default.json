@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main window: core events and the folder picker. Nothing else.",
+  "description": "The main window: core events, the folder picker, and yes/no questions. Nothing else.",
   "windows": ["main"],
-  "permissions": ["core:default", "dialog:allow-open"]
+  "permissions": ["core:default", "dialog:allow-open", "dialog:allow-ask", "dialog:allow-message"]
 }

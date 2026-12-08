@@ -71,12 +71,22 @@ pub struct FormulaCandidate {
 #[derive(Debug, Clone, Default)]
 pub struct FormulaCollections {
     pub structural_children: Vec<FormulaCandidate>,
-    /// `None` means the roadmap's hard-coded `parent` mapping is unresolved under D25.
+    /// `None` means the schema did not bind this collection to a declared predicate.
     pub relational_children: Option<Vec<FormulaCandidate>>,
     pub tasks: Vec<FormulaCandidate>,
+    pub incoming: BTreeMap<String, Vec<FormulaCandidate>>,
+    pub outgoing: BTreeMap<String, Vec<FormulaCandidate>>,
     pub ancestors: BTreeMap<String, Vec<FormulaCandidate>>,
     pub descendants: BTreeMap<String, Vec<FormulaCandidate>>,
     pub related: BTreeMap<String, Vec<FormulaCandidate>>,
+    pub nearest: BTreeMap<(String, String), FormulaNearest>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct FormulaNearest {
+    pub value: Option<FormulaValue>,
+    pub conflict_notes: Vec<String>,
+    pub scan_limited: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -126,6 +136,8 @@ enum Collection {
     StructuralChildren,
     RelationalChildren,
     Tasks,
+    Incoming(String),
+    Outgoing(String),
     Ancestors(String),
     Descendants(String),
     Related(String),
@@ -165,7 +177,9 @@ fn static_type(expr: &Expr) -> Option<StaticType> {
         },
         Expr::Call { name, args } => match name.as_str() {
             "today" => Some(StaticType::Date),
-            "days_between" | "min" | "max" => Some(StaticType::Number),
+            "days_between" | "min" | "max" | "incoming_count" | "outgoing_count" => {
+                Some(StaticType::Number)
+            }
             "if" if args.len() == 3 => {
                 let a = static_type(&args[1]);
                 let b = static_type(&args[2]);
@@ -299,6 +313,26 @@ fn validate_static_types(expr: &Expr) -> Result<()> {
                     return Err(Error::Formula("is_empty expects property(\"key\")".into()));
                 }
                 "is_empty" => {}
+                "incoming_count" | "outgoing_count" => {
+                    if !matches!(args.as_slice(), [Expr::Literal(FormulaValue::Text(_))]) {
+                        return Err(Error::Formula(format!(
+                            "{name} expects one declared predicate name"
+                        )));
+                    }
+                }
+                "nearest" => {
+                    if !matches!(
+                        args.as_slice(),
+                        [
+                            Expr::Literal(FormulaValue::Text(_)),
+                            Expr::Literal(FormulaValue::Text(_))
+                        ]
+                    ) {
+                        return Err(Error::Formula(
+                            "nearest expects a predicate name and property key".into(),
+                        ));
+                    }
+                }
                 "today" => {}
                 _ => return Err(Error::Formula(format!("unknown function {name}"))),
             }
@@ -438,7 +472,10 @@ impl Parser {
     }
     fn take(&mut self) -> Token {
         let token = self.tokens[self.at].clone();
-        self.at += 1;
+        // Never step past the final `End`, so a second read after the end cannot panic.
+        if token != Token::End {
+            self.at += 1;
+        }
         token
     }
     fn node(&mut self, node: Expr, depth: usize) -> Result<Expr> {
@@ -461,6 +498,11 @@ impl Parser {
     }
 
     fn expression(&mut self, min_bp: u8, depth: usize) -> Result<Expr> {
+        // Refuse before recursing, so a long run of `(` or `-` cannot exhaust the stack
+        // before any node is created.
+        if depth > MAX_DEPTH {
+            return Err(Error::Formula("expression exceeds depth 16".into()));
+        }
         let first = self.take();
         let mut lhs = match first {
             Token::Number(n) => self.node(Expr::Literal(FormulaValue::Number(n)), depth)?,
@@ -544,7 +586,7 @@ impl Parser {
                 "structural_children" => Collection::StructuralChildren,
                 "relational_children" => Collection::RelationalChildren,
                 "tasks" => Collection::Tasks,
-                "ancestors" | "descendants" | "related" => {
+                "incoming" | "outgoing" | "ancestors" | "descendants" | "related" => {
                     if self.take() != Token::LParen {
                         return Err(Error::Formula(format!(
                             "{collection_name} expects a declared predicate"
@@ -564,6 +606,8 @@ impl Parser {
                         )));
                     }
                     match collection_name.as_str() {
+                        "incoming" => Collection::Incoming(predicate),
+                        "outgoing" => Collection::Outgoing(predicate),
                         "ancestors" => Collection::Ancestors(predicate),
                         "descendants" => Collection::Descendants(predicate),
                         _ => Collection::Related(predicate),
@@ -632,6 +676,9 @@ impl Parser {
             "today",
             "days_between",
             "is_empty",
+            "incoming_count",
+            "outgoing_count",
+            "nearest",
         ]
         .contains(&name.as_str())
         {
@@ -653,7 +700,39 @@ fn parse(source: &str) -> Result<Expr> {
     }
     .parse()?;
     validate_static_types(&expr)?;
+    validate_metric_names(&expr)?;
     Ok(expr)
+}
+
+fn validate_metric_names(expression: &Expr) -> Result<()> {
+    const METRICS: &[&str] = &[
+        "backlink_count",
+        "in_degree",
+        "diagnostic_count",
+        "structural_child_count",
+        "relational_child_count",
+        "task_count",
+        "completed_task_count",
+        "task_progress",
+    ];
+    match expression {
+        Expr::Name(name) if !METRICS.contains(&name.as_str()) => {
+            Err(Error::Formula(format!("unknown metric {name}")))
+        }
+        Expr::Unary { rhs, .. } => validate_metric_names(rhs),
+        Expr::Binary { lhs, rhs, .. } => {
+            validate_metric_names(lhs)?;
+            validate_metric_names(rhs)
+        }
+        Expr::Call { args, .. } => {
+            for argument in args {
+                validate_metric_names(argument)?;
+            }
+            Ok(())
+        }
+        Expr::Quantifier { predicate, .. } => validate_metric_names(predicate),
+        Expr::Literal(_) | Expr::Property(_) | Expr::Name(_) => Ok(()),
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -672,6 +751,83 @@ impl FormulaProgram {
         let mut properties = BTreeSet::new();
         collect_property_references(&self.ast, &mut properties);
         properties
+    }
+
+    /// Declared predicates and schema-bound collections referenced by this formula.
+    pub fn relation_references(&self) -> FormulaRelationReferences {
+        let mut references = FormulaRelationReferences::default();
+        collect_relation_references(&self.ast, &mut references);
+        references
+    }
+}
+
+/// Returns the unavailable metric name when compilation failed because a formula
+/// references a metric outside the grammar's supported set.
+pub fn unknown_metric_name(error: &crate::error::Error) -> Option<&str> {
+    match error {
+        crate::error::Error::Formula(message) => message.strip_prefix("unknown metric "),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FormulaRelationReferences {
+    pub predicates: BTreeSet<String>,
+    pub relational_children: bool,
+    pub nearest_properties: BTreeSet<(String, String)>,
+}
+
+fn collect_relation_references(expression: &Expr, references: &mut FormulaRelationReferences) {
+    match expression {
+        Expr::Unary { rhs, .. } => collect_relation_references(rhs, references),
+        Expr::Binary { lhs, rhs, .. } => {
+            collect_relation_references(lhs, references);
+            collect_relation_references(rhs, references);
+        }
+        Expr::Call { name, args } => {
+            if matches!(
+                name.as_str(),
+                "incoming_count" | "outgoing_count" | "nearest"
+            ) && let Some(Expr::Literal(FormulaValue::Text(predicate))) = args.first()
+            {
+                references.predicates.insert(predicate.clone());
+            }
+            if name == "nearest"
+                && let [
+                    Expr::Literal(FormulaValue::Text(predicate)),
+                    Expr::Literal(FormulaValue::Text(key)),
+                ] = args.as_slice()
+            {
+                references
+                    .nearest_properties
+                    .insert((predicate.clone(), key.clone()));
+            }
+            for argument in args {
+                collect_relation_references(argument, references);
+            }
+        }
+        Expr::Quantifier {
+            collection,
+            predicate,
+            ..
+        } => {
+            match collection {
+                Collection::RelationalChildren => references.relational_children = true,
+                Collection::Incoming(name)
+                | Collection::Outgoing(name)
+                | Collection::Ancestors(name)
+                | Collection::Descendants(name)
+                | Collection::Related(name) => {
+                    references.predicates.insert(name.clone());
+                }
+                Collection::StructuralChildren | Collection::Tasks => {}
+            }
+            collect_relation_references(predicate, references);
+        }
+        Expr::Name(name) if name == "relational_child_count" => {
+            references.relational_children = true;
+        }
+        Expr::Literal(_) | Expr::Property(_) | Expr::Name(_) => {}
     }
 }
 
@@ -862,6 +1018,7 @@ impl EvalState<'_> {
                     FormulaValue::Number(done as f64 / collections.tasks.len() as f64)
                 }
             }
+            "incoming_count" | "outgoing_count" => FormulaValue::Null,
             _ => FormulaValue::Null,
         }
     }
@@ -893,10 +1050,7 @@ impl EvalState<'_> {
                 | "completed_task_count"
                 | "task_progress"
                 | "diagnostic_count" => self.metric_value(name, entity, metrics, collections),
-                _ => {
-                    self.diag("unknown_name", format!("unknown value {name}"));
-                    FormulaValue::Null
-                }
+                _ => FormulaValue::Null,
             },
             Expr::Unary { op, rhs } => {
                 let rhs = self.eval(rhs, entity, properties, metrics, collections, depth + 1);
@@ -967,15 +1121,13 @@ impl EvalState<'_> {
                     Collection::StructuralChildren => Some(&collections.structural_children),
                     Collection::RelationalChildren => collections.relational_children.as_ref(),
                     Collection::Tasks => Some(&collections.tasks),
+                    Collection::Incoming(name) => collections.incoming.get(name),
+                    Collection::Outgoing(name) => collections.outgoing.get(name),
                     Collection::Ancestors(name) => collections.ancestors.get(name),
                     Collection::Descendants(name) => collections.descendants.get(name),
                     Collection::Related(name) => collections.related.get(name),
                 };
                 let Some(candidates) = candidates else {
-                    self.diag(
-                        "collection_unavailable",
-                        "this collection is unavailable under the declared relation configuration",
-                    );
                     return FormulaValue::Null;
                 };
                 if candidates.len() > MAX_CELL_SCAN {
@@ -1142,6 +1294,49 @@ impl EvalState<'_> {
                     }
                 }
             }
+            "incoming_count" | "outgoing_count" if args.len() == 1 => {
+                let Expr::Literal(FormulaValue::Text(predicate)) = &args[0] else {
+                    return FormulaValue::Null;
+                };
+                let collection = if name == "incoming_count" {
+                    collections.incoming.get(predicate)
+                } else {
+                    collections.outgoing.get(predicate)
+                };
+                collection
+                    .map(|items| FormulaValue::Number(items.len() as f64))
+                    .unwrap_or(FormulaValue::Null)
+            }
+            "nearest" if args.len() == 2 => {
+                let (
+                    Expr::Literal(FormulaValue::Text(predicate)),
+                    Expr::Literal(FormulaValue::Text(key)),
+                ) = (&args[0], &args[1])
+                else {
+                    return FormulaValue::Null;
+                };
+                match collections.nearest.get(&(predicate.clone(), key.clone())) {
+                    Some(result) if result.scan_limited => {
+                        self.diag(
+                            "scan_limit",
+                            "nearest() exceeds the 10,000 candidate per-cell limit",
+                        );
+                        FormulaValue::Null
+                    }
+                    Some(result) if !result.conflict_notes.is_empty() => {
+                        self.diag(
+                            "nearest_conflict",
+                            format!(
+                                "nearest() found different values at the same distance on: {}",
+                                result.conflict_notes.join(", ")
+                            ),
+                        );
+                        FormulaValue::Null
+                    }
+                    Some(result) => result.value.clone().unwrap_or(FormulaValue::Null),
+                    None => FormulaValue::Null,
+                }
+            }
             "min" | "max" if !args.is_empty() => {
                 let mut values = Vec::new();
                 for arg in args {
@@ -1194,7 +1389,8 @@ impl EvalState<'_> {
                     }
                 }
             }
-            "if" | "coalesce" | "min" | "max" | "today" | "days_between" | "is_empty" => {
+            "if" | "coalesce" | "min" | "max" | "today" | "days_between" | "is_empty"
+            | "incoming_count" | "outgoing_count" => {
                 self.diag("arity", format!("invalid arguments to {name}"));
                 FormulaValue::Null
             }
@@ -1337,6 +1533,22 @@ mod tests {
     }
 
     #[test]
+    fn rejects_deep_nesting_before_recursing_and_truncated_input_without_panicking() {
+        let nested = format!("{}1{}", "(".repeat(2000), ")".repeat(2000));
+        assert!(FormulaProgram::compile(&nested).is_err());
+        assert!(FormulaProgram::compile(&"-".repeat(4000)).is_err());
+        for source in [
+            "count(",
+            "count(ancestors(",
+            "count(tasks where",
+            "if(",
+            "(1",
+        ] {
+            assert!(FormulaProgram::compile(source).is_err(), "{source}");
+        }
+    }
+
+    #[test]
     fn evaluates_quantifiers_closure_collections_and_empty_properties() {
         let mut engine = FormulaEngine::default();
         engine
@@ -1400,10 +1612,13 @@ mod tests {
     }
 
     #[test]
-    fn keeps_ambiguous_parent_collection_unavailable_and_caps_each_collection_scan() {
+    fn keeps_unbound_relational_collection_unavailable_and_caps_each_collection_scan() {
         let mut engine = FormulaEngine::default();
         engine
-            .insert("parent_count", "count(relational_children where true)")
+            .insert(
+                "unbound_collection_count",
+                "count(relational_children where true)",
+            )
             .unwrap();
         engine
             .insert("has_child", "any(structural_children where true)")
@@ -1412,9 +1627,9 @@ mod tests {
             entity_id: "root".into(),
             ..Default::default()
         };
-        let unavailable = engine.evaluate("parent_count", &data).unwrap();
+        let unavailable = engine.evaluate("unbound_collection_count", &data).unwrap();
         assert_eq!(unavailable.value, FormulaValue::Null);
-        assert_eq!(unavailable.diagnostics[0].code, "collection_unavailable");
+        assert!(unavailable.diagnostics.is_empty());
 
         data.collections.structural_children = (0..=MAX_CELL_SCAN)
             .map(|index| FormulaCandidate {

@@ -20,6 +20,14 @@ pub enum Error {
     FileUnavailable(String),
     #[error("the index must live outside the vault: {0}")]
     IndexInsideVault(PathBuf),
+    #[error("the index and draft store cannot live on a network drive: {0}")]
+    IndexOnNetworkDrive(PathBuf),
+    #[error(
+        "this folder has the same vault identity ({vault_id}) as {other}; say whether it is a copy or the same vault moved here"
+    )]
+    DuplicateVaultId { vault_id: String, other: PathBuf },
+    #[error("this vault is open read-only: no local folder can hold its index and drafts")]
+    ReadOnly,
     #[error("SQLite {0} is too old; this app requires SQLite 3.51.3 or 3.53.0 and later")]
     UnsupportedSqliteVersion(String),
     #[error("index error: {0}")]
@@ -79,6 +87,9 @@ impl Error {
             Error::Io { .. } => "io",
             Error::FileUnavailable(_) => "file_unavailable",
             Error::IndexInsideVault(_) => "index_inside_vault",
+            Error::IndexOnNetworkDrive(_) => "index_on_network_drive",
+            Error::DuplicateVaultId { .. } => "duplicate_vault_id",
+            Error::ReadOnly => "read_only",
             Error::UnsupportedSqliteVersion(_) => "unsupported_sqlite",
             Error::Index(e) if Self::is_busy(e) => "index_busy",
             Error::Index(_) => "index",

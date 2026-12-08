@@ -5,5 +5,6 @@ import type { PropertyScope } from "./PropertyScope";
 import type { PropertyTarget } from "./PropertyTarget";
 import type { Revision } from "./Revision";
 import type { SchemaDiagnostic } from "./SchemaDiagnostic";
+import type { TaskStatusDefinition } from "./TaskStatusDefinition";
 
-export type PropertyInspector = { revision: Revision, target: PropertyTarget, breadcrumb: Array<PropertyScope>, fields: Array<InspectorField>, properties: Array<EffectiveProperty>, diagnostics: Array<SchemaDiagnostic>, };
+export type PropertyInspector = { revision: Revision, target: PropertyTarget, breadcrumb: Array<PropertyScope>, fields: Array<InspectorField>, properties: Array<EffectiveProperty>, diagnostics: Array<SchemaDiagnostic>, task_statuses: Array<TaskStatusDefinition>, };

@@ -21,6 +21,9 @@ fn options() -> Options<'static> {
     e.table = true;
     e.autolink = true;
     e.tasklist = true;
+    // Task status characters are declared in `.notes-app/tasks.json`; the indexer uses
+    // those declarations to classify each parsed task.
+    o.parse.relaxed_tasklist_matching = true;
     e.footnotes = true;
     e.front_matter_delimiter = Some("---".to_string());
     e.ofm_callouts = true;
@@ -306,6 +309,11 @@ pub struct Link {
     pub target: String,
     pub kind: LinkKind,
     pub line: u32,
+    /// True for `[[wikilinks]]` and `![[embeds]]`.
+    pub wiki: bool,
+    /// UTF-8 byte range of the whole link in the parsed source revision.
+    pub start: u32,
+    pub end: u32,
 }
 
 /// A `#tag` in the body (front matter `tags:` are properties and are read from there).
@@ -613,18 +621,63 @@ pub fn analyze(source: &str) -> Analysis {
                     LinkKind::Wikilink
                 },
                 line,
+                wiki: true,
+                start: byte_offset(
+                    source,
+                    &line_starts,
+                    data.sourcepos.start.line,
+                    data.sourcepos.start.column,
+                    false,
+                ),
+                end: byte_offset(
+                    source,
+                    &line_starts,
+                    data.sourcepos.end.line,
+                    data.sourcepos.end.column,
+                    true,
+                ),
             }),
             NodeValue::Link(l) if !l.url.starts_with('#') && !is_external(&l.url) => {
                 a.links.push(Link {
                     target: l.url.clone(),
                     kind: LinkKind::Markdown,
                     line,
+                    wiki: false,
+                    start: byte_offset(
+                        source,
+                        &line_starts,
+                        data.sourcepos.start.line,
+                        data.sourcepos.start.column,
+                        false,
+                    ),
+                    end: byte_offset(
+                        source,
+                        &line_starts,
+                        data.sourcepos.end.line,
+                        data.sourcepos.end.column,
+                        true,
+                    ),
                 })
             }
             NodeValue::Image(l) if !is_external(&l.url) => a.links.push(Link {
                 target: l.url.clone(),
                 kind: LinkKind::Embed,
                 line,
+                wiki: false,
+                start: byte_offset(
+                    source,
+                    &line_starts,
+                    data.sourcepos.start.line,
+                    data.sourcepos.start.column,
+                    false,
+                ),
+                end: byte_offset(
+                    source,
+                    &line_starts,
+                    data.sourcepos.end.line,
+                    data.sourcepos.end.column,
+                    true,
+                ),
             }),
             NodeValue::BlockId(id) => {
                 // The ID belongs to the nearest addressable block around it; a marker on a
@@ -888,7 +941,7 @@ mod tests {
     #[test]
     fn renders_obsidian_syntax() {
         let r = render_markdown(
-            "---\ntags: [a]\n---\n> [!note] Title\n> body\n\nSee [[Plan|the plan]] and ==this==.\n",
+            "---\ntags: [a]\n---\n> [!note] Title\n> body\n\nSee [[Entry|the details]] and ==this==.\n",
         );
         assert!(
             !r.html.contains("tags:"),
@@ -985,9 +1038,8 @@ mod tests {
 
     #[test]
     fn links_and_text_come_from_the_same_parse() {
-        let a = analyze(
-            "See [[Plan#Goals|plan]], ![[img.png]], [doc](Docs/Spec.md) and [web](https://x.y).\n",
-        );
+        let source = "Café 😀: [[Entry#Section|details]], ![[img.png]], [doc](Docs/Spec.md) and [web](https://x.y).\n";
+        let a = analyze(source);
         let got: Vec<_> = a
             .links
             .iter()
@@ -996,15 +1048,28 @@ mod tests {
         assert_eq!(
             got,
             [
-                ("Plan#Goals", LinkKind::Wikilink),
+                ("Entry#Section", LinkKind::Wikilink),
                 ("img.png", LinkKind::Embed),
                 ("Docs/Spec.md", LinkKind::Markdown)
             ]
         );
         assert!(
-            a.text.contains("See") && !a.text.contains("[["),
+            a.text.contains("Café") && !a.text.contains("[["),
             "{}",
             a.text
         );
+        let spans = link_spans(source);
+        assert_eq!(a.links.len(), spans.len());
+        for (link, span) in a.links.iter().zip(spans) {
+            assert_eq!(link.kind, span.kind);
+            assert_eq!(link.target, span.target);
+            assert_eq!(link.wiki, span.wiki);
+            assert_eq!(link.start as usize, span.start);
+            assert_eq!(link.end as usize, span.end);
+            assert_eq!(
+                &source[link.start as usize..link.end as usize],
+                &source[span.start..span.end]
+            );
+        }
     }
 }

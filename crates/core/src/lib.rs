@@ -9,6 +9,7 @@ pub mod census;
 pub mod derivations;
 pub mod error;
 pub mod formula;
+pub mod identity;
 pub mod index;
 pub mod markdown;
 pub mod metadata;
@@ -19,6 +20,7 @@ pub mod query;
 pub mod search;
 pub mod session;
 pub mod source_offset;
+pub mod storage;
 pub mod transfer;
 pub mod vault;
 pub mod views;
@@ -49,6 +51,6 @@ pub use query::{
     QuerySubscription,
 };
 pub use search::{Hit, HitKind};
-pub use session::{LinkTarget, NoteState, VaultEvent, VaultSession, index_path};
+pub use session::{LinkTarget, NoteState, SessionStorage, VaultEvent, VaultSession};
 pub use source_offset::{LineTerminator, OffsetMapError, SourceEdit, SourceOffsetMap};
 pub use vault::{Diagnostic, DiagnosticKind, EntryKind, TreeEntry, Vault, VaultInfo};

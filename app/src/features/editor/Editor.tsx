@@ -50,7 +50,7 @@ function statusLabel(s: EditorStatus): string {
     case "dirty": return "Unsaved changes";
     case "saving": return "Saving…";
     case "read_only":
-      return "Read-only: not valid UTF-8";
+      return s.reason === "vault_read_only" ? "Read-only vault" : "Read-only: not valid UTF-8";
     case "error": return `Not saved: ${s.message}`;
     case "conflict":
       return s.reason === "removed" ? "Deleted or moved on disk" : "Changed on disk";

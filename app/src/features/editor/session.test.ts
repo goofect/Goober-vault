@@ -52,6 +52,7 @@ class FakeDisk implements EditorBackend {
   text = "hello";
   hash = "h0";
   lossy = false;
+  vaultReadOnly = false;
   missing = false;
   saves: string[] = [];
   missingCode = "not_found";
@@ -65,7 +66,7 @@ class FakeDisk implements EditorBackend {
   }
   async read(path: string): Promise<NoteSource> {
     if (this.missing) throw { code: "not_in_vault", message: "gone" };
-    return { path, text: this.text, revision: rev(this.hash), lossy: this.lossy };
+    return { path, text: this.text, revision: rev(this.hash), lossy: this.lossy, vault_read_only: this.vaultReadOnly };
   }
   async save(_path: string, text: string, base: Revision): Promise<SaveOutcome> {
     if (this.gate) await this.gate;
@@ -251,6 +252,16 @@ describe("EditorSession", () => {
     disk.lossy = true;
     await s.load();
     expect(s.status().kind).toBe("read_only");
+    expect(buf.readOnly).toBe(true);
+    await s.save();
+    expect(disk.saves).toEqual([]);
+  });
+
+  it("opens every note read-only in a read-only vault and never saves", async () => {
+    const { disk, buf, s } = setup();
+    disk.vaultReadOnly = true;
+    await s.load();
+    expect(s.status()).toMatchObject({ kind: "read_only", reason: "vault_read_only" });
     expect(buf.readOnly).toBe(true);
     await s.save();
     expect(disk.saves).toEqual([]);
