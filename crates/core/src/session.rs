@@ -757,7 +757,14 @@ impl Shared {
         let mut events = Vec::new();
         let old_paths: HashSet<&str> = old.entries().iter().map(|e| e.path.as_str()).collect();
         let new_paths: HashSet<&str> = new.entries().iter().map(|e| e.path.as_str()).collect();
-        let pending_renames = std::mem::take(&mut *self.pending_renames.lock().unwrap());
+        // An in-app rename this pass's walk has not seen yet (it started before the rename)
+        // stays pending for the next pass, so it is still reported as in-app there and the
+        // open note follows it instead of showing it as moved outside the app.
+        let (pending_renames, unseen): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut *self.pending_renames.lock().unwrap())
+                .into_iter()
+                .partition(|(_, to)| new_paths.contains(to.as_str()));
+        self.pending_renames.lock().unwrap().extend(unseen);
         let in_app_renames = pending_renames.iter().cloned().collect::<HashSet<_>>();
         let mut renamed = report.renamed.clone();
         for (from, to) in pending_renames {
@@ -4290,6 +4297,43 @@ mod tests {
             }
         }
         assert!(reported, "the identity problem is reported as an event");
+    }
+
+    #[test]
+    fn an_in_app_rename_the_walk_has_not_seen_yet_stays_in_app() {
+        let dir = sample();
+        fs::write(dir.path().join("Alpha.md"), "# Alpha\n").unwrap();
+        let (_i, s, rx) = open(&dir);
+        // The rename is recorded before a pass whose walk cannot see it yet.
+        s.shared
+            .pending_renames
+            .lock()
+            .unwrap()
+            .push(("Alpha.md".into(), "Group/Alpha.md".into()));
+        s.wait_for_index_barrier().unwrap();
+        while rx.try_recv().is_ok() {}
+        assert_eq!(
+            s.shared.pending_renames.lock().unwrap().len(),
+            1,
+            "kept for the next pass"
+        );
+        // The file moves; the next pass reports the rename as the app's own.
+        fs::create_dir_all(dir.path().join("Group")).unwrap();
+        fs::rename(
+            dir.path().join("Alpha.md"),
+            dir.path().join("Group/Alpha.md"),
+        )
+        .unwrap();
+        s.reconcile();
+        let events = next(&rx);
+        assert!(
+            events.iter().any(
+                |e| matches!(e, VaultEvent::FileRenamed { from, to, in_app: true }
+                if from == "Alpha.md" && to == "Group/Alpha.md")
+            ),
+            "{events:?}"
+        );
+        assert!(s.shared.pending_renames.lock().unwrap().is_empty());
     }
 
     #[test]
