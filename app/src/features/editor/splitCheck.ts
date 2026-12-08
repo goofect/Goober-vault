@@ -1,4 +1,5 @@
 import { EditorState } from "@codemirror/state";
+import { fromSession } from "./session";
 
 interface ComrakWasm {
   default(): Promise<unknown>;
@@ -46,7 +47,10 @@ export function singleBlockChangeFilter(
   onReject?: () => void,
 ) {
   return EditorState.changeFilter.of((transaction) => {
-    if (!transaction.docChanged) return true;
+    // Only the person's edits in this mirror are checked. Changes the session sends (from
+    // another view, a reload, or a split made in the source note, which is allowed) must
+    // always apply, or the mirror's text would fall behind its bounds.
+    if (!transaction.docChanged || transaction.annotation(fromSession)) return true;
     const allowed = allowsSliceChange(transaction.newDoc.toString(), check);
     if (!allowed) onReject?.();
     return allowed;
