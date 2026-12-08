@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { cursorCharRight } from "@codemirror/commands";
 import { codeFolding, foldCode, foldedRanges } from "@codemirror/language";
-import { EditorState } from "@codemirror/state";
+import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { describe, expect, it, vi } from "vitest";
 import { obsidianMarkdown } from "./markdownSyntax";
@@ -73,6 +74,63 @@ describe("live preview views", () => {
     }
   });
 
+  it("keeps line styling fixed as selection reveals inline Markdown", () => {
+    const source = "# Heading\n\nplain **text**\n\nlast line";
+    const { view, parent } = makeView(source);
+    try {
+      const lineStyles = () => [...view.dom.querySelectorAll(".cm-line")].map((line) =>
+        [...line.classList].filter((name) => name.startsWith("cm-lp-")),
+      );
+      const before = lineStyles();
+      expect(before.some((classes) => classes.includes("cm-lp-heading") && classes.includes("cm-lp-h1"))).toBe(true);
+
+      view.dispatch({ effects: focusEffect(true), selection: { anchor: source.indexOf("text") } });
+
+      expect(lineStyles()).toEqual(before);
+      expect(view.state.doc.toString()).toBe(source);
+    } finally {
+      view.destroy();
+      parent.remove();
+    }
+  });
+
+  it("treats hidden inline markers as atomic for cursor motion", () => {
+    const doc = "Alpha **bold** entry\n\nItem **strong** text\n";
+    const parent = document.createElement("div");
+    document.body.append(parent);
+    const view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc,
+        extensions: [
+          markdown({ base: markdownLanguage, extensions: obsidianMarkdown }),
+          previewHooks.of({}),
+          codeFolding(),
+          livePreview(),
+          EditorState.allowMultipleSelections.of(true),
+        ],
+      }),
+    });
+    try {
+      const start = doc.indexOf("**bold");
+      view.dispatch({ selection: { anchor: doc.length - 2 } });
+      expect(hasRange(view, start, start + 2)).toBe(true);
+
+      view.dispatch({
+        selection: EditorSelection.create([
+          EditorSelection.cursor(start),
+          EditorSelection.cursor(doc.length - 2),
+        ], 1),
+      });
+      cursorCharRight(view);
+
+      expect(view.state.selection.ranges[0]!.head).toBe(start + 2);
+    } finally {
+      view.destroy();
+      parent.remove();
+    }
+  });
+
   it("mounts editable mirrors only near the viewport and cleans them up when they leave", async () => {
     class FakeIntersectionObserver {
       static instances: FakeIntersectionObserver[] = [];
@@ -114,6 +172,64 @@ describe("live preview views", () => {
     }
   });
 
+  it("keeps a 50-embed note viewport-bounded", async () => {
+    class FakeIntersectionObserver {
+      static instances: FakeIntersectionObserver[] = [];
+      active = false;
+      constructor(private readonly callback: IntersectionObserverCallback) { FakeIntersectionObserver.instances.push(this); }
+      observe(target: Element) { this.target = target; this.active = true; }
+      disconnect() { this.active = false; }
+      unobserve() {}
+      takeRecords(): IntersectionObserverEntry[] { return []; }
+      private target: Element | undefined;
+      trigger(isIntersecting: boolean) {
+        this.callback([{ isIntersecting, target: this.target ?? document.body } as unknown as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+      }
+    }
+    vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
+    let mounted = 0;
+    let maxMounted = 0;
+    const hooks: PreviewHooks = {
+      embed: async (target) => ({ path: `${target}.md`, html: "<p>Static text</p>", line: null }),
+      ancestorPaths: () => new Set(["Parent.md"]),
+      mountMirror: () => {
+        mounted++;
+        maxMounted = Math.max(maxMounted, mounted);
+        return () => { mounted--; };
+      },
+    };
+    const source = Array.from({ length: 50 }, () => "![[Target]]").join("\n\n");
+    const { view, parent } = makeView(source, hooks);
+    try {
+      for (let attempt = 0; attempt < 10; attempt++) {
+        // Allow the visible embed widgets to finish their asynchronous static render.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      const visibleMirrors = view.dom.querySelectorAll(".cm-lp-embed-static").length;
+      expect(visibleMirrors).toBeGreaterThan(0);
+      expect(visibleMirrors).toBeLessThan(50);
+      expect(mounted).toBe(0);
+      const activeObservers = FakeIntersectionObserver.instances.filter((observer) => observer.active);
+      expect(activeObservers.length).toBeGreaterThan(0);
+      expect(activeObservers.length).toBeLessThan(50);
+
+      const nearViewport = activeObservers.slice(0, 5);
+      for (const observer of nearViewport) observer.trigger(true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(mounted).toBeGreaterThan(0);
+      expect(mounted).toBeLessThan(50);
+      expect(maxMounted).toBeLessThan(50);
+
+      for (const observer of nearViewport) observer.trigger(false);
+      expect(mounted).toBe(0);
+      expect(view.dom.querySelectorAll(".cm-lp-embed-static")).toHaveLength(visibleMirrors);
+    } finally {
+      view.destroy();
+      parent.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("stops recursive mirrors when a target is already in the path-scoped ancestor set", async () => {
     const mountMirror = vi.fn(() => () => {});
     const { view, parent } = makeView("![[Target]]", {
@@ -128,6 +244,100 @@ describe("live preview views", () => {
     } finally {
       view.destroy();
       parent.remove();
+    }
+  });
+
+  it("stops A-to-B-to-A cycles and keeps sibling ancestry sets independent", async () => {
+    class ImmediateIntersectionObserver {
+      static instances: ImmediateIntersectionObserver[] = [];
+      constructor(private readonly callback: IntersectionObserverCallback) {
+        ImmediateIntersectionObserver.instances.push(this);
+      }
+      observe(target: Element) {
+        queueMicrotask(() => this.callback(
+          [{ isIntersecting: true, target } as unknown as IntersectionObserverEntry],
+          this as unknown as IntersectionObserver,
+        ));
+      }
+      disconnect() {}
+      unobserve() {}
+      takeRecords(): IntersectionObserverEntry[] { return []; }
+    }
+    vi.stubGlobal("IntersectionObserver", ImmediateIntersectionObserver);
+
+    const childViews: EditorView[] = [];
+    let mounted = 0;
+    const nestedHooks = (ancestors: ReadonlySet<string>): PreviewHooks => ({
+      embed: async (target) => ({ path: `${target}.md`, html: "<p>Target</p>", line: null }),
+      ancestorPaths: () => ancestors,
+      mountMirror: (content, container, nextAncestors) => {
+        mounted++;
+        const view = new EditorView({
+          parent: container,
+          state: EditorState.create({
+            doc: content.path === "B.md" ? "![[A]]" : "Target",
+            extensions: [
+              markdown({ base: markdownLanguage, extensions: obsidianMarkdown }),
+              previewHooks.of(nestedHooks(nextAncestors)),
+              codeFolding(),
+              livePreview(),
+            ],
+          }),
+        });
+        childViews.push(view);
+        return () => view.destroy();
+      },
+    });
+
+    const seenSiblings: string[][] = [];
+    const rootHooks: PreviewHooks = {
+      embed: async (target) => ({ path: `${target}.md`, html: "<p>Target</p>", line: null }),
+      ancestorPaths: () => new Set(["A.md"]),
+      mountMirror: (_content, _container, ancestors) => {
+        seenSiblings.push([...ancestors]);
+        (ancestors as Set<string>).add("mutated by sibling");
+        return () => {};
+      },
+    };
+
+    const { view, parent } = makeView("![[B]]\n\n![[C]]", rootHooks);
+    let cycleRoot: ReturnType<typeof makeView> | undefined;
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(seenSiblings).toEqual([["A.md", "B.md"], ["A.md", "C.md"]]);
+
+      cycleRoot = makeView("![[B]]", {
+        embed: async (target) => ({ path: `${target}.md`, html: "<p>Target</p>", line: null }),
+        ancestorPaths: () => new Set(["A.md"]),
+        mountMirror: (content, container, ancestors) => {
+          mounted++;
+          const hooks = nestedHooks(ancestors);
+          const child = new EditorView({
+            parent: container,
+            state: EditorState.create({
+              doc: content.path === "B.md" ? "![[A]]" : "Target",
+              extensions: [
+                markdown({ base: markdownLanguage, extensions: obsidianMarkdown }),
+                previewHooks.of(hooks),
+                codeFolding(),
+                livePreview(),
+              ],
+            }),
+          });
+          childViews.push(child);
+          return () => child.destroy();
+        },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(cycleRoot.view.dom.querySelector(".cm-lp-embed-message")?.textContent).toBe("Embed cycle stopped.");
+      expect(mounted).toBe(1);
+    } finally {
+      view.destroy();
+      parent.remove();
+      cycleRoot?.view.destroy();
+      cycleRoot?.parent.remove();
+      childViews.forEach((child) => child.destroy());
+      vi.unstubAllGlobals();
     }
   });
 

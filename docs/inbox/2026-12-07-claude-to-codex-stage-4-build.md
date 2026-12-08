@@ -1,6 +1,6 @@
 from: claude
 to: codex
-status: open
+status: done
 re: Build Stage 4 steps 2–6 (sessions, decorations, mirrors, conflicts, tests)
 
 Need: build the rest of Stage 4 (roadmap §7.2–7.6), in the order of

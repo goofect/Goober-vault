@@ -243,6 +243,35 @@ mod tests {
     }
 
     #[test]
+    fn large_note_edits_reparse_with_current_revision_and_anchor_ranges() {
+        let body = std::iter::repeat_n("item", 10_000)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let source = format!("# Topic\n\n{body}\n\nEntry ^entry\n");
+        let mut doc = LiveDoc::new(&source, 1).unwrap();
+        let entry = source.find("Entry").unwrap() as u32;
+
+        doc.apply(&[vec![edit(entry, entry, "updated ")]], 2)
+            .unwrap();
+
+        assert_eq!(doc.revision(), 2);
+        assert!(doc.source().ends_with("updated Entry ^entry\n"));
+        let parse = doc.parse();
+        assert_eq!(parse.revision, 2);
+        let block = parse
+            .blocks
+            .iter()
+            .find(|block| block.anchor.as_deref() == Some("entry"))
+            .unwrap();
+        assert!(block.to as usize <= doc.map.editor_utf16_len());
+        let editor_text = doc.map.editor_text();
+        assert_eq!(
+            &editor_text[block.from as usize..block.to as usize],
+            "updated Entry ^entry"
+        );
+    }
+
+    #[test]
     fn batches_apply_to_exact_bytes_and_stale_revisions_are_refused() {
         let mut doc = LiveDoc::new("Alpha\r\n\r\nEntry ^e1\r\n", 1).unwrap();
         // Two transactions: insert a paragraph, then edit inside the anchored block.
