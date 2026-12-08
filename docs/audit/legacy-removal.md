@@ -12,7 +12,7 @@ unchanged.
 | --- | --- | --- |
 | D72 path-keyed app-value migration, migration-conflict diagnostic, migration journal/API, conflict write guard, and related UI/bindings/tests. App values now resolve note paths to catalog entity IDs; an unindexed Markdown path cannot be used as a value key. | `crates/core/src/catalog.rs`, `crates/core/src/session.rs`, `crates/core/src/metadata.rs`, `crates/core/src/index.rs`, `crates/core/src/vault.rs`, `app/src-tauri/src/lib.rs`, `app/src-tauri/src/bindings.rs`, `app/src/features/catalog/CatalogStatus.tsx`, `app/src/features/catalog/catalog.ts`, `app/src/host/bindings/DiagnosticKind.ts`, `app/src/host/bindings/MetadataDiagnostic.ts`, `app/src/host/bindings/index.ts`, `app/src/styles/components.css` | No separate commit: this code was in the pre-existing uncommitted Stage 0–3 work and was removed without committing unrelated implementation. D72 was withdrawn because no older app or vault data exists. |
 | Interim/older store discovery and adoption: `location.json` registry hints, cleanup of those hints, old `<key>.<suffix>` files, `vault-index`/`index` source directories, and the adopter test. | `crates/core/src/identity.rs`, `crates/core/src/session.rs`, `app/src-tauri/src/lib.rs` | `c33c660` — “Remove old store layout adoption; no legacy data exists” |
-| Writable path-keyed local store fallback for invalid/unwritable `vault.json`. Invalid identity files are preserved and writable open is refused; a path key remains only for D66's in-memory read-only index. | `crates/core/src/identity.rs`, `crates/core/src/session.rs`, `crates/core/src/error.rs` | `Remove path-keyed store fallback; D67 requires vault IDs` |
+| Writable path-keyed local store fallback for invalid/unwritable `vault.json`. Invalid identity files are preserved and writable open is refused; a path key remains only for D66's in-memory read-only index. | `crates/core/src/identity.rs`, `crates/core/src/session.rs`, `crates/core/src/error.rs` | `dca1f77` — “Remove path-keyed store fallback; D67 requires vault IDs” |
 | Stale Stage 0–1 handoff note that described the removed `old_dirs` adapter. | `docs/inbox/2026-12-07-claude-to-codex-stage-0-1-in-progress.md` | Deleted in the worktree; not part of `c33c660`. |
 
 The D67 store path is still created and opened directly by
@@ -56,7 +56,7 @@ to assert the old table is absent after the rebuild.
 No unresolved removal candidates remain. The path-derived key is retained only
 for D66's in-memory read-only fallback.
 
-## Checks after `c33c660`
+## Checks after `c33c660` and `dca1f77`
 
 - `cargo fmt --all -- --check`: passed.
 - `cargo clippy --workspace --all-targets -- -D warnings`: passed.
@@ -70,14 +70,17 @@ for D66's in-memory read-only fallback.
 - `npm run build`: passed with a Vite warning that the main JavaScript chunk is
   larger than 500 kB after minification.
 - `tools/graph-refresh.sh`: passed with zero model tokens after the latest code
-  and audit batch. Graph queries found the D66/D67 functions and this audit;
-  `graphify def adopt_old_stores` returned no symbol. Two MCP reload attempts
-  returned no JSON-RPC response frames; the tooling note is in
-  `docs/audit/open-questions.md`.
+  and audit batch. Graph queries found the D66/D67 functions and the writable
+  identity-refusal test; `adopt_old_stores` is absent from the graph.
+  `graphify def adopt_old_stores` returned no symbol;
+  two MCP reload attempts returned no JSON-RPC response frames; the tooling
+  note is in `docs/audit/open-questions.md`.
 
 ## Lines removed
 
 - The `c33c660` old-store cleanup deleted 133 lines and replaced one mutable
   binding with an immutable one.
+- The `dca1f77` D67 change deleted 81 code lines while adding typed refusal
+  handling and focused tests.
 - D72 code was removed from uncommitted work before a separate patch or commit
   existed, so its line count is unmeasured rather than estimated.

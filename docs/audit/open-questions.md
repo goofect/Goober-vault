@@ -1,0 +1,56 @@
+# Open questions
+
+Roadmap ambiguities that affect implementation. An item is open only when the
+roadmap and the user's decisions do not settle it. Provider and platform
+measurements are tracked separately in `docs/spikes/`; an unmeasured row is not
+a passing result.
+
+## Resolved by D67 and D70–D76, plus the Q4 withdrawal
+
+- **D70 — placement across scopes:** block `frontmatter` and file `inline` are
+  unrepresentable. Show a non-blocking declaration diagnostic, refuse
+  structured writes to that combination, and leave existing text untouched.
+- **D71 — values seen by `nearest`:** read only the candidate note's file-root
+  effective value: authored Markdown, app, derived, or virtual mirror. Ignore
+  block values and seed defaults. If the file-root value is duplicated or has
+  a storage conflict, report the candidate note and keep walking. Same-distance
+  conflicts and cycle checks still apply.
+- **D73 — design reference:** use the Workbench only for workspace and layout.
+  The roadmap defines other screens. The absent Milestone 1 Frames artifact is
+  not a blocker; Workbench `when` rules and layout JSON names are proposals.
+- **D74 — shape-condition diagnostic count:** exclude shape diagnostics only
+  while evaluating `requires_if`; keep them in views, formulas, and guards.
+- **D75 — migrations and constructors:** migrations belong to W5 and
+  constructors to W1; neither is Stage 2 closeout.
+- **D76 — Appendix A harness:** the Rust full-and-incremental cache/view oracle
+  is the required harness. The stale `work/test_schema.py` reference has been
+  removed from the roadmap.
+- **Q4 — legacy path-keyed app values:** resolved. D72 was withdrawn because
+  the app has never shipped and no vault or database contains values from the
+  old model. There is no migration or recovery UI; D52 entity-ID storage is
+  the only app-value model.
+- **D67 — invalid writable vault identity:** preserve an invalid or unwritable
+  `.notes-app/vault.json` and refuse writable open. D66 read-only open remains
+  available, uses only an in-memory path key when no usable ID exists, and
+  reports invalid identity content without writing.
+
+## Remaining external measurements
+
+These decisions do not permit unmeasured provider or platform behavior to be
+assumed. See the relevant ledger for each result.
+
+- D40/D51 provider round trips need real iCloud Drive, Dropbox, OneDrive,
+  Google Drive, and Syncthing folders, with second-device runs where listed.
+- D47/D50/D65 placeholder and network-drive checks need the respective provider
+  states and Windows/Linux targets. The current checkout is running on macOS.
+- Stage 4 §7.1 has a macOS measurement, but real IME interaction and Windows
+  and Linux WebView runs remain unmeasured in `docs/spikes/stage-4-editor.md`.
+
+## Tooling
+
+- The repository updater `sh tools/graph-refresh.sh` completed with zero model
+  tokens and refreshed `graphify-out/graph.json`. Two attempts to reload the
+  Graphify MCP process with that graph returned no JSON-RPC response frames;
+  both checks ended with `StopIteration` while looking for the initialize,
+  tools/list, and query responses. The project CLI is available for graph
+  queries; the MCP connection was not confirmed in this session.

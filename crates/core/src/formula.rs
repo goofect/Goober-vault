@@ -86,7 +86,9 @@ pub struct FormulaCollections {
 pub struct FormulaNearest {
     pub value: Option<FormulaValue>,
     pub conflict_notes: Vec<String>,
+    pub conflicted_notes: Vec<String>,
     pub scan_limited: bool,
+    pub cycle: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1316,24 +1318,41 @@ impl EvalState<'_> {
                     return FormulaValue::Null;
                 };
                 match collections.nearest.get(&(predicate.clone(), key.clone())) {
-                    Some(result) if result.scan_limited => {
-                        self.diag(
-                            "scan_limit",
-                            "nearest() exceeds the 10,000 candidate per-cell limit",
-                        );
-                        FormulaValue::Null
+                    Some(result) => {
+                        if !result.conflicted_notes.is_empty() {
+                            self.diag(
+                                "nearest_candidate_conflict",
+                                format!(
+                                    "nearest() skipped notes with conflicted file-root values for '{key}': {}",
+                                    result.conflicted_notes.join(", ")
+                                ),
+                            );
+                        }
+                        if result.scan_limited {
+                            self.diag(
+                                "scan_limit",
+                                "nearest() exceeds the 10,000 candidate per-cell limit",
+                            );
+                            FormulaValue::Null
+                        } else if result.cycle {
+                            self.diag(
+                                "cycle",
+                                format!("nearest() for '{key}' crosses a dependency cycle"),
+                            );
+                            FormulaValue::Null
+                        } else if !result.conflict_notes.is_empty() {
+                            self.diag(
+                                "nearest_conflict",
+                                format!(
+                                    "nearest() found different values at the same distance on: {}",
+                                    result.conflict_notes.join(", ")
+                                ),
+                            );
+                            FormulaValue::Null
+                        } else {
+                            result.value.clone().unwrap_or(FormulaValue::Null)
+                        }
                     }
-                    Some(result) if !result.conflict_notes.is_empty() => {
-                        self.diag(
-                            "nearest_conflict",
-                            format!(
-                                "nearest() found different values at the same distance on: {}",
-                                result.conflict_notes.join(", ")
-                            ),
-                        );
-                        FormulaValue::Null
-                    }
-                    Some(result) => result.value.clone().unwrap_or(FormulaValue::Null),
                     None => FormulaValue::Null,
                 }
             }
