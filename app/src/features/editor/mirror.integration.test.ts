@@ -9,7 +9,9 @@ const liveHost = vi.hoisted(() => ({
   liveEdit: vi.fn(async (_key: string, revision: number, _batches: SourceEdit[][]): Promise<LiveParse> => ({ revision, blocks: [] })),
   liveClose: vi.fn(async (_key: string): Promise<void> => {}),
 }));
+const liveDocuments = vi.hoisted(() => new Map<string, { path: string; source: string }>());
 vi.mock("../../host", () => ({ host: liveHost }));
+vi.mock("./splitCheck", () => ({ singleBlockChangeFilter: () => [] }));
 
 import type { EditorBackend } from "./contract";
 import { noteEditorExtensions } from "./extensions";
@@ -28,6 +30,28 @@ function apply(source: string, edits: SourceEdit[]): string {
 
 function applyBatches(source: string, batches: SourceEdit[][]): string {
   return batches.reduce((text, edits) => apply(text, edits), source);
+}
+
+function liveParse(revision: number, source: string): LiveParse {
+  const blocks = [...source.matchAll(/\^([A-Za-z0-9_-]+)/g)].map((match, ordinal) => {
+    const from = source.lastIndexOf("\n", match.index!) + 1;
+    const newline = source.indexOf("\n", match.index!);
+    const to = newline < 0 ? source.length : newline;
+    const text = source.slice(from, to);
+    return {
+      ordinal: ordinal + 1,
+      kind: "list_item",
+      parent: null,
+      from,
+      to,
+      anchor: match[1]!,
+      heading_path: null,
+      heading_level: null,
+      section_to: null,
+      task_status: /^\s*[-*+]\s+\[([ xX])\]/.exec(text)?.[1] ?? null,
+    };
+  });
+  return { revision, blocks };
 }
 
 function makeBackend(initial: Record<string, string>) {
@@ -64,7 +88,12 @@ function makeBackend(initial: Record<string, string>) {
       return base.hash === revision(path).hash ? { state: "unchanged" } : { state: "changed", disk: revision(path) };
     },
   };
-  return { backend, files, saves };
+  function externalWrite(path: string, text: string): Revision {
+    files.set(path, text);
+    versions.set(path, (versions.get(path) ?? 0) + 1);
+    return revision(path);
+  }
+  return { backend, files, saves, externalWrite };
 }
 
 function contentFor(target: string): EmbedContent {
@@ -83,6 +112,13 @@ function editorBuffer(view: EditorView): EditorBuffer {
   };
 }
 
+function viewIn(container: Element): EditorView {
+  const content = container.querySelector<HTMLElement>(".cm-content");
+  const view = content ? EditorView.findFromDOM(content) : null;
+  if (!view) throw new Error("Expected a mounted CodeMirror view.");
+  return view;
+}
+
 class ImmediateIntersectionObserver {
   constructor(private readonly callback: IntersectionObserverCallback) {}
   observe(target: Element) {
@@ -99,6 +135,7 @@ class ImmediateIntersectionObserver {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+  liveDocuments.clear();
 });
 
 describe("mounted live mirrors", () => {
@@ -109,8 +146,17 @@ describe("mounted live mirrors", () => {
       "B.md": "- [ ] task B ^b1\n\n![[C]]\n\n![[A]]\n",
       "C.md": "- [ ] task C ^c1\n\n![[C]]\n",
     });
-    liveHost.liveOpen.mockImplementation(async (_key, _path, revision, _source) => ({ revision, blocks: [] }));
-    liveHost.liveEdit.mockImplementation(async (_key, revision, _batches) => ({ revision, blocks: [] }));
+    liveHost.liveOpen.mockImplementation(async (key, path, revision, source) => {
+      const text = source ?? "";
+      liveDocuments.set(key, { path, source: text });
+      return liveParse(revision, text);
+    });
+    liveHost.liveEdit.mockImplementation(async (key, revision, batches) => {
+      const doc = liveDocuments.get(key);
+      if (!doc) return { revision, blocks: [] };
+      doc.source = applyBatches(doc.source, batches);
+      return liveParse(revision, doc.source);
+    });
 
     const root = document.createElement("div");
     document.body.append(root);
@@ -186,10 +232,19 @@ describe("mounted live mirrors", () => {
     }
   });
 
-  it("keeps ten live views of one note in sync and saves one source file", async () => {
-    const { backend, files, saves } = makeBackend({ "Target.md": "- [ ] shared task\n" });
-    liveHost.liveOpen.mockImplementation(async (_key, _path, revision, _source) => ({ revision, blocks: [] }));
-    liveHost.liveEdit.mockImplementation(async (_key, revision, _batches) => ({ revision, blocks: [] }));
+  it("keeps ten live views of one anchored block in sync and saves one source file", async () => {
+    const { backend, files, saves } = makeBackend({ "Target.md": "- [ ] shared task ^shared\n\noutside\n" });
+    liveHost.liveOpen.mockImplementation(async (key, path, revision, source) => {
+      const text = source ?? "";
+      liveDocuments.set(key, { path, source: text });
+      return liveParse(revision, text);
+    });
+    liveHost.liveEdit.mockImplementation(async (key, revision, batches) => {
+      const doc = liveDocuments.get(key);
+      if (!doc) return { revision, blocks: [] };
+      doc.source = applyBatches(doc.source, batches);
+      return liveParse(revision, doc.source);
+    });
     const containers = Array.from({ length: 10 }, () => {
       const element = document.createElement("div");
       document.body.append(element);
@@ -201,7 +256,7 @@ describe("mounted live mirrors", () => {
     try {
       for (const container of containers) {
         cleanups.push(await mountLiveMirror({
-          content: { path: "Target.md", html: "<p>Task</p>", line: null },
+          content: { path: "Target.md", html: "<p>Task</p>", line: null, anchor: "shared" },
           container,
           ancestors: new Set(),
           vaultKey: "vault-ten",
@@ -211,17 +266,71 @@ describe("mounted live mirrors", () => {
       }
       const checkboxes = [...document.querySelectorAll<HTMLInputElement>(".cm-lp-task")];
       expect(checkboxes).toHaveLength(10);
+      expect(containers.map((container) => viewIn(container).state.doc.toString())).toEqual(Array(10).fill("- [ ] shared task ^shared"));
       checkboxes[0]!.click();
 
       expect(containers.map((container) => container.querySelector<HTMLInputElement>(".cm-lp-task")?.checked)).toEqual(Array(10).fill(true));
+      expect(containers.map((container) => viewIn(container).state.doc.toString())).toEqual(Array(10).fill("- [x] shared task ^shared"));
       lease = acquireSession("vault-ten", "Target.md", () => { throw new Error("target session should already be open"); }, () => {});
       await lease.session.save();
-      expect(files.get("Target.md")).toBe("- [x] shared task\n");
+      expect(files.get("Target.md")).toBe("- [x] shared task ^shared\n\noutside\n");
       expect(saves).toEqual(["Target.md"]);
     } finally {
       lease?.release();
       cleanups.forEach((cleanup) => cleanup());
       containers.forEach((container) => container.remove());
+    }
+  });
+
+  it("re-resolves an open anchored mirror when its block moves or disappears", async () => {
+    const { backend, files, externalWrite } = makeBackend({ "Target.md": "Before\n\n- [ ] target ^move\nAfter\n" });
+    liveHost.liveOpen.mockImplementation(async (key, path, revision, source) => {
+      const text = source ?? "";
+      liveDocuments.set(key, { path, source: text });
+      return liveParse(revision, text);
+    });
+    liveHost.liveEdit.mockImplementation(async (key, revision, batches) => {
+      const doc = liveDocuments.get(key);
+      if (!doc) return { revision, blocks: [] };
+      doc.source = applyBatches(doc.source, batches);
+      return liveParse(revision, doc.source);
+    });
+    const container = document.createElement("div");
+    document.body.append(container);
+    const cleanup = await mountLiveMirror({
+      content: { path: "Target.md", html: "<p>Target</p>", line: null, anchor: "move" },
+      container,
+      ancestors: new Set(["Parent.md"]),
+      vaultKey: "vault-move",
+      scope: "/vault-move",
+      backend,
+    });
+    const lease = acquireSession("vault-move", "Target.md", () => { throw new Error("target session should already be open"); }, () => {});
+
+    try {
+      expect(container.textContent).toContain("target ^move");
+      const movedRevision = externalWrite("Target.md", "New preface\n\nMiddle\n\n- [ ] moved ^move\nAfter\n");
+      await lease.session.handleEvent({ type: "file_changed", path: "Target.md", revision: movedRevision });
+      for (let attempt = 0; attempt < 30 && !container.textContent?.includes("moved ^move"); attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      expect(files.get("Target.md")).toContain("- [ ] moved ^move");
+      expect(container.textContent).toContain("moved ^move");
+
+      const removedRevision = externalWrite("Target.md", "New preface\n\nMiddle\n\nAfter\n");
+      await lease.session.handleEvent({ type: "file_changed", path: "Target.md", revision: removedRevision });
+      for (let attempt = 0; attempt < 30; attempt++) {
+        const message = container.querySelector<HTMLElement>(".cm-lp-embed-message");
+        if (message && !message.hidden) break;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      const missing = container.querySelector<HTMLElement>(".cm-lp-embed-message");
+      expect(missing?.hidden).toBe(false);
+      expect(missing?.textContent).toContain("no longer resolves");
+    } finally {
+      lease.release();
+      cleanup();
+      container.remove();
     }
   });
 });
