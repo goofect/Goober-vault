@@ -10,7 +10,7 @@ import { syntaxTree } from "@codemirror/language";
 import { type EditorState, type Extension, type Range, StateField, type Transaction } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
 import { renderInline } from "./inlineRender";
-import { focusChanged, previewHooks, revealingSelection, type Span, touches } from "./livePreview";
+import { compositionEnded, composing, focusChanged, previewHooks, revealingSelection, type Span, touches } from "./livePreview";
 import { requestClean } from "./sanitize";
 import { renderMath } from "./math";
 import { type FrontMatter, readFrontMatter } from "./properties";
@@ -78,7 +78,8 @@ const blockField = StateField.define<{ blocks: Block[]; deco: DecorationSet }>({
     return { blocks, deco: decorate(state, blocks) };
   },
   update(value, tr: Transaction) {
-    if (tr.docChanged || syntaxTree(tr.startState) !== syntaxTree(tr.state)) {
+    if (composing(tr.state)) return tr.docChanged ? { blocks: value.blocks, deco: value.deco.map(tr.changes) } : value;
+    if (tr.docChanged || syntaxTree(tr.startState) !== syntaxTree(tr.state) || compositionEnded(tr)) {
       const blocks = findBlocks(tr.state);
       return { blocks, deco: decorate(tr.state, blocks) };
     }

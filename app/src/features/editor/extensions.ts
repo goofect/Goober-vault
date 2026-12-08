@@ -1,7 +1,7 @@
 import { completionKeymap } from "@codemirror/autocomplete";
 import { defaultKeymap, indentWithTab } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { syntaxHighlighting, syntaxTree } from "@codemirror/language";
+import { codeFolding, foldKeymap, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
 import { Annotation, Compartment, EditorState, Transaction, type EditorSelection, type Extension } from "@codemirror/state";
 import { drawSelection, EditorView, highlightSpecialChars, keymap } from "@codemirror/view";
@@ -120,6 +120,7 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
     drawSelection(),
     highlightSpecialChars(),
     EditorView.lineWrapping,
+    codeFolding(),
     // GFM base: tables, strikethrough, task lists. Enter continues lists (markdownKeymap).
     markdown({ base: markdownLanguage, extensions: obsidianMarkdown }),
     syntaxHighlighting(markdownClasses),
@@ -138,6 +139,7 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
       { key: "Mod-;", run: addProperties },
       ...completionKeymap,
       ...searchKeymap,
+      ...foldKeymap,
       ...defaultKeymap,
       // Tab indents; Escape then Tab moves focus out (CodeMirror's tab-focus escape).
       indentWithTab,

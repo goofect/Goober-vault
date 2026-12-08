@@ -28,12 +28,12 @@ tree on 2026-12-07.
 | 7.3, D16 Split rejection with Comrak WASM (or IPC with optimistic apply and revert). | missing | missing |
 | 7.3, D7 Mirrors mount near the viewport; static-until-focus is proposed and spike-gated. | missing | missing |
 | 7.4 Path-scoped ancestor set; cycle placeholder; siblings independent. | missing | missing |
-| 7.5, D6 Markers hidden except on lines touched by a selection range; line styling independent of the cursor. | `livePreview.ts` (`revealingSelection`, `isActive`) | ok, to confirm against D6 line granularity |
-| 7.5 Rebuild only for changed ranges in the visible viewport. | `livePreviewPlugin` rebuilds the visible ranges on every doc, selection or viewport change | partial |
-| 7.5 Block and multi-line decorations (embeds, images, math, tables, folds) from a `StateField`, never a `ViewPlugin`. | All decorations, including `EmbedWidget`, `ImageWidget` and `MathWidget`, come from `livePreviewPlugin` (a `ViewPlugin`) | conflicts |
+| 7.5, D6 Markers hidden except on lines touched by a selection range; line styling independent of the cursor. | `livePreview.ts` reveals syntax per touched line; heading/list/callout line styling does not depend on selection | ok |
+| 7.5 Rebuild only for changed ranges in the visible viewport. | `livePreviewPlugin` maps existing ranges, rebuilds changed and selection-touched lines in the viewport, and refreshes the viewport on scroll | ok |
+| 7.5 Block and multi-line decorations (embeds, images, math, tables, folds) from a `StateField`, never a `ViewPlugin`. | `livePreview.ts` owns layout and multiline StateFields; `blocks.ts` owns tables/properties/math blocks; `codeFolding()` provides the fold field | ok |
 | 7.5 Immutable widgets with `eq()` DOM reuse. | Widgets define `eq()` | ok |
-| 7.5 Hidden inline markers in `EditorView.atomicRanges`. | missing | missing |
-| 7.5 IME: composing line's decorations unchanged; mode toggles wait for commit; a cancelled composition keeps committed text. | missing | missing |
+| 7.5 Hidden inline markers in `EditorView.atomicRanges`. | The viewport plugin exposes hidden replacements as atomic ranges | ok |
+| 7.5 IME: composing line's decorations unchanged; mode toggles wait for commit; a cancelled composition keeps committed text. | `composingField` freezes block and inline decorations until the composition-end microtask; browser-level tests simulate commit/cancel | ok; real IME remains a manual platform check |
 | 7.6 Clean sessions reload; dirty sessions keep the draft and conflict; write tokens recognize own writes. | `session.ts` (clean reload, dirty conflict), core `write_token.rs` | ok |
 | 7.6 Three-way compare (base, draft, disk), per-hunk choice, nothing applied until confirmed. | Two-way “Compare” (disk beside draft) | missing |
 | 7.6, D22 Inspector and task edits on an open note are session transactions in undo history. | Milestone 1 “Save first” behavior | missing |
@@ -127,7 +127,7 @@ so the spec needs no change.
 | --- | --- |
 | 1. Core `LiveDoc` | Done. `crates/core/src/live.rs`: exact-byte apply through `SourceOffsetMap`, full Comrak reparse, block ranges in editor UTF-16 with anchors, heading levels and section ends, and stale revisions refused. Exposed through `VaultSession::live_{open,edit,parse,close}` and Tauri `live_*`. `features/editor/liveSync.ts` debounces 150 ms, coalesces batches, keeps one request in flight, and drops stale answers; `EditorSession` feeds it. Nothing consumes the ranges yet (steps 2 and 4 will). |
 | 2. Session store | Done. `registry.ts::acquireSession` leases one session by vault key plus path (D52 fallback); canonical `EditorState` owns history, revision, autosave, draft close handling and `LiveSync`; views apply shared transactions without history and keep independent selections. `FileRenamed.in_app` rekeys app moves and external moves detach at the old path. Checks passed: Rust fmt, clippy, workspace tests; app typecheck, spike typecheck, app tests; Host bindings regenerated and the binding consistency test passed. |
-| 3. Decorations | Not started. |
+| 3. Decorations | Done. `livePreview.ts` splits layout and multiline StateFields from viewport-bounded inline decorations; hidden replacements are atomic; `blocks.ts` defers block changes during composition; `codeFolding()` installs the fold StateField. D6 now reveals markers on every touched line while line styling stays fixed. Checks passed: Rust fmt, clippy, workspace tests; app typecheck, spike typecheck and 117 app tests. |
 | 4. Block embeds and mirrors | Not started. |
 | 5. External changes and undo | Not started. |
 | 6. §10 editor tests | Not started. |
