@@ -65,7 +65,9 @@ export const host = {
     return null;
   },
   /** Remembers a local folder for this device's index and drafts (D66). */
-  indexLocationSet: (path: string) => invoke<void>("index_location_set", { path }),
+  /** Remembers a local folder for this device's stores; refused inside `vault` (D66). */
+  indexLocationSet: (path: string, vault?: string) =>
+    invoke<void>("index_location_set", { path, vault: vault ?? null }),
   /** Opens a vault. `readOnly` opens it with an in-memory index and nothing written, for
    *  when no local folder can hold its stores (D66). */
   async vaultOpen(

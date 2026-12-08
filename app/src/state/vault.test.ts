@@ -34,7 +34,7 @@ describe("opening a vault", () => {
     host.vaultOpen.mockRejectedValueOnce(needsFolder()).mockResolvedValueOnce({ info, readOnly: false });
     host.pickFolder.mockResolvedValue("/local/data");
     await openFolder("/vaults/Alpha");
-    expect(host.indexLocationSet).toHaveBeenCalledWith("/local/data");
+    expect(host.indexLocationSet).toHaveBeenCalledWith("/local/data", "/vaults/Alpha");
     expect(host.vaultOpen).toHaveBeenLastCalledWith("/vaults/Alpha", { duplicate: undefined });
     expect(state.readOnly).toBe(false);
     expect(state.error).toBeNull();

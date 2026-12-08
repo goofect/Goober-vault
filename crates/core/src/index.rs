@@ -1260,7 +1260,11 @@ fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> Result<()> {
         })?;
         for row in rows {
             let (key, alias, path) = row?;
-            aliases_by_key.entry(key).or_default().push((path, alias));
+            let matches = aliases_by_key.entry(key).or_default();
+            // One note listing the alias twice (in another case) is still one match.
+            if !matches.iter().any(|(seen, _)| *seen == path) {
+                matches.push((path, alias));
+            }
         }
     }
     let link_rows = {
@@ -7485,7 +7489,7 @@ mod tests {
         .unwrap();
         fs::write(
             dir.path().join("AliasA.md"),
-            "---\naliases: [Common name, Name only]\n---\nFirst.\n",
+            "---\naliases: [Common name, Name only, name only]\n---\nFirst.\n",
         )
         .unwrap();
         fs::write(
