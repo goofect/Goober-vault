@@ -21,6 +21,7 @@ export type * from "./DiagnosticKind";
 export type * from "./DraftRestoreOutcome";
 export type * from "./EffectiveProperty";
 export type * from "./EmbedLoad";
+export type * from "./EmbedSlice";
 export type * from "./EntryKind";
 export type * from "./FormulaDiagnostic";
 export type * from "./FormulaResult";

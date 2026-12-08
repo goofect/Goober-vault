@@ -175,6 +175,9 @@
   text-indent: 0;
 }
 .editor .cm-lp-embed-title { @apply text-fg-muted; }
+.editor .cm-lp-embed-live { @apply border-l border-line; padding-left: calc(2 * var(--space)); }
+.editor .cm-lp-embed-live .cm-editor { background: transparent; }
+.editor .cm-lp-embed-message { @apply text-fg-muted italic; }
 .editor .cm-lp-embed-body :is(h1, h2, h3, h4, h5, h6) { @apply font-semibold mt-2; }
 .editor .cm-lp-embed-body :is(p, ul, ol, pre, blockquote, table) { @apply my-1; }
 .editor .cm-lp-embed-body ul { @apply list-disc pl-6; }

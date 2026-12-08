@@ -93,7 +93,7 @@ export const host = {
   noteRead: (path: string) => read<NoteSource>("note_read", { path }),
   noteCheck: (path: string, base: Revision) => read<NoteState>("note_check", { path, base }),
   /** An embed's target and, for a note, its rendering, from one vault session. */
-  embedLoad: (target: string) => read<EmbedLoad | null>("embed_load", { target }),
+  embedLoad: (target: string, currentPath: string) => read<EmbedLoad | null>("embed_load", { target, currentPath }),
   noteSave: (path: string, text: string, base: Revision) =>
     invoke<SaveOutcome>("note_save", { path, text, base }),
   noteSaveEdits: (path: string, batches: SourceEdit[][], base: Revision) =>

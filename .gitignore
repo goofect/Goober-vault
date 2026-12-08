@@ -3,6 +3,7 @@ node_modules/
 dist/
 .DS_Store
 app/src-tauri/gen/
+app/public/generated/comrak-wasm/
 *.log
 .claude/settings.local.json
 .claude/output-styles/

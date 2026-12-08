@@ -35,8 +35,8 @@ pub use catalog::SchemaResolution;
 pub use error::{Error, Result};
 pub use formula::{FormulaDiagnostic, FormulaResult, FormulaSeverity, FormulaValue};
 pub use index::{
-    Backlink, BlockAnchor, BlockRef, HeadingAnchor, IndexedBlock, LinkSuggestion, NoteAnchors,
-    NoteBlocks, PropertyKey, TagCount,
+    Backlink, BlockAnchor, BlockRef, EmbedSlice, HeadingAnchor, IndexedBlock, LinkSuggestion,
+    NoteAnchors, NoteBlocks, PropertyKey, TagCount,
 };
 pub use markdown::{
     Analysis, AnchorStatus, Block, Frontmatter, Link, LinkKind, Rendered, SyntaxFacts, Tag,

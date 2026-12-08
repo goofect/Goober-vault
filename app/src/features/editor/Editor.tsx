@@ -12,6 +12,7 @@ import { EditorSession, fromSession, sessionChange, type EditorBuffer, type Edit
 import { LiveSync, type LiveBackend } from "./liveSync";
 import { host } from "../../host";
 import { PropertyInspector } from "./PropertyInspector";
+import { mountLiveMirror } from "./mirror";
 
 export interface EditorProps {
   path: string;
@@ -27,7 +28,7 @@ export interface EditorProps {
   onFollowLink?: (target: string) => void;
   onTag?: (tag: string) => void;
   /** Content for `![[note]]` embeds. */
-  embed?: (target: string) => Promise<EmbedContent | null>;
+  embed?: (target: string, currentPath: string) => Promise<EmbedContent | null>;
   /** A URL for an image link, or why there is none. */
   image?: (target: string) => Promise<ImageSource>;
   /** Index data for link and tag suggestions while typing. */
@@ -98,9 +99,38 @@ export function Editor(props: EditorProps) {
     onBlur: () => void session()?.save(),
     onFollowLink: (target) => props.onFollowLink?.(target),
     onTag: (tag) => props.onTag?.(tag),
-    embed: (target) => props.embed?.(target) ?? Promise.resolve(null),
+    embed: (target) => props.embed?.(target, session()?.path() ?? props.path) ?? Promise.resolve(null),
+    ancestorPaths: () => new Set([session()?.path() ?? props.path]),
+    mountMirror: (content, container, ancestors) => mountLiveMirror({
+      content,
+      container,
+      ancestors,
+      vaultKey: props.vaultKey,
+      scope: props.scope,
+      backend: props.backend,
+      embed: props.embed,
+      image: props.image,
+      onFollowLink: props.onFollowLink,
+      onTag: props.onTag,
+      sanitize: props.sanitize,
+    }),
     image: (target) => props.image?.(target) ?? Promise.resolve({ problem: target }),
-    suggest: props.suggest,
+    suggest: props.suggest ? {
+      ...props.suggest,
+      async makePortable(path, blockId) {
+        const owner = session();
+        if (owner?.path() === path) {
+          await owner.save();
+          if (owner.dirty || owner.status().kind !== "clean") return null;
+        }
+        const prepared = await props.suggest!.makePortable?.(path, blockId);
+        if (prepared && owner?.path() === path) {
+          if (owner.dirty || owner.status().kind !== "clean") return null;
+          await owner.reloadFromDisk();
+        }
+        return prepared ?? null;
+      },
+    } : undefined,
     sanitize: props.sanitize,
   });
 

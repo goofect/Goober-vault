@@ -116,6 +116,17 @@ pub struct NoteBlocks {
     pub blocks: Vec<IndexedBlock>,
 }
 
+/// Current identity and location hints for a requested embed slice. The editor uses the
+/// authored anchor or heading path to re-resolve offsets from `LiveParse` after changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct EmbedSlice {
+    pub block_id: Option<String>,
+    pub anchor: Option<String>,
+    pub heading_path: Option<String>,
+    pub line: Option<u32>,
+    pub ambiguous: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct IndexedBlockReferrer {
     pub note: String,
