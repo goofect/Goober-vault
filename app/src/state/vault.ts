@@ -121,6 +121,15 @@ async function openAnswering(
   }
 }
 
+/** From the read-only banner: rescan the vault's files into the in-memory index (D69). */
+export async function refreshReadOnly() {
+  try {
+    await host.vaultRefresh();
+  } catch (e) {
+    setState("error", errorText(e));
+  }
+}
+
 /** From the read-only banner: choose a local folder, remember it, and open the vault
  *  again with its stores. */
 export async function chooseDataFolder() {

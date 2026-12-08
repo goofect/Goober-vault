@@ -301,10 +301,9 @@ struct Shared {
     storage: StoragePaths,
     /// A problem with `.notes-app/vault.json`, reported for the whole session.
     identity_diagnostic: Option<Diagnostic>,
-    /// Opened read-only (D66): no writer thread, and every change is refused.
+    /// Opened read-only (D66): no persistent writer thread, and every change is refused.
+    /// An in-process updater keeps the in-memory index current (D69).
     read_only: bool,
-    /// A read-only session's in-memory index, kept so the database outlives the open.
-    memory_index: Mutex<Option<Index>>,
     /// Held for a whole resume or sweep of a move journal. The journal is read, changed and
     /// rewritten across several steps, so the background retry and a `blockMoveResume`
     /// must not interleave. Taken before `save_lock`, never while holding it.
@@ -931,6 +930,59 @@ fn register_move_writes(shared: &Shared, hashes: &std::collections::BTreeMap<Str
     }
 }
 
+/// The read-only updater (D69): applies watcher changes and Refresh to the in-memory
+/// index through the same incremental pass as the writer. It is not the persistent
+/// writer: nothing it does reaches the disk, so there is no WAL to checkpoint, and with
+/// editing off there are no saves or moves to finish. An overflowed queue or a dropped
+/// watcher event marks a full rescan, as for a normal vault.
+fn run_updater(shared: Arc<Shared>, mut index: Index, jobs: mpsc::Receiver<Job>) {
+    while let Ok(first) = jobs.recv() {
+        let mut rebuild = false;
+        let mut stop = false;
+        let mut barriers = Vec::new();
+        let mut move_sweeps = BTreeSet::new();
+        take_job(
+            first,
+            &shared,
+            &mut rebuild,
+            &mut stop,
+            &mut barriers,
+            &mut move_sweeps,
+        );
+        let deadline = Instant::now() + MAX_DELAY;
+        while !stop {
+            let wait = COALESCE.min(deadline.saturating_duration_since(Instant::now()));
+            match jobs.recv_timeout(wait) {
+                Ok(job) => take_job(
+                    job,
+                    &shared,
+                    &mut rebuild,
+                    &mut stop,
+                    &mut barriers,
+                    &mut move_sweeps,
+                ),
+                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => stop = true,
+            }
+        }
+        if stop {
+            for barrier in barriers {
+                let _ = barrier.send(Err("indexer stopped before the barrier".into()));
+            }
+            return;
+        }
+        let pass = shared
+            .pass(&mut index, rebuild)
+            .map_err(|error| error.to_string());
+        for barrier in barriers {
+            let _ = barrier.send(pass.clone());
+        }
+        if pass.is_ok() {
+            publish_query_deltas(&shared);
+        }
+    }
+}
+
 fn run_worker(shared: Arc<Shared>, mut index: Index, jobs: mpsc::Receiver<Job>) {
     let mut retry_catalog_gap = false;
     let mut pending_moves = HashMap::<String, ScheduledMove>::new();
@@ -1400,7 +1452,6 @@ impl VaultSession {
             storage: storage_paths,
             identity_diagnostic: identity.diagnostic,
             read_only: false,
-            memory_index: Mutex::new(None),
             published: RwLock::new(()),
         });
         *shared.diagnostic_count.lock().unwrap() = shared.diagnostics().len();
@@ -1466,8 +1517,8 @@ impl VaultSession {
         let opened = index.sync_with_catalog(&vault, &catalog)?;
         let reader = index.reader()?;
         let schema_status = crate::metadata::schema_statuses(vault.root(), &catalog)?;
-        // Nothing receives jobs: there is no writer thread.
-        let (jobs, _rx) = mpsc::sync_channel(1);
+        // The watcher feeds the in-process updater, not the persistent writer (D69).
+        let (jobs, rx) = mpsc::sync_channel(QUEUE);
         let shared = Arc::new(Shared {
             root: vault.root().to_path_buf(),
             catalog_sync_state: Mutex::new(catalog.sync_state()),
@@ -1507,16 +1558,22 @@ impl VaultSession {
             },
             identity_diagnostic: None,
             read_only: true,
-            memory_index: Mutex::new(None),
             published: RwLock::new(()),
         });
         *shared.diagnostic_count.lock().unwrap() = shared.diagnostics().len();
-        // The in-memory index lives as long as a connection to it; keep the writer one.
-        *shared.memory_index.lock().unwrap() = Some(index);
+        // The updater owns the in-memory index; the database lives as long as it does.
+        let updater_shared = shared.clone();
+        let updater = std::thread::Builder::new()
+            .name("read-only-updater".into())
+            .spawn(move || run_updater(updater_shared, index, rx))
+            .map_err(|source| Error::Io {
+                path: root.clone(),
+                source,
+            })?;
         Ok(VaultSession {
             shared,
             jobs,
-            worker: None,
+            worker: Some(updater),
             watcher: Mutex::new(None),
             opened,
             recovered: None,
@@ -1567,10 +1624,6 @@ impl VaultSession {
     /// Starts watching the folder for external changes. Events from hidden paths (which
     /// include this app's temporary save files) and plain reads are ignored.
     pub fn watch(&self) -> Result<()> {
-        if self.shared.read_only {
-            // No writer thread to pass changes to: a read-only vault is a snapshot.
-            return Ok(());
-        }
         let jobs = self.jobs.clone();
         let shared = self.shared.clone();
         let root = self.shared.root.clone();
@@ -3068,7 +3121,8 @@ impl VaultSession {
         self.enqueue(Job::Saved);
     }
 
-    /// Asks the writer for a full reconciliation pass.
+    /// Asks the writer for a full reconciliation pass. In a read-only vault this is the
+    /// Refresh action: a full in-memory rescan (D69).
     pub fn reconcile(&self) {
         self.enqueue(Job::Reconcile);
     }
@@ -4365,6 +4419,47 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn a_read_only_vault_stays_current_and_refresh_rescans() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "# Alpha\n").unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let storage = SessionStorage {
+            data_dir: data.path().to_path_buf(),
+            read_only: true,
+            ..SessionStorage::default()
+        };
+        let session = VaultSession::open_with(dir.path(), &storage, |_| {}).unwrap();
+        session.watch().unwrap();
+        let eventually = |found: &dyn Fn() -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !found() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            found()
+        };
+        let hits = |word: &str| session.search(word, 10).unwrap().len();
+
+        // An edit made outside the app reaches the in-memory index through the watcher.
+        fs::write(dir.path().join("entry.md"), "Watched word.\n").unwrap();
+        assert!(eventually(&|| hits("Watched") > 0), "watched edit indexed");
+
+        // Refresh forces a full in-memory rescan.
+        fs::write(dir.path().join("Alpha.md"), "# Alpha\n\nRefreshed word.\n").unwrap();
+        session.reconcile();
+        assert!(eventually(&|| hits("Refreshed") > 0), "refresh rescanned");
+
+        drop(session);
+        assert!(
+            !dir.path().join(".notes-app").exists(),
+            "nothing written into the vault"
+        );
+        assert!(
+            tree_snapshot(data.path()).is_empty(),
+            "nothing written to app data"
+        );
     }
 
     #[test]

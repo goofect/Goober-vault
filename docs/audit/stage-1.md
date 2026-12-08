@@ -68,10 +68,10 @@ Spec: `docs/implementation-roadmap.md` §4.1, §4.6, §4.7, D40, D51, D53.
 
 Answered by D61 and D65; none open for this section.
 
-## Recheck: D66–D68 (vault identity, storage fallbacks, `sync.json`)
+## Recheck: D66–D69 (vault identity, storage fallbacks, `sync.json`, read-only updates)
 
 Spec: `docs/implementation-roadmap.md` §3 (fallbacks), §4.1 (layout, vault identity),
-§4.6 (backup), §4.7 (watching), §10 (vault identity, fallback, `sync.json` tests), D66–D68.
+§4.6 (backup), §4.7 (watching), §10 (vault identity, fallback, `sync.json` tests), D66–D69.
 
 | Roadmap requirement | Where it lives now | Status | Notes |
 | --- | --- | --- | --- |
@@ -81,8 +81,9 @@ Spec: `docs/implementation-roadmap.md` §3 (fallbacks), §4.1 (layout, vault ide
 | D67: two paths with one ID ask copy or move; a copy gets a new ID. | `identity::resolve` returns `duplicate_vault_id`; the UI asks and reopens with the answer | fixed | Import skips `vault.json`, so an imported copy mints its own ID. |
 | D67, §4.6: backup always includes `vault.json`; drafts restore only into a vault with that ID. | `transfer.rs::selected_backup_path`; Tauri restore compares `VaultSession::vault_key` | fixed | |
 | §4.7: watch `vault.json`. | `session.rs` watch list and `is_hidden_below` | fixed | A changed ID takes effect on the next open. |
-| D66: default local, non-roaming folder; when remote or unwritable, offer a picker once per session and remember a chosen folder in `sync.json`; a decline is not stored. | Tauri `data_dir` checks with `storage::usable_index_dir`; `index_location_needed`; `state/vault.ts::openAnswering` offers the picker once per app session; `index_location_set` writes `sync.json` keeping other keys | fixed | |
-| D66: with no usable folder, open read-only: in-memory index, no writer thread, no draft store, no catalog writes, no device ID, nothing written into the vault, a banner that offers the picker. | `SessionStorage::read_only` → `VaultSession::open_read_only`; `Index::open_in_memory`; `Catalog::open_read_only`; every changing session call returns `read_only`; Tauri has no draft store; status-bar banner with “Choose a local folder” | fixed | Block IDs the index needs while reading are held in memory under a placeholder that is never written. A read-only vault is a snapshot: external changes appear after reopening. |
+| D66: default local, non-roaming folder; when remote or unwritable, offer a picker once per session and remember a chosen folder in `sync.json`; a decline is not stored. | Tauri `data_dir` checks with `storage::usable_index_dir`; `index_location_needed`; `state/vault.ts::openAnswering` offers the picker once per app session; `index_location_set` writes `sync.json` keeping other keys | fixed | A folder inside the vault is refused before anything is created there. When `sync.json` cannot be written (the app-data folder is the one that failed), the chosen folder is used for the rest of the session. A second unusable choice opens read-only with a notice. |
+| D66: with no usable folder, open read-only: in-memory index, no writer thread, no draft store, no catalog writes, no device ID, nothing written into the vault, a banner that offers the picker. | `SessionStorage::read_only` → `VaultSession::open_read_only`; `Index::open_in_memory`; `Catalog::open_read_only`; every changing session call returns `read_only`; Tauri has no draft store; status-bar banner with “Choose a local folder” | fixed | Block IDs the index needs while reading are held in memory under a placeholder that is never written. |
+| D69: a read-only vault stays current: the watcher and incremental parse run, applied to the in-memory database by an in-process updater; overflow or a dropped event rescans; Refresh forces a rescan; the writer thread, drafts, catalog, device ID and vault writes stay off. | `session.rs::run_updater` (thread `read-only-updater`, no checkpoints, saves or moves); `watch()` runs in both modes; `VaultSession::reconcile` → Tauri `vault_refresh` → banner “Refresh” | fixed | Test `a_read_only_vault_stays_current_and_refresh_rescans`. |
 | D68: malformed file ignored with a diagnostic, defaults apply; a change reloads without a restart. | `storage::SyncSettings::from_bytes`; `Shared::reload_settings` from the watcher | fixed | A new `index_location` takes effect on the next open. |
 
 ### Notes on the roadmap
