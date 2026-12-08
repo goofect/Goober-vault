@@ -22,6 +22,8 @@ pub enum Error {
     IndexInsideVault(PathBuf),
     #[error("the index and draft store cannot live on a network drive: {0}")]
     IndexOnNetworkDrive(PathBuf),
+    #[error("invalid vault identity: {0}")]
+    InvalidVaultIdentity(String),
     #[error(
         "this folder has the same vault identity ({vault_id}) as {other}; say whether it is a copy or the same vault moved here"
     )]
@@ -103,6 +105,7 @@ impl Error {
             Error::FileUnavailable(_) => "file_unavailable",
             Error::IndexInsideVault(_) => "index_inside_vault",
             Error::IndexOnNetworkDrive(_) => "index_on_network_drive",
+            Error::InvalidVaultIdentity(_) => "invalid_vault_identity",
             Error::DuplicateVaultId { .. } => "duplicate_vault_id",
             Error::ReadOnly => "read_only",
             Error::UnsupportedSqliteVersion(_) => "unsupported_sqlite",

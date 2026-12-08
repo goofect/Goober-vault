@@ -7,7 +7,6 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use crate::vault::{Diagnostic, DiagnosticKind};
 use crate::{Error, Result};
 
 /// The identity file, inside `.notes-app/`.
@@ -29,17 +28,13 @@ pub enum DuplicateChoice {
     Move,
 }
 
-/// The key that names this vault's device-local stores.
+/// The valid vault ID that names this vault's device-local stores.
 #[derive(Debug, Clone)]
 pub(crate) struct Identity {
-    /// The vault ID, or the path key when the vault has no usable ID.
     pub key: String,
-    /// Set when `vault.json` could not be read or written.
-    pub diagnostic: Option<Diagnostic>,
-    has_id: bool,
 }
 
-/// The key used before vault IDs: a hash of the vault's path on this device.
+/// A temporary key for an in-memory D66 index when a read-only vault has no usable ID.
 pub(crate) fn path_key(root: &Path) -> String {
     let hash = blake3::hash(root.to_string_lossy().as_bytes()).to_hex();
     hash[..16].to_string()
@@ -69,12 +64,14 @@ fn document(id: &str) -> Vec<u8> {
 }
 
 /// Reads the vault ID from `vault.json`, or `None` when the file is absent.
-pub(crate) fn read_vault_id(root: &Path) -> std::result::Result<Option<String>, String> {
+pub(crate) fn read_vault_id(root: &Path) -> Result<Option<String>> {
     let path = identity_path(root);
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(format!("Could not read {}: {error}", path.display())),
+        Err(source) => {
+            return Err(Error::Io { path, source });
+        }
     };
     let id = serde_json::from_slice::<serde_json::Value>(&bytes)
         .ok()
@@ -86,10 +83,10 @@ pub(crate) fn read_vault_id(root: &Path) -> std::result::Result<Option<String>, 
         });
     match id {
         Some(id) if valid_id(&id) => Ok(Some(id)),
-        _ => Err(format!(
+        _ => Err(Error::InvalidVaultIdentity(format!(
             "{} must hold {{ \"vault_id\": \"<letters, digits, - or _>\" }}",
             path.display()
-        )),
+        ))),
     }
 }
 
@@ -121,51 +118,26 @@ fn write_file(path: &Path, bytes: &[u8], replace: bool) -> std::io::Result<()> {
     written
 }
 
-fn fallback(root: &Path, message: String) -> Identity {
-    Identity {
-        key: path_key(root),
-        diagnostic: Some(Diagnostic {
-            path: format!(".notes-app/{VAULT_FILE}"),
-            kind: DiagnosticKind::InvalidVaultIdentity,
-            message: format!(
-                "{message}. Until it is fixed, this device keeps the vault's index and drafts by its path, so they do not follow the vault if it moves."
-            ),
-        }),
-        has_id: false,
-    }
-}
-
-/// Reads the vault ID, minting one on first open. A file that cannot be read or written
-/// falls back to the path key with a diagnostic; an existing file is never replaced.
-pub(crate) fn read_or_mint(root: &Path) -> Identity {
-    let with_id = |key: String| Identity {
-        key,
-        diagnostic: None,
-        has_id: true,
-    };
-    match read_vault_id(root) {
-        Ok(Some(id)) => return with_id(id),
-        Ok(None) => {}
-        Err(message) => return fallback(root, message),
+/// Reads the vault ID, minting one on first writable open. Invalid or unwritable
+/// identities refuse the writable open; existing files are never replaced.
+pub(crate) fn read_or_mint(root: &Path) -> Result<Identity> {
+    if let Some(id) = read_vault_id(root)? {
+        return Ok(Identity { key: id });
     }
     let id = new_id();
     match write_file(&identity_path(root), &document(&id), false) {
-        Ok(()) => with_id(id),
+        Ok(()) => Ok(Identity { key: id }),
         // Another writer (or a sync) put one there first: use it.
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            match read_vault_id(root) {
-                Ok(Some(id)) => with_id(id),
-                Ok(None) => fallback(root, "The vault identity disappeared while opening".into()),
-                Err(message) => fallback(root, message),
-            }
+            let id = read_vault_id(root)?.ok_or_else(|| {
+                Error::InvalidVaultIdentity("the vault identity disappeared while opening".into())
+            })?;
+            Ok(Identity { key: id })
         }
-        Err(error) => fallback(
-            root,
-            format!(
-                "Could not create {}: {error}",
-                identity_path(root).display()
-            ),
-        ),
+        Err(source) => Err(Error::Io {
+            path: identity_path(root),
+            source,
+        }),
     }
 }
 
@@ -215,9 +187,6 @@ pub(crate) fn resolve(
     identity: Identity,
     choice: Option<DuplicateChoice>,
 ) -> Result<Identity> {
-    if !identity.has_id {
-        return Ok(identity);
-    }
     let mut identity = identity;
     let mut registry = load_registry(data_dir);
     let before = registry.clone();
@@ -270,10 +239,9 @@ mod tests {
     #[test]
     fn first_open_mints_an_id_and_later_opens_read_it() {
         let vault = tempfile::tempdir().unwrap();
-        let first = read_or_mint(vault.path());
-        assert!(first.diagnostic.is_none());
+        let first = read_or_mint(vault.path()).unwrap();
         assert_eq!(first.key.len(), 32);
-        let again = read_or_mint(vault.path());
+        let again = read_or_mint(vault.path()).unwrap();
         assert_eq!(again.key, first.key);
         let text = std::fs::read_to_string(vault.path().join(".notes-app/vault.json")).unwrap();
         assert!(text.contains(&first.key));
@@ -284,21 +252,26 @@ mod tests {
     }
 
     #[test]
-    fn a_broken_identity_file_is_kept_and_the_path_key_is_used() {
+    fn a_broken_identity_file_is_preserved_and_writable_identity_is_refused() {
         let vault = tempfile::tempdir().unwrap();
         let file = vault.path().join(".notes-app/vault.json");
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, r#"{ "vault_id": "../escape" }"#).unwrap();
-        let identity = read_or_mint(vault.path());
-        assert_eq!(identity.key, path_key(vault.path()));
-        assert_eq!(
-            identity.diagnostic.unwrap().kind,
-            DiagnosticKind::InvalidVaultIdentity
-        );
+        let error = read_or_mint(vault.path()).unwrap_err();
+        assert_eq!(error.code(), "invalid_vault_identity");
         assert_eq!(
             std::fs::read_to_string(&file).unwrap(),
             r#"{ "vault_id": "../escape" }"#
         );
+    }
+
+    #[test]
+    fn an_unwritable_identity_path_does_not_mint_a_local_store_key() {
+        let vault = tempfile::tempdir().unwrap();
+        std::fs::write(vault.path().join(".notes-app"), "item").unwrap();
+        let error = read_or_mint(vault.path()).unwrap_err();
+        assert_eq!(error.code(), "io");
+        assert!(!vault.path().join("vaults").exists());
     }
 
     #[test]
@@ -309,7 +282,7 @@ mod tests {
         let second = parent.path().join("Alpha copy");
         std::fs::create_dir_all(&first).unwrap();
         let first = first.canonicalize().unwrap();
-        let id = resolve(index.path(), &first, read_or_mint(&first), None)
+        let id = resolve(index.path(), &first, read_or_mint(&first).unwrap(), None)
             .unwrap()
             .key;
         // A plain folder copy carries vault.json along.
@@ -321,13 +294,14 @@ mod tests {
         .unwrap();
         let second = second.canonicalize().unwrap();
 
-        let asked = resolve(index.path(), &second, read_or_mint(&second), None).unwrap_err();
+        let asked =
+            resolve(index.path(), &second, read_or_mint(&second).unwrap(), None).unwrap_err();
         assert_eq!(asked.code(), "duplicate_vault_id");
 
         let copy = resolve(
             index.path(),
             &second,
-            read_or_mint(&second),
+            read_or_mint(&second).unwrap(),
             Some(DuplicateChoice::Copy),
         )
         .unwrap();
@@ -335,8 +309,8 @@ mod tests {
         assert_eq!(read_vault_id(&second).unwrap(), Some(copy.key.clone()));
         assert_eq!(read_vault_id(&first).unwrap(), Some(id.clone()));
         // Both now open without a question.
-        resolve(index.path(), &first, read_or_mint(&first), None).unwrap();
-        resolve(index.path(), &second, read_or_mint(&second), None).unwrap();
+        resolve(index.path(), &first, read_or_mint(&first).unwrap(), None).unwrap();
+        resolve(index.path(), &second, read_or_mint(&second).unwrap(), None).unwrap();
     }
 
     #[test]
@@ -346,7 +320,7 @@ mod tests {
         let parent = parent.path().canonicalize().unwrap();
         let first = parent.join("Alpha");
         std::fs::create_dir_all(&first).unwrap();
-        let id = resolve(data.path(), &first, read_or_mint(&first), None)
+        let id = resolve(data.path(), &first, read_or_mint(&first).unwrap(), None)
             .unwrap()
             .key;
         let second = parent.join("Alpha again");
@@ -359,7 +333,7 @@ mod tests {
         let moved = resolve(
             data.path(),
             &second,
-            read_or_mint(&second),
+            read_or_mint(&second).unwrap(),
             Some(DuplicateChoice::Move),
         )
         .unwrap();
@@ -377,12 +351,12 @@ mod tests {
         let before = parent.path().join("Alpha");
         std::fs::create_dir_all(&before).unwrap();
         let before = before.canonicalize().unwrap();
-        let id = resolve(index.path(), &before, read_or_mint(&before), None)
+        let id = resolve(index.path(), &before, read_or_mint(&before).unwrap(), None)
             .unwrap()
             .key;
         let after = parent.path().canonicalize().unwrap().join("Beta");
         std::fs::rename(&before, &after).unwrap();
-        let moved = resolve(index.path(), &after, read_or_mint(&after), None).unwrap();
+        let moved = resolve(index.path(), &after, read_or_mint(&after).unwrap(), None).unwrap();
         assert_eq!(moved.key, id);
     }
 }
