@@ -4330,19 +4330,73 @@ impl IndexReader {
                                 |row| row.get(0),
                             )
                             .optional()?;
-                        let properties = match file_id {
+                        let mut properties = match file_id {
                             Some(file_id) => self.note_properties(file_id)?,
                             None => Vec::new(),
                         };
+                        if let Some(file_id) = file_id {
+                            self.add_virtual_relation_properties(
+                                path,
+                                &context.metrics.relations,
+                                &mut properties,
+                            );
+                            self.add_relation_diagnostics(
+                                path,
+                                &context.metrics.relations,
+                                &mut properties,
+                            );
+                            self.add_derived_properties(
+                                vault,
+                                file_id,
+                                path,
+                                None,
+                                &mut properties,
+                                DerivationContext {
+                                    registry: context.registry,
+                                    request: context.request,
+                                    metrics: context.metrics,
+                                    nearest_stack: &mut *context.nearest_stack,
+                                },
+                            )?;
+                            let (formula_value, formula_cycle) = self.formula_property_value(
+                                vault,
+                                file_id,
+                                path,
+                                key,
+                                &properties,
+                                context,
+                            )?;
+                            result.cycle |= formula_cycle;
+                            if let Some(formula_value) = formula_value {
+                                if let Some(default) = properties.iter_mut().find(|property| {
+                                    property.key.eq_ignore_ascii_case(key)
+                                        && property.origin == PropertyOrigin::Default
+                                }) {
+                                    *default = formula_value;
+                                } else if !properties
+                                    .iter()
+                                    .any(|property| property.key.eq_ignore_ascii_case(key))
+                                {
+                                    properties.push(formula_value);
+                                }
+                            }
+                        }
                         note_properties.insert(path.clone(), properties);
                     }
                     if let Some(property) = note_properties[path]
                         .iter()
                         .find(|property| property.key.eq_ignore_ascii_case(key))
-                        && !property.conflicted
-                        && let Some(value) = &property.value
                     {
-                        found.push((path.clone(), FormulaValue::from_json(value)));
+                        if property.conflicted {
+                            result.conflicted_notes.push(path.clone());
+                            continue;
+                        }
+                        if property.origin != PropertyOrigin::Default
+                            && let Some(value) = &property.value
+                            && !value.is_null()
+                        {
+                            found.push((path.clone(), FormulaValue::from_json(value)));
+                        }
                     }
                 }
                 if found.is_empty() {
@@ -6902,7 +6956,195 @@ mod tests {
             child.formulas["nearest_value"].value,
             FormulaValue::Text("target".into())
         );
+        assert_eq!(
+            child.formulas["nearest_default"].value,
+            FormulaValue::Text("value_asserted".into())
+        );
+        assert_eq!(
+            child.formulas["nearest_derived"].value,
+            FormulaValue::Text("value_derived".into())
+        );
+        assert_eq!(
+            child.formulas["nearest_virtual"].value,
+            FormulaValue::List(vec![
+                FormulaValue::Text("[[Child]]".into()),
+                FormulaValue::Text("[[Leaf]]".into()),
+            ])
+        );
+        assert_eq!(
+            child.formulas["nearest_app"].value,
+            FormulaValue::Text("value_app".into())
+        );
         assert!(child.formulas["nearest_value"].diagnostics.is_empty());
+    }
+
+    #[test]
+    fn nearest_skips_conflicted_file_roots_and_ignores_block_values() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/fixture.schema.json"),
+            r#"{
+              "$id":"fixture_schema",
+              "x-notes":{"match":[{"folder":"**"}]},
+              "properties":{
+                "relation_a":{"type":"string","x-notes":{"kind":"link"}},
+                "field_duplicate":{"type":"string"},
+                "field_storage":{"type":"string","x-notes":{"storage":"app"}},
+                "field_block":{"type":"string"},
+                "nearest_duplicate":{"type":"string","x-notes":{"formula":"nearest(\"relation_a\", \"field_duplicate\")"}},
+                "nearest_storage":{"type":"string","x-notes":{"formula":"nearest(\"relation_a\", \"field_storage\")"}},
+                "nearest_block":{"type":"string","x-notes":{"formula":"nearest(\"relation_a\", \"field_block\")"}}
+              }
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            r#"{"relation_a":{"transitive":true,"max_depth":3}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("owner.md"),
+            "---\nrelation_a: \"[[entry]]\"\n---\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("entry.md"),
+            "---\nrelation_a: \"[[group]]\"\nfield_duplicate: Alpha\nfield_duplicate: Bravo\nfield_storage: Alpha\n---\n\n## Alpha\nfield_block:: Alpha\n\n## Bravo\nfield_block:: Bravo\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("group.md"),
+            "---\nfield_duplicate: item\n---\n",
+        )
+        .unwrap();
+
+        let vault = Vault::open(dir.path()).unwrap();
+        let catalog_state = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(dir.path(), &catalog_state.path().join("device.json")).unwrap();
+        for (path, value) in [("entry.md", "Alpha"), ("group.md", "Bravo")] {
+            let note_id = catalog.ensure_note_identity(path).unwrap();
+            catalog
+                .set_app_property(&note_id, "field_storage", Value::String(value.into()), &[])
+                .unwrap();
+        }
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync_with_catalog(&vault, &catalog).unwrap();
+        let page = index
+            .reader()
+            .unwrap()
+            .query(
+                &vault,
+                &QueryRequest {
+                    scope: QueryScope::Notes,
+                    filters: Vec::new(),
+                    formula_ids: vec![
+                        "nearest_duplicate".into(),
+                        "nearest_storage".into(),
+                        "nearest_block".into(),
+                    ],
+                    cursor: None,
+                    page_size: 10,
+                    today: "2026-12-08".into(),
+                },
+            )
+            .unwrap();
+        let owner = page.rows.iter().find(|row| row.note == "owner.md").unwrap();
+
+        assert_eq!(
+            owner.formulas["nearest_duplicate"].value,
+            FormulaValue::Text("item".into())
+        );
+        assert!(
+            owner.formulas["nearest_duplicate"]
+                .diagnostics
+                .iter()
+                .any(|diagnostic| {
+                    diagnostic.code == "nearest_candidate_conflict"
+                        && diagnostic.message.contains("entry.md")
+                })
+        );
+        assert_eq!(
+            owner.formulas["nearest_storage"].value,
+            FormulaValue::Text("Bravo".into())
+        );
+        assert!(
+            owner.formulas["nearest_storage"]
+                .diagnostics
+                .iter()
+                .any(|diagnostic| {
+                    diagnostic.code == "nearest_candidate_conflict"
+                        && diagnostic.message.contains("entry.md")
+                })
+        );
+        assert_eq!(owner.formulas["nearest_block"].value, FormulaValue::Null);
+        assert!(owner.formulas["nearest_block"].diagnostics.is_empty());
+    }
+
+    #[test]
+    fn nearest_cycle_through_formula_values_returns_null_with_a_cycle_diagnostic() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/fixture.schema.json"),
+            r#"{
+              "$id":"fixture_schema",
+              "x-notes":{"match":[{"folder":"**"}]},
+              "properties":{
+                "relation_a":{"type":"string","x-notes":{"kind":"link"}},
+                "field_loop":{"type":"string","x-notes":{"formula":"nearest(\"relation_a\", \"field_loop\")"}}
+              }
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            r#"{"relation_a":{"transitive":true,"max_depth":3}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Alpha.md"),
+            "---\nrelation_a: \"[[Bravo]]\"\n---\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Bravo.md"),
+            "---\nrelation_a: \"[[Alpha]]\"\n---\n",
+        )
+        .unwrap();
+
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+        let page = index
+            .reader()
+            .unwrap()
+            .query(
+                &vault,
+                &QueryRequest {
+                    scope: QueryScope::Notes,
+                    filters: Vec::new(),
+                    formula_ids: vec!["field_loop".into()],
+                    cursor: None,
+                    page_size: 10,
+                    today: "2026-12-07".into(),
+                },
+            )
+            .unwrap();
+        let result = &page
+            .rows
+            .iter()
+            .find(|row| row.note == "Alpha.md")
+            .unwrap()
+            .formulas["field_loop"];
+        assert_eq!(result.value, FormulaValue::Null);
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "cycle")
+        );
     }
 
     #[test]
