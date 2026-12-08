@@ -326,6 +326,8 @@ pub struct VaultSession {
     pub recovered: Option<RenameReport>,
     /// Block moves replayed during open, including moves that still need a retry.
     pub recovered_block_moves: Vec<BlockMoveReport>,
+    /// One live parse per open editor session, by the session's key (7.2). Memory only.
+    live: Mutex<HashMap<String, crate::live::LiveDoc>>,
 }
 
 /// Where a session keeps its device-local state, outside the vault.
@@ -1486,6 +1488,7 @@ impl VaultSession {
             opened,
             recovered,
             recovered_block_moves,
+            live: Mutex::new(HashMap::new()),
         })
     }
 
@@ -1589,6 +1592,7 @@ impl VaultSession {
             opened,
             recovered: None,
             recovered_block_moves: Vec::new(),
+            live: Mutex::new(HashMap::new()),
         })
     }
 
@@ -1807,6 +1811,59 @@ impl VaultSession {
         let mut source = self.vault().read_note_source(path)?;
         source.vault_read_only = self.shared.read_only;
         Ok(source)
+    }
+
+    /// Opens (or restarts) the live parse for an editor session (7.2). `source` is the
+    /// session's exact text when it is not the file on disk (a restored draft); otherwise
+    /// the note is read. Nothing is written, so this works in a read-only vault too.
+    pub fn live_open(
+        &self,
+        key: &str,
+        path: &str,
+        source: Option<&str>,
+        revision: u32,
+    ) -> Result<crate::live::LiveParse> {
+        let doc = match source {
+            Some(source) => crate::live::LiveDoc::new(source, revision)?,
+            None => {
+                let note = self.read_note_source(path)?;
+                if note.lossy {
+                    return Err(Error::InvalidEncoding(path.to_string()));
+                }
+                crate::live::LiveDoc::new(&note.text, revision)?
+            }
+        };
+        let parse = doc.parse();
+        self.live.lock().unwrap().insert(key.to_string(), doc);
+        Ok(parse)
+    }
+
+    /// Applies the session's coalesced edit batches and reparses (D44). The parse is
+    /// tagged with `revision`; a feed that is not newer is refused as stale.
+    pub fn live_edit(
+        &self,
+        key: &str,
+        revision: u32,
+        batches: &[Vec<crate::source_offset::SourceEdit>],
+    ) -> Result<crate::live::LiveParse> {
+        let mut docs = self.live.lock().unwrap();
+        let doc = docs
+            .get_mut(key)
+            .ok_or_else(|| Error::Live(format!("no live document is open for {key}")))?;
+        doc.apply(batches, revision)?;
+        Ok(doc.parse())
+    }
+
+    /// The live parse as it stands, without new edits.
+    pub fn live_parse(&self, key: &str) -> Result<crate::live::LiveParse> {
+        let docs = self.live.lock().unwrap();
+        docs.get(key)
+            .map(crate::live::LiveDoc::parse)
+            .ok_or_else(|| Error::Live(format!("no live document is open for {key}")))
+    }
+
+    pub fn live_close(&self, key: &str) {
+        self.live.lock().unwrap().remove(key);
     }
 
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<Hit>> {
@@ -4430,6 +4487,60 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn live_documents_follow_editor_batches_and_refuse_stale_feeds() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "# Alpha\r\n\r\n- item ^a1\r\n").unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let before = tree_snapshot(dir.path());
+        let session = VaultSession::open(dir.path(), data.path(), |_| {}).unwrap();
+        let parse = session
+            .live_open("vault:Alpha.md", "Alpha.md", None, 1)
+            .unwrap();
+        assert_eq!(parse.revision, 1);
+        let anchored = |parse: &crate::live::LiveParse| {
+            parse
+                .blocks
+                .iter()
+                .find(|b| b.anchor.as_deref() == Some("a1"))
+                .map(|b| (b.from, b.to))
+        };
+        assert_eq!(anchored(&parse), Some((9, 19)));
+        let edit = crate::source_offset::SourceEdit {
+            from: 8,
+            to: 8,
+            insert: "Intro\n\n".into(),
+        };
+        let parse = session
+            .live_edit("vault:Alpha.md", 2, &[vec![edit.clone()]])
+            .unwrap();
+        assert_eq!((parse.revision, anchored(&parse)), (2, Some((16, 26))));
+        assert_eq!(
+            session
+                .live_edit("vault:Alpha.md", 2, &[vec![edit]])
+                .unwrap_err()
+                .code(),
+            "live_stale"
+        );
+        // A restored draft starts from its own text.
+        let parse = session
+            .live_open("vault:Alpha.md", "Alpha.md", Some("Draft ^d1\n"), 3)
+            .unwrap();
+        assert_eq!(parse.blocks[0].anchor.as_deref(), Some("d1"));
+        session.live_close("vault:Alpha.md");
+        assert_eq!(
+            session.live_parse("vault:Alpha.md").unwrap_err().code(),
+            "live"
+        );
+        drop(session);
+        // The live parse never writes to the note.
+        let after = tree_snapshot(dir.path());
+        assert_eq!(
+            after.get(&dir.path().join("Alpha.md")),
+            before.get(&dir.path().join("Alpha.md"))
+        );
     }
 
     #[test]

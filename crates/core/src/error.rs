@@ -71,6 +71,21 @@ pub enum Error {
     /// No working file or catalog version exists for this schema ID.
     #[error("{0}")]
     SchemaNotFound(String),
+    /// A live-parse feed for a revision that is not newer than the live document's.
+    #[error("{0}")]
+    LiveStale(String),
+    /// No live document is open under this key, or its edits could not be applied.
+    #[error("{0}")]
+    Live(String),
+}
+
+impl From<crate::live::LiveError> for Error {
+    fn from(error: crate::live::LiveError) -> Self {
+        match error {
+            crate::live::LiveError::StaleRevision { .. } => Error::LiveStale(error.to_string()),
+            crate::live::LiveError::Offsets(_) => Error::Live(error.to_string()),
+        }
+    }
 }
 
 impl Error {
@@ -109,6 +124,8 @@ impl Error {
             Error::DuplicateAnchor(_) => "duplicate_anchor",
             Error::DuplicateSchemaId(_) => "duplicate_schema_id",
             Error::SchemaNotFound(_) => "schema_not_found",
+            Error::LiveStale(_) => "live_stale",
+            Error::Live(_) => "live",
         }
     }
 }

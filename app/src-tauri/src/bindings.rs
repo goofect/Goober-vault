@@ -5,6 +5,7 @@ use std::path::Path;
 use notes_core::catalog::{AppPropertyState, CatalogDeviceState, CatalogSyncState};
 use notes_core::formula::{FormulaDiagnostic, FormulaResult, FormulaSeverity, FormulaValue};
 use notes_core::index::{IdentityCandidate, IdentityMatch, IdentityReview};
+use notes_core::live::{LiveBlock, LiveParse};
 use notes_core::metadata::{
     EffectiveProperty, InspectorField, MetadataDiagnostic, PropertyInspector, PropertyOrigin,
     PropertyPatch, PropertyScope, PropertyTarget, PropertyType, SchemaDiagnostic,
@@ -147,6 +148,8 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         SchemaStatusDiagnostic,
         SchemaDiagnostic,
         SourceEdit,
+        LiveBlock,
+        LiveParse,
         SkippedBlockReferrer,
         TagCount,
         TreeEntry,

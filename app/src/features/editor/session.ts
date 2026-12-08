@@ -15,6 +15,7 @@
 import { createSignal, type Accessor } from "solid-js";
 import type { SourceEdit, VaultEvent } from "../../host/types";
 import { hostErrorCode, NOT_FOUND_CODES, type EditorBackend, type Revision } from "./contract";
+import type { LiveSync } from "./liveSync";
 
 export type ConflictReason = "save_rejected" | "changed_on_disk" | "removed";
 /** Files the editor could not write back byte for byte. */
@@ -74,6 +75,8 @@ export class EditorSession {
     private readonly backend: EditorBackend,
     private buffer: EditorBuffer,
     private readonly autosaveMs = AUTOSAVE_MS,
+    /** The core's live parse of this note (7.2), kept in step with every edit. */
+    readonly live: LiveSync | null = null,
   ) {
     [this.path, this.setPath] = createSignal(path);
     [this.status, this.setStatus] = createSignal<EditorStatus>({ kind: "loading" });
@@ -109,6 +112,11 @@ export class EditorSession {
     this.editGen++;
     if (edits) this.pendingEdits.push(edits);
     else this.untrackedEditGen = this.editGen;
+    if (this.live) {
+      // Editor coordinates are those of the LF text, so the buffer restarts it exactly.
+      if (!edits || this.live.needsReset) void this.live.reset(this.buffer.getText());
+      else this.live.push(edits);
+    }
     const s = this.status();
     if (s.kind === "clean" || s.kind === "dirty" || s.kind === "error") {
       this.setStatus({ kind: "dirty" });
@@ -131,7 +139,10 @@ export class EditorSession {
 
   async handleEvent(e: VaultEvent): Promise<void> {
     if (e.type === "file_renamed") {
-      if (e.from === this.path()) this.setPath(e.to);
+      if (e.from === this.path()) {
+        this.setPath(e.to);
+        this.live?.rename(e.to);
+      }
       return;
     }
     if (!("path" in e) || e.path !== this.path()) return;
@@ -215,6 +226,7 @@ export class EditorSession {
     if (this.closed) return null;
     this.closed = true;
     clearTimeout(this.timer);
+    this.live?.close();
     let snapshot = this.buffer.getText();
     this.buffer = {
       getText: () => snapshot,
@@ -236,6 +248,7 @@ export class EditorSession {
     this.pendingEdits = [];
     this.untrackedEditGen = 0;
     this.buffer.replaceText(editorTextOf(mine), "\n");
+    void this.live?.reset(mine);
     this.editGen++;
     if (kind !== "conflict") {
       if (this.base) this.conflict("changed_on_disk", this.base);
@@ -251,6 +264,7 @@ export class EditorSession {
     this.untrackedEditGen = 0;
     this.buffer.replaceText(editorTextOf(text), "\n");
     this.buffer.setReadOnly(readOnly !== null);
+    if (utf8) void this.live?.reset(text);
     this.base = revision;
     this.savedGen = this.editGen;
     this.setDiskText(null);
