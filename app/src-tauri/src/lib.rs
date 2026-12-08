@@ -285,10 +285,6 @@ fn vault_changed() -> HostError {
 /// The draft store's file in a vault's store folder.
 const DRAFTS_FILE: &str = "drafts.sqlite";
 
-/// Folders of older layouts; a vault's stores found there move to `vaults/<vault_id>/`
-/// on first open (D67).
-const OLD_STORE_DIRS: &[&str] = &["vault-index", "index"];
-
 /// The folder for this device's per-vault stores (D66, D67): the one chosen in
 /// `sync.json`, or the local, non-roaming app-data folder. Each vault gets
 /// `vaults/<vault_id>/` inside it. An unusable folder asks the person for a local one
@@ -391,10 +387,6 @@ async fn vault_open(
             SessionStorage {
                 data_dir: data_dir(&app_data, chosen_data_dir)?,
                 settings_dir: Some(app_data.clone()),
-                old_dirs: OLD_STORE_DIRS
-                    .iter()
-                    .map(|dir| app_data.join(dir))
-                    .collect(),
                 duplicate,
                 read_only: false,
             }
