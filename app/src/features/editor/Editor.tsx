@@ -244,13 +244,15 @@ export function Editor(props: EditorProps) {
         setSession(s);
         const line = props.line;
         if (lease.created) {
-          void Promise.all([s.load(), takeParked(scope, path).catch(() => null)]).then(([, left]) => {
-            if (left !== null) {
-              if (open === entry && s.restore(left)) hadDraft = true;
-              else returnParked(scope, path, left); // not restored: keep it listed
-            }
-            if (open === entry) goToLine(line);
-          });
+          void lease.ready
+            .then(() => Promise.all([s.load(), takeParked(scope, path).catch(() => null)]))
+            .then(([, left]) => {
+              if (left !== null) {
+                if (open === entry && s.restore(left)) hadDraft = true;
+                else returnParked(scope, path, left); // not restored: keep it listed
+              }
+              if (open === entry) goToLine(line);
+            });
         } else {
           goToLine(line);
         }

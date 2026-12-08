@@ -17,6 +17,9 @@ interface Entry {
 const sessions = new Map<string, Entry>();
 const live = new Set<EditorSession>();
 const closing = new Set<Promise<unknown>>();
+/** Sessions whose last view went away and whose final save (or draft) is still settling,
+ *  by session key. A session reopened meanwhile waits for it before reading the disk. */
+const closingByKey = new Map<string, Promise<unknown>>();
 let drafts: DraftStore = hostDrafts;
 
 /** Parked notes by vault root and path; the text, or null while it is only in the store. */
@@ -35,10 +38,14 @@ export function acquireSession(
   path: string,
   create: () => EditorSession,
   onLastRelease: (session: EditorSession) => Promise<void> | void,
-): { session: EditorSession; created: boolean; release: () => void } {
+): { session: EditorSession; created: boolean; ready: Promise<void>; release: () => void } {
   const k = sessionKey(vaultKey, path);
   let entry = sessions.get(k);
   const created = !entry;
+  // A new session must not load before the previous one for this note has saved, or it
+  // would read the old text (and miss a draft parked by that close).
+  const previous = created ? closingByKey.get(k) : undefined;
+  const ready = previous ? previous.then(() => {}, () => {}) : Promise.resolve();
   if (!entry) {
     const session = create();
     entry = { session, refs: 0, onLastRelease };
@@ -50,6 +57,7 @@ export function acquireSession(
   return {
     session: entry.session,
     created,
+    ready,
     release() {
       if (released) return;
       released = true;
@@ -57,9 +65,15 @@ export function acquireSession(
       if (current !== entry) return;
       entry!.refs--;
       if (entry!.refs > 0) return;
-      sessions.delete(entry!.session.registryKey);
+      const closedKey = entry!.session.registryKey;
+      sessions.delete(closedKey);
       live.delete(entry!.session);
-      trackClosing(Promise.resolve().then(() => entry!.onLastRelease(entry!.session)));
+      const closed = Promise.resolve().then(() => entry!.onLastRelease(entry!.session));
+      closingByKey.set(closedKey, closed);
+      void closed.finally(() => {
+        if (closingByKey.get(closedKey) === closed) closingByKey.delete(closedKey);
+      }).catch(() => {});
+      trackClosing(closed);
     },
   };
 }
