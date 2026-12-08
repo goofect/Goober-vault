@@ -178,28 +178,10 @@ pub(crate) fn store_dir(data_dir: &Path, key: &str) -> PathBuf {
 type Registry = BTreeMap<String, Vec<PathBuf>>;
 
 fn load_registry(data_dir: &Path) -> Registry {
-    let mut registry: Registry = std::fs::read(data_dir.join(REGISTRY_FILE))
+    let registry: Registry = std::fs::read(data_dir.join(REGISTRY_FILE))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
-    // A hint left by the interim per-vault layout, read once so it is not lost.
-    if let Ok(entries) = std::fs::read_dir(data_dir.join(VAULTS_DIR)) {
-        for entry in entries.flatten() {
-            let Ok(key) = entry.file_name().into_string() else {
-                continue;
-            };
-            let hint = std::fs::read(entry.path().join("location.json"))
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-                .and_then(|value| value.get("path")?.as_str().map(PathBuf::from));
-            if let Some(hint) = hint {
-                let paths = registry.entry(key).or_default();
-                if !paths.contains(&hint) {
-                    paths.push(hint);
-                }
-            }
-        }
-    }
     registry
 }
 
@@ -213,11 +195,6 @@ fn save_registry(data_dir: &Path, registry: &Registry) -> Result<()> {
             let _ = std::fs::remove_file(&temporary);
             Error::Io { path, source }
         })?;
-    if let Ok(entries) = std::fs::read_dir(data_dir.join(VAULTS_DIR)) {
-        for entry in entries.flatten() {
-            let _ = std::fs::remove_file(entry.path().join("location.json"));
-        }
-    }
     Ok(())
 }
 
@@ -284,61 +261,6 @@ pub(crate) fn resolve(
         save_registry(data_dir, &registry)?;
     }
     Ok(identity)
-}
-
-/// Names a store had in older layouts, beside the index as `<key>.<suffix>`, and its name
-/// in the vault's own folder.
-const OLD_STORE_NAMES: &[(&str, &str)] = &[
-    ("sqlite", "index.sqlite"),
-    ("sqlite-wal", "index.sqlite-wal"),
-    ("sqlite-shm", "index.sqlite-shm"),
-    ("drafts.sqlite", "drafts.sqlite"),
-    ("drafts.sqlite-wal", "drafts.sqlite-wal"),
-    ("drafts.sqlite-shm", "drafts.sqlite-shm"),
-    ("device.json", "device.json"),
-    ("ops", "journal"),
-];
-
-/// Moves a vault's stores from an older layout (files named `<key>.<suffix>` in one
-/// folder, keyed by a hash of the vault's path or by its ID) into its own folder, so
-/// drafts, the device ID and pending journals are not lost. Nothing is moved when the
-/// vault's folder already holds any of them.
-pub(crate) fn adopt_old_stores(
-    data_dir: &Path,
-    old_dirs: &[PathBuf],
-    root: &Path,
-    key: &str,
-) -> Result<()> {
-    let target = store_dir(data_dir, key);
-    if OLD_STORE_NAMES
-        .iter()
-        .any(|(_, name)| std::fs::symlink_metadata(target.join(name)).is_ok())
-    {
-        return Ok(());
-    }
-    let keys = [key.to_string(), path_key(root)];
-    for dir in std::iter::once(data_dir).chain(old_dirs.iter().map(PathBuf::as_path)) {
-        for old_key in &keys {
-            let found = OLD_STORE_NAMES
-                .iter()
-                .map(|(suffix, name)| (dir.join(format!("{old_key}.{suffix}")), *name))
-                .filter(|(from, _)| std::fs::symlink_metadata(from).is_ok())
-                .collect::<Vec<_>>();
-            if found.is_empty() {
-                continue;
-            }
-            std::fs::create_dir_all(&target).map_err(|source| Error::Io {
-                path: target.clone(),
-                source,
-            })?;
-            for (from, name) in found {
-                std::fs::rename(&from, target.join(name))
-                    .map_err(|source| Error::Io { path: from, source })?;
-            }
-            return Ok(());
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -462,48 +384,5 @@ mod tests {
         std::fs::rename(&before, &after).unwrap();
         let moved = resolve(index.path(), &after, read_or_mint(&after), None).unwrap();
         assert_eq!(moved.key, id);
-    }
-
-    #[test]
-    fn stores_from_older_layouts_move_into_the_vault_folder_once() {
-        let data = tempfile::tempdir().unwrap();
-        let legacy_dir = tempfile::tempdir().unwrap();
-        let vault = tempfile::tempdir().unwrap();
-        let root = vault.path().canonicalize().unwrap();
-        let old = path_key(&root);
-        for name in [
-            "drafts.sqlite",
-            "drafts.sqlite-wal",
-            "device.json",
-            "sqlite",
-        ] {
-            std::fs::write(legacy_dir.path().join(format!("{old}.{name}")), name).unwrap();
-        }
-        std::fs::create_dir(legacy_dir.path().join(format!("{old}.ops"))).unwrap();
-        std::fs::write(legacy_dir.path().join("other.sqlite"), "").unwrap();
-
-        adopt_old_stores(data.path(), &[legacy_dir.path().into()], &root, "id1").unwrap();
-        let target = store_dir(data.path(), "id1");
-        assert_eq!(
-            std::fs::read_to_string(target.join("drafts.sqlite")).unwrap(),
-            "drafts.sqlite"
-        );
-        assert_eq!(
-            std::fs::read_to_string(target.join("index.sqlite")).unwrap(),
-            "sqlite"
-        );
-        assert!(target.join("device.json").is_file());
-        assert!(target.join("drafts.sqlite-wal").is_file());
-        assert!(target.join("journal").is_dir());
-        assert!(legacy_dir.path().join("other.sqlite").is_file());
-        assert_eq!(std::fs::read_dir(legacy_dir.path()).unwrap().count(), 1);
-
-        // Stores already in the vault's folder are never replaced.
-        std::fs::write(legacy_dir.path().join(format!("{old}.device.json")), "late").unwrap();
-        adopt_old_stores(data.path(), &[legacy_dir.path().into()], &root, "id1").unwrap();
-        assert_eq!(
-            std::fs::read_to_string(target.join("device.json")).unwrap(),
-            "device.json"
-        );
     }
 }

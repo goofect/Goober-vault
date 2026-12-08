@@ -341,8 +341,6 @@ pub struct SessionStorage {
     pub data_dir: PathBuf,
     /// The folder holding `sync.json`; the data folder when not set.
     pub settings_dir: Option<PathBuf>,
-    /// Folders of older layouts that may hold this vault's stores as `<key>.<suffix>`.
-    pub old_dirs: Vec<PathBuf>,
     /// The person's answer when this folder carries a vault ID seen at another path.
     pub duplicate: Option<crate::identity::DuplicateChoice>,
     /// Open read-only, with an in-memory index and no writes at all (D66).
@@ -1390,7 +1388,6 @@ impl VaultSession {
             crate::identity::read_or_mint(&root),
             storage.duplicate,
         )?;
-        crate::identity::adopt_old_stores(&data_dir, &storage.old_dirs, &root, &identity.key)?;
         let store_dir = crate::identity::store_dir(&data_dir, &identity.key);
         std::fs::create_dir_all(&store_dir).map_err(|source| Error::Io {
             path: store_dir.clone(),
