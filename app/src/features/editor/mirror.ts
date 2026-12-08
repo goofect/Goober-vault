@@ -103,7 +103,7 @@ class SliceBuffer implements EditorBuffer {
 
   getText() { return this.view?.state.doc.toString() ?? ""; }
 
-  replaceText(text: string): void {
+  replaceText(text: string, _lineSeparator?: string, origin: "cli" | "external" = "external"): void {
     this.sourceLength = text.length;
     const range = resolveMirrorRange(this.content, this.session.live?.parse() ?? null, text);
     if (!range) {
@@ -116,11 +116,11 @@ class SliceBuffer implements EditorBuffer {
     this.valid = true;
     this.from = range.from;
     this.to = range.to;
-    this.replaceSlice(text.slice(range.from, range.to));
+    this.replaceSlice(text.slice(range.from, range.to), origin);
     this.updateReadOnly();
   }
 
-  applyEdits(edits: SourceEdit[], change?: { source: string; origin: "editor" | "inspector" | "task" | "cli" | "external" }): void {
+  applyEdits(edits: SourceEdit[], change?: { source: string; origin: "editor" | "inspector" | "task" | "merge" | "cli" | "external" }): void {
     const mapped = mapSliceEdits(this.from, this.to, this.sourceLength, edits);
     this.from = mapped.from;
     this.to = mapped.to;
@@ -182,13 +182,17 @@ class SliceBuffer implements EditorBuffer {
     this.updateReadOnly();
   }
 
-  private replaceSlice(text: string): void {
+  private replaceSlice(text: string, origin: "cli" | "external" = "external"): void {
     if (!this.view || this.view.state.doc.toString() === text) return;
     const selection = Math.min(this.view.state.selection.main.head, text.length);
     this.view.dispatch({
       changes: { from: 0, to: this.view.state.doc.length, insert: text },
       selection: { anchor: selection },
-      annotations: [fromSession.of(true), Transaction.addToHistory.of(false)],
+      annotations: [
+        fromSession.of(true),
+        sessionChange.of({ source: this.session.path(), origin }),
+        Transaction.addToHistory.of(false),
+      ],
     });
   }
 }

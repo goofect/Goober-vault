@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../../host", () => ({ host: {} })); // the registry is tested against a fake store
 
-const { acquireSession, dispatchToEditors, flushEditors, loadDrafts, park, parkedPaths, takeParked, trackClosing, useDraftStore } =
+const { acquireSession, applyCliPatch, dispatchToEditors, flushEditors, loadDrafts, park, parkedPaths, takeParked, trackClosing, useDraftStore } =
   await import("./registry");
 import type { DraftStore } from "./contract";
 import type { EditorSession } from "./session";
@@ -29,6 +29,7 @@ function fakeSession(vaultKey: string, path: string, unsaved: string | null) {
     async handleEvent(event: { type: string; from?: string; to?: string; in_app?: boolean }) {
       if (event.type === "file_renamed" && event.in_app && event.from === currentPath) currentPath = event.to!;
     },
+    applyCliPatch: vi.fn(async () => {}),
     save: async () => {},
     unsavedText: () => unsaved,
   } as unknown as EditorSession;
@@ -78,6 +79,14 @@ describe("drafts", () => {
     expect(moved.session).toBe(first.session);
     first.release();
     moved.release();
+  });
+
+  it("routes connected CLI patches to the canonical open session", async () => {
+    const lease = acquireSession("vault-a", "Entry.md", () => fakeSession("vault-a", "Entry.md", null), () => {});
+    const batches = [[{ from: 0, to: 0, insert: "entry" }]];
+    await applyCliPatch("vault-a", "Entry.md", batches);
+    expect(lease.session.applyCliPatch).toHaveBeenCalledWith(batches);
+    lease.release();
   });
 
   it("lists drafts from earlier sessions and gives their text back once", async () => {

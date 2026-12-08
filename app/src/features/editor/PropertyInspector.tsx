@@ -6,6 +6,12 @@ interface Props {
   line: number | null;
   indexVersion: number;
   disabled: () => boolean;
+  applyMarkdownPatch: (
+    target: PropertyTarget,
+    key: string,
+    patch: PropertyPatch,
+    expectedRevision: PropertyInspectorData["revision"],
+  ) => Promise<boolean>;
 }
 
 const targetId = (target: PropertyTarget) => target.scope === "block" ? target.block_id : null;
@@ -93,8 +99,8 @@ export function PropertyInspector(props: Props) {
         const patch: PropertyPatch = current && directAt(current, target)
           ? { kind: "set", value: next }
           : { kind: "add", value: next };
-        const outcome = await host.propertyPatch(props.path, revision, target, field.key, patch);
-        if (outcome.outcome === "conflict") setMessage("The note changed on disk. Reload it before editing this field.");
+        const applied = await props.applyMarkdownPatch(target, field.key, patch, revision);
+        if (!applied) setMessage("The note or its draft changed while this edit was prepared. Try the edit again.");
       }
     } catch (error) {
       setMessage(errorText(error));

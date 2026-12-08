@@ -129,7 +129,7 @@ so the spec needs no change.
 | 2. Session store | Done. `registry.ts::acquireSession` leases one session by vault key plus path (D52 fallback); canonical `EditorState` owns history, revision, autosave, draft close handling and `LiveSync`; views apply shared transactions without history and keep independent selections. `FileRenamed.in_app` rekeys app moves and external moves detach at the old path. Checks passed: Rust fmt, clippy, workspace tests; app typecheck, spike typecheck, app tests; Host bindings regenerated and the binding consistency test passed. |
 | 3. Decorations | Done. `livePreview.ts` splits layout and multiline StateFields from viewport-bounded inline decorations; hidden replacements are atomic; `blocks.ts` defers block changes during composition; `codeFolding()` installs the fold StateField. D6 now reveals markers on every touched line while line styling stays fixed. Checks passed: Rust fmt, clippy, workspace tests; app typecheck, spike typecheck and 117 app tests. |
 | 4. Block embeds and mirrors | Done. Embed completion reuses an authored anchor or writes one through the revision-checked Host command. The Host resolves block IDs through catalog aliases and returns identity hints, never reusable offsets; mirrors bind to the target session and use only its current `LiveParse` ranges. Slice changes map through full-note UTF-16 coordinates and boundary edits freeze until identity re-resolution. Comrak split validation is synchronous WASM. Static output is replaced by a live editor only within 300 px of the viewport; cycle sets are path-scoped. Clean checkouts generate ignored `app/public/generated/comrak-wasm/` via npm predev/prebuild/pretest. Checks passed: Rust fmt, clippy, workspace tests; Host binding test; app and spike typecheck, 124 app tests, native and actual WASM validation, production frontend build. |
-| 5. External changes and undo | Not started. |
+| 5. External changes and undo | Done. `ThreeWayCompare.tsx` renders base, draft and disk with per-hunk draft/disk choices; confirmation rechecks both draft generation and disk revision before rebasing and saving. Rust prepares Markdown inspector patches against the current draft; the editor applies them through the canonical session history. Task checkbox transactions are tagged `task` and share undo. `EditorSession.applyCliPatch` and the registry entry point accept patches only for clean sessions, use revision-checked saves, update every attached view without history, and reset undo. Checks passed: Rust fmt, clippy, workspace tests, Host bindings and Appendix A cache oracle; app and spike typecheck, 136 app tests, native and actual WASM validation, production frontend build. The running CLI is still read-only; its W5 IPC caller is not present. |
 | 6. §10 editor tests | Not started. |
 
 ## Status
@@ -140,7 +140,7 @@ The macOS run is recorded in `docs/spikes/stage-4-editor.md`:
 - The IME rows are partial: simulated only.
 - Windows and Linux are not run.
 
-Build progress through Step 4 is committed. The compiled WASM runtime check covers
+Build progress through Step 5 is committed. The compiled WASM runtime check covers
 paragraphs, split paragraphs, lists, lazy list continuation, tables, nested lists, code
 fences, and front matter. The real IME check and Windows/Linux runs remain manual
 platform checks.
@@ -149,3 +149,14 @@ The gate review (step 2) has these inputs:
 - **D16:** WASM, which needs `'wasm-unsafe-eval'` in the CSP, or IPC.
 - **D7:** live editors already fit the budget at 50 blocks.
 - **D44:** incremental reparse is not needed.
+
+## Step 4 boundaries and open questions
+
+- The clean-session CLI patch receiver is implemented, but the repository's CLI currently
+  has no write subcommands or app IPC client. Roadmap W5 owns the OS-user-scoped transport;
+  until that work exists, no CLI process can call the receiver. The existing CLI remains
+  read-only.
+- D22 says inspector edits on an open note enter session undo. Markdown-backed controls now
+  do. The roadmap does not define undo for catalog-only app values or journaled promote /
+  demote moves across Markdown and catalog storage. Those controls still use their existing
+  catalog and move paths; define an undo model before claiming D22 for those actions.

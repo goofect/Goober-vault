@@ -2626,6 +2626,32 @@ impl VaultSession {
         self.finish_edit(path, base, edit)
     }
 
+    /// Prepares a schema-backed property edit for an open editor draft. Structure and
+    /// formatting are resolved here; the returned editor ranges still save through the
+    /// ordinary revision-checked session path.
+    pub fn preview_property_patch(
+        &self,
+        path: &str,
+        base: &Revision,
+        source: &str,
+        target: crate::metadata::PropertyTarget,
+        key: &str,
+        patch: crate::metadata::PropertyPatch,
+    ) -> Result<Option<Vec<crate::source_offset::SourceEdit>>> {
+        self.writable()?;
+        let _save = self.shared.save_lock.lock().unwrap();
+        crate::metadata::preview_property_patch(
+            &self.vault(),
+            &self.shared.catalog,
+            path,
+            base,
+            source,
+            target,
+            key,
+            patch,
+        )
+    }
+
     pub fn promote_property(
         &self,
         path: &str,

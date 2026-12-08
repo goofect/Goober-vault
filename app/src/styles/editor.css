@@ -62,6 +62,7 @@
 }
 .editor-action[data-kind="danger"] { @apply text-danger border-danger; }
 .editor-action[data-kind="link"] { @apply px-1 bg-transparent border-0 text-accent underline; }
+.editor-action:disabled { @apply opacity-50 cursor-not-allowed; }
 @media (any-hover: hover) {
   .editor-action:hover { @apply bg-bg-raised; }
   .editor-action[data-kind="link"]:hover { @apply bg-transparent; color: var(--accent-strong); }
@@ -86,6 +87,23 @@
 .editor-compare { @apply flex flex-col flex-1 min-w-0 min-h-0 border-l border-line bg-bg-raised; }
 .editor-compare-title { @apply px-4 py-2 text-fg-muted; }
 .editor-compare-text { @apply flex-1 m-0 px-4 pb-8 overflow-auto font-code text-base whitespace-pre-wrap; }
+.editor-three-way { flex: 1 0 100%; min-width: 0; padding-top: calc(2 * var(--space)); }
+.editor-three-way-head { @apply flex items-center justify-between gap-3; }
+.editor-three-way-head h3 { @apply m-0 font-ui; font-size: var(--label-size); }
+.editor-three-way-versions,
+.editor-three-way-hunk-versions { @apply grid gap-2; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.editor-three-way-versions figure,
+.editor-three-way-hunk-versions figure { @apply min-w-0 m-0; }
+.editor-three-way-versions figcaption,
+.editor-three-way-hunk-versions figcaption { @apply text-fg-muted font-ui; font-size: var(--label-size); }
+.editor-three-way-versions pre,
+.editor-three-way-hunk-versions pre { @apply m-0 p-2 bg-bg-raised border border-line rounded-md font-code whitespace-pre-wrap overflow-auto; font-size: var(--code-size); max-height: 14rem; }
+.editor-three-way-hunks { @apply grid gap-2 pl-6; }
+.editor-three-way-hunks fieldset { @apply grid gap-2 min-w-0 p-3 border border-line rounded-md; }
+.editor-three-way-hunks legend { @apply px-1 font-ui; font-size: var(--label-size); }
+.editor-three-way-hunks label { @apply flex items-center gap-2; }
+.editor-three-way-hunks input { accent-color: var(--accent); }
+.editor-three-way-message { @apply text-danger; }
 
 /* CodeMirror */
 .editor .cm-editor { @apply bg-bg text-fg; }

@@ -4,7 +4,7 @@
 // again, across note switches, folder switches and quits.
 
 import { createSignal } from "solid-js";
-import type { VaultEvent } from "../../host/types";
+import type { SourceEdit, VaultEvent } from "../../host/types";
 import { type DraftStore, hostDrafts } from "./contract";
 import type { EditorSession } from "./session";
 
@@ -87,6 +87,14 @@ export function dispatchToEditors(e: VaultEvent): void {
       }
     }
   }
+}
+
+/** Entry point for a connected CLI Host request. The session performs the clean-state
+ *  check and revision-checked write; no open session means there is no view to update. */
+export function applyCliPatch(vaultKey: string, path: string, batches: SourceEdit[][]): Promise<void> {
+  const entry = sessions.get(sessionKey(vaultKey, path));
+  if (!entry) return Promise.reject(new Error("The note has no open editor session."));
+  return entry.session.applyCliPatch(batches);
 }
 
 /** Saves every open editor now and waits for every save, including those of editors

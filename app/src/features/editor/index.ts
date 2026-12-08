@@ -1,6 +1,6 @@
 export { cursorPosition, Editor, type EditorProps } from "./Editor";
 export { hostBackend, type EditorBackend } from "./contract";
-export { dispatchToEditors, flushEditors, loadDrafts, parkedPaths } from "./registry";
+export { applyCliPatch, dispatchToEditors, flushEditors, loadDrafts, parkedPaths } from "./registry";
 export { EditorSession, type EditorStatus } from "./session";
 export { PropertyInspector } from "./PropertyInspector";
 export type { EmbedContent, ImageSource } from "./livePreview";

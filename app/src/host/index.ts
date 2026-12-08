@@ -141,6 +141,10 @@ export const host = {
     invoke<AppPropertyState>("property_app_resolve", { entity, key, value, competingHeads }),
   propertyPatch: (path: string, base: Revision, target: PropertyTarget, key: string, patch: PropertyPatch) =>
     invoke<SaveOutcome>("property_patch", { path, base, target, key, patch }),
+  /** Prepares a Markdown property change against an open session's current document. A
+   *  null result means the disk no longer has the inspector's base revision. */
+  propertyPatchPreview: (path: string, base: Revision, source: string, target: PropertyTarget, key: string, patch: PropertyPatch) =>
+    invoke<SourceEdit[] | null>("property_patch_preview", { path, base, source, target, key, patch }),
   propertyPromote: (path: string, base: Revision, target: PropertyTarget, key: string, expectedHeads: string[]) =>
     invoke<SaveOutcome>("property_promote", { path, base, target, key, expectedHeads }),
   propertyDemote: (path: string, base: Revision, target: PropertyTarget, key: string, expectedHeads: string[]) =>
