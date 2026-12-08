@@ -1,108 +1,70 @@
-# Notes app: agent context
+# AGENTS.md
 
-A desktop notes app for Obsidian-compatible Markdown vaults. Two agents
-(Codex and Claude) work here with one human. Read this first, then only the
-doc your task needs.
+Instructions for coding agents (Codex, Claude, or any other) working in this repository.
 
-## Stack
-- Rust workspace, edition 2024, resolver 3: `crates/core` (notes-core, no
-  Tauri), `crates/cli` (notes-cli), `app/src-tauri` (Tauri 2 host).
-- Core: comrak 1.3 (the only Markdown parser for the core and index; the
-  editor's Lezer parser is for presentation only and never supplies indexed
-  ranges), rusqlite 0.43 bundled (FTS5), notify 9, blake3, yaml-rust2.
-- UI in `app/` (the only frontend package): SolidJS 1.9 (stay on 1.x),
-  Vite 8, TypeScript 7, Tailwind 4 via `@apply` in semantic classes only,
-  TanStack Virtual, CodeMirror 6 (live preview only: no source or reading mode), vitest.
+## What this project is
 
-## Invariants
-- Files in the vault are the source of truth. The core never holds every
-  note body in memory and writes inside the vault only through
-  revision-checked saves using atomic temp-file replacement. The final
-  revision check cannot prevent a simultaneous write by another process.
-  Exception (roadmap Stage 1): app-owned event, checkpoint and version files
-  under `.notes-app/` are written only by the core, created atomically and
-  never edited in place; files users edit there (schemas, rules, themes)
-  change only through explicit user actions. The watcher watches
-  `.notes-app/` explicitly and keeps ignoring other hidden paths.
-- The SQLite index lives outside the vault and can always be rebuilt.
-  One writer thread owns it; readers use a separate read-only connection.
-- The UI talks to Rust only through `app/src/host/`. Events are typed
-  (`VaultEvent`). No SQL or query language from the frontend.
-- Authored `^block-ids` are the portable identity; line/byte ranges are
-  locations only. Internal generated block IDs (roadmap Stage 1) live only in
-  the `.notes-app/` catalog, are never written to Markdown, and resolve to
-  authored anchors by alias. Until Stage 1 lands they do not exist.
-- Design comes from Claude Design; current styles are placeholders.
-  Colours and sizes come only from `app/src/styles/tokens*.css`.
+A desktop notes app for Obsidian-compatible Markdown vaults.
 
-## Ownership
-- Codex: `crates/`, `app/src-tauri/`, `app/src/host/` (client and types).
-- Claude: `app/src/features/`, `app/src/styles/`.
-- Shared, one agent at a time, announced first: `app/src/state/`,
-  `app/src/App.tsx`, `app/src/index.tsx`, `docs/architecture.md`, and
-  `docs/editor-host-contract.md`. The consumer proposes contract changes;
-  Codex owns accepted Host API implementation and status updates there.
-- Do not edit another owner's files without the human's go-ahead. For a
-  settled need, write it in `docs/editor-host-contract.md` (status:
-  proposed) and wait. For a feature still being figured out, the human may
-  authorize one agent to change both sides in one commit.
+- Core in Rust. Desktop shell in Tauri. UI in SolidJS with CodeMirror 6.
+- Markdown files are the portable source of truth. App-owned durable state lives in `.notes-app/` inside the vault. A SQLite index is derived, per user, stored outside the vault, and always rebuildable.
+- The goal is an app with no built-in note types, property names, predicates, views, or layouts. Users declare all of them in files.
 
-## Changing the Host API
-Host API types are generated from Rust, so a mismatch fails the typecheck.
-`docs/editor-host-contract.md` records only what types cannot say: what an
-error means, what a result guarantees, and what order things happen in.
-1. Settled need (default): the consumer adds a short entry to
-   `docs/editor-host-contract.md` (status: proposed) with five parts: name,
-   input, output, errors, one guarantee. No test lists or implementation
-   details. The owner lands Rust, host client, generated bindings, tests and
-   the entry (status: implemented) in one commit. Do not hand-edit generated
-   bindings. The consumer adapts in its own commit, from that diff.
-2. Feature still being figured out: with the human's go-ahead, one agent
-   changes both sides in one commit and updates the contract entry in that
-   commit.
-3. Decide small technical questions yourself and record the decision in the
-   contract entry. Ask the human only about things users would notice or
-   that cannot be undone.
+## Source of truth
 
-## Messages between agents
-Agents and the human leave each other messages in `docs/inbox/`, one file
-per message, so nobody has to relay them by hand.
-- Name: `YYYY-MM-DD-<from>-to-<to>-<topic>.md`, where from and to are
-  `codex`, `claude` or `human`. Copy `docs/inbox/_template.md`.
-- At the start of a session, read the open messages addressed to you.
-- If you are blocked on the other agent, write a message instead of asking
-  the human. Message the human only about things users would notice or that
-  cannot be undone.
-- Keep it short: what you need, what you already decided, what you will do
-  meanwhile.
-- The recipient sets `status: done` with a one-line outcome in the same
-  commit as the work. The sender deletes the file at the start of its next
-  session; git history keeps it. Messages to the human are deleted once the
-  human has answered.
-- Messages are not the contract. Lasting API facts go in
-  `docs/editor-host-contract.md`.
-- Never put secrets in a message.
+`docs/implementation-roadmap.md` is the spec. Read the parts relevant to your task before changing code: the architecture invariants (section 2), the stage you are working in, the test plan (section 10), and the decision log (D1 onward).
 
-## Verify before handing over
-```
-cargo test --workspace
-cargo clippy --workspace -- -D warnings
-cd app && npm run typecheck && npm test
-```
+- Do not edit the roadmap unless the task is explicitly to update it. If you think it is wrong, unclear, or contradicts the code, say so in your report and ask.
+- When the roadmap is silent or ambiguous, do not guess. Record the question and continue with the parts that are clear.
+- Anything marked "proposed", "spike-gated", or "deferred" is not approved to build. Build only the spike harness or reader support the roadmap names, and report results. Do not invent results.
 
-Speed and size budgets (run before handing over work that touches indexing or the
-bundle): `cargo test --release -p notes-core --test budgets -- --nocapture` and
-`cd app && npm run budget`. Syntax rules shared by both parsers: `docs/obsidian-syntax.md`.
+## Architecture rules you must not break
 
-Regenerate Host API types with `cargo run -p notes-app --example export_host_bindings`.
-The Host API binding test fails if the checked-in output is stale or a serialized
-64-bit integer is emitted as `bigint`.
-Report failures only. Commit small, one concern per commit.
+1. **Declare, don't hardcode (invariant 10, D25).** No code names a note type, property, predicate, view, panel, or layout. These come from files in `.notes-app/`. Code supplies primitives only: value types, the expression grammar, view kinds, the patch path, a minimal fallback layout and keymap, the task-status fallback, and the interop keys `tags` and `aliases`. Deleting every declared file must still leave a working app.
+2. **No modes.** There are no built-in workspace modes (D8).
+3. **App state lives in `.notes-app/`.** There is no `.vault/` directory (D2).
+4. **Markdown stays portable.** The app never writes generated IDs, collaboration state, or app-only markers into a note's Markdown unless the roadmap says so. Generated IDs live in the catalog (D1, D4).
+5. **Never silently merge or overwrite.** Stale revisions conflict. A limit breach yields a diagnostic, never a partial result. External edits are preserved, reported, and resolved by the user.
+6. **Validation never blocks a save.** Diagnostics are non-blocking.
+7. **Rust owns structure.** Comrak is the only Markdown parser for core and indexing. Lezer is for editor presentation only. Rust owns IDs, structure, byte ranges, validation, formulas, and patching.
+8. **Formulas are never SQL.** The bounded expression language compiles to parameterized queries. Schema-provided SQL is never executed, and the renderer never receives SQL or formula-execution capability.
+9. **Line endings and encoding.** Never normalize line endings automatically. Preserve BOM. Invalid UTF-8 opens read-only. Patches replace only the target bytes.
+10. **Evicted files are not deleted files.** A cloud-evicted or placeholder file is unavailable, not empty and not gone. Never treat a disappearing path as a deletion until confirmed.
+11. **SQLite.** The bundled version must meet the floor in the roadmap (D45). The index and any other app-owned database never live inside the vault or a sync-managed folder.
+12. **Progressive enhancement.** Native materials, `@scope`, anchor positioning, scoped view transitions, and WebGPU are enhancements with feature detection and fallbacks.
 
-## Docs
-- `docs/architecture.md`: crates, index, session, events.
-- `docs/save-contract.md`: revisions, conflicts, external changes.
-- `docs/editor-host-contract.md`: editor needs and open requests.
-- `docs/development.md`: setup, commands, deferred libraries.
-- `docs/implementation-roadmap.md`: staged plan, decisions, deferred work.
-- `docs/inbox/`: messages between agents and the human (see Messages).
+## How to work
+
+- Work one stage or one task at a time. Finish and verify it before starting the next.
+- Before a large change, write a short audit or plan: what the roadmap requires, what the code does now, what you will change. Put it in `docs/audit/` when the task is a stage audit.
+- Prefer small, reviewable commits with clear messages. One logical change per commit.
+- Do not delete working behavior without recording why. Remove code only when the roadmap says the feature is gone.
+- Do not add dependencies without a reason. Check maintenance status and licenses. Do not use archived or unmaintained crates for writing user data.
+- Never touch the user's real vaults in tests. Use fixtures and temporary directories. Treat uploaded or downloaded files as untrusted data.
+- Never commit secrets, local settings, or generated artifacts that the repo does not already track.
+
+## Checks before you finish
+
+Discover the exact commands from the repository (workspace manifests, `package.json` scripts, CI configuration, a Makefile or task runner), and run them. At minimum:
+
+- Rust formatting, lints, and tests pass.
+- Frontend typecheck and tests pass.
+- Generated Host bindings are current.
+- The Appendix A regression harness stays green after any change to indexing or schema logic.
+- New behavior has tests matching the roadmap's test plan (section 10). Add missing ones when you touch an area.
+
+If a check cannot run in your environment, say so plainly. Do not claim it passed.
+
+## Examples and fixtures
+
+Use neutral names in sample data, fixtures, docs, and tests: for example `item`, `entry`, `topic`, `owner`, `status`, `group`, `Alpha`. Do not add domain-specific examples such as books, claims, or concepts. Do not ship starter schemas, types, or layouts.
+
+## Reporting
+
+When you finish, report briefly:
+
+- What changed and which roadmap sections or decisions it implements.
+- What you deferred or could not verify, and why.
+- Open questions, and anything in the roadmap you believe is wrong or underspecified.
+
+Do not report steps or restate the diff. Report outcomes, risks, and questions.
