@@ -100,4 +100,22 @@ describe("drafts", () => {
     expect(parkedPaths("/vault")).not.toContain("Old.md");
     expect(store.saved.has("Old.md")).toBe(true); // removed only once the note is saved
   });
+
+  it("makes a reopened note wait until its previous session has finished closing", async () => {
+    let finishClose!: () => void;
+    const closed = new Promise<void>((resolve) => (finishClose = resolve));
+    const first = acquireSession("vault-r", "Reopen.md", () => fakeSession("vault-r", "Reopen.md", null), () => closed);
+    first.release();
+    const second = acquireSession("vault-r", "Reopen.md", () => fakeSession("vault-r", "Reopen.md", null), () => {});
+    expect(second.created).toBe(true);
+    let ready = false;
+    void second.ready.then(() => (ready = true));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(ready).toBe(false);
+    finishClose();
+    await second.ready;
+    expect(ready).toBe(true);
+    second.release();
+  });
 });

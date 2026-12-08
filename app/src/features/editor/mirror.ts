@@ -238,6 +238,7 @@ export async function mountLiveMirror(options: MirrorOptions): Promise<() => voi
   let missingMessage: HTMLParagraphElement | undefined;
   try {
     if (lease.created) {
+      await lease.ready;
       const [, draft] = await Promise.all([session.load(), takeParked(options.scope, content.path).catch(() => null)]);
       if (draft !== null) {
         if (session.restore(draft)) hadDraft = true;
