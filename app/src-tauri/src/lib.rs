@@ -536,6 +536,42 @@ async fn note_render(path: String, state: State<'_, AppState>) -> HostResult<Ren
     Ok(spawn_blocking(move || session.render_note(&path)).await??)
 }
 
+/// Opens or restarts the live parse for an editor session (7.2, D44). `source` is the
+/// session's exact text when it is not the file on disk.
+#[tauri::command]
+async fn live_open(
+    key: String,
+    path: String,
+    source: Option<String>,
+    revision: u32,
+    state: State<'_, AppState>,
+) -> HostResult<notes_core::live::LiveParse> {
+    let session = state.session()?;
+    Ok(
+        spawn_blocking(move || session.live_open(&key, &path, source.as_deref(), revision))
+            .await??,
+    )
+}
+
+/// Feeds an editor session's coalesced edit batches and returns the reparsed blocks,
+/// tagged with `revision` (D44).
+#[tauri::command]
+async fn live_edit(
+    key: String,
+    revision: u32,
+    batches: Vec<Vec<SourceEdit>>,
+    state: State<'_, AppState>,
+) -> HostResult<notes_core::live::LiveParse> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.live_edit(&key, revision, &batches)).await??)
+}
+
+#[tauri::command]
+fn live_close(key: String, state: State<'_, AppState>) -> HostResult<()> {
+    state.session()?.live_close(&key);
+    Ok(())
+}
+
 #[tauri::command]
 async fn note_read(path: String, state: State<'_, AppState>) -> HostResult<NoteSource> {
     let session = state.session()?;
@@ -1549,6 +1585,9 @@ pub fn run(started: Instant) {
             vault_diagnostics,
             note_render,
             note_read,
+            live_open,
+            live_edit,
+            live_close,
             note_check,
             note_save,
             note_save_edits,

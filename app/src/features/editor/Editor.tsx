@@ -9,6 +9,8 @@ import type { Sanitize } from "./sanitize";
 import type { EmbedContent, ImageSource } from "./livePreview";
 import { dropDraft, park, registerSession, returnParked, takeParked, trackClosing } from "./registry";
 import { EditorSession, type EditorBuffer, type EditorStatus } from "./session";
+import { LiveSync, type LiveBackend } from "./liveSync";
+import { host } from "../../host";
 import { PropertyInspector } from "./PropertyInspector";
 
 export interface EditorProps {
@@ -39,6 +41,16 @@ export interface EditorProps {
   /** Bumps after the index publishes a saved note revision. */
   indexVersion?: number;
 }
+
+const hostLive: LiveBackend = {
+  open: (key, path, revision, source) => host.liveOpen(key, path, revision, source),
+  edit: (key, revision, batches) => host.liveEdit(key, revision, batches),
+  close: (key) => host.liveClose(key),
+};
+
+/** One live parse per opened note session. The key names the vault and the note; until
+ *  notes have catalog entity IDs (D52), the path is the note's part of it (7.2). */
+let liveSessions = 0;
 
 /** The note's title is its file name, without the folder and ".md". */
 const titleOf = (path: string) => path.split("/").pop()!.replace(/\.md$/i, "");
@@ -163,7 +175,8 @@ export function Editor(props: EditorProps) {
         if (open && open.s.path() === path) return; // the open note was renamed: same session
         closeOpen(); // snapshots its text before the view is reset below
         view!.setState(EditorState.create({ extensions }));
-        const s = new EditorSession(path, props.backend, buffer);
+        const live = new LiveSync(`${props.scope}\u0000${path}\u0000${++liveSessions}`, path, hostLive);
+        const s = new EditorSession(path, props.backend, buffer, undefined, live);
         const entry = { s, unregister: registerSession(s), hadDraft: false };
         open = entry;
         setSession(s);

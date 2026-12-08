@@ -108,6 +108,30 @@ viewport mounting), the `LiveDoc` buffer, and whether incremental reparse is nee
   `node spikes/stage-4/run.mjs` does the whole run on any OS. IME can only be simulated
   this way, so a real IME check stays a manual step.
 
+## Gate decisions (2026-12-07)
+
+You chose the options that give the most features. Each matches the roadmap's default,
+so the spec needs no change.
+
+- **D16:** the slice-split check uses Comrak compiled to WASM, synchronously in the
+  editor. The CSP gains `'wasm-unsafe-eval'` in `script-src`, which allows WASM
+  compilation only.
+- **D7:** mirrors mount live editors near the viewport. Static-until-focus is not
+  adopted.
+- **LiveDoc buffer:** the plain buffer through `SourceOffsetMap`; no rope.
+- **Incremental reparse:** not needed; full reparse stays.
+
+## Build progress
+
+| Step | State |
+| --- | --- |
+| 1. Core `LiveDoc` | Done. `crates/core/src/live.rs`: exact-byte apply through `SourceOffsetMap`, full Comrak reparse, block ranges in editor UTF-16 with anchors, heading levels and section ends, and stale revisions refused. Exposed through `VaultSession::live_{open,edit,parse,close}` and Tauri `live_*`. `features/editor/liveSync.ts` debounces 150 ms, coalesces batches, keeps one request in flight, and drops stale answers; `EditorSession` feeds it. Nothing consumes the ranges yet (steps 2 and 4 will). |
+| 2. Session store | Not started. |
+| 3. Decorations | Not started. |
+| 4. Block embeds and mirrors | Not started. |
+| 5. External changes and undo | Not started. |
+| 6. §10 editor tests | Not started. |
+
 ## Status
 
 The macOS run is recorded in `docs/spikes/stage-4-editor.md`:

@@ -39,6 +39,8 @@ export type * from "./IndexedBlock";
 export type * from "./InspectorField";
 export type * from "./LinkSuggestion";
 export type * from "./LinkTarget";
+export type * from "./LiveBlock";
+export type * from "./LiveParse";
 export type * from "./ManifestEntry";
 export type * from "./MetadataDiagnostic";
 export type * from "./Metrics";
