@@ -89,13 +89,13 @@ describe("live preview", () => {
     expect(seen("**bold**, *em*, ~~old~~, ==hi== and `code`")).toBe("bold, em, old, hi and code");
   });
 
-  it("shows only the syntax of the element the cursor is in, not the whole line", () => {
+  it("reveals markers on every line touched by a selection", () => {
     const doc = "**bold** and *em* and [[Note|alias]]";
-    expect(seen(doc, 4)).toBe("**bold** and em and alias");
-    expect(seen(doc, 15)).toBe("bold and *em* and alias");
-    expect(seen(doc, 30)).toBe("bold and em and [[Note|alias]]");
-    expect(seen(doc, 10)).toBe("bold and em and alias");
-    expect(seen(doc, 8)).toBe("**bold** and em and alias");
+    expect(seen(`${doc}\n\n**other**`, 4)).toBe(`${doc}\n\nother`);
+    expect(seen(doc, 4)).toBe(doc);
+    expect(seen(doc, 15)).toBe(doc);
+    expect(seen(doc, 30)).toBe(doc);
+    expect(lineClasses("## Sub", 1)).toBe(lineClasses("## Sub", 1, 2));
   });
 
   it("shows links by their text", () => {
@@ -108,7 +108,7 @@ describe("live preview", () => {
   it("draws tasks as checkboxes, bullets as dots, and keeps numbers", () => {
     expect(seen("- [ ] open\n- [x] done\n- plain")).toBe("☐ open\n☑ done\n•plain"); // the dot has its own width
     expect(seen("- [ ] open", 3)).toBe("- [ ] open");
-    expect(seen("- [ ] open", 8)).toBe("☐ open");
+    expect(seen("- [ ] open", 8)).toBe("- [ ] open");
     expect(seen("1. one\n2. two\n10. ten")).toBe("1. one\n2. two\n10. ten");
     expect(markClasses("1. one")).toContain("cm-lp-number");
   });

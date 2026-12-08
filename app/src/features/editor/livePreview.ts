@@ -1,8 +1,7 @@
 // Live preview: the note is edited as formatted text. Markdown syntax (`#`, `**`, `[[ ]]`,
-// link destinations, `> `, list marks) is hidden except where the cursor or selection is
-// in, or right against, the element it belongs to: the bold word, the link, the heading.
-// The rest of the line stays formatted. While the editor does not have focus, nothing is
-// revealed: the note reads fully formatted.
+// link destinations, `> `, list marks) is hidden except on lines touched by a selection.
+// Line styling stays put as the selection moves. While the editor does not have focus,
+// nothing is revealed: the note reads fully formatted.
 //
 // Only decorations: the document is never changed to draw the preview, so what is saved
 // is exactly what was typed. Exceptions are things a person clicks on purpose: a task
@@ -63,6 +62,42 @@ export const focusedField = StateField.define<boolean>({
 });
 
 const focusTracking: Extension = [focusedField, EditorView.focusChangeEffect.of((_state, focusing) => setFocused.of(focusing))];
+
+const setComposing = StateEffect.define<boolean>();
+
+/** State-backed IME guard shared by the block field and inline plugin. */
+export const composingField = StateField.define<boolean>({
+  create: () => false,
+  update(value, tr) {
+    for (const effect of tr.effects) if (effect.is(setComposing)) value = effect.value;
+    return value;
+  },
+});
+
+export function composing(state: EditorState): boolean {
+  return state.field(composingField, false) ?? false;
+}
+
+export function compositionEnded(tr: { startState: EditorState; state: EditorState }): boolean {
+  return composing(tr.startState) && !composing(tr.state);
+}
+
+const compositionTracking: Extension = [
+  composingField,
+  EditorView.domEventHandlers({
+    compositionstart(_event, view) {
+      view.dispatch({ effects: setComposing.of(true) });
+      return false;
+    },
+    compositionend(_event, view) {
+      // Let CodeMirror commit the final composition input before revealing markers again.
+      queueMicrotask(() => {
+        if (view.dom.isConnected) view.dispatch({ effects: setComposing.of(false) });
+      });
+      return false;
+    },
+  }),
+];
 
 /** The selection that reveals syntax: none while the editor is not focused. */
 export function revealingSelection(state: EditorState): readonly Span[] {
@@ -265,6 +300,8 @@ function showSection(body: HTMLElement, html: string, line: number | null) {
 
 const hide = Decoration.replace({});
 const markClass = (cls: string) => Decoration.mark({ class: cls });
+const layoutNodes = new Set(["Embed", "Image", "InlineMath", "HorizontalRule"]);
+type DecorationKind = "all" | "inline" | "layout" | "multiline";
 
 // ---------------------------------------------------------------------------------------
 // Building the decorations
@@ -282,29 +319,41 @@ export function frontmatterEnd(state: EditorState): number {
   return readFrontMatter(state.doc)?.end ?? 0;
 }
 
-export function buildDecorations(
+function buildDecorationSets(
   state: EditorState,
   selection: readonly Span[] = revealingSelection(state),
   ranges: readonly Span[] = [{ from: 0, to: state.doc.length }],
   tree: Tree = syntaxTree(state),
   /** Collects HTML fragments not yet sanitised, for the caller to request. */
   unsanitized: string[] = [],
-): DecorationSet {
+  kind: DecorationKind = "all",
+): { decorations: DecorationSet; atomic: DecorationSet } {
   const doc = state.doc;
   const out: Range<Decoration>[] = [];
+  const atomic: Range<Decoration>[] = [];
   const lineOf = (pos: number) => doc.lineAt(pos).number;
-  const isActive = (from: number, to: number) => touches(selection, from, to);
+  const isActive = (from: number, to: number) => {
+    const first = doc.lineAt(from).from;
+    const last = doc.lineAt(to).to;
+    return selection.some((range) => range.from <= last && range.to >= first);
+  };
   const eachLine = (from: number, to: number, fn: (line: { from: number; to: number; number: number; text: string }) => void) => {
     for (let n = lineOf(from), last = lineOf(to); n <= last; n++) fn(doc.line(n));
   };
   const add = (from: number, to: number, deco: Decoration) => {
     if (to < from || (to === from && !deco.spec.widget)) return;
+    const multiline = doc.sliceString(from, to).includes("\n");
+    if (kind === "inline" && multiline) return;
+    if (kind === "multiline" && !multiline) return;
     // A plugin may not hide a line break; nothing here should, but never try.
-    if ((deco === hide || deco.spec.widget) && doc.sliceString(from, to).includes("\n")) return;
-    out.push(deco.range(from, to));
+    if ((deco === hide || deco.spec.widget) && multiline && kind !== "layout") return;
+    const range = deco.range(from, to);
+    out.push(range);
+    if (deco === hide || deco.spec.widget) atomic.push(range);
   };
-  const addLine = (pos: number, cls: string, attributes?: Record<string, string>) =>
-    out.push(Decoration.line({ class: cls, attributes }).range(doc.lineAt(pos).from));
+  const addLine = (pos: number, cls: string, attributes?: Record<string, string>) => {
+    if (kind !== "multiline") out.push(Decoration.line({ class: cls, attributes }).range(doc.lineAt(pos).from));
+  };
   /** End of the spaces after `pos` on its line. */
   const spacesAfter = (pos: number) => {
     let end = pos;
@@ -325,6 +374,11 @@ export function buildDecorations(
         const node = ref.node;
         const name = node.name;
         if (name === "Document") return;
+        if ((kind === "inline" || kind === "multiline") && layoutNodes.has(name)) return false;
+        if (kind === "layout" && !layoutNodes.has(name)) {
+          if (name === "FencedCode" || name === "CodeBlock" || name === "HTMLBlock" || name === "CommentBlock") return false;
+          return;
+        }
         if (node.from < fm) return false; // properties are drawn by blocks.ts
 
         const heading = /^ATXHeading(\d)$/.exec(name) ?? /^SetextHeading(\d)$/.exec(name);
@@ -498,7 +552,7 @@ export function buildDecorations(
     const t = doc.sliceString(target.from, target.to).trim();
     const label = alias ? doc.sliceString(alias.from, alias.to).trim() : t;
     const widget = IMAGE.test(t.split("#")[0]) ? new ImageWidget(t, label) : new EmbedWidget(t, label);
-    add(node.from, node.to, Decoration.replace({ widget }));
+    add(node.from, node.to, Decoration.replace({ widget, block: true }));
   }
 
   function blockquote(node: SyntaxNode) {
@@ -585,8 +639,50 @@ export function buildDecorations(
     }
   }
 
-  return Decoration.set(out, true);
+  return { decorations: Decoration.set(out, true), atomic: Decoration.set(atomic, true) };
 }
+
+/** Builds the requested live preview decorations; the ViewPlugin uses only inline ranges. */
+export function buildDecorations(
+  state: EditorState,
+  selection: readonly Span[] = revealingSelection(state),
+  ranges: readonly Span[] = [{ from: 0, to: state.doc.length }],
+  tree: Tree = syntaxTree(state),
+  unsanitized: string[] = [],
+): DecorationSet {
+  return buildDecorationSets(state, selection, ranges, tree, unsanitized).decorations;
+}
+
+function stateFieldDecorations(state: EditorState, kind: "layout" | "multiline"): DecorationSet {
+  const tree = ensureSyntaxTree(state, state.doc.length, 5000) ?? syntaxTree(state);
+  return buildDecorationSets(state, revealingSelection(state), undefined, tree, [], kind).decorations;
+}
+
+/** Widgets and replacement ranges that can affect layout are computed in editor state. */
+const layoutField = StateField.define<DecorationSet>({
+  create: (state) => stateFieldDecorations(state, "layout"),
+  update(value, tr) {
+    if (composing(tr.state)) return tr.docChanged ? value.map(tr.changes) : value;
+    if (tr.docChanged || tr.selection || focusChanged(tr) || compositionEnded(tr)) {
+      return stateFieldDecorations(tr.state, "layout");
+    }
+    return value;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
+/** Multi-line marks are state-backed too; the viewport plugin only handles inline ranges. */
+const multilineField = StateField.define<DecorationSet>({
+  create: (state) => stateFieldDecorations(state, "multiline"),
+  update(value, tr) {
+    if (composing(tr.state)) return tr.docChanged ? value.map(tr.changes) : value;
+    if (tr.docChanged || tr.selection || focusChanged(tr) || compositionEnded(tr)) {
+      return stateFieldDecorations(tr.state, "multiline");
+    }
+    return value;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
 
 /** An inline tag's attributes, through the sanitiser's cache; while not yet cleaned, none
  *  (and the fragment is added to `unsanitized`). */
@@ -609,32 +705,142 @@ export function previewOf(state: EditorState, selection: readonly Span[] = revea
   return buildDecorations(state, selection, undefined, tree);
 }
 
-const livePreviewPlugin = ViewPlugin.fromClass(
-  class {
+function rangesOf(set: DecorationSet, length: number): Range<Decoration>[] {
+  const ranges: Range<Decoration>[] = [];
+  set.between(0, length, (from, to, value) => {
+    ranges.push(value.range(from, to));
+  });
+  return ranges;
+}
+
+function mergeSpans(spans: Span[]): Span[] {
+  const sorted = spans.filter((s) => s.to >= s.from).sort((a, b) => a.from - b.from || a.to - b.to);
+  const merged: { from: number; to: number }[] = [];
+  for (const span of sorted) {
+    const last = merged[merged.length - 1];
+    if (last && span.from <= last.to + 1) last.to = Math.max(last.to, span.to);
+    else merged.push({ from: span.from, to: span.to });
+  }
+  return merged;
+}
+
+function visibleSpans(spans: Span[], view: EditorView): Span[] {
+  const clipped: Span[] = [];
+  for (const span of spans) {
+    for (const visible of view.visibleRanges) {
+      const from = Math.max(span.from, visible.from);
+      const to = Math.min(span.to, visible.to);
+      if (from <= to) clipped.push({ from, to });
+    }
+  }
+  return mergeSpans(clipped);
+}
+
+function selectionSpans(state: EditorState): Span[] {
+  return revealingSelection(state).map(({ from, to }) => ({
+    from: state.doc.lineAt(from).from,
+    to: state.doc.lineAt(to).to,
+  }));
+}
+
+function changedLineSpans(update: ViewUpdate): Span[] {
+  const doc = update.state.doc;
+  const changed: Span[] = [];
+  update.changes.iterChangedRanges((_fromA, _toA, fromB, toB) => {
+    const first = doc.lineAt(Math.min(fromB, doc.length)).number;
+    const last = doc.lineAt(Math.min(toB, doc.length)).number;
+    const start = Math.max(1, first - 1);
+    const end = Math.min(doc.lines, last + 1);
+    changed.push({ from: doc.line(start).from, to: doc.line(end).to });
+  });
+  return changed;
+}
+
+function replaceRanges(current: DecorationSet, addition: DecorationSet, spans: Span[], length: number): DecorationSet {
+  if (spans.length === 0) return current;
+  const from = Math.min(...spans.map((s) => s.from));
+  const to = Math.max(...spans.map((s) => s.to));
+  const kept = current.update({
+    filterFrom: from,
+    filterTo: to,
+    filter: (a, b) => !spans.some((span) => a <= span.to && b >= span.from),
+  });
+  return kept.update({ add: rangesOf(addition, length), sort: true });
+}
+
+class LivePreviewPlugin {
     decorations: DecorationSet;
+    atomicRanges: DecorationSet;
+    private refreshAfterComposition = false;
+    private redrawing = false;
+    private destroyed = false;
+
     constructor(view: EditorView) {
-      this.decorations = this.build(view);
+      const built = this.build(view, view.visibleRanges);
+      this.decorations = built.decorations;
+      this.atomicRanges = built.atomic;
     }
-    update(u: ViewUpdate) {
-      if (
-        u.docChanged ||
-        u.selectionSet ||
-        u.viewportChanged ||
-        u.transactions.some(focusChanged) ||
-        u.transactions.some((tr) => tr.effects.some((e) => e.is(htmlCleaned))) ||
-        syntaxTree(u.startState) !== syntaxTree(u.state)
-      ) {
-        this.decorations = this.build(u.view);
+
+    update(update: ViewUpdate) {
+      const isComposing = composing(update.state) || update.view.composing || update.view.compositionStarted;
+      if (isComposing) {
+        this.decorations = this.decorations.map(update.changes);
+        this.atomicRanges = this.atomicRanges.map(update.changes);
+        this.refreshAfterComposition = true;
+        return;
       }
+      if (this.refreshAfterComposition || compositionEnded(update)) {
+        this.refreshAfterComposition = false;
+        this.refreshVisible(update.view);
+        return;
+      }
+      if (
+        update.viewportChanged ||
+        update.transactions.some((tr) => tr.effects.some((effect) => effect.is(htmlCleaned))) ||
+        (!update.docChanged && syntaxTree(update.startState) !== syntaxTree(update.state))
+      ) {
+        this.refreshVisible(update.view);
+        return;
+      }
+
+      if (update.docChanged) {
+        this.decorations = this.decorations.map(update.changes);
+        this.atomicRanges = this.atomicRanges.map(update.changes);
+      }
+      const spans = update.docChanged ? changedLineSpans(update) : [];
+      if (update.selectionSet || update.transactions.some(focusChanged)) {
+      const old = selectionSpans(update.startState).map(({ from, to }) => {
+        const start = update.changes.mapPos(from, 1);
+        const end = update.changes.mapPos(to, -1);
+        return { from: update.state.doc.lineAt(Math.min(start, update.state.doc.length)).from, to: update.state.doc.lineAt(Math.min(end, update.state.doc.length)).to };
+      });
+      spans.push(...old, ...selectionSpans(update.state));
+      }
+      this.refreshRanges(update.view, spans);
     }
-    redrawing = false;
-    destroyed = false;
+
     destroy() {
       this.destroyed = true;
     }
-    build(view: EditorView) {
+
+    private refreshVisible(view: EditorView) {
+      const built = this.build(view, view.visibleRanges);
+      this.decorations = built.decorations;
+      this.atomicRanges = built.atomic;
+    }
+
+    private refreshRanges(view: EditorView, ranges: Span[]) {
+      const spans = visibleSpans(ranges, view);
+      if (!spans.length) return;
+      const built = this.build(view, spans);
+      this.decorations = replaceRanges(this.decorations, built.decorations, spans, view.state.doc.length);
+      this.atomicRanges = replaceRanges(this.atomicRanges, built.atomic, spans, view.state.doc.length);
+    }
+
+    private build(view: EditorView, ranges: readonly Span[]) {
       const unsanitized: string[] = [];
-      const deco = buildDecorations(view.state, revealingSelection(view.state), view.visibleRanges, undefined, unsanitized);
+      const tree = ensureSyntaxTree(view.state, view.state.doc.length, 5000) ?? syntaxTree(view.state);
+      const built = buildDecorationSets(view.state, revealingSelection(view.state), ranges, tree, unsanitized, "inline");
       const sanitize = view.state.facet(previewHooks).sanitize;
       if (sanitize) {
         for (const fragment of unsanitized) {
@@ -643,17 +849,30 @@ const livePreviewPlugin = ViewPlugin.fromClass(
             this.redrawing = true;
             queueMicrotask(() => {
               this.redrawing = false;
-              if (!this.destroyed) view.dispatch({ effects: htmlCleaned.of(null) });
+              if (!this.destroyed && view.dom.isConnected) view.dispatch({ effects: htmlCleaned.of(null) });
             });
           });
         }
       }
-      return deco;
+      return built;
     }
+}
+
+export const livePreviewPlugin: ViewPlugin<LivePreviewPlugin> = ViewPlugin.fromClass(
+  LivePreviewPlugin,
+  {
+    decorations: (plugin) => plugin.decorations,
+    provide: () => EditorView.atomicRanges.of((view) => view.plugin(livePreviewPlugin)?.atomicRanges ?? Decoration.none),
   },
-  { decorations: (v) => v.decorations },
 );
 
 export function livePreview(): Extension {
-  return [focusTracking, livePreviewPlugin, EditorView.editorAttributes.of({ class: "cm-live-preview" })];
+  return [
+    focusTracking,
+    compositionTracking,
+    layoutField,
+    multilineField,
+    livePreviewPlugin,
+    EditorView.editorAttributes.of({ class: "cm-live-preview" }),
+  ];
 }
