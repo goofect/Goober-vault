@@ -499,7 +499,14 @@ the generated bindings. No raw SQL or formula source crosses the Host API.
 | `propertyPromote` | Note path, base revision, scope, field key, expected app-property heads | `SaveOutcome` | Stale note or catalog heads return conflict; a missing app value returns a catalog error | Markdown is saved before the app value is retired; if retirement fails, the copied Markdown value remains and the catalog value is retained for recovery. |
 | `propertyDemote` | Note path, base revision, scope, field key, expected app-property heads | `SaveOutcome` | Stale note or catalog heads return conflict; duplicate or missing Markdown values return `unsafe_patch` | The app value is recorded before Markdown is removed; if the Markdown patch fails, the app value remains available for recovery. |
 
+## Stage 4 open-session inspector Host API — implemented
+
+| Name | Input | Output | Errors | Guarantee |
+| --- | --- | --- | --- | --- |
+| `propertyPatchPreview` | Note path, base revision, LF-normalized open draft, file/block scope, declared field key, add/set/remove patch | `SourceEdit[]`, or `null` when the disk revision is stale | Missing note, invalid encoding, duplicate values, or unsafe spans return a typed host error | Rust prepares the property edit against the current draft without writing. The editor applies it to the canonical session, whose normal revision-checked save path preserves source bytes and records shared undo history. |
+
 ### Later round
 
 Not needed by the UI yet: `blockMoveDiscard`. The consumer's rules: `base` is a file
-revision, and inspector controls are disabled while the note is dirty.
+revision. Markdown property controls on an open note use its current session draft; catalog
+value edits and cross-store promote/demote still need a defined undo transaction rule.

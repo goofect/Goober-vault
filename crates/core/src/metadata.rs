@@ -13,7 +13,7 @@ use yaml_rust2::{Yaml, YamlLoader};
 use crate::catalog::{BlockFingerprint, Catalog};
 use crate::markdown::{Analysis, AnchorStatus, Block, analyze};
 use crate::note::{Revision, SaveOutcome};
-use crate::source_offset::{LineTerminator, SourceOffsetMap};
+use crate::source_offset::{LineTerminator, SourceEdit, SourceOffsetMap};
 use crate::vault::Vault;
 use crate::{Error, Result};
 
@@ -3272,6 +3272,63 @@ pub fn patch_property(
         .text()
         .ok_or_else(|| Error::InvalidEncoding(path.to_string()))?;
     catalog.refresh()?;
+    let prepared = prepare_property_patch_source(catalog, path, source, &target, key, &patch)?;
+    let outcome = vault.save_note(path, &prepared.text, base)?;
+    let mut identity_error = None;
+    if let (SaveOutcome::Saved { .. }, Some((block_id, ordinal, old))) =
+        (&outcome, prepared.identity)
+    {
+        let new_analysis = analyze(&prepared.text);
+        if let Some(new) = block_fingerprints(path, &prepared.text, &new_analysis).get(ordinal)
+            && *new != old
+        {
+            identity_error = catalog.transition_identity(&block_id, &old, new).err();
+        }
+    }
+    Ok(Edit {
+        outcome,
+        identity_error,
+    })
+}
+
+/// Prepares the same revision-checked property patch for an open editor session. The
+/// returned coordinates apply to the supplied LF editor document; writing still goes
+/// through `save_note_edits`, which checks the base revision and maps them to exact bytes.
+#[allow(clippy::too_many_arguments)]
+pub fn preview_property_patch(
+    vault: &Vault,
+    catalog: &Catalog,
+    path: &str,
+    base: &Revision,
+    source: &str,
+    target: PropertyTarget,
+    key: &str,
+    patch: PropertyPatch,
+) -> Result<Option<Vec<SourceEdit>>> {
+    let file = vault.read_note(path)?;
+    if file.revision.hash != base.hash {
+        return Ok(None);
+    }
+    catalog.refresh()?;
+    let prepared = prepare_property_patch_source(catalog, path, source, &target, key, &patch)?;
+    Ok(Some(
+        single_editor_edit(source, &prepared.text).map_or_else(Vec::new, |edit| vec![edit]),
+    ))
+}
+
+struct PreparedPropertyPatch {
+    text: String,
+    identity: Option<(String, usize, BlockFingerprint)>,
+}
+
+fn prepare_property_patch_source(
+    catalog: &Catalog,
+    path: &str,
+    source: &str,
+    target: &PropertyTarget,
+    key: &str,
+    patch: &PropertyPatch,
+) -> Result<PreparedPropertyPatch> {
     let analysis = analyze(source);
     let fingerprints = block_fingerprints(path, source, &analysis);
     let mut raw_ids = catalog.identities_or_provisional(&fingerprints)?;
@@ -3303,38 +3360,59 @@ pub fn patch_property(
         .iter()
         .map(|id| catalog.resolve_identity(id))
         .collect::<Result<Vec<_>>>()?;
-    let old_fingerprint = target_ordinal.and_then(|i| fingerprints.get(i).cloned());
+    let identity = target_ordinal.and_then(|ordinal| {
+        fingerprints
+            .get(ordinal)
+            .cloned()
+            .map(|old| (block_ids[ordinal].clone(), ordinal, old))
+    });
     let resolved_target = match target_ordinal {
         None => PropertyTarget::File,
         Some(ordinal) => PropertyTarget::Block(block_ids[ordinal].clone()),
     };
     let metadata = extract_properties(source, &analysis, &block_ids);
-    let edited = patch_source(
+    let text = patch_source(
         source,
         &analysis,
         &block_ids,
         &metadata,
         &resolved_target,
         key,
-        &patch,
+        patch,
     )?;
-    let outcome = vault.save_note(path, &edited, base)?;
-    let mut identity_error = None;
-    if let (SaveOutcome::Saved { .. }, Some(ordinal), Some(old)) =
-        (&outcome, target_ordinal, old_fingerprint)
-    {
-        let new_analysis = analyze(&edited);
-        if let Some(new) = block_fingerprints(path, &edited, &new_analysis).get(ordinal)
-            && *new != old
-        {
-            identity_error = catalog
-                .transition_identity(&block_ids[ordinal], &old, new)
-                .err();
-        }
+    Ok(PreparedPropertyPatch { text, identity })
+}
+
+fn single_editor_edit(before: &str, after: &str) -> Option<SourceEdit> {
+    if before == after {
+        return None;
     }
-    Ok(Edit {
-        outcome,
-        identity_error,
+    let left: Vec<char> = before.chars().collect();
+    let right: Vec<char> = after.chars().collect();
+    let mut prefix = 0;
+    while prefix < left.len() && prefix < right.len() && left[prefix] == right[prefix] {
+        prefix += 1;
+    }
+    let mut suffix = 0;
+    while suffix < left.len() - prefix
+        && suffix < right.len() - prefix
+        && left[left.len() - suffix - 1] == right[right.len() - suffix - 1]
+    {
+        suffix += 1;
+    }
+    let from = left[..prefix]
+        .iter()
+        .map(|ch| ch.len_utf16())
+        .sum::<usize>();
+    let to = before.encode_utf16().count()
+        - left[left.len() - suffix..]
+            .iter()
+            .map(|ch| ch.len_utf16())
+            .sum::<usize>();
+    Some(SourceEdit {
+        from: u32::try_from(from).ok()?,
+        to: u32::try_from(to).ok()?,
+        insert: right[prefix..right.len() - suffix].iter().collect(),
     })
 }
 
@@ -4470,6 +4548,62 @@ mod tests {
         .unwrap()
         .outcome;
         assert!(matches!(stale, SaveOutcome::Conflict { .. }));
+    }
+
+    #[test]
+    fn preview_property_patch_targets_the_open_draft_and_returns_utf16_edits_without_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("A.md"),
+            "---\ntitle: \"🛰️\"\nfield_text: 'Old' # keep\n---\nBody",
+        )
+        .unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let file = vault.read_note("A.md").unwrap();
+        let local = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(dir.path(), &local.path().join("device.json")).unwrap();
+        let draft = file.text().unwrap().replace("Body", "😀 draft");
+
+        let edits = preview_property_patch(
+            &vault,
+            &catalog,
+            "A.md",
+            &file.revision,
+            &draft,
+            PropertyTarget::File,
+            "field_text",
+            PropertyPatch::Set(Value::String("New".into())),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(edits.len(), 1);
+        assert_eq!(
+            edits[0].from,
+            "---\ntitle: \"🛰️\"\nfield_text: ".encode_utf16().count() as u32
+        );
+        let updated = crate::source_offset::apply_editor_batches(&draft, &[edits]).unwrap();
+        assert!(updated.contains("field_text: New # keep"));
+        assert!(updated.ends_with("😀 draft"));
+        assert_eq!(
+            fs::read_to_string(dir.path().join("A.md")).unwrap(),
+            file.text().unwrap()
+        );
+
+        fs::write(dir.path().join("A.md"), "changed on disk").unwrap();
+        assert!(
+            preview_property_patch(
+                &vault,
+                &catalog,
+                "A.md",
+                &file.revision,
+                &draft,
+                PropertyTarget::File,
+                "field_text",
+                PropertyPatch::Set(Value::String("Other".into())),
+            )
+            .unwrap()
+            .is_none()
+        );
     }
 
     #[test]

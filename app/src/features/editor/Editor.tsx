@@ -13,6 +13,7 @@ import { LiveSync, type LiveBackend } from "./liveSync";
 import { host } from "../../host";
 import { PropertyInspector } from "./PropertyInspector";
 import { mountLiveMirror } from "./mirror";
+import { ThreeWayCompare } from "./ThreeWayCompare";
 
 export interface EditorProps {
   path: string;
@@ -137,7 +138,7 @@ export function Editor(props: EditorProps) {
   function makeBuffer(): EditorBuffer {
     return {
       getText: () => view!.state.doc.toString(),
-      replaceText(text, separator) {
+      replaceText(text, separator, origin = "external") {
         const v = view!;
         // CodeMirror sees normalized LF text; Rust preserves the source's actual endings.
         v.dispatch({ effects: lineSeparator.reconfigure(EditorState.lineSeparator.of(separator)) });
@@ -145,7 +146,11 @@ export function Editor(props: EditorProps) {
         v.dispatch({
           changes: { from: 0, to: v.state.doc.length, insert: text },
           selection: { anchor: head },
-          annotations: [fromDisk.of(true), Transaction.addToHistory.of(false)],
+          annotations: [
+            fromDisk.of(true),
+            sessionChange.of({ source: session()?.path() ?? props.path, origin }),
+            Transaction.addToHistory.of(false),
+          ],
         });
       },
       applyEdits(edits, change) {
@@ -331,7 +336,21 @@ export function Editor(props: EditorProps) {
           path={session()?.path() ?? props.path}
           line={cursorPosition()?.line ?? null}
           indexVersion={props.indexVersion ?? 0}
-          disabled={() => session()?.status().kind !== "clean"}
+          disabled={() => {
+            const kind = session()?.status().kind;
+            return kind === undefined || kind === "loading" || kind === "saving" || kind === "read_only" || kind === "conflict" || kind === "error";
+          }}
+          applyMarkdownPatch={async (target, key, patch, expectedRevision) => {
+            const current = session();
+            const base = current?.baseRevision;
+            if (!current || !base) return false;
+            if (base.hash !== expectedRevision.hash) return false;
+            const source = current.text;
+            const generation = current.generation;
+            const edits = await host.propertyPatchPreview(current.path(), base, source, target, key, patch);
+            if (edits === null) return false;
+            return current.applySessionEditsIfCurrent(edits, "inspector", source, generation);
+          }}
         />
       </details>
 
@@ -361,20 +380,15 @@ export function Editor(props: EditorProps) {
                   <button class="editor-action" data-kind="danger" onClick={() => void session()?.keepMine()}>
                     Keep mine and overwrite
                   </button>
-                  <Show
-                    when={session()?.diskText() == null}
-                    fallback={<button class="editor-action" data-kind="link" onClick={() => session()?.hideDisk()}>Hide disk version</button>}
-                  >
-                    <button class="editor-action" data-kind="link" onClick={() => void session()?.showDisk()}>Compare</button>
-                  </Show>
                 </div>
+                <Show when={session()}>{(current) => <ThreeWayCompare session={current()} />}</Show>
               </Match>
             </Switch>
           </div>
         )}
       </Show>
 
-      <div class="editor-panes" data-compare={session()?.diskText() != null ? "" : undefined}>
+      <div class="editor-panes">
         <div class="editor-scroll">
           <input
             ref={title}
@@ -396,14 +410,6 @@ export function Editor(props: EditorProps) {
           <div class="editor-surface" ref={surface} />
           {props.footer}
         </div>
-        <Show when={session()?.diskText()}>
-          {(text) => (
-            <aside class="editor-compare" aria-label="Version on disk">
-              <header class="editor-compare-title">On disk</header>
-              <pre class="editor-compare-text">{text()}</pre>
-            </aside>
-          )}
-        </Show>
       </div>
     </section>
   );

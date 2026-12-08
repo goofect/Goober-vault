@@ -275,6 +275,114 @@ describe("EditorSession", () => {
     expect(second.text).toBe("hello!");
   });
 
+  it("records inspector and task edits in the shared session history", async () => {
+    const disk = new FakeDisk();
+    let s!: EditorSession;
+    const first = new FakeBuffer(() => s);
+    const second = new FakeBuffer(() => s);
+    s = new EditorSession("vault-a", "Note.md", disk, 1000);
+    s.attachBuffer(first);
+    s.attachBuffer(second);
+    await s.load();
+
+    s.applySessionEdits([{ from: 0, to: 5, insert: "entry" }], "inspector");
+    expect(first.text).toBe("entry");
+    expect(second.text).toBe("entry");
+    expect(s.undo()).toBe(true);
+    expect(first.text).toBe("hello");
+    expect(second.text).toBe("hello");
+    expect(s.redo()).toBe(true);
+    expect(first.text).toBe("entry");
+
+    s.applySessionEdits([{ from: 0, to: 5, insert: "item!" }], "task");
+    expect(first.text).toBe("item!");
+    expect(s.undo()).toBe(true);
+    expect(first.text).toBe("entry");
+  });
+
+  it("compares base, draft and disk, then saves only a confirmed merge against disk", async () => {
+    const disk = new FakeDisk();
+    disk.text = "first\nsecond\nthird\n";
+    let s!: EditorSession;
+    const first = new FakeBuffer(() => s);
+    const second = new FakeBuffer(() => s);
+    s = new EditorSession("vault-a", "Note.md", disk, 1000);
+    s.attachBuffer(first);
+    s.attachBuffer(second);
+    await s.load();
+
+    first.apply([{ from: 0, to: 5, insert: "FIRST" }]);
+    disk.external("first\nsecond\nTHIRD\n");
+    await s.handleEvent({ type: "file_changed", path: "Note.md", revision: rev(disk.hash) });
+    const snapshot = await s.conflictSnapshot();
+    expect(snapshot).toMatchObject({
+      base: "first\nsecond\nthird\n",
+      draft: "FIRST\nsecond\nthird\n",
+      disk: "first\nsecond\nTHIRD\n",
+    });
+    expect(first.text).toBe(snapshot.draft);
+    expect(second.text).toBe(snapshot.draft);
+
+    expect(await s.applyConflictCompare(snapshot, "FIRST\nsecond\nTHIRD\n")).toBe("saved");
+    expect(disk.text).toBe("FIRST\nsecond\nTHIRD\n");
+    expect(first.text).toBe(disk.text);
+    expect(second.text).toBe(disk.text);
+    expect(s.status().kind).toBe("clean");
+  });
+
+  it("rejects a compare result when either the draft or disk moved on", async () => {
+    const { disk, buf, s } = setup();
+    await s.load();
+    buf.type(" mine");
+    disk.external("theirs");
+    await s.handleEvent({ type: "file_changed", path: "Note.md", revision: rev(disk.hash) });
+    const draftSnapshot = await s.conflictSnapshot();
+    buf.type(" later");
+    expect(await s.applyConflictCompare(draftSnapshot, "chosen")).toBe("stale_draft");
+    expect(disk.text).toBe("theirs");
+
+    const diskSnapshot = await s.conflictSnapshot();
+    disk.external("newer disk");
+    expect(await s.applyConflictCompare(diskSnapshot, "chosen")).toBe("stale_disk");
+    expect(buf.text).toBe("hello mine later");
+    expect(disk.text).toBe("newer disk");
+  });
+
+  it("applies clean CLI patches to every view without keeping undo history", async () => {
+    const disk = new FakeDisk();
+    let s!: EditorSession;
+    const first = new FakeBuffer(() => s);
+    const second = new FakeBuffer(() => s);
+    s = new EditorSession("vault-a", "Note.md", disk, 1000);
+    s.attachBuffer(first);
+    s.attachBuffer(second);
+    await s.load();
+    first.type("!");
+    await s.save();
+    expect(s.status().kind).toBe("clean");
+
+    await s.applyCliPatch([[{ from: 5, to: 6, insert: "?" }]]);
+    expect(disk.text).toBe("hello?");
+    expect(first.text).toBe("hello?");
+    expect(second.text).toBe("hello?");
+    expect(s.undo()).toBe(false);
+  });
+
+  it("rejects a CLI patch for a dirty session and reports a stale clean patch", async () => {
+    const { disk, buf, s } = setup();
+    await s.load();
+    buf.type(" mine");
+    await expect(s.applyCliPatch([[{ from: 0, to: 1, insert: "H" }]]))
+      .rejects.toMatchObject({ code: "session_dirty" });
+    expect(disk.text).toBe("hello");
+
+    await s.save();
+    disk.external("changed elsewhere");
+    await expect(s.applyCliPatch([[{ from: 0, to: 1, insert: "H" }]]))
+      .rejects.toThrow("conflicted with a newer disk revision");
+    expect(disk.text).toBe("changed elsewhere");
+  });
+
   it("asks the disk when a save fails with an error that does not say the file is gone", async () => {
     const { disk, buf, s } = setup();
     await s.load();

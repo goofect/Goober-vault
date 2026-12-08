@@ -11,7 +11,7 @@
 // (properties, tables, math blocks) are in blocks.ts.
 
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
-import { type EditorState, type Extension, Facet, type Range, StateEffect, StateField } from "@codemirror/state";
+import { type EditorState, type Extension, Facet, type Range, StateEffect, StateField, Transaction } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
 import type { SyntaxNode, Tree } from "@lezer/common";
 import { renderMath } from "./math";
@@ -148,7 +148,10 @@ class CheckboxWidget extends WidgetType {
       const at = view.posAtDOM(box);
       const marker = view.state.sliceDoc(at, at + 3);
       if (!/^\[[ xX]\]$/.test(marker)) return;
-      view.dispatch({ changes: { from: at + 1, to: at + 2, insert: marker[1] === " " ? "x" : " " } });
+      view.dispatch({
+        changes: { from: at + 1, to: at + 2, insert: marker[1] === " " ? "x" : " " },
+        annotations: Transaction.userEvent.of("task.toggle"),
+      });
     });
     return box;
   }

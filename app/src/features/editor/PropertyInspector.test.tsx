@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const host = vi.hoisted(() => ({
   propertyInspector: vi.fn(),
-  propertyPatch: vi.fn(),
   propertyPromote: vi.fn(),
   propertyDemote: vi.fn(),
   appProperty: vi.fn(),
@@ -16,6 +15,8 @@ vi.mock("../../host", () => ({
 }));
 
 import { PropertyInspector } from "./PropertyInspector";
+
+const applyMarkdownPatch = vi.fn();
 
 const revision = { size: 10, mtime_ms: 1, hash: "base" };
 const target = { scope: "block", block_id: "b2" } as const;
@@ -44,14 +45,14 @@ let dispose: (() => void) | undefined;
 async function mount(disabled = false) {
   root = document.createElement("div");
   document.body.append(root);
-  dispose = render(() => <PropertyInspector path="A.md" line={8} indexVersion={1} disabled={() => disabled} />, root);
+  dispose = render(() => <PropertyInspector path="A.md" line={8} indexVersion={1} disabled={() => disabled} applyMarkdownPatch={applyMarkdownPatch} />, root);
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
   host.propertyInspector.mockResolvedValue(snapshot);
-  host.propertyPatch.mockResolvedValue({ outcome: "saved", revision });
+  applyMarkdownPatch.mockResolvedValue(true);
 });
 afterEach(() => {
   dispose?.();
@@ -77,17 +78,16 @@ describe("PropertyInspector", () => {
     add.value = "fixture_field";
     add.dispatchEvent(new Event("change", { bubbles: true }));
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(host.propertyPatch).toHaveBeenCalledWith(
-      "A.md",
-      revision,
+    expect(applyMarkdownPatch).toHaveBeenCalledWith(
       target,
       "fixture_field",
       { kind: "add", value: 3 },
+      revision,
     );
   });
 
   it("shows a host error's message, not the error object", async () => {
-    host.propertyPatch.mockRejectedValue({ code: "unsafe_patch", message: "This value cannot be patched." });
+    applyMarkdownPatch.mockRejectedValue({ code: "unsafe_patch", message: "This value cannot be patched." });
     await mount();
     const add = root.querySelector<HTMLSelectElement>('[aria-label="Add property"]')!;
     add.value = "fixture_field";
@@ -96,10 +96,20 @@ describe("PropertyInspector", () => {
     expect(root.querySelector(".property-inspector-message")!.textContent).toBe("This value cannot be patched.");
   });
 
+  it("routes edits while the open note is dirty through its session callback", async () => {
+    await mount(false);
+    const add = root.querySelector<HTMLSelectElement>('[aria-label="Add property"]')!;
+    add.value = "fixture_field";
+    add.dispatchEvent(new Event("change", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(applyMarkdownPatch).toHaveBeenCalledTimes(1);
+    expect(host.propertyInspector).toHaveBeenCalledTimes(1);
+  });
+
   it("disables controls while the editor has unsaved changes", async () => {
     await mount(true);
     expect(root.querySelector<HTMLInputElement>('[aria-label="field_text"]')!.disabled).toBe(true);
     expect(root.querySelector<HTMLSelectElement>('[aria-label="Add property"]')!.disabled).toBe(true);
-    expect(host.propertyPatch).not.toHaveBeenCalled();
+    expect(applyMarkdownPatch).not.toHaveBeenCalled();
   });
 });

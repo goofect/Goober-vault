@@ -40,13 +40,13 @@ export type EditorStatus =
 export interface EditorBuffer {
   getText(): string;
   /** Replaces the LF-normalized editor document. Must not be reported through noteEdit(). */
-  replaceText(text: string, lineSeparator: string): void;
+  replaceText(text: string, lineSeparator: string, origin?: "cli" | "external"): void;
   /** Applies a session transaction to this view without recording view-local history. */
   applyEdits(edits: SourceEdit[], change?: { source: string; origin: SessionTransactionOrigin }): void;
   setReadOnly(readOnly: boolean): void;
 }
 
-export type SessionTransactionOrigin = "editor" | "inspector" | "task" | "cli" | "external";
+export type SessionTransactionOrigin = "editor" | "inspector" | "task" | "merge" | "cli" | "external";
 
 /** ChangeSets identify their source note and the action that produced them (W7). */
 export const sessionChange = Annotation.define<{ source: string; origin: SessionTransactionOrigin }>();
@@ -54,6 +54,21 @@ export const sessionChange = Annotation.define<{ source: string; origin: Session
 export const fromSession = Annotation.define<boolean>();
 
 export const AUTOSAVE_MS = 1500;
+
+export interface ConflictSnapshot {
+  base: string;
+  draft: string;
+  disk: string;
+  diskRevision: Revision;
+  generation: number;
+}
+
+export type CompareApplyResult = "saved" | "stale_draft" | "stale_disk" | "save_failed" | "not_conflicted";
+
+export class SessionDirtyError extends Error {
+  readonly code = "session_dirty";
+  constructor() { super("The open note has unsaved changes or a conflict."); }
+}
 
 function errorMessage(e: unknown): string {
   return e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : String(e);
@@ -84,6 +99,7 @@ export class EditorSession {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
   private sourceLineSeparator = "\n";
+  private cliPatchPending = false;
 
   constructor(
     readonly vaultKey: string,
@@ -127,6 +143,8 @@ export class EditorSession {
     return this.base;
   }
 
+  get generation(): number { return this.editGen; }
+
   async load(): Promise<void> {
     this.setStatus({ kind: "loading" });
     try {
@@ -145,18 +163,20 @@ export class EditorSession {
     selection?: EditorSelection,
     userEvent?: string,
   ): void {
+    if (this.cliPatchPending) return;
     this.editGen++;
     if (edits) this.pendingEdits.push(edits);
     else this.untrackedEditGen = this.editGen;
     if (edits) {
       const changes = ChangeSet.of(edits, this.state.doc.length);
-      const annotations = [sessionChange.of({ source: this.path(), origin: "editor" as const })];
+      const origin = userEvent === "task.toggle" ? "task" as const : "editor" as const;
+      const annotations = [sessionChange.of({ source: this.path(), origin })];
       this.state = this.state.update({
         changes,
         selection,
         annotations: userEvent ? [...annotations, Transaction.userEvent.of(userEvent)] : annotations,
       }).state;
-      const change = { source: this.path(), origin: "editor" as const };
+      const change = { source: this.path(), origin };
       for (const buffer of this.buffers) if (buffer !== source) buffer.applyEdits(edits, change);
     }
     if (this.live) {
@@ -197,6 +217,10 @@ export class EditorSession {
       return;
     }
     if (!("path" in e) || e.path !== this.path()) return;
+    if (this.cliPatchPending) {
+      this.deferred.push(e);
+      return;
+    }
     if (this.inFlight) {
       this.deferred.push(e);
       return;
@@ -269,6 +293,115 @@ export class EditorSession {
     this.setDiskText(null);
   }
 
+  /** Reads all three versions without changing the session or its buffers. */
+  async conflictSnapshot(): Promise<ConflictSnapshot> {
+    if (!this.baseSource || !this.base || this.status().kind !== "conflict") {
+      throw new Error("There is no open note conflict to compare.");
+    }
+    const generation = this.editGen;
+    const base = editorTextOf(this.baseSource);
+    const draft = this.text;
+    const doc = await this.backend.read(this.path());
+    if (doc.lossy) throw new Error("The file on disk is not valid UTF-8 and cannot be compared safely.");
+    this.setDiskText(editorTextOf(doc.text));
+    return {
+      base,
+      draft,
+      disk: editorTextOf(doc.text),
+      diskRevision: doc.revision,
+      generation,
+    };
+  }
+
+  /** Applies a confirmed three-way result only if the compared draft and disk are still
+   *  current. It rebases the selected text on the disk revision and uses the normal
+   *  revision-checked save path. */
+  async applyConflictCompare(snapshot: ConflictSnapshot, mergedText: string): Promise<CompareApplyResult> {
+    if (this.status().kind !== "conflict") return "not_conflicted";
+    if (snapshot.generation !== this.editGen || snapshot.draft !== this.text) return "stale_draft";
+    const doc = await this.backend.read(this.path());
+    if (snapshot.generation !== this.editGen || snapshot.draft !== this.text) return "stale_draft";
+    if (doc.lossy) throw new Error("The file on disk is not valid UTF-8 and cannot be compared safely.");
+    if (doc.revision.hash !== snapshot.diskRevision.hash) {
+      this.setDiskText(editorTextOf(doc.text));
+      this.conflict("changed_on_disk", doc.revision);
+      return "stale_disk";
+    }
+
+    const diskText = editorTextOf(doc.text);
+    const edit = oneEditorEdit(diskText, mergedText);
+    this.base = doc.revision;
+    this.baseSource = doc.text;
+    this.pendingEdits = [];
+    this.untrackedEditGen = 0;
+    this.sourceLineSeparator = lineSeparatorOf(doc.text);
+    this.resetState(diskText);
+    this.broadcastText("external");
+    for (const buffer of this.buffers) buffer.setReadOnly(false);
+    this.savedGen = this.editGen;
+    this.setDiskText(null);
+    this.setStatus({ kind: "clean" });
+    void this.live?.reset(doc.text);
+    if (edit) this.applySessionEdits([edit], "merge");
+    await this.save();
+    const status = this.status();
+    return status.kind === "clean" ? "saved" : status.kind === "conflict" ? "stale_disk" : "save_failed";
+  }
+
+  /** Receives a CLI patch for a clean, open note. The disk compare-and-swap is still
+   *  authoritative; a successful patch reloads every view and resets shared undo. */
+  async applyCliPatch(batches: SourceEdit[][]): Promise<void> {
+    if (this.inFlight) await this.inFlight;
+    if (this.dirty || this.status().kind !== "clean" || !this.base || !this.baseSource) {
+      throw new SessionDirtyError();
+    }
+    if (batches.every((batch) => batch.length === 0)) return;
+
+    const generation = this.editGen;
+    const path = this.path();
+    const base = this.base;
+    const source = await this.backend.applyEdits(this.baseSource, batches);
+    if (this.editGen !== generation || this.dirty || this.status().kind !== "clean") {
+      throw new SessionDirtyError();
+    }
+
+    this.cliPatchPending = true;
+    this.setStatus({ kind: "saving" });
+    for (const buffer of this.buffers) buffer.setReadOnly(true);
+    let applied = false;
+    let failure: unknown;
+    const attempt = (async () => {
+      try {
+        const outcome = await this.backend.saveEdits(path, batches, base);
+        if (outcome.outcome === "conflict") {
+          this.conflict("changed_on_disk", outcome.disk);
+          failure = new Error("The CLI patch conflicted with a newer disk revision.");
+          return;
+        }
+        this.adoptDisk(source, outcome.revision, true, false, "cli");
+        applied = true;
+      } catch (error) {
+        failure = error;
+        this.fail(error);
+      } finally {
+        this.cliPatchPending = false;
+        if (this.status().kind === "error" || this.status().kind === "conflict") {
+          for (const buffer of this.buffers) buffer.setReadOnly(false);
+        }
+      }
+    })();
+    this.inFlight = attempt.then(async () => {
+      this.inFlight = null;
+      for (const event of this.deferred.splice(0)) await this.handleEvent(event);
+      if (this.saveAgain) {
+        this.saveAgain = false;
+        await this.save();
+      }
+    });
+    await this.inFlight;
+    if (!applied) throw failure ?? new Error("The CLI patch could not be applied.");
+  }
+
   /** Detaches from the view, flushes a pending save, and returns the text that is still
    *  not on disk (a conflict, or a failed save), or null when everything was saved.
    *  The view moves on to the next note at once, so every later save and reload works on
@@ -303,14 +436,20 @@ export class EditorSession {
     return true;
   }
 
-  private adoptDisk(text: string, revision: Revision, utf8: boolean, vaultReadOnly = false): void {
+  private adoptDisk(
+    text: string,
+    revision: Revision,
+    utf8: boolean,
+    vaultReadOnly = false,
+    origin: "cli" | "external" = "external",
+  ): void {
     const readOnly: ReadOnlyReason | null = !utf8 ? "not_utf8" : vaultReadOnly ? "vault_read_only" : null;
     this.baseSource = text;
     this.pendingEdits = [];
     this.untrackedEditGen = 0;
     this.sourceLineSeparator = lineSeparatorOf(text);
     this.resetState(text);
-    this.broadcastText();
+    this.broadcastText(origin);
     for (const buffer of this.buffers) buffer.setReadOnly(readOnly !== null);
     if (utf8) void this.live?.reset(text);
     this.base = revision;
@@ -419,7 +558,7 @@ export class EditorSession {
 
   /** Inspector and task transactions enter the same history as typing. */
   applySessionEdits(edits: SourceEdit[], origin: Exclude<SessionTransactionOrigin, "editor" | "external" | "cli">): void {
-    if (edits.length === 0) return;
+    if (edits.length === 0 || this.cliPatchPending) return;
     this.editGen++;
     this.pendingEdits.push(edits);
     const changes = ChangeSet.of(edits, this.state.doc.length);
@@ -437,8 +576,19 @@ export class EditorSession {
     }
   }
 
-  undo(): boolean { return this.runHistory(undo); }
-  redo(): boolean { return this.runHistory(redo); }
+  applySessionEditsIfCurrent(
+    edits: SourceEdit[],
+    origin: Exclude<SessionTransactionOrigin, "editor" | "external" | "cli">,
+    expectedText: string,
+    expectedGeneration: number,
+  ): boolean {
+    if (this.cliPatchPending || this.text !== expectedText || this.editGen !== expectedGeneration || this.status().kind === "conflict") return false;
+    this.applySessionEdits(edits, origin);
+    return true;
+  }
+
+  undo(): boolean { return !this.cliPatchPending && this.runHistory(undo); }
+  redo(): boolean { return !this.cliPatchPending && this.runHistory(redo); }
 
   private runHistory(command: StateCommand): boolean {
     let ran = false;
@@ -474,9 +624,29 @@ export class EditorSession {
     this.state = EditorState.create({ doc: editorTextOf(source), extensions: [history()] });
   }
 
-  private broadcastText(): void {
-    for (const buffer of this.buffers) buffer.replaceText(this.text, this.sourceLineSeparator);
+  private broadcastText(origin: "cli" | "external" = "external"): void {
+    for (const buffer of this.buffers) buffer.replaceText(this.text, this.sourceLineSeparator, origin);
   }
+}
+
+function oneEditorEdit(before: string, after: string): SourceEdit | null {
+  if (before === after) return null;
+  const left = Array.from(before);
+  const right = Array.from(after);
+  let prefix = 0;
+  while (prefix < left.length && prefix < right.length && left[prefix] === right[prefix]) prefix++;
+  let suffix = 0;
+  while (
+    suffix < left.length - prefix && suffix < right.length - prefix &&
+    left[left.length - suffix - 1] === right[right.length - suffix - 1]
+  ) suffix++;
+  const from = left.slice(0, prefix).join("").length;
+  const to = before.length - left.slice(left.length - suffix).join("").length;
+  return {
+    from,
+    to,
+    insert: right.slice(prefix, right.length - suffix).join(""),
+  };
 }
 
 function lineSeparatorOf(source: string): string {

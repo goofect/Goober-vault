@@ -806,6 +806,23 @@ async fn property_patch(
 }
 
 #[tauri::command]
+async fn property_patch_preview(
+    path: String,
+    base: Revision,
+    source: String,
+    target: PropertyTarget,
+    key: String,
+    patch: PropertyPatch,
+    state: State<'_, AppState>,
+) -> HostResult<Option<Vec<SourceEdit>>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || {
+        session.preview_property_patch(&path, &base, &source, target, &key, patch)
+    })
+    .await??)
+}
+
+#[tauri::command]
 async fn property_promote(
     path: String,
     base: Revision,
@@ -1641,6 +1658,7 @@ pub fn run(started: Instant) {
             property_app_set,
             property_app_resolve,
             property_patch,
+            property_patch_preview,
             property_promote,
             property_demote,
             task_toggle,
