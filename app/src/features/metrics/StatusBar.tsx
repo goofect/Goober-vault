@@ -3,7 +3,7 @@ import { cursorPosition, parkedPaths } from "../editor";
 import { CatalogStatus } from "../catalog";
 import { UndoIcon } from "../icons";
 import { lastRename, undoRename } from "../file-tree/actions";
-import { chooseDataFolder, openUnsaved, refreshMetrics, state } from "../../state/vault";
+import { chooseDataFolder, openUnsaved, refreshMetrics, refreshReadOnly, state } from "../../state/vault";
 import type { Diagnostic } from "../../host";
 
 const ms = (n: number) => `${n < 10 ? n.toFixed(1) : Math.round(n)} ms`;
@@ -41,7 +41,11 @@ export function StatusBar() {
       <Show when={state.readOnly && state.info}>
         <span class="status-error" role="alert">
           Read-only: no local folder can hold this vault's index and drafts, so nothing is saved.
+          Changes made outside the app still show.
         </span>
+        <button class="link-button" onClick={() => void refreshReadOnly()}>
+          Refresh
+        </button>
         <button class="link-button" onClick={() => void chooseDataFolder()}>
           Choose a local folder
         </button>

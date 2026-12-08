@@ -343,6 +343,14 @@ async fn index_location_set(
     Ok(())
 }
 
+/// Rescans the open vault's files. In a read-only vault this is the Refresh action, a
+/// full in-memory rescan (D69).
+#[tauri::command]
+fn vault_refresh(state: State<'_, AppState>) -> HostResult<()> {
+    state.session()?.reconcile();
+    Ok(())
+}
+
 #[tauri::command]
 async fn vault_open(
     path: String,
@@ -1587,6 +1595,7 @@ pub fn run(started: Instant) {
             vault_backup_workspace,
             vault_restore_drafts,
             index_location_set,
+            vault_refresh,
             folder_create,
             path_rename,
             rename_undo,
