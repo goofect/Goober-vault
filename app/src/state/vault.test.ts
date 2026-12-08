@@ -14,6 +14,7 @@ vi.mock("./lifecycle", () => ({
 }));
 
 const info = { root: "/vaults/Alpha" };
+const opened = { info, vaultKey: "vault-a", readOnly: false };
 const failure = (code: string, message: string) => ({ code, message });
 const needsFolder = () => failure("index_location_needed", "The folder cannot be used.");
 
@@ -31,7 +32,7 @@ beforeEach(() => {
 describe("opening a vault", () => {
   it("offers a local folder when the default cannot be used, remembers it, and retries", async () => {
     const { openFolder, state } = await load();
-    host.vaultOpen.mockRejectedValueOnce(needsFolder()).mockResolvedValueOnce({ info, readOnly: false });
+    host.vaultOpen.mockRejectedValueOnce(needsFolder()).mockResolvedValueOnce(opened);
     host.pickFolder.mockResolvedValue("/local/data");
     await openFolder("/vaults/Alpha");
     expect(host.indexLocationSet).toHaveBeenCalledWith("/local/data", "/vaults/Alpha");
@@ -44,9 +45,9 @@ describe("opening a vault", () => {
     const { openFolder, state } = await load();
     host.vaultOpen
       .mockRejectedValueOnce(needsFolder())
-      .mockResolvedValueOnce({ info, readOnly: true })
+      .mockResolvedValueOnce({ ...opened, readOnly: true })
       .mockRejectedValueOnce(needsFolder())
-      .mockResolvedValueOnce({ info, readOnly: true });
+      .mockResolvedValueOnce({ ...opened, readOnly: true });
     host.pickFolder.mockResolvedValue(null);
     await openFolder("/vaults/Alpha");
     expect(host.vaultOpen).toHaveBeenLastCalledWith("/vaults/Alpha", { readOnly: true });
@@ -60,7 +61,7 @@ describe("opening a vault", () => {
 
   it("opens read-only with a notice when the chosen folder cannot be used either", async () => {
     const { openFolder, state } = await load();
-    host.vaultOpen.mockRejectedValueOnce(needsFolder()).mockResolvedValueOnce({ info, readOnly: true });
+    host.vaultOpen.mockRejectedValueOnce(needsFolder()).mockResolvedValueOnce({ ...opened, readOnly: true });
     host.pickFolder.mockResolvedValue("/vaults/Alpha/inside");
     host.indexLocationSet.mockRejectedValueOnce(failure("index_location_needed", "Inside the vault."));
     await openFolder("/vaults/Alpha");
@@ -73,7 +74,7 @@ describe("opening a vault", () => {
     const { openFolder } = await load();
     host.vaultOpen
       .mockRejectedValueOnce(failure("duplicate_vault_id", "Same vault identity as /vaults/Alpha."))
-      .mockResolvedValueOnce({ info, readOnly: false });
+      .mockResolvedValueOnce(opened);
     host.askCopyOrMove.mockResolvedValue("copy");
     await openFolder("/vaults/Alpha copy");
     expect(host.vaultOpen).toHaveBeenLastCalledWith("/vaults/Alpha copy", { duplicate: "copy" });

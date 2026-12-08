@@ -39,13 +39,13 @@ describe("vault generations", () => {
     const deliver = (generation: number, event: unknown) => channels.at(-1)!.onmessage({ generation, event });
 
     const opening = host.vaultOpen("/one");
-    await answer("vault_open", { info, generation: 1 });
+    await answer("vault_open", { info, vault_key: "vault-a", generation: 1 });
     await opening;
 
     deliver(1, "one");
     const search = host.search("x");
     const reopening = host.vaultOpen("/two");
-    await answer("vault_open", { info, generation: 2 });
+    await answer("vault_open", { info, vault_key: "vault-b", generation: 2 });
     await reopening;
     await answer("search", []);
     await expect(search).rejects.toMatchObject({ code: "vault_changed" });

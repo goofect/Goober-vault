@@ -13,6 +13,8 @@
 //   saved (a conflict) is handed back by close() so it can be restored, never dropped.
 
 import { createSignal, type Accessor } from "solid-js";
+import { redo, undo, history } from "@codemirror/commands";
+import { Annotation, ChangeSet, EditorState, Transaction, type EditorSelection, type StateCommand } from "@codemirror/state";
 import type { SourceEdit, VaultEvent } from "../../host/types";
 import { hostErrorCode, NOT_FOUND_CODES, type EditorBackend, type Revision } from "./contract";
 import type { LiveSync } from "./liveSync";
@@ -39,8 +41,17 @@ export interface EditorBuffer {
   getText(): string;
   /** Replaces the LF-normalized editor document. Must not be reported through noteEdit(). */
   replaceText(text: string, lineSeparator: string): void;
+  /** Applies a session transaction to this view without recording view-local history. */
+  applyEdits(edits: SourceEdit[], change?: { source: string; origin: SessionTransactionOrigin }): void;
   setReadOnly(readOnly: boolean): void;
 }
+
+export type SessionTransactionOrigin = "editor" | "inspector" | "task" | "cli" | "external";
+
+/** ChangeSets identify their source note and the action that produced them (W7). */
+export const sessionChange = Annotation.define<{ source: string; origin: SessionTransactionOrigin }>();
+/** A peer view must not send a session transaction back to its owner. */
+export const fromSession = Annotation.define<boolean>();
 
 export const AUTOSAVE_MS = 1500;
 
@@ -49,6 +60,9 @@ function errorMessage(e: unknown): string {
 }
 
 export class EditorSession {
+  /** The canonical state is the only state with a history field. Views own selection and viewport. */
+  private state = EditorState.create({ extensions: [history()] });
+  private readonly buffers = new Set<EditorBuffer>();
   readonly path: Accessor<string>;
   readonly status: Accessor<EditorStatus>;
   /** The disk version, while the person is comparing it with theirs. */
@@ -69,11 +83,12 @@ export class EditorSession {
   private deferred: VaultEvent[] = [];
   private timer: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
+  private sourceLineSeparator = "\n";
 
   constructor(
+    readonly vaultKey: string,
     path: string,
     private readonly backend: EditorBackend,
-    private buffer: EditorBuffer,
     private readonly autosaveMs = AUTOSAVE_MS,
     /** The core's live parse of this note (7.2), kept in step with every edit. */
     readonly live: LiveSync | null = null,
@@ -81,6 +96,22 @@ export class EditorSession {
     [this.path, this.setPath] = createSignal(path);
     [this.status, this.setStatus] = createSignal<EditorStatus>({ kind: "loading" });
     [this.diskText, this.setDiskText] = createSignal<string | null>(null);
+  }
+
+  get registryKey(): string {
+    return JSON.stringify([this.vaultKey, this.path()]);
+  }
+
+  get text(): string {
+    return this.state.doc.toString();
+  }
+
+  /** Adds a pane to this note's canonical session. The returned function detaches it. */
+  attachBuffer(buffer: EditorBuffer): () => void {
+    this.buffers.add(buffer);
+    buffer.replaceText(this.text, this.sourceLineSeparator);
+    buffer.setReadOnly(this.status().kind === "read_only");
+    return () => this.buffers.delete(buffer);
   }
 
   get dirty(): boolean {
@@ -108,13 +139,29 @@ export class EditorSession {
   }
 
   /** Called by the view for every change the person makes. */
-  noteEdit(edits?: SourceEdit[]): void {
+  noteEdit(
+    edits?: SourceEdit[],
+    source?: EditorBuffer,
+    selection?: EditorSelection,
+    userEvent?: string,
+  ): void {
     this.editGen++;
     if (edits) this.pendingEdits.push(edits);
     else this.untrackedEditGen = this.editGen;
+    if (edits) {
+      const changes = ChangeSet.of(edits, this.state.doc.length);
+      const annotations = [sessionChange.of({ source: this.path(), origin: "editor" as const })];
+      this.state = this.state.update({
+        changes,
+        selection,
+        annotations: userEvent ? [...annotations, Transaction.userEvent.of(userEvent)] : annotations,
+      }).state;
+      const change = { source: this.path(), origin: "editor" as const };
+      for (const buffer of this.buffers) if (buffer !== source) buffer.applyEdits(edits, change);
+    }
     if (this.live) {
       // Editor coordinates are those of the LF text, so the buffer restarts it exactly.
-      if (!edits || this.live.needsReset) void this.live.reset(this.buffer.getText());
+      if (!edits || this.live.needsReset) void this.live.reset(this.text);
       else this.live.push(edits);
     }
     const s = this.status();
@@ -140,8 +187,12 @@ export class EditorSession {
   async handleEvent(e: VaultEvent): Promise<void> {
     if (e.type === "file_renamed") {
       if (e.from === this.path()) {
-        this.setPath(e.to);
-        this.live?.rename(e.to);
+        if (e.in_app) {
+          this.setPath(e.to);
+          this.live?.rename(e.to);
+        } else {
+          this.conflict("removed", null);
+        }
       }
       return;
     }
@@ -227,15 +278,9 @@ export class EditorSession {
     this.closed = true;
     clearTimeout(this.timer);
     this.live?.close();
-    let snapshot = this.buffer.getText();
-    this.buffer = {
-      getText: () => snapshot,
-      replaceText: (text) => { snapshot = text; },
-      setReadOnly: () => {},
-    };
     if (this.dirty) await this.save();
     while (this.inFlight) await this.inFlight;
-    return this.dirty || this.status().kind === "conflict" ? this.materializeCurrent(snapshot) : null;
+    return this.dirty || this.status().kind === "conflict" ? this.materializeCurrent(this.text) : null;
   }
 
   /** Puts back text that close() returned for this note. It is never saved on its own:
@@ -243,11 +288,12 @@ export class EditorSession {
   restore(mine: string): boolean {
     const kind = this.status().kind;
     if (kind === "loading" || kind === "read_only") return false;
-    if (kind !== "conflict" && mine === this.buffer.getText()) return true;
+    if (kind !== "conflict" && mine === this.text) return true;
     this.baseSource = mine;
     this.pendingEdits = [];
     this.untrackedEditGen = 0;
-    this.buffer.replaceText(editorTextOf(mine), "\n");
+    this.resetState(mine);
+    this.broadcastText();
     void this.live?.reset(mine);
     this.editGen++;
     if (kind !== "conflict") {
@@ -262,8 +308,10 @@ export class EditorSession {
     this.baseSource = text;
     this.pendingEdits = [];
     this.untrackedEditGen = 0;
-    this.buffer.replaceText(editorTextOf(text), "\n");
-    this.buffer.setReadOnly(readOnly !== null);
+    this.sourceLineSeparator = lineSeparatorOf(text);
+    this.resetState(text);
+    this.broadcastText();
+    for (const buffer of this.buffers) buffer.setReadOnly(readOnly !== null);
     if (utf8) void this.live?.reset(text);
     this.base = revision;
     this.savedGen = this.editGen;
@@ -290,7 +338,7 @@ export class EditorSession {
     }
   }
 
-  private async materializeCurrent(fallbackText = this.buffer.getText()): Promise<string> {
+  private async materializeCurrent(fallbackText = this.text): Promise<string> {
     if (!this.baseSource || this.untrackedEditGen !== 0) return fallbackText;
     return this.backend.applyEdits(this.baseSource, this.pendingEdits);
   }
@@ -298,7 +346,7 @@ export class EditorSession {
   private runSave(base: Revision, overwriteSource?: string): Promise<void> {
     clearTimeout(this.timer);
     const gen = this.editGen;
-    const text = this.buffer.getText();
+    const text = this.text;
     const batches = this.pendingEdits.slice();
     const batchCount = batches.length;
     const untrackedAtSnapshot = this.untrackedEditGen !== 0 && this.untrackedEditGen <= gen;
@@ -368,4 +416,70 @@ export class EditorSession {
     clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.save(), this.autosaveMs);
   }
+
+  /** Inspector and task transactions enter the same history as typing. */
+  applySessionEdits(edits: SourceEdit[], origin: Exclude<SessionTransactionOrigin, "editor" | "external" | "cli">): void {
+    if (edits.length === 0) return;
+    this.editGen++;
+    this.pendingEdits.push(edits);
+    const changes = ChangeSet.of(edits, this.state.doc.length);
+    this.state = this.state.update({
+      changes,
+      annotations: [sessionChange.of({ source: this.path(), origin }), Transaction.userEvent.of(origin)],
+    }).state;
+    const change = { source: this.path(), origin };
+    for (const buffer of this.buffers) buffer.applyEdits(edits, change);
+    if (this.live) this.live.needsReset ? void this.live.reset(this.text) : this.live.push(edits);
+    const s = this.status();
+    if (s.kind === "clean" || s.kind === "dirty" || s.kind === "error") {
+      this.setStatus({ kind: "dirty" });
+      this.scheduleAutosave();
+    }
+  }
+
+  undo(): boolean { return this.runHistory(undo); }
+  redo(): boolean { return this.runHistory(redo); }
+
+  private runHistory(command: StateCommand): boolean {
+    let ran = false;
+    command({
+      state: this.state,
+      dispatch: (tr) => {
+        if (!tr.docChanged) return;
+        ran = true;
+        this.state = tr.state;
+        const edits: SourceEdit[] = [];
+        tr.changes.iterChanges((from, to, _fromB, _toB, insert) => {
+          edits.push({ from, to, insert: insert.toString() });
+        });
+        for (const buffer of this.buffers) buffer.applyEdits(edits, { source: this.path(), origin: "editor" });
+        this.recordHistoryEdit(edits);
+      },
+    });
+    return ran;
+  }
+
+  private recordHistoryEdit(edits: SourceEdit[]): void {
+    this.editGen++;
+    this.pendingEdits.push(edits);
+    if (this.live) this.live.needsReset ? void this.live.reset(this.text) : this.live.push(edits);
+    const s = this.status();
+    if (s.kind === "clean" || s.kind === "dirty" || s.kind === "error") {
+      this.setStatus({ kind: "dirty" });
+      this.scheduleAutosave();
+    }
+  }
+
+  private resetState(source: string): void {
+    this.state = EditorState.create({ doc: editorTextOf(source), extensions: [history()] });
+  }
+
+  private broadcastText(): void {
+    for (const buffer of this.buffers) buffer.replaceText(this.text, this.sourceLineSeparator);
+  }
+}
+
+function lineSeparatorOf(source: string): string {
+  const match = source.match(/\r\n|\r|\n/);
+  return match?.[0] ?? "\n";
 }

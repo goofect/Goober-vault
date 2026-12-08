@@ -144,6 +144,9 @@ pub enum VaultEvent {
     FileRenamed {
         from: String,
         to: String,
+        /// True when the rename was requested through this app. External moves detach
+        /// editor sessions and keep their drafts at the old path.
+        in_app: bool,
     },
     /// This app's own save, now indexed.
     NoteSaved {
@@ -754,8 +757,10 @@ impl Shared {
         let mut events = Vec::new();
         let old_paths: HashSet<&str> = old.entries().iter().map(|e| e.path.as_str()).collect();
         let new_paths: HashSet<&str> = new.entries().iter().map(|e| e.path.as_str()).collect();
+        let pending_renames = std::mem::take(&mut *self.pending_renames.lock().unwrap());
+        let in_app_renames = pending_renames.iter().cloned().collect::<HashSet<_>>();
         let mut renamed = report.renamed.clone();
-        for (from, to) in std::mem::take(&mut *self.pending_renames.lock().unwrap()) {
+        for (from, to) in pending_renames {
             let done = old_paths.contains(from.as_str())
                 && !new_paths.contains(from.as_str())
                 && new_paths.contains(to.as_str());
@@ -783,6 +788,7 @@ impl Shared {
             events.push(VaultEvent::FileRenamed {
                 from: from.clone(),
                 to: to.clone(),
+                in_app: in_app_renames.contains(&(from.clone(), to.clone())),
             });
         }
         {
@@ -4166,10 +4172,10 @@ mod tests {
         assert_eq!(r.rewritten, ["Moved/B note.md"]);
         let events = next(&rx);
         assert!(
-            events
-                .iter()
-                .any(|e| matches!(e, VaultEvent::FileRenamed { from, to }
-                if from == "A note.md" && to == "Moved/B note.md")),
+            events.iter().any(
+                |e| matches!(e, VaultEvent::FileRenamed { from, to, in_app: true }
+                if from == "A note.md" && to == "Moved/B note.md")
+            ),
             "{events:?}"
         );
         assert!(
@@ -4314,7 +4320,7 @@ mod tests {
         fs::rename(dir.path().join("Doc.md"), dir.path().join("Group/Doc.md")).unwrap();
         s.reconcile();
         let events = next(&rx);
-        assert!(events.iter().any(|e| matches!(e, VaultEvent::FileRenamed { from, to } if from == "Doc.md" && to == "Group/Doc.md")), "{events:?}");
+        assert!(events.iter().any(|e| matches!(e, VaultEvent::FileRenamed { from, to, in_app: false } if from == "Doc.md" && to == "Group/Doc.md")), "{events:?}");
         assert_eq!(
             s.resolve_link("Doc#^blk").unwrap().unwrap().path,
             "Group/Doc.md"

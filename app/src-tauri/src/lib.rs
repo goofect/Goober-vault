@@ -105,6 +105,8 @@ pub struct VaultEnvelope {
 #[derive(Debug, Serialize, TS)]
 pub struct OpenedVault {
     pub info: VaultInfo,
+    /// The core's stable key for this vault's device-local stores.
+    pub vault_key: String,
     #[ts(type = "number")]
     pub generation: u64,
     /// No local folder could hold the index and drafts: the vault is open read-only with
@@ -426,6 +428,7 @@ async fn vault_open(
     active.generation = generation;
     let session = active.session.clone();
     let info = session.info();
+    let vault_key = session.vault_key().to_string();
     let index_rebuilt = session.opened.rebuilt.clone();
     {
         let mut current = state.active_vault.write().unwrap();
@@ -473,6 +476,7 @@ async fn vault_open(
     );
     Ok(OpenedVault {
         info,
+        vault_key,
         generation,
         read_only,
     })

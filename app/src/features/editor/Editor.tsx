@@ -7,8 +7,8 @@ import { fromDisk, lineSeparator, readOnly, noteEditorExtensions } from "./exten
 import type { Suggestions } from "./completion";
 import type { Sanitize } from "./sanitize";
 import type { EmbedContent, ImageSource } from "./livePreview";
-import { dropDraft, park, registerSession, returnParked, takeParked, trackClosing } from "./registry";
-import { EditorSession, type EditorBuffer, type EditorStatus } from "./session";
+import { acquireSession, dropDraft, park, returnParked, takeParked } from "./registry";
+import { EditorSession, fromSession, sessionChange, type EditorBuffer, type EditorStatus } from "./session";
 import { LiveSync, type LiveBackend } from "./liveSync";
 import { host } from "../../host";
 import { PropertyInspector } from "./PropertyInspector";
@@ -16,6 +16,8 @@ import { PropertyInspector } from "./PropertyInspector";
 export interface EditorProps {
   path: string;
   backend: EditorBackend;
+  /** The stable device-local identity of the open vault. */
+  vaultKey: string;
   /** The vault this note belongs to; keys text kept from an unsaved close. */
   scope: string;
   /** 1-based line to show, e.g. from a search hit or a link to a heading. */
@@ -86,9 +88,12 @@ export function Editor(props: EditorProps) {
   let surface!: HTMLDivElement;
   let view: EditorView | undefined;
   const [session, setSession] = createSignal<EditorSession | null>(null);
+  let buffer!: EditorBuffer;
 
   const extensions = noteEditorExtensions({
-    onEdit: (edits) => session()?.noteEdit(edits),
+    onEdit: (edits, selection, userEvent) => session()?.noteEdit(edits, buffer, selection, userEvent),
+    undo: () => session()?.undo() ?? false,
+    redo: () => session()?.redo() ?? false,
     onSave: () => void session()?.save(),
     onBlur: () => void session()?.save(),
     onFollowLink: (target) => props.onFollowLink?.(target),
@@ -99,23 +104,35 @@ export function Editor(props: EditorProps) {
     sanitize: props.sanitize,
   });
 
-  const buffer: EditorBuffer = {
-    getText: () => view!.state.doc.toString(),
-    replaceText(text, separator) {
-      const v = view!;
-      // CodeMirror sees normalized LF text; Rust preserves the source's actual endings.
-      v.dispatch({ effects: lineSeparator.reconfigure(EditorState.lineSeparator.of(separator)) });
-      const head = Math.min(v.state.selection.main.head, text.length);
-      v.dispatch({
-        changes: { from: 0, to: v.state.doc.length, insert: text },
-        selection: { anchor: head },
-        annotations: [fromDisk.of(true), Transaction.addToHistory.of(false)],
-      });
-    },
-    setReadOnly(ro) {
-      view!.dispatch({ effects: readOnly.reconfigure(EditorState.readOnly.of(ro)) });
-    },
-  };
+  function makeBuffer(): EditorBuffer {
+    return {
+      getText: () => view!.state.doc.toString(),
+      replaceText(text, separator) {
+        const v = view!;
+        // CodeMirror sees normalized LF text; Rust preserves the source's actual endings.
+        v.dispatch({ effects: lineSeparator.reconfigure(EditorState.lineSeparator.of(separator)) });
+        const head = Math.min(v.state.selection.main.head, text.length);
+        v.dispatch({
+          changes: { from: 0, to: v.state.doc.length, insert: text },
+          selection: { anchor: head },
+          annotations: [fromDisk.of(true), Transaction.addToHistory.of(false)],
+        });
+      },
+      applyEdits(edits, change) {
+        view!.dispatch({
+          changes: edits,
+          annotations: [
+            fromSession.of(true),
+            ...(change ? [sessionChange.of(change)] : []),
+            Transaction.addToHistory.of(false),
+          ],
+        });
+      },
+      setReadOnly(ro) {
+        view!.dispatch({ effects: readOnly.reconfigure(EditorState.readOnly.of(ro)) });
+      },
+    };
+  }
 
   function goToLine(line: number | null | undefined) {
     if (!view || !line) return;
@@ -125,24 +142,16 @@ export function Editor(props: EditorProps) {
   }
 
   /** `hadDraft`: the note was opened with parked text, whose draft is still stored. */
-  let open: { s: EditorSession; unregister: () => void; hadDraft: boolean } | null = null;
+  let open: { s: EditorSession; detach: () => void; release: () => void } | null = null;
 
   /** Leaving a note never asks anything: its text is saved, or, if it cannot be (a
    *  conflict), kept as a draft and offered again when the note is reopened. */
   function closeOpen() {
     if (!open) return;
-    const { s, unregister } = open;
-    const hadDraft = open.hadDraft;
-    const scope = props.scope;
+    const { detach, release } = open;
     open = null;
-    trackClosing(
-      s.close()
-        .then(async (left) => {
-          if (left !== null) await park(scope, s.path(), left);
-          else if (hadDraft) await dropDraft(s.path());
-        })
-        .finally(unregister),
-    );
+    detach();
+    release();
   }
 
   onMount(() => {
@@ -150,6 +159,7 @@ export function Editor(props: EditorProps) {
       if (u.selectionSet || u.docChanged || u.focusChanged) publishCursor(u.view);
     });
     view = new EditorView({ parent: surface, state: EditorState.create({ extensions: [extensions, trackCursor] }) });
+    buffer = makeBuffer();
     onCleanup(() => setCursorPosition(null));
     const onFocus = () => void session()?.checkDisk();
     // Leaving the window counts as leaving the note: save now rather than on a timer.
@@ -170,25 +180,45 @@ export function Editor(props: EditorProps) {
   // One session per note. A fresh EditorState per note keeps undo history from crossing notes.
   createEffect(
     on(
-      () => props.path,
-      (path) => {
-        if (open && open.s.path() === path) return; // the open note was renamed: same session
+      () => [props.vaultKey, props.path] as const,
+      ([vaultKey, path]) => {
+        if (open && open.s.vaultKey === vaultKey && open.s.path() === path) return; // the open note was renamed: same session
         closeOpen(); // snapshots its text before the view is reset below
         view!.setState(EditorState.create({ extensions }));
-        const live = new LiveSync(`${props.scope}\u0000${path}\u0000${++liveSessions}`, path, hostLive);
-        const s = new EditorSession(path, props.backend, buffer, undefined, live);
-        const entry = { s, unregister: registerSession(s), hadDraft: false };
+        let hadDraft = false;
+        const scope = props.scope;
+        let createdSession: EditorSession | undefined;
+        const lease = acquireSession(
+          vaultKey,
+          path,
+          () => {
+            const live = new LiveSync(`${vaultKey}\u0000${path}\u0000${++liveSessions}`, path, hostLive);
+            createdSession = new EditorSession(vaultKey, path, props.backend, undefined, live);
+            return createdSession;
+          },
+          async (s) => {
+            const left = await s.close();
+            if (left !== null) await park(scope, s.path(), left);
+            else if (hadDraft) await dropDraft(s.path());
+          },
+        );
+        const s = lease.session;
+        const detach = s.attachBuffer(buffer);
+        const entry = { s, detach, release: lease.release };
         open = entry;
         setSession(s);
-        const scope = props.scope;
         const line = props.line;
-        void Promise.all([s.load(), takeParked(scope, path).catch(() => null)]).then(([, left]) => {
-          if (left !== null) {
-            if (open === entry && s.restore(left)) entry.hadDraft = true;
-            else returnParked(scope, path, left); // not restored: keep it listed
-          }
-          if (open === entry) goToLine(line);
-        });
+        if (lease.created) {
+          void Promise.all([s.load(), takeParked(scope, path).catch(() => null)]).then(([, left]) => {
+            if (left !== null) {
+              if (open === entry && s.restore(left)) hadDraft = true;
+              else returnParked(scope, path, left); // not restored: keep it listed
+            }
+            if (open === entry) goToLine(line);
+          });
+        } else {
+          goToLine(line);
+        }
       },
     ),
   );

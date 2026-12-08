@@ -72,6 +72,7 @@ export function NoteView() {
               <Editor
                 path={path()}
                 scope={info().root}
+                vaultKey={state.vaultKey ?? ""}
                 indexVersion={state.indexVersion}
                 line={state.scrollToLine}
                 backend={hostBackend}

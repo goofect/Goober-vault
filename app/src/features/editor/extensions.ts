@@ -1,9 +1,9 @@
 import { completionKeymap } from "@codemirror/autocomplete";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { defaultKeymap, indentWithTab } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
-import { Annotation, Compartment, EditorState, type Extension } from "@codemirror/state";
+import { Annotation, Compartment, EditorState, Transaction, type EditorSelection, type Extension } from "@codemirror/state";
 import { drawSelection, EditorView, highlightSpecialChars, keymap } from "@codemirror/view";
 import { tagHighlighter, tags as t } from "@lezer/highlight";
 import { blockPreview } from "./blocks";
@@ -12,6 +12,7 @@ import type { Sanitize } from "./sanitize";
 import { type EmbedContent, type ImageSource, livePreview, previewHooks, revealingSelection, touches } from "./livePreview";
 import { obsidianMarkdown } from "./markdownSyntax";
 import type { SourceEdit } from "../../host/types";
+import { fromSession } from "./session";
 
 /** Marks transactions that load text from disk, so they are not counted as edits. */
 export const fromDisk = Annotation.define<boolean>();
@@ -41,7 +42,9 @@ const markdownClasses = tagHighlighter([
 ]);
 
 export interface EditorHooks {
-  onEdit(edits: SourceEdit[]): void;
+  onEdit(edits: SourceEdit[], selection: EditorSelection, userEvent?: string): void;
+  undo(): boolean;
+  redo(): boolean;
   onSave(): void;
   onBlur(): void;
   /** A `[[wikilink]]` target (with any `#heading` or `#^block`) or a Markdown link's
@@ -114,7 +117,6 @@ function addProperties(view: EditorView): boolean {
 /** The note editor: live preview over plain Markdown (see livePreview.ts). */
 export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
   return [
-    history(),
     drawSelection(),
     highlightSpecialChars(),
     EditorView.lineWrapping,
@@ -129,11 +131,13 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
     highlightSelectionMatches(),
     keymap.of([
       { key: "Mod-s", preventDefault: true, run: () => (hooks.onSave(), true) },
+      { key: "Mod-z", run: () => hooks.undo() },
+      { key: "Mod-Shift-z", run: () => hooks.redo() },
+      { key: "Mod-y", run: () => hooks.redo() },
       { key: "Mod-Enter", run: (v) => followAt(v, v.state.selection.main.head, hooks, true) },
       { key: "Mod-;", run: addProperties },
       ...completionKeymap,
       ...searchKeymap,
-      ...historyKeymap,
       ...defaultKeymap,
       // Tab indents; Escape then Tab moves focus out (CodeMirror's tab-focus escape).
       indentWithTab,
@@ -160,12 +164,12 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
     }),
     EditorView.updateListener.of((u) => {
       for (const transaction of u.transactions) {
-        if (!transaction.docChanged || transaction.annotation(fromDisk)) continue;
+        if (!transaction.docChanged || transaction.annotation(fromDisk) || transaction.annotation(fromSession)) continue;
         const edits: SourceEdit[] = [];
         transaction.changes.iterChanges((from, to, _fromB, _toB, inserted) => {
           edits.push({ from, to, insert: inserted.toString() });
         });
-        hooks.onEdit(edits);
+        hooks.onEdit(edits, transaction.newSelection, transaction.annotation(Transaction.userEvent));
       }
       if (u.focusChanged && !u.view.hasFocus) hooks.onBlur();
     }),
