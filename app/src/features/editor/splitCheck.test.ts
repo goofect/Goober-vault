@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { EditorState } from "@codemirror/state";
 import { allowsSliceChange, singleBlockChangeFilter } from "./splitCheck";
+import { fromSession } from "./session";
 
 describe("slice split guard", () => {
   it("accepts edits whose post-edit text remains one block", () => {
@@ -17,5 +18,18 @@ describe("slice split guard", () => {
     const state = EditorState.create({ doc: "One block", extensions: singleBlockChangeFilter(() => false) });
     const transaction = state.update({ changes: { from: state.doc.length, insert: "\n\nSecond block" } });
     expect(transaction.newDoc.toString()).toBe("One block");
+  });
+
+  it("never refuses the session's own updates to the mirror", () => {
+    // Splitting from the source note is allowed (7.3); the mirror must follow it, and a
+    // mirror whose validator is not ready must still show the source's changes.
+    for (const check of [() => false, () => null]) {
+      const state = EditorState.create({ doc: "One block", extensions: singleBlockChangeFilter(check) });
+      const transaction = state.update({
+        changes: { from: 3, insert: "\n\nSplit" },
+        annotations: fromSession.of(true),
+      });
+      expect(transaction.newDoc.toString()).toBe("One\n\nSplit block");
+    }
   });
 });
