@@ -9,9 +9,9 @@ tree on 2026-12-07.
 | Precondition | State |
 | --- | --- |
 | Stages 2–3 finished (§1 order: Stage 3, then the Stage 4 spike). D22 needs the Stage 2 property patch path for inspector edits as session transactions. | Audited complete by Codex (final checks in `stage-2.md`, `stage-3.md`). Deferred items that touch Stage 4: D52 note entity IDs and relink (sessions fall back to vault ID plus path), the D33 guards, the task-status picker UI. |
-| A committed baseline. | Nothing from the Stage 0–3 rechecks is committed yet. |
-| A WASM toolchain for the D16 measurement (Comrak compiled to WASM). | Installed: `wasm32-unknown-unknown` target and `wasm-bindgen-cli` 0.2.130. A scratch Comrak 1.3.0 build produced a 417 KiB module (not a spike measurement). |
-| A real WebView for frame-budget, scroll and IME measurements. | jsdom cannot measure them; they need the Tauri app on each OS. |
+| A committed baseline. | Committed; the macOS spike ran on `011d887`. |
+| A WASM toolchain for the D16 measurement (Comrak compiled to WASM). | Installed and used by the spike: `wasm32-unknown-unknown` target and `wasm-bindgen-cli` 0.2.130. A scratch Comrak 1.3.0 build produced a 417 KiB module (not a spike measurement). |
+| A real WebView for frame-budget, scroll and IME measurements. | The harness runs inside the Tauri app; macOS done, Windows and Linux not run. |
 
 ## What the code has now
 
@@ -97,10 +97,26 @@ viewport mounting), the `LiveDoc` buffer, and whether incremental reparse is nee
    sessions clearing history.
 6. **Tests.** The §10 “Editor and live mirrors” list.
 
-## Questions
+## Decisions taken
 
-- **Spike harness location.** The roadmap does not say where the spike harness lives
-  or whether it may add dev dependencies. The plan proposes `app/spikes/stage-4/` with
-  no shipped code.
-- **Measurements.** Frame-budget, scroll and IME measurements need someone to run the
-  app on each OS, or a WebDriver setup. Which is it?
+- **Harness location:** `app/spikes/stage-4/`, a separate Vite entry and its own Cargo
+  workspace for the WASM build. Nothing in it is shipped or added to the app's
+  dependencies.
+- **Measurements:** WebDriver cannot drive macOS WKWebView (`tauri-driver` supports
+  Windows and Linux only). The harness page runs itself inside the real Tauri window
+  and posts its results to a dev-only endpoint on the spike's Vite server.
+  `node spikes/stage-4/run.mjs` does the whole run on any OS. IME can only be simulated
+  this way, so a real IME check stays a manual step.
+
+## Status
+
+The macOS run is recorded in `docs/spikes/stage-4-editor.md`:
+- Every timed row is inside budget.
+- The correctness rows pass in jsdom and in WKWebView.
+- The IME rows are partial: simulated only.
+- Windows and Linux are not run.
+
+The gate review (step 2) has these inputs:
+- **D16:** WASM, which needs `'wasm-unsafe-eval'` in the CSP, or IPC.
+- **D7:** live editors already fit the budget at 50 blocks.
+- **D44:** incremental reparse is not needed.
