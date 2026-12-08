@@ -1,0 +1,11 @@
+{
+  "build": {
+    "beforeDevCommand": "npx vite --config spikes/stage-4/vite.config.ts",
+    "devUrl": "http://localhost:1420/spikes/stage-4/index.html"
+  },
+  "app": {
+    "security": {
+      "csp": "default-src 'self' ipc: http://ipc.localhost; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost ws://localhost:1420"
+    }
+  }
+}

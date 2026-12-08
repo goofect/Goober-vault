@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit",
     "tauri": "tauri",
     "test": "vitest run",
-    "budget": "vite build && node scripts/budget.mjs"
+    "budget": "vite build && node scripts/budget.mjs",
+    "spike:stage4": "node spikes/stage-4/run.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "6.20.4",

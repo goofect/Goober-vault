@@ -1,0 +1,6 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": { "allowImportingTsExtensions": true },
+  "include": ["."],
+  "exclude": ["comrak-wasm", "results", "run.mjs", "vite.config.ts"]
+}
