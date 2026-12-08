@@ -10,7 +10,10 @@ const host = vi.hoisted(() => ({
   appProperty: vi.fn(),
   setAppProperty: vi.fn(),
 }));
-vi.mock("../../host", () => ({ host }));
+vi.mock("../../host", () => ({
+  host,
+  errorText: (error: unknown) => (error && typeof error === "object" && "message" in error ? String(error.message) : String(error)),
+}));
 
 import { PropertyInspector } from "./PropertyInspector";
 
@@ -81,6 +84,16 @@ describe("PropertyInspector", () => {
       "fixture_field",
       { kind: "add", value: 3 },
     );
+  });
+
+  it("shows a host error's message, not the error object", async () => {
+    host.propertyPatch.mockRejectedValue({ code: "unsafe_patch", message: "This value cannot be patched." });
+    await mount();
+    const add = root.querySelector<HTMLSelectElement>('[aria-label="Add property"]')!;
+    add.value = "fixture_field";
+    add.dispatchEvent(new Event("change", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(root.querySelector(".property-inspector-message")!.textContent).toBe("This value cannot be patched.");
   });
 
   it("disables controls while the editor has unsaved changes", async () => {

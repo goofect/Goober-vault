@@ -24,6 +24,9 @@ use crate::{Error, Result};
 
 const HYDRATION_WORKERS: usize = 4;
 const HYDRATION_QUEUE: usize = 32;
+/// The most indexer threads that may wait on content reads at once: half the queue, so
+/// interactive reads and save checks keep room while a full index pass runs.
+pub(crate) const INDEX_READ_THREADS_MAX: usize = HYDRATION_QUEUE / 2;
 pub(crate) const HYDRATION_TIMEOUT: Duration = Duration::from_secs(30);
 #[cfg(any(target_os = "macos", test))]
 const MACOS_SF_DATALESS: u32 = 0x4000_0000;
@@ -300,6 +303,9 @@ pub struct NoteSource {
     pub revision: Revision,
     /// True when replacement characters were needed; such a note must stay read-only.
     pub lossy: bool,
+    /// True when the whole vault is open read-only (D66); the note cannot be edited.
+    #[serde(default)]
+    pub vault_read_only: bool,
 }
 
 /// The answer to a save. A conflict writes nothing.
@@ -460,7 +466,7 @@ impl Vault {
                 self.record_diagnostic(rel, DiagnosticKind::HydrationTimeout, message.clone());
                 Error::FileUnavailable(format!("{rel}: {message}"))
             }
-            HydrationFailure::Read(source) if provider_unavailable => {
+            HydrationFailure::Read(source) if provider_unavailable || self.possibly_remote() => {
                 let message = format!("Could not hydrate this note: {source}");
                 self.record_diagnostic(rel, DiagnosticKind::FileUnavailable, message.clone());
                 Error::FileUnavailable(format!("{rel}: {message}"))
@@ -521,6 +527,7 @@ impl Vault {
             text: file.text_lossy().into_owned(),
             revision: file.revision,
             lossy,
+            vault_read_only: false,
         })
     }
 
@@ -558,7 +565,8 @@ impl Vault {
             Err(source)
                 if source.kind() == io::ErrorKind::TimedOut
                     || source.kind() == io::ErrorKind::WouldBlock
-                    || self.needs_hydration(rel) =>
+                    || self.needs_hydration(rel)
+                    || self.possibly_remote() =>
             {
                 let timeout = source.kind() == io::ErrorKind::TimedOut;
                 let kind = if timeout {
@@ -592,7 +600,7 @@ mod tests {
         assert_eq!(f.revision.size, 3);
         assert_eq!(f.revision.hash, blake3::hash(b"# A").to_hex().to_string());
         assert!(matches!(
-            v.read_note("Projects/diagram.png"),
+            v.read_note("Group/diagram.png"),
             Err(Error::NotANote(_))
         ));
     }

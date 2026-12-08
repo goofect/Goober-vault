@@ -129,7 +129,7 @@ describe("live preview", () => {
     expect(markClasses("A #fixture_tag/notes tag")).toContain("cm-lp-tag");
     expect(markClasses("Not a tag: #123 or a#b")).not.toContain("cm-lp-tag");
     expect(markClasses("Text %%hidden note%% more")).toContain("cm-lp-comment");
-    expect(seen("A claim.[^1]\n\n[^1]: The source.")).toBe("A claim.1\n\n[^1]: The source.");
+    expect(seen("An entry.[^1]\n\n[^1]: The source.")).toBe("An entry.1\n\n[^1]: The source.");
     expect(lineClasses("A[^1]\n\n[^1]: Source.", 3)).toContain("cm-lp-footnote-def");
     expect(markClasses("[^1]: see #ref")).toContain("cm-lp-tag");
   });

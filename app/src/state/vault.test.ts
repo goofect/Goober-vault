@@ -1,0 +1,80 @@
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const host = vi.hoisted(() => ({
+  vaultOpen: vi.fn(),
+  vaultSnapshot: vi.fn(),
+  pickFolder: vi.fn(),
+  indexLocationSet: vi.fn(),
+  askCopyOrMove: vi.fn(),
+}));
+vi.mock("../host", () => ({ host, errorText: (e: unknown) => String((e as Error)?.message ?? e) }));
+vi.mock("./lifecycle", () => ({
+  vaultLifecycle: () => ({ beforeSwitch: async () => {}, opened: async () => {} }),
+}));
+
+const info = { root: "/vaults/Alpha" };
+const failure = (code: string, message: string) => ({ code, message });
+const needsFolder = () => failure("index_location_needed", "The folder cannot be used.");
+
+/** A fresh module per test: the once-per-session picker flag starts unset. */
+async function load() {
+  return import("./vault");
+}
+
+beforeEach(() => {
+  vi.resetModules();
+  vi.clearAllMocks();
+  host.vaultSnapshot.mockResolvedValue({ info, entries: [], diagnostics: [] });
+});
+
+describe("opening a vault", () => {
+  it("offers a local folder when the default cannot be used, remembers it, and retries", async () => {
+    const { openFolder, state } = await load();
+    host.vaultOpen.mockRejectedValueOnce(needsFolder()).mockResolvedValueOnce({ info, readOnly: false });
+    host.pickFolder.mockResolvedValue("/local/data");
+    await openFolder("/vaults/Alpha");
+    expect(host.indexLocationSet).toHaveBeenCalledWith("/local/data");
+    expect(host.vaultOpen).toHaveBeenLastCalledWith("/vaults/Alpha", { duplicate: undefined });
+    expect(state.readOnly).toBe(false);
+    expect(state.error).toBeNull();
+  });
+
+  it("opens read-only when the person declines, and does not ask again this session", async () => {
+    const { openFolder, state } = await load();
+    host.vaultOpen
+      .mockRejectedValueOnce(needsFolder())
+      .mockResolvedValueOnce({ info, readOnly: true })
+      .mockRejectedValueOnce(needsFolder())
+      .mockResolvedValueOnce({ info, readOnly: true });
+    host.pickFolder.mockResolvedValue(null);
+    await openFolder("/vaults/Alpha");
+    expect(host.vaultOpen).toHaveBeenLastCalledWith("/vaults/Alpha", { readOnly: true });
+    expect(state.readOnly).toBe(true);
+    expect(host.indexLocationSet).not.toHaveBeenCalled();
+
+    await openFolder("/vaults/Alpha");
+    expect(host.pickFolder).toHaveBeenCalledTimes(1);
+    expect(host.vaultOpen).toHaveBeenLastCalledWith("/vaults/Alpha", { readOnly: true });
+  });
+
+  it("asks copy or move for a second folder with a known vault ID and passes the answer", async () => {
+    const { openFolder } = await load();
+    host.vaultOpen
+      .mockRejectedValueOnce(failure("duplicate_vault_id", "Same vault identity as /vaults/Alpha."))
+      .mockResolvedValueOnce({ info, readOnly: false });
+    host.askCopyOrMove.mockResolvedValue("copy");
+    await openFolder("/vaults/Alpha copy");
+    expect(host.vaultOpen).toHaveBeenLastCalledWith("/vaults/Alpha copy", { duplicate: "copy" });
+  });
+
+  it("leaves the folder closed when the copy-or-move question is cancelled", async () => {
+    const { openFolder, state } = await load();
+    host.vaultOpen.mockRejectedValueOnce(failure("duplicate_vault_id", "Same vault identity."));
+    host.askCopyOrMove.mockResolvedValue(null);
+    await openFolder("/vaults/Alpha copy");
+    expect(host.vaultOpen).toHaveBeenCalledTimes(1);
+    expect(host.vaultSnapshot).not.toHaveBeenCalled();
+    expect(state.notice).toBe("The folder was not opened.");
+  });
+});

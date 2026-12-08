@@ -18,7 +18,7 @@ import { hostErrorCode, NOT_FOUND_CODES, type EditorBackend, type Revision } fro
 
 export type ConflictReason = "save_rejected" | "changed_on_disk" | "removed";
 /** Files the editor could not write back byte for byte. */
-export type ReadOnlyReason = "not_utf8";
+export type ReadOnlyReason = "not_utf8" | "vault_read_only";
 
 /** CodeMirror sees LF line breaks and omits the UTF-8 BOM; Rust maps edits to exact bytes. */
 export function editorTextOf(text: string): string {
@@ -98,7 +98,7 @@ export class EditorSession {
     try {
       const doc = await this.backend.read(this.path());
       if (this.closed) return;
-      this.adoptDisk(doc.text, doc.revision, !doc.lossy);
+      this.adoptDisk(doc.text, doc.revision, !doc.lossy, doc.vault_read_only);
     } catch (e) {
       this.fail(e);
     }
@@ -171,7 +171,7 @@ export class EditorSession {
     if (this.inFlight) await this.inFlight;
     try {
       const doc = await this.backend.read(this.path());
-      this.adoptDisk(doc.text, doc.revision, !doc.lossy);
+      this.adoptDisk(doc.text, doc.revision, !doc.lossy, doc.vault_read_only);
     } catch (e) {
       this.fail(e);
     }
@@ -244,8 +244,8 @@ export class EditorSession {
     return true;
   }
 
-  private adoptDisk(text: string, revision: Revision, utf8: boolean): void {
-    const readOnly: ReadOnlyReason | null = !utf8 ? "not_utf8" : null;
+  private adoptDisk(text: string, revision: Revision, utf8: boolean, vaultReadOnly = false): void {
+    const readOnly: ReadOnlyReason | null = !utf8 ? "not_utf8" : vaultReadOnly ? "vault_read_only" : null;
     this.baseSource = text;
     this.pendingEdits = [];
     this.untrackedEditGen = 0;
@@ -270,7 +270,7 @@ export class EditorSession {
       const doc = await this.backend.read(this.path());
       // The person typed while the new version was being read: keep their text.
       if (this.editGen !== genAtStart) this.conflict("changed_on_disk", doc.revision);
-      else this.adoptDisk(doc.text, doc.revision, !doc.lossy);
+      else this.adoptDisk(doc.text, doc.revision, !doc.lossy, doc.vault_read_only);
     } catch (e) {
       this.fail(e);
     }

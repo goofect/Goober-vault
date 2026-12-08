@@ -7,6 +7,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
+use unicode_normalization::UnicodeNormalization;
 use yaml_rust2::{Yaml, YamlLoader};
 
 use crate::catalog::{BlockFingerprint, Catalog};
@@ -86,6 +87,8 @@ pub struct EffectiveProperty {
     /// `None` denotes the file root.
     pub source_block_id: Option<String>,
     pub origin: PropertyOrigin,
+    /// Reserved for the inheritance source. Stage 2 uses only structural inheritance.
+    pub axis: Option<String>,
     pub inheritance_depth: u32,
     pub conflicted: bool,
     pub diagnostics: Vec<MetadataDiagnostic>,
@@ -118,6 +121,7 @@ pub struct PropertyInspector {
     pub fields: Vec<InspectorField>,
     pub properties: Vec<EffectiveProperty>,
     pub diagnostics: Vec<SchemaDiagnostic>,
+    pub task_statuses: Vec<TaskStatusDefinition>,
 }
 
 impl PropertyType {
@@ -785,6 +789,7 @@ pub struct ResolvedSchema {
     pub field_sources: BTreeMap<String, String>,
     pub required: HashSet<String>,
     pub matched: Vec<String>,
+    pub children_predicate: Option<String>,
     shapes: Vec<(String, Value)>,
     transitions: Vec<(String, Value)>,
     pub diagnostics: Vec<SchemaDiagnostic>,
@@ -795,6 +800,8 @@ struct SchemaDocument {
     id: String,
     selectors: Vec<MatchSelector>,
     extends: Vec<String>,
+    inherit_from_declared: bool,
+    children_predicate: Option<String>,
     fields: BTreeMap<String, FieldSchema>,
     required: Vec<String>,
     shapes: Vec<Value>,
@@ -810,6 +817,7 @@ enum MatchSelector {
     },
     Tag(String),
     Folder(String),
+    All(Vec<MatchSelector>),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -897,6 +905,9 @@ impl SchemaRegistry {
         }
         registry.content_hash = hasher.finalize().to_hex().to_string();
         registry.documents.sort_by(|a, b| a.id.cmp(&b.id));
+        let predicates = crate::predicates::PredicateRegistry::load(root)
+            .map_err(|error| Error::Catalog(error.to_string()))?;
+        registry.validate_formula_relation_names(&predicates);
         Ok(registry)
     }
 
@@ -956,92 +967,50 @@ impl SchemaRegistry {
         );
         tags.sort();
         tags.dedup();
-        let mut property_matches: Vec<_> = self
+        let mut matches = self
             .documents
             .iter()
-            .filter(|document| {
-                document.selectors.iter().any(|selector| {
-                    let MatchSelector::Property {
-                        property,
-                        operator,
-                        value,
-                    } = selector
-                    else {
-                        return false;
-                    };
-                    let found = properties.iter().filter(|candidate| {
-                        candidate.block_id.is_none()
-                            && !candidate.conflicted
-                            && candidate.key.eq_ignore_ascii_case(property)
-                    });
-                    match operator.as_str() {
-                        "exists" => {
-                            let expected = value.as_ref().and_then(Value::as_bool).unwrap_or(true);
-                            found.into_iter().next().is_some() == expected
-                        }
-                        "equals" => value.as_ref().is_some_and(|expected| {
-                            found
-                                .into_iter()
-                                .any(|candidate| &candidate.value == expected)
-                        }),
-                        "in" => value
-                            .as_ref()
-                            .and_then(Value::as_array)
-                            .is_some_and(|expected| {
-                                found
-                                    .into_iter()
-                                    .any(|candidate| expected.contains(&candidate.value))
-                            }),
-                        "contains" => value.as_ref().is_some_and(|expected| {
-                            found.into_iter().any(|candidate| match &candidate.value {
-                                Value::Array(values) => values.contains(expected),
-                                Value::String(text) => {
-                                    expected.as_str().is_some_and(|part| text.contains(part))
-                                }
-                                _ => false,
-                            })
-                        }),
-                        _ => false,
-                    }
-                })
-            })
-            .collect();
-        property_matches.sort_by(|a, b| a.id.cmp(&b.id));
-        let mut tag_matches: Vec<_> = self
-            .documents
-            .iter()
-            .filter(|document| {
-                document
+            .filter_map(|document| {
+                let matching = document
                     .selectors
                     .iter()
-                    .any(|selector| matches!(selector, MatchSelector::Tag(tag) if tags.contains(&tag.to_lowercase())))
-            })
-            .collect();
-        tag_matches.sort_by(|a, b| a.id.cmp(&b.id));
-        let mut folder_matches: Vec<_> = self
-            .documents
-            .iter()
-            .filter(|document| {
-                document
-                    .selectors
-                    .iter()
-                    .any(|selector| matches!(selector, MatchSelector::Folder(glob) if glob_match(glob, path)))
-            })
-            .collect();
-        folder_matches.sort_by(|a, b| a.id.cmp(&b.id));
-        let ordered: Vec<&SchemaDocument> = property_matches
-            .into_iter()
-            .chain(tag_matches)
-            .chain(folder_matches)
-            .fold(Vec::new(), |mut ordered, document| {
-                if !ordered
-                    .iter()
-                    .any(|existing: &&SchemaDocument| existing.id == document.id)
-                {
-                    ordered.push(document);
+                    .filter(|selector| selector_matches(selector, path, properties, &tags))
+                    .collect::<Vec<_>>();
+                if matching.is_empty() {
+                    return None;
                 }
-                ordered
-            });
+                let class = matching
+                    .iter()
+                    .map(|selector| selector_class(selector))
+                    .min()
+                    .unwrap_or(3);
+                let specificity: SelectorSpecificity = match class {
+                    0 => matching
+                        .iter()
+                        .flat_map(|selector| property_specificities(selector))
+                        .min()
+                        .unwrap_or_default(),
+                    1 => matching
+                        .iter()
+                        .flat_map(|selector| tag_specificities(selector))
+                        .min()
+                        .unwrap_or_default(),
+                    _ => matching
+                        .iter()
+                        .flat_map(|selector| folder_specificities(selector, path))
+                        .min()
+                        .unwrap_or_default(),
+                };
+                Some((class, specificity, document))
+            })
+            .collect::<Vec<_>>();
+        matches.sort_by(|left, right| {
+            left.0
+                .cmp(&right.0)
+                .then_with(|| left.1.cmp(&right.1))
+                .then_with(|| left.2.id.cmp(&right.2.id))
+        });
+        let ordered = matches.into_iter().map(|(_, _, document)| document);
         let mut resolved = ResolvedSchema::default();
         for doc in ordered {
             let mut composed = ResolvedSchema::default();
@@ -1080,6 +1049,25 @@ impl SchemaRegistry {
                 }
             }
             resolved.required.extend(composed.required);
+            if let Some(predicate) = composed.children_predicate {
+                if resolved
+                    .children_predicate
+                    .as_ref()
+                    .is_some_and(|existing| existing != &predicate)
+                {
+                    resolved.diagnostics.push(SchemaDiagnostic {
+                        code: "schema_children_tie".into(),
+                        message: format!(
+                            "Matched schemas bind relational_children to different predicates; '{predicate}' is ignored."
+                        ),
+                        schema_id: Some(doc.id.clone()),
+                        key: None,
+                        span: None,
+                    });
+                } else {
+                    resolved.children_predicate = Some(predicate);
+                }
+            }
             for schema_id in composed.matched {
                 if !resolved.matched.contains(&schema_id) {
                     resolved.matched.push(schema_id);
@@ -1089,8 +1077,86 @@ impl SchemaRegistry {
             resolved.transitions.extend(composed.transitions);
             resolved.diagnostics.extend(composed.diagnostics);
         }
-        resolved.diagnostics.extend(self.diagnostics.clone());
+        resolved.diagnostics.extend(
+            self.diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.code != "formula_unavailable_name")
+                .cloned(),
+        );
         resolved
+    }
+
+    fn validate_formula_relation_names(
+        &mut self,
+        predicates: &crate::predicates::PredicateRegistry,
+    ) {
+        let mut reports = Vec::new();
+        let mut seen = HashSet::new();
+        for document in self.documents.clone() {
+            let mut resolved = ResolvedSchema::default();
+            self.compose_document(
+                &document,
+                &mut Vec::new(),
+                &mut HashSet::new(),
+                &mut resolved,
+            );
+            for (key, field) in resolved.fields {
+                let Some(source) = field.formula.as_deref() else {
+                    continue;
+                };
+                let source_schema = resolved
+                    .field_sources
+                    .get(&key)
+                    .cloned()
+                    .unwrap_or_else(|| document.id.clone());
+                let mut unavailable = Vec::new();
+                match crate::formula::FormulaProgram::compile(source) {
+                    Ok(program) => {
+                        let references = program.relation_references();
+                        unavailable.extend(
+                            references
+                                .predicates
+                                .iter()
+                                .filter(|predicate| {
+                                    !predicates.definitions.contains_key(*predicate)
+                                })
+                                .cloned(),
+                        );
+                        if references.relational_children {
+                            match resolved.children_predicate.as_deref() {
+                                Some(predicate)
+                                    if predicates.definitions.contains_key(predicate) => {}
+                                Some(predicate) => unavailable.push(predicate.to_string()),
+                                None => unavailable.push(
+                                    "relational_children has no x-notes.children binding".into(),
+                                ),
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        if let Some(metric) = crate::formula::unknown_metric_name(&error) {
+                            unavailable.push(format!("unknown metric {metric}"));
+                        }
+                    }
+                }
+                unavailable.sort();
+                unavailable.dedup();
+                for name in unavailable {
+                    if seen.insert((source_schema.clone(), key.clone(), name.clone())) {
+                        reports.push(SchemaDiagnostic {
+                            code: "formula_unavailable_name".into(),
+                            message: format!(
+                                "Formula for '{key}' refers to unavailable name '{name}'."
+                            ),
+                            schema_id: Some(source_schema.clone()),
+                            key: Some(key.clone()),
+                            span: None,
+                        });
+                    }
+                }
+            }
+        }
+        self.diagnostics.extend(reports);
     }
 
     fn compose_document(
@@ -1117,6 +1183,15 @@ impl SchemaRegistry {
             return;
         }
         active.push(document.id.clone());
+        if document.inherit_from_declared {
+            output.diagnostics.push(SchemaDiagnostic {
+                code: "inheritance_axis_deferred_info".into(),
+                message: "Non-structural inheritance is deferred; this declaration is loaded but ignored.".into(),
+                schema_id: Some(document.id.clone()),
+                key: None,
+                span: None,
+            });
+        }
         for parent_id in &document.extends {
             if let Some(parent) = self.documents.iter().find(|item| item.id == *parent_id) {
                 self.compose_document(parent, active, seen, output);
@@ -1142,6 +1217,9 @@ impl SchemaRegistry {
                 .insert(key.clone(), document.id.clone());
         }
         output.required.extend(document.required.iter().cloned());
+        if document.children_predicate.is_some() {
+            output.children_predicate = document.children_predicate.clone();
+        }
         output.matched.push(document.id.clone());
         output.shapes.extend(
             document
@@ -1366,6 +1444,162 @@ impl SchemaRegistry {
     }
 }
 
+fn normalized_selector_text(value: &str) -> String {
+    value.trim().nfc().collect()
+}
+
+fn selector_property_matches(
+    property: &str,
+    operator: &str,
+    expected: Option<&Value>,
+    properties: &[ExtractedProperty],
+) -> bool {
+    let found = properties.iter().filter(|candidate| {
+        candidate.block_id.is_none()
+            && !candidate.conflicted
+            && candidate.key.eq_ignore_ascii_case(property)
+    });
+    let equal = |left: &Value, right: &Value| match (left.as_str(), right.as_str()) {
+        (Some(left), Some(right)) => {
+            normalized_selector_text(left) == normalized_selector_text(right)
+        }
+        _ => left == right,
+    };
+    match operator {
+        "exists" => {
+            found.into_iter().next().is_some() == expected.and_then(Value::as_bool).unwrap_or(true)
+        }
+        "equals" => expected.is_some_and(|expected| {
+            found
+                .into_iter()
+                .any(|candidate| equal(&candidate.value, expected))
+        }),
+        "in" => expected.and_then(Value::as_array).is_some_and(|expected| {
+            found
+                .into_iter()
+                .any(|candidate| expected.iter().any(|value| equal(&candidate.value, value)))
+        }),
+        "contains" => expected.is_some_and(|expected| {
+            found.into_iter().any(|candidate| match &candidate.value {
+                Value::Array(values) => values.iter().any(|value| equal(value, expected)),
+                Value::String(text) => expected.as_str().is_some_and(|part| {
+                    normalized_selector_text(text).contains(&normalized_selector_text(part))
+                }),
+                _ => false,
+            })
+        }),
+        _ => false,
+    }
+}
+
+fn selector_matches(
+    selector: &MatchSelector,
+    path: &str,
+    properties: &[ExtractedProperty],
+    tags: &[String],
+) -> bool {
+    match selector {
+        MatchSelector::Property {
+            property,
+            operator,
+            value,
+        } => selector_property_matches(property, operator, value.as_ref(), properties),
+        MatchSelector::Tag(tag) => {
+            let tag = normalized_selector_text(tag.trim_start_matches('#')).to_lowercase();
+            tags.iter()
+                .any(|candidate| candidate == &tag || candidate.starts_with(&format!("{tag}/")))
+        }
+        MatchSelector::Folder(folder) => {
+            let pattern = if folder.contains('*') || folder.is_empty() {
+                folder.clone()
+            } else {
+                format!("{}/**", folder.trim_end_matches('/'))
+            };
+            glob_match(&pattern, path)
+        }
+        MatchSelector::All(items) => {
+            !items.is_empty()
+                && items
+                    .iter()
+                    .all(|item| selector_matches(item, path, properties, tags))
+        }
+    }
+}
+
+fn selector_class(selector: &MatchSelector) -> u8 {
+    match selector {
+        MatchSelector::Property { .. } => 0,
+        MatchSelector::Tag(_) => 1,
+        MatchSelector::Folder(_) => 2,
+        MatchSelector::All(items) => items.iter().map(selector_class).min().unwrap_or(3),
+    }
+}
+
+type SelectorSpecificity = (usize, usize, String, String);
+
+fn property_specificities(selector: &MatchSelector) -> Vec<SelectorSpecificity> {
+    match selector {
+        MatchSelector::Property {
+            property, value, ..
+        } => vec![(
+            0,
+            0,
+            property.clone(),
+            value
+                .as_ref()
+                .map(|value| match value.as_str() {
+                    Some(text) => normalized_selector_text(text),
+                    None => value.to_string(),
+                })
+                .unwrap_or_default(),
+        )],
+        MatchSelector::All(items) => items.iter().flat_map(property_specificities).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The selector already matched; only its shape decides the specificity.
+fn tag_specificities(selector: &MatchSelector) -> Vec<SelectorSpecificity> {
+    match selector {
+        MatchSelector::Tag(tag) => vec![(
+            0,
+            0,
+            normalized_selector_text(tag.trim_start_matches('#')).to_lowercase(),
+            String::new(),
+        )],
+        MatchSelector::All(items) => items.iter().flat_map(tag_specificities).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn folder_specificities(selector: &MatchSelector, path: &str) -> Vec<SelectorSpecificity> {
+    match selector {
+        MatchSelector::Folder(folder) => {
+            let segments = folder.split('/').collect::<Vec<_>>();
+            let literal_segments = segments
+                .iter()
+                .filter(|segment| !segment.contains('*') && !segment.is_empty())
+                .count();
+            let wildcards = folder.matches('*').count();
+            if selector_matches(selector, path, &[], &[]) {
+                vec![(
+                    usize::MAX - literal_segments,
+                    wildcards,
+                    String::new(),
+                    String::new(),
+                )]
+            } else {
+                Vec::new()
+            }
+        }
+        MatchSelector::All(items) => items
+            .iter()
+            .flat_map(|item| folder_specificities(item, path))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 fn schema_field_is_asserted(key: &str, resolved: &ResolvedSchema, metadata: &Metadata) -> bool {
     let found = metadata
         .properties
@@ -1517,6 +1751,7 @@ pub fn resolve_effective_properties(
                 } else {
                     PropertyOrigin::Frontmatter
                 },
+                axis: None,
                 inheritance_depth: 0,
                 conflicted: true,
                 diagnostics: vec![MetadataDiagnostic {
@@ -1620,6 +1855,7 @@ pub fn resolve_effective_properties(
                     source: Some("default".into()),
                     source_block_id: None,
                     origin: PropertyOrigin::Default,
+                    axis: None,
                     inheritance_depth: 0,
                     conflicted: false,
                     diagnostics: Vec::new(),
@@ -1665,6 +1901,7 @@ pub fn resolve_effective_properties(
             source: None,
             source_block_id: property.block_id.clone(),
             origin: property.origin,
+            axis: (depth > 0).then(|| "structural".to_string()),
             inheritance_depth: depth,
             conflicted,
             diagnostics,
@@ -1710,6 +1947,11 @@ fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<SchemaDocument
         .and_then(|notes| notes.get("match"))
         .map(parse_match_selectors)
         .unwrap_or_default();
+    let inherit_from_declared = notes.is_some_and(|notes| notes.contains_key("inherit_from"));
+    let children_predicate = notes
+        .and_then(|notes| notes.get("children"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
     let required = value
         .get("required")
         .and_then(Value::as_array)
@@ -1848,6 +2090,8 @@ fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<SchemaDocument
         id,
         selectors,
         extends,
+        inherit_from_declared,
+        children_predicate,
         fields,
         required,
         shapes,
@@ -1877,6 +2121,11 @@ fn parse_match_selectors(value: &Value) -> Vec<MatchSelector> {
                 selectors.push(MatchSelector::Tag(tag.to_string()));
             } else if let Some(folder) = item.get("folder").and_then(Value::as_str) {
                 selectors.push(MatchSelector::Folder(folder.to_string()));
+            } else if let Some(all) = item.get("all") {
+                let children = parse_match_selectors(all);
+                if !children.is_empty() {
+                    selectors.push(MatchSelector::All(children));
+                }
             }
         }
         return selectors;
@@ -1940,27 +2189,27 @@ pub(crate) fn glob_match(glob: &str, path: &str) -> bool {
         match_parts(&p[1..], &s[1..])
     }
     fn segment_match(p: &str, s: &str) -> bool {
-        if p == "*" {
-            return true;
-        }
-        if !p.contains('*') {
-            return p == s;
-        }
-        let parts: Vec<_> = p.split('*').collect();
-        let mut at = 0;
-        for (i, part) in parts.iter().enumerate() {
-            if part.is_empty() {
-                continue;
-            }
-            let Some(found) = s[at..].find(part) else {
+        // Iterative wildcard match with single-star backtracking: `*` matches any run of
+        // characters within one path segment.
+        let (p, s) = (p.as_bytes(), s.as_bytes());
+        let (mut pi, mut si) = (0, 0);
+        let mut star: Option<(usize, usize)> = None;
+        while si < s.len() {
+            if pi < p.len() && p[pi] == b'*' {
+                star = Some((pi, si));
+                pi += 1;
+            } else if pi < p.len() && p[pi] == s[si] {
+                pi += 1;
+                si += 1;
+            } else if let Some((star_pi, star_si)) = star {
+                pi = star_pi + 1;
+                si = star_si + 1;
+                star = Some((star_pi, si));
+            } else {
                 return false;
-            };
-            if i == 0 && !p.starts_with('*') && found != 0 {
-                return false;
             }
-            at += found + part.len();
         }
-        p.ends_with('*') || at == s.len()
+        p[pi..].iter().all(|byte| *byte == b'*')
     }
     match_parts(&pattern, &parts)
 }
@@ -1980,27 +2229,197 @@ pub enum PropertyPatch {
     Remove,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskStatusCounts {
+    Open,
+    Complete,
+    Excluded,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct TaskStatusDefinition {
+    /// One status character, represented as a string in JSON and Host bindings.
+    pub character: String,
+    pub label: String,
+    pub counts: TaskStatusCounts,
+}
+
 #[derive(Debug, Clone)]
 pub struct TaskStatusMap {
-    pub completed: HashSet<char>,
-    pub excluded: HashSet<char>,
+    statuses: BTreeMap<char, TaskStatusDefinition>,
+    diagnostics: Vec<String>,
+    content_hash: String,
 }
 
 impl Default for TaskStatusMap {
     fn default() -> Self {
         Self {
-            completed: HashSet::from(['x', 'X']),
-            excluded: HashSet::new(),
+            statuses: ['x', 'X']
+                .into_iter()
+                .map(|character| {
+                    (
+                        character,
+                        TaskStatusDefinition {
+                            character: character.to_string(),
+                            label: "Complete".into(),
+                            counts: TaskStatusCounts::Complete,
+                        },
+                    )
+                })
+                .collect(),
+            diagnostics: Vec::new(),
+            content_hash: blake3::hash(b"task-status-fallback-v1")
+                .to_hex()
+                .to_string(),
         }
     }
 }
 
 impl TaskStatusMap {
+    pub(crate) fn load(root: &Path) -> Self {
+        let path = root.join(".notes-app/tasks.json");
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Self::default(),
+            Err(error) => {
+                let mut fallback = Self::default();
+                fallback.diagnostics.push(format!(
+                    "Could not read .notes-app/tasks.json; built-in task status defaults are in use: {error}"
+                ));
+                return fallback;
+            }
+        };
+        let content_hash = blake3::hash(&bytes).to_hex().to_string();
+        let value = match serde_json::from_slice::<Value>(&bytes) {
+            Ok(value) => value,
+            Err(error) => {
+                return Self {
+                    content_hash,
+                    diagnostics: vec![format!(
+                        "Could not parse .notes-app/tasks.json; built-in task status defaults are in use: {error}"
+                    )],
+                    ..Self::default()
+                };
+            }
+        };
+        let Some(entries) = value.as_array() else {
+            return Self {
+                content_hash,
+                diagnostics: vec![
+                    ".notes-app/tasks.json must contain a list of task status declarations; built-in defaults are in use.".into(),
+                ],
+                ..Self::default()
+            };
+        };
+
+        let mut map = Self {
+            statuses: BTreeMap::new(),
+            diagnostics: Vec::new(),
+            content_hash,
+        };
+        for (index, entry) in entries.iter().enumerate() {
+            let location = format!(".notes-app/tasks.json entry {}", index + 1);
+            let Some(entry) = entry.as_object() else {
+                map.diagnostics
+                    .push(format!("{location} must be an object."));
+                continue;
+            };
+            let Some(character) = entry.get("char").and_then(Value::as_str) else {
+                map.diagnostics
+                    .push(format!("{location} needs a one-character 'char'."));
+                continue;
+            };
+            let mut chars = character.chars();
+            let Some(code) = chars
+                .next()
+                .filter(|code| !code.is_whitespace() && !code.is_control())
+            else {
+                map.diagnostics.push(format!(
+                    "{location} needs a printable one-character 'char'."
+                ));
+                continue;
+            };
+            if chars.next().is_some() {
+                map.diagnostics
+                    .push(format!("{location} needs a one-character 'char'."));
+                continue;
+            }
+            let Some(label) = entry.get("label").and_then(Value::as_str) else {
+                map.diagnostics
+                    .push(format!("{location} needs a string 'label'."));
+                continue;
+            };
+            let Some(counts) = entry
+                .get("counts")
+                .and_then(Value::as_str)
+                .and_then(|value| match value {
+                    "open" => Some(TaskStatusCounts::Open),
+                    "complete" => Some(TaskStatusCounts::Complete),
+                    "excluded" => Some(TaskStatusCounts::Excluded),
+                    _ => None,
+                })
+            else {
+                map.diagnostics.push(format!(
+                    "{location} 'counts' must be 'open', 'complete', or 'excluded'."
+                ));
+                continue;
+            };
+            if map
+                .statuses
+                .insert(
+                    code,
+                    TaskStatusDefinition {
+                        character: character.into(),
+                        label: label.to_string(),
+                        counts,
+                    },
+                )
+                .is_some()
+            {
+                map.diagnostics.push(format!(
+                    "{location} repeats a task status character; the last declaration is used."
+                ));
+            }
+        }
+        map
+    }
+
+    pub(crate) fn content_hash(&self) -> &str {
+        &self.content_hash
+    }
+
+    pub(crate) fn diagnostics(&self) -> &[String] {
+        &self.diagnostics
+    }
+
+    pub(crate) fn definitions(&self) -> Vec<TaskStatusDefinition> {
+        self.statuses.values().cloned().collect()
+    }
+
+    pub(crate) fn classify(&self, status: char) -> Option<&TaskStatusDefinition> {
+        self.statuses.get(&status)
+    }
+
     pub fn is_complete(&self, status: char) -> bool {
-        self.completed.contains(&status)
+        self.classify(status)
+            .is_some_and(|definition| definition.counts == TaskStatusCounts::Complete)
+    }
+    pub(crate) fn complete_character(&self) -> Option<char> {
+        self.statuses
+            .get(&'x')
+            .filter(|definition| definition.counts == TaskStatusCounts::Complete)
+            .map(|definition| definition.character.chars().next().unwrap_or('x'))
+            .or_else(|| {
+                self.statuses
+                    .iter()
+                    .find(|(_, definition)| definition.counts == TaskStatusCounts::Complete)
+                    .map(|(_, definition)| definition.character.chars().next().unwrap_or('x'))
+            })
     }
     pub fn counts(&self, status: char) -> bool {
-        !self.excluded.contains(&status)
+        self.classify(status)
+            .is_none_or(|definition| definition.counts != TaskStatusCounts::Excluded)
     }
 }
 
@@ -2026,6 +2445,18 @@ pub(crate) fn block_fingerprints(
                 })
                 .map(|(prefix, _)| prefix.trim_end())
                 .unwrap_or(raw);
+            let mut identity_text = without_anchor.to_string();
+            if block.task_status.is_some()
+                && let Some((start, _)) = identity_text.match_indices('[').next()
+            {
+                let status_start = start + 1;
+                if let Some(status) = identity_text[status_start..].chars().next() {
+                    let status_end = status_start + status.len_utf8();
+                    if identity_text.as_bytes().get(status_end) == Some(&b']') {
+                        identity_text.replace_range(status_start..status_end, " ");
+                    }
+                }
+            }
             let headings = block.enclosing_headings.to_vec();
             let base_fingerprint = BlockFingerprint::new(
                 path,
@@ -2035,7 +2466,7 @@ pub(crate) fn block_fingerprints(
                 } else {
                     block.kind
                 },
-                without_anchor,
+                &identity_text,
                 0,
             );
             let base = (
@@ -2902,6 +3333,7 @@ pub fn toggle_task(
     path: &str,
     base: &Revision,
     block_id: &str,
+    statuses: &TaskStatusMap,
 ) -> Result<Edit> {
     let file = vault.read_note(path)?;
     if file.revision.hash != base.hash {
@@ -2957,10 +3389,12 @@ pub fn toggle_task(
             "task marker changed since it was parsed".into(),
         ));
     }
-    let replacement = if matches!(current, 'x' | 'X') {
+    let replacement = if statuses.is_complete(current) {
         ' '
     } else {
-        'x'
+        statuses.complete_character().ok_or_else(|| {
+            Error::UnsafePatch("no complete task status is declared in tasks.json".into())
+        })?
     };
     let edited = replace_source_span(
         &offsets,
@@ -2997,6 +3431,17 @@ mod tests {
     use super::*;
     use crate::catalog::Catalog;
     use crate::vault::Vault;
+
+    #[test]
+    fn glob_segments_backtrack_to_the_last_suffix_match() {
+        assert!(glob_match("*.md", "a.md.md"));
+        assert!(glob_match("notes/*-draft*.md", "notes/x-draft-2-draft.md"));
+        assert!(glob_match("Group/**", "Group/a/b.md"));
+        assert!(glob_match("a*b", "ab"));
+        assert!(!glob_match("a*b", "abc"));
+        assert!(!glob_match("*.md", "a/b.md"));
+        assert!(!glob_match("Group", "Group/a.md"));
+    }
 
     fn patched(source: &str, key: &str, patch: PropertyPatch) -> Result<String> {
         let analysis = analyze(source);
@@ -3361,8 +3806,8 @@ mod tests {
                 "z-property",
                 "a-tag",
                 "z-tag",
-                "a-folder",
-                "z-folder"
+                "z-folder",
+                "a-folder"
             ]
         );
     }
@@ -3482,8 +3927,8 @@ mod tests {
         assert_eq!(
             resolved.matched,
             [
-                "by-contains",
                 "by-equality",
+                "by-contains",
                 "by-membership",
                 "missing-field"
             ]
@@ -3500,6 +3945,68 @@ mod tests {
         )]);
         let resolved = body_tag.resolve_with_tags("One.md", &properties, &["Fixture_Tag".into()]);
         assert_eq!(resolved.matched, ["tagged"]);
+    }
+
+    #[test]
+    fn match_selectors_support_all_normalized_text_nested_tags_and_specificity() {
+        assert!(glob_match("Group/Archive/**", "Group/Archive/One.md"));
+        let registry = SchemaRegistry::from_json_documents([
+            (
+                "broad_property".into(),
+                serde_json::json!({"$id":"broad_property","x-notes":{"match":[{"property":"fixture_class","equals":"café"}]},"properties":{"broad_field":{"type":"boolean"}}}),
+            ),
+            (
+                "specific_property".into(),
+                serde_json::json!({"$id":"specific_property","x-notes":{"match":[{"property":"fixture_class","equals":"café"}]},"properties":{"specific_field":{"type":"boolean"}}}),
+            ),
+            (
+                "all".into(),
+                serde_json::json!({"$id":"all","x-notes":{"match":[{"all":[{"property":"fixture_class","equals":"cafe\u{301}"},{"tag":"scope"}]}]},"properties":{"all_field":{"type":"boolean"}}}),
+            ),
+            (
+                "tag".into(),
+                serde_json::json!({"$id":"tag","x-notes":{"match":[{"tag":"scope"}]},"properties":{"tag_field":{"type":"boolean"}}}),
+            ),
+            (
+                "broad_folder".into(),
+                serde_json::json!({"$id":"broad_folder","x-notes":{"match":[{"folder":"Group/**"}]},"properties":{"folder_broad":{"type":"boolean"}}}),
+            ),
+            (
+                "specific_folder".into(),
+                serde_json::json!({"$id":"specific_folder","x-notes":{"match":[{"folder":"Group/Archive/**"}]},"properties":{"folder_specific":{"type":"boolean"}}}),
+            ),
+        ]);
+        let properties = [extracted(
+            None,
+            "fixture_class",
+            Value::String("cafe\u{301}".into()),
+            PropertyType::Text,
+        )];
+        let resolved = registry.resolve_with_tags(
+            "Group/Archive/One.md",
+            &properties,
+            &["scope/nested".into()],
+        );
+        assert_eq!(resolved.matched[0], "all");
+        assert!(resolved.fields.contains_key("all_field"));
+        assert!(resolved.fields.contains_key("tag_field"));
+        assert!(resolved.fields.contains_key("folder_specific"));
+        assert!(resolved.fields.contains_key("folder_broad"));
+
+        let text_registry = SchemaRegistry::from_json_documents([(
+            "by_key".into(),
+            serde_json::json!({"$id":"by_key","x-notes":{"match":[{"property":"fixture_class","equals":"café"}]},"properties":{"matched":{"type":"boolean"}}}),
+        )]);
+        let normalized = [extracted(
+            None,
+            "fixture_class",
+            Value::String(" cafe\u{301} ".into()),
+            PropertyType::Text,
+        )];
+        assert_eq!(
+            text_registry.resolve("One.md", &normalized).matched,
+            ["by_key"]
+        );
     }
 
     #[test]
@@ -3649,6 +4156,47 @@ mod tests {
         let effective =
             resolve_effective_properties(Some("child"), &parents, &parent_unset, &schema);
         assert_eq!(effective[0].value, Some(serde_json::json!(["child"])));
+    }
+
+    #[test]
+    fn effective_properties_report_the_structural_axis_and_defer_declared_axes() {
+        let parents = HashMap::from([("child".to_string(), None)]);
+        let root_property = extracted(
+            None,
+            "fixture_field",
+            Value::from("root"),
+            PropertyType::Text,
+        );
+        let inherited = resolve_effective_properties(
+            Some("child"),
+            &parents,
+            &[root_property],
+            &ResolvedSchema::default(),
+        );
+        assert_eq!(inherited[0].axis.as_deref(), Some("structural"));
+
+        let registry = SchemaRegistry::from_json_documents([(
+            "fixture_schema".into(),
+            serde_json::json!({
+                "$id":"fixture_schema",
+                "x-notes":{
+                    "match":[{"property":"fixture_class","equals":"fixture_value"}],
+                    "inherit_from":["fixture_relation"]
+                },
+                "properties":{"fixture_field":{"type":"string"}}
+            }),
+        )]);
+        let selected = [extracted(
+            None,
+            "fixture_class",
+            Value::from("fixture_value"),
+            PropertyType::Text,
+        )];
+        let resolved = registry.resolve("One.md", &selected);
+        assert!(resolved.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "inheritance_axis_deferred_info"
+                && diagnostic.schema_id.as_deref() == Some("fixture_schema")
+        }));
     }
 
     #[test]
@@ -3997,6 +4545,21 @@ mod tests {
             (shared[0].occurrence_rank, shared[1].occurrence_rank),
             (0, 0)
         );
+    }
+
+    #[test]
+    fn task_status_changes_do_not_change_block_identity() {
+        let open = fingerprints_of("A.md", "- [?] Entry\n")
+            .into_iter()
+            .find(|fingerprint| fingerprint.kind == "task")
+            .unwrap();
+        let complete = fingerprints_of("A.md", "- [!] Entry\n")
+            .into_iter()
+            .find(|fingerprint| fingerprint.kind == "task")
+            .unwrap();
+        assert_eq!(open.kind, "task");
+        assert_eq!(complete.kind, "task");
+        assert_eq!(open.content_hash, complete.content_hash);
     }
 
     #[test]

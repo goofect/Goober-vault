@@ -53,16 +53,16 @@ fn write(root: &Path, path: &str, bytes: &[u8]) {
 fn reading_a_vault_changes_nothing_in_it() {
     let vault = tempfile::tempdir().unwrap();
     let root = vault.path();
-    write(root, "Home.md", b"---\ntags: [start]\naliases: [Index]\n---\n# Home\n\nSee [[Plan]], [[Plan#Goals]], ![[pic.png]] and #tag. ^home\n");
+    write(root, "Home.md", b"---\ntags: [start]\naliases: [Index]\n---\n# Home\n\nSee [[Entry]], [[Entry#Section]], ![[pic.png]] and #tag. ^home\n");
     write(
         root,
-        "Projects/Plan.md",
-        b"# Plan\n## Goals\n- one ^g1\n\n| a |\n| - |\n\n^tbl\n\n> [!note] x\n> [[Home]]\n",
+        "Group/Entry.md",
+        b"# Entry\n## Section\n- one ^g1\n\n| a |\n| - |\n\n^tbl\n\n> [!note] x\n> [[Home]]\n",
     );
     write(root, "Broken yaml.md", b"---\ntags: [a, b\n---\nbody\n");
     write(root, "Latin1.md", b"caf\xe9 \xff not utf-8\n");
     write(root, "CRLF.md", b"line one\r\nline two [[Home]]\r\n");
-    write(root, "Projects/pic.png", b"\x89PNG not really");
+    write(root, "Group/pic.png", b"\x89PNG not really");
     write(root, ".obsidian/app.json", b"{}");
     write(root, ".trash/Old.md", b"old");
     write(root, "Empty.md", b"");
@@ -88,7 +88,7 @@ fn reading_a_vault_changes_nothing_in_it() {
             let _ = s.anchors(&e.path);
             let _ = s.resolve_link(&e.name);
         }
-        for q in ["plan", "home", "café", "\"", "*", "NEAR(", ""] {
+        for q in ["entry", "home", "café", "\"", "*", "NEAR(", ""] {
             let _ = s.search(q, 50);
             let _ = s.suggest_links(q, 50);
         }
@@ -108,7 +108,20 @@ fn reading_a_vault_changes_nothing_in_it() {
     let again = VaultSession::open(root, index_dir.path(), |_| {}).unwrap();
     drop(again);
 
-    let after = snapshot(root);
+    let mut after = snapshot(root);
+    // The one write a first open makes is the vault identity, in app data (D67). It is
+    // minted once and not touched again.
+    let identity = after
+        .remove(".notes-app/vault.json")
+        .expect("the first open mints the vault identity");
+    assert!(after.remove(".notes-app/").is_some());
+    let reopened = VaultSession::open(root, index_dir.path(), |_| {}).unwrap();
+    drop(reopened);
+    assert_eq!(
+        snapshot(root).get(".notes-app/vault.json"),
+        Some(&identity),
+        "the vault identity is minted once"
+    );
     assert_eq!(
         before.keys().collect::<Vec<_>>(),
         after.keys().collect::<Vec<_>>(),

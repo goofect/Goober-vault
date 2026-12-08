@@ -13,6 +13,8 @@ const host = vi.hoisted(() => ({
   vaultImport: vi.fn(),
   vaultExportObsidian: vi.fn(),
   vaultBackupWorkspace: vi.fn(),
+  vaultRestoreDrafts: vi.fn(),
+  askYesNo: vi.fn(),
 }));
 vi.mock("../../host", () => ({ host, errorText: (e: unknown) => String((e as Error)?.message ?? e) }));
 const vault = vi.hoisted(() => ({ openFolder: vi.fn(), info: { root: "/vault" } as object | null }));
@@ -24,7 +26,7 @@ vi.mock("../../state/vault", async () => {
 
 import { state } from "../../state/vault";
 import { catalog, dismiss, handleCatalogEvent, loadCatalog, relink, resetCatalog, retireDevice } from "./catalog";
-import { backupWorkspace, exportObsidian, importVault } from "./transfer";
+import { backupWorkspace, exportObsidian, importVault, restoreDrafts } from "./transfer";
 
 const fingerprint = { path: "A.md", heading_path: [], kind: "paragraph", content_hash: "h", occurrence_rank: 0 };
 const review = (id: string): IdentityReview => ({
@@ -136,16 +138,40 @@ describe("transfer", () => {
     const [destination, options] = host.vaultBackupWorkspace.mock.calls[0];
     expect(destination).toMatch(/^\/backups\/Workspace backup \d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}$/);
     expect(options).toEqual({
-      schemas: true,
-      predicates: true,
+      data_model: true,
       catalog: true,
       themes_and_rules: true,
       views: true,
       layouts_and_keymap: true,
       migrations_and_contexts: true,
       yrs_logs: true,
+      drafts: false,
     });
     expect(catalog.transfer?.copied).toEqual([".notes-app/schemas/a.json"]);
+  });
+
+  it("includes unsaved drafts only when asked", async () => {
+    host.pickFolder.mockResolvedValue("/backups");
+    host.vaultBackupWorkspace.mockResolvedValue({ files: [], manifest_blake3: "m" });
+    await backupWorkspace(true);
+    expect(host.vaultBackupWorkspace.mock.calls[0][1].drafts).toBe(true);
+  });
+
+  it("restores drafts only after the person says yes", async () => {
+    host.pickFolder.mockResolvedValue("/backups/one");
+    host.vaultRestoreDrafts.mockResolvedValueOnce({ status: "confirmation_required", drafts: 2 });
+    host.askYesNo.mockResolvedValueOnce(false);
+    await restoreDrafts();
+    expect(host.vaultRestoreDrafts).toHaveBeenCalledTimes(1);
+    expect(host.vaultRestoreDrafts).toHaveBeenCalledWith("/backups/one", false);
+
+    host.vaultRestoreDrafts
+      .mockResolvedValueOnce({ status: "confirmation_required", drafts: 2 })
+      .mockResolvedValueOnce({ status: "restored", restored: ["Alpha.md"], kept: ["entry.md"] });
+    host.askYesNo.mockResolvedValueOnce(true);
+    await restoreDrafts();
+    expect(host.vaultRestoreDrafts).toHaveBeenLastCalledWith("/backups/one", true);
+    expect(state.notice).toBe("Restored 1 unsaved drafts, 1 kept as they were.");
   });
 
   it("shows a host failure as an error and keeps no report", async () => {

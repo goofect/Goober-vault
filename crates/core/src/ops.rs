@@ -365,7 +365,7 @@ fn plan(vault: &Vault, reader: &IndexReader, from: &str, to: &str) -> Result<Jou
         return Err(invalid(to, "cannot move into itself"));
     }
     let root = vault.root();
-    // On a case-insensitive disk, "Plan.md" -> "plan.md" finds the note itself at `to`.
+    // On a case-insensitive disk, "Entry.md" -> "entry.md" finds the note itself at `to`.
     let case_only = to.to_lowercase() == from.to_lowercase();
     if exists(&root.join(to)) && !case_only {
         return Err(Error::AlreadyExists(to.to_string()));
@@ -688,37 +688,37 @@ mod tests {
     #[test]
     fn rename_rewrites_every_kind_of_link() {
         let mut f = Fixture::new(&[
-            ("Plan.md", "# Plan\n"),
+            ("Alpha.md", "# Alpha\n"),
             (
                 "Notes/Uses.md",
-                "[[Plan]] [[Plan#Goals|goals]] ![[Plan]] [[Plan.md]] [p](Plan.md#Goals) [q](<Plan.md>) `[[Plan]]` [[Other]]\n",
+                "[[Alpha]] [[Alpha#Section|details]] ![[Alpha]] [[Alpha.md]] [p](Alpha.md#Section) [q](<Alpha.md>) `[[Alpha]]` [[Other]]\n",
             ),
-            ("Other.md", "see [[plan]]\n"),
+            ("Other.md", "see [[alpha]]\n"),
         ]);
-        let r = f.rename("Plan.md", "Projects/Road map.md").unwrap();
-        assert_eq!(r.moved, [("Plan.md".into(), "Projects/Road map.md".into())]);
+        let r = f.rename("Alpha.md", "Group/Entry.md").unwrap();
+        assert_eq!(r.moved, [("Alpha.md".into(), "Group/Entry.md".into())]);
         assert_eq!(r.rewritten, ["Notes/Uses.md", "Other.md"]);
         assert!(r.skipped.is_empty());
         assert_eq!(
             f.read("Notes/Uses.md"),
-            "[[Road map]] [[Road map#Goals|goals]] ![[Road map]] [[Road map.md]] [p](Road%20map.md#Goals) [q](<Road map.md>) `[[Plan]]` [[Other]]\n"
+            "[[Entry]] [[Entry#Section|details]] ![[Entry]] [[Entry.md]] [p](Entry.md#Section) [q](<Entry.md>) `[[Alpha]]` [[Other]]\n"
         );
-        assert_eq!(f.read("Other.md"), "see [[Road map]]\n");
-        assert_eq!(f.read("Projects/Road map.md"), "# Plan\n");
+        assert_eq!(f.read("Other.md"), "see [[Entry]]\n");
+        assert_eq!(f.read("Group/Entry.md"), "# Alpha\n");
     }
 
     #[test]
     fn only_links_to_what_moved_change() {
         let mut f = Fixture::new(&[
-            ("A/Plan.md", ""),
+            ("A/Entry.md", ""),
             ("B/Other.md", ""),
-            ("Uses.md", "[[Plan]] [[A/Plan]]"),
+            ("Uses.md", "[[Entry]] [[A/Entry]]"),
         ]);
-        f.rename("B/Other.md", "B/Plan.md").unwrap();
-        // Uses.md linked to A/Plan, not to what moved: untouched.
-        assert_eq!(f.read("Uses.md"), "[[Plan]] [[A/Plan]]");
-        f.rename("A/Plan.md", "A/Goal.md").unwrap();
-        assert_eq!(f.read("Uses.md"), "[[Goal]] [[A/Goal]]");
+        f.rename("B/Other.md", "B/Entry.md").unwrap();
+        // Uses.md linked to A/Entry, not to what moved: untouched.
+        assert_eq!(f.read("Uses.md"), "[[Entry]] [[A/Entry]]");
+        f.rename("A/Entry.md", "A/Alpha.md").unwrap();
+        assert_eq!(f.read("Uses.md"), "[[Alpha]] [[A/Alpha]]");
     }
 
     #[test]
@@ -778,39 +778,39 @@ mod tests {
 
     #[test]
     fn a_note_changed_after_planning_is_skipped_not_overwritten() {
-        let mut f = Fixture::new(&[("Plan.md", ""), ("Uses.md", "[[Plan]]")]);
+        let mut f = Fixture::new(&[("Entry.md", ""), ("Uses.md", "[[Entry]]")]);
         let v = f.vault();
         f.index.sync(&v).unwrap();
-        let j = plan(&v, &f.index.reader().unwrap(), "Plan.md", "Goal.md").unwrap();
+        let j = plan(&v, &f.index.reader().unwrap(), "Entry.md", "Alpha.md").unwrap();
         journal_write(&f.journal(), PENDING, &j).unwrap();
-        do_move(v.root(), "Plan.md", "Goal.md").unwrap();
-        fs::write(v.root().join("Uses.md"), "[[Plan]] and new words").unwrap();
+        do_move(v.root(), "Entry.md", "Alpha.md").unwrap();
+        fs::write(v.root().join("Uses.md"), "[[Entry]] and new words").unwrap();
         // The app stopped here; the next open finishes the journal.
         let r = recover(v.root(), &f.journal()).unwrap();
         assert_eq!(r.skipped, ["Uses.md"]);
-        assert_eq!(f.read("Uses.md"), "[[Plan]] and new words");
+        assert_eq!(f.read("Uses.md"), "[[Entry]] and new words");
         assert!(!f.journal().join(PENDING).exists());
     }
 
     #[test]
     fn recovery_finishes_or_drops_an_interrupted_rename() {
-        let mut f = Fixture::new(&[("Plan.md", ""), ("Uses.md", "[[Plan]]")]);
+        let mut f = Fixture::new(&[("Entry.md", ""), ("Uses.md", "[[Entry]]")]);
         let v = f.vault();
         f.index.sync(&v).unwrap();
-        let j = plan(&v, &f.index.reader().unwrap(), "Plan.md", "Goal.md").unwrap();
+        let j = plan(&v, &f.index.reader().unwrap(), "Entry.md", "Alpha.md").unwrap();
 
         // Stopped before the move: nothing happened, the plan is dropped.
         journal_write(&f.journal(), PENDING, &j).unwrap();
         assert!(recover(v.root(), &f.journal()).is_none());
         assert!(!f.journal().join(PENDING).exists());
-        assert_eq!(f.read("Uses.md"), "[[Plan]]");
+        assert_eq!(f.read("Uses.md"), "[[Entry]]");
 
         // Stopped after the move: the links are rewritten on the next open.
         journal_write(&f.journal(), PENDING, &j).unwrap();
-        do_move(v.root(), "Plan.md", "Goal.md").unwrap();
+        do_move(v.root(), "Entry.md", "Alpha.md").unwrap();
         let r = recover(v.root(), &f.journal()).unwrap();
         assert_eq!(r.rewritten, ["Uses.md"]);
-        assert_eq!(f.read("Uses.md"), "[[Goal]]");
+        assert_eq!(f.read("Uses.md"), "[[Alpha]]");
         // Running recovery again does nothing.
         assert!(recover(v.root(), &f.journal()).is_none());
     }
@@ -818,17 +818,17 @@ mod tests {
     #[test]
     fn undo_moves_back_and_restores_links() {
         let mut f = Fixture::new(&[
-            ("Plan.md", "x"),
-            ("Uses.md", "[[Plan]]"),
-            ("Other.md", "[[Plan|p]]"),
+            ("Entry.md", "x"),
+            ("Uses.md", "[[Entry]]"),
+            ("Other.md", "[[Entry|p]]"),
         ]);
-        f.rename("Plan.md", "Archive/Goal.md").unwrap();
-        fs::write(f.vault_dir.path().join("Other.md"), "[[Goal|p]] edited").unwrap();
+        f.rename("Entry.md", "Archive/Alpha.md").unwrap();
+        fs::write(f.vault_dir.path().join("Other.md"), "[[Entry|p]] edited").unwrap();
         let r = undo_last_rename(f.vault_dir.path(), &f.journal()).unwrap();
         assert_eq!(r.rewritten, ["Uses.md"]);
         assert_eq!(r.skipped, ["Other.md"]);
-        assert_eq!(f.read("Plan.md"), "x");
-        assert_eq!(f.read("Uses.md"), "[[Plan]]");
+        assert_eq!(f.read("Entry.md"), "x");
+        assert_eq!(f.read("Uses.md"), "[[Entry]]");
         assert!(matches!(
             undo_last_rename(f.vault_dir.path(), &f.journal()),
             Err(Error::NothingToUndo)

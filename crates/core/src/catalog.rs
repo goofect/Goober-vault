@@ -224,6 +224,9 @@ pub struct Catalog {
     operation: Arc<Mutex<()>>,
     /// (events, bytes) since the last checkpoint that trigger the next one.
     checkpoint_limits: (u64, u64),
+    /// Opened for a read-only vault (D66): events are kept in memory and nothing is
+    /// written, neither into the vault nor to a device state file.
+    read_only: bool,
     #[cfg(test)]
     fail_next_append: std::sync::atomic::AtomicBool,
 }
@@ -983,9 +986,36 @@ impl Catalog {
             tail_stats: Mutex::new(read.tail_stats),
             operation,
             checkpoint_limits: (CHECKPOINT_EVENTS, CHECKPOINT_BYTES),
+            read_only: false,
             #[cfg(test)]
             fail_next_append: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    /// Reads the synced catalog for a vault opened read-only (D66). No device ID is
+    /// minted or stored: events the index needs while reading (block IDs) live in memory
+    /// under a placeholder that is never written, and every catalog write is off.
+    pub fn open_read_only(vault_root: &Path) -> Result<Self> {
+        let read = read_catalog(vault_root)?;
+        let state = DeviceState {
+            device_id: format!("read-only-{}", uuid::Uuid::new_v4().simple()),
+            last_sequence: 0,
+            local_counter: 0,
+        };
+        let mut catalog = Self::from_read(
+            vault_root,
+            Path::new(""),
+            state,
+            read,
+            Arc::new(Mutex::new(())),
+        );
+        catalog.read_only = true;
+        Ok(catalog)
+    }
+
+    /// True for a catalog opened for a read-only vault.
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
     }
 
     #[cfg(test)]
@@ -1098,6 +1128,9 @@ impl Catalog {
     }
 
     fn persist_state(&self) -> Result<()> {
+        if self.read_only {
+            return Ok(());
+        }
         let state = self.state.lock().unwrap().clone();
         let bytes = serde_json::to_vec(&state).map_err(|e| Error::Catalog(e.to_string()))?;
         replace_file(&self.state_path, &bytes).map_err(|e| io_error(&self.state_path, e))
@@ -1285,6 +1318,9 @@ impl Catalog {
     }
 
     fn maybe_checkpoint_locked(&self) -> Result<()> {
+        if self.read_only {
+            return Ok(());
+        }
         let device_id = self.device_id();
         let stats = self
             .tail_stats
@@ -1444,6 +1480,10 @@ impl Catalog {
 
     fn refresh_locked(&self) -> Result<CatalogSyncState> {
         self.flush_identity_mints_locked()?;
+        if self.read_only {
+            // Re-reading would drop this session's in-memory events.
+            return Ok(self.sync_state.lock().unwrap().clone());
+        }
         match fs::read(&self.state_path) {
             Ok(bytes) => {
                 let state: DeviceState = serde_json::from_slice(&bytes).map_err(|e| {
@@ -1544,20 +1584,26 @@ impl Catalog {
             entity: entity.to_string(),
             payload,
         };
-        let dir = ensure_vault_dir(
-            &self.vault_root,
-            &Path::new(CATALOG_DIR).join(&state.device_id),
-        )?;
-        let path = dir.join(format!("{sequence:020}.json"));
         let bytes = serde_json::to_vec(&event).map_err(|e| Error::Catalog(e.to_string()))?;
         let event_size = bytes.len() as u64;
-        write_new(&path, &bytes).map_err(|e| io_error(&path, e))?;
+        if !self.read_only {
+            let dir = ensure_vault_dir(
+                &self.vault_root,
+                &Path::new(CATALOG_DIR).join(&state.device_id),
+            )?;
+            let path = dir.join(format!("{sequence:020}.json"));
+            write_new(&path, &bytes).map_err(|e| io_error(&path, e))?;
+        }
         state.last_sequence = sequence;
         if kind == "identity.mint" {
             state.local_counter = state.local_counter.max(local_counter);
         }
-        let state_bytes = serde_json::to_vec(&*state).map_err(|e| Error::Catalog(e.to_string()))?;
-        replace_file(&self.state_path, &state_bytes).map_err(|e| io_error(&self.state_path, e))?;
+        if !self.read_only {
+            let state_bytes =
+                serde_json::to_vec(&*state).map_err(|e| Error::Catalog(e.to_string()))?;
+            replace_file(&self.state_path, &state_bytes)
+                .map_err(|e| io_error(&self.state_path, e))?;
+        }
         drop(state);
         self.events.lock().unwrap().push(event.clone());
         *self.lamport.lock().unwrap() = event.lamport;
@@ -2073,6 +2119,9 @@ impl Catalog {
 
     /// Stores the immutable blob for these bytes and returns its hash.
     fn store_schema_blob(&self, bytes: &[u8]) -> Result<String> {
+        if self.read_only {
+            return Err(Error::ReadOnly);
+        }
         let hash = blake3::hash(bytes).to_hex().to_string();
         let dir = ensure_vault_dir(&self.vault_root, Path::new(".notes-app/schemas/.versions"))?;
         let path = dir.join(format!("{hash}.json"));
@@ -2186,6 +2235,9 @@ impl Catalog {
         bytes: &[u8],
     ) -> Result<bool> {
         use std::path::Component;
+        if self.read_only {
+            return Err(Error::ReadOnly);
+        }
 
         let path = Path::new(relative_path);
         let components = path.components().collect::<Vec<_>>();

@@ -2264,6 +2264,7 @@ dependencies = [
  "blake3",
  "chrono",
  "comrak",
+ "libc",
  "notify",
  "regex",
  "rusqlite",

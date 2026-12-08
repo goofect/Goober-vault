@@ -3,8 +3,8 @@
 
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { open } from "@tauri-apps/plugin-dialog";
-import type { AppPropertyState, Backlink, BackupOptions, BackupReport, BlockMoveDestination, BlockMovePlanSummary, BlockMoveReport, BlockRef, CatalogDeviceState, CatalogSyncState, CloseRequest, Diagnostic, EffectiveProperty, EmbedLoad, Hit, HostError, IdentityReview, ImportReport, IncompleteBlockMove, LinkSuggestion, LinkTarget, Metrics, NoteAnchors, NoteBlocks, NoteSource, OpenedVault, NoteState, PortableEdit, PropertyInspector, PropertyKey, PropertyPatch, PropertyTarget, QueryPage, QueryRequest, QuerySubscription, RenameReport, Rendered, Revision, SaveOutcome, SchemaOutcome, SchemaStatus, SourceEdit, TagCount, TreeEntry, VaultEnvelope, VaultEvent, VaultInfo, VaultSnapshot } from "./types";
+import { ask, message, open } from "@tauri-apps/plugin-dialog";
+import type { AppPropertyState, Backlink, BackupOptions, BackupReport, BlockMoveDestination, BlockMovePlanSummary, BlockMoveReport, BlockRef, CatalogDeviceState, DraftRestoreOutcome, CatalogSyncState, CloseRequest, Diagnostic, EffectiveProperty, EmbedLoad, Hit, HostError, IdentityReview, ImportReport, IncompleteBlockMove, LinkSuggestion, LinkTarget, Metrics, NoteAnchors, NoteBlocks, NoteSource, OpenedVault, NoteState, PortableEdit, PropertyInspector, PropertyKey, PropertyPatch, PropertyTarget, QueryPage, QueryRequest, QuerySubscription, RenameReport, Rendered, Revision, SaveOutcome, SchemaOutcome, SchemaStatus, SourceEdit, TagCount, TreeEntry, VaultEnvelope, VaultEvent, VaultInfo, VaultSnapshot } from "./types";
 import type { SavedViewDocument, SavedViewRegistry, SavedViewRequest, SavedViewResult, SavedViewSaveRequest, SavedViewSpec, SavedViewValidation, SavedViewWriteBack } from "./types";
 
 export type * from "./types";
@@ -48,10 +48,37 @@ export const host = {
     const picked = await open({ directory: true, multiple: false, title });
     return typeof picked === "string" ? picked : null;
   },
-  async vaultOpen(path: string): Promise<VaultInfo> {
-    const opened = await invoke<OpenedVault>("vault_open", { path });
+  /** A native yes/no question; true only when the person says yes. */
+  askYesNo: (message: string, title: string) => ask(message, { title, kind: "warning" }),
+  /** Asks whether a folder carrying a known vault ID is a copy or the same vault moved
+   *  (D67). Null when the person cancels. */
+  async askCopyOrMove(text: string): Promise<"copy" | "move" | null> {
+    const copy = "It is a copy";
+    const moved = "It moved here";
+    const answer = await message(text, {
+      title: "Same vault in two places",
+      kind: "warning",
+      buttons: { yes: copy, no: moved, cancel: "Cancel" },
+    });
+    if (answer === copy || answer === "Yes") return "copy";
+    if (answer === moved || answer === "No") return "move";
+    return null;
+  },
+  /** Remembers a local folder for this device's index and drafts (D66). */
+  indexLocationSet: (path: string) => invoke<void>("index_location_set", { path }),
+  /** Opens a vault. `readOnly` opens it with an in-memory index and nothing written, for
+   *  when no local folder can hold its stores (D66). */
+  async vaultOpen(
+    path: string,
+    options: { duplicate?: "copy" | "move"; readOnly?: boolean } = {},
+  ): Promise<{ info: VaultInfo; readOnly: boolean }> {
+    const opened = await invoke<OpenedVault>("vault_open", {
+      path,
+      duplicate: options.duplicate ?? null,
+      readOnly: options.readOnly ?? false,
+    });
     adopt(opened.generation);
-    return opened.info;
+    return { info: opened.info, readOnly: opened.read_only };
   },
   /** Tree, totals and diagnostics, read together from one vault session. */
   vaultSnapshot: () => read<VaultSnapshot>("vault_snapshot"),
@@ -185,6 +212,9 @@ export const host = {
     invoke<ImportReport>("vault_export_obsidian", { destination }),
   vaultBackupWorkspace: (destination: string, options: BackupOptions) =>
     invoke<BackupReport>("vault_backup_workspace", { destination, options }),
+  /** Restores unsaved drafts from a backup of this vault; without `confirmed` it only counts them. */
+  vaultRestoreDrafts: (backup: string, confirmed: boolean) =>
+    invoke<DraftRestoreOutcome>("vault_restore_drafts", { backup, confirmed }),
   folderCreate: (path: string) => invoke<void>("folder_create", { path }),
   /** Renames or moves a note, attachment or folder and rewrites the links to it. */
   pathRename: (from: string, to: string) => invoke<RenameReport>("path_rename", { from, to }),

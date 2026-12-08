@@ -1,5 +1,5 @@
 import { createEffect, createResource, createSignal, For, on, Show } from "solid-js";
-import { host, type EffectiveProperty, type PropertyInspector as PropertyInspectorData, type PropertyPatch, type PropertyTarget } from "../../host";
+import { errorText, host, type EffectiveProperty, type PropertyInspector as PropertyInspectorData, type PropertyPatch, type PropertyTarget } from "../../host";
 
 interface Props {
   path: string;
@@ -46,7 +46,7 @@ export function PropertyInspector(props: Props) {
     () => [props.path, props.line, props.indexVersion, selectedTarget()] as const,
     ([path, line, _version, target]) => host.propertyInspector(path, line ?? undefined, target)
       .catch((error: unknown) => {
-        setMessage(error instanceof Error ? error.message : String(error));
+        setMessage(errorText(error));
         return null;
       }),
   );
@@ -97,7 +97,7 @@ export function PropertyInspector(props: Props) {
         if (outcome.outcome === "conflict") setMessage("The note changed on disk. Reload it before editing this field.");
       }
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      setMessage(errorText(error));
     } finally {
       setBusy(false);
     }
@@ -125,7 +125,7 @@ export function PropertyInspector(props: Props) {
         : await host.propertyDemote(props.path, snapshot.revision, snapshot.target, field.key, state.heads);
       if (outcome.outcome === "conflict") setMessage("The note changed on disk. Reload it before moving this property.");
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      setMessage(errorText(error));
     } finally {
       setBusy(false);
     }

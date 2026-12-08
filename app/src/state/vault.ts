@@ -33,6 +33,8 @@ interface State {
   indexVersion: number;
   /** What the sidebar lists when no search is typed. */
   sidebarView: "files" | "tags";
+  /** The vault is open read-only: no local folder can hold its stores (D66). */
+  readOnly: boolean;
 }
 
 export const [state, setState] = createStore<State>({
@@ -51,6 +53,7 @@ export const [state, setState] = createStore<State>({
   metrics: null,
   indexVersion: 0,
   sidebarView: "files",
+  readOnly: false,
 });
 
 /** A read refused because another folder opened meanwhile: its answer no longer applies,
@@ -70,13 +73,74 @@ export async function pickAndOpenFolder() {
   if (path) await openFolder(path);
 }
 
+const errorCode = (e: unknown) => (e && typeof e === "object" && "code" in e ? String(e.code) : null);
+
+/** The folder picker for an unusable data folder is offered once per session (D66). A
+ *  decline is not stored anywhere, so the next start offers it again. */
+let folderPickerOffered = false;
+
+/** Opens a vault, answering the host's questions with the person: which local folder to
+ *  keep this device's stores in when the default is unusable (D66), and whether a folder
+ *  carrying a known vault ID is a copy or the same vault moved (D67). With no usable
+ *  folder the vault opens read-only. Null when they cancel. */
+async function openAnswering(
+  path: string,
+  duplicate?: "copy" | "move",
+): Promise<{ info: VaultInfo; readOnly: boolean } | null> {
+  try {
+    return await host.vaultOpen(path, { duplicate });
+  } catch (e) {
+    const code = errorCode(e);
+    if (code === "index_location_needed") {
+      if (!folderPickerOffered) {
+        folderPickerOffered = true;
+        const folder = await host.pickFolder(`${errorText(e)} Choose a local folder for this device's index and drafts`);
+        if (folder) {
+          await host.indexLocationSet(folder);
+          return openAnswering(path, duplicate);
+        }
+      }
+      return host.vaultOpen(path, { readOnly: true });
+    }
+    if (code === "duplicate_vault_id" && !duplicate) {
+      const answer = await host.askCopyOrMove(
+        `${errorText(e)}\n\nA copy gets its own identity, index and drafts. A moved vault keeps them.`,
+      );
+      if (!answer) {
+        setState("notice", "The folder was not opened.");
+        return null;
+      }
+      return openAnswering(path, answer);
+    }
+    throw e;
+  }
+}
+
+/** From the read-only banner: choose a local folder, remember it, and open the vault
+ *  again with its stores. */
+export async function chooseDataFolder() {
+  const root = state.info?.root;
+  if (!root) return;
+  try {
+    const folder = await host.pickFolder("Choose a local folder for this device's index and drafts");
+    if (!folder) return;
+    await host.indexLocationSet(folder);
+    await openFolder(root);
+  } catch (e) {
+    setState("error", errorText(e));
+  }
+}
+
 export async function openFolder(path: string) {
   setState({ opening: true, error: null, notice: null });
   try {
     // Close the note and let its save finish while the old vault is still the open one.
     setState("current", null);
     await vaultLifecycle().beforeSwitch();
-    const info = await host.vaultOpen(path);
+    const opened = await openAnswering(path);
+    if (!opened) return;
+    const { info, readOnly } = opened;
+    setState("readOnly", readOnly);
     await refreshVaultSnapshot();
     void vaultLifecycle().opened(info.root).catch(showError);
     batch(() => {

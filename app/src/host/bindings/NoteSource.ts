@@ -8,4 +8,8 @@ export type NoteSource = { path: string, text: string, revision: Revision,
 /**
  * True when replacement characters were needed; such a note must stay read-only.
  */
-lossy: boolean, };
+lossy: boolean,
+/**
+ * True when the whole vault is open read-only (D66); the note cannot be edited.
+ */
+vault_read_only: boolean, };

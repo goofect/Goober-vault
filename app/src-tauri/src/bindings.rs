@@ -34,6 +34,7 @@ use notes_core::{
 };
 use ts_rs::{Config, TS};
 
+use crate::drafts::DraftRestoreOutcome;
 use crate::{
     CloseRequest, CloseRequestKind, EmbedLoad, HostError, Metrics, OpenedVault, VaultEnvelope,
     VaultSnapshot,
@@ -88,6 +89,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         BackupOptions,
         BackupReport,
         ManifestEntry,
+        DraftRestoreOutcome,
         HostError,
         LinkSuggestion,
         LinkTarget,

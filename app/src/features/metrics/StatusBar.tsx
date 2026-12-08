@@ -3,7 +3,8 @@ import { cursorPosition, parkedPaths } from "../editor";
 import { CatalogStatus } from "../catalog";
 import { UndoIcon } from "../icons";
 import { lastRename, undoRename } from "../file-tree/actions";
-import { openUnsaved, refreshMetrics, state } from "../../state/vault";
+import { chooseDataFolder, openUnsaved, refreshMetrics, state } from "../../state/vault";
+import type { Diagnostic } from "../../host";
 
 const ms = (n: number) => `${n < 10 ? n.toFixed(1) : Math.round(n)} ms`;
 const mb = (bytes: number) => `${(bytes / 1048576).toFixed(1)} MB`;
@@ -17,6 +18,17 @@ function metricsText(notes: number, scanMs: number): string {
   return parts.join(" · ");
 }
 
+/** Downloads in progress are not problems: count them apart, so a download never hides
+ *  a real problem behind it. */
+export function diagnosticsSummary(diagnostics: readonly Diagnostic[]): string {
+  const downloading = diagnostics.filter((issue) => issue.kind === "downloading").length;
+  const problems = diagnostics.length - downloading;
+  const parts: string[] = [];
+  if (downloading > 0) parts.push(`${downloading} downloading`);
+  if (problems > 0) parts.push(`${problems} ${problems === 1 ? "problem" : "problems"} in the vault`);
+  return parts.join(" · ");
+}
+
 export function StatusBar() {
   onMount(() => {
     void refreshMetrics();
@@ -26,6 +38,14 @@ export function StatusBar() {
 
   return (
     <footer class="status-bar" aria-live="polite">
+      <Show when={state.readOnly && state.info}>
+        <span class="status-error" role="alert">
+          Read-only: no local folder can hold this vault's index and drafts, so nothing is saved.
+        </span>
+        <button class="link-button" onClick={() => void chooseDataFolder()}>
+          Choose a local folder
+        </button>
+      </Show>
       <Show when={state.error}>{(e) => <span class="status-error">{e()}</span>}</Show>
       <Show when={!state.error && state.notice}>{(n) => <span>{n()}</span>}</Show>
       <Show when={lastRename()}>
@@ -58,11 +78,7 @@ export function StatusBar() {
       <span class="status-spacer" />
       <Show when={state.diagnostics.length > 0}>
         <details class="status-diagnostics">
-          <summary>
-            {state.diagnostics.some((issue) => issue.kind === "downloading")
-              ? `${state.diagnostics.filter((issue) => issue.kind === "downloading").length} downloading`
-              : `${state.diagnostics.length} ${state.diagnostics.length === 1 ? "problem" : "problems"} in the vault`}
-          </summary>
+          <summary>{diagnosticsSummary(state.diagnostics)}</summary>
           <ul class="diagnostic-list">
             <For each={state.diagnostics}>
               {(issue) => (

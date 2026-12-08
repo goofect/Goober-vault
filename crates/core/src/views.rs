@@ -64,6 +64,9 @@ pub struct SavedViewDrop {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct SavedViewConnect {
+    #[serde(default)]
+    pub predicate: Option<String>,
+    #[serde(default)]
     pub prompt_predicates: Vec<String>,
 }
 
@@ -257,12 +260,14 @@ impl SavedViewSpec {
         {
             return Err("on_drop set field must not be empty".into());
         }
-        if self
-            .on_connect
-            .as_ref()
-            .is_some_and(|action| action.prompt_predicates.is_empty())
+        if let Some(connect) = &self.on_connect
+            && (connect
+                .predicate
+                .as_deref()
+                .is_some_and(|predicate| predicate.trim().is_empty())
+                || (connect.predicate.is_none() && connect.prompt_predicates.is_empty()))
         {
-            return Err("on_connect must list at least one predicate".into());
+            return Err("on_connect needs a predicate or a non-empty predicate prompt".into());
         }
         Ok(())
     }
@@ -273,6 +278,23 @@ impl SavedViewSpec {
             SavedViewSource::Selector(selector) => selector.scope.unwrap_or(QueryScope::Notes),
             _ => QueryScope::Notes,
         }
+    }
+
+    pub fn connect_predicates(&self) -> Vec<String> {
+        if let Some(connect) = &self.on_connect {
+            if let Some(predicate) = &connect.predicate {
+                return vec![predicate.clone()];
+            }
+            return connect.prompt_predicates.clone();
+        }
+        if self.kind == SavedViewKind::Tree {
+            return self
+                .tree
+                .as_ref()
+                .map(|tree| vec![tree.predicate.clone()])
+                .unwrap_or_default();
+        }
+        Vec::new()
     }
 
     pub fn path_in(root: &Path, id: &str) -> Result<PathBuf, String> {
@@ -441,7 +463,7 @@ mod tests {
         fs::create_dir_all(&directory).unwrap();
         fs::write(
             directory.join("example.json"),
-            r#"{"id":"example","name":"Example","kind":"table","source":{"schema":"fixture","where":"property(\"kind\") == \"node\""},"fields":["kind"]}"#,
+            r#"{"id":"example","name":"Example","kind":"table","source":{"schema":"fixture","where":"property(\"fixture_class\") == \"fixture_value\""},"fields":["fixture_class"]}"#,
         )
         .unwrap();
         fs::write(directory.join("bad.json"), "{").unwrap();
@@ -455,5 +477,29 @@ mod tests {
     fn rejects_view_path_traversal_and_unbounded_tree_depth() {
         assert!(!safe_view_id("../outside"));
         assert!(SavedViewSpec::path_in(Path::new("vault"), "../outside").is_err());
+    }
+
+    #[test]
+    fn connect_predicates_support_fixed_prompt_and_tree_defaults() {
+        let fixed: SavedViewSpec = serde_json::from_str(
+            r#"{"id":"fixed","name":"Fixed","kind":"graph","source":"notes","on_connect":{"predicate":"relation_a"}}"#,
+        )
+        .unwrap();
+        fixed.validate().unwrap();
+        assert_eq!(fixed.connect_predicates(), ["relation_a"]);
+
+        let prompt: SavedViewSpec = serde_json::from_str(
+            r#"{"id":"prompt","name":"Prompt","kind":"graph","source":"notes","on_connect":{"prompt_predicates":["relation_a"]}}"#,
+        )
+        .unwrap();
+        prompt.validate().unwrap();
+        assert_eq!(prompt.connect_predicates(), ["relation_a"]);
+
+        let tree: SavedViewSpec = serde_json::from_str(
+            r#"{"id":"tree","name":"Tree","kind":"tree","source":"notes","tree":{"predicate":"relation_a","direction":"down","depth":4}}"#,
+        )
+        .unwrap();
+        tree.validate().unwrap();
+        assert_eq!(tree.connect_predicates(), ["relation_a"]);
     }
 }

@@ -292,8 +292,19 @@ struct Shared {
     block_move_reports: Mutex<HashMap<String, BlockMoveReport>>,
     /// Query subscriptions are evaluated against each newly published index revision.
     query_subscriptions: Mutex<HashMap<String, QuerySubscriptionState>>,
-    /// A startup-only warning if the rebuildable index is under a detected sync root.
-    storage_diagnostic: Option<Diagnostic>,
+    /// Warnings about where the index lives and about `sync.json`, recomputed when
+    /// `sync.json` changes (D68).
+    storage_diagnostics: RwLock<Vec<Diagnostic>>,
+    /// Conflict-copy patterns: the shipped defaults as adjusted by `sync.json` (D61).
+    conflict_patterns: RwLock<Vec<crate::vault::ConflictPattern>>,
+    /// Where this session's stores live, and what names them (D67).
+    storage: StoragePaths,
+    /// A problem with `.notes-app/vault.json`, reported for the whole session.
+    identity_diagnostic: Option<Diagnostic>,
+    /// Opened read-only (D66): no writer thread, and every change is refused.
+    read_only: bool,
+    /// A read-only session's in-memory index, kept so the database outlives the open.
+    memory_index: Mutex<Option<Index>>,
     /// Held for a whole resume or sweep of a move journal. The journal is read, changed and
     /// rewritten across several steps, so the background retry and a `blockMoveResume`
     /// must not interleave. Taken before `save_lock`, never while holding it.
@@ -318,9 +329,39 @@ pub struct VaultSession {
     pub recovered_block_moves: Vec<BlockMoveReport>,
 }
 
-/// The index file for a vault: in `index_dir`, never inside the vault, named by a hash of
-/// the vault's path so each vault has its own.
-pub fn index_path(index_dir: &Path, vault_root: &Path) -> Result<PathBuf> {
+/// Where a session keeps its device-local state, outside the vault.
+#[derive(Debug, Clone, Default)]
+pub struct SessionStorage {
+    /// The device-local data folder. Each vault's stores (index, drafts, device ID and
+    /// counters, rewrite journal) live in `vaults/<vault_id>/` inside it (D67).
+    pub data_dir: PathBuf,
+    /// The folder holding `sync.json`; the data folder when not set.
+    pub settings_dir: Option<PathBuf>,
+    /// Folders of older layouts that may hold this vault's stores as `<key>.<suffix>`.
+    pub old_dirs: Vec<PathBuf>,
+    /// The person's answer when this folder carries a vault ID seen at another path.
+    pub duplicate: Option<crate::identity::DuplicateChoice>,
+    /// Open read-only, with an in-memory index and no writes at all (D66).
+    pub read_only: bool,
+}
+
+/// In a vault's store folder.
+const INDEX_FILE: &str = "index.sqlite";
+const DEVICE_FILE: &str = "device.json";
+const JOURNAL_DIR: &str = "journal";
+
+#[derive(Debug, Clone)]
+struct StoragePaths {
+    data_dir: PathBuf,
+    settings_dir: PathBuf,
+    /// The vault's store folder; none when read-only.
+    store_dir: Option<PathBuf>,
+    key: String,
+}
+
+/// The index folder for a vault: created, never inside the vault, and never on a network
+/// drive, because SQLite WAL needs shared memory on one host (D65).
+fn checked_index_dir(index_dir: &Path, vault_root: &Path) -> Result<PathBuf> {
     std::fs::create_dir_all(index_dir).map_err(|source| Error::Io {
         path: index_dir.to_path_buf(),
         source,
@@ -332,108 +373,44 @@ pub fn index_path(index_dir: &Path, vault_root: &Path) -> Result<PathBuf> {
     if dir.starts_with(vault_root) {
         return Err(Error::IndexInsideVault(dir));
     }
-    let key = blake3::hash(vault_root.to_string_lossy().as_bytes()).to_hex();
-    Ok(dir.join(format!("{}.sqlite", &key[..16])))
+    if crate::storage::filesystem_kind(&dir) == crate::storage::FilesystemKind::Network {
+        return Err(Error::IndexOnNetworkDrive(dir));
+    }
+    Ok(dir)
 }
 
-fn detected_sync_roots(index_dir: &Path) -> Vec<PathBuf> {
-    let mut candidates = Vec::new();
-    for variable in [
-        "DROPBOX_HOME",
-        "ONEDRIVE",
-        "OneDrive",
-        "GOOGLE_DRIVE_HOME",
-        "ICLOUD_DRIVE_HOME",
-        "SYNCTHING_ROOT",
-    ] {
-        if let Some(path) = std::env::var_os(variable) {
-            candidates.push(PathBuf::from(path));
-        }
+/// Warnings about the index folder and `sync.json`, from the settings as loaded.
+fn settings_diagnostics(
+    index_dir: &Path,
+    settings_dir: &Path,
+    settings: &crate::storage::SyncSettings,
+) -> Vec<Diagnostic> {
+    let mut out = index_sync_root_diagnostic(
+        index_dir,
+        crate::storage::sync_root_for(index_dir, &settings.sync_roots),
+    )
+    .into_iter()
+    .collect::<Vec<_>>();
+    if !settings.problems.is_empty() {
+        out.push(Diagnostic {
+            path: settings_dir
+                .join(crate::storage::SYNC_SETTINGS_FILE)
+                .display()
+                .to_string(),
+            kind: crate::vault::DiagnosticKind::InvalidSyncSettings,
+            message: format!(
+                "sync.json is ignored and the defaults apply until it is fixed: {}",
+                settings.problems.join(" ")
+            ),
+        });
     }
-
-    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-        candidates.extend([
-            home.join("Dropbox"),
-            home.join("OneDrive"),
-            home.join("Google Drive"),
-            home.join("GoogleDrive"),
-            home.join("iCloud Drive"),
-            home.join("Library/Mobile Documents/com~apple~CloudDocs"),
-        ]);
-        let cloud_storage = home.join("Library/CloudStorage");
-        if let Ok(entries) = std::fs::read_dir(cloud_storage) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let name = entry.file_name().to_string_lossy().to_lowercase();
-                if name.starts_with("dropbox")
-                    || name.starts_with("onedrive")
-                    || name.starts_with("googledrive")
-                    || name.starts_with("google drive")
-                {
-                    candidates.push(path);
-                }
-            }
-        }
-    }
-
-    // Syncthing allows an arbitrary root; its marker makes a configured root discoverable.
-    for ancestor in index_dir.ancestors() {
-        if ancestor.join(".stfolder").is_dir() {
-            candidates.push(ancestor.to_path_buf());
-        }
-    }
-
-    let mut roots = Vec::new();
-    for candidate in candidates {
-        if let Ok(root) = candidate.canonicalize()
-            && !roots.contains(&root)
-        {
-            roots.push(root);
-        }
-    }
-    roots
+    out
 }
 
-fn detected_cloud_sync_roots() -> Vec<PathBuf> {
-    let mut candidates = Vec::new();
-    for variable in [
-        "DROPBOX_HOME",
-        "ONEDRIVE",
-        "OneDrive",
-        "GOOGLE_DRIVE_HOME",
-        "ICLOUD_DRIVE_HOME",
-    ] {
-        if let Some(path) = std::env::var_os(variable) {
-            candidates.push(PathBuf::from(path));
-        }
-    }
-    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-        candidates.extend([
-            home.join("Dropbox"),
-            home.join("OneDrive"),
-            home.join("Google Drive"),
-            home.join("GoogleDrive"),
-            home.join("iCloud Drive"),
-            home.join("Library/Mobile Documents/com~apple~CloudDocs"),
-        ]);
-        let cloud_storage = home.join("Library/CloudStorage");
-        if let Ok(entries) = std::fs::read_dir(cloud_storage) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let name = entry.file_name().to_string_lossy().to_lowercase();
-                if name.starts_with("dropbox")
-                    || name.starts_with("onedrive")
-                    || name.starts_with("googledrive")
-                    || name.starts_with("google drive")
-                {
-                    candidates.push(path);
-                }
-            }
-        }
-    }
-    candidates
+/// Cloud roots that hold the vault, for the layered-sync check.
+fn detected_cloud_sync_roots(vault_root: &Path) -> Vec<PathBuf> {
+    crate::storage::cloud_root_for(vault_root)
         .into_iter()
-        .filter_map(|path| path.canonicalize().ok())
         .collect()
 }
 
@@ -462,14 +439,18 @@ fn layered_sync_diagnostic(vault_root: &Path, cloud_roots: &[PathBuf]) -> Option
     })
 }
 
-fn index_sync_root_diagnostic(index_dir: &Path, roots: &[PathBuf]) -> Option<Diagnostic> {
-    let root = roots.iter().find(|root| index_dir.starts_with(root))?;
+fn index_sync_root_diagnostic(
+    index_dir: &Path,
+    hit: Option<crate::storage::SyncRootHit>,
+) -> Option<Diagnostic> {
+    let hit = hit?;
     Some(Diagnostic {
         path: index_dir.display().to_string(),
         kind: crate::vault::DiagnosticKind::IndexInSyncRoot,
         message: format!(
-            "The SQLite index is inside detected sync root {}. Move the index outside synced folders to avoid database and WAL sync conflicts.",
-            root.display()
+            "The SQLite index and draft store are inside {}, detected as sync-managed ({}). Move them outside synced folders to avoid database and WAL sync conflicts.",
+            hit.root.display(),
+            hit.reason
         ),
     })
 }
@@ -558,11 +539,15 @@ fn is_hidden_below(root: &Path, path: &Path) -> bool {
             )
         })
         || (parts.first().is_some_and(|part| part == ".notes-app")
-            && parts
-                .get(1)
-                .is_some_and(|part| matches!(part.as_str(), "predicates.json" | "keymap.json")))
+            && parts.get(1).is_some_and(|part| {
+                matches!(
+                    part.as_str(),
+                    "predicates.json" | "tasks.json" | "vault.json" | "keymap.json"
+                )
+            }))
     {
-        return false;
+        // Watched app data, but a hidden name below it (a temporary save file) is not.
+        return parts[2..].iter().any(|part| part.starts_with('.'));
     }
     parts.iter().any(|part| part.starts_with('.'))
 }
@@ -582,10 +567,11 @@ impl Shared {
                 }),
         );
         out.extend(self.hydration_diagnostics.lock().unwrap().iter().cloned());
-        if let Some(warning) = &self.storage_diagnostic {
-            out.push(warning.clone());
-        }
-        match self.reader.lock().unwrap().diagnostics() {
+        out.extend(self.storage_diagnostics.read().unwrap().iter().cloned());
+        out.extend(self.identity_diagnostic.iter().cloned());
+        let candidates = self.vault.read().unwrap().conflict_candidates().to_vec();
+        let reader = self.reader.lock().unwrap();
+        match reader.diagnostics() {
             Ok(more) => out.extend(more),
             Err(e) => out.push(Diagnostic {
                 path: String::new(),
@@ -593,20 +579,44 @@ impl Shared {
                 message: format!("Could not read diagnostics from the index: {e}"),
             }),
         }
+        // A same-size conflict-copy name is reported only when the indexed contents differ.
+        for candidate in &candidates {
+            let copy = reader.indexed_hash(&candidate.copy).ok().flatten();
+            let original = reader.indexed_hash(&candidate.original).ok().flatten();
+            if let (Some(copy), Some(original)) = (copy, original)
+                && copy != original
+            {
+                out.push(Vault::conflict_copy_diagnostic(candidate));
+            }
+        }
+        drop(reader);
         let mut seen = HashSet::new();
         out.retain(|d| seen.insert((d.path.clone(), d.kind)));
         out
+    }
+
+    /// Reads `sync.json` again after it changed (D68). The next pass rescans with the new
+    /// patterns and reports the new warnings; the index folder takes effect on next open.
+    fn reload_settings(&self) {
+        let settings = crate::storage::SyncSettings::load(&self.storage.settings_dir);
+        *self.storage_diagnostics.write().unwrap() = settings_diagnostics(
+            &self.storage.data_dir,
+            &self.storage.settings_dir,
+            &settings,
+        );
+        *self.conflict_patterns.write().unwrap() = settings.conflict_patterns;
     }
 
     /// One writer pass: re-walk, sync (or rebuild), swap the snapshot, emit events.
     fn pass(&self, index: &mut Index, rebuild: bool) -> Result<()> {
         let full = self.needs_reconcile.swap(false, Ordering::SeqCst) || rebuild;
         let started = Instant::now();
-        let new = match Vault::open(&self.root) {
+        let patterns = self.conflict_patterns.read().unwrap().clone();
+        let new = match Vault::open_with_conflict_patterns(&self.root, &patterns) {
             Ok(vault) => {
                 attach_hydration_notifier(&vault, &self.sink, &self.active_downloads);
                 if let Some(warning) =
-                    layered_sync_diagnostic(&self.root, &detected_cloud_sync_roots())
+                    layered_sync_diagnostic(&self.root, &detected_cloud_sync_roots(&self.root))
                 {
                     vault.record_diagnostic(&warning.path, warning.kind, warning.message);
                 }
@@ -1260,31 +1270,69 @@ impl VaultSession {
         index_dir: &Path,
         on_events: impl Fn(Vec<VaultEvent>) + Send + Sync + 'static,
     ) -> Result<VaultSession> {
+        let storage = SessionStorage {
+            data_dir: index_dir.to_path_buf(),
+            ..SessionStorage::default()
+        };
+        Self::open_with(root, &storage, on_events)
+    }
+
+    /// Like `open`, with the settings folder, older index folders, and the answer to a
+    /// duplicate vault ID given (D66, D67).
+    pub fn open_with(
+        root: impl AsRef<Path>,
+        storage: &SessionStorage,
+        on_events: impl Fn(Vec<VaultEvent>) + Send + Sync + 'static,
+    ) -> Result<VaultSession> {
         let root = root.as_ref().canonicalize().map_err(|source| Error::Io {
             path: root.as_ref().to_path_buf(),
             source,
         })?;
         crate::index::ensure_supported_sqlite_version()?;
-        let path = index_path(index_dir, &root)?;
-        let index_dir = path.parent().expect("index path has a parent");
-        let storage_diagnostic =
-            index_sync_root_diagnostic(index_dir, &detected_sync_roots(index_dir));
-        let journal_dir = path.with_extension("ops");
+        if storage.read_only {
+            return Self::open_read_only(root, storage, on_events);
+        }
+        let data_dir = checked_index_dir(&storage.data_dir, &root)?;
+        let settings_dir = storage
+            .settings_dir
+            .as_ref()
+            .map(|dir| dir.canonicalize().unwrap_or_else(|_| dir.clone()))
+            .unwrap_or_else(|| data_dir.clone());
+        let identity = crate::identity::resolve(
+            &data_dir,
+            &root,
+            crate::identity::read_or_mint(&root),
+            storage.duplicate,
+        )?;
+        crate::identity::adopt_old_stores(&data_dir, &storage.old_dirs, &root, &identity.key)?;
+        let store_dir = crate::identity::store_dir(&data_dir, &identity.key);
+        std::fs::create_dir_all(&store_dir).map_err(|source| Error::Io {
+            path: store_dir.clone(),
+            source,
+        })?;
+        let path = store_dir.join(INDEX_FILE);
+        let storage_paths = StoragePaths {
+            data_dir: data_dir.clone(),
+            settings_dir: settings_dir.clone(),
+            store_dir: Some(store_dir.clone()),
+            key: identity.key.clone(),
+        };
+        let sync_settings = crate::storage::SyncSettings::load(&settings_dir);
+        let storage_diagnostics = settings_diagnostics(&data_dir, &settings_dir, &sync_settings);
+        let conflict_patterns = sync_settings.conflict_patterns;
+        let journal_dir = store_dir.join(JOURNAL_DIR);
         // A rename the app did not finish is finished (or dropped) before anything else.
         let recovered = ops::recover(&root, &journal_dir);
-        let cloud_roots = detected_cloud_sync_roots();
+        let cloud_roots = detected_cloud_sync_roots(&root);
         let sink: Sink = Arc::new(on_events);
         let active_downloads = Arc::new(Mutex::new(HashSet::new()));
-        let mut vault = Vault::open(&root)?;
+        let mut vault = Vault::open_with_conflict_patterns(&root, &conflict_patterns)?;
         attach_hydration_notifier(&vault, &sink, &active_downloads);
         if let Some(warning) = layered_sync_diagnostic(&root, &cloud_roots) {
             vault.record_diagnostic(&warning.path, warning.kind, warning.message);
         }
         let (mut index, rebuilt) = Index::open(&path)?;
-        let catalog = Arc::new(Catalog::open(
-            &root,
-            &Catalog::device_state_path_for(&path),
-        )?);
+        let catalog = Arc::new(Catalog::open(&root, &store_dir.join(DEVICE_FILE))?);
         let mut opened = index.sync_with_catalog(&vault, &catalog)?;
         opened.rebuilt = rebuilt.clone();
         let reader = index.reader()?;
@@ -1292,7 +1340,7 @@ impl VaultSession {
             crate::block_ops::recover_block_moves(&vault, &catalog, &reader, &journal_dir)?;
         if !recovered_block_moves.is_empty() {
             // Recovery may have rewritten notes after the first index publication.
-            vault = Vault::open(&root)?;
+            vault = Vault::open_with_conflict_patterns(&root, &conflict_patterns)?;
             attach_hydration_notifier(&vault, &sink, &active_downloads);
             if let Some(warning) = layered_sync_diagnostic(&root, &cloud_roots) {
                 vault.record_diagnostic(&warning.path, warning.kind, warning.message);
@@ -1339,7 +1387,12 @@ impl VaultSession {
                     .collect(),
             ),
             query_subscriptions: Mutex::new(HashMap::new()),
-            storage_diagnostic,
+            storage_diagnostics: RwLock::new(storage_diagnostics),
+            conflict_patterns: RwLock::new(conflict_patterns),
+            storage: storage_paths,
+            identity_diagnostic: identity.diagnostic,
+            read_only: false,
+            memory_index: Mutex::new(None),
             published: RwLock::new(()),
         });
         *shared.diagnostic_count.lock().unwrap() = shared.diagnostics().len();
@@ -1364,6 +1417,117 @@ impl VaultSession {
             recovered,
             recovered_block_moves,
         })
+    }
+
+    /// Opens a vault read-only because no local folder can hold its index and drafts
+    /// (D66). The index is built in memory, there is no writer thread, the catalog keeps
+    /// events in memory only, no device ID or vault ID is minted, and nothing is written
+    /// anywhere. Every changing call returns `Error::ReadOnly`.
+    fn open_read_only(
+        root: PathBuf,
+        storage: &SessionStorage,
+        on_events: impl Fn(Vec<VaultEvent>) + Send + Sync + 'static,
+    ) -> Result<VaultSession> {
+        let settings_dir = storage
+            .settings_dir
+            .clone()
+            .unwrap_or_else(|| storage.data_dir.clone());
+        let key = crate::identity::read_vault_id(&root)
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| crate::identity::path_key(&root));
+        let sync_settings = crate::storage::SyncSettings::load(&settings_dir);
+        let mut storage_diagnostics =
+            settings_diagnostics(&storage.data_dir, &settings_dir, &sync_settings);
+        storage_diagnostics.retain(|d| d.kind != crate::vault::DiagnosticKind::IndexInSyncRoot);
+        storage_diagnostics.push(Diagnostic {
+            path: String::new(),
+            kind: crate::vault::DiagnosticKind::ReadOnlyVault,
+            message: "Opened read-only: no local folder can hold this vault's index and drafts, so nothing is saved and nothing is written.".into(),
+        });
+        let conflict_patterns = sync_settings.conflict_patterns;
+        let sink: Sink = Arc::new(on_events);
+        let active_downloads = Arc::new(Mutex::new(HashSet::new()));
+        let vault = Vault::open_with_conflict_patterns(&root, &conflict_patterns)?;
+        attach_hydration_notifier(&vault, &sink, &active_downloads);
+        if let Some(warning) = layered_sync_diagnostic(&root, &detected_cloud_sync_roots(&root)) {
+            vault.record_diagnostic(&warning.path, warning.kind, warning.message);
+        }
+        let mut index = Index::open_in_memory()?;
+        let catalog = Arc::new(Catalog::open_read_only(&root)?);
+        let opened = index.sync_with_catalog(&vault, &catalog)?;
+        let reader = index.reader()?;
+        let schema_status = crate::metadata::schema_statuses(vault.root(), &catalog)?;
+        // Nothing receives jobs: there is no writer thread.
+        let (jobs, _rx) = mpsc::sync_channel(1);
+        let shared = Arc::new(Shared {
+            root: vault.root().to_path_buf(),
+            catalog_sync_state: Mutex::new(catalog.sync_state()),
+            catalog,
+            vault: RwLock::new(Arc::new(vault)),
+            active_downloads,
+            pending_saves: Mutex::new(HashMap::new()),
+            identity_reviews: Mutex::new(
+                opened
+                    .identity_reviews
+                    .iter()
+                    .map(|review| (review.block_id.clone(), review.clone()))
+                    .collect(),
+            ),
+            schema_status: Mutex::new(schema_status),
+            save_lock: Mutex::new(()),
+            move_gate: Mutex::new(()),
+            needs_reconcile: AtomicBool::new(false),
+            diagnostic_count: Mutex::new(0),
+            hydration_diagnostics: Mutex::new(Vec::new()),
+            reader: Mutex::new(reader),
+            sink,
+            journal_dir: PathBuf::new(),
+            pending_renames: Mutex::new(Vec::new()),
+            touched: Mutex::new(HashSet::new()),
+            watcher_gate: Mutex::new(()),
+            last_report: Mutex::new(None),
+            block_move_reports: Mutex::new(HashMap::new()),
+            query_subscriptions: Mutex::new(HashMap::new()),
+            storage_diagnostics: RwLock::new(storage_diagnostics),
+            conflict_patterns: RwLock::new(conflict_patterns),
+            storage: StoragePaths {
+                data_dir: storage.data_dir.clone(),
+                settings_dir,
+                store_dir: None,
+                key,
+            },
+            identity_diagnostic: None,
+            read_only: true,
+            memory_index: Mutex::new(None),
+            published: RwLock::new(()),
+        });
+        *shared.diagnostic_count.lock().unwrap() = shared.diagnostics().len();
+        // The in-memory index lives as long as a connection to it; keep the writer one.
+        *shared.memory_index.lock().unwrap() = Some(index);
+        Ok(VaultSession {
+            shared,
+            jobs,
+            worker: None,
+            watcher: Mutex::new(None),
+            opened,
+            recovered: None,
+            recovered_block_moves: Vec::new(),
+        })
+    }
+
+    /// Refuses a change when the vault is open read-only (D66).
+    fn writable(&self) -> Result<()> {
+        if self.shared.read_only {
+            Err(Error::ReadOnly)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// True when the vault is open read-only because no local folder can hold its stores.
+    pub fn read_only(&self) -> bool {
+        self.shared.read_only
     }
 
     /// Queues a job without ever blocking. A full queue means a pass is already due; it
@@ -1395,13 +1559,31 @@ impl VaultSession {
     /// Starts watching the folder for external changes. Events from hidden paths (which
     /// include this app's temporary save files) and plain reads are ignored.
     pub fn watch(&self) -> Result<()> {
+        if self.shared.read_only {
+            // No writer thread to pass changes to: a read-only vault is a snapshot.
+            return Ok(());
+        }
         let jobs = self.jobs.clone();
         let shared = self.shared.clone();
         let root = self.shared.root.clone();
         let handler_root = root.clone();
+        let settings_file = self
+            .shared
+            .storage
+            .settings_dir
+            .join(crate::storage::SYNC_SETTINGS_FILE);
         let handler: Arc<dyn Fn(notify::Result<notify::Event>) + Send + Sync> =
             Arc::new(move |res| {
                 let _seen = shared.watcher_gate.lock().unwrap();
+                if let Ok(ev) = &res
+                    && !matches!(ev.kind, EventKind::Access(_))
+                    && ev.paths.contains(&settings_file)
+                {
+                    // `sync.json` changed: reload it without a restart (D68).
+                    shared.reload_settings();
+                    enqueue(&jobs, &shared, Job::Reconcile);
+                    return;
+                }
                 match res {
                     Ok(ev) if ev.need_rescan() => {
                         enqueue(&jobs, &shared, Job::Reconcile);
@@ -1465,6 +1647,8 @@ impl VaultSession {
         for name in [
             "schemas",
             "predicates.json",
+            "tasks.json",
+            "vault.json",
             "catalog",
             "rules",
             "views",
@@ -1502,8 +1686,26 @@ impl VaultSession {
                 }
             }
         }
+        // The settings folder is outside the vault; a missing one just means no reload.
+        let _ = watcher.watch(
+            &self.shared.storage.settings_dir,
+            RecursiveMode::NonRecursive,
+        );
         *self.watcher.lock().unwrap() = Some(watcher);
         Ok(())
+    }
+
+    /// The key naming this vault's device-local stores: its vault ID (D67), or its path
+    /// key when `vault.json` is unusable.
+    pub fn vault_key(&self) -> &str {
+        &self.shared.storage.key
+    }
+
+    /// This vault's device-local store folder, `<data>/vaults/<vault_id>/` (D67). The
+    /// index, the draft store, the device state and the rewrite journal live in it. None
+    /// when the vault is open read-only.
+    pub fn store_dir(&self) -> Option<&Path> {
+        self.shared.storage.store_dir.as_deref()
     }
 
     pub fn vault(&self) -> Arc<Vault> {
@@ -1530,7 +1732,9 @@ impl VaultSession {
 
     /// Loads one note's editable source on demand, with the revision it was read from.
     pub fn read_note_source(&self, path: &str) -> Result<NoteSource> {
-        self.vault().read_note_source(path)
+        let mut source = self.vault().read_note_source(path)?;
+        source.vault_read_only = self.shared.read_only;
+        Ok(source)
     }
 
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<Hit>> {
@@ -1701,6 +1905,7 @@ impl VaultSession {
         &self,
         request: crate::views::SavedViewSaveRequest,
     ) -> Result<crate::views::SavedViewDocument> {
+        self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();
         request.view.validate().map_err(Error::InvalidQuery)?;
         let directory = saved_view_directory(&self.shared.root, true)?;
@@ -1813,6 +2018,7 @@ impl VaultSession {
         &self,
         request: crate::views::SavedViewWriteBack,
     ) -> Result<SaveOutcome> {
+        self.writable()?;
         let registry = self.saved_views()?;
         match request {
             crate::views::SavedViewWriteBack::Drop {
@@ -1860,12 +2066,8 @@ impl VaultSession {
                 let view = registry.get(&view_id).ok_or_else(|| {
                     Error::InvalidQuery(format!("saved view '{view_id}' is missing or invalid"))
                 })?;
-                let connect = view
-                    .on_connect
-                    .as_ref()
-                    .ok_or_else(|| Error::InvalidQuery("view has no on_connect action".into()))?;
-                if !connect
-                    .prompt_predicates
+                if !view
+                    .connect_predicates()
                     .iter()
                     .any(|item| item == &predicate)
                 {
@@ -1874,6 +2076,11 @@ impl VaultSession {
                     ));
                 }
                 let vault = self.vault();
+                match self.check_note(&source_path, &base)? {
+                    NoteState::Unchanged => {}
+                    NoteState::Changed { disk } => return Ok(SaveOutcome::Conflict { disk }),
+                    NoteState::Missing => return Err(Error::NotANote(source_path)),
+                }
                 let target_entry = vault.lookup(&target_path)?;
                 if target_entry.kind != EntryKind::Note {
                     return Err(Error::NotANote(target_path));
@@ -1883,18 +2090,38 @@ impl VaultSession {
                     .or_else(|| target_path.strip_suffix(".MD"))
                     .unwrap_or(&target_path);
                 let link = Value::String(format!("[[{target_name}]]"));
-                let existing = self.shared.reader.lock().unwrap().direct_property_value(
-                    &source_path,
-                    &target,
-                    &predicate,
-                )?;
+                let (storage, direct_existing) = {
+                    let reader = self.shared.reader.lock().unwrap();
+                    (
+                        reader.field_storage(&source_path, &predicate)?,
+                        reader.direct_property_value(&source_path, &target, &predicate)?,
+                    )
+                };
                 let registry = crate::predicates::PredicateRegistry::load(&self.shared.root)
                     .map_err(|error| Error::Catalog(error.to_string()))?;
-                let many = registry
-                    .definitions
-                    .get(&predicate)
-                    .and_then(|definition| definition.cardinality)
-                    != Some(crate::predicates::PredicateCardinality::One);
+                let definition = registry.definitions.get(&predicate).ok_or_else(|| {
+                    Error::InvalidQuery(format!(
+                        "on_connect predicate '{predicate}' is not declared"
+                    ))
+                })?;
+                let many =
+                    definition.cardinality != Some(crate::predicates::PredicateCardinality::One);
+                let app_state = if storage.as_deref() == Some("app") {
+                    let entity = property_entity(&source_path, &target);
+                    let state = self.app_property(&entity, &predicate)?;
+                    if state.conflicted {
+                        return Err(Error::Catalog(format!(
+                            "app-stored relation '{predicate}' has competing values; resolve them before connecting"
+                        )));
+                    }
+                    Some((entity, state))
+                } else {
+                    None
+                };
+                let existing = app_state
+                    .as_ref()
+                    .and_then(|(_, state)| state.value.clone())
+                    .or(direct_existing);
                 let value = if many {
                     let mut values = match existing.as_ref() {
                         None | Some(Value::Null) => Vec::new(),
@@ -1911,8 +2138,20 @@ impl VaultSession {
                     }
                     Value::Array(values)
                 } else {
+                    if existing.as_ref().is_some_and(|existing| existing != &link) {
+                        return Err(Error::UnsafePatch(format!(
+                            "predicate '{predicate}' already has a target; explicit replacement is not available"
+                        )));
+                    }
                     link
                 };
+                if let Some((entity, state)) = app_state {
+                    if state.value.as_ref() == Some(&value) {
+                        return Ok(SaveOutcome::Saved { revision: base });
+                    }
+                    self.set_app_property(&entity, &predicate, value, &state.heads)?;
+                    return Ok(SaveOutcome::Saved { revision: base });
+                }
                 self.patch_property(
                     &source_path,
                     &base,
@@ -1938,6 +2177,7 @@ impl VaultSession {
         expected_active_hash: Option<&str>,
         expected_working_hash: Option<&str>,
     ) -> Result<crate::metadata::SchemaOutcome> {
+        self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();
         let status = schema_status_for_id(
             &crate::metadata::schema_statuses(&self.shared.root, &self.shared.catalog)?,
@@ -1977,6 +2217,7 @@ impl VaultSession {
         expected_working_hash: Option<&str>,
         competing_heads: &[String],
     ) -> Result<crate::metadata::SchemaOutcome> {
+        self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();
         let status = schema_status_for_id(
             &crate::metadata::schema_statuses(&self.shared.root, &self.shared.catalog)?,
@@ -2097,6 +2338,7 @@ impl VaultSession {
     /// then queues that version for indexing directly: the watcher is not relied on to
     /// notice the app's own writes.
     pub fn save_note(&self, path: &str, text: &str, base: &Revision) -> Result<SaveOutcome> {
+        self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();
         let vault = self.vault();
         let old_source = vault
@@ -2153,6 +2395,7 @@ impl VaultSession {
         key: &str,
         patch: PropertyPatch,
     ) -> Result<SaveOutcome> {
+        self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();
         self.shared.touched.lock().unwrap().insert(path.to_string());
         let edit = crate::metadata::patch_property(
@@ -2175,6 +2418,7 @@ impl VaultSession {
         key: &str,
         expected_heads: &[String],
     ) -> Result<SaveOutcome> {
+        self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();
         self.shared.catalog.refresh()?;
         let entity = property_entity(path, &target);
@@ -2223,6 +2467,7 @@ impl VaultSession {
         key: &str,
         expected_heads: &[String],
     ) -> Result<SaveOutcome> {
+        self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();
         let vault = self.vault();
         let file = vault.read_note(path)?;
@@ -2287,19 +2532,23 @@ impl VaultSession {
     }
 
     pub fn toggle_task(&self, path: &str, base: &Revision, block_id: &str) -> Result<SaveOutcome> {
+        self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();
         self.shared.touched.lock().unwrap().insert(path.to_string());
+        let task_statuses = crate::metadata::TaskStatusMap::load(&self.shared.root);
         let edit = crate::metadata::toggle_task(
             &self.vault(),
             &self.shared.catalog,
             path,
             base,
             block_id,
+            &task_statuses,
         )?;
         self.finish_edit(path, base, edit)
     }
 
     pub fn normalize_line_endings(&self, path: &str, base: &Revision) -> Result<SaveOutcome> {
+        self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();
         self.shared.touched.lock().unwrap().insert(path.to_string());
         let edit = crate::metadata::normalize_line_endings(&self.vault(), path, base)?;
@@ -2314,6 +2563,7 @@ impl VaultSession {
         base: &Revision,
         block_id: &str,
     ) -> Result<crate::metadata::PortableEdit> {
+        self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();
         self.shared.touched.lock().unwrap().insert(path.to_string());
         let edit = crate::metadata::make_block_portable(
@@ -2352,6 +2602,7 @@ impl VaultSession {
         expected_source: &Revision,
         expected_destination: &Revision,
     ) -> Result<BlockMovePlan> {
+        self.writable()?;
         self.wait_for_index_barrier()?;
         let _published = self.shared.published.read().unwrap();
         let vault = self.vault();
@@ -2369,6 +2620,7 @@ impl VaultSession {
 
     /// Commits a reviewed cross-note block move and queues all changed notes for indexing.
     pub fn commit_block_move(&self, plan: BlockMovePlan) -> Result<BlockMoveReport> {
+        self.writable()?;
         self.wait_for_index_barrier()?;
         {
             let _published = self.shared.published.read().unwrap();
@@ -2433,6 +2685,7 @@ impl VaultSession {
     /// Retries an incomplete move after an index barrier, discovering indexed referrers
     /// added since the original plan while leaving changed notes untouched.
     pub fn resume_block_move(&self, move_id: &str) -> Result<BlockMoveReport> {
+        self.writable()?;
         self.wait_for_index_barrier()?;
         let _move = self.shared.move_gate.lock().unwrap();
         let _published = self.shared.published.read().unwrap();
@@ -2500,6 +2753,7 @@ impl VaultSession {
         batches: &[Vec<crate::source_offset::SourceEdit>],
         base: &Revision,
     ) -> Result<SaveOutcome> {
+        self.writable()?;
         let file = self.vault().read_note(path)?;
         if file.revision.hash != base.hash {
             return Ok(SaveOutcome::Conflict {
@@ -2548,6 +2802,7 @@ impl VaultSession {
         device_id: &str,
         confirmed: bool,
     ) -> Result<Vec<CatalogDeviceState>> {
+        self.writable()?;
         self.shared.catalog.retire_device(device_id, confirmed)?;
         self.enqueue(Job::Reconcile);
         Ok(self.shared.catalog.devices())
@@ -2574,6 +2829,7 @@ impl VaultSession {
     /// Drops a review the person decided not to act on. The block's ID stays in the
     /// catalog; the review returns only if that ID disappears again.
     pub fn dismiss_identity_review(&self, block_id: &str) -> Result<()> {
+        self.writable()?;
         let removed = self
             .shared
             .identity_reviews
@@ -2595,6 +2851,7 @@ impl VaultSession {
     /// Confirms one candidate for an orphaned block, preserving the old ID in the catalog.
     /// The target must still match the published index revision when confirmation arrives.
     pub fn confirm_identity_relink(&self, block_id: &str, candidate_id: &str) -> Result<String> {
+        self.writable()?;
         let review = self
             .shared
             .identity_reviews
@@ -2682,6 +2939,7 @@ impl VaultSession {
         value: serde_json::Value,
         expected_heads: &[String],
     ) -> Result<crate::catalog::AppPropertyState> {
+        self.writable()?;
         let state = self
             .shared
             .catalog
@@ -2697,6 +2955,7 @@ impl VaultSession {
         value: serde_json::Value,
         competing_heads: &[String],
     ) -> Result<crate::catalog::AppPropertyState> {
+        self.writable()?;
         let state =
             self.shared
                 .catalog
@@ -2707,6 +2966,7 @@ impl VaultSession {
 
     /// Creates a note (adding `.md` if the path has none). Never replaces a file.
     pub fn create_note(&self, path: &str, text: &str) -> Result<String> {
+        self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();
         let created = ops::create_note(&self.shared.root, path, text)?;
         crate::write_token::issue_bytes(&self.shared.root.join(&created), text.as_bytes());
@@ -2715,6 +2975,7 @@ impl VaultSession {
     }
 
     pub fn create_folder(&self, path: &str) -> Result<()> {
+        self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();
         ops::create_folder(&self.shared.root, path)?;
         self.enqueue(Job::Saved);
@@ -2724,6 +2985,7 @@ impl VaultSession {
     /// Renames or moves a note, attachment or folder, rewriting links to it. Notes edited
     /// meanwhile are left alone and listed as skipped.
     pub fn rename(&self, from: &str, to: &str) -> Result<RenameReport> {
+        self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();
         let vault = self.vault();
         let snapshots = note_identity_snapshots(&vault, Some(from));
@@ -2744,6 +3006,7 @@ impl VaultSession {
 
     /// Undoes the last rename this vault had, if nothing has taken its old place.
     pub fn undo_rename(&self) -> Result<RenameReport> {
+        self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();
         let vault = self.vault();
         let snapshots = note_identity_snapshots(&vault, None);
@@ -2761,6 +3024,7 @@ impl VaultSession {
 
     /// Moves a note, attachment or folder to the vault's `.trash` folder.
     pub fn trash(&self, path: &str) -> Result<String> {
+        self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();
         let to = ops::trash(&self.vault(), path)?;
         crate::write_token::issue_absent(&self.shared.root.join(path));
@@ -2986,17 +3250,72 @@ mod tests {
     }
 
     #[test]
+    fn tree_connect_defaults_to_its_predicate_and_app_storage_stays_out_of_markdown() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/views")).unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/views/tree.json"),
+            r#"{
+              "id":"tree","name":"Tree","kind":"tree","source":"notes",
+              "tree":{"predicate":"relation_a","direction":"down","depth":4}
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            r#"{"relation_a":{"cardinality":"many"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/fixture.schema.json"),
+            r#"{
+              "$id":"fixture_schema",
+              "x-notes":{"match":[{"folder":"**"}]},
+              "properties":{"relation_a":{"type":"array","items":{"type":"string","x-notes":{"kind":"link"}},"x-notes":{"storage":"app"}}}
+            }"#,
+        )
+        .unwrap();
+        fs::write(dir.path().join("A.md"), "A note.\n").unwrap();
+        fs::write(dir.path().join("B.md"), "B note.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let source = session.read_note_source("A.md").unwrap();
+        let outcome = session
+            .saved_view_write_back(crate::views::SavedViewWriteBack::Connect {
+                view_id: "tree".into(),
+                source_path: "A.md".into(),
+                target_path: "B.md".into(),
+                base: source.revision.clone(),
+                target: PropertyTarget::File,
+                predicate: "relation_a".into(),
+            })
+            .unwrap();
+        assert!(matches!(outcome, SaveOutcome::Saved { .. }));
+        assert_eq!(
+            fs::read_to_string(dir.path().join("A.md")).unwrap(),
+            "A note.\n"
+        );
+        assert_eq!(
+            session.app_property("A.md", "relation_a").unwrap().value,
+            Some(Value::Array(vec![Value::String("[[B]]".into())]))
+        );
+    }
+
+    #[test]
     fn detected_sync_root_produces_a_startup_warning() {
         let root = tempfile::tempdir().unwrap();
         let index_dir = root.path().join("app-data/index");
         fs::create_dir_all(&index_dir).unwrap();
-        let warning = index_sync_root_diagnostic(&index_dir, &[root.path().to_path_buf()])
+        let hit = crate::storage::SyncRootHit {
+            root: root.path().to_path_buf(),
+            reason: "Dropbox marker .dropbox".into(),
+        };
+        let warning = index_sync_root_diagnostic(&index_dir, Some(hit))
             .expect("warning for an index below a sync root");
         assert_eq!(warning.kind, crate::vault::DiagnosticKind::IndexInSyncRoot);
         assert!(warning.message.contains(&root.path().display().to_string()));
-
-        let outside = tempfile::tempdir().unwrap();
-        assert!(index_sync_root_diagnostic(outside.path(), &[root.path().to_path_buf()]).is_none());
+        assert!(warning.message.contains(".dropbox"));
+        assert!(index_sync_root_diagnostic(&index_dir, None).is_none());
     }
 
     #[test]
@@ -3067,11 +3386,29 @@ mod tests {
     }
 
     #[test]
+    fn same_size_conflict_copies_are_reported_only_when_indexed_content_differs() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Note.md"), "abc").unwrap();
+        fs::write(dir.path().join("Note-PC.md"), "xyz").unwrap();
+        fs::write(dir.path().join("Same.md"), "abc").unwrap();
+        fs::write(dir.path().join("Same-PC.md"), "abc").unwrap();
+        let (_index, session, _events) = open(&dir);
+        let flagged = session
+            .diagnostics()
+            .into_iter()
+            .filter(|diagnostic| diagnostic.kind == crate::vault::DiagnosticKind::ConflictCopy)
+            .map(|diagnostic| diagnostic.path)
+            .collect::<Vec<_>>();
+        assert_eq!(flagged, ["Note-PC.md"]);
+    }
+
+    #[test]
     fn explicit_app_watch_paths_are_visible_but_other_hidden_paths_stay_ignored() {
         let root = tempfile::tempdir().unwrap();
         let allowed = [
             ".notes-app/schemas/a.json",
             ".notes-app/predicates.json",
+            ".notes-app/tasks.json",
             ".notes-app/catalog/device/1.ndjson",
             ".notes-app/rules/a.toml",
             ".notes-app/views/a.json",
@@ -3097,6 +3434,10 @@ mod tests {
             root.path(),
             &root.path().join(".obsidian/app.json")
         ));
+        assert!(is_hidden_below(
+            root.path(),
+            &root.path().join(".notes-app/views/.a.123.tmp")
+        ));
     }
 
     #[test]
@@ -3109,7 +3450,8 @@ mod tests {
             .unwrap();
         session.wait_for_index_barrier().unwrap();
 
-        let database = index_path(index_dir.path(), session.vault().root()).unwrap();
+        let _ = &index_dir;
+        let database = session.store_dir().unwrap().join(INDEX_FILE);
         let wal = database.with_extension("sqlite-wal");
         assert_eq!(fs::metadata(wal).unwrap().len(), 0);
     }
@@ -3836,17 +4178,13 @@ mod tests {
                 .fragment_missing
         );
 
-        fs::rename(
-            dir.path().join("Doc.md"),
-            dir.path().join("Projects/Doc.md"),
-        )
-        .unwrap();
+        fs::rename(dir.path().join("Doc.md"), dir.path().join("Group/Doc.md")).unwrap();
         s.reconcile();
         let events = next(&rx);
-        assert!(events.iter().any(|e| matches!(e, VaultEvent::FileRenamed { from, to } if from == "Doc.md" && to == "Projects/Doc.md")), "{events:?}");
+        assert!(events.iter().any(|e| matches!(e, VaultEvent::FileRenamed { from, to } if from == "Doc.md" && to == "Group/Doc.md")), "{events:?}");
         assert_eq!(
             s.resolve_link("Doc#^blk").unwrap().unwrap().path,
-            "Projects/Doc.md"
+            "Group/Doc.md"
         );
     }
 
@@ -3920,5 +4258,158 @@ mod tests {
         assert!(delta.changed.is_empty());
         assert!(session.query_unsubscribe(&subscription.subscription_id));
         assert!(!session.query_unsubscribe(&subscription.subscription_id));
+    }
+
+    #[test]
+    fn a_moved_vault_reuses_its_index_and_stores() {
+        let parent = tempfile::tempdir().unwrap();
+        let before = parent.path().join("Alpha");
+        fs::create_dir(&before).unwrap();
+        fs::write(before.join("entry.md"), "# Entry\n").unwrap();
+        let index = tempfile::tempdir().unwrap();
+        let first = VaultSession::open(&before, index.path(), |_| {}).unwrap();
+        let key = first.vault_key().to_string();
+        let file = first.store_dir().unwrap().to_path_buf();
+        assert!(before.join(".notes-app/vault.json").is_file());
+        drop(first);
+
+        let after = parent.path().join("Beta");
+        fs::rename(&before, &after).unwrap();
+        let moved = VaultSession::open(&after, index.path(), |_| {}).unwrap();
+        assert_eq!(moved.vault_key(), key);
+        assert_eq!(moved.store_dir().unwrap(), file);
+        assert!(moved.opened.rebuilt.is_none());
+        assert!(moved.opened.added.is_empty(), "{:?}", moved.opened.added);
+    }
+
+    #[test]
+    fn a_copied_vault_is_refused_until_the_person_answers() {
+        let parent = tempfile::tempdir().unwrap();
+        let first = parent.path().join("Alpha");
+        fs::create_dir(&first).unwrap();
+        let index = tempfile::tempdir().unwrap();
+        let original = VaultSession::open(&first, index.path(), |_| {}).unwrap();
+        let key = original.vault_key().to_string();
+        drop(original);
+        let second = parent.path().join("Alpha copy");
+        fs::create_dir_all(second.join(".notes-app")).unwrap();
+        fs::copy(
+            first.join(".notes-app/vault.json"),
+            second.join(".notes-app/vault.json"),
+        )
+        .unwrap();
+
+        let asked = VaultSession::open(&second, index.path(), |_| {})
+            .err()
+            .unwrap();
+        assert_eq!(asked.code(), "duplicate_vault_id");
+        let storage = SessionStorage {
+            data_dir: index.path().to_path_buf(),
+            duplicate: Some(crate::identity::DuplicateChoice::Copy),
+            ..SessionStorage::default()
+        };
+        let copy = VaultSession::open_with(&second, &storage, |_| {}).unwrap();
+        assert_ne!(copy.vault_key(), key);
+    }
+
+    #[test]
+    fn sync_settings_reload_when_the_file_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("A.md"), "a\n").unwrap();
+        let (index_dir, session, _events) = open(&dir);
+        session.watch().unwrap();
+        let invalid = |session: &VaultSession| {
+            session
+                .diagnostics()
+                .iter()
+                .any(|d| d.kind == crate::vault::DiagnosticKind::InvalidSyncSettings)
+        };
+        assert!(!invalid(&session));
+        fs::write(index_dir.path().join("sync.json"), "{ not json").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !invalid(&session) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(invalid(&session), "a malformed sync.json is reported");
+        fs::write(index_dir.path().join("sync.json"), "{}").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while invalid(&session) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!invalid(&session), "a fixed sync.json clears the warning");
+    }
+
+    fn tree_snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+        let mut out = BTreeMap::new();
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            for entry in fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    out.insert(path.clone(), Vec::new());
+                    stack.push(path);
+                } else {
+                    out.insert(path.clone(), fs::read(&path).unwrap());
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_read_only_vault_has_an_in_memory_index_and_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("Alpha.md"),
+            "# Alpha\n\n- item ^first\n\nSee [[entry]].\n",
+        )
+        .unwrap();
+        fs::write(dir.path().join("entry.md"), "Entry body.\n").unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let before = tree_snapshot(dir.path());
+        let storage = SessionStorage {
+            data_dir: data.path().to_path_buf(),
+            read_only: true,
+            ..SessionStorage::default()
+        };
+        {
+            let session = VaultSession::open_with(dir.path(), &storage, |_| {}).unwrap();
+            session.watch().unwrap();
+            assert!(session.read_only());
+            assert!(session.store_dir().is_none());
+            assert!(!session.search("Alpha", 10).unwrap().is_empty());
+            assert_eq!(session.backlinks("entry.md").unwrap().len(), 1);
+            let source = session.read_note_source("Alpha.md").unwrap();
+            assert!(source.vault_read_only);
+            assert!(
+                session
+                    .diagnostics()
+                    .iter()
+                    .any(|d| d.kind == crate::vault::DiagnosticKind::ReadOnlyVault)
+            );
+            let refused = [
+                session
+                    .save_note("Alpha.md", "changed", &source.revision)
+                    .err(),
+                session.create_note("New.md", "").err(),
+                session.create_folder("Folder").err(),
+                session.rename("entry.md", "renamed.md").err(),
+                session.trash("entry.md").err(),
+            ];
+            for error in refused {
+                assert_eq!(error.expect("refused").code(), "read_only");
+            }
+            session.reconcile();
+            session.rebuild_index();
+        }
+        assert_eq!(
+            tree_snapshot(dir.path()),
+            before,
+            "nothing written into the vault"
+        );
+        assert!(
+            tree_snapshot(data.path()).is_empty(),
+            "no device ID, index or drafts written"
+        );
     }
 }

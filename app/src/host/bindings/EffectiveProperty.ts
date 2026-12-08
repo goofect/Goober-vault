@@ -11,4 +11,8 @@ source: string | null,
 /**
  * `None` denotes the file root.
  */
-source_block_id: string | null, origin: PropertyOrigin, inheritance_depth: number, conflicted: boolean, diagnostics: Array<MetadataDiagnostic>, };
+source_block_id: string | null, origin: PropertyOrigin,
+/**
+ * Reserved for the inheritance source. Stage 2 uses only structural inheritance.
+ */
+axis: string | null, inheritance_depth: number, conflicted: boolean, diagnostics: Array<MetadataDiagnostic>, };

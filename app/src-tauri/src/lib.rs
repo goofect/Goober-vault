@@ -11,18 +11,20 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
 use notes_core::catalog::{AppPropertyState, CatalogDeviceState, CatalogSyncState};
+use notes_core::identity::DuplicateChoice;
 use notes_core::metadata::{
     EffectiveProperty, PortableEdit, PropertyInspector, PropertyPatch, PropertyTarget,
     SchemaOutcome, SchemaStatus,
 };
 use notes_core::source_offset::{SourceEdit, apply_editor_batches};
+use notes_core::storage::SyncSettings;
 use notes_core::transfer::{BackupOptions, BackupReport, ImportReport};
 use notes_core::{
     Backlink, BlockMoveDestination, BlockMovePlan, BlockMovePlanSummary, BlockMoveReport, BlockRef,
     Diagnostic, EntryKind, IncompleteBlockMove, LinkSuggestion, LinkTarget, NoteAnchors,
     NoteBlocks, NoteSource, NoteState, PropertyKey, QueryPage, QueryRequest, QuerySubscription,
-    RenameReport, RenderedNote, Revision, SaveOutcome, TagCount, TreeEntry, VaultEvent, VaultInfo,
-    VaultSession,
+    RenameReport, RenderedNote, Revision, SaveOutcome, SessionStorage, TagCount, TreeEntry,
+    VaultEvent, VaultInfo, VaultSession,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -32,7 +34,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 use ts_rs::TS;
 
-use crate::drafts::DraftStore;
+use crate::drafts::{DraftRestoreOutcome, DraftStore};
 
 const CLOSE_REQUESTED_EVENT: &str = "host://close-requested";
 
@@ -105,6 +107,9 @@ pub struct OpenedVault {
     pub info: VaultInfo,
     #[ts(type = "number")]
     pub generation: u64,
+    /// No local folder could hold the index and drafts: the vault is open read-only with
+    /// an in-memory index, and nothing is saved (D66).
+    pub read_only: bool,
 }
 
 /// The tree, totals and diagnostics of one vault session, read together.
@@ -127,7 +132,13 @@ pub struct EmbedLoad {
 #[derive(Clone)]
 struct ActiveVault {
     session: Arc<VaultSession>,
-    drafts: Arc<DraftStore>,
+    /// None when the vault is open read-only (D66).
+    drafts: Option<Arc<DraftStore>>,
+    /// The draft store's file, for the optional drafts item in a workspace backup.
+    draft_path: Option<PathBuf>,
+    /// The vault ID (D67), recorded with a draft snapshot so it is restored only into a
+    /// vault with that ID (D61).
+    vault_identity: String,
     generation: u64,
 }
 
@@ -233,7 +244,7 @@ impl AppState {
     }
 
     fn drafts(&self) -> HostResult<Arc<DraftStore>> {
-        Ok(self.active_vault()?.drafts)
+        self.active_vault()?.drafts.ok_or_else(read_only)
     }
 
     fn emit(&self, generation: u64, event: VaultEvent) {
@@ -250,6 +261,14 @@ fn send(subscribers: &Subscribers, generation: u64, events: Vec<VaultEvent>) {
     }
 }
 
+fn read_only() -> HostError {
+    HostError {
+        code: "read_only",
+        message: "This vault is open read-only: no local folder can hold its index and drafts."
+            .into(),
+    }
+}
+
 fn vault_changed() -> HostError {
     HostError {
         code: "vault_changed",
@@ -257,26 +276,103 @@ fn vault_changed() -> HostError {
     }
 }
 
+/// The draft store's file in a vault's store folder.
+const DRAFTS_FILE: &str = "drafts.sqlite";
+
+/// Folders of older layouts; a vault's stores found there move to `vaults/<vault_id>/`
+/// on first open (D67).
+const OLD_STORE_DIRS: &[&str] = &["vault-index", "index"];
+
+/// The folder for this device's per-vault stores (D66, D67): the one chosen in
+/// `sync.json`, or the local, non-roaming app-data folder. Each vault gets
+/// `vaults/<vault_id>/` inside it. An unusable folder asks the person for a local one
+/// (`index_location_needed`).
+fn data_dir(app_data: &Path) -> HostResult<PathBuf> {
+    let settings = SyncSettings::load(app_data);
+    let chosen = settings
+        .index_location
+        .clone()
+        .unwrap_or_else(|| app_data.to_path_buf());
+    notes_core::storage::usable_index_dir(&chosen).map_err(|error| HostError {
+        code: "index_location_needed",
+        message: format!(
+            "The folder for this device's index and drafts cannot be used ({error}). Choose a local folder."
+        ),
+    })
+}
+
+/// Remembers a local folder for the index and drafts in `sync.json` (D66), after
+/// checking it can be used.
+#[tauri::command]
+async fn index_location_set(path: String, app: AppHandle) -> HostResult<()> {
+    let app_data = app.path().app_local_data_dir()?;
+    spawn_blocking(move || {
+        let usable = notes_core::storage::usable_index_dir(Path::new(&path))?;
+        notes_core::storage::remember_index_location(&app_data, &usable)?;
+        Ok::<_, HostError>(())
+    })
+    .await?
+}
+
 #[tauri::command]
 async fn vault_open(
     path: String,
+    duplicate: Option<String>,
+    read_only: Option<bool>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> HostResult<OpenedVault> {
-    let index_dir = app.path().app_local_data_dir()?.join("vault-index");
+    let app_data = app.path().app_local_data_dir()?;
+    let duplicate = match duplicate.as_deref() {
+        None => None,
+        Some("copy") => Some(DuplicateChoice::Copy),
+        Some("move") => Some(DuplicateChoice::Move),
+        Some(_) => {
+            return Err(HostError {
+                code: "invalid_argument",
+                message: "duplicate must be \"copy\" or \"move\".".into(),
+            });
+        }
+    };
+    let read_only = read_only.unwrap_or(false);
     let subscribers = state.subscribers.clone();
     let generation = state.generations.fetch_add(1, Ordering::SeqCst) + 1;
     let mut active = spawn_blocking(move || {
-        let session = VaultSession::open(path, &index_dir, move |events| {
+        let storage = if read_only {
+            // The person declined to choose a folder: open with nothing written (D66).
+            SessionStorage {
+                data_dir: app_data.clone(),
+                settings_dir: Some(app_data.clone()),
+                read_only: true,
+                ..SessionStorage::default()
+            }
+        } else {
+            SessionStorage {
+                data_dir: data_dir(&app_data)?,
+                settings_dir: Some(app_data.clone()),
+                old_dirs: OLD_STORE_DIRS
+                    .iter()
+                    .map(|dir| app_data.join(dir))
+                    .collect(),
+                duplicate,
+                read_only: false,
+            }
+        };
+        let session = VaultSession::open_with(path, &storage, move |events| {
             send(&subscribers, generation, events)
         })?;
         session.watch()?;
-        let draft_path = notes_core::index_path(&index_dir, session.vault().root())?
-            .with_extension("drafts.sqlite");
-        let drafts = DraftStore::open(&draft_path)?;
+        let vault_identity = session.vault_key().to_string();
+        let draft_path = session.store_dir().map(|dir| dir.join(DRAFTS_FILE));
+        let drafts = match &draft_path {
+            Some(path) => Some(Arc::new(DraftStore::open(path)?)),
+            None => None,
+        };
         Ok::<_, HostError>(ActiveVault {
             session: Arc::new(session),
-            drafts: Arc::new(drafts),
+            drafts,
+            draft_path,
+            vault_identity,
             generation: 0,
         })
     })
@@ -330,7 +426,11 @@ async fn vault_open(
             statuses: schema_status,
         },
     );
-    Ok(OpenedVault { info, generation })
+    Ok(OpenedVault {
+        info,
+        generation,
+        read_only,
+    })
 }
 
 /// The tree, totals and diagnostics, all from the same vault session.
@@ -692,7 +792,10 @@ async fn draft_put(path: String, text: String, state: State<'_, AppState>) -> Ho
 
 #[tauri::command]
 async fn draft_list(state: State<'_, AppState>) -> HostResult<Vec<String>> {
-    let drafts = state.drafts()?;
+    // A read-only vault has no draft store, so it has no drafts to list.
+    let Some(drafts) = state.active_vault()?.drafts else {
+        return Ok(Vec::new());
+    };
     spawn_blocking(move || drafts.list()).await?
 }
 
@@ -816,6 +919,10 @@ async fn vault_export_obsidian(
     state: State<'_, AppState>,
 ) -> HostResult<ImportReport> {
     let session = state.session()?;
+    // A read-only vault writes nothing of any kind, exports included (D66).
+    if session.read_only() {
+        return Err(read_only());
+    }
     let root = session.vault().root().to_path_buf();
     Ok(spawn_blocking(move || {
         notes_core::transfer::export_obsidian(&root, Path::new(&destination))
@@ -829,12 +936,61 @@ async fn vault_backup_workspace(
     options: BackupOptions,
     state: State<'_, AppState>,
 ) -> HostResult<BackupReport> {
-    let session = state.session()?;
-    let root = session.vault().root().to_path_buf();
+    let active = state.active_vault()?;
+    // A read-only vault writes nothing of any kind, backups included (D66).
+    if active.session.read_only() {
+        return Err(read_only());
+    }
+    let root = active.session.vault().root().to_path_buf();
     Ok(spawn_blocking(move || {
-        notes_core::transfer::backup_workspace(&root, Path::new(&destination), options)
+        notes_core::transfer::backup_workspace_with_drafts(
+            &root,
+            Path::new(&destination),
+            options,
+            active
+                .draft_path
+                .as_deref()
+                .map(|path| notes_core::transfer::DraftSource {
+                    path,
+                    vault_identity: &active.vault_identity,
+                }),
+        )
     })
     .await??)
+}
+
+/// Restores unsaved drafts from a workspace backup into the open vault, only when the
+/// snapshot names this vault and only after the person confirms (D61). Drafts already here
+/// are kept; the snapshot only fills in missing ones.
+#[tauri::command]
+async fn vault_restore_drafts(
+    backup: String,
+    confirmed: bool,
+    state: State<'_, AppState>,
+) -> HostResult<DraftRestoreOutcome> {
+    let active = state.active_vault()?;
+    if active.drafts.is_none() {
+        return Err(read_only());
+    }
+    spawn_blocking(move || {
+        let found = notes_core::transfer::find_draft_backup(Path::new(&backup))?;
+        if found.vault_identity != active.vault_identity {
+            return Err(HostError {
+                code: "draft_backup_other_vault",
+                message: "These unsaved drafts were backed up from a different vault and are not restored here.".into(),
+            });
+        }
+        let drafts = drafts::read_snapshot(&found.path)?;
+        if !confirmed {
+            return Ok(DraftRestoreOutcome::ConfirmationRequired {
+                drafts: u32::try_from(drafts.len()).unwrap_or(u32::MAX),
+            });
+        }
+        let store = active.drafts.as_ref().ok_or_else(read_only)?;
+        let (restored, kept) = store.merge(&drafts)?;
+        Ok(DraftRestoreOutcome::Restored { restored, kept })
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -1391,6 +1547,8 @@ pub fn run(started: Instant) {
             vault_import,
             vault_export_obsidian,
             vault_backup_workspace,
+            vault_restore_drafts,
+            index_location_set,
             folder_create,
             path_rename,
             rename_undo,

@@ -4,4 +4,9 @@ import type { VaultInfo } from "./VaultInfo";
 /**
  * What `vault_open` returns: the vault and the generation its events and results carry.
  */
-export type OpenedVault = { info: VaultInfo, generation: number, };
+export type OpenedVault = { info: VaultInfo, generation: number,
+/**
+ * No local folder could hold the index and drafts: the vault is open read-only with
+ * an in-memory index, and nothing is saved (D66).
+ */
+read_only: boolean, };

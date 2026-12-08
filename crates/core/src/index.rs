@@ -18,7 +18,7 @@
 //! deleting the index. `Index::rebuild` clears every table in place and re-syncs from the
 //! vault, so readers keep a valid connection throughout.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -137,7 +137,7 @@ pub struct PropertyKey {
 }
 
 /// Bump when the schema changes; an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 13;
+const SCHEMA_VERSION: i64 = 15;
 /// Notes read and parsed in parallel per step, so only this many bodies are in memory.
 const CHUNK: usize = 16;
 /// How long either side waits on a lock before giving up with a retryable error.
@@ -260,6 +260,10 @@ CREATE TABLE schema_matches(
   PRIMARY KEY(file_id,schema_id)
 ) WITHOUT ROWID;
 CREATE INDEX schema_matches_by_id ON schema_matches(schema_id,file_id);
+CREATE TABLE schema_bindings(
+  file_id INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+  children_predicate TEXT
+) WITHOUT ROWID;
 CREATE TABLE metadata_diagnostics(
   diagnostic_id INTEGER PRIMARY KEY,
   file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
@@ -440,8 +444,14 @@ CREATE INDEX aliases_by_key ON aliases(key);
 CREATE TABLE file_diagnostics(
   file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
   kind TEXT NOT NULL,
+  severity TEXT NOT NULL DEFAULT 'warning' CHECK(severity IN ('error','warning','info')),
   message TEXT NOT NULL
 );
+CREATE TABLE task_statuses(
+  character TEXT PRIMARY KEY NOT NULL,
+  label TEXT NOT NULL,
+  counts TEXT NOT NULL CHECK(counts IN ('open','complete','excluded'))
+) WITHOUT ROWID;
 CREATE VIRTUAL TABLE fts USING fts5(
   title, body,
   content='', contentless_delete=1,
@@ -540,6 +550,7 @@ struct RelationMetrics {
     in_degree: HashMap<String, usize>,
     declared_predicates: HashSet<String>,
     ancestors: HashMap<(String, String), Vec<String>>,
+    ancestor_depths: HashMap<(String, String), Vec<(u8, String)>>,
     descendants: HashMap<(String, String), Vec<String>>,
     related: HashMap<(String, String), Vec<String>>,
     virtual_properties: HashMap<(String, String), Vec<String>>,
@@ -643,6 +654,8 @@ pub enum SyncScope<'a> {
 pub struct Index {
     conn: Connection,
     path: PathBuf,
+    /// Held only in memory (a shared-cache URI in `path`), for a read-only vault (D66).
+    memory: bool,
 }
 
 fn remove_db(path: &Path) {
@@ -1083,7 +1096,7 @@ fn refresh_relation_caches(
 
 fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> Result<()> {
     tx.execute(
-        "DELETE FROM metadata_diagnostics WHERE code IN ('ambiguous_link','alias_collision')",
+        "DELETE FROM metadata_diagnostics WHERE code IN ('ambiguous_link','alias_collision','unresolved_alias')",
         [],
     )?;
 
@@ -1191,18 +1204,25 @@ fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> Result<()> {
                 keys.extend(policies.get(right_id).into_iter().flatten().cloned());
                 keys.sort();
                 keys.dedup();
-                let collides = keys.is_empty()
-                    || keys.iter().all(|key| {
-                        let left_value = file_values.get(&(*left_id, key.clone()));
-                        left_value.is_some()
-                            && left_value == file_values.get(&(*right_id, key.clone()))
-                    });
+                let distinguishable = keys.iter().any(|key| {
+                    match (
+                        file_values.get(&(*left_id, key.clone())),
+                        file_values.get(&(*right_id, key.clone())),
+                    ) {
+                        (Some(left), Some(right)) => left != right,
+                        _ => false,
+                    }
+                });
+                let collides = !distinguishable;
                 if collides {
                     for (file_id, other_path) in [(*left_id, right_path), (*right_id, left_path)] {
                         insert.execute(params![
                             file_id,
                             "alias_collision",
-                            format!("Alias '{alias}' is also declared by {other_path}."),
+                            format!(
+                                "Alias '{alias}' is also declared by {other_path}; compared keys: {}.",
+                                if keys.is_empty() { "(none)".into() } else { keys.join(", ") }
+                            ),
                             None::<String>,
                             None::<u32>,
                             None::<u32>,
@@ -1223,6 +1243,24 @@ fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> Result<()> {
                 .entry(stem.to_lowercase())
                 .or_default()
                 .push(entry.path.clone());
+        }
+    }
+    let mut aliases_by_key = HashMap::<String, Vec<(String, String)>>::new();
+    {
+        let mut stmt = tx.prepare_cached(
+            "SELECT a.key,a.alias,f.path FROM aliases a JOIN files f ON f.id=a.file_id
+             ORDER BY a.key,f.path",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (key, alias, path) = row?;
+            aliases_by_key.entry(key).or_default().push((path, alias));
         }
     }
     let link_rows = {
@@ -1277,6 +1315,22 @@ fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> Result<()> {
                 span_start,
                 span_end,
             ])?;
+        } else if candidates.is_empty()
+            && let Some(matches) = aliases_by_key.get(&name.to_lowercase())
+            && matches.len() == 1
+        {
+            let (path, alias) = &matches[0];
+            let target = path.strip_suffix(".md").unwrap_or(path);
+            insert.execute(params![
+                file_id,
+                "unresolved_alias",
+                format!(
+                    "Bare link '{name}' matches an alias, but aliases are not link targets. Use [[{target}|{alias}]]."
+                ),
+                None::<String>,
+                span_start,
+                span_end,
+            ])?;
         }
     }
     Ok(())
@@ -1308,6 +1362,13 @@ impl OpenFailure {
             Self::Fatal(error) => error,
         }
     }
+}
+
+fn memory_flags() -> OpenFlags {
+    OpenFlags::SQLITE_OPEN_READ_WRITE
+        | OpenFlags::SQLITE_OPEN_CREATE
+        | OpenFlags::SQLITE_OPEN_URI
+        | OpenFlags::SQLITE_OPEN_NO_MUTEX
 }
 
 fn try_open(path: &Path) -> std::result::Result<Connection, OpenFailure> {
@@ -1384,6 +1445,13 @@ impl DiagnosticKind {
             DiagnosticKind::ConflictCopy => "conflict_copy",
             DiagnosticKind::CaseCollision => "case_collision",
             DiagnosticKind::LayeredSync => "layered_sync",
+            DiagnosticKind::PossiblyRemote => "possibly_remote",
+            DiagnosticKind::InvalidSyncSettings => "invalid_sync_settings",
+            DiagnosticKind::InvalidVaultIdentity => "invalid_vault_identity",
+            DiagnosticKind::ReadOnlyVault => "read_only_vault",
+            DiagnosticKind::InvalidTaskStatuses => "invalid_task_statuses",
+            DiagnosticKind::UndeclaredTaskStatus => "undeclared_task_status",
+            DiagnosticKind::DeferredInheritanceAxis => "deferred_inheritance_axis",
         }
     }
 
@@ -1404,6 +1472,13 @@ impl DiagnosticKind {
             DiagnosticKind::ConflictCopy,
             DiagnosticKind::CaseCollision,
             DiagnosticKind::LayeredSync,
+            DiagnosticKind::PossiblyRemote,
+            DiagnosticKind::InvalidSyncSettings,
+            DiagnosticKind::InvalidVaultIdentity,
+            DiagnosticKind::ReadOnlyVault,
+            DiagnosticKind::InvalidTaskStatuses,
+            DiagnosticKind::UndeclaredTaskStatus,
+            DiagnosticKind::DeferredInheritanceAxis,
         ]
         .into_iter()
         .find(|k| k.as_str() == s)
@@ -1481,6 +1556,7 @@ struct NoteWriteOptions<'a> {
     block_ids: &'a [String],
     app_properties: &'a HashMap<String, Vec<AppPropertyEntry>>,
     schemas: &'a SchemaRegistry,
+    task_statuses: &'a crate::metadata::TaskStatusMap,
     lossy: bool,
 }
 
@@ -1520,6 +1596,7 @@ fn write_note(
             tx.execute("DELETE FROM metadata_diagnostics WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM field_rules WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM schema_matches WHERE file_id=?1", [id])?;
+            tx.execute("DELETE FROM schema_bindings WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM tags WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM aliases WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM links WHERE file_id=?1", [id])?;
@@ -1670,6 +1747,10 @@ fn write_note(
             schema_match_stmt.execute(params![id, schema_id, ordinal as i64])?;
         }
         drop(schema_match_stmt);
+        tx.execute(
+            "INSERT INTO schema_bindings(file_id,children_predicate) VALUES(?1,?2)",
+            params![id, resolved.children_predicate],
+        )?;
         let mut stmt=tx.prepare_cached("INSERT INTO properties(file_id,block_id,key,origin,value_type,value_text,value_num,value_json,span_start,span_end,conflict) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)")?;
         for p in &metadata.properties {
             let origin = match p.origin {
@@ -1789,12 +1870,18 @@ fn write_note(
             .collect::<Vec<_>>();
         let mut diag_stmt = tx.prepare_cached(
             "INSERT INTO metadata_diagnostics(file_id,code,severity,message,schema_id,key,span_start,span_end)
-             VALUES(?1,?2,'warning',?3,?4,?5,?6,?7)",
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
         )?;
         for diagnostic in schema_diagnostics {
+            let severity = if diagnostic.code.ends_with("_info") {
+                "info"
+            } else {
+                "warning"
+            };
             diag_stmt.execute(params![
                 id,
                 diagnostic.code,
+                severity,
                 diagnostic.message,
                 diagnostic.schema_id,
                 diagnostic.key,
@@ -1803,25 +1890,41 @@ fn write_note(
             ])?;
         }
         for (key, field) in &resolved.fields {
-            if let Some(source) = &field.formula
-                && let Err(error) = crate::formula::FormulaProgram::compile(source)
-            {
-                diag_stmt.execute(params![
-                    id,
-                    "invalid_formula",
-                    format!("Formula for '{key}' could not compile: {error}"),
-                    resolved.field_sources.get(key),
-                    key,
-                    Option::<u32>::None,
-                    Option::<u32>::None,
-                ])?;
+            if let Some(source) = &field.formula {
+                match crate::formula::FormulaProgram::compile(source) {
+                    Err(error) if crate::formula::unknown_metric_name(&error).is_some() => {}
+                    Err(error) => {
+                        diag_stmt.execute(params![
+                            id,
+                            "invalid_formula",
+                            "warning",
+                            format!("Formula for '{key}' could not compile: {error}"),
+                            resolved.field_sources.get(key),
+                            key,
+                            Option::<u32>::None,
+                            Option::<u32>::None,
+                        ])?;
+                    }
+                    Ok(_) => {}
+                }
             }
         }
     }
-    let mut stmt = tx
-        .prepare_cached("INSERT INTO tasks(block_id,status_char,done,counts) VALUES(?1,?2,?3,1)")?;
+    let mut stmt = tx.prepare_cached(
+        "INSERT INTO tasks(block_id,status_char,done,counts) VALUES(?1,?2,?3,?4)",
+    )?;
+    let mut status_diagnostic = tx.prepare_cached(
+        "INSERT INTO file_diagnostics(file_id,kind,severity,message) VALUES(?1,'undeclared_task_status','info',?2)",
+    )?;
     for block in &analysis.blocks {
         if let Some(status) = block.task_status {
+            let definition = options.task_statuses.classify(status);
+            let done = definition.is_some_and(|definition| {
+                definition.counts == crate::metadata::TaskStatusCounts::Complete
+            });
+            let counts = definition.is_none_or(|definition| {
+                definition.counts != crate::metadata::TaskStatusCounts::Excluded
+            });
             stmt.execute(params![
                 options
                     .block_ids
@@ -1829,44 +1932,38 @@ fn write_note(
                     .map(String::as_str)
                     .unwrap_or(""),
                 status.to_string(),
-                matches!(status, 'x' | 'X')
+                done,
+                counts,
             ])?;
+            if definition.is_none() {
+                status_diagnostic.execute(params![
+                    id,
+                    format!(
+                        "Task status '{status}' is not declared in .notes-app/tasks.json; it counts as open."
+                    )
+                ])?;
+            }
         }
     }
     let mut stmt = tx.prepare_cached(
         "INSERT INTO links(file_id,ordinal,target,kind,line,wiki,block_id,span_start,span_end)
          VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
     )?;
-    let source = file.text_lossy();
-    let spans = crate::markdown::link_spans(&source);
     for (i, l) in analysis.links.iter().enumerate() {
         let kind = serde_json::to_value(l.kind)
             .ok()
             .and_then(|v| v.as_str().map(String::from))
             .unwrap_or_default();
-        let span = spans
-            .get(i)
-            .filter(|span| span.kind == l.kind && span.target == l.target);
-        let block_id = span.and_then(|span| {
+        let block_id = {
             analysis
                 .blocks
                 .iter()
-                .filter(|block| {
-                    block.byte_start as usize <= span.start && span.end <= block.byte_end as usize
-                })
+                .filter(|block| block.byte_start <= l.start && l.end <= block.byte_end)
                 .min_by_key(|block| block.byte_end.saturating_sub(block.byte_start))
                 .and_then(|block| options.block_ids.get(block.ordinal as usize))
-        });
+        };
         stmt.execute(params![
-            id,
-            i as i64,
-            l.target,
-            kind,
-            l.line,
-            span.is_some_and(|span| span.wiki),
-            block_id,
-            span.map(|span| span.start as u32),
-            span.map(|span| span.end as u32),
+            id, i as i64, l.target, kind, l.line, l.wiki, block_id, l.start, l.end,
         ])?;
     }
     let fm_value = fm.and_then(|f| f.value.as_ref());
@@ -2134,6 +2231,7 @@ impl Index {
                 Index {
                     conn,
                     path: path.to_path_buf(),
+                    memory: false,
                 },
                 None,
             )),
@@ -2146,11 +2244,32 @@ impl Index {
                     Index {
                         conn,
                         path: path.to_path_buf(),
+                        memory: false,
                     },
                     why,
                 ))
             }
         }
+    }
+
+    /// An index held only in memory, for a vault opened read-only because no local folder
+    /// can hold one (D66). It is built on each open and never touches the disk.
+    pub fn open_in_memory() -> Result<Index> {
+        ensure_supported_sqlite_version()?;
+        let uri = format!(
+            "file:notes-index-{}?mode=memory&cache=shared",
+            uuid::Uuid::new_v4().simple()
+        );
+        let conn = Connection::open_with_flags(&uri, memory_flags())?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        conn.execute_batch(SCHEMA)?;
+        conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        Ok(Index {
+            conn,
+            path: PathBuf::from(uri),
+            memory: true,
+        })
     }
 
     pub fn path(&self) -> &Path {
@@ -2159,6 +2278,13 @@ impl Index {
 
     /// A read-only connection for queries. Any number may exist beside the one writer.
     pub fn reader(&self) -> Result<IndexReader> {
+        if self.memory {
+            let conn = Connection::open_with_flags(&self.path, memory_flags())?;
+            conn.busy_timeout(BUSY_TIMEOUT)?;
+            conn.pragma_update(None, "foreign_keys", "ON")?;
+            conn.pragma_update(None, "query_only", "ON")?;
+            return Ok(IndexReader { conn });
+        }
         let conn = Connection::open_with_flags(
             &self.path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -2262,6 +2388,25 @@ impl Index {
         let schemas = SchemaRegistry::load(vault.root())?;
         let predicates = crate::predicates::PredicateRegistry::load(vault.root())
             .map_err(|error| Error::Catalog(error.to_string()))?;
+        for diagnostic in predicates
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "inheritance_axis_deferred_info")
+        {
+            vault.record_diagnostic(
+                ".notes-app/predicates.json",
+                DiagnosticKind::DeferredInheritanceAxis,
+                diagnostic.message.clone(),
+            );
+        }
+        let task_statuses = crate::metadata::TaskStatusMap::load(vault.root());
+        for message in task_statuses.diagnostics() {
+            vault.record_diagnostic(
+                ".notes-app/tasks.json",
+                DiagnosticKind::InvalidTaskStatuses,
+                message.clone(),
+            );
+        }
         let app_property_entries = if let Some(catalog) = catalog {
             catalog
                 .all_app_properties()
@@ -2343,11 +2488,25 @@ impl Index {
         };
         let identities_changed =
             clear || previous_identity_hash.as_deref() != Some(identity_hash.as_str());
+        let previous_task_status_hash: Option<String> = if clear {
+            None
+        } else {
+            self.conn
+                .query_row(
+                    "SELECT value FROM metadata_state WHERE key='task_status_hash'",
+                    [],
+                    |r| r.get(0),
+                )
+                .optional()?
+        };
+        let task_statuses_changed =
+            clear || previous_task_status_hash.as_deref() != Some(task_statuses.content_hash());
         let derived_metadata_changed = clear
             || schemas_changed
             || predicates_changed
             || app_properties_changed
-            || identities_changed;
+            || identities_changed
+            || task_statuses_changed;
         let started = Instant::now();
         let mut report = SyncReport::default();
 
@@ -2374,6 +2533,7 @@ impl Index {
 
         let mut pending: Vec<(&TreeEntry, Option<Row>)> = Vec::new();
         let mut unchanged = Vec::new();
+        let vault_note_count = vault.notes().count();
         for e in vault.notes() {
             match known.remove(&e.path) {
                 Some(r)
@@ -2439,6 +2599,7 @@ impl Index {
             })
             .collect();
         gone.sort_by(|a, b| a.0.cmp(&b.0));
+        let bulk_rebuild_note_caches = !pending.is_empty() && pending.len() == vault_note_count;
 
         let mut identity_paths = pending
             .iter()
@@ -2451,6 +2612,26 @@ impl Index {
             Vec::new()
         };
         let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM task_statuses", [])?;
+        {
+            let mut insert = tx.prepare_cached(
+                "INSERT INTO task_statuses(character,label,counts) VALUES(?1,?2,?3)",
+            )?;
+            for definition in task_statuses.definitions() {
+                let counts = match definition.counts {
+                    crate::metadata::TaskStatusCounts::Open => "open",
+                    crate::metadata::TaskStatusCounts::Complete => "complete",
+                    crate::metadata::TaskStatusCounts::Excluded => "excluded",
+                };
+                insert.execute(params![definition.character, definition.label, counts])?;
+            }
+        }
+        if bulk_rebuild_note_caches {
+            tx.execute_batch(
+                "DROP INDEX IF EXISTS block_ancestry_cache_by_ancestor;
+                 DROP INDEX IF EXISTS effective_properties_cache_by_key;",
+            )?;
+        }
         // A rebuild re-reads every available note, but leaves unavailable or unreadable rows
         // in place. A path is removed only after the metadata walk confirms it is gone.
         // Block identity is globally unique. A move can assign the source's durable ID to
@@ -2478,9 +2659,13 @@ impl Index {
             )?;
             report.unchanged += 1;
         }
+        // Every read goes through the bounded content-read queue, which refuses a job
+        // when full. Keep the indexer's outstanding reads well under that bound so large
+        // machines do not report readable notes as unavailable, and saves still fit.
         let threads = std::thread::available_parallelism()
             .map(|n| n.get())
-            .unwrap_or(4);
+            .unwrap_or(4)
+            .min(crate::note::INDEX_READ_THREADS_MAX);
         for chunk in pending.chunks(CHUNK) {
             let per = chunk.len().div_ceil(threads).max(1);
             let read: Vec<_> = std::thread::scope(|s| {
@@ -2552,7 +2737,6 @@ impl Index {
                     )?;
                 }
             }
-
             for (index, ((entry, row), result)) in chunk.iter().zip(read).enumerate() {
                 let (file, analysis, lossy) = match result {
                     Ok(result) => result,
@@ -2600,6 +2784,7 @@ impl Index {
                                 block_ids,
                                 app_properties: &app_properties,
                                 schemas: &schemas,
+                                task_statuses: &task_statuses,
                                 lossy,
                             },
                         )?;
@@ -2617,6 +2802,7 @@ impl Index {
                                 block_ids,
                                 app_properties: &app_properties,
                                 schemas: &schemas,
+                                task_statuses: &task_statuses,
                                 lossy,
                             },
                         )?;
@@ -2642,6 +2828,7 @@ impl Index {
                                     block_ids,
                                     app_properties: &app_properties,
                                     schemas: &schemas,
+                                    task_statuses: &task_statuses,
                                     lossy,
                                 },
                             )?;
@@ -2658,6 +2845,7 @@ impl Index {
                                     block_ids,
                                     app_properties: &app_properties,
                                     schemas: &schemas,
+                                    task_statuses: &task_statuses,
                                     lossy,
                                 },
                             )?;
@@ -2721,12 +2909,21 @@ impl Index {
                 stmt.execute(params![alias, canonical])?;
             }
         }
+        if bulk_rebuild_note_caches {
+            tx.execute_batch(
+                "CREATE INDEX block_ancestry_cache_by_ancestor
+                   ON block_ancestry_cache(ancestor_id,block_id);
+                 CREATE INDEX effective_properties_cache_by_key
+                   ON effective_properties_cache(key,target_id);",
+            )?;
+        }
         refresh_relation_caches(&tx, vault, &predicates)?;
         refresh_link_diagnostics(&tx, vault)?;
         tx.execute("INSERT INTO metadata_state(key,value) VALUES('schema_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[schemas.content_hash])?;
         tx.execute("INSERT INTO metadata_state(key,value) VALUES('predicate_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[predicates.content_hash])?;
         tx.execute("INSERT INTO metadata_state(key,value) VALUES('app_property_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[app_property_hash])?;
         tx.execute("INSERT INTO metadata_state(key,value) VALUES('identity_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[identity_hash])?;
+        tx.execute("INSERT INTO metadata_state(key,value) VALUES('task_status_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[task_statuses.content_hash()])?;
         Ok(PendingSync {
             tx,
             report,
@@ -2811,6 +3008,16 @@ impl IndexReader {
             .into_iter()
             .map(|(note, revision)| IndexedBlockReferrer { note, revision })
             .collect())
+    }
+
+    /// The content hash the index holds for a note, or `None` when it is not indexed.
+    pub(crate) fn indexed_hash(&self, path: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row("SELECT hash FROM files WHERE path=?1", [path], |row| {
+                row.get(0)
+            })
+            .optional()?)
     }
 
     /// Lists every indexed block in source order with the revision the IDs and locations
@@ -3126,8 +3333,16 @@ impl IndexReader {
             crate::views::SavedViewSource::Selector(_) => {
                 if let Some(folder) = folder_glob {
                     let folder = folder.trim_matches('/');
-                    let pattern = if folder.is_empty() { "**" } else { folder };
-                    if !crate::metadata::glob_match(pattern, &row.note) {
+                    // A plain folder name selects every note beneath it; a glob is
+                    // matched as written.
+                    let pattern = if folder.is_empty() {
+                        "**".to_string()
+                    } else if folder.contains('*') {
+                        folder.to_string()
+                    } else {
+                        format!("{folder}/**")
+                    };
+                    if !crate::metadata::glob_match(&pattern, &row.note) {
                         return Ok(false);
                     }
                 }
@@ -3705,6 +3920,9 @@ impl IndexReader {
         }
 
         for diagnostic in &predicates.diagnostics {
+            if diagnostic.code.ends_with("_info") {
+                continue;
+            }
             let matching = by_predicate
                 .iter()
                 .filter(|(name, _)| {
@@ -3726,7 +3944,7 @@ impl IndexReader {
         }
 
         let mut stmt = self.conn.prepare_cached(
-            "SELECT predicate,source_path,target_path FROM relation_closure_cache
+            "SELECT predicate,source_path,target_path,depth FROM relation_closure_cache
              ORDER BY predicate,source_path,target_path",
         )?;
         let rows = stmt.query_map([], |row| {
@@ -3734,15 +3952,21 @@ impl IndexReader {
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
+                row.get::<_, u8>(3)?,
             ))
         })?;
         for row in rows {
-            let (predicate, source, target) = row?;
+            let (predicate, source, target, depth) = row?;
             result
                 .ancestors
                 .entry((predicate.clone(), source.clone()))
                 .or_default()
                 .push(target.clone());
+            result
+                .ancestor_depths
+                .entry((predicate.clone(), source.clone()))
+                .or_default()
+                .push((depth, target.clone()));
             result
                 .descendants
                 .entry((predicate.clone(), target.clone()))
@@ -3802,6 +4026,7 @@ impl IndexReader {
                     source: Some(format!("predicate:{key}")),
                     source_block_id: None,
                     origin: PropertyOrigin::Virtual,
+                    axis: None,
                     inheritance_depth: 0,
                     conflicted: false,
                     diagnostics: Vec::new(),
@@ -3875,9 +4100,14 @@ impl IndexReader {
         );
         let diagnostic_count: i64 = self.conn.query_row(
             "SELECT
-               (SELECT COUNT(*) FROM file_diagnostics WHERE file_id=?1) +
+               (SELECT COUNT(*) FROM file_diagnostics
+                 WHERE file_id=?1 AND severity IN ('warning','error')) +
                (SELECT COUNT(*) FROM metadata_diagnostics
-                 WHERE file_id=?1 AND severity IN ('warning','error'))",
+                 WHERE file_id=?1 AND severity IN ('warning','error')
+                   AND code NOT IN ('invalid_formula')
+                   AND code NOT LIKE 'formula_%'
+                   AND code NOT LIKE 'derive_%'
+                   AND code NOT LIKE 'transition_guard%')",
             [file_id],
             |row| row.get(0),
         )?;
@@ -3886,14 +4116,7 @@ impl IndexReader {
                 .relations
                 .diagnostics
                 .get(note)
-                .map_or(0, |diagnostics| diagnostics.len() as i64)
-            + properties
-                .iter()
-                .flat_map(|property| &property.diagnostics)
-                .filter(|diagnostic| {
-                    diagnostic.code == "derived_conflict" || diagnostic.code.starts_with("derive_")
-                })
-                .count() as i64;
+                .map_or(0, |diagnostics| diagnostics.len() as i64);
         data.metrics.insert(
             "diagnostic_count".into(),
             FormulaValue::Number(diagnostic_count as f64),
@@ -3921,6 +4144,44 @@ impl IndexReader {
             "structural_child_count".into(),
             FormulaValue::Number(data.collections.structural_children.len() as f64),
         );
+
+        for predicate in &metrics.relations.declared_predicates {
+            let incoming = metrics
+                .relations
+                .edges
+                .iter()
+                .filter(|edge| edge.predicate == *predicate && edge.target == note)
+                .map(|edge| edge.source.clone())
+                .collect::<BTreeSet<_>>();
+            let outgoing = metrics
+                .relations
+                .edges
+                .iter()
+                .filter(|edge| edge.predicate == *predicate && edge.source == note)
+                .map(|edge| edge.target.clone())
+                .collect::<BTreeSet<_>>();
+            let incoming_candidates =
+                self.formula_candidates_for_notes(&incoming.iter().cloned().collect::<Vec<_>>())?;
+            let outgoing_candidates =
+                self.formula_candidates_for_notes(&outgoing.iter().cloned().collect::<Vec<_>>())?;
+            data.collections
+                .incoming
+                .insert(predicate.clone(), incoming_candidates);
+            data.collections
+                .outgoing
+                .insert(predicate.clone(), outgoing_candidates);
+        }
+        let children_predicate: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT children_predicate FROM schema_bindings WHERE file_id=?1",
+                [file_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        data.collections.relational_children = children_predicate
+            .and_then(|predicate| data.collections.incoming.get(&predicate).cloned());
 
         let task_ids = if let Some(block_id) = block_id {
             let mut stmt = self.conn.prepare_cached(
@@ -3994,7 +4255,97 @@ impl IndexReader {
                 self.formula_candidates_for_notes(&related)?,
             );
         }
+        let formula_sources = {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT formula FROM field_rules WHERE file_id=?1 AND formula IS NOT NULL",
+            )?;
+            stmt.query_map([file_id], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let mut nearest_references = BTreeSet::new();
+        for source in formula_sources {
+            if let Ok(program) = crate::formula::FormulaProgram::compile(&source) {
+                nearest_references.extend(program.relation_references().nearest_properties);
+            }
+        }
+        self.populate_nearest(note, metrics, &nearest_references, &mut data)?;
         Ok(data)
+    }
+
+    fn populate_nearest(
+        &self,
+        note: &str,
+        metrics: &QueryMetrics,
+        references: &BTreeSet<(String, String)>,
+        data: &mut FormulaData,
+    ) -> Result<()> {
+        for (predicate, key) in references {
+            if !metrics.relations.declared_predicates.contains(predicate) {
+                continue;
+            }
+            let candidates = metrics
+                .relations
+                .ancestor_depths
+                .get(&(predicate.clone(), note.to_string()))
+                .cloned()
+                .unwrap_or_default();
+            let mut result = crate::formula::FormulaNearest::default();
+            if candidates.len() > 10_000 {
+                result.scan_limited = true;
+                data.collections
+                    .nearest
+                    .insert((predicate.clone(), key.clone()), result);
+                continue;
+            }
+            let mut by_depth = BTreeMap::<u8, Vec<String>>::new();
+            for (depth, candidate) in candidates {
+                by_depth.entry(depth).or_default().push(candidate);
+            }
+            let mut note_properties = HashMap::<String, Vec<EffectiveProperty>>::new();
+            'distances: for paths in by_depth.values_mut() {
+                paths.sort();
+                let mut found = Vec::<(String, FormulaValue)>::new();
+                for path in paths {
+                    if !note_properties.contains_key(path) {
+                        let file_id: Option<i64> = self
+                            .conn
+                            .query_row(
+                                "SELECT id FROM files WHERE path=?1",
+                                [path.as_str()],
+                                |row| row.get(0),
+                            )
+                            .optional()?;
+                        let properties = match file_id {
+                            Some(file_id) => self.note_properties(file_id)?,
+                            None => Vec::new(),
+                        };
+                        note_properties.insert(path.clone(), properties);
+                    }
+                    if let Some(property) = note_properties[path]
+                        .iter()
+                        .find(|property| property.key.eq_ignore_ascii_case(key))
+                        && !property.conflicted
+                        && let Some(value) = &property.value
+                    {
+                        found.push((path.clone(), FormulaValue::from_json(value)));
+                    }
+                }
+                if found.is_empty() {
+                    continue;
+                }
+                let first_value = found[0].1.clone();
+                if found.iter().any(|(_, value)| *value != first_value) {
+                    result.conflict_notes = found.into_iter().map(|(path, _)| path).collect();
+                } else {
+                    result.value = Some(first_value);
+                }
+                break 'distances;
+            }
+            data.collections
+                .nearest
+                .insert((predicate.clone(), key.clone()), result);
+        }
+        Ok(())
     }
 
     fn add_derived_properties(
@@ -4027,6 +4378,13 @@ impl IndexReader {
         drop(stmt);
 
         let mut data = self.formula_data(file_id, note, block_id, properties, request, metrics)?;
+        let nearest_references = registry
+            .rules
+            .iter()
+            .filter_map(|rule| crate::formula::FormulaProgram::compile(&rule.when).ok())
+            .flat_map(|program| program.relation_references().nearest_properties)
+            .collect::<BTreeSet<_>>();
+        self.populate_nearest(note, metrics, &nearest_references, &mut data)?;
         for index in &registry.evaluation_order {
             let rule = &registry.rules[*index];
             let condition_id = format!("__derive_when_{}", rule.id);
@@ -4081,6 +4439,7 @@ impl IndexReader {
                                 source: Some(format!("rule:{}", rule.id)),
                                 source_block_id: None,
                                 origin: PropertyOrigin::Virtual,
+                                axis: None,
                                 inheritance_depth: 0,
                                 conflicted: false,
                                 diagnostics: Vec::new(),
@@ -4122,6 +4481,7 @@ impl IndexReader {
                                 source: Some(format!("rule:{}", rule.id)),
                                 source_block_id: None,
                                 origin: PropertyOrigin::Virtual,
+                                axis: None,
                                 inheritance_depth: 0,
                                 conflicted: false,
                                 diagnostics: condition
@@ -4224,6 +4584,18 @@ impl IndexReader {
     ) -> Result<BTreeMap<String, crate::formula::FormulaResult>> {
         let mut engine = FormulaEngine::default();
         let mut compile_errors = HashMap::new();
+        let mut diagnosed_formulas = HashSet::new();
+        let mut unavailable_formula_names = HashSet::new();
+        {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT key FROM metadata_diagnostics
+                 WHERE file_id=?1 AND code='invalid_formula' AND key IS NOT NULL",
+            )?;
+            diagnosed_formulas.extend(
+                stmt.query_map([file_id], |row| row.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?,
+            );
+        }
         let mut stmt = self.conn.prepare_cached(
             "SELECT key,formula FROM field_rules WHERE file_id=?1 AND formula IS NOT NULL",
         )?;
@@ -4233,13 +4605,25 @@ impl IndexReader {
         for row in rows {
             let (key, source) = row?;
             if let Err(error) = engine.insert(key.clone(), &source) {
-                compile_errors.insert(key, error.to_string());
+                let message = error.to_string();
+                if crate::formula::unknown_metric_name(&error).is_some() {
+                    unavailable_formula_names.insert(key);
+                } else if !diagnosed_formulas.contains(&key) {
+                    compile_errors.insert(key, message);
+                }
             }
         }
         drop(stmt);
         let mut results = BTreeMap::new();
         for formula_id in formula_ids {
-            let result = if let Some(message) = compile_errors.get(formula_id) {
+            let result = if diagnosed_formulas.contains(formula_id)
+                || unavailable_formula_names.contains(formula_id)
+            {
+                crate::formula::FormulaResult {
+                    value: FormulaValue::Null,
+                    diagnostics: Vec::new(),
+                }
+            } else if let Some(message) = compile_errors.get(formula_id) {
                 crate::formula::FormulaResult {
                     value: FormulaValue::Null,
                     diagnostics: vec![crate::formula::FormulaDiagnostic {
@@ -4640,7 +5024,7 @@ impl IndexReader {
         let mut stmt = self.conn.prepare_cached(
             "SELECT code,message,schema_id,key,span_start,span_end FROM metadata_diagnostics
              WHERE file_id=?1 AND (schema_id IS NOT NULL OR key IS NOT NULL
-               OR code IN ('ambiguous_link','alias_collision'))
+               OR code IN ('ambiguous_link','alias_collision','unresolved_alias'))
              ORDER BY diagnostic_id",
         )?;
         let diagnostics = stmt
@@ -4658,6 +5042,23 @@ impl IndexReader {
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut status_stmt = self.conn.prepare_cached(
+            "SELECT character,label,counts FROM task_statuses ORDER BY character",
+        )?;
+        let task_statuses = status_stmt
+            .query_map([], |row| {
+                let counts = match row.get::<_, String>(2)?.as_str() {
+                    "complete" => crate::metadata::TaskStatusCounts::Complete,
+                    "excluded" => crate::metadata::TaskStatusCounts::Excluded,
+                    _ => crate::metadata::TaskStatusCounts::Open,
+                };
+                Ok(crate::metadata::TaskStatusDefinition {
+                    character: row.get(0)?,
+                    label: row.get(1)?,
+                    counts,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
 
         Ok(crate::metadata::PropertyInspector {
             revision,
@@ -4666,6 +5067,7 @@ impl IndexReader {
             fields,
             properties,
             diagnostics,
+            task_statuses,
         })
     }
 
@@ -4777,6 +5179,18 @@ impl IndexReader {
 
     /// Returns the authored value at exactly one patch target, without following
     /// inheritance or exposing SQL to the caller.
+    pub(crate) fn field_storage(&self, path: &str, key: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT r.storage FROM field_rules r JOIN files f ON f.id=r.file_id
+                 WHERE f.path=?1 AND lower(r.key)=lower(?2)",
+                params![path, key],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     pub(crate) fn direct_property_value(
         &self,
         path: &str,
@@ -5387,6 +5801,25 @@ fn note_title_for_path(path: &str) -> String {
         .to_string()
 }
 
+/// JSON equality that treats `3` and `3.0` as the same number: YAML and the UI do not
+/// agree on whether a whole number is written as an integer or a float.
+fn json_values_equal(left: &Value, right: &Value) -> bool {
+    match (left, right) {
+        (Value::Number(left), Value::Number(right)) => left
+            .as_f64()
+            .zip(right.as_f64())
+            .is_some_and(|(left, right)| left == right),
+        (Value::Array(left), Value::Array(right)) => {
+            left.len() == right.len()
+                && left
+                    .iter()
+                    .zip(right)
+                    .all(|(left, right)| json_values_equal(left, right))
+        }
+        _ => left == right,
+    }
+}
+
 fn query_filters_match(filters: &[QueryFilter], properties: &[EffectiveProperty]) -> bool {
     filters.iter().all(|filter| {
         let found = properties
@@ -5401,7 +5834,9 @@ fn query_filters_match(filters: &[QueryFilter], properties: &[EffectiveProperty]
                     return false;
                 };
                 match actual {
-                    Value::Array(values) => values.contains(expected),
+                    Value::Array(values) => values
+                        .iter()
+                        .any(|value| json_values_equal(value, expected)),
                     Value::String(actual) => expected
                         .as_str()
                         .is_some_and(|expected| actual.contains(expected)),
@@ -5413,8 +5848,8 @@ fn query_filters_match(filters: &[QueryFilter], properties: &[EffectiveProperty]
                     return false;
                 };
                 match operator {
-                    QueryOperator::Equal => actual == expected,
-                    QueryOperator::NotEqual => actual != expected,
+                    QueryOperator::Equal => json_values_equal(actual, expected),
+                    QueryOperator::NotEqual => !json_values_equal(actual, expected),
                     QueryOperator::Less
                     | QueryOperator::LessEqual
                     | QueryOperator::Greater
@@ -5451,6 +5886,41 @@ fn query_filters_match(filters: &[QueryFilter], properties: &[EffectiveProperty]
 mod tests {
     use super::*;
     use crate::vault::tests::sample;
+
+    #[test]
+    fn query_filters_compare_whole_numbers_written_as_integers_or_floats() {
+        let property = |value: Value| EffectiveProperty {
+            key: "fixture_field".into(),
+            value_type: crate::metadata::property_type(&value),
+            value: Some(value),
+            source: None,
+            source_block_id: None,
+            origin: PropertyOrigin::Frontmatter,
+            axis: None,
+            inheritance_depth: 0,
+            conflicted: false,
+            diagnostics: Vec::new(),
+        };
+        let filter = |operator, value: Value| QueryFilter {
+            property: "fixture_field".into(),
+            operator,
+            value: Some(value),
+        };
+        let float = [property(serde_json::json!(3.0))];
+        assert!(query_filters_match(
+            &[filter(QueryOperator::Equal, serde_json::json!(3))],
+            &float
+        ));
+        assert!(!query_filters_match(
+            &[filter(QueryOperator::NotEqual, serde_json::json!(3))],
+            &float
+        ));
+        let list = [property(serde_json::json!([1.0, 2.0]))];
+        assert!(query_filters_match(
+            &[filter(QueryOperator::Contains, serde_json::json!(2))],
+            &list
+        ));
+    }
 
     #[test]
     fn sqlite_version_policy_rejects_releases_without_the_wal_reset_fix() {
@@ -5654,9 +6124,9 @@ mod tests {
         let r = idx.sync(&Vault::open(dir.path()).unwrap()).unwrap();
         assert_eq!(r.added.len(), 4);
         assert_eq!(
-            idx.reader().unwrap().search("plan", 10).unwrap().len(),
+            idx.reader().unwrap().search("entry", 10).unwrap().len(),
             3,
-            "two Plan notes by title, and 'see [[Plan]]'"
+            "two Entry notes by title, and 'see [[Entry]]'"
         );
 
         // Nothing changed: nothing is read again.
@@ -5665,11 +6135,11 @@ mod tests {
 
         fs::write(dir.path().join("A note.md"), "# A\nnew words about gardens").unwrap();
         fs::rename(
-            dir.path().join("Projects/Plan.md"),
-            dir.path().join("Projects/Roadmap.md"),
+            dir.path().join("Group/Entry.md"),
+            dir.path().join("Group/Entry-next.md"),
         )
         .unwrap();
-        fs::remove_file(dir.path().join("Projects/Archive/Plan.md")).unwrap();
+        fs::remove_file(dir.path().join("Group/Archive/Entry.md")).unwrap();
         let r = idx.sync(&Vault::open(dir.path()).unwrap()).unwrap();
         assert_eq!(
             r.changed.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(),
@@ -5678,18 +6148,18 @@ mod tests {
         assert_eq!(
             r.renamed,
             [(
-                "Projects/Plan.md".to_string(),
-                "Projects/Roadmap.md".to_string()
+                "Group/Entry.md".to_string(),
+                "Group/Entry-next.md".to_string()
             )]
         );
-        assert_eq!(r.removed, ["Projects/Archive/Plan.md"]);
+        assert_eq!(r.removed, ["Group/Archive/Entry.md"]);
         assert_eq!(
             idx.reader().unwrap().search("gardens", 10).unwrap(),
             ["A note.md"]
         );
         assert_eq!(
-            idx.reader().unwrap().search("roadmap", 10).unwrap(),
-            ["Projects/Roadmap.md"]
+            idx.reader().unwrap().search("entry", 10).unwrap(),
+            ["Group/Entry-next.md", "b note.md"]
         );
         assert_eq!(idx.reader().unwrap().note_count().unwrap(), 3);
     }
@@ -5704,9 +6174,9 @@ mod tests {
                 .query_row("SELECT id FROM files WHERE path=?1", [p], |r| r.get(0))
                 .unwrap()
         };
-        let before = id_of(&idx, "Projects/Plan.md");
+        let before = id_of(&idx, "Group/Entry.md");
         fs::rename(
-            dir.path().join("Projects/Plan.md"),
+            dir.path().join("Group/Entry.md"),
             dir.path().join("Moved.md"),
         )
         .unwrap();
@@ -5724,9 +6194,9 @@ mod tests {
             "NOT",
             "a OR",
             "*",
-            "plan)",
+            "entry)",
             "-",
-            "title:plan",
+            "title:entry",
             "NEAR(a b)",
         ] {
             idx.reader()
@@ -5754,7 +6224,6 @@ mod tests {
         let vault = Vault::open(dir.path()).unwrap();
         let expected = vault
             .notes()
-            .into_iter()
             .filter_map(|entry| {
                 let (file, _) = vault.read_note_lossy(&entry.path).ok()?;
                 let text = file.text()?;
@@ -5777,7 +6246,7 @@ mod tests {
         let dir = sample();
         fs::write(
             dir.path().join("Other.md"),
-            "See [[Plan#Goals]], [explicit](Projects/Plan.md), and [[Missing]].\n",
+            "See [[Entry#Section]], [explicit](Group/Entry.md), and [[Missing]].\n",
         )
         .unwrap();
         let vault = Vault::open(dir.path()).unwrap();
@@ -5787,7 +6256,7 @@ mod tests {
         let backlinks = index
             .reader()
             .unwrap()
-            .backlinks(&vault, "Projects/Plan.md")
+            .backlinks(&vault, "Group/Entry.md")
             .unwrap();
         let got: Vec<_> = backlinks
             .iter()
@@ -5796,9 +6265,9 @@ mod tests {
         assert_eq!(
             got,
             [
-                ("Other.md", "Plan#Goals", 1),
-                ("Other.md", "Projects/Plan.md", 1),
-                ("b note.md", "Plan", 2),
+                ("Other.md", "Entry#Section", 1),
+                ("Other.md", "Group/Entry.md", 1),
+                ("b note.md", "Entry", 2),
             ]
         );
     }
@@ -5921,22 +6390,88 @@ mod tests {
     }
 
     #[test]
+    fn declared_task_statuses_drive_rollups_diagnostics_and_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/tasks.json"),
+            r#"[
+              {"char":"?","label":"Open","counts":"open"},
+              {"char":"!","label":"Finished","counts":"complete"},
+              {"char":"~","label":"Cancelled","counts":"excluded"}
+            ]"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Tasks.md"),
+            "- [?] One\n- [!] Two\n- [~] Three\n- [x] Undeclared\n",
+        )
+        .unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+
+        let rollup = |index: &Index| {
+            index
+                .conn
+                .query_row(
+                    "SELECT task_count,completed_task_count,task_progress
+                     FROM file_task_rollup r JOIN files f ON f.id=r.file_id
+                     WHERE f.path='Tasks.md'",
+                    [],
+                    |row| {
+                        Ok((
+                            row.get::<_, i64>(0)?,
+                            row.get::<_, i64>(1)?,
+                            row.get::<_, Option<f64>>(2)?,
+                        ))
+                    },
+                )
+                .unwrap()
+        };
+        assert_eq!(rollup(&index), (3, 1, Some(1.0 / 3.0)));
+        let reader = index.reader().unwrap();
+        assert!(reader.diagnostics().unwrap().iter().any(|diagnostic| {
+            diagnostic.path == "Tasks.md" && diagnostic.kind == DiagnosticKind::UndeclaredTaskStatus
+        }));
+        let inspector = reader.property_inspector("Tasks.md", None, None).unwrap();
+        assert!(inspector.task_statuses.iter().any(|status| {
+            status.character == "~"
+                && status.label == "Cancelled"
+                && status.counts == crate::metadata::TaskStatusCounts::Excluded
+        }));
+        drop(reader);
+
+        fs::write(
+            dir.path().join(".notes-app/tasks.json"),
+            r#"[
+              {"char":"?","label":"Open","counts":"complete"},
+              {"char":"!","label":"Finished","counts":"complete"},
+              {"char":"~","label":"Cancelled","counts":"excluded"}
+            ]"#,
+        )
+        .unwrap();
+        index.sync(&Vault::open(dir.path()).unwrap()).unwrap();
+        assert_eq!(rollup(&index), (3, 2, Some(2.0 / 3.0)));
+    }
+
+    #[test]
     fn saved_views_filter_sort_group_and_page_without_sending_query_text_from_host() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join(".notes-app/views")).unwrap();
-        fs::create_dir_all(dir.path().join("Projects")).unwrap();
+        fs::create_dir_all(dir.path().join("Group")).unwrap();
         fs::write(
-            dir.path().join("Projects/A.md"),
+            dir.path().join("Group/A.md"),
             "---\nfield_state: open\nfield_rank: 2\n---\nA.\n",
         )
         .unwrap();
         fs::write(
-            dir.path().join("Projects/B.md"),
+            dir.path().join("Group/B.md"),
             "---\nfield_state: open\nfield_rank: 1\n---\nB.\n",
         )
         .unwrap();
         fs::write(
-            dir.path().join("Projects/Closed.md"),
+            dir.path().join("Group/Closed.md"),
             "---\nfield_state: done\nfield_rank: 0\n---\nClosed.\n",
         )
         .unwrap();
@@ -5944,7 +6479,7 @@ mod tests {
             dir.path().join(".notes-app/views/open.json"),
             r#"{
               "id":"open","name":"Open items","kind":"board",
-              "source":{"folder":"Projects/**","where":"property(\"field_state\") == \"open\""},
+              "source":{"folder":"Group/**","where":"property(\"field_state\") == \"open\""},
               "fields":["field_state","field_rank"],"group_by":"field_state",
               "sort":[{"field":"field_rank","dir":"asc"}]
             }"#,
@@ -5968,8 +6503,8 @@ mod tests {
             )
             .unwrap();
         assert_eq!(first.page.rows.len(), 1);
-        assert_eq!(first.page.rows[0].note, "Projects/B.md");
-        assert_eq!(first.page.next_cursor.as_deref(), Some("Projects/B.md"));
+        assert_eq!(first.page.rows[0].note, "Group/B.md");
+        assert_eq!(first.page.next_cursor.as_deref(), Some("Group/B.md"));
         assert_eq!(first.groups.len(), 1);
         assert_eq!(first.groups[0].value, Some(Value::String("open".into())));
 
@@ -5985,8 +6520,43 @@ mod tests {
                 },
             )
             .unwrap();
-        assert_eq!(second.page.rows[0].note, "Projects/A.md");
+        assert_eq!(second.page.rows[0].note, "Group/A.md");
         assert!(second.page.next_cursor.is_none());
+
+        // A plain folder name selects the notes beneath it, not only a file of that name.
+        fs::write(
+            dir.path().join("Other.md"),
+            "---\nfield_state: open\n---\nOther.\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".notes-app/views/plain.json"),
+            r#"{"id":"plain","name":"Plain","kind":"list","source":{"folder":"Group"}}"#,
+        )
+        .unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        index.sync(&vault).unwrap();
+        let plain = index
+            .reader()
+            .unwrap()
+            .run_saved_view(
+                &vault,
+                &crate::views::SavedViewRequest {
+                    id: "plain".into(),
+                    focused_note: None,
+                    cursor: None,
+                    page_size: 10,
+                    today: "2026-12-07".into(),
+                },
+            )
+            .unwrap();
+        let notes = plain
+            .page
+            .rows
+            .iter()
+            .map(|row| row.note.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(notes, ["Group/A.md", "Group/B.md", "Group/Closed.md"]);
     }
 
     #[test]
@@ -6099,9 +6669,8 @@ mod tests {
         let vault = Vault::open(dir.path()).unwrap();
         let (_index_dir, mut index) = index_for(&dir);
         index.sync(&vault).unwrap();
-        let page = index
-            .reader()
-            .unwrap()
+        let reader = index.reader().unwrap();
+        let page = reader
             .query(
                 &vault,
                 &QueryRequest {
@@ -6150,6 +6719,261 @@ mod tests {
                 && property.origin == PropertyOrigin::Virtual
                 && property.value == Some(serde_json::json!(["[[A]]"]))
         }));
+    }
+
+    #[test]
+    fn relational_collections_and_nearest_use_declared_predicates_and_schema_binding() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/fixture.schema.json"),
+            r#"{
+              "$id":"fixture_schema",
+              "x-notes":{"match":[{"folder":"**"}],"children":"relation_a"},
+              "properties":{
+                "fixture_value":{"type":"string"},
+                "relation_a":{"type":"array","items":{"type":"string","x-notes":{"kind":"link"}}},
+                "incoming_total":{"type":"number","x-notes":{"formula":"incoming_count(\"relation_a\")"}},
+                "outgoing_total":{"type":"number","x-notes":{"formula":"outgoing_count(\"relation_a\")"}},
+                "incoming_yes":{"type":"number","x-notes":{"formula":"count(incoming(\"relation_a\") where property(\"fixture_value\") == \"yes\")"}},
+                "outgoing_values":{"type":"number","x-notes":{"formula":"count(outgoing(\"relation_a\") where property(\"fixture_value\") == \"left\" or property(\"fixture_value\") == \"right\")"}},
+                "children_total":{"type":"number","x-notes":{"formula":"relational_child_count"}},
+                "children_yes":{"type":"number","x-notes":{"formula":"count(relational_children where property(\"fixture_value\") == \"yes\")"}},
+                "nearest_value":{"type":"string","x-notes":{"formula":"nearest(\"relation_a\", \"fixture_value\")"}}
+              }
+            }"#,
+        )
+        .unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            r#"{"relation_a":{"transitive":true,"max_depth":3}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Target.md"),
+            "---\nfixture_value: target\nrelation_a: [\"[[Left]]\", \"[[Right]]\"]\n---\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Child.md"),
+            "---\nfixture_value: yes\nrelation_a: \"[[Target]]\"\n---\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Leaf.md"),
+            "---\nfixture_value: yes\nrelation_a: \"[[Target]]\"\n---\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Left.md"),
+            "---\nfixture_value: left\n---\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Right.md"),
+            "---\nfixture_value: right\n---\n",
+        )
+        .unwrap();
+
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+        let page = index
+            .reader()
+            .unwrap()
+            .query(
+                &vault,
+                &QueryRequest {
+                    scope: QueryScope::Notes,
+                    filters: Vec::new(),
+                    formula_ids: vec![
+                        "incoming_total".into(),
+                        "outgoing_total".into(),
+                        "incoming_yes".into(),
+                        "outgoing_values".into(),
+                        "children_total".into(),
+                        "children_yes".into(),
+                        "nearest_value".into(),
+                    ],
+                    cursor: None,
+                    page_size: 20,
+                    today: "2026-12-07".into(),
+                },
+            )
+            .unwrap();
+        let target = page
+            .rows
+            .iter()
+            .find(|row| row.note == "Target.md")
+            .unwrap();
+        assert_eq!(
+            target.formulas["incoming_total"].value,
+            FormulaValue::Number(2.0)
+        );
+        assert_eq!(
+            target.formulas["outgoing_total"].value,
+            FormulaValue::Number(2.0)
+        );
+        assert_eq!(
+            target.formulas["incoming_yes"].value,
+            FormulaValue::Number(2.0)
+        );
+        assert_eq!(
+            target.formulas["outgoing_values"].value,
+            FormulaValue::Number(2.0)
+        );
+        assert_eq!(
+            target.formulas["children_total"].value,
+            FormulaValue::Number(2.0)
+        );
+        assert_eq!(
+            target.formulas["children_yes"].value,
+            FormulaValue::Number(2.0)
+        );
+        assert_eq!(target.formulas["nearest_value"].value, FormulaValue::Null);
+        assert_eq!(
+            target.formulas["nearest_value"].diagnostics[0].code,
+            "nearest_conflict"
+        );
+        assert!(
+            target.formulas["nearest_value"].diagnostics[0]
+                .message
+                .contains("Left.md")
+        );
+        assert!(
+            target.formulas["nearest_value"].diagnostics[0]
+                .message
+                .contains("Right.md")
+        );
+        let child = page.rows.iter().find(|row| row.note == "Child.md").unwrap();
+        assert_eq!(
+            child.formulas["nearest_value"].value,
+            FormulaValue::Text("target".into())
+        );
+        assert!(child.formulas["nearest_value"].diagnostics.is_empty());
+    }
+
+    #[test]
+    fn unavailable_formula_names_are_reported_once_and_evaluate_silently() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/fixture.schema.json"),
+            r#"{
+              "$id":"fixture_schema",
+              "x-notes":{"match":[{"folder":"**"}]},
+              "properties":{
+                "missing_relation_total":{"type":"number","x-notes":{"formula":"incoming_count(\"missing_relation\")"}},
+                "missing_children_total":{"type":"number","x-notes":{"formula":"relational_child_count"}},
+                "unknown_metric_value":{"type":"number","x-notes":{"formula":"missing_metric"}}
+              }
+            }"#,
+        )
+        .unwrap();
+        fs::write(dir.path().join("Entry.md"), "A note.\n").unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+        let reader = index.reader().unwrap();
+        let page = reader
+            .query(
+                &vault,
+                &QueryRequest {
+                    scope: QueryScope::Notes,
+                    filters: Vec::new(),
+                    formula_ids: vec![
+                        "missing_relation_total".into(),
+                        "missing_children_total".into(),
+                        "unknown_metric_value".into(),
+                    ],
+                    cursor: None,
+                    page_size: 10,
+                    today: "2026-12-07".into(),
+                },
+            )
+            .unwrap();
+        let row = &page.rows[0];
+        for id in [
+            "missing_relation_total",
+            "missing_children_total",
+            "unknown_metric_value",
+        ] {
+            assert_eq!(row.formulas[id].value, FormulaValue::Null);
+            assert!(row.formulas[id].diagnostics.is_empty());
+        }
+        let diagnostics: Vec<(String, String, Option<String>)> = reader
+            .conn
+            .prepare("SELECT code,message,key FROM metadata_diagnostics ORDER BY code")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let schema_diagnostics = SchemaRegistry::load(dir.path()).unwrap().diagnostics;
+        let unavailable = schema_diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "formula_unavailable_name")
+            .collect::<Vec<_>>();
+        assert_eq!(unavailable.len(), 3);
+        assert!(
+            unavailable
+                .iter()
+                .any(|diagnostic| diagnostic.key.as_deref() == Some("unknown_metric_value"))
+        );
+    }
+
+    #[test]
+    fn diagnostic_count_excludes_formula_diagnostics() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/fixture.schema.json"),
+            r#"{
+              "$id":"fixture_schema",
+              "x-notes":{"match":[{"folder":"**"}]},
+              "properties":{
+                "invalid_formula_value":{"type":"number","x-notes":{"formula":"1 + "}},
+                "diagnostic_total":{"type":"number","x-notes":{"formula":"diagnostic_count"}}
+              }
+            }"#,
+        )
+        .unwrap();
+        fs::write(dir.path().join("Entry.md"), "A note.\n").unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+        let reader = index.reader().unwrap();
+        let page = reader
+            .query(
+                &vault,
+                &QueryRequest {
+                    scope: QueryScope::Notes,
+                    filters: Vec::new(),
+                    formula_ids: vec!["diagnostic_total".into(), "invalid_formula_value".into()],
+                    cursor: None,
+                    page_size: 10,
+                    today: "2026-12-07".into(),
+                },
+            )
+            .unwrap();
+        let formulas = &page.rows[0].formulas;
+        assert_eq!(
+            formulas["diagnostic_total"].value,
+            FormulaValue::Number(0.0)
+        );
+        assert_eq!(formulas["invalid_formula_value"].value, FormulaValue::Null);
+        assert!(formulas["invalid_formula_value"].diagnostics.is_empty());
+        let formula_diagnostics: i64 = reader
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM metadata_diagnostics WHERE code='invalid_formula'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(formula_diagnostics, 1);
     }
 
     #[test]
@@ -6265,7 +7089,7 @@ mod tests {
         let dir = sample();
         fs::write(
             dir.path().join("Doc.md"),
-            "# Intro\n\ntext ^first\n\n## Goals\n\nmore ^FIRST\n",
+            "# Intro\n\ntext ^first\n\n## Section\n\nmore ^FIRST\n",
         )
         .unwrap();
         let (_d, mut idx) = index_for(&dir);
@@ -6281,14 +7105,14 @@ mod tests {
         assert_eq!(
             idx.reader()
                 .unwrap()
-                .fragment_line("Doc.md", "Goals")
+                .fragment_line("Doc.md", "Section")
                 .unwrap(),
             Some(5)
         );
         assert_eq!(
             idx.reader()
                 .unwrap()
-                .fragment_line("Doc.md", "Intro#Goals")
+                .fragment_line("Doc.md", "Intro#Section")
                 .unwrap(),
             Some(5)
         );
@@ -6498,14 +7322,17 @@ mod tests {
     #[test]
     fn link_suggestions_use_names_and_aliases() {
         let (_v, _i, idx) = indexed(&[
-            ("Plans/Roadmap.md", "---\naliases: [Plan of record]\n---\n"),
-            ("Plan.md", ""),
+            (
+                "Group/Alternate.md",
+                "---\naliases: [Entry of record]\n---\n",
+            ),
+            ("Entry.md", ""),
             ("Explain 100%.md", ""),
-            ("Other.md", "---\naliases: [Planning]\n---\n"),
+            ("Other.md", "---\naliases: [Entry alias]\n---\n"),
         ]);
         let r = idx.reader().unwrap();
         let got: Vec<_> = r
-            .suggest_links("plan", 10)
+            .suggest_links("entry", 10)
             .unwrap()
             .into_iter()
             .map(|s| (s.path, s.alias))
@@ -6513,9 +7340,9 @@ mod tests {
         assert_eq!(
             got,
             [
-                ("Plan.md".into(), None),
-                ("Other.md".into(), Some("Planning".into())),
-                ("Plans/Roadmap.md".into(), Some("Plan of record".into())),
+                ("Entry.md".into(), None),
+                ("Other.md".into(), Some("Entry alias".into())),
+                ("Group/Alternate.md".into(), Some("Entry of record".into())),
             ]
         );
         assert_eq!(
@@ -6612,12 +7439,17 @@ mod tests {
         fs::write(dir.path().join("Beta/Shared.md"), "Another candidate.\n").unwrap();
         fs::write(
             dir.path().join("Source.md"),
-            "---\nfixture_class: fixture_value\n---\n[[Shared]] and [[Alpha/Shared]].\n",
+            "---\nfixture_class: fixture_value\n---\n[[Shared]] and [[Alpha/Shared]] and [[Name only]] and [[AliasOnly]].\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("AliasOnly.md"),
+            "A note with that file name.\n",
         )
         .unwrap();
         fs::write(
             dir.path().join("AliasA.md"),
-            "---\naliases: [Common name]\n---\nFirst.\n",
+            "---\naliases: [Common name, Name only]\n---\nFirst.\n",
         )
         .unwrap();
         fs::write(
@@ -6630,11 +7462,18 @@ mod tests {
             ("ScopedTwo", "value_b", "Scoped name"),
             ("SameOne", "shared", "Scoped collision"),
             ("SameTwo", "shared", "Scoped collision"),
+            ("MissingOne", "present", "Missing value collision"),
+            ("MissingTwo", "", "Missing value collision"),
         ] {
+            let attribute = if attribute.is_empty() {
+                String::new()
+            } else {
+                format!("fixture_attribute: {attribute}\n")
+            };
             fs::write(
                 dir.path().join(format!("{name}.md")),
                 format!(
-                    "---\nfixture_class: alias_value\nfixture_attribute: {attribute}\naliases: [{alias}]\n---\nNote.\n"
+                    "---\nfixture_class: alias_value\n{attribute}aliases: [{alias}]\n---\nNote.\n"
                 ),
             )
             .unwrap();
@@ -6657,7 +7496,7 @@ mod tests {
                 .collect::<rusqlite::Result<Vec<_>>>()
                 .unwrap()
         };
-        assert_eq!(policies, ["[\"fixture_attribute\"]"; 4]);
+        assert_eq!(policies, ["[\"fixture_attribute\"]"; 6]);
         let reader = index.reader().unwrap();
         let source = reader.property_inspector("Source.md", None, None).unwrap();
         let ambiguous = source
@@ -6668,6 +7507,20 @@ mod tests {
         assert!(ambiguous.span.is_some());
         assert!(ambiguous.message.contains("Alpha/Shared.md"));
         assert!(ambiguous.message.contains("Beta/Shared.md"));
+        let unresolved_alias = source
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.code == "unresolved_alias");
+        assert!(unresolved_alias.is_some(), "{:?}", source.diagnostics);
+        let unresolved_alias = unresolved_alias.unwrap();
+        assert!(
+            unresolved_alias.message.contains("[[AliasA|Name only]]"),
+            "diagnostics: {:?}",
+            source.diagnostics
+        );
+        assert!(!source.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "unresolved_alias" && diagnostic.message.contains("AliasOnly")
+        }));
         for path in ["AliasA.md", "AliasB.md"] {
             let inspector = reader.property_inspector(path, None, None).unwrap();
             assert!(inspector.diagnostics.iter().any(|diagnostic| {
@@ -6688,6 +7541,13 @@ mod tests {
             assert!(inspector.diagnostics.iter().any(|diagnostic| {
                 diagnostic.code == "alias_collision"
                     && diagnostic.message.contains("scoped collision")
+            }));
+        }
+        for path in ["MissingOne.md", "MissingTwo.md"] {
+            let inspector = reader.property_inspector(path, None, None).unwrap();
+            assert!(inspector.diagnostics.iter().any(|diagnostic| {
+                diagnostic.code == "alias_collision"
+                    && diagnostic.message.contains("fixture_attribute")
             }));
         }
     }
