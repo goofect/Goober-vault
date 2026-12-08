@@ -1935,7 +1935,7 @@ fn write_note(
                 done,
                 counts,
             ])?;
-            if definition.is_none() {
+            if options.task_statuses.is_undeclared(status) {
                 status_diagnostic.execute(params![
                     id,
                     format!(
@@ -6387,6 +6387,42 @@ mod tests {
             root.formulas["diagnostic_total"].value,
             FormulaValue::Number(0.0)
         );
+    }
+
+    #[test]
+    fn open_tasks_are_not_undeclared_with_or_without_a_status_file() {
+        let undeclared = |declared: Option<&str>| {
+            let dir = tempfile::tempdir().unwrap();
+            if let Some(declared) = declared {
+                fs::create_dir_all(dir.path().join(".notes-app")).unwrap();
+                fs::write(dir.path().join(".notes-app/tasks.json"), declared).unwrap();
+            }
+            fs::write(
+                dir.path().join("Tasks.md"),
+                "- [ ] One\n- [x] Two\n- [/] Three\n",
+            )
+            .unwrap();
+            let vault = Vault::open(dir.path()).unwrap();
+            let (_index_dir, mut index) = index_for(&dir);
+            index.sync(&vault).unwrap();
+            let mut found = index
+                .reader()
+                .unwrap()
+                .diagnostics()
+                .unwrap()
+                .into_iter()
+                .filter(|d| d.kind == DiagnosticKind::UndeclaredTaskStatus)
+                .map(|d| d.message)
+                .collect::<Vec<_>>();
+            found.sort();
+            found
+        };
+        // The code fallback: x or X is complete and every other character is open (D53).
+        assert!(undeclared(None).is_empty());
+        // A declared file: a space is the open status, never undeclared.
+        let found = undeclared(Some(r#"[{"char":"x","label":"Done","counts":"complete"}]"#));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("'/'"), "{found:?}");
     }
 
     #[test]
