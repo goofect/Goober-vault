@@ -1,0 +1,22 @@
+# Stage 4 spike only (D16): the core's Comrak, compiled to WASM for the slice-split check,
+# and a native bench for the same parse. Its own workspace; never shipped.
+[package]
+name = "stage4-comrak"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Same version and features as crates/core.
+comrak = { version = "1.3.0", default-features = false }
+wasm-bindgen = "=0.2.130"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+
+[workspace]
