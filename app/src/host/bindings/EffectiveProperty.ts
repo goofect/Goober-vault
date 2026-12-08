@@ -5,6 +5,10 @@ import type { PropertyType } from "./PropertyType";
 
 export type EffectiveProperty = { key: string, value_type: PropertyType, value: unknown | null,
 /**
+ * Origin label for rule-derived, default, or projected values.
+ */
+source: string | null,
+/**
  * `None` denotes the file root.
  */
 source_block_id: string | null, origin: PropertyOrigin, inheritance_depth: number, conflicted: boolean, diagnostics: Array<MetadataDiagnostic>, };

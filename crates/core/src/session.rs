@@ -9,7 +9,9 @@
 //! pass a full reconciliation. Vault writes are revision-checked explicit operations and
 //! are never an incidental side effect of indexing.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender, TrySendError};
@@ -19,6 +21,7 @@ use std::time::{Duration, Instant};
 
 use notify::{EventKind, RecursiveMode, Watcher};
 use serde::Serialize;
+use serde_json::Value;
 use ts_rs::TS;
 
 use crate::block_ops::{BlockMoveDestination, BlockMovePlan, BlockMoveReport, IncompleteBlockMove};
@@ -31,6 +34,7 @@ use crate::markdown::analyze;
 use crate::metadata::{PropertyPatch, PropertyTarget, block_fingerprints};
 use crate::note::{NoteSource, RenderedNote, Revision, SaveOutcome};
 use crate::ops::{self, RenameReport};
+use crate::query::{QueryDelta, QueryRequest, QueryRow, QuerySubscription};
 use crate::search::{Hit, search};
 use crate::vault::{Diagnostic, EntryKind, TreeEntry, Vault, VaultInfo};
 use crate::{Error, Result};
@@ -56,6 +60,64 @@ fn sorted_heads(heads: &[String]) -> Vec<String> {
     let mut sorted = heads.to_vec();
     sorted.sort();
     sorted
+}
+
+fn saved_view_directory(root: &Path, create: bool) -> Result<PathBuf> {
+    for path in [root.join(".notes-app"), root.join(".notes-app/views")] {
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+                return Err(Error::UnsafePatch(format!(
+                    "saved view directory {} must be a real directory",
+                    path.display()
+                )));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound && create => {
+                fs::create_dir(&path).map_err(|source| Error::Io {
+                    path: path.clone(),
+                    source,
+                })?;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(root.join(".notes-app/views"));
+            }
+            Err(source) => return Err(Error::Io { path, source }),
+        }
+    }
+    let directory = root.join(".notes-app/views");
+    let canonical = directory.canonicalize().map_err(|source| Error::Io {
+        path: directory.clone(),
+        source,
+    })?;
+    if !canonical.starts_with(root) {
+        return Err(Error::UnsafePatch(
+            "saved view directory must stay inside the vault".into(),
+        ));
+    }
+    Ok(canonical)
+}
+
+fn saved_view_hash(bytes: &[u8]) -> String {
+    blake3::hash(bytes).to_hex().to_string()
+}
+
+fn saved_view_file(path: &Path) -> Result<Vec<u8>> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+            Err(Error::UnsafePatch(format!(
+                "saved view {} must be a regular file",
+                path.display()
+            )))
+        }
+        Ok(_) => fs::read(path).map_err(|source| Error::Io {
+            path: path.to_path_buf(),
+            source,
+        }),
+        Err(source) => Err(Error::Io {
+            path: path.to_path_buf(),
+            source,
+        }),
+    }
 }
 
 /// Everything the UI is told about the vault. Typed domain events only: no SQL, no
@@ -98,6 +160,10 @@ pub enum VaultEvent {
     },
     SchemaStatusUpdated {
         statuses: Vec<crate::metadata::SchemaStatus>,
+    },
+    /// Rows changed for a typed query subscription after a published index pass.
+    QueryUpdated {
+        delta: Box<QueryDelta>,
     },
     BlockMoveUpdated {
         report: Box<BlockMoveReport>,
@@ -224,12 +290,20 @@ struct Shared {
     last_report: Mutex<Option<SyncReport>>,
     /// Most recent reports, including the later result of each background referrer sweep.
     block_move_reports: Mutex<HashMap<String, BlockMoveReport>>,
+    /// Query subscriptions are evaluated against each newly published index revision.
+    query_subscriptions: Mutex<HashMap<String, QuerySubscriptionState>>,
     /// A startup-only warning if the rebuildable index is under a detected sync root.
     storage_diagnostic: Option<Diagnostic>,
     /// Held for a whole resume or sweep of a move journal. The journal is read, changed and
     /// rewritten across several steps, so the background retry and a `blockMoveResume`
     /// must not interleave. Taken before `save_lock`, never while holding it.
     move_gate: Mutex<()>,
+}
+
+#[derive(Clone)]
+struct QuerySubscriptionState {
+    request: QueryRequest,
+    rows: BTreeMap<String, QueryRow>,
 }
 
 pub struct VaultSession {
@@ -942,6 +1016,7 @@ fn run_worker(shared: Arc<Shared>, mut index: Index, jobs: mpsc::Receiver<Job>) 
             let _ = barrier.send(pass.clone());
         }
         if pass.is_ok() {
+            publish_query_deltas(&shared);
             let reader = index.reader();
             for move_id in &due_moves {
                 let outcome = (|| {
@@ -1021,6 +1096,78 @@ fn run_worker(shared: Arc<Shared>, mut index: Index, jobs: mpsc::Receiver<Job>) 
             }
         }
         retry_catalog_gap = !shared.catalog.sync_state().incomplete_devices.is_empty();
+    }
+}
+
+fn query_rows(rows: Vec<QueryRow>) -> BTreeMap<String, QueryRow> {
+    rows.into_iter()
+        .map(|row| (row.entity_id.clone(), row))
+        .collect()
+}
+
+/// Re-evaluate active subscriptions after a complete index publication. The subscription
+/// mutex is never held while reading SQLite or computing formulas.
+fn publish_query_deltas(shared: &Shared) {
+    let subscriptions = shared
+        .query_subscriptions
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(id, subscription)| (id.clone(), subscription.request.clone()))
+        .collect::<Vec<_>>();
+    if subscriptions.is_empty() {
+        return;
+    }
+
+    let mut events = Vec::new();
+    for (subscription_id, request) in subscriptions {
+        let updated = {
+            let _published = shared.published.read().unwrap();
+            let vault = shared.vault.read().unwrap().clone();
+            shared
+                .reader
+                .lock()
+                .unwrap()
+                .query(&vault, &request)
+                .map(|page| query_rows(page.rows))
+        };
+        let Ok(updated) = updated else {
+            continue;
+        };
+        let mut subscriptions = shared.query_subscriptions.lock().unwrap();
+        let Some(subscription) = subscriptions.get_mut(&subscription_id) else {
+            continue;
+        };
+        let added = updated
+            .iter()
+            .filter(|(id, _)| !subscription.rows.contains_key(*id))
+            .map(|(_, row)| row.clone())
+            .collect::<Vec<_>>();
+        let changed = updated
+            .iter()
+            .filter(|(id, row)| subscription.rows.get(*id).is_some_and(|old| old != *row))
+            .map(|(_, row)| row.clone())
+            .collect::<Vec<_>>();
+        let removed = subscription
+            .rows
+            .keys()
+            .filter(|id| !updated.contains_key(*id))
+            .cloned()
+            .collect::<Vec<_>>();
+        subscription.rows = updated;
+        if !added.is_empty() || !changed.is_empty() || !removed.is_empty() {
+            events.push(VaultEvent::QueryUpdated {
+                delta: Box::new(QueryDelta {
+                    subscription_id,
+                    added,
+                    changed,
+                    removed,
+                }),
+            });
+        }
+    }
+    if !events.is_empty() {
+        (shared.sink)(events);
     }
 }
 
@@ -1191,6 +1338,7 @@ impl VaultSession {
                     .map(|report| (report.move_id.clone(), report))
                     .collect(),
             ),
+            query_subscriptions: Mutex::new(HashMap::new()),
             storage_diagnostic,
             published: RwLock::new(()),
         });
@@ -1452,12 +1600,332 @@ impl VaultSession {
             .suggest_links(query, limit)
     }
 
+    pub fn suggest_links_for_note(
+        &self,
+        current_note: &str,
+        field: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<LinkSuggestion>> {
+        self.shared
+            .reader
+            .lock()
+            .unwrap()
+            .suggest_links_for_note(current_note, field, query, limit)
+    }
+
     pub fn anchors(&self, path: &str) -> Result<NoteAnchors> {
         self.shared.reader.lock().unwrap().anchors(path)
     }
 
     pub fn blocks(&self, path: &str) -> Result<crate::index::NoteBlocks> {
         self.shared.reader.lock().unwrap().blocks(path)
+    }
+
+    /// Runs a typed query against one published index and vault snapshot.
+    pub fn query(&self, request: &QueryRequest) -> Result<crate::query::QueryPage> {
+        let _published = self.shared.published.read().unwrap();
+        let vault = self.shared.vault.read().unwrap().clone();
+        self.shared.reader.lock().unwrap().query(&vault, request)
+    }
+
+    /// Registers a live query and returns its first page. Holding the publication read
+    /// lock through registration ensures the next index pass either precedes this result
+    /// or publishes a delta after it; no update can be lost in between.
+    pub fn query_subscribe(&self, request: QueryRequest) -> Result<QuerySubscription> {
+        let _published = self.shared.published.read().unwrap();
+        let vault = self.shared.vault.read().unwrap().clone();
+        let initial = self.shared.reader.lock().unwrap().query(&vault, &request)?;
+        let subscription_id = uuid::Uuid::new_v4().to_string();
+        self.shared.query_subscriptions.lock().unwrap().insert(
+            subscription_id.clone(),
+            QuerySubscriptionState {
+                request,
+                rows: query_rows(initial.rows.clone()),
+            },
+        );
+        Ok(QuerySubscription {
+            subscription_id,
+            initial,
+        })
+    }
+
+    pub fn query_unsubscribe(&self, subscription_id: &str) -> bool {
+        self.shared
+            .query_subscriptions
+            .lock()
+            .unwrap()
+            .remove(subscription_id)
+            .is_some()
+    }
+
+    pub fn saved_views(&self) -> Result<crate::views::SavedViewRegistry> {
+        let _directory = saved_view_directory(&self.shared.root, false)?;
+        Ok(crate::views::SavedViewRegistry::load(&self.shared.root))
+    }
+
+    pub fn read_saved_view(&self, id: &str) -> Result<crate::views::SavedViewDocument> {
+        let path = crate::views::SavedViewSpec::path_in(&self.shared.root, id)
+            .map_err(Error::InvalidQuery)?;
+        let registry = self.saved_views()?;
+        let view = registry.get(id).cloned().ok_or_else(|| {
+            Error::InvalidQuery(format!("saved view '{id}' is missing or invalid"))
+        })?;
+        let bytes = saved_view_file(&path)?;
+        Ok(crate::views::SavedViewDocument {
+            view,
+            hash: saved_view_hash(&bytes),
+        })
+    }
+
+    pub fn validate_saved_view(
+        &self,
+        view: &crate::views::SavedViewSpec,
+    ) -> crate::views::SavedViewValidation {
+        match view.validate() {
+            Ok(()) => crate::views::SavedViewValidation {
+                valid: true,
+                errors: Vec::new(),
+            },
+            Err(message) => crate::views::SavedViewValidation {
+                valid: false,
+                errors: vec![message],
+            },
+        }
+    }
+
+    /// Saves a view only after validating the typed spec and checking the hash the caller
+    /// read. Creation uses a no-replace hard link; updates use the same final hash check as
+    /// note writes and atomically replace the old file.
+    pub fn save_saved_view(
+        &self,
+        request: crate::views::SavedViewSaveRequest,
+    ) -> Result<crate::views::SavedViewDocument> {
+        let _save = self.shared.save_lock.lock().unwrap();
+        request.view.validate().map_err(Error::InvalidQuery)?;
+        let directory = saved_view_directory(&self.shared.root, true)?;
+        let path = crate::views::SavedViewSpec::path_in(&self.shared.root, &request.view.id)
+            .map_err(Error::InvalidQuery)?;
+        let bytes = serde_json::to_vec_pretty(&request.view)
+            .map_err(|error| Error::InvalidQuery(error.to_string()))?;
+        let mut bytes = bytes;
+        bytes.push(b'\n');
+
+        match request.expected_hash.as_deref() {
+            None => {
+                if fs::symlink_metadata(&path).is_ok() {
+                    return Err(Error::StalePlan(format!(
+                        "saved view '{}' already exists",
+                        request.view.id
+                    )));
+                }
+                let temporary = directory.join(format!(
+                    ".{}.{}.{}.tmp",
+                    request.view.id,
+                    std::process::id(),
+                    uuid::Uuid::new_v4()
+                ));
+                let result = (|| -> Result<()> {
+                    let mut file = OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(&temporary)
+                        .map_err(|source| Error::Io {
+                            path: temporary.clone(),
+                            source,
+                        })?;
+                    file.write_all(&bytes).map_err(|source| Error::Io {
+                        path: temporary.clone(),
+                        source,
+                    })?;
+                    file.sync_all().map_err(|source| Error::Io {
+                        path: temporary.clone(),
+                        source,
+                    })?;
+                    fs::hard_link(&temporary, &path).map_err(|source| {
+                        if source.kind() == std::io::ErrorKind::AlreadyExists {
+                            Error::StalePlan(format!(
+                                "saved view '{}' was created by another writer",
+                                request.view.id
+                            ))
+                        } else {
+                            Error::Io {
+                                path: path.clone(),
+                                source,
+                            }
+                        }
+                    })?;
+                    #[cfg(unix)]
+                    fs::File::open(&directory)
+                        .and_then(|directory| directory.sync_all())
+                        .map_err(|source| Error::Io {
+                            path: directory.clone(),
+                            source,
+                        })?;
+                    Ok(())
+                })();
+                let _ = fs::remove_file(&temporary);
+                result?;
+            }
+            Some(expected_hash) => {
+                let old_bytes = saved_view_file(&path)?;
+                if saved_view_hash(&old_bytes) != expected_hash {
+                    return Err(Error::StalePlan(format!(
+                        "saved view '{}' changed since it was read",
+                        request.view.id
+                    )));
+                }
+                if crate::note::write_atomic(&path, &bytes, expected_hash)
+                    .map_err(|source| Error::Io {
+                        path: path.clone(),
+                        source,
+                    })?
+                    .is_some()
+                {
+                    return Err(Error::StalePlan(format!(
+                        "saved view '{}' changed while it was being saved",
+                        request.view.id
+                    )));
+                }
+            }
+        }
+
+        Ok(crate::views::SavedViewDocument {
+            view: request.view,
+            hash: saved_view_hash(&bytes),
+        })
+    }
+
+    pub fn run_saved_view(
+        &self,
+        request: &crate::views::SavedViewRequest,
+    ) -> Result<crate::views::SavedViewResult> {
+        let _published = self.shared.published.read().unwrap();
+        let vault = self.shared.vault.read().unwrap().clone();
+        self.shared
+            .reader
+            .lock()
+            .unwrap()
+            .run_saved_view(&vault, request)
+    }
+
+    pub fn saved_view_write_back(
+        &self,
+        request: crate::views::SavedViewWriteBack,
+    ) -> Result<SaveOutcome> {
+        let registry = self.saved_views()?;
+        match request {
+            crate::views::SavedViewWriteBack::Drop {
+                view_id,
+                note_path,
+                base,
+                target,
+                value,
+            } => {
+                let view = registry.get(&view_id).ok_or_else(|| {
+                    Error::InvalidQuery(format!("saved view '{view_id}' is missing or invalid"))
+                })?;
+                let key = view
+                    .on_drop
+                    .as_ref()
+                    .map(|action| action.set.as_str())
+                    .ok_or_else(|| Error::InvalidQuery("view has no on_drop action".into()))?;
+                let exists = self
+                    .shared
+                    .reader
+                    .lock()
+                    .unwrap()
+                    .direct_property_value(&note_path, &target, key)?
+                    .is_some();
+                self.patch_property(
+                    &note_path,
+                    &base,
+                    target,
+                    key,
+                    if exists {
+                        PropertyPatch::Set(value)
+                    } else {
+                        PropertyPatch::Add(value)
+                    },
+                )
+            }
+            crate::views::SavedViewWriteBack::Connect {
+                view_id,
+                source_path,
+                target_path,
+                base,
+                target,
+                predicate,
+            } => {
+                let view = registry.get(&view_id).ok_or_else(|| {
+                    Error::InvalidQuery(format!("saved view '{view_id}' is missing or invalid"))
+                })?;
+                let connect = view
+                    .on_connect
+                    .as_ref()
+                    .ok_or_else(|| Error::InvalidQuery("view has no on_connect action".into()))?;
+                if !connect
+                    .prompt_predicates
+                    .iter()
+                    .any(|item| item == &predicate)
+                {
+                    return Err(Error::InvalidQuery(
+                        "predicate was not offered by this view's on_connect action".into(),
+                    ));
+                }
+                let vault = self.vault();
+                let target_entry = vault.lookup(&target_path)?;
+                if target_entry.kind != EntryKind::Note {
+                    return Err(Error::NotANote(target_path));
+                }
+                let target_name = target_path
+                    .strip_suffix(".md")
+                    .or_else(|| target_path.strip_suffix(".MD"))
+                    .unwrap_or(&target_path);
+                let link = Value::String(format!("[[{target_name}]]"));
+                let existing = self.shared.reader.lock().unwrap().direct_property_value(
+                    &source_path,
+                    &target,
+                    &predicate,
+                )?;
+                let registry = crate::predicates::PredicateRegistry::load(&self.shared.root)
+                    .map_err(|error| Error::Catalog(error.to_string()))?;
+                let many = registry
+                    .definitions
+                    .get(&predicate)
+                    .and_then(|definition| definition.cardinality)
+                    != Some(crate::predicates::PredicateCardinality::One);
+                let value = if many {
+                    let mut values = match existing.as_ref() {
+                        None | Some(Value::Null) => Vec::new(),
+                        Some(Value::Array(values)) => values.clone(),
+                        Some(Value::String(value)) => vec![Value::String(value.clone())],
+                        Some(_) => {
+                            return Err(Error::UnsafePatch(format!(
+                                "predicate '{predicate}' is not stored as a link list"
+                            )));
+                        }
+                    };
+                    if !values.contains(&link) {
+                        values.push(link);
+                    }
+                    Value::Array(values)
+                } else {
+                    link
+                };
+                self.patch_property(
+                    &source_path,
+                    &base,
+                    target,
+                    &predicate,
+                    if existing.is_some() {
+                        PropertyPatch::Set(value)
+                    } else {
+                        PropertyPatch::Add(value)
+                    },
+                )
+            }
+        }
     }
 
     pub fn schema_status(&self) -> Result<Vec<crate::metadata::SchemaStatus>> {
@@ -1584,12 +2052,15 @@ impl VaultSession {
     pub fn effective_properties(
         &self,
         block_id: &str,
+        today: &str,
     ) -> Result<Vec<crate::metadata::EffectiveProperty>> {
+        let _published = self.shared.published.read().unwrap();
+        let vault = self.vault();
         self.shared
             .reader
             .lock()
             .unwrap()
-            .effective_properties(block_id)
+            .effective_properties_with_context(&vault, block_id, today)
     }
 
     pub fn property_inspector(
@@ -1597,12 +2068,15 @@ impl VaultSession {
         path: &str,
         line: Option<u32>,
         target: Option<crate::metadata::PropertyTarget>,
+        today: &str,
     ) -> Result<crate::metadata::PropertyInspector> {
+        let _published = self.shared.published.read().unwrap();
+        let vault = self.vault();
         self.shared
             .reader
             .lock()
             .unwrap()
-            .property_inspector(path, line, target)
+            .property_inspector_with_context(&vault, path, line, target, today)
     }
 
     /// Has the note changed on disk since `base` was read? Reads and hashes the file now;
@@ -2382,6 +2856,136 @@ mod tests {
     }
 
     #[test]
+    fn saved_view_specs_round_trip_and_conflicting_updates_are_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("A.md"), "Note body.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let view = crate::views::SavedViewSpec {
+            id: "example".into(),
+            name: "Example".into(),
+            kind: crate::views::SavedViewKind::List,
+            source: crate::views::SavedViewSource::Name("notes".into()),
+            fields: Vec::new(),
+            sort: Vec::new(),
+            group_by: None,
+            column_field: None,
+            tree: None,
+            edge_predicates: Vec::new(),
+            rules: Vec::new(),
+            on_drop: None,
+            on_connect: None,
+        };
+        assert!(session.validate_saved_view(&view).valid);
+        let created = session
+            .save_saved_view(crate::views::SavedViewSaveRequest {
+                view: view.clone(),
+                expected_hash: None,
+            })
+            .unwrap();
+        assert_eq!(session.read_saved_view("example").unwrap(), created);
+        assert!(
+            fs::read_to_string(dir.path().join("A.md"))
+                .unwrap()
+                .contains("Note body.")
+        );
+
+        let mut changed = view.clone();
+        changed.name = "Renamed".into();
+        let updated = session
+            .save_saved_view(crate::views::SavedViewSaveRequest {
+                view: changed,
+                expected_hash: Some(created.hash.clone()),
+            })
+            .unwrap();
+        assert_eq!(updated.view.name, "Renamed");
+        assert!(matches!(
+            session.save_saved_view(crate::views::SavedViewSaveRequest {
+                view,
+                expected_hash: Some(created.hash),
+            }),
+            Err(Error::StalePlan(_))
+        ));
+    }
+
+    #[test]
+    fn saved_view_drop_and_connect_use_revision_checked_property_patches() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/views")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/views/board.json"),
+            r#"{
+              "id":"board","name":"Board","kind":"board","source":"notes",
+              "group_by":"field_state","on_drop":{"set":"field_state"},
+              "on_connect":{"prompt_predicates":["related"]}
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            r#"{"related":{"cardinality":"many"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("A.md"),
+            "---\nfield_state: todo\n---\nA note.\n",
+        )
+        .unwrap();
+        fs::write(dir.path().join("B.md"), "B note.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let initial = session.read_note_source("A.md").unwrap();
+        let dropped = session
+            .saved_view_write_back(crate::views::SavedViewWriteBack::Drop {
+                view_id: "board".into(),
+                note_path: "A.md".into(),
+                base: initial.revision.clone(),
+                target: PropertyTarget::File,
+                value: Value::String("done".into()),
+            })
+            .unwrap();
+        let revision = match dropped {
+            SaveOutcome::Saved { revision } => revision,
+            SaveOutcome::Conflict { .. } => panic!("the initial drop should save"),
+        };
+        let connected = session
+            .saved_view_write_back(crate::views::SavedViewWriteBack::Connect {
+                view_id: "board".into(),
+                source_path: "A.md".into(),
+                target_path: "B.md".into(),
+                base: revision,
+                target: PropertyTarget::File,
+                predicate: "related".into(),
+            })
+            .unwrap();
+        assert!(matches!(connected, SaveOutcome::Saved { .. }));
+        let current = fs::read_to_string(dir.path().join("A.md")).unwrap();
+        assert!(current.contains("field_state: done"));
+        assert!(current.contains("related:"));
+        assert!(current.contains("[[B]]"));
+
+        assert!(matches!(
+            session.saved_view_write_back(crate::views::SavedViewWriteBack::Drop {
+                view_id: "board".into(),
+                note_path: "A.md".into(),
+                base: initial.revision,
+                target: PropertyTarget::File,
+                value: Value::String("stale".into()),
+            }),
+            Ok(SaveOutcome::Conflict { .. })
+        ));
+        assert!(matches!(
+            session.saved_view_write_back(crate::views::SavedViewWriteBack::Connect {
+                view_id: "board".into(),
+                source_path: "A.md".into(),
+                target_path: "B.md".into(),
+                base: session.read_note_source("A.md").unwrap().revision,
+                target: PropertyTarget::File,
+                predicate: "unlisted".into(),
+            }),
+            Err(Error::InvalidQuery(_))
+        ));
+    }
+
+    #[test]
     fn detected_sync_root_produces_a_startup_warning() {
         let root = tempfile::tempdir().unwrap();
         let index_dir = root.path().join("app-data/index");
@@ -2401,17 +3005,17 @@ mod tests {
         fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
         fs::write(
             dir.path().join("A.md"),
-            "---\nkind: item\namount: 1\n---\nBody.\n",
+            "---\nfixture_class: fixture_value\nfixture_field: 1\n---\nBody.\n",
         )
         .unwrap();
         fs::write(
-            dir.path().join(".notes-app/schemas/item.json"),
+            dir.path().join(".notes-app/schemas/fixture.json"),
             r#"{
-              "$id":"item",
-              "x-notes":{"match":[{"property":"kind","equals":"item"}]},
+              "$id":"fixture_schema",
+              "x-notes":{"match":[{"property":"fixture_class","equals":"fixture_value"}]},
               "type":"object",
-              "required":["amount"],
-              "properties":{"amount":{"type":"number","minimum":10}}
+              "required":["fixture_field"],
+              "properties":{"fixture_field":{"type":"number","minimum":10}}
             }"#,
         )
         .unwrap();
@@ -2421,7 +3025,7 @@ mod tests {
             session
                 .save_note(
                     "A.md",
-                    "---\nkind: item\namount: 2\n---\nBody.\n",
+                    "---\nfixture_class: fixture_value\nfixture_field: 2\n---\nBody.\n",
                     &file.revision
                 )
                 .unwrap(),
@@ -2439,12 +3043,14 @@ mod tests {
                 break;
             }
         }
-        let inspector = session.property_inspector("A.md", None, None).unwrap();
+        let inspector = session
+            .property_inspector("A.md", None, None, "2026-12-07")
+            .unwrap();
         assert!(
             inspector
                 .diagnostics
                 .iter()
-                .any(|diagnostic| diagnostic.key.as_deref() == Some("amount"))
+                .any(|diagnostic| diagnostic.key.as_deref() == Some("fixture_field"))
         );
     }
 
@@ -2555,7 +3161,7 @@ mod tests {
     fn schema_file(root: &Path) -> PathBuf {
         let dir = root.join(".notes-app/schemas");
         fs::create_dir_all(&dir).unwrap();
-        dir.join("book.schema.json")
+        dir.join("fixture_schema.schema.json")
     }
 
     #[test]
@@ -2572,28 +3178,28 @@ mod tests {
     fn schema_adoption_checks_both_hashes_and_replaces_atomically() {
         let dir = tempfile::tempdir().unwrap();
         let path = schema_file(dir.path());
-        let active = br#"{"$id":"book","title":"one"}"#;
+        let active = br#"{"$id":"fixture_schema","title":"one"}"#;
         fs::write(&path, active).unwrap();
         let (index_dir, session, events) = open(&dir);
         let initial = session.schema_status().unwrap();
         assert_eq!(initial.len(), 1);
-        assert_eq!(initial[0].schema_id, "book");
+        assert_eq!(initial[0].schema_id, "fixture_schema");
         assert_eq!(initial[0].state, crate::metadata::SchemaState::InSync);
 
-        let changed = br#"{"$id":"book","title":"two"}"#;
+        let changed = br#"{"$id":"fixture_schema","title":"two"}"#;
         fs::write(&path, changed).unwrap();
         session.reconcile();
         session.wait_for_index_barrier().unwrap();
         assert!(events.try_iter().flatten().any(|event| {
             matches!(event, VaultEvent::SchemaStatusUpdated { statuses }
-                if statuses.iter().any(|status| status.schema_id == "book"))
+                if statuses.iter().any(|status| status.schema_id == "fixture_schema"))
         }));
         let indexed = session.schema_status().unwrap();
         let active_hash = indexed[0].active_hash.clone().unwrap();
         let working_hash = indexed[0].working_hash.clone().unwrap();
         assert_eq!(indexed[0].state, crate::metadata::SchemaState::InSync);
 
-        let divergent = br#"{"$id":"book","title":"local edit"}"#;
+        let divergent = br#"{"$id":"fixture_schema","title":"local edit"}"#;
         fs::write(&path, divergent).unwrap();
         let status = session.schema_status().unwrap().remove(0);
         let divergent_hash = blake3::hash(divergent).to_hex().to_string();
@@ -2604,7 +3210,7 @@ mod tests {
         );
 
         let outcome = session
-            .schema_adopt_active("book", Some(&active_hash), Some(&divergent_hash))
+            .schema_adopt_active("fixture_schema", Some(&active_hash), Some(&divergent_hash))
             .unwrap();
         assert!(matches!(
             outcome,
@@ -2615,7 +3221,7 @@ mod tests {
         assert_eq!(fs::read(path).unwrap(), changed);
 
         let stale = session
-            .schema_adopt_active("book", Some(&active_hash), Some(&divergent_hash))
+            .schema_adopt_active("fixture_schema", Some(&active_hash), Some(&divergent_hash))
             .unwrap();
         assert!(matches!(
             stale,
@@ -2630,29 +3236,29 @@ mod tests {
     fn keeping_working_schema_resolves_all_current_heads_and_rejects_duplicates() {
         let dir = tempfile::tempdir().unwrap();
         let path = schema_file(dir.path());
-        let base = br#"{"$id":"book","title":"base"}"#;
+        let base = br#"{"$id":"fixture_schema","title":"base"}"#;
         fs::write(&path, base).unwrap();
         let (index_dir, session, _events) = open(&dir);
         let base_hash = blake3::hash(base).to_hex().to_string();
-        let left = br#"{"$id":"book","title":"left"}"#;
-        let right = br#"{"$id":"book","title":"right"}"#;
+        let left = br#"{"$id":"fixture_schema","title":"left"}"#;
+        let right = br#"{"$id":"fixture_schema","title":"right"}"#;
         session
             .shared
             .catalog
-            .store_schema_version("book", left, std::slice::from_ref(&base_hash))
+            .store_schema_version("fixture_schema", left, std::slice::from_ref(&base_hash))
             .unwrap();
         let other_local = tempfile::tempdir().unwrap();
         let other =
             Catalog::open(dir.path(), &other_local.path().join("catalog-device.json")).unwrap();
         other
-            .store_schema_version("book", right, std::slice::from_ref(&base_hash))
+            .store_schema_version("fixture_schema", right, std::slice::from_ref(&base_hash))
             .unwrap();
         let status = session.schema_status().unwrap().remove(0);
         assert_eq!(status.state, crate::metadata::SchemaState::Conflict);
         assert_eq!(status.heads.len(), 2);
 
         let resolution = session
-            .schema_keep_working("book", Some(&base_hash), &status.heads)
+            .schema_keep_working("fixture_schema", Some(&base_hash), &status.heads)
             .unwrap();
         assert!(matches!(
             resolution,
@@ -2664,14 +3270,14 @@ mod tests {
         fs::write(dir.path().join(".notes-app/schemas/duplicate.json"), base).unwrap();
         let duplicate = session.schema_status().unwrap();
         assert!(duplicate.iter().any(|status| {
-            status.schema_id == "book"
+            status.schema_id == "fixture_schema"
                 && status
                     .diagnostics
                     .iter()
                     .any(|diagnostic| diagnostic.code == "duplicate_schema_id")
         }));
         let error = session
-            .schema_keep_working("book", Some(&base_hash), &status.heads)
+            .schema_keep_working("fixture_schema", Some(&base_hash), &status.heads)
             .unwrap_err();
         assert_eq!(error.code(), "duplicate_schema_id");
         drop(session);
@@ -3242,5 +3848,77 @@ mod tests {
             s.resolve_link("Doc#^blk").unwrap().unwrap().path,
             "Projects/Doc.md"
         );
+    }
+
+    #[test]
+    fn live_query_emits_row_removal_after_index_publication_and_unsubscribes() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path()
+                .join(".notes-app/schemas/fixture_schema.schema.json"),
+            r#"{
+              "$id": "fixture_schema",
+              "x-notes": {"match": [{"property":"fixture_class","equals":"fixture_value"}]},
+              "properties": {"fixture_state": {"type": "string"}}
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Record.md"),
+            "---\nfixture_class: fixture_value\nfixture_state: value_a\n---\nA generic note.\n",
+        )
+        .unwrap();
+        let (_index_dir, session, events) = open(&dir);
+        let subscription = session
+            .query_subscribe(QueryRequest {
+                scope: crate::query::QueryScope::Notes,
+                filters: vec![crate::query::QueryFilter {
+                    property: "fixture_state".into(),
+                    operator: crate::query::QueryOperator::Equal,
+                    value: Some(serde_json::Value::String("value_a".into())),
+                }],
+                formula_ids: vec![],
+                cursor: None,
+                page_size: 20,
+                today: "2026-12-07".into(),
+            })
+            .unwrap();
+        assert_eq!(subscription.initial.rows.len(), 1);
+        assert_eq!(subscription.initial.rows[0].entity_id, "Record.md");
+
+        let base = session.vault().read_note("Record.md").unwrap().revision;
+        assert!(matches!(
+            session
+                .save_note(
+                    "Record.md",
+                    "---\nfixture_class: fixture_value\nfixture_state: value_b\n---\nA generic note.\n",
+                    &base
+                )
+                .unwrap(),
+            SaveOutcome::Saved { .. }
+        ));
+        session.wait_for_index_barrier().unwrap();
+
+        let delta = loop {
+            let batch = events
+                .recv_timeout(Duration::from_secs(5))
+                .expect("query delta after publication");
+            if let Some(delta) = batch.into_iter().find_map(|event| match event {
+                VaultEvent::QueryUpdated { delta }
+                    if delta.subscription_id == subscription.subscription_id =>
+                {
+                    Some(delta)
+                }
+                _ => None,
+            }) {
+                break delta;
+            }
+        };
+        assert_eq!(delta.removed, ["Record.md"]);
+        assert!(delta.added.is_empty());
+        assert!(delta.changed.is_empty());
+        assert!(session.query_unsubscribe(&subscription.subscription_id));
+        assert!(!session.query_unsubscribe(&subscription.subscription_id));
     }
 }

@@ -4,7 +4,8 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { AppPropertyState, Backlink, BackupOptions, BackupReport, BlockMoveDestination, BlockMovePlanSummary, BlockMoveReport, BlockRef, CatalogDeviceState, CatalogSyncState, CloseRequest, Diagnostic, EffectiveProperty, EmbedLoad, Hit, HostError, IdentityReview, ImportReport, IncompleteBlockMove, LinkSuggestion, LinkTarget, Metrics, NoteAnchors, NoteBlocks, NoteSource, OpenedVault, NoteState, PortableEdit, PropertyInspector, PropertyKey, PropertyPatch, PropertyTarget, RenameReport, Rendered, Revision, SaveOutcome, SchemaOutcome, SchemaStatus, SourceEdit, TagCount, TreeEntry, VaultEnvelope, VaultEvent, VaultInfo, VaultSnapshot } from "./types";
+import type { AppPropertyState, Backlink, BackupOptions, BackupReport, BlockMoveDestination, BlockMovePlanSummary, BlockMoveReport, BlockRef, CatalogDeviceState, CatalogSyncState, CloseRequest, Diagnostic, EffectiveProperty, EmbedLoad, Hit, HostError, IdentityReview, ImportReport, IncompleteBlockMove, LinkSuggestion, LinkTarget, Metrics, NoteAnchors, NoteBlocks, NoteSource, OpenedVault, NoteState, PortableEdit, PropertyInspector, PropertyKey, PropertyPatch, PropertyTarget, QueryPage, QueryRequest, QuerySubscription, RenameReport, Rendered, Revision, SaveOutcome, SchemaOutcome, SchemaStatus, SourceEdit, TagCount, TreeEntry, VaultEnvelope, VaultEvent, VaultInfo, VaultSnapshot } from "./types";
+import type { SavedViewDocument, SavedViewRegistry, SavedViewRequest, SavedViewResult, SavedViewSaveRequest, SavedViewSpec, SavedViewValidation, SavedViewWriteBack } from "./types";
 
 export type * from "./types";
 
@@ -23,6 +24,14 @@ function adopt(g: number) {
 }
 
 const vaultChanged = (): HostError => ({ code: "vault_changed", message: "Another folder was opened meanwhile." });
+
+function localToday(): string {
+  const date = new Date();
+  const year = date.getFullYear().toString().padStart(4, "0");
+  const month = (date.getMonth() + 1).toString().padStart(2, "0");
+  const day = date.getDate().toString().padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
 
 /** A read of the open vault. If another folder opens before the answer arrives, the
  *  answer is about the old vault and is refused with `vault_changed`. Writes are not
@@ -60,9 +69,32 @@ export const host = {
     invoke<SaveOutcome>("note_save_edits", { path, batches, base }),
   noteApplyEdits: (source: string, batches: SourceEdit[][]) =>
     invoke<string>("note_apply_edits", { source, batches }),
-  effectiveProperties: (blockId: string) => read<EffectiveProperty[]>("property_effective", { blockId }),
+  effectiveProperties: (blockId: string) => read<EffectiveProperty[]>("property_effective", { blockId, today: localToday() }),
   propertyInspector: (path: string, line?: number, target?: PropertyTarget) =>
-    read<PropertyInspector>("property_inspector", { path, line: line ?? null, target: target ?? null }),
+    read<PropertyInspector>("property_inspector", { path, line: line ?? null, target: target ?? null, today: localToday() }),
+  /** Typed property filters and schema formula IDs. The local date supplies today(). */
+  typedQuery: (request: Omit<QueryRequest, "today">) => read<QueryPage>("typed_query", {
+    request: { ...request, today: localToday() },
+  }),
+  /** Starts live updates delivered as `query_updated` VaultEvents. */
+  querySubscribe: (request: Omit<QueryRequest, "today">) => invoke<QuerySubscription>("query_subscribe", {
+    request: { ...request, today: localToday() },
+  }),
+  queryUnsubscribe: (subscriptionId: string) => invoke<boolean>("query_unsubscribe", {
+    subscriptionId,
+  }),
+  savedViewsList: () => read<SavedViewRegistry>("saved_views_list"),
+  savedViewRead: (id: string) => read<SavedViewDocument>("saved_view_read", { id }),
+  savedViewValidate: (view: SavedViewSpec) =>
+    read<SavedViewValidation>("saved_view_validate", { view }),
+  savedViewSave: (request: SavedViewSaveRequest) =>
+    invoke<SavedViewDocument>("saved_view_save", { request }),
+  savedViewRun: (request: Omit<SavedViewRequest, "today">) => read<SavedViewResult>(
+    "saved_view_run",
+    { request: { ...request, today: localToday() } },
+  ),
+  savedViewWriteBack: (request: SavedViewWriteBack) =>
+    invoke<SaveOutcome>("saved_view_write_back", { request }),
   appProperty: (entity: string, key: string) => read<AppPropertyState>("property_app", { entity, key }),
   setAppProperty: (entity: string, key: string, value: unknown, expectedHeads: string[]) =>
     invoke<AppPropertyState>("property_app_set", { entity, key, value, expectedHeads }),
@@ -162,6 +194,8 @@ export const host = {
   pathTrash: (path: string) => invoke<string>("path_trash", { path }),
   /** Notes to offer while typing `[[query`, by name or alias. */
   linkSuggest: (query: string, limit = 50) => read<LinkSuggestion[]>("link_suggest", { query, limit }),
+  linkSuggestForNote: (currentNote: string, field: string, query: string, limit = 50) =>
+    read<LinkSuggestion[]>("link_suggest_for_note", { currentNote, field, query, limit }),
   /** Headings and block IDs of one note, for `[[Note#` and `[[Note#^`. */
   noteAnchors: (path: string) => read<NoteAnchors>("note_anchors", { path }),
   noteBlocks: (path: string) => read<NoteBlocks>("note_blocks", { path }),

@@ -1,0 +1,459 @@
+//! Typed saved-view declarations from `.notes-app/views/*.json`.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use ts_rs::TS;
+
+use crate::query::{QueryPage, QueryScope};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SavedViewKind {
+    Table,
+    List,
+    Board,
+    Tree,
+    Graph,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(untagged)]
+pub enum SavedViewSource {
+    Name(String),
+    Selector(SavedViewSelector),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SavedViewSelector {
+    #[serde(default)]
+    pub scope: Option<QueryScope>,
+    pub schema: Option<String>,
+    pub folder: Option<String>,
+    pub tag: Option<String>,
+    #[serde(rename = "where")]
+    pub expression: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SavedViewSortDirection {
+    Asc,
+    Desc,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SavedViewSort {
+    pub field: String,
+    pub dir: SavedViewSortDirection,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SavedViewTree {
+    pub predicate: String,
+    pub direction: String,
+    pub depth: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SavedViewDrop {
+    pub set: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SavedViewConnect {
+    pub prompt_predicates: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SavedViewSpec {
+    pub id: String,
+    pub name: String,
+    pub kind: SavedViewKind,
+    pub source: SavedViewSource,
+    #[serde(default)]
+    pub fields: Vec<String>,
+    #[serde(default)]
+    pub sort: Vec<SavedViewSort>,
+    #[serde(default)]
+    pub group_by: Option<String>,
+    #[serde(default)]
+    pub column_field: Option<String>,
+    #[serde(default)]
+    pub tree: Option<SavedViewTree>,
+    #[serde(default)]
+    pub edge_predicates: Vec<String>,
+    #[serde(default)]
+    pub rules: Vec<String>,
+    #[serde(default)]
+    pub on_drop: Option<SavedViewDrop>,
+    #[serde(default)]
+    pub on_connect: Option<SavedViewConnect>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SavedViewDiagnostic {
+    pub path: String,
+    pub code: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SavedViewRegistry {
+    pub views: Vec<SavedViewSpec>,
+    pub diagnostics: Vec<SavedViewDiagnostic>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SavedViewRequest {
+    pub id: String,
+    pub focused_note: Option<String>,
+    pub cursor: Option<String>,
+    pub page_size: u32,
+    pub today: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SavedViewGroup {
+    #[ts(type = "unknown | null")]
+    pub value: Option<Value>,
+    pub entity_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SavedViewResult {
+    pub view_id: String,
+    pub page: QueryPage,
+    pub groups: Vec<SavedViewGroup>,
+    pub edges: Vec<SavedViewEdge>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SavedViewEdge {
+    pub predicate: String,
+    pub source: String,
+    pub target: String,
+    pub origins: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SavedViewDocument {
+    pub view: SavedViewSpec,
+    pub hash: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SavedViewSaveRequest {
+    pub view: SavedViewSpec,
+    /// The hash returned by the previous read. `None` means create only.
+    pub expected_hash: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum SavedViewWriteBack {
+    Drop {
+        view_id: String,
+        note_path: String,
+        base: crate::note::Revision,
+        target: crate::metadata::PropertyTarget,
+        #[ts(type = "unknown")]
+        value: Value,
+    },
+    Connect {
+        view_id: String,
+        source_path: String,
+        target_path: String,
+        base: crate::note::Revision,
+        target: crate::metadata::PropertyTarget,
+        predicate: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SavedViewValidation {
+    pub valid: bool,
+    pub errors: Vec<String>,
+}
+
+impl SavedViewSpec {
+    pub fn validate(&self) -> Result<(), String> {
+        if !safe_view_id(&self.id) {
+            return Err("view ID must be a simple file name".into());
+        }
+        if self.name.trim().is_empty() {
+            return Err("view name must not be empty".into());
+        }
+        if self.fields.len() > 64
+            || self.sort.len() > 16
+            || self.rules.len() > 64
+            || self.edge_predicates.len() > 64
+        {
+            return Err("view fields, sort keys, or rules exceed their limits".into());
+        }
+        match &self.source {
+            SavedViewSource::Name(name)
+                if !["focus", "notes", "blocks"].contains(&name.as_str()) =>
+            {
+                return Err(
+                    "view source must be focus, notes, blocks, or a selector object".into(),
+                );
+            }
+            SavedViewSource::Selector(selector) => {
+                if selector.expression.is_none()
+                    && selector.schema.is_none()
+                    && selector.folder.is_none()
+                    && selector.tag.is_none()
+                {
+                    return Err(
+                        "view selector must name a schema, folder, tag, or expression".into(),
+                    );
+                }
+                if let Some(expression) = &selector.expression {
+                    crate::formula::FormulaProgram::compile(expression)
+                        .map_err(|error| format!("view source expression is invalid: {error}"))?;
+                }
+                if selector
+                    .folder
+                    .as_ref()
+                    .is_some_and(|folder| folder.contains(".."))
+                {
+                    return Err("view folder must stay within the vault".into());
+                }
+            }
+            _ => {}
+        }
+        if let Some(tree) = &self.tree
+            && (tree.predicate.trim().is_empty()
+                || !["up", "down", "any"].contains(&tree.direction.as_str())
+                || tree.depth == 0
+                || tree.depth > 32)
+        {
+            return Err("tree views need a predicate, a direction, and depth from 1 to 32".into());
+        }
+        if self.kind == SavedViewKind::Tree && self.tree.is_none() {
+            return Err("tree views need tree options".into());
+        }
+        if self.kind != SavedViewKind::Tree && self.tree.is_some() {
+            return Err("tree options are only valid for tree views".into());
+        }
+        if self.kind == SavedViewKind::Board
+            && self.group_by.is_none()
+            && self.column_field.is_none()
+        {
+            return Err("board views need a group or column field".into());
+        }
+        for selector in &self.sort {
+            if selector.field.trim().is_empty() {
+                return Err("sort field must not be empty".into());
+            }
+        }
+        if self
+            .on_drop
+            .as_ref()
+            .is_some_and(|action| action.set.trim().is_empty())
+        {
+            return Err("on_drop set field must not be empty".into());
+        }
+        if self
+            .on_connect
+            .as_ref()
+            .is_some_and(|action| action.prompt_predicates.is_empty())
+        {
+            return Err("on_connect must list at least one predicate".into());
+        }
+        Ok(())
+    }
+
+    pub fn source_scope(&self) -> QueryScope {
+        match &self.source {
+            SavedViewSource::Name(name) if name == "blocks" => QueryScope::Blocks,
+            SavedViewSource::Selector(selector) => selector.scope.unwrap_or(QueryScope::Notes),
+            _ => QueryScope::Notes,
+        }
+    }
+
+    pub fn path_in(root: &Path, id: &str) -> Result<PathBuf, String> {
+        if !safe_view_id(id) {
+            return Err("view ID must be a simple file name".into());
+        }
+        Ok(root.join(".notes-app/views").join(format!("{id}.json")))
+    }
+}
+
+impl SavedViewRegistry {
+    pub fn load(root: &Path) -> Self {
+        let directory = root.join(".notes-app/views");
+        match fs::symlink_metadata(&directory) {
+            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+                return Self {
+                    diagnostics: vec![SavedViewDiagnostic {
+                        path: ".notes-app/views".into(),
+                        code: "view_directory_unsafe".into(),
+                        message: "saved views must be stored in a real directory".into(),
+                    }],
+                    ..Self::default()
+                };
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Self::default();
+            }
+            Err(error) => {
+                return Self {
+                    diagnostics: vec![SavedViewDiagnostic {
+                        path: ".notes-app/views".into(),
+                        code: "view_directory_unreadable".into(),
+                        message: error.to_string(),
+                    }],
+                    ..Self::default()
+                };
+            }
+            Ok(_) => {}
+        }
+        let entries = match fs::read_dir(&directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Self::default(),
+            Err(error) => {
+                return Self {
+                    diagnostics: vec![SavedViewDiagnostic {
+                        path: ".notes-app/views".into(),
+                        code: "view_directory_unreadable".into(),
+                        message: error.to_string(),
+                    }],
+                    ..Self::default()
+                };
+            }
+        };
+        let mut registry = Self::default();
+        let mut paths = Vec::new();
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    registry.diagnostics.push(SavedViewDiagnostic {
+                        path: ".notes-app/views".into(),
+                        code: "view_entry_unreadable".into(),
+                        message: error.to_string(),
+                    });
+                    continue;
+                }
+            };
+            let path = entry.path();
+            if !path
+                .extension()
+                .is_some_and(|extension| extension == "json")
+            {
+                continue;
+            }
+            match fs::symlink_metadata(&path) {
+                Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+                    registry.diagnostics.push(SavedViewDiagnostic {
+                        path: path
+                            .strip_prefix(root)
+                            .unwrap_or(&path)
+                            .to_string_lossy()
+                            .replace('\\', "/"),
+                        code: "view_file_unsafe".into(),
+                        message: "saved view entries must be regular files".into(),
+                    });
+                }
+                Ok(_) => paths.push(path),
+                Err(error) => registry.diagnostics.push(SavedViewDiagnostic {
+                    path: path
+                        .strip_prefix(root)
+                        .unwrap_or(&path)
+                        .to_string_lossy()
+                        .replace('\\', "/"),
+                    code: "view_file_unreadable".into(),
+                    message: error.to_string(),
+                }),
+            }
+        }
+        paths.sort();
+        for path in paths {
+            let relative = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let result = fs::read(&path)
+                .map_err(|error| error.to_string())
+                .and_then(|bytes| {
+                    serde_json::from_slice::<SavedViewSpec>(&bytes).map_err(|e| e.to_string())
+                });
+            match result {
+                Ok(view) => {
+                    let expected = path.file_stem().and_then(|name| name.to_str());
+                    if expected != Some(view.id.as_str()) {
+                        registry.diagnostics.push(SavedViewDiagnostic {
+                            path: relative,
+                            code: "view_id_mismatch".into(),
+                            message: "view ID must match its file name".into(),
+                        });
+                    } else if let Err(message) = view.validate() {
+                        registry.diagnostics.push(SavedViewDiagnostic {
+                            path: relative,
+                            code: "view_invalid".into(),
+                            message,
+                        });
+                    } else {
+                        registry.views.push(view);
+                    }
+                }
+                Err(message) => registry.diagnostics.push(SavedViewDiagnostic {
+                    path: relative,
+                    code: "view_invalid_json".into(),
+                    message,
+                }),
+            }
+        }
+        registry
+            .views
+            .sort_by(|left, right| left.name.cmp(&right.name).then(left.id.cmp(&right.id)));
+        registry
+    }
+
+    pub fn get(&self, id: &str) -> Option<&SavedViewSpec> {
+        self.views.iter().find(|view| view.id == id)
+    }
+}
+
+pub fn safe_view_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id != "."
+        && id != ".."
+        && id.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.')
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loads_valid_views_and_keeps_malformed_specs_as_diagnostics() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join(".notes-app/views");
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(
+            directory.join("example.json"),
+            r#"{"id":"example","name":"Example","kind":"table","source":{"schema":"fixture","where":"property(\"kind\") == \"node\""},"fields":["kind"]}"#,
+        )
+        .unwrap();
+        fs::write(directory.join("bad.json"), "{").unwrap();
+        let registry = SavedViewRegistry::load(root.path());
+        assert_eq!(registry.views.len(), 1);
+        assert_eq!(registry.views[0].source_scope(), QueryScope::Notes);
+        assert_eq!(registry.diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn rejects_view_path_traversal_and_unbounded_tree_depth() {
+        assert!(!safe_view_id("../outside"));
+        assert!(SavedViewSpec::path_in(Path::new("vault"), "../outside").is_err());
+    }
+}

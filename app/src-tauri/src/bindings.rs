@@ -3,14 +3,25 @@
 use std::path::Path;
 
 use notes_core::catalog::{AppPropertyState, CatalogDeviceState, CatalogSyncState};
+use notes_core::formula::{FormulaDiagnostic, FormulaResult, FormulaSeverity, FormulaValue};
 use notes_core::index::{IdentityCandidate, IdentityMatch, IdentityReview};
 use notes_core::metadata::{
     EffectiveProperty, InspectorField, MetadataDiagnostic, PropertyInspector, PropertyOrigin,
     PropertyPatch, PropertyScope, PropertyTarget, PropertyType, SchemaDiagnostic,
 };
+use notes_core::query::{
+    QueryDelta, QueryFilter, QueryOperator, QueryPage, QueryRequest, QueryRow, QueryScope,
+    QuerySubscription,
+};
 use notes_core::source_offset::SourceEdit;
 use notes_core::transfer::{
     BackupOptions, BackupReport, ImportReport, ManifestEntry, TransferItem,
+};
+use notes_core::views::{
+    SavedViewConnect, SavedViewDiagnostic, SavedViewDocument, SavedViewDrop, SavedViewEdge,
+    SavedViewGroup, SavedViewKind, SavedViewRegistry, SavedViewRequest, SavedViewResult,
+    SavedViewSaveRequest, SavedViewSelector, SavedViewSort, SavedViewSortDirection,
+    SavedViewSource, SavedViewSpec, SavedViewTree, SavedViewValidation, SavedViewWriteBack,
 };
 use notes_core::{
     Backlink, BlockAnchor, BlockMoveDestination, BlockMovePlanSummary, BlockMovePosition,
@@ -60,6 +71,10 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         EffectiveProperty,
         InspectorField,
         EntryKind,
+        FormulaDiagnostic,
+        FormulaResult,
+        FormulaSeverity,
+        FormulaValue,
         HeadingAnchor,
         Hit,
         HitKind,
@@ -92,9 +107,36 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         PropertyScope,
         PropertyTarget,
         PropertyType,
+        QueryDelta,
+        QueryFilter,
+        QueryOperator,
+        QueryPage,
+        QueryRequest,
+        QueryRow,
+        QueryScope,
+        QuerySubscription,
         RenameReport,
         Revision,
         SaveOutcome,
+        SavedViewConnect,
+        SavedViewDiagnostic,
+        SavedViewDocument,
+        SavedViewDrop,
+        SavedViewEdge,
+        SavedViewGroup,
+        SavedViewKind,
+        SavedViewRegistry,
+        SavedViewRequest,
+        SavedViewResult,
+        SavedViewSaveRequest,
+        SavedViewSelector,
+        SavedViewSort,
+        SavedViewSortDirection,
+        SavedViewSource,
+        SavedViewSpec,
+        SavedViewTree,
+        SavedViewValidation,
+        SavedViewWriteBack,
         SchemaOutcome,
         SchemaResolution,
         SchemaSeverity,

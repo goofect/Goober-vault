@@ -20,6 +20,8 @@ blake3 = "1.8.9"
 yaml-rust2 = "0.13.2"
 unicode-normalization = "0.1.26"
 uuid = { version = "1.29.3", features = ["v4"] }
+toml = "1.2.3"
+chrono = "0.4.45"
 
 [dev-dependencies]
 tempfile = "3.27.0"

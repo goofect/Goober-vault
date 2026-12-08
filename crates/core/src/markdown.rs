@@ -915,16 +915,16 @@ mod tests {
     #[test]
     fn frontmatter_keeps_lists_and_nesting() {
         let a = analyze(
-            "---\ntitle: Plan\ntags: [a, b]\nauthor:\n  name: Ana\n  roles: [x]\ncount: 3\nratio: 0.5\ndraft: false\n---\nbody\n",
+            "---\nfield_text: sample\ntags: [a, b]\nobject_field:\n  nested_field: value\n  list_field: [x]\nnumber_field: 3\nratio_field: 0.5\nboolean_field: false\n---\nbody\n",
         );
         let fm = a.frontmatter.unwrap();
         assert_eq!(
             fm.raw,
-            "title: Plan\ntags: [a, b]\nauthor:\n  name: Ana\n  roles: [x]\ncount: 3\nratio: 0.5\ndraft: false"
+            "field_text: sample\ntags: [a, b]\nobject_field:\n  nested_field: value\n  list_field: [x]\nnumber_field: 3\nratio_field: 0.5\nboolean_field: false"
         );
         assert_eq!(
             fm.value.unwrap(),
-            json!({"title": "Plan", "tags": ["a", "b"], "author": {"name": "Ana", "roles": ["x"]}, "count": 3, "ratio": 0.5, "draft": false})
+            json!({"field_text": "sample", "tags": ["a", "b"], "object_field": {"nested_field": "value", "list_field": ["x"]}, "number_field": 3, "ratio_field": 0.5, "boolean_field": false})
         );
         assert!(a.diagnostics.is_empty());
     }

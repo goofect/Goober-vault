@@ -126,7 +126,7 @@ describe("live preview", () => {
   });
 
   it("marks tags, comments and footnotes", () => {
-    expect(markClasses("A #project/notes tag")).toContain("cm-lp-tag");
+    expect(markClasses("A #fixture_tag/notes tag")).toContain("cm-lp-tag");
     expect(markClasses("Not a tag: #123 or a#b")).not.toContain("cm-lp-tag");
     expect(markClasses("Text %%hidden note%% more")).toContain("cm-lp-comment");
     expect(seen("A claim.[^1]\n\n[^1]: The source.")).toBe("A claim.1\n\n[^1]: The source.");
@@ -159,10 +159,10 @@ describe("live preview", () => {
   });
 
   it("draws front matter as properties, and as YAML when edited", () => {
-    const fm = "---\nstatus: draft\ntags: [a, b]\n---\n# Note";
-    expect(seen(fm)).toBe("⟦properties: status, tags⟧\nNote");
-    expect(seen(fm, 0)).toBe("⟦properties: status, tags⟧\nNote");
-    expect(seen(fm, 8)).toBe("---\nstatus: draft\ntags: [a, b]\n---\nNote");
+    const fm = "---\nfield_state: draft\ntags: [a, b]\n---\n# Note";
+    expect(seen(fm)).toBe("⟦properties: field_state, tags⟧\nNote");
+    expect(seen(fm, 0)).toBe("⟦properties: field_state, tags⟧\nNote");
+    expect(seen(fm, 8)).toBe("---\nfield_state: draft\ntags: [a, b]\n---\nNote");
     expect(lineClasses(fm, 2, 8)).toContain("cm-lp-frontmatter");
   });
 
@@ -196,7 +196,7 @@ describe("live preview", () => {
 describe("properties", () => {
   const doc = Text.of([
     "---",
-    "title: Notes app",
+    "field_text: Sample note",
     "count: 3",
     "draft: true",
     "tags: [phase-0, editor]",
@@ -213,7 +213,7 @@ describe("properties", () => {
   it("reads the YAML people write for properties", () => {
     const fm = readFrontMatter(doc)!;
     expect(fm.properties.map((p) => [p.key, p.kind])).toEqual([
-      ["title", "text"],
+      ["field_text", "text"],
       ["count", "number"],
       ["draft", "bool"],
       ["tags", "list"],

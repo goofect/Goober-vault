@@ -388,6 +388,101 @@ Rust: `SchemaState` is an enum with `#[serde(rename_all = "snake_case")]`, `Sche
 has a `severity` enum with the same attribute, and `SchemaStatus` and `SchemaOutcome`
 (`#[serde(tag = "outcome", rename_all = "snake_case")]`) mirror the TS field for field.
 
+## Stage 3 Host API — implemented
+
+The renderer can query indexed notes or blocks with typed filters. It sends schema formula
+IDs, never formula text or SQL. The core reads formulas from the matched note schema and
+returns values with per-cell diagnostics. Formula errors produce `null` for that cell and
+do not fail the page.
+
+The Host surface is implemented in Rust and uses typed query requests. Formulas are
+bounded and return per-cell diagnostics. Saved views are loaded from `.notes-app/views/`,
+run through the index query path, and write back only through the revision-checked
+property patcher. D27's proposed second inheritance axis remains deferred.
+
+```ts
+type QueryRequest = {
+  scope: "notes" | "blocks";
+  filters: QueryFilter[];
+  formula_ids: string[];             // schema field keys
+  cursor: string | null;             // last row's entity_id from the previous page
+  page_size: number;                 // 1..=1000
+  today: string;                     // local date, YYYY-MM-DD, used by today()
+};
+
+type QueryFilter = {
+  property: string;
+  operator: "equal" | "not_equal" | "less" | "less_equal" | "greater" |
+            "greater_equal" | "contains" | "is_null" | "is_not_null";
+  value: unknown | null;             // null only for is_null/is_not_null
+};
+
+type QueryRow = {
+  entity_id: string;                 // note path for notes; block ID for blocks
+  note: string;
+  block_id: string | null;
+  kind: string | null;
+  properties: EffectiveProperty[];
+  formulas: Record<string, FormulaResult>;
+};
+
+type FormulaResult = {
+  value: FormulaValue;               // tagged union: null, bool, number, text, date
+  diagnostics: FormulaDiagnostic[];  // severity: info | warning
+};
+
+type QuerySubscription = {
+  subscription_id: string;
+  initial: QueryPage;
+};
+
+type QueryDelta = {
+  subscription_id: string;
+  added: QueryRow[];
+  changed: QueryRow[];
+  removed: string[];                 // entity IDs
+};
+```
+
+| Name | Input | Output | Errors | Guarantee |
+| --- | --- | --- | --- | --- |
+| Query one page | `QueryRequest` | `QueryPage` | `invalid_query` for malformed limits or filters | Typed filters and formula IDs only; formula diagnostics stay with each cell. |
+| Subscribe to a query | `QueryRequest` | `QuerySubscription`; later `query_updated` events | `invalid_query` for malformed limits or filters | Registration and initial results share one publication point. |
+| Stop query updates | subscription ID | `boolean` | None | Returns false when already removed. |
+| Rank link suggestions | current note, field, text, limit | `LinkSuggestion[]` | Missing current note returns `not_a_note` | `disambiguate_by` only changes completion ranking; existing links resolve unchanged. |
+| List saved views | None | `SavedViewRegistry` with valid specs and file diagnostics | Unreadable directory returns a diagnostic | Invalid specs never stop the vault from opening. |
+| Read a saved view | ID | `SavedViewDocument { view, hash }` | Missing or invalid ID returns `invalid_query` | Hash identifies the exact bytes used for an update check. |
+| Validate a saved view | `SavedViewSpec` | `SavedViewValidation` | Validation errors are returned in the result | Validation writes nothing. |
+| Save a saved view | `SavedViewSaveRequest` | `SavedViewDocument` | `stale_plan` on create/update hash conflict | Creates without replacement or atomically replaces only the revision the caller read. |
+| Run a saved view | `SavedViewRequest` | `SavedViewResult` with a page, groups, and declared relation edges | Invalid view, stale cursor, or bad page size returns `invalid_query` | Expressions compile in Rust; SQL is never accepted from the renderer. |
+| Apply a view write-back | `SavedViewWriteBack` | `SaveOutcome` | Stale note revision returns `conflict`; undeclared action returns `invalid_query` | Drop and connect edits use the revision-checked property patcher. |
+
+Filters use effective properties for blocks (including inherited values) and note properties
+for notes. Missing values only match `is_null`; ordinary comparisons keep rows only when
+the comparison is true. `contains` checks string substrings or list elements. Formula
+diagnostics stay attached to their result cell; empty task progress is `null` with an info
+diagnostic. The supported formulas include property references, arithmetic and comparisons,
+`if`, `coalesce`, `min`, `max`, `today()`, `days_between`, task rollups, backlink counts,
+relation in-degree, declared-predicate closure collections, and bounded collection filters.
+The `relational_children` mapping remains an audit question because the roadmap defines it
+using a predicate name while D25 forbids naming that predicate in core code.
+
+Declared inverse and symmetric predicates project virtual relation properties using
+their configured names. Their origin is `virtual`; no Markdown is rewritten to store
+reciprocal links.
+
+`querySubscribe` returns the initial page and registers that exact page for deltas. A row is
+added or removed when it enters or leaves the filtered page; a changed row includes updated
+properties or formula results. Deltas are sent only after the index and vault snapshot have
+published together. Subscriptions belong to one open vault session and are discarded when
+that session closes. The Host supplies its local date for each request; callers should
+refresh a subscription at local midnight if a displayed formula uses `today()`.
+Malformed limits or filter/value combinations return HostError `invalid_query`.
+
+Rust exports `QueryRequest`, `QueryFilter`, `QueryPage`, `QueryRow`, `QuerySubscription`,
+`QueryDelta`, `FormulaValue`, `FormulaResult`, `FormulaDiagnostic`, and `FormulaSeverity` to
+the generated bindings. No raw SQL or formula source crosses the Host API.
+
 ## Stage 2 source-edit Host API — implemented
 
 | Name | Input | Output | Errors | Guarantee |
@@ -399,7 +494,7 @@ has a `severity` enum with the same attribute, and `SchemaStatus` and `SchemaOut
 
 | Name | Input | Output | Errors | Guarantee |
 | --- | --- | --- | --- | --- |
-| `propertyInspector` | Note path, optional cursor line, optional file/block scope | Revision, selected scope, breadcrumb, schema fields, effective properties, diagnostics | Missing note or a block outside the note returns a typed host error | The revision and indexed property rows describe the same published index snapshot. |
+| `propertyInspector` | Note path, optional cursor line, optional file/block scope, local date | Revision, selected scope, breadcrumb, schema fields, effective and derived properties, diagnostics | Missing note or a block outside the note returns a typed host error | The revision and indexed property rows describe the same published index snapshot. |
 | `propertyPatch` | Note path, base revision, file/block scope, declared field key, add/set/remove patch | `SaveOutcome` | Stale revision returns `conflict`; duplicate values or unsafe spans return `unsafe_patch` | Edits only the requested scope through a revision-checked patch; schema diagnostics never reject the save. |
 | `propertyPromote` | Note path, base revision, scope, field key, expected app-property heads | `SaveOutcome` | Stale note or catalog heads return conflict; a missing app value returns a catalog error | Markdown is saved before the app value is retired; if retirement fails, the copied Markdown value remains and the catalog value is retained for recovery. |
 | `propertyDemote` | Note path, base revision, scope, field key, expected app-property heads | `SaveOutcome` | Stale note or catalog heads return conflict; duplicate or missing Markdown values return `unsafe_patch` | The app value is recorded before Markdown is removed; if the Markdown patch fails, the app value remains available for recovery. |

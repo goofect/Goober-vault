@@ -25,12 +25,12 @@ const snapshot = {
     { target, label: "list_item · 8" },
   ],
   fields: [
-    { key: "title", value_type: "text", enum_values: [], minimum: null, maximum: null, storage: "markdown", placement: "inline", widget: null },
-    { key: "score", value_type: "number", enum_values: [], minimum: 1, maximum: 5, storage: "markdown", placement: "inline", widget: null },
+    { key: "field_text", value_type: "text", enum_values: [], minimum: null, maximum: null, storage: "markdown", placement: "inline", widget: null },
+    { key: "fixture_field", value_type: "number", enum_values: [], minimum: 1, maximum: 5, storage: "markdown", placement: "inline", widget: null },
   ],
   properties: [
-    { key: "title", value_type: "text", value: "Local", source_block_id: "b2", origin: "line", inheritance_depth: 0, conflicted: false, diagnostics: [] },
-    { key: "score", value_type: "number", value: 3, source_block_id: "b1", origin: "line", inheritance_depth: 1, conflicted: false, diagnostics: [] },
+    { key: "field_text", value_type: "text", value: "Local", source_block_id: "b2", origin: "line", inheritance_depth: 0, conflicted: false, diagnostics: [] },
+    { key: "fixture_field", value_type: "number", value: 3, source_block_id: "b1", origin: "line", inheritance_depth: 1, conflicted: false, diagnostics: [] },
   ],
   diagnostics: [],
 };
@@ -63,7 +63,7 @@ describe("PropertyInspector", () => {
     expect(nav.textContent).toContain("Heading");
     const inherited = root.querySelector(".property-inspector-inherited") as HTMLDetailsElement;
     expect(inherited.open).toBe(false);
-    expect(inherited.textContent).toContain("score");
+    expect(inherited.textContent).toContain("fixture_field");
     expect(inherited.textContent).toContain("Heading");
     expect(root.querySelectorAll(".property-inspector-add")).toHaveLength(1);
   });
@@ -71,21 +71,21 @@ describe("PropertyInspector", () => {
   it("adds a declared field through the revision-checked patcher", async () => {
     await mount();
     const add = root.querySelector<HTMLSelectElement>('[aria-label="Add property"]')!;
-    add.value = "score";
+    add.value = "fixture_field";
     add.dispatchEvent(new Event("change", { bubbles: true }));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(host.propertyPatch).toHaveBeenCalledWith(
       "A.md",
       revision,
       target,
-      "score",
+      "fixture_field",
       { kind: "add", value: 3 },
     );
   });
 
   it("disables controls while the editor has unsaved changes", async () => {
     await mount(true);
-    expect(root.querySelector<HTMLInputElement>('[aria-label="title"]')!.disabled).toBe(true);
+    expect(root.querySelector<HTMLInputElement>('[aria-label="field_text"]')!.disabled).toBe(true);
     expect(root.querySelector<HTMLSelectElement>('[aria-label="Add property"]')!.disabled).toBe(true);
     expect(host.propertyPatch).not.toHaveBeenCalled();
   });
