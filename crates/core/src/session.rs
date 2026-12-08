@@ -644,6 +644,13 @@ impl Shared {
         };
         let mut attempt = 0;
         let mut old = None;
+        // D69: the in-memory index uses SQLite's shared cache, where a read that meets the
+        // updater's write fails at once with SQLITE_LOCKED (a busy timeout does not
+        // apply). So readers wait instead: the updater holds the publish lock and the
+        // reader for the whole write, taken in the order readers take them.
+        let mut memory_gate = self
+            .read_only
+            .then(|| (self.published.write().unwrap(), self.reader.lock().unwrap()));
         let report = loop {
             // The index commit and the vault snapshot swap happen together, under the
             // write side of `published`: a reader holding the read side sees both before
@@ -654,7 +661,9 @@ impl Shared {
                 index.prepare_sync_with_catalog(&new, scope, &self.catalog)
             }
             .and_then(|pending| {
-                let _publish = self.published.write().unwrap();
+                let _publish = memory_gate
+                    .is_none()
+                    .then(|| self.published.write().unwrap());
                 let report = pending.commit()?;
                 old = Some(std::mem::replace(
                     &mut *self.vault.write().unwrap(),
@@ -668,6 +677,7 @@ impl Shared {
                     std::thread::sleep(Duration::from_millis(100 * attempt as u64));
                 }
                 Err(e) => {
+                    drop(memory_gate.take());
                     // Try again from scratch on the next pass.
                     self.needs_reconcile.store(true, Ordering::SeqCst);
                     *self.hydration_diagnostics.lock().unwrap() = new
@@ -696,6 +706,7 @@ impl Shared {
                 Ok(r) => break r,
             }
         };
+        drop(memory_gate);
         self.hydration_diagnostics.lock().unwrap().clear();
         *self.last_report.lock().unwrap() = Some(report.clone());
         let mut identity_reviews_changed = false;
