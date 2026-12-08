@@ -75,14 +75,14 @@ export const host = {
   async vaultOpen(
     path: string,
     options: { duplicate?: "copy" | "move"; readOnly?: boolean } = {},
-  ): Promise<{ info: VaultInfo; readOnly: boolean }> {
+  ): Promise<{ info: VaultInfo; vaultKey: string; readOnly: boolean }> {
     const opened = await invoke<OpenedVault>("vault_open", {
       path,
       duplicate: options.duplicate ?? null,
       readOnly: options.readOnly ?? false,
     });
     adopt(opened.generation);
-    return { info: opened.info, readOnly: opened.read_only };
+    return { info: opened.info, vaultKey: opened.vault_key, readOnly: opened.read_only };
   },
   /** Tree, totals and diagnostics, read together from one vault session. */
   vaultSnapshot: () => read<VaultSnapshot>("vault_snapshot"),

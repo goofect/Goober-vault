@@ -18,12 +18,12 @@ tree on 2026-12-07.
 | Roadmap requirement | Where it lives now (or “missing”) | Status |
 | --- | --- | --- |
 | 7.2 CodeMirror 6 with `@lezer/markdown`; Markdown text is the document. | `app/src/features/editor/extensions.ts`, `markdownSyntax.ts` | ok |
-| 7.2 One canonical source session per note, keyed by the vault ID and the note's catalog entity ID (D52, D67); a not-yet-indexed file uses vault ID plus path until its ID is minted; revision, ChangeSet stream and shared undo owned by the session; per-view selection and viewport. | `session.ts::EditorSession` is one per pane, keyed by path; `history()` is per `EditorView` | missing |
-| 7.2 An in-app rename keeps the session through the identity transition; an external rename detaches it, keeps its draft, and shows the file as missing until the relink is confirmed (5.1). | Editor follows in-app renames by path (`onPathChange`); external renames reload or conflict by path | missing |
+| 7.2 One canonical source session per note, keyed by the vault ID and the note's catalog entity ID (D52, D67); a not-yet-indexed file uses vault ID plus path until its ID is minted; revision, ChangeSet stream and shared undo owned by the session; per-view selection and viewport. | `registry.ts::acquireSession` keys by `vaultKey + path` until D52; `EditorSession` owns revision, exact edits, LiveSync and the only `history()` state; attached views have no history and retain independent selections | ok |
+| 7.2 An in-app rename keeps the session through the identity transition; an external rename detaches it, keeps its draft, and shows the file as missing until the relink is confirmed (5.1). | Core `FileRenamed.in_app` distinguishes app moves from external moves; the registry rekeys app moves, and external moves leave the session at its old path in a removed conflict | ok |
 | 7.2 Transclusion edits save the target note with its own revision. | Embeds render static HTML from `embed_load` → `render_note`; not editable | missing |
-| 7.2 ChangeSets tagged with source note and origin (for W7). | missing | missing |
-| 7.2 Core `LiveDoc` per open session, fed through `SourceOffsetMap`, Comrak reparse, ranges tagged with the session revision. | `source_offset.rs::SourceOffsetMap` and `apply_editor_batches` exist; no `LiveDoc`, no live-parse command | partial |
-| 7.2, D44 Debounced `LiveDoc` (~150 ms idle), coalesced ChangeSets; buffer chosen in the spike with LF/CRLF/lone-CR rules and cheap UTF-8↔UTF-16. | `SourceOffsetMap` already handles all three terminators and UTF-16 offsets; no rope | partial |
+| 7.2 ChangeSets tagged with source note and origin (for W7). | The canonical session annotates editor transactions with source path and origin; peer view transactions carry the same annotation | ok |
+| 7.2 Core `LiveDoc` per open session, fed through `SourceOffsetMap`, Comrak reparse, ranges tagged with the session revision. | `crates/core/src/live.rs`, `VaultSession::live_*`, Tauri `live_*`, and `features/editor/liveSync.ts` | ok |
+| 7.2, D44 Debounced `LiveDoc` (~150 ms idle), coalesced ChangeSets; buffer chosen in the spike with LF/CRLF/lone-CR rules and cheap UTF-8↔UTF-16. | `SourceOffsetMap` handles all three terminators and UTF-16 offsets; `LiveSync` coalesces at 150 ms; no rope | ok |
 | 7.3 Block embeds `![[Note#^id]]` and `![[#^id]]`, resolved by ID through aliases, sliced from the target's session; slice bounds mapped through edits; re-resolve on move. | Whole-note embeds only; no slicing or block-ID resolution in `embed_load` | missing |
 | 7.3, D16 Split rejection with Comrak WASM (or IPC with optimistic apply and revert). | missing | missing |
 | 7.3, D7 Mirrors mount near the viewport; static-until-focus is proposed and spike-gated. | missing | missing |
@@ -126,7 +126,7 @@ so the spec needs no change.
 | Step | State |
 | --- | --- |
 | 1. Core `LiveDoc` | Done. `crates/core/src/live.rs`: exact-byte apply through `SourceOffsetMap`, full Comrak reparse, block ranges in editor UTF-16 with anchors, heading levels and section ends, and stale revisions refused. Exposed through `VaultSession::live_{open,edit,parse,close}` and Tauri `live_*`. `features/editor/liveSync.ts` debounces 150 ms, coalesces batches, keeps one request in flight, and drops stale answers; `EditorSession` feeds it. Nothing consumes the ranges yet (steps 2 and 4 will). |
-| 2. Session store | Not started. |
+| 2. Session store | Done. `registry.ts::acquireSession` leases one session by vault key plus path (D52 fallback); canonical `EditorState` owns history, revision, autosave, draft close handling and `LiveSync`; views apply shared transactions without history and keep independent selections. `FileRenamed.in_app` rekeys app moves and external moves detach at the old path. Checks passed: Rust fmt, clippy, workspace tests; app typecheck, spike typecheck, app tests; Host bindings regenerated and the binding consistency test passed. |
 | 3. Decorations | Not started. |
 | 4. Block embeds and mirrors | Not started. |
 | 5. External changes and undo | Not started. |

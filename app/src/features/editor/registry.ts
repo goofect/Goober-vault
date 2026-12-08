@@ -8,6 +8,13 @@ import type { VaultEvent } from "../../host/types";
 import { type DraftStore, hostDrafts } from "./contract";
 import type { EditorSession } from "./session";
 
+interface Entry {
+  session: EditorSession;
+  refs: number;
+  onLastRelease: (session: EditorSession) => Promise<void> | void;
+}
+
+const sessions = new Map<string, Entry>();
 const live = new Set<EditorSession>();
 const closing = new Set<Promise<unknown>>();
 let drafts: DraftStore = hostDrafts;
@@ -15,15 +22,46 @@ let drafts: DraftStore = hostDrafts;
 /** Parked notes by vault root and path; the text, or null while it is only in the store. */
 const [parked, setParked] = createSignal<ReadonlyMap<string, string | null>>(new Map());
 const key = (scope: string, path: string) => `${scope}\u0000${path}`;
+const sessionKey = (vaultKey: string, path: string) => JSON.stringify([vaultKey, path]);
 
 /** Replaces the host's draft store; for tests. */
 export function useDraftStore(store: DraftStore): void {
   drafts = store;
 }
 
-export function registerSession(s: EditorSession): () => void {
-  live.add(s);
-  return () => live.delete(s);
+/** Acquires the one canonical session for this vault and note path. */
+export function acquireSession(
+  vaultKey: string,
+  path: string,
+  create: () => EditorSession,
+  onLastRelease: (session: EditorSession) => Promise<void> | void,
+): { session: EditorSession; created: boolean; release: () => void } {
+  const k = sessionKey(vaultKey, path);
+  let entry = sessions.get(k);
+  const created = !entry;
+  if (!entry) {
+    const session = create();
+    entry = { session, refs: 0, onLastRelease };
+    sessions.set(k, entry);
+    live.add(session);
+  }
+  entry.refs++;
+  let released = false;
+  return {
+    session: entry.session,
+    created,
+    release() {
+      if (released) return;
+      released = true;
+      const current = sessions.get(entry!.session.registryKey);
+      if (current !== entry) return;
+      entry!.refs--;
+      if (entry!.refs > 0) return;
+      sessions.delete(entry!.session.registryKey);
+      live.delete(entry!.session);
+      trackClosing(Promise.resolve().then(() => entry!.onLastRelease(entry!.session)));
+    },
+  };
 }
 
 /** Keeps a closing editor's last save visible to flushEditors() until it settles. */
@@ -37,7 +75,18 @@ export function trackClosing(p: Promise<unknown>): void {
 
 /** Forward every vault event here; each open editor picks out its own note's events. */
 export function dispatchToEditors(e: VaultEvent): void {
-  for (const s of live) void s.handleEvent(e);
+  for (const s of live) {
+    const before = s.registryKey;
+    void s.handleEvent(e);
+    const after = s.registryKey;
+    if (before !== after) {
+      const entry = sessions.get(before);
+      if (entry?.session === s) {
+        sessions.delete(before);
+        sessions.set(after, entry);
+      }
+    }
+  }
 }
 
 /** Saves every open editor now and waits for every save, including those of editors

@@ -97,16 +97,21 @@ class FakeBuffer implements EditorBuffer {
   getText() { return this.text; }
   replaceText(t: string, sep: string) { this.text = editorTextOf(t); this.separator = sep; }
   setReadOnly(ro: boolean) { this.readOnly = ro; }
+  applyEdits(edits: SourceEdit[]) {
+    for (const edit of [...edits].sort((a, b) => b.from - a.from)) {
+      this.text = this.text.slice(0, edit.from) + edit.insert + this.text.slice(edit.to);
+    }
+  }
   type(t: string) {
     const from = this.text.length;
     this.text += t;
-    this.session().noteEdit([{ from, to: from, insert: t }]);
+    this.session().noteEdit([{ from, to: from, insert: t }], this);
   }
   apply(edits: SourceEdit[]) {
     for (const edit of [...edits].sort((a, b) => b.from - a.from)) {
       this.text = this.text.slice(0, edit.from) + edit.insert + this.text.slice(edit.to);
     }
-    this.session().noteEdit(edits);
+    this.session().noteEdit(edits, this);
   }
 }
 
@@ -114,7 +119,8 @@ function setup() {
   const disk = new FakeDisk();
   let s!: EditorSession;
   const buf = new FakeBuffer(() => s);
-  s = new EditorSession("Note.md", disk, buf, 1000);
+  s = new EditorSession("vault-a", "Note.md", disk, 1000);
+  s.attachBuffer(buf);
   return { disk, buf, s };
 }
 
@@ -228,13 +234,45 @@ describe("EditorSession", () => {
   it("follows renames and reports deletions without dropping text", async () => {
     const { disk, buf, s } = setup();
     await s.load();
-    await s.handleEvent({ type: "file_renamed", from: "Note.md", to: "Moved.md" });
+    await s.handleEvent({ type: "file_renamed", from: "Note.md", to: "Moved.md", in_app: true });
     expect(s.path()).toBe("Moved.md");
     buf.type(" kept");
     disk.missing = true;
     await s.save();
     expect(s.status()).toMatchObject({ kind: "conflict", reason: "removed" });
     expect(buf.text).toBe("hello kept");
+  });
+
+  it("detaches an external rename and retains the old path as a removed conflict", async () => {
+    const { buf, s } = setup();
+    await s.load();
+    buf.type(" mine");
+    await s.handleEvent({ type: "file_renamed", from: "Note.md", to: "Moved.md", in_app: false });
+    expect(s.path()).toBe("Note.md");
+    expect(s.status()).toMatchObject({ kind: "conflict", reason: "removed" });
+    expect(buf.text).toBe("hello mine");
+  });
+
+  it("shares edits and undo history across attached buffers", async () => {
+    const disk = new FakeDisk();
+    let s!: EditorSession;
+    const first = new FakeBuffer(() => s);
+    const second = new FakeBuffer(() => s);
+    s = new EditorSession("vault-a", "Note.md", disk, 1000);
+    s.attachBuffer(first);
+    s.attachBuffer(second);
+    await s.load();
+
+    first.type("!");
+    expect(first.text).toBe("hello!");
+    expect(second.text).toBe("hello!");
+    expect(s.text).toBe("hello!");
+    expect(s.undo()).toBe(true);
+    expect(first.text).toBe("hello");
+    expect(second.text).toBe("hello");
+    expect(s.redo()).toBe(true);
+    expect(first.text).toBe("hello!");
+    expect(second.text).toBe("hello!");
   });
 
   it("asks the disk when a save fails with an error that does not say the file is gone", async () => {
@@ -271,7 +309,7 @@ describe("EditorSession", () => {
     const { disk, buf, s } = setup();
     disk.text = "\uFEFFa\r\nb\r\nc\nd\re";
     await s.load();
-    expect(buf.separator).toBe("\n");
+    expect(buf.separator).toBe("\r\n");
     expect(buf.text).toBe("a\nb\nc\nd\ne");
     expect(s.status().kind).toBe("clean");
     expect(disk.saves).toEqual([]);

@@ -114,6 +114,8 @@ function parsers(large: string) {
 
 const hooks = {
   onEdit: () => {},
+  undo: () => false,
+  redo: () => false,
   onSave: () => {},
   onBlur: () => {},
   onFollowLink: () => {},

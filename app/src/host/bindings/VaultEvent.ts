@@ -11,4 +11,9 @@ import type { VaultInfo } from "./VaultInfo";
  * Everything the UI is told about the vault. Typed domain events only: no SQL, no
  * query subscriptions.
  */
-export type VaultEvent = { "type": "opened", info: VaultInfo, index_rebuilt: string | null, } | { "type": "file_created", path: string, } | { "type": "file_changed", path: string, revision: Revision, } | { "type": "file_removed", path: string, } | { "type": "file_renamed", from: string, to: string, } | { "type": "note_saved", path: string, revision: Revision, } | { "type": "identity_review_updated", reviews: Array<IdentityReview>, } | { "type": "catalog_sync_updated", state: CatalogSyncState, } | { "type": "schema_status_updated", statuses: Array<SchemaStatus>, } | { "type": "query_updated", delta: QueryDelta, } | { "type": "block_move_updated", report: BlockMoveReport, } | { "type": "index_updated", added: number, changed: number, removed: number, renamed: number, full: boolean, ms: number, } | { "type": "diagnostics_changed", count: number, } | { "type": "index_failed", message: string, };
+export type VaultEvent = { "type": "opened", info: VaultInfo, index_rebuilt: string | null, } | { "type": "file_created", path: string, } | { "type": "file_changed", path: string, revision: Revision, } | { "type": "file_removed", path: string, } | { "type": "file_renamed", from: string, to: string,
+/**
+ * True when the rename was requested through this app. External moves detach
+ * editor sessions and keep their drafts at the old path.
+ */
+in_app: boolean, } | { "type": "note_saved", path: string, revision: Revision, } | { "type": "identity_review_updated", reviews: Array<IdentityReview>, } | { "type": "catalog_sync_updated", state: CatalogSyncState, } | { "type": "schema_status_updated", statuses: Array<SchemaStatus>, } | { "type": "query_updated", delta: QueryDelta, } | { "type": "block_move_updated", report: BlockMoveReport, } | { "type": "index_updated", added: number, changed: number, removed: number, renamed: number, full: boolean, ms: number, } | { "type": "diagnostics_changed", count: number, } | { "type": "index_failed", message: string, };

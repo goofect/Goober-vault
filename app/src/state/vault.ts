@@ -15,6 +15,7 @@ const hitKey = (h: Hit) => `${h.kind}:${h.path}:${h.line ?? ""}`;
 
 interface State {
   info: VaultInfo | null;
+  vaultKey: string | null;
   entries: TreeEntry[];
   diagnostics: Diagnostic[];
   // Tree state is keyed by path. Entry ids are positions in the latest walk and shift
@@ -39,6 +40,7 @@ interface State {
 
 export const [state, setState] = createStore<State>({
   info: null,
+  vaultKey: null,
   entries: [],
   diagnostics: [],
   expanded: {},
@@ -86,7 +88,7 @@ let folderPickerOffered = false;
 async function openAnswering(
   path: string,
   duplicate?: "copy" | "move",
-): Promise<{ info: VaultInfo; readOnly: boolean } | null> {
+): Promise<{ info: VaultInfo; vaultKey: string; readOnly: boolean } | null> {
   try {
     return await host.vaultOpen(path, { duplicate });
   } catch (e) {
@@ -153,8 +155,8 @@ export async function openFolder(path: string) {
     await vaultLifecycle().beforeSwitch();
     const opened = await openAnswering(path);
     if (!opened) return;
-    const { info, readOnly } = opened;
-    setState("readOnly", readOnly);
+    const { info, vaultKey, readOnly } = opened;
+    setState({ vaultKey, readOnly });
     await refreshVaultSnapshot();
     void vaultLifecycle().opened(info.root).catch(showError);
     batch(() => {
