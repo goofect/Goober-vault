@@ -2,6 +2,7 @@
 import { CompletionContext } from "@codemirror/autocomplete";
 import { EditorState } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
+import type { EditorView } from "@codemirror/view";
 import { linkSource, type Suggestions, tagSource } from "./completion";
 
 const index: Suggestions = {
@@ -15,7 +16,7 @@ const index: Suggestions = {
 };
 
 function at(text: string, explicit = false) {
-  const state = EditorState.create({ doc: text });
+  const state = EditorState.create({ doc: text, selection: { anchor: text.length } });
   return new CompletionContext(state, text.length, explicit);
 }
 
@@ -36,6 +37,32 @@ describe("suggestions", () => {
     const b = (await linkSource(index)(at("[[Fixture#^")))!;
     expect(b.options.map((o) => o.label)).toEqual(["^b1"]);
     expect(await linkSource(index)(at("[[Unknown#"))).toBeNull();
+  });
+
+  it("creates a portable anchor before inserting a link to an unanchored block", async () => {
+    const makePortable = async () => ({ anchor: "portable", sourceAfter: "![[]]" });
+    const source: Suggestions = {
+      ...index,
+      anchors: async () => ({
+        path: "Target.md",
+        headings: [],
+        blocks: [{ id: "", blockId: "block-1", line: 3, portable: false }],
+      }),
+      makePortable,
+    };
+    const context = at("![[Target#^");
+    const result = (await linkSource(source)(context))!;
+    expect(result.options[0]?.label).toBe("Block at line 3");
+    const state = context.state;
+    const fakeView = {
+      state,
+      dispatch(spec: Parameters<EditorState["update"]>[0]) { fakeView.state = fakeView.state.update(spec).state; },
+    };
+    const view = fakeView as unknown as EditorView;
+    const apply = result.options[0]!.apply as (view: EditorView, completion: never, from: number, to: number) => void;
+    apply(view, undefined as never, result.from, context.pos);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(view.state.doc.toString()).toBe("![[Target#^portable]]");
   });
 
   it("offers tags after # once a letter is typed, not inside words", async () => {

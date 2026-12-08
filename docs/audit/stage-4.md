@@ -20,14 +20,14 @@ tree on 2026-12-07.
 | 7.2 CodeMirror 6 with `@lezer/markdown`; Markdown text is the document. | `app/src/features/editor/extensions.ts`, `markdownSyntax.ts` | ok |
 | 7.2 One canonical source session per note, keyed by the vault ID and the note's catalog entity ID (D52, D67); a not-yet-indexed file uses vault ID plus path until its ID is minted; revision, ChangeSet stream and shared undo owned by the session; per-view selection and viewport. | `registry.ts::acquireSession` keys by `vaultKey + path` until D52; `EditorSession` owns revision, exact edits, LiveSync and the only `history()` state; attached views have no history and retain independent selections | ok |
 | 7.2 An in-app rename keeps the session through the identity transition; an external rename detaches it, keeps its draft, and shows the file as missing until the relink is confirmed (5.1). | Core `FileRenamed.in_app` distinguishes app moves from external moves; the registry rekeys app moves, and external moves leave the session at its old path in a removed conflict | ok |
-| 7.2 Transclusion edits save the target note with its own revision. | Embeds render static HTML from `embed_load` → `render_note`; not editable | missing |
+| 7.2 Transclusion edits save the target note with its own revision. | Each mirror acquires the target's canonical `EditorSession`; edits enter its shared history and revision-checked save queue | ok |
 | 7.2 ChangeSets tagged with source note and origin (for W7). | The canonical session annotates editor transactions with source path and origin; peer view transactions carry the same annotation | ok |
 | 7.2 Core `LiveDoc` per open session, fed through `SourceOffsetMap`, Comrak reparse, ranges tagged with the session revision. | `crates/core/src/live.rs`, `VaultSession::live_*`, Tauri `live_*`, and `features/editor/liveSync.ts` | ok |
 | 7.2, D44 Debounced `LiveDoc` (~150 ms idle), coalesced ChangeSets; buffer chosen in the spike with LF/CRLF/lone-CR rules and cheap UTF-8↔UTF-16. | `SourceOffsetMap` handles all three terminators and UTF-16 offsets; `LiveSync` coalesces at 150 ms; no rope | ok |
-| 7.3 Block embeds `![[Note#^id]]` and `![[#^id]]`, resolved by ID through aliases, sliced from the target's session; slice bounds mapped through edits; re-resolve on move. | Whole-note embeds only; no slicing or block-ID resolution in `embed_load` | missing |
-| 7.3, D16 Split rejection with Comrak WASM (or IPC with optimistic apply and revert). | missing | missing |
-| 7.3, D7 Mirrors mount near the viewport; static-until-focus is proposed and spike-gated. | missing | missing |
-| 7.4 Path-scoped ancestor set; cycle placeholder; siblings independent. | missing | missing |
+| 7.3 Block embeds `![[Note#^id]]` and `![[#^id]]`, resolved by ID through aliases, sliced from the target's session; slice bounds mapped through edits; re-resolve on move. | `embed_load` resolves block identities through catalog aliases and returns portable anchor/heading hints; the mirror resolves current ranges from the target session's `LiveParse` | ok |
+| 7.3, D16 Split rejection with Comrak WASM (or IPC with optimistic apply and revert). | Synchronous CodeMirror change filter calls the Comrak WASM validator; rejected edits explain how to open the source or embed its section | ok |
+| 7.3, D7 Mirrors mount near the viewport; static-until-focus is proposed and spike-gated. | Sanitized static render remains outside a 300 px viewport margin; live mirrors mount within it and unmount when they leave; no mirror-count cap | ok |
+| 7.4 Path-scoped ancestor set; cycle placeholder; siblings independent. | Each nested mirror receives a copied path set; re-entry shows a cycle placeholder | ok |
 | 7.5, D6 Markers hidden except on lines touched by a selection range; line styling independent of the cursor. | `livePreview.ts` reveals syntax per touched line; heading/list/callout line styling does not depend on selection | ok |
 | 7.5 Rebuild only for changed ranges in the visible viewport. | `livePreviewPlugin` maps existing ranges, rebuilds changed and selection-touched lines in the viewport, and refreshes the viewport on scroll | ok |
 | 7.5 Block and multi-line decorations (embeds, images, math, tables, folds) from a `StateField`, never a `ViewPlugin`. | `livePreview.ts` owns layout and multiline StateFields; `blocks.ts` owns tables/properties/math blocks; `codeFolding()` provides the fold field | ok |
@@ -128,7 +128,7 @@ so the spec needs no change.
 | 1. Core `LiveDoc` | Done. `crates/core/src/live.rs`: exact-byte apply through `SourceOffsetMap`, full Comrak reparse, block ranges in editor UTF-16 with anchors, heading levels and section ends, and stale revisions refused. Exposed through `VaultSession::live_{open,edit,parse,close}` and Tauri `live_*`. `features/editor/liveSync.ts` debounces 150 ms, coalesces batches, keeps one request in flight, and drops stale answers; `EditorSession` feeds it. Nothing consumes the ranges yet (steps 2 and 4 will). |
 | 2. Session store | Done. `registry.ts::acquireSession` leases one session by vault key plus path (D52 fallback); canonical `EditorState` owns history, revision, autosave, draft close handling and `LiveSync`; views apply shared transactions without history and keep independent selections. `FileRenamed.in_app` rekeys app moves and external moves detach at the old path. Checks passed: Rust fmt, clippy, workspace tests; app typecheck, spike typecheck, app tests; Host bindings regenerated and the binding consistency test passed. |
 | 3. Decorations | Done. `livePreview.ts` splits layout and multiline StateFields from viewport-bounded inline decorations; hidden replacements are atomic; `blocks.ts` defers block changes during composition; `codeFolding()` installs the fold StateField. D6 now reveals markers on every touched line while line styling stays fixed. Checks passed: Rust fmt, clippy, workspace tests; app typecheck, spike typecheck and 117 app tests. |
-| 4. Block embeds and mirrors | Not started. |
+| 4. Block embeds and mirrors | Done. Embed completion reuses an authored anchor or writes one through the revision-checked Host command. The Host resolves block IDs through catalog aliases and returns identity hints, never reusable offsets; mirrors bind to the target session and use only its current `LiveParse` ranges. Slice changes map through full-note UTF-16 coordinates and boundary edits freeze until identity re-resolution. Comrak split validation is synchronous WASM. Static output is replaced by a live editor only within 300 px of the viewport; cycle sets are path-scoped. Clean checkouts generate ignored `app/public/generated/comrak-wasm/` via npm predev/prebuild/pretest. Checks passed: Rust fmt, clippy, workspace tests; Host binding test; app and spike typecheck, 124 app tests, native and actual WASM validation, production frontend build. |
 | 5. External changes and undo | Not started. |
 | 6. §10 editor tests | Not started. |
 
@@ -139,6 +139,11 @@ The macOS run is recorded in `docs/spikes/stage-4-editor.md`:
 - The correctness rows pass in jsdom and in WKWebView.
 - The IME rows are partial: simulated only.
 - Windows and Linux are not run.
+
+Build progress through Step 4 is committed. The compiled WASM runtime check covers
+paragraphs, split paragraphs, lists, lazy list continuation, tables, nested lists, code
+fences, and front matter. The real IME check and Windows/Linux runs remain manual
+platform checks.
 
 The gate review (step 2) has these inputs:
 - **D16:** WASM, which needs `'wasm-unsafe-eval'` in the CSP, or IPC.

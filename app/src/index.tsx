@@ -4,6 +4,7 @@ import { installKeys } from "./commands";
 import { host } from "./host";
 import { handleCatalogEvent, loadCatalog, resetCatalog } from "./features/catalog";
 import { dispatchToEditors, flushEditors, loadDrafts } from "./features/editor";
+import { loadSplitCheck } from "./features/editor/splitCheck";
 import { setVaultLifecycle } from "./state/lifecycle";
 import { handleVaultEvent, reopenLastFolder } from "./state/vault";
 import "./styles/index.css";
@@ -22,7 +23,8 @@ setVaultLifecycle({
 });
 
 installKeys();
-render(() => <App />, document.getElementById("root")!);
+const root = document.getElementById("root")!;
+void loadSplitCheck().then(() => render(() => <App />, root));
 
 // Close the startup timer after the first frame is actually painted.
 requestAnimationFrame(() =>

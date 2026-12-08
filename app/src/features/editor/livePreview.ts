@@ -28,12 +28,21 @@ export interface EmbedContent {
   html: string | null;
   /** 1-based line of the `#heading` or `#^block` named, if any. */
   line: number | null;
+  blockId?: string | null;
+  anchor?: string | null;
+  headingPath?: string | null;
+  ambiguous?: boolean;
+  fragmentMissing?: boolean;
 }
 
 export interface PreviewHooks {
   followLink?(target: string): void;
   openTag?(tag: string): void;
   embed?(target: string): Promise<EmbedContent | null>;
+  /** A path-scoped ancestor chain; every sibling embed receives a fresh Set. */
+  ancestorPaths?(): ReadonlySet<string>;
+  /** Mount an editable mirror while its widget is near the viewport. */
+  mountMirror?(content: EmbedContent, container: HTMLElement, ancestors: ReadonlySet<string>): Promise<() => void> | (() => void);
   /** A URL the window can show for an image link, or why there is none. */
   image?(target: string): Promise<ImageSource>;
   /** The Rust HTML sanitiser: note HTML is drawn only once it has been through it. */
@@ -225,6 +234,9 @@ class ImageWidget extends WidgetType {
 }
 
 class EmbedWidget extends WidgetType {
+  private observer: IntersectionObserver | undefined;
+  private dispose: (() => void) | undefined;
+  private mountToken = 0;
   constructor(readonly target: string, readonly label: string) { super(); }
   get text() { return `⟦${this.label}⟧`; }
   eq(other: EmbedWidget) { return other.target === this.target && other.label === this.label; }
@@ -240,6 +252,7 @@ class EmbedWidget extends WidgetType {
     box.append(body);
     const hooks = view.state.facet(previewHooks);
     const file = this.target.split("#")[0];
+    let liveHost: HTMLDivElement | undefined;
 
     if (!hooks.embed) {
       body.textContent = "";
@@ -247,15 +260,69 @@ class EmbedWidget extends WidgetType {
       body.textContent = "Loading…";
       hooks.embed(this.target).then(
         (content) => {
+          if (!box.isConnected) return;
           if (!content) body.textContent = `No note called “${file}”.`;
           else if (content.html === null) body.textContent = "Attachments are not shown yet.";
-          else showSection(body, content.html, content.line);
+          else if (content.ambiguous) body.textContent = "This block ID matches more than one block. It is read-only.";
+          else if (content.fragmentMissing) body.textContent = "This embed target is missing. It is read-only.";
+          else {
+            const staticView = document.createElement("div");
+            staticView.className = "cm-lp-embed-static";
+            showSection(staticView, content.html, content.line, content);
+            body.replaceChildren(staticView);
+
+            const ancestors = new Set(hooks.ancestorPaths?.() ?? []);
+            if (ancestors.has(content.path)) {
+              staticView.textContent = "Embed cycle stopped.";
+              staticView.classList.add("cm-lp-embed-message");
+              return;
+            }
+            if (content.blockId && !content.anchor && !content.headingPath) {
+              const message = document.createElement("p");
+              message.className = "cm-lp-embed-message";
+              message.textContent = "This block needs a portable anchor before it can be edited. Open the source note to add one.";
+              body.append(message);
+            }
+            if (!hooks.mountMirror || !("IntersectionObserver" in globalThis)) return;
+            liveHost = document.createElement("div");
+            liveHost.className = "cm-lp-embed-live";
+            liveHost.hidden = true;
+            body.append(liveHost);
+            const nextAncestors = new Set(ancestors);
+            nextAncestors.add(content.path);
+            let isVisible = false;
+            const mount = (visible: boolean) => {
+              if (visible === isVisible) return;
+              isVisible = visible;
+              if (visible) {
+                staticView.hidden = true;
+                liveHost!.hidden = false;
+                const token = ++this.mountToken;
+                void Promise.resolve(hooks.mountMirror!(content, liveHost!, nextAncestors)).then((cleanup) => {
+                  if (token !== this.mountToken || !liveHost?.isConnected) cleanup();
+                  else this.dispose = cleanup;
+                }).catch(() => {
+                  liveHost!.textContent = "Could not open the live mirror.";
+                });
+              } else {
+                this.mountToken++;
+                this.dispose?.();
+                this.dispose = undefined;
+                liveHost!.textContent = "";
+                liveHost!.hidden = true;
+                staticView.hidden = false;
+              }
+            };
+            this.observer = new IntersectionObserver((entries) => mount(entries.some((entry) => entry.isIntersecting)), { rootMargin: "300px" });
+            this.observer.observe(box);
+          }
         },
         () => { body.textContent = "Could not load this note."; },
       );
     }
 
     box.addEventListener("mousedown", (e) => {
+      if ((e.target as Element).closest(".cm-lp-embed-live .cm-editor, .cm-lp-embed-open-source")) return;
       const link = (e.target as Element).closest("a");
       e.preventDefault();
       if (link) {
@@ -268,17 +335,50 @@ class EmbedWidget extends WidgetType {
     });
     return box;
   }
+  destroy() {
+    this.observer?.disconnect();
+    this.observer = undefined;
+    this.mountToken++;
+    this.dispose?.();
+    this.dispose = undefined;
+  }
   ignoreEvent() { return true; }
 }
 
 /** Puts the sanitised note HTML into `body`; with a line, only that heading's section
  *  (or the block on that line). The HTML was sanitised by the Rust core (ammonia). */
-function showSection(body: HTMLElement, html: string, line: number | null) {
+function showSection(body: HTMLElement, html: string, line: number | null, content?: EmbedContent) {
   const all = document.createElement("div");
   all.innerHTML = html;
   body.textContent = "";
   if (line === null) {
     body.append(...all.childNodes);
+    return;
+  }
+  if (content?.anchor) {
+    const sourceRange = (element: Element): { start: number; end: number } | null => {
+      const match = /^(\d+):\d+-(\d+):\d+$/.exec(element.getAttribute("data-sourcepos") ?? "");
+      return match ? { start: Number(match[1]), end: Number(match[2]) } : null;
+    };
+    const candidates = [...all.querySelectorAll("[data-sourcepos]")].filter((element) => {
+      const range = sourceRange(element);
+      return range && range.start <= line && range.end >= line;
+    });
+    candidates.sort((a, b) => {
+      const left = sourceRange(a)!;
+      const right = sourceRange(b)!;
+      return left.end - left.start - (right.end - right.start)
+        || depthOf(b, all) - depthOf(a, all);
+    });
+    const block = candidates[0];
+    if (!block) return;
+    if (block.tagName === "LI") {
+      const list = document.createElement("ul");
+      list.append(block.cloneNode(true));
+      body.append(list);
+    } else {
+      body.append(block.cloneNode(true));
+    }
     return;
   }
   const blocks = [...all.children] as HTMLElement[];
@@ -296,6 +396,12 @@ function showSection(body: HTMLElement, html: string, line: number | null) {
     }
   }
   body.append(...picked);
+}
+
+function depthOf(element: Element, root: Element): number {
+  let depth = 0;
+  for (let current: Element | null = element; current && current !== root; current = current.parentElement) depth++;
+  return depth;
 }
 
 const hide = Decoration.replace({});

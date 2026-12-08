@@ -21,10 +21,10 @@ use notes_core::storage::SyncSettings;
 use notes_core::transfer::{BackupOptions, BackupReport, ImportReport};
 use notes_core::{
     Backlink, BlockMoveDestination, BlockMovePlan, BlockMovePlanSummary, BlockMoveReport, BlockRef,
-    Diagnostic, EntryKind, IncompleteBlockMove, LinkSuggestion, LinkTarget, NoteAnchors,
-    NoteBlocks, NoteSource, NoteState, PropertyKey, QueryPage, QueryRequest, QuerySubscription,
-    RenameReport, RenderedNote, Revision, SaveOutcome, SessionStorage, TagCount, TreeEntry,
-    VaultEvent, VaultInfo, VaultSession,
+    Diagnostic, EmbedSlice, EntryKind, IncompleteBlockMove, LinkSuggestion, LinkTarget,
+    NoteAnchors, NoteBlocks, NoteSource, NoteState, PropertyKey, QueryPage, QueryRequest,
+    QuerySubscription, RenameReport, RenderedNote, Revision, SaveOutcome, SessionStorage, TagCount,
+    TreeEntry, VaultEvent, VaultInfo, VaultSession,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -129,6 +129,7 @@ pub struct VaultSnapshot {
 pub struct EmbedLoad {
     pub target: LinkTarget,
     pub note: Option<RenderedNote>,
+    pub slice: Option<EmbedSlice>,
 }
 
 #[derive(Clone)]
@@ -499,19 +500,48 @@ async fn vault_snapshot(state: State<'_, AppState>) -> HostResult<VaultSnapshot>
 /// Resolves an embed and renders it if it is a note, in one vault session, so a folder
 /// switch between the two steps cannot mix vaults.
 #[tauri::command]
-async fn embed_load(target: String, state: State<'_, AppState>) -> HostResult<Option<EmbedLoad>> {
+async fn embed_load(
+    target: String,
+    current_path: String,
+    state: State<'_, AppState>,
+) -> HostResult<Option<EmbedLoad>> {
     let session = state.session()?;
     Ok(
         spawn_blocking(move || -> notes_core::Result<Option<EmbedLoad>> {
-            let Some(target) = session.resolve_link(&target)? else {
+            let target = if target.starts_with('#') {
+                format!("{current_path}{target}")
+            } else {
+                target
+            };
+            let fragment = target
+                .split('|')
+                .next()
+                .and_then(|target| target.split_once('#').map(|(_, fragment)| fragment));
+            let Some(mut target) = session.resolve_link(&target)? else {
                 return Ok(None);
             };
+            let slice = if session.note_kind(&target.path) == Some(EntryKind::Note) {
+                fragment
+                    .map(|fragment| session.embed_slice(&target.path, fragment))
+                    .transpose()?
+                    .flatten()
+            } else {
+                None
+            };
+            if let Some(line) = slice.as_ref().and_then(|slice| slice.line) {
+                target.line = Some(line);
+                target.fragment_missing = false;
+            }
             let note = if session.note_kind(&target.path) == Some(EntryKind::Note) {
                 Some(session.render_note(&target.path)?)
             } else {
                 None
             };
-            Ok(Some(EmbedLoad { target, note }))
+            Ok(Some(EmbedLoad {
+                target,
+                note,
+                slice,
+            }))
         })
         .await??,
     )

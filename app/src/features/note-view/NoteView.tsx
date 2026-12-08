@@ -17,10 +17,19 @@ function linkTarget(raw: string): string {
 
 /** `![[note]]` content: the host resolves the link and renders the note (sanitised), in
  *  one call, so both steps read the same vault. */
-async function embed(target: string): Promise<EmbedContent | null> {
-  const loaded = await host.embedLoad(target);
+async function embed(target: string, currentPath: string): Promise<EmbedContent | null> {
+  const loaded = await host.embedLoad(target, currentPath);
   if (!loaded) return null;
-  return { path: loaded.target.path, html: loaded.note?.html ?? null, line: loaded.note ? loaded.target.line : null };
+  return {
+    path: loaded.target.path,
+    html: loaded.note?.html ?? null,
+    line: loaded.slice?.line ?? (loaded.note ? loaded.target.line : null),
+    blockId: loaded.slice?.block_id ?? null,
+    anchor: loaded.slice?.anchor ?? null,
+    headingPath: loaded.slice?.heading_path ?? null,
+    ambiguous: loaded.slice?.ambiguous ?? false,
+    fragmentMissing: loaded.target.fragment_missing,
+  };
 }
 
 /** An image link in the vault, as a URL the host serves, or why it cannot be shown. */
@@ -41,7 +50,29 @@ const suggest: Suggestions = {
   async anchors(note) {
     try {
       const target = note.trim() ? await host.linkResolve(note) : state.current ? { path: state.current } : null;
-      return target ? await host.noteAnchors(target.path) : null;
+      if (!target) return null;
+      const [anchors, blocks] = await Promise.all([host.noteAnchors(target.path), host.noteBlocks(target.path)]);
+      return {
+        path: target.path,
+        headings: anchors.headings.map((heading) => ({ text: heading.text })),
+        blocks: blocks.blocks.map((block) => ({
+          id: block.authored_anchor ?? "",
+          blockId: block.block.block_id,
+          line: block.line,
+          portable: block.authored_anchor !== null,
+        })),
+      };
+    } catch {
+      return null;
+    }
+  },
+  async makePortable(path, blockId) {
+    try {
+      const source = await host.noteRead(path);
+      const result = await host.blockMakePortable(path, source.revision, blockId);
+      if (result.outcome !== "saved") return null;
+      const updated = await host.noteRead(path);
+      return { anchor: result.anchor, sourceAfter: updated.text };
     } catch {
       return null;
     }

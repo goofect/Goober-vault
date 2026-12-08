@@ -8,11 +8,17 @@
   },
   "packageManager": "npm@11.11.0",
   "scripts": {
+    "predev": "npm run wasm:build",
     "dev": "vite",
+    "prebuild": "npm run wasm:build",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "tauri": "tauri",
+    "pretest": "npm run wasm:build && npm run wasm:test && npm run wasm:test:runtime",
     "test": "vitest run",
+    "wasm:build": "node scripts/build-comrak-wasm.mjs",
+    "wasm:test": "cargo test --locked --manifest-path wasm/comrak/Cargo.toml",
+    "wasm:test:runtime": "node scripts/test-comrak-wasm.mjs",
     "budget": "vite build && node scripts/budget.mjs",
     "spike:stage4": "node spikes/stage-4/run.mjs"
   },

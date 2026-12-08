@@ -1961,6 +1961,87 @@ impl VaultSession {
         self.shared.reader.lock().unwrap().blocks(path)
     }
 
+    /// Resolve a fragment to the identity and portable location hint the editor needs
+    /// to bind an embed to the current LiveDoc. Block identities follow catalog aliases;
+    /// source offsets are deliberately not returned from the saved index.
+    pub fn embed_slice(
+        &self,
+        path: &str,
+        fragment: &str,
+    ) -> Result<Option<crate::index::EmbedSlice>> {
+        let _published = self.shared.published.read().unwrap();
+        let blocks = self.shared.reader.lock().unwrap().blocks(path)?.blocks;
+        if let Some(id) = fragment.strip_prefix('^') {
+            let anchored = blocks
+                .iter()
+                .filter(|block| {
+                    block
+                        .authored_anchor
+                        .as_deref()
+                        .is_some_and(|a| a.eq_ignore_ascii_case(id))
+                })
+                .collect::<Vec<_>>();
+            if let Some(block) = anchored.first() {
+                return Ok(Some(crate::index::EmbedSlice {
+                    block_id: Some(block.block.block_id.clone()),
+                    anchor: block.authored_anchor.clone(),
+                    heading_path: None,
+                    line: Some(block.line),
+                    ambiguous: false,
+                }));
+            }
+
+            self.shared.catalog.refresh()?;
+            let canonical = self.shared.catalog.resolve_identity(id)?;
+            let matches = blocks
+                .iter()
+                .filter(|block| {
+                    self.shared
+                        .catalog
+                        .resolve_identity(&block.block.block_id)
+                        .ok()
+                        .as_deref()
+                        == Some(canonical.as_str())
+                })
+                .collect::<Vec<_>>();
+            let [block] = matches.as_slice() else {
+                return Ok((!matches.is_empty()).then_some(crate::index::EmbedSlice {
+                    block_id: None,
+                    anchor: None,
+                    heading_path: None,
+                    line: None,
+                    ambiguous: true,
+                }));
+            };
+            return Ok(Some(crate::index::EmbedSlice {
+                block_id: Some(block.block.block_id.clone()),
+                anchor: block.authored_anchor.clone(),
+                heading_path: None,
+                line: Some(block.line),
+                ambiguous: false,
+            }));
+        }
+
+        let heading = fragment.trim();
+        let matched = blocks.iter().find(|block| {
+            block.kind == "heading"
+                && block.heading_path.as_deref().is_some_and(|path| {
+                    path.eq_ignore_ascii_case(heading)
+                        || path
+                            .rsplit('#')
+                            .next()
+                            .is_some_and(|last| last.eq_ignore_ascii_case(heading))
+                })
+        });
+        Ok(matched.map(|block| crate::index::EmbedSlice {
+            block_id: Some(block.block.block_id.clone()),
+            anchor: None,
+            heading_path: block.heading_path.clone(),
+            line: Some(block.line),
+            ambiguous: false,
+        }))
+    }
+
     /// Runs a typed query against one published index and vault snapshot.
     pub fn query(&self, request: &QueryRequest) -> Result<crate::query::QueryPage> {
         let _published = self.shared.published.read().unwrap();
@@ -3253,6 +3334,40 @@ mod tests {
     fn next(rx: &Receiver<Vec<VaultEvent>>) -> Vec<VaultEvent> {
         rx.recv_timeout(Duration::from_secs(5))
             .expect("an event batch")
+    }
+
+    #[test]
+    fn embed_resolution_follows_the_block_identity_alias_to_its_portable_anchor() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("A.md"), "# Alpha\n\nPortable block.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let before = session.blocks("A.md").unwrap();
+        let block = before
+            .blocks
+            .iter()
+            .find(|block| block.kind == "paragraph")
+            .unwrap();
+        let old_id = block.block.block_id.clone();
+        let portable = session
+            .make_block_portable("A.md", &before.revision, &old_id)
+            .unwrap();
+        let anchor = match portable {
+            crate::metadata::PortableEdit::Saved { anchor, .. } => anchor,
+            other => panic!("expected portable anchor, got {other:?}"),
+        };
+        session.wait_for_index_barrier().unwrap();
+
+        let by_id = session
+            .embed_slice("A.md", &format!("^{old_id}"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(by_id.anchor.as_deref(), Some(anchor.as_str()));
+        assert_eq!(by_id.line, Some(3));
+        let by_anchor = session
+            .embed_slice("A.md", &format!("^{anchor}"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(by_anchor.block_id, by_id.block_id);
     }
 
     #[test]

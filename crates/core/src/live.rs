@@ -24,6 +24,9 @@ pub struct LiveBlock {
     pub to: u32,
     /// The block's portable anchor (`^id`), as written.
     pub anchor: Option<String>,
+    /// Generated heading path from the current parse, used only to re-resolve a heading
+    /// slice after edits. It is a location hint, not a durable identity.
+    pub heading_path: Option<String>,
     /// For headings: the level (1–6) and where its section ends (the next heading of the
     /// same or a higher level, or the end of the note). Headings embed as sections (7.3).
     pub heading_level: Option<u8>,
@@ -109,6 +112,7 @@ impl LiveDoc {
                 from: self.editor_position(block.byte_start as usize),
                 to: self.editor_position(block.byte_end as usize),
                 anchor: block.anchor.clone(),
+                heading_path: block.heading_path.clone(),
                 heading_level: (block.kind == "heading").then(|| heading_level(source, block)),
                 section_to: None,
                 task_status: block.task_status.map(String::from),
@@ -204,6 +208,7 @@ mod tests {
         assert_eq!(alpha.section_to, Some(topic.from));
         let entry = block(&parse, "heading", 1);
         assert_eq!(entry.heading_level, Some(2));
+        assert_eq!(entry.heading_path.as_deref(), Some("Alpha#Entry"));
         assert_eq!(entry.section_to, Some(topic.from));
         assert_eq!(topic.section_to, Some(text.len() as u32));
         let task = parse

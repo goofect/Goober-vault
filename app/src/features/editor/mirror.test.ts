@@ -1,0 +1,80 @@
+// @vitest-environment node
+import { describe, expect, it } from "vitest";
+import type { LiveParse } from "../../host/types";
+import type { EmbedContent } from "./livePreview";
+import { mapSliceEdits, resolveMirrorRange } from "./mirror";
+
+describe("live mirror binding", () => {
+  it("maps edits before, inside, and after a slice in UTF-16 coordinates", () => {
+    const from = 8;
+    const to = 18;
+    const sourceLength = 30;
+
+    const before = mapSliceEdits(from, to, sourceLength, [{ from: 2, to: 2, insert: "wide " }]);
+    expect([before.from, before.to]).toEqual([13, 23]);
+    expect(before.local).toEqual([]);
+    expect(before.requiresResolve).toBe(false);
+
+    const inside = mapSliceEdits(from, to, sourceLength, [{ from: 10, to: 12, insert: "🙂" }]);
+    expect(inside.local).toEqual([{ from: 2, to: 4, insert: "🙂" }]);
+    expect([inside.from, inside.to]).toEqual([from, to]);
+    expect(inside.requiresResolve).toBe(false);
+
+    const after = mapSliceEdits(from, to, sourceLength, [{ from: 25, to: 25, insert: "tail" }]);
+    expect([after.from, after.to]).toEqual([from, to]);
+    expect(after.local).toEqual([]);
+    expect(after.requiresResolve).toBe(false);
+
+    const boundary = mapSliceEdits(from, to, sourceLength, [{ from, to: from + 1, insert: "" }]);
+    expect(boundary.requiresResolve).toBe(true);
+  });
+
+  it("re-resolves moved anchors and heading sections from the latest LiveParse", () => {
+    const content: EmbedContent = {
+      path: "Target.md",
+      html: "",
+      line: 2,
+      blockId: "block-1",
+      anchor: "stable",
+      headingPath: null,
+    };
+    const parse: LiveParse = {
+      revision: 4,
+      blocks: [{
+        ordinal: 3,
+        kind: "paragraph",
+        parent: null,
+        from: 22,
+        to: 38,
+        anchor: "stable",
+        heading_path: null,
+        heading_level: null,
+        section_to: null,
+        task_status: null,
+      }],
+    };
+    expect(resolveMirrorRange(content, parse, "before\n\nmoved ^stable\n")).toEqual({ from: 22, to: 38 });
+    expect(resolveMirrorRange(content, { revision: 5, blocks: [] }, "before\n")).toBeNull();
+
+    const heading = resolveMirrorRange({
+      ...content,
+      anchor: null,
+      headingPath: "Alpha#Entry",
+    }, {
+      revision: 6,
+      blocks: [{
+        ordinal: 1,
+        kind: "heading",
+        parent: null,
+        from: 9,
+        to: 16,
+        anchor: null,
+        heading_path: "Alpha#Entry",
+        heading_level: 2,
+        section_to: 40,
+        task_status: null,
+      }],
+    }, "text");
+    expect(heading).toEqual({ from: 9, to: 40 });
+  });
+});

@@ -14,6 +14,11 @@ parent: number | null, from: number, to: number,
  */
 anchor: string | null,
 /**
+ * Generated heading path from the current parse, used only to re-resolve a heading
+ * slice after edits. It is a location hint, not a durable identity.
+ */
+heading_path: string | null,
+/**
  * For headings: the level (1–6) and where its section ends (the next heading of the
  * same or a higher level, or the end of the note). Headings embed as sections (7.3).
  */

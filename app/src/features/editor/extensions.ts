@@ -54,6 +54,8 @@ export interface EditorHooks {
   onTag?(tag: string): void;
   /** Content for a `![[note]]` embed. */
   embed?(target: string): Promise<EmbedContent | null>;
+  ancestorPaths?(): ReadonlySet<string>;
+  mountMirror?(content: EmbedContent, container: HTMLElement, ancestors: ReadonlySet<string>): Promise<() => void> | (() => void);
   /** A URL for an image link, or why there is none. */
   image?(target: string): Promise<ImageSource>;
   /** Index data for link and tag suggestions while typing. */
@@ -124,7 +126,15 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
     // GFM base: tables, strikethrough, task lists. Enter continues lists (markdownKeymap).
     markdown({ base: markdownLanguage, extensions: obsidianMarkdown }),
     syntaxHighlighting(markdownClasses),
-    previewHooks.of({ followLink: (t) => hooks.onFollowLink(t), openTag: (t) => hooks.onTag?.(t), embed: hooks.embed, image: hooks.image, sanitize: hooks.sanitize }),
+    previewHooks.of({
+      followLink: (t) => hooks.onFollowLink(t),
+      openTag: (t) => hooks.onTag?.(t),
+      embed: hooks.embed,
+      ancestorPaths: hooks.ancestorPaths,
+      mountMirror: hooks.mountMirror,
+      image: hooks.image,
+      sanitize: hooks.sanitize,
+    }),
     livePreview(),
     blockPreview(),
     hooks.suggest ? suggestions(hooks.suggest) : [],

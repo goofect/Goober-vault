@@ -3,12 +3,18 @@
 // index through hooks, so this file knows nothing about the host.
 
 import { autocompletion, type Completion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
-import type { Extension } from "@codemirror/state";
+import { ChangeSet, type Extension } from "@codemirror/state";
 
 export interface Suggestions {
   notes(query: string): Promise<{ path: string; title: string; alias: string | null }[]>;
-  /** Headings and block IDs of the note a link names, or null if it names none. */
-  anchors(note: string): Promise<{ headings: { text: string }[]; blocks: { id: string }[] } | null>;
+  /** Headings and blocks of the note a link names, or null if it names none. */
+  anchors(note: string): Promise<{
+    path?: string;
+    headings: { text: string }[];
+    blocks: { id: string; blockId?: string; line?: number; portable?: boolean }[];
+  } | null>;
+  /** Adds or reuses a portable anchor through the host's revision-checked write path. */
+  makePortable?(path: string, blockId: string): Promise<{ anchor: string; sourceAfter: string } | null>;
   tags(): Promise<{ name: string; notes: number }[]>;
 }
 
@@ -20,6 +26,19 @@ function linkName(path: string, title: string, sameTitle: number): string {
 /** Completes the target and, if the link is not closed yet, closes it. */
 function closing(context: CompletionContext, to: number): string {
   return context.state.sliceDoc(to, to + 2) === "]]" ? "" : "]]";
+}
+
+function oneChange(before: string, after: string, length: number): ChangeSet {
+  let prefix = 0;
+  while (prefix < before.length && prefix < after.length && before.charCodeAt(prefix) === after.charCodeAt(prefix)) prefix++;
+  let suffix = 0;
+  while (suffix < before.length - prefix && suffix < after.length - prefix
+    && before.charCodeAt(before.length - suffix - 1) === after.charCodeAt(after.length - suffix - 1)) suffix++;
+  return ChangeSet.of([{
+    from: prefix,
+    to: before.length - suffix,
+    insert: after.slice(prefix, after.length - suffix),
+  }], length);
 }
 
 export function linkSource(s: Suggestions) {
@@ -58,7 +77,40 @@ export function linkSource(s: Suggestions) {
     if (context.aborted || !anchors) return null;
     const block = fragment.startsWith("^");
     const options: Completion[] = block
-      ? anchors.blocks.map((b) => ({ label: `^${b.id}`, apply: `^${b.id}${closing(context, context.pos)}` }))
+      ? anchors.blocks.map((b) => {
+          if (b.portable !== false) return { label: `^${b.id}`, apply: `^${b.id}${closing(context, context.pos)}` };
+          return {
+            label: `Block at line ${b.line ?? "?"}`,
+            detail: "Add portable anchor",
+            apply: (view, _completion, f, t) => {
+              if (!anchors.path || !b.blockId || !s.makePortable) return;
+              const before = context.state.doc.toString();
+              const target = before.slice(f, t);
+              const cursor = context.pos;
+              void s.makePortable(anchors.path, b.blockId).then((prepared) => {
+                if (!prepared) return;
+                const after = view.state.doc.toString();
+                let start = f;
+                let end = t;
+                if (after !== before) {
+                  const normalizedAfter = prepared.sourceAfter.replace(/^\uFEFF/, "").replace(/\r\n|\r/g, "\n");
+                  if (after !== normalizedAfter) return;
+                  const changes = oneChange(before, after, before.length);
+                  start = changes.mapPos(f, -1);
+                  end = changes.mapPos(t, 1);
+                  const mappedCursor = changes.mapPos(cursor, 1);
+                  const currentCursor = view.state.selection.main.head;
+                  if (currentCursor !== cursor && currentCursor !== mappedCursor) return;
+                } else if (view.state.selection.main.head !== cursor) {
+                  return;
+                }
+                if (view.state.sliceDoc(start, end) !== target) return;
+                const insert = `^${prepared.anchor}${closing(context, t)}`;
+                view.dispatch({ changes: { from: start, to: end, insert }, selection: { anchor: start + insert.length } });
+              }).catch(() => {});
+            },
+          };
+        })
       : anchors.headings.map((h) => ({ label: h.text, apply: `${h.text}${closing(context, context.pos)}` }));
     return { from: from + hash + 1, options, validFor: block ? /^\^[\w-]*$/ : /^[^\]#|]*$/ };
   };
