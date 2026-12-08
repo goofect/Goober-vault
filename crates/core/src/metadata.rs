@@ -2250,6 +2250,9 @@ pub struct TaskStatusMap {
     statuses: BTreeMap<char, TaskStatusDefinition>,
     diagnostics: Vec<String>,
     content_hash: String,
+    /// True when `.notes-app/tasks.json` supplied the statuses; false for the code
+    /// fallback, under which every character but `x`/`X` is simply open (D53).
+    declared: bool,
 }
 
 impl Default for TaskStatusMap {
@@ -2272,6 +2275,7 @@ impl Default for TaskStatusMap {
             content_hash: blake3::hash(b"task-status-fallback-v1")
                 .to_hex()
                 .to_string(),
+            declared: false,
         }
     }
 }
@@ -2317,6 +2321,7 @@ impl TaskStatusMap {
             statuses: BTreeMap::new(),
             diagnostics: Vec::new(),
             content_hash,
+            declared: true,
         };
         for (index, entry) in entries.iter().enumerate() {
             let location = format!(".notes-app/tasks.json entry {}", index + 1);
@@ -2399,6 +2404,13 @@ impl TaskStatusMap {
 
     pub(crate) fn classify(&self, status: char) -> Option<&TaskStatusDefinition> {
         self.statuses.get(&status)
+    }
+
+    /// A status `tasks.json` does not declare: it counts as open and is reported (D53).
+    /// The code fallback reports nothing, and a space is the plain open status, which
+    /// the file cannot declare.
+    pub(crate) fn is_undeclared(&self, status: char) -> bool {
+        self.declared && status != ' ' && !self.statuses.contains_key(&status)
     }
 
     pub fn is_complete(&self, status: char) -> bool {
