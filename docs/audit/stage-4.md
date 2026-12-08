@@ -1,0 +1,106 @@
+# Stage 4 audit and plan: CodeMirror sessions, live mirrors, Live Preview
+
+Spec: `docs/implementation-roadmap.md` §2 (invariant 4, parser roles), §7.1–7.6, §10
+(“Editor and live mirrors”), D6, D7, D16, D22, D23, D44. Audited against the working
+tree on 2026-12-07.
+
+## Preconditions
+
+| Precondition | State |
+| --- | --- |
+| Stages 2–3 finished (§1 order: Stage 3, then the Stage 4 spike). D22 needs the Stage 2 property patch path for inspector edits as session transactions. | Audited complete by Codex (final checks in `stage-2.md`, `stage-3.md`). Deferred items that touch Stage 4: D52 note entity IDs and relink (sessions fall back to vault ID plus path), the D33 guards, the task-status picker UI. |
+| A committed baseline. | Nothing from the Stage 0–3 rechecks is committed yet. |
+| A WASM toolchain for the D16 measurement (Comrak compiled to WASM). | Installed: `wasm32-unknown-unknown` target and `wasm-bindgen-cli` 0.2.130. A scratch Comrak 1.3.0 build produced a 417 KiB module (not a spike measurement). |
+| A real WebView for frame-budget, scroll and IME measurements. | jsdom cannot measure them; they need the Tauri app on each OS. |
+
+## What the code has now
+
+| Roadmap requirement | Where it lives now (or “missing”) | Status |
+| --- | --- | --- |
+| 7.2 CodeMirror 6 with `@lezer/markdown`; Markdown text is the document. | `app/src/features/editor/extensions.ts`, `markdownSyntax.ts` | ok |
+| 7.2 One canonical source session per note, keyed by the vault ID and the note's catalog entity ID (D52, D67); a not-yet-indexed file uses vault ID plus path until its ID is minted; revision, ChangeSet stream and shared undo owned by the session; per-view selection and viewport. | `session.ts::EditorSession` is one per pane, keyed by path; `history()` is per `EditorView` | missing |
+| 7.2 An in-app rename keeps the session through the identity transition; an external rename detaches it, keeps its draft, and shows the file as missing until the relink is confirmed (5.1). | Editor follows in-app renames by path (`onPathChange`); external renames reload or conflict by path | missing |
+| 7.2 Transclusion edits save the target note with its own revision. | Embeds render static HTML from `embed_load` → `render_note`; not editable | missing |
+| 7.2 ChangeSets tagged with source note and origin (for W7). | missing | missing |
+| 7.2 Core `LiveDoc` per open session, fed through `SourceOffsetMap`, Comrak reparse, ranges tagged with the session revision. | `source_offset.rs::SourceOffsetMap` and `apply_editor_batches` exist; no `LiveDoc`, no live-parse command | partial |
+| 7.2, D44 Debounced `LiveDoc` (~150 ms idle), coalesced ChangeSets; buffer chosen in the spike with LF/CRLF/lone-CR rules and cheap UTF-8↔UTF-16. | `SourceOffsetMap` already handles all three terminators and UTF-16 offsets; no rope | partial |
+| 7.3 Block embeds `![[Note#^id]]` and `![[#^id]]`, resolved by ID through aliases, sliced from the target's session; slice bounds mapped through edits; re-resolve on move. | Whole-note embeds only; no slicing or block-ID resolution in `embed_load` | missing |
+| 7.3, D16 Split rejection with Comrak WASM (or IPC with optimistic apply and revert). | missing | missing |
+| 7.3, D7 Mirrors mount near the viewport; static-until-focus is proposed and spike-gated. | missing | missing |
+| 7.4 Path-scoped ancestor set; cycle placeholder; siblings independent. | missing | missing |
+| 7.5, D6 Markers hidden except on lines touched by a selection range; line styling independent of the cursor. | `livePreview.ts` (`revealingSelection`, `isActive`) | ok, to confirm against D6 line granularity |
+| 7.5 Rebuild only for changed ranges in the visible viewport. | `livePreviewPlugin` rebuilds the visible ranges on every doc, selection or viewport change | partial |
+| 7.5 Block and multi-line decorations (embeds, images, math, tables, folds) from a `StateField`, never a `ViewPlugin`. | All decorations, including `EmbedWidget`, `ImageWidget` and `MathWidget`, come from `livePreviewPlugin` (a `ViewPlugin`) | conflicts |
+| 7.5 Immutable widgets with `eq()` DOM reuse. | Widgets define `eq()` | ok |
+| 7.5 Hidden inline markers in `EditorView.atomicRanges`. | missing | missing |
+| 7.5 IME: composing line's decorations unchanged; mode toggles wait for commit; a cancelled composition keeps committed text. | missing | missing |
+| 7.6 Clean sessions reload; dirty sessions keep the draft and conflict; write tokens recognize own writes. | `session.ts` (clean reload, dirty conflict), core `write_token.rs` | ok |
+| 7.6 Three-way compare (base, draft, disk), per-hunk choice, nothing applied until confirmed. | Two-way “Compare” (disk beside draft) | missing |
+| 7.6, D22 Inspector and task edits on an open note are session transactions in undo history. | Milestone 1 “Save first” behavior | missing |
+| 7.6 CLI patches to a clean open note apply to all views without history and clear that session's undo. | missing | missing |
+| 7.6 Remote Yrs updates with `addToHistory: false` and a remote-origin annotation. | W7; out of Stage 4 scope until W7 | deferred |
+
+## Plan
+
+### Step 1: the spike (7.1). Nothing else in Stage 4 is built before it passes.
+
+A spike harness under `app/spikes/stage-4/` (a separate Vite entry, not shipped), plus
+a Rust bench binary for the core measurements. Results go in
+`docs/spikes/stage-4-editor.md` as `not run`, `pass`, or `fail`, per OS, with numbers.
+
+1. **Two views, one session.** One session object owning the document and a single
+   history, with two `EditorView`s. Edits from either converge; selections stay per
+   view; undo in either view undoes the shared history; saves go through the
+   existing revision-checked path.
+2. **Block slice and nested cross-note embed.** A slice view of Note B inside Note A,
+   with B's slice containing an embed of Note C. Map child ChangeSets into B's full
+   document; keep bounds mapped through edits before, inside and after the slice.
+3. **External changes (7.6).** Clean session reloads, dirty session conflicts, and own
+   writes are recognized by write tokens, with two views and a slice open.
+4. **Slice-split latency (D16).** Comrak compiled to WASM (size, cold start, per-check
+   time on slices) against IPC with optimistic apply and revert (round-trip time).
+5. **Large-note typing (D44).** About 10,000 words: frame budget with debounced
+   `LiveDoc` sync (~150 ms idle). Only if it misses: incremental reparse, with the
+   differential test against full parse.
+6. **Mirror dashboard (D7).** 50 mirrored blocks: scrolling without layout thrash
+   under static-until-focus, and the static→live handoff keeping caret, selection and
+   IME state. If it fails, viewport-bounded mounting stays.
+7. **Parser sizes.** WASM Comrak size and parse time against `@lezer/markdown` on a
+   corpus of neutral fixtures.
+8. **Decoration rules (D23).** StateField block decorations, `eq()` reuse, atomic
+   ranges, and IME behavior, each confirmed in the harness.
+
+Measurements 4–7 need the WASM toolchain and the running app on macOS, Windows and
+Linux. The ledger records only what was run.
+
+### Step 2: gate review
+
+Report the ledger and decide with you: D16 (WASM or IPC), D7 (static-until-focus or
+viewport mounting), the `LiveDoc` buffer, and whether incremental reparse is needed.
+
+### Step 3: build, in this order, after the gate
+
+1. **Core `LiveDoc`.** Per open session, fed by editor ChangeSets through
+   `SourceOffsetMap`, debounced, returning block ranges tagged with the revision. Host
+   commands to open, feed and close it.
+2. **Session store.** One canonical session per note keyed by vault ID and the note's
+   catalog entity ID (vault ID plus path until the ID is minted), surviving in-app
+   renames and detaching on external ones. It owns the revision, ChangeSet stream and shared
+   history, with per-view `EditorView`s. The draft registry and autosave move onto it.
+3. **Decorations.** Split `livePreview.ts` into a `StateField` for block and
+   multi-line decorations and a viewport-bounded `ViewPlugin` for inline ones. Add
+   atomic ranges and IME guards.
+4. **Block embeds and mirrors.** Block-ID resolution through aliases, slice binding,
+   split rejection, the mounting strategy from the gate, and cycle sets (7.4).
+5. **External changes and undo.** Three-way compare with per-hunk choice;
+   inspector and task edits as session transactions (D22); CLI patches to clean
+   sessions clearing history.
+6. **Tests.** The §10 “Editor and live mirrors” list.
+
+## Questions
+
+- **Spike harness location.** The roadmap does not say where the spike harness lives
+  or whether it may add dev dependencies. The plan proposes `app/spikes/stage-4/` with
+  no shipped code.
+- **Measurements.** Frame-budget, scroll and IME measurements need someone to run the
+  app on each OS, or a WebDriver setup. Which is it?

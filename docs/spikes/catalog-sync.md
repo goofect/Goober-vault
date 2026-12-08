@@ -40,11 +40,54 @@ largest at 1,039,268 bytes. The interrupted tail stopped at sequence 1,001 as
 expected. This is one local run, not a provider benchmark; dataless hydration was
 not exercised.
 
-| Provider | Append and rollover | Interrupted sync | Dataless load | Status |
-| --- | --- | --- | --- | --- |
-| iCloud Drive | not run | not run | not run | no provider test folder supplied |
-| Dropbox | not run | not run | not run | no provider test folder supplied |
-| OneDrive | not run | not run | not run | no provider test folder supplied |
-| Google Drive | not run | not run | not run | no provider test folder supplied |
-| Syncthing | not run | not run | not run | no provider test folder supplied |
+## Results ledger (D51)
 
+Each cell is `not run`, `pass`, or `fail` with the fallback used. Until every
+provider has a row with results, D40 stays proposed, the catalog writer keeps one
+file per event, and a provider with no result is unsupported for segments. Mobile
+platforms are out of scope.
+
+Scenarios: **append**, **rollover**, **interrupted** sync, **second device**
+convergence, **eviction** (dataless or placeholder load under the bounded reader),
+and **conflict naming** (the provider's conflict-copy name, checked against the
+shipped pattern in `crates/core/src/vault.rs`).
+
+| Provider | OS | Append | Rollover | Interrupted | Second device | Eviction | Conflict naming |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| iCloud Drive | macOS | not run | not run | not run | not run | not run | not run |
+| iCloud Drive | Windows | not run | not run | not run | not run | not run | not run |
+| Dropbox | macOS | not run | not run | not run | not run | not run | not run |
+| Dropbox | Windows | not run | not run | not run | not run | not run | not run |
+| Dropbox | Linux | not run | not run | not run | not run | not run | not run |
+| OneDrive | macOS | not run | not run | not run | not run | not run | not run |
+| OneDrive | Windows | not run | not run | not run | not run | not run | not run |
+| Google Drive | macOS | not run | not run | not run | not run | not run | not run |
+| Google Drive | Windows | not run | not run | not run | not run | not run | not run |
+| Syncthing | macOS | not run | not run | not run | not run | not run | not run |
+| Syncthing | Windows | not run | not run | not run | not run | not run | not run |
+| Syncthing | Linux | not run | not run | not run | not run | not run | not run |
+
+No provider folder or second device has been supplied, so no cell has a result.
+
+### Platform detection (D50, D65)
+
+What the storage checks in `crates/core/src/storage.rs` detect, per OS. `unit` means
+only the classifier or parser was tested with constructed input; `real` means it was
+checked against a real mount or provider folder. Nothing here is `real` yet.
+
+| Check | macOS | Linux | Windows |
+| --- | --- | --- | --- |
+| Network filesystem type (`statfs`; `GetDriveType` = remote) | unit (type names) | unit (magic numbers) | not compiled or run |
+| UNC path (`\\server\share`) | n/a | n/a | unit (path parsing, runs on every OS) |
+| Mapped network drive letter | n/a | n/a | not compiled or run |
+| FUSE filesystem | unit (type names) | unit (magic numbers) | n/a |
+| Placeholder attributes on files and parent folders (macOS `SF_DATALESS`; Windows recall, offline, pinned and unpinned) | not run | n/a | not compiled or run |
+| Known sync roots and provider config (`info.json`, `CloudStorage`) | unit (temp home) | unit (temp home) | unit for paths only; not run |
+| Marker files (`.stfolder`, `.dropbox`) | unit | unit | unit |
+| Declared roots and conflict patterns in `sync.json` (D61) | unit | unit | unit |
+| Index and draft store refused on a network drive | not run on a real mount | not run on a real mount | not compiled or run |
+
+The Windows branches were written against the documented API but were not built here:
+this machine has no Windows target or Windows C toolchain for the bundled SQLite. They
+need a Windows build and a run against a mapped drive, a UNC share and a OneDrive folder
+with files online-only before any Windows cell changes.
