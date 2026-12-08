@@ -14,7 +14,7 @@ use notes_core::VaultSession;
 
 fn note(i: usize, n: usize) -> String {
     let mut s = format!(
-        "---\ntags: [area/{}]\nstatus: open\n---\n# Note {i}\n\n",
+        "---\ntags: [area/{}]\nfield_state: open\n---\n# Note {i}\n\n",
         i % 20
     );
     for p in 0..8 {

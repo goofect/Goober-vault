@@ -40,6 +40,8 @@ pub enum Error {
     UnsafePatch(String),
     #[error("formula error: {0}")]
     Formula(String),
+    #[error("invalid query: {0}")]
+    InvalidQuery(String),
     /// A revision or the referrer set changed after a block move was planned. Nothing was written.
     #[error("{0}")]
     StalePlan(String),
@@ -88,6 +90,7 @@ impl Error {
             Error::Transfer(_) => "transfer",
             Error::UnsafePatch(_) => "unsafe_patch",
             Error::Formula(_) => "formula",
+            Error::InvalidQuery(_) => "invalid_query",
             Error::StalePlan(_) => "stale_plan",
             Error::BlockGone(_) => "block_gone",
             Error::BlockAmbiguous(_) => "block_ambiguous",
@@ -122,6 +125,14 @@ mod tests {
             source: std::io::Error::from(std::io::ErrorKind::NotFound),
         };
         assert_eq!(error.code(), "not_found");
+    }
+
+    #[test]
+    fn invalid_typed_queries_have_a_stable_code() {
+        assert_eq!(
+            Error::InvalidQuery("bad filter".into()).code(),
+            "invalid_query"
+        );
     }
 
     #[test]

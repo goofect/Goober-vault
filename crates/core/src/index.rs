@@ -18,7 +18,7 @@
 //! deleting the index. `Index::rebuild` clears every table in place and re-syncs from the
 //! vault, so readers keep a valid connection throughout.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -31,6 +31,9 @@ use serde_json::Value;
 use ts_rs::TS;
 
 use crate::catalog::{AppPropertyEntry, BlockFingerprint, Catalog};
+use crate::formula::{
+    FormulaCandidate, FormulaCollections, FormulaData, FormulaEngine, FormulaSeverity, FormulaValue,
+};
 use crate::markdown::{Analysis, AnchorStatus, LinkKind, analyze, link_name};
 use crate::metadata::{
     EffectiveProperty, ExtractedProperty, FieldSchema, PropertyOrigin, PropertyType,
@@ -38,6 +41,7 @@ use crate::metadata::{
     resolve_effective_properties,
 };
 use crate::note::{NoteFile, Revision};
+use crate::query::{QueryFilter, QueryOperator, QueryPage, QueryRequest, QueryRow, QueryScope};
 use crate::vault::{Diagnostic, DiagnosticKind, EntryKind, TreeEntry, Vault};
 use crate::{Error, Result};
 
@@ -133,7 +137,7 @@ pub struct PropertyKey {
 }
 
 /// Bump when the schema changes; an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 8;
+const SCHEMA_VERSION: i64 = 13;
 /// Notes read and parsed in parallel per step, so only this many bodies are in memory.
 const CHUNK: usize = 16;
 /// How long either side waits on a lock before giving up with a retryable error.
@@ -202,6 +206,11 @@ CREATE TABLE links(
   target TEXT NOT NULL,
   kind TEXT NOT NULL,
   line INTEGER NOT NULL,
+  wiki INTEGER NOT NULL CHECK(wiki IN (0,1)),
+  block_id TEXT REFERENCES blocks(block_id) ON DELETE CASCADE,
+  span_start INTEGER,
+  span_end INTEGER,
+  CHECK((span_start IS NULL)=(span_end IS NULL)),
   PRIMARY KEY(file_id, ordinal)
 );
 CREATE INDEX links_by_target ON links(target);
@@ -222,6 +231,7 @@ CREATE TABLE properties(
 );
 CREATE INDEX properties_by_block ON properties(block_id,key);
 CREATE INDEX properties_by_file ON properties(file_id,key) WHERE block_id IS NULL;
+CREATE INDEX properties_by_file_id ON properties(file_id,property_id);
 CREATE TABLE field_rules(
   file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
   key TEXT NOT NULL,
@@ -239,9 +249,17 @@ CREATE TABLE field_rules(
   widget TEXT,
   formula TEXT,
   mirror TEXT,
+  disambiguate_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(disambiguate_json)),
   relation INTEGER NOT NULL DEFAULT 0 CHECK(relation IN (0,1)),
   PRIMARY KEY(file_id,key)
 ) WITHOUT ROWID;
+CREATE TABLE schema_matches(
+  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  schema_id TEXT NOT NULL,
+  ordinal INTEGER NOT NULL,
+  PRIMARY KEY(file_id,schema_id)
+) WITHOUT ROWID;
+CREATE INDEX schema_matches_by_id ON schema_matches(schema_id,file_id);
 CREATE TABLE metadata_diagnostics(
   diagnostic_id INTEGER PRIMARY KEY,
   file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
@@ -280,6 +298,117 @@ CREATE VIEW effective_properties AS
     CASE WHEN p.conflict=1 THEN NULL ELSE p.value_json END AS value_json,
     p.block_id AS source_block_id,p.origin,r.depth AS inheritance_depth,p.conflict AS has_conflict
   FROM ranked r JOIN properties p ON p.property_id=r.property_id WHERE r.rn=1;
+CREATE TABLE block_ancestry_cache(
+  block_id TEXT NOT NULL,
+  ancestor_id TEXT NOT NULL,
+  depth INTEGER NOT NULL,
+  PRIMARY KEY(block_id,ancestor_id)
+) WITHOUT ROWID;
+CREATE INDEX block_ancestry_cache_by_ancestor
+  ON block_ancestry_cache(ancestor_id,block_id);
+CREATE TABLE effective_properties_cache(
+  target_id TEXT NOT NULL,
+  key TEXT NOT NULL,
+  value_type TEXT NOT NULL,
+  value_text TEXT,
+  value_num REAL,
+  value_json TEXT,
+  source_block_id TEXT,
+  origin TEXT NOT NULL,
+  inheritance_depth INTEGER NOT NULL,
+  has_conflict INTEGER NOT NULL,
+  PRIMARY KEY(target_id,key)
+) WITHOUT ROWID;
+CREATE INDEX effective_properties_cache_by_key
+  ON effective_properties_cache(key,target_id);
+CREATE TABLE predicate_rules(
+  name TEXT PRIMARY KEY,
+  inverse TEXT,
+  symmetric INTEGER NOT NULL CHECK(symmetric IN (0,1)),
+  transitive INTEGER NOT NULL CHECK(transitive IN (0,1)),
+  max_depth INTEGER NOT NULL CHECK(max_depth BETWEEN 1 AND 32)
+) WITHOUT ROWID;
+CREATE TABLE relation_edge_sources(
+  edge_id INTEGER PRIMARY KEY,
+  predicate TEXT NOT NULL,
+  origin_key TEXT NOT NULL,
+  source_path TEXT NOT NULL,
+  target_path TEXT,
+  target_text TEXT NOT NULL,
+  origin TEXT NOT NULL CHECK(origin IN ('authored','promoted')),
+  block_id TEXT,
+  span_start INTEGER,
+  span_end INTEGER,
+  CHECK((span_start IS NULL)=(span_end IS NULL))
+);
+CREATE INDEX relation_edge_sources_by_predicate
+  ON relation_edge_sources(predicate,source_path,target_path);
+CREATE VIEW promoted_edges AS
+  SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end
+    FROM relation_edge_sources WHERE origin='promoted';
+CREATE VIEW relation_edges AS
+  SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end
+    FROM relation_edge_sources
+  UNION ALL
+  SELECT r.inverse,e.origin_key,e.target_path,e.source_path,e.source_path,e.origin,e.block_id,e.span_start,e.span_end
+    FROM relation_edge_sources e JOIN predicate_rules r ON r.name=e.predicate
+   WHERE r.inverse IS NOT NULL AND e.target_path IS NOT NULL
+  UNION ALL
+  SELECT e.predicate,e.origin_key,e.target_path,e.source_path,e.source_path,e.origin,e.block_id,e.span_start,e.span_end
+    FROM relation_edge_sources e JOIN predicate_rules r ON r.name=e.predicate
+   WHERE r.symmetric=1 AND e.target_path IS NOT NULL;
+CREATE VIEW relation_closure AS
+  WITH RECURSIVE walk(predicate,source_path,target_path,depth,max_depth) AS (
+    SELECT e.predicate,e.source_path,e.target_path,1,
+           CASE WHEN r.transitive=1 THEN COALESCE(r.max_depth,12) ELSE 1 END
+      FROM relation_edges e LEFT JOIN predicate_rules r ON r.name=e.predicate
+     WHERE e.target_path IS NOT NULL
+    UNION
+    SELECT w.predicate,w.source_path,e.target_path,w.depth+1,w.max_depth
+      FROM walk w JOIN relation_edges e
+        ON e.predicate=w.predicate AND e.source_path=w.target_path
+     WHERE w.depth<w.max_depth AND e.target_path IS NOT NULL
+  )
+  SELECT predicate,source_path,target_path,MIN(depth) AS depth
+    FROM walk WHERE source_path<>target_path
+   GROUP BY predicate,source_path,target_path;
+CREATE TABLE relation_edges_cache(
+  cache_id INTEGER PRIMARY KEY,
+  predicate TEXT NOT NULL,
+  origin_key TEXT NOT NULL,
+  source_path TEXT NOT NULL,
+  target_path TEXT,
+  target_text TEXT NOT NULL,
+  origin TEXT NOT NULL CHECK(origin IN ('authored','promoted')),
+  block_id TEXT,
+  span_start INTEGER,
+  span_end INTEGER
+);
+CREATE INDEX relation_edges_cache_by_target
+  ON relation_edges_cache(predicate,target_path,source_path);
+CREATE TABLE relation_closure_cache(
+  predicate TEXT NOT NULL,
+  source_path TEXT NOT NULL,
+  target_path TEXT NOT NULL,
+  depth INTEGER NOT NULL,
+  PRIMARY KEY(predicate,source_path,target_path)
+) WITHOUT ROWID;
+CREATE INDEX relation_closure_cache_by_target
+  ON relation_closure_cache(predicate,target_path,source_path);
+CREATE TABLE promoted_edges_cache(
+  cache_id INTEGER PRIMARY KEY,
+  predicate TEXT NOT NULL,
+  origin_key TEXT NOT NULL,
+  source_path TEXT NOT NULL,
+  target_path TEXT,
+  target_text TEXT NOT NULL,
+  origin TEXT NOT NULL CHECK(origin='promoted'),
+  block_id TEXT,
+  span_start INTEGER,
+  span_end INTEGER
+);
+CREATE INDEX promoted_edges_cache_by_target
+  ON promoted_edges_cache(predicate,target_path,source_path);
 CREATE TABLE tasks(
   block_id TEXT PRIMARY KEY REFERENCES blocks(block_id) ON DELETE CASCADE,
   status_char TEXT NOT NULL,
@@ -397,6 +526,109 @@ struct Row {
     mtime_ms: Option<i64>,
 }
 
+#[derive(Debug, Clone)]
+struct RelationDiagnostic {
+    key: String,
+    block_id: Option<String>,
+    code: String,
+    message: String,
+    span: Option<crate::metadata::ByteSpan>,
+}
+
+#[derive(Default)]
+struct RelationMetrics {
+    in_degree: HashMap<String, usize>,
+    declared_predicates: HashSet<String>,
+    ancestors: HashMap<(String, String), Vec<String>>,
+    descendants: HashMap<(String, String), Vec<String>>,
+    related: HashMap<(String, String), Vec<String>>,
+    virtual_properties: HashMap<(String, String), Vec<String>>,
+    diagnostics: HashMap<String, Vec<RelationDiagnostic>>,
+    edges: Vec<crate::views::SavedViewEdge>,
+}
+
+#[derive(Debug, Clone)]
+struct RelationEdge {
+    predicate: String,
+    source: String,
+    target: Option<String>,
+    target_text: String,
+    origins: Vec<RelationOrigin>,
+}
+
+fn read_relation_edges(conn: &Connection, sql: &str) -> Result<Vec<RelationEdge>> {
+    let mut stmt = conn.prepare_cached(sql)?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, Option<String>>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, String>(5)?,
+            row.get::<_, Option<String>>(6)?,
+            row.get::<_, Option<u32>>(7)?,
+            row.get::<_, Option<u32>>(8)?,
+        ))
+    })?;
+    let mut edges = Vec::new();
+    for row in rows {
+        let (predicate, key, source, target, target_text, origin, block_id, start, end) = row?;
+        let kind = match origin.as_str() {
+            "authored" => RelationOriginKind::Authored,
+            "promoted" => RelationOriginKind::Promoted,
+            _ => {
+                return Err(Error::Formula(format!(
+                    "unknown relation origin '{origin}'"
+                )));
+            }
+        };
+        edges.push(RelationEdge {
+            predicate,
+            source: source.clone(),
+            target,
+            target_text,
+            origins: vec![RelationOrigin {
+                note: source,
+                key,
+                block_id,
+                span: start
+                    .zip(end)
+                    .map(|(start, end)| crate::metadata::ByteSpan { start, end }),
+                kind,
+            }],
+        });
+    }
+    Ok(edges)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RelationOrigin {
+    note: String,
+    key: String,
+    block_id: Option<String>,
+    span: Option<crate::metadata::ByteSpan>,
+    kind: RelationOriginKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RelationOriginKind {
+    Authored,
+    Promoted,
+}
+
+#[derive(Default)]
+struct QueryMetrics {
+    backlinks: HashMap<String, usize>,
+    relations: RelationMetrics,
+}
+
+struct DerivationContext<'a> {
+    registry: &'a crate::derivations::DerivationRegistry,
+    request: &'a QueryRequest,
+    metrics: &'a QueryMetrics,
+}
+
 /// How much of the vault a sync re-reads.
 #[derive(Debug, Clone, Copy)]
 pub enum SyncScope<'a> {
@@ -417,6 +649,637 @@ fn remove_db(path: &Path) {
     for suffix in ["", "-wal", "-shm"] {
         let _ = fs::remove_file(format!("{}{suffix}", path.display()));
     }
+}
+
+struct CacheProperty {
+    id: i64,
+    block_id: Option<String>,
+    key: String,
+    value_type: String,
+    value_text: Option<String>,
+    value_num: Option<f64>,
+    value_json: Option<String>,
+    origin: String,
+    conflict: bool,
+}
+
+fn choose_cache_property<'a>(
+    selected: &mut HashMap<&'a str, (u32, &'a CacheProperty)>,
+    candidate: &'a CacheProperty,
+    depth: u32,
+) {
+    let replace = selected
+        .get(candidate.key.as_str())
+        .is_none_or(|(current_depth, current)| {
+            depth < *current_depth
+                || (depth == *current_depth
+                    && (candidate.conflict && !current.conflict
+                        || (candidate.conflict == current.conflict && candidate.id < current.id)))
+        });
+    if replace {
+        selected.insert(&candidate.key, (depth, candidate));
+    }
+}
+
+fn delete_query_caches_for_file(tx: &Transaction<'_>, file_id: i64) -> rusqlite::Result<()> {
+    tx.execute(
+        "DELETE FROM block_ancestry_cache
+          WHERE block_id IN (SELECT block_id FROM blocks WHERE file_id=?1)",
+        [file_id],
+    )?;
+    tx.execute(
+        "DELETE FROM effective_properties_cache
+          WHERE target_id IN (SELECT block_id FROM blocks WHERE file_id=?1)",
+        [file_id],
+    )?;
+    Ok(())
+}
+
+fn refresh_note_query_caches(
+    tx: &Transaction<'_>,
+    file_id: i64,
+    analysis: &Analysis,
+    block_ids: &[String],
+) -> rusqlite::Result<()> {
+    let properties = {
+        let mut stmt = tx.prepare_cached(
+            "SELECT property_id,block_id,key,value_type,value_text,value_num,value_json,origin,conflict
+               FROM properties WHERE file_id=?1 ORDER BY property_id",
+        )?;
+        stmt.query_map([file_id], |row| {
+            Ok(CacheProperty {
+                id: row.get(0)?,
+                block_id: row.get(1)?,
+                key: row.get(2)?,
+                value_type: row.get(3)?,
+                value_text: row.get(4)?,
+                value_num: row.get(5)?,
+                value_json: row.get(6)?,
+                origin: row.get(7)?,
+                conflict: row.get(8)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let mut by_block = HashMap::<String, Vec<&CacheProperty>>::new();
+    let mut at_file = Vec::new();
+    for property in &properties {
+        if let Some(block_id) = property.block_id.as_ref() {
+            by_block.entry(block_id.clone()).or_default().push(property);
+        } else {
+            at_file.push(property);
+        }
+    }
+
+    let mut insert_ancestry = tx.prepare_cached(
+        "INSERT INTO block_ancestry_cache(block_id,ancestor_id,depth) VALUES(?1,?2,?3)",
+    )?;
+    let mut insert_effective = tx.prepare_cached(
+        "INSERT INTO effective_properties_cache(
+           target_id,key,value_type,value_text,value_num,value_json,source_block_id,
+           origin,inheritance_depth,has_conflict)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+    )?;
+
+    let mut ancestry = Vec::<(usize, u32)>::with_capacity(16);
+    let mut selected = HashMap::<&str, (u32, &CacheProperty)>::with_capacity(at_file.len());
+    for (ordinal, target_id) in block_ids.iter().enumerate() {
+        ancestry.clear();
+        selected.clear();
+        let mut current = Some((ordinal, 0u32));
+        while let Some((ancestor_ordinal, depth)) = current {
+            if depth > 256 {
+                break;
+            }
+            let Some(ancestor_id) = block_ids.get(ancestor_ordinal) else {
+                break;
+            };
+            insert_ancestry.execute(params![target_id, ancestor_id, depth])?;
+            ancestry.push((ancestor_ordinal, depth));
+            current = analysis
+                .blocks
+                .get(ancestor_ordinal)
+                .and_then(|block| block.parent_ordinal)
+                .map(|parent| (parent as usize, depth + 1));
+        }
+
+        for (ancestor_ordinal, depth) in &ancestry {
+            if let Some(ancestor_id) = block_ids.get(*ancestor_ordinal) {
+                for property in by_block.get(ancestor_id).into_iter().flatten() {
+                    choose_cache_property(&mut selected, property, *depth);
+                }
+            }
+        }
+        let file_depth = ancestry.iter().map(|(_, depth)| *depth).max().unwrap_or(0) + 1;
+        for property in &at_file {
+            choose_cache_property(&mut selected, property, file_depth);
+        }
+        for (key, (depth, property)) in selected.drain() {
+            let value_text = if property.conflict {
+                None
+            } else {
+                property.value_text.as_deref()
+            };
+            let value_num = if property.conflict {
+                None
+            } else {
+                property.value_num
+            };
+            let value_json = if property.conflict {
+                None
+            } else {
+                property.value_json.as_deref()
+            };
+            insert_effective.execute(params![
+                target_id,
+                key,
+                property.value_type,
+                value_text,
+                value_num,
+                value_json,
+                property.block_id,
+                property.origin,
+                depth,
+                property.conflict,
+            ])?;
+        }
+    }
+    Ok(())
+}
+
+fn local_today() -> String {
+    chrono::Local::now().date_naive().to_string()
+}
+
+fn relation_property_value(
+    value_type: &str,
+    text: Option<String>,
+    json: Option<String>,
+) -> Option<Value> {
+    match PropertyType::parse(value_type)? {
+        PropertyType::List | PropertyType::Link => json
+            .as_deref()
+            .and_then(|value| serde_json::from_str(value).ok())
+            .or_else(|| text.map(Value::String)),
+        PropertyType::Number => text
+            .as_deref()
+            .and_then(|value| value.parse::<f64>().ok())
+            .and_then(serde_json::Number::from_f64)
+            .map(Value::Number),
+        PropertyType::Boolean => text
+            .as_deref()
+            .and_then(|value| value.parse::<bool>().ok())
+            .map(Value::Bool),
+        _ => text.map(Value::String),
+    }
+}
+
+fn effective_property_values_for_block(
+    conn: &Connection,
+    block_id: &str,
+) -> rusqlite::Result<BTreeMap<String, FormulaValue>> {
+    let mut values = BTreeMap::new();
+    let mut stmt = conn.prepare_cached(
+        "SELECT key,value_type,value_text,value_num,value_json,has_conflict
+           FROM effective_properties WHERE target_id=?1",
+    )?;
+    let rows = stmt.query_map([block_id], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Option<String>>(2)?,
+            row.get::<_, Option<f64>>(3)?,
+            row.get::<_, Option<String>>(4)?,
+            row.get::<_, bool>(5)?,
+        ))
+    })?;
+    for row in rows {
+        let (key, value_type, text, number, json, conflicted) = row?;
+        if !conflicted {
+            let value = match PropertyType::parse(&value_type) {
+                Some(PropertyType::Number) => number.map(Value::from),
+                _ => relation_property_value(&value_type, text, json),
+            }
+            .unwrap_or(Value::Null);
+            values.insert(key, FormulaValue::from_json(&value));
+        }
+    }
+    Ok(values)
+}
+
+fn refresh_relation_caches(
+    tx: &Transaction<'_>,
+    vault: &Vault,
+    declared: &crate::predicates::PredicateRegistry,
+) -> Result<()> {
+    tx.execute_batch(
+        "DELETE FROM relation_edges_cache;
+         DELETE FROM relation_closure_cache;
+         DELETE FROM promoted_edges_cache;
+         DELETE FROM relation_edge_sources;
+         DELETE FROM predicate_rules;",
+    )?;
+    let mut predicates = declared.clone();
+    let mirrors = {
+        let mut stmt = tx.prepare_cached(
+            "SELECT key,mirror FROM field_rules WHERE mirror IS NOT NULL ORDER BY key",
+        )?;
+        stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for (field, inverse) in mirrors {
+        predicates.add_schema_mirror(&field, &inverse);
+    }
+    {
+        let mut stmt = tx.prepare_cached(
+            "INSERT INTO predicate_rules(name,inverse,symmetric,transitive,max_depth)
+             VALUES(?1,?2,?3,?4,?5)",
+        )?;
+        for (name, definition) in &predicates.definitions {
+            stmt.execute(params![
+                name,
+                definition.inverse,
+                definition.symmetric,
+                definition.transitive,
+                definition.max_depth.unwrap_or(1),
+            ])?;
+        }
+    }
+
+    {
+        let mut stmt = tx.prepare_cached(
+            "SELECT f.path,p.key,p.block_id,p.value_type,p.value_text,p.value_json,
+                    p.span_start,p.span_end
+             FROM properties p JOIN files f ON f.id=p.file_id
+             WHERE p.conflict=0 AND p.value_type IN ('link','list')
+             ORDER BY f.path,p.key,p.block_id,p.property_id",
+        )?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                    row.get::<_, Option<u32>>(6)?,
+                    row.get::<_, Option<u32>>(7)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(stmt);
+        let mut insert = tx.prepare_cached(
+            "INSERT INTO relation_edge_sources(
+               predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end)
+             VALUES(?1,?1,?2,?3,?4,'authored',?5,?6,?7)",
+        )?;
+        for (source, predicate, block_id, value_type, text, json, span_start, span_end) in rows {
+            let Some(value) = relation_property_value(&value_type, text, json) else {
+                continue;
+            };
+            for target_text in relation_link_targets(&value) {
+                let target_path = vault
+                    .resolve_link(&link_name(&target_text, LinkKind::Wikilink))
+                    .filter(|entry| entry.kind == EntryKind::Note)
+                    .map(|entry| entry.path.clone());
+                insert.execute(params![
+                    predicate,
+                    source,
+                    target_path,
+                    target_text,
+                    block_id,
+                    span_start,
+                    span_end,
+                ])?;
+            }
+        }
+    }
+
+    if predicates
+        .definitions
+        .values()
+        .any(|definition| !definition.promote.is_empty())
+    {
+        let declarations = predicates
+            .definitions
+            .iter()
+            .filter(|(_, definition)| !definition.promote.is_empty())
+            .collect::<Vec<_>>();
+        let today = local_today();
+        let mut insert = tx.prepare_cached(
+            "INSERT INTO relation_edge_sources(
+               predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end)
+             VALUES(?1,?1,?2,?3,?4,'promoted',?5,?6,?7)",
+        )?;
+        let link_rows = {
+            let mut stmt = tx.prepare_cached(
+                "SELECT f.path,f.id,l.target,l.block_id,l.span_start,l.span_end,
+                        (SELECT h.heading_path FROM block_ancestry a
+                           JOIN blocks h ON h.block_id=a.ancestor_id
+                          WHERE a.block_id=l.block_id AND h.kind='heading'
+                            AND h.heading_path IS NOT NULL
+                          ORDER BY a.depth LIMIT 1)
+                   FROM links l JOIN files f ON f.id=l.file_id
+                  WHERE l.wiki=1 AND l.kind='wikilink' AND l.block_id IS NOT NULL
+                    AND l.span_start IS NOT NULL AND l.span_end IS NOT NULL
+                  ORDER BY f.path,l.ordinal",
+            )?;
+            stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, u32>(4)?,
+                    row.get::<_, u32>(5)?,
+                    row.get::<_, Option<String>>(6)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for (source_path, file_id, target_text, block_id, start, end, heading_path) in link_rows {
+            let mut properties = effective_property_values_for_block(tx, &block_id)?;
+            {
+                let mut stmt = tx.prepare_cached(
+                    "SELECT key,default_json FROM field_rules
+                     WHERE file_id=?1 AND default_json IS NOT NULL",
+                )?;
+                let defaults = stmt
+                    .query_map([file_id], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                for (key, value) in defaults {
+                    if !properties.contains_key(&key)
+                        && let Ok(value) = serde_json::from_str::<Value>(&value)
+                    {
+                        properties.insert(key, FormulaValue::from_json(&value));
+                    }
+                }
+            }
+            let enclosing_headings = heading_path
+                .as_deref()
+                .into_iter()
+                .flat_map(|path| path.split('#'))
+                .collect::<Vec<_>>();
+            for (predicate, definition) in &declarations {
+                let matches_scope = definition.promote.iter().any(|selector| match selector {
+                    crate::predicates::PromotionSelector::Where { expression } => {
+                        let mut engine = FormulaEngine::default();
+                        engine.insert("promotion_scope", expression).is_ok()
+                            && engine
+                                .evaluate(
+                                    "promotion_scope",
+                                    &FormulaData {
+                                        entity_id: block_id.clone(),
+                                        properties: properties.clone(),
+                                        today: today.clone(),
+                                        ..FormulaData::default()
+                                    },
+                                )
+                                .is_ok_and(|result| result.value == FormulaValue::Bool(true))
+                    }
+                    crate::predicates::PromotionSelector::Heading { heading } => enclosing_headings
+                        .iter()
+                        .any(|candidate| candidate.eq_ignore_ascii_case(heading.as_str())),
+                });
+                if !matches_scope {
+                    continue;
+                }
+                let target_path = vault
+                    .resolve_link(&link_name(&target_text, LinkKind::Wikilink))
+                    .filter(|target| target.kind == EntryKind::Note)
+                    .map(|target| target.path.clone());
+                insert.execute(params![
+                    predicate,
+                    source_path,
+                    target_path,
+                    target_text,
+                    block_id,
+                    start,
+                    end,
+                ])?;
+            }
+        }
+    }
+
+    tx.execute_batch(
+        "INSERT INTO relation_edges_cache(
+           predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end)
+           SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end
+             FROM relation_edges;
+         INSERT INTO promoted_edges_cache(
+           predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end)
+           SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end
+             FROM promoted_edges;
+         INSERT INTO relation_closure_cache(predicate,source_path,target_path,depth)
+           SELECT predicate,source_path,target_path,depth FROM relation_closure;",
+    )?;
+    Ok(())
+}
+
+fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> Result<()> {
+    tx.execute(
+        "DELETE FROM metadata_diagnostics WHERE code IN ('ambiguous_link','alias_collision')",
+        [],
+    )?;
+
+    let mut file_values = HashMap::<(i64, String), Value>::new();
+    {
+        let mut stmt = tx.prepare_cached(
+            "SELECT file_id,key,value_type,value_text,value_num,value_json
+               FROM properties WHERE block_id IS NULL AND conflict=0",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<f64>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+            ))
+        })?;
+        for row in rows {
+            let (file_id, key, value_type, text, number, json) = row?;
+            let value = if value_type == "number" {
+                number
+                    .and_then(serde_json::Number::from_f64)
+                    .map(Value::Number)
+            } else {
+                relation_property_value(&value_type, text, json)
+            };
+            if let Some(value) = value {
+                file_values.insert((file_id, key), value);
+            }
+        }
+    }
+    {
+        let mut stmt = tx.prepare_cached(
+            "SELECT file_id,key,default_json FROM field_rules WHERE default_json IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (file_id, key, json) = row?;
+            if let Ok(value) = serde_json::from_str(&json) {
+                file_values.entry((file_id, key)).or_insert(value);
+            }
+        }
+    }
+
+    let mut policies = HashMap::<i64, Vec<String>>::new();
+    {
+        let mut stmt = tx.prepare_cached(
+            "SELECT file_id,disambiguate_json FROM field_rules
+             WHERE value_type='link' AND disambiguate_json!='[]'",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (file_id, json) = row?;
+            if let Ok(keys) = serde_json::from_str::<Vec<String>>(&json) {
+                let entry = policies.entry(file_id).or_default();
+                entry.extend(keys);
+                entry.sort();
+                entry.dedup();
+            }
+        }
+    }
+
+    let mut aliases = BTreeMap::<String, Vec<(i64, String)>>::new();
+    {
+        let mut stmt = tx.prepare_cached(
+            "SELECT a.key,f.id,f.path FROM aliases a JOIN files f ON f.id=a.file_id
+             ORDER BY a.key,f.path",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (key, file_id, path) = row?;
+            let group = aliases.entry(key).or_default();
+            if !group.iter().any(|(seen_id, _)| *seen_id == file_id) {
+                group.push((file_id, path));
+            }
+        }
+    }
+
+    let mut insert = tx.prepare_cached(
+        "INSERT INTO metadata_diagnostics(file_id,code,severity,message,key,span_start,span_end)
+         VALUES(?1,?2,'warning',?3,?4,?5,?6)",
+    )?;
+    for (alias, group) in aliases.iter().filter(|(_, group)| group.len() > 1) {
+        for left in 0..group.len() {
+            for right in left + 1..group.len() {
+                let (left_id, left_path) = &group[left];
+                let (right_id, right_path) = &group[right];
+                let mut keys = policies.get(left_id).cloned().unwrap_or_default();
+                keys.extend(policies.get(right_id).into_iter().flatten().cloned());
+                keys.sort();
+                keys.dedup();
+                let collides = keys.is_empty()
+                    || keys.iter().all(|key| {
+                        let left_value = file_values.get(&(*left_id, key.clone()));
+                        left_value.is_some()
+                            && left_value == file_values.get(&(*right_id, key.clone()))
+                    });
+                if collides {
+                    for (file_id, other_path) in [(*left_id, right_path), (*right_id, left_path)] {
+                        insert.execute(params![
+                            file_id,
+                            "alias_collision",
+                            format!("Alias '{alias}' is also declared by {other_path}."),
+                            None::<String>,
+                            None::<u32>,
+                            None::<u32>,
+                        ])?;
+                    }
+                }
+            }
+        }
+    }
+
+    let mut stems = HashMap::<String, Vec<String>>::new();
+    for entry in vault.notes() {
+        if let Some(stem) = Path::new(&entry.path)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+        {
+            stems
+                .entry(stem.to_lowercase())
+                .or_default()
+                .push(entry.path.clone());
+        }
+    }
+    let link_rows = {
+        let mut stmt = tx.prepare_cached(
+            "SELECT f.id,f.path,l.target,l.span_start,l.span_end
+               FROM links l JOIN files f ON f.id=l.file_id
+              WHERE l.wiki=1 AND l.span_start IS NOT NULL AND l.span_end IS NOT NULL
+              ORDER BY f.path,l.ordinal",
+        )?;
+        stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, u32>(3)?,
+                row.get::<_, u32>(4)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for (file_id, _source_path, target, span_start, span_end) in link_rows {
+        if target.contains('/') {
+            continue;
+        }
+        let name = target.split(['#', '|']).next().unwrap_or("").trim();
+        if name.is_empty() {
+            continue;
+        }
+        let exact_path = if Path::new(name).extension().is_some() {
+            name.to_string()
+        } else {
+            format!("{name}.md")
+        };
+        if vault.lookup(&exact_path).is_ok() {
+            continue;
+        }
+        let stem = Path::new(name)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or(name)
+            .to_lowercase();
+        let candidates = stems.get(&stem).cloned().unwrap_or_default();
+        if candidates.len() > 1 {
+            insert.execute(params![
+                file_id,
+                "ambiguous_link",
+                format!(
+                    "Bare link '{name}' matches multiple notes: {}.",
+                    candidates.join(", ")
+                ),
+                None::<String>,
+                span_start,
+                span_end,
+            ])?;
+        }
+    }
+    Ok(())
 }
 
 enum OpenFailure {
@@ -590,14 +1453,14 @@ fn frontmatter_strings(
     out
 }
 
-/// Front matter tags (`tags`, or the older `tag`), without any `#`.
+/// Obsidian front matter tags, without any `#`.
 pub fn frontmatter_tags(value: Option<&serde_json::Value>) -> Vec<String> {
-    frontmatter_strings(value, &["tags", "tag"], true)
+    frontmatter_strings(value, &["tags"], true)
 }
 
-/// Front matter aliases (`aliases`, or the older `alias`).
+/// Obsidian front matter aliases.
 pub fn frontmatter_aliases(value: Option<&serde_json::Value>) -> Vec<String> {
-    frontmatter_strings(value, &["aliases", "alias"], false)
+    frontmatter_strings(value, &["aliases"], false)
 }
 
 /// `LIKE` pattern text with its wildcards escaped (by `\`).
@@ -656,6 +1519,7 @@ fn write_note(
             tx.execute("DELETE FROM properties WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM metadata_diagnostics WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM field_rules WHERE file_id=?1", [id])?;
+            tx.execute("DELETE FROM schema_matches WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM tags WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM aliases WHERE file_id=?1", [id])?;
             tx.execute("DELETE FROM links WHERE file_id=?1", [id])?;
@@ -799,6 +1663,13 @@ fn write_note(
             options
                 .schemas
                 .resolve_with_tags(&entry.path, &metadata.properties, &body_tags);
+        let mut schema_match_stmt = tx.prepare_cached(
+            "INSERT INTO schema_matches(file_id,schema_id,ordinal) VALUES(?1,?2,?3)",
+        )?;
+        for (ordinal, schema_id) in resolved.matched.iter().enumerate() {
+            schema_match_stmt.execute(params![id, schema_id, ordinal as i64])?;
+        }
+        drop(schema_match_stmt);
         let mut stmt=tx.prepare_cached("INSERT INTO properties(file_id,block_id,key,origin,value_type,value_text,value_num,value_json,span_start,span_end,conflict) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)")?;
         for p in &metadata.properties {
             let origin = match p.origin {
@@ -868,8 +1739,8 @@ fn write_note(
         let mut rule_stmt = tx.prepare_cached(
             "INSERT INTO field_rules(file_id,key,value_type,merge_mode,storage,schema_id,
               default_json,placement,enum_json,minimum,maximum,auto_link,
-              canonicalize_aliases,widget,formula,mirror,relation)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
+              canonicalize_aliases,widget,formula,mirror,disambiguate_json,relation)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
         )?;
         for (key, field) in &resolved.fields {
             let value_type = match field.value_type.unwrap_or(PropertyType::Text) {
@@ -905,6 +1776,7 @@ fn write_note(
                 field.widget,
                 field.formula,
                 field.mirror,
+                serde_json::to_string(&field.disambiguate_by).unwrap_or_else(|_| "[]".into()),
                 field.relation
             ])?;
         }
@@ -930,6 +1802,21 @@ fn write_note(
                 diagnostic.span.as_ref().map(|span| span.end),
             ])?;
         }
+        for (key, field) in &resolved.fields {
+            if let Some(source) = &field.formula
+                && let Err(error) = crate::formula::FormulaProgram::compile(source)
+            {
+                diag_stmt.execute(params![
+                    id,
+                    "invalid_formula",
+                    format!("Formula for '{key}' could not compile: {error}"),
+                    resolved.field_sources.get(key),
+                    key,
+                    Option::<u32>::None,
+                    Option::<u32>::None,
+                ])?;
+            }
+        }
     }
     let mut stmt = tx
         .prepare_cached("INSERT INTO tasks(block_id,status_char,done,counts) VALUES(?1,?2,?3,1)")?;
@@ -947,14 +1834,40 @@ fn write_note(
         }
     }
     let mut stmt = tx.prepare_cached(
-        "INSERT INTO links(file_id, ordinal, target, kind, line) VALUES(?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO links(file_id,ordinal,target,kind,line,wiki,block_id,span_start,span_end)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
     )?;
+    let source = file.text_lossy();
+    let spans = crate::markdown::link_spans(&source);
     for (i, l) in analysis.links.iter().enumerate() {
         let kind = serde_json::to_value(l.kind)
             .ok()
             .and_then(|v| v.as_str().map(String::from))
             .unwrap_or_default();
-        stmt.execute(params![id, i as i64, l.target, kind, l.line])?;
+        let span = spans
+            .get(i)
+            .filter(|span| span.kind == l.kind && span.target == l.target);
+        let block_id = span.and_then(|span| {
+            analysis
+                .blocks
+                .iter()
+                .filter(|block| {
+                    block.byte_start as usize <= span.start && span.end <= block.byte_end as usize
+                })
+                .min_by_key(|block| block.byte_end.saturating_sub(block.byte_start))
+                .and_then(|block| options.block_ids.get(block.ordinal as usize))
+        });
+        stmt.execute(params![
+            id,
+            i as i64,
+            l.target,
+            kind,
+            l.line,
+            span.is_some_and(|span| span.wiki),
+            block_id,
+            span.map(|span| span.start as u32),
+            span.map(|span| span.end as u32),
+        ])?;
     }
     let fm_value = fm.and_then(|f| f.value.as_ref());
     let mut stmt =
@@ -983,6 +1896,7 @@ fn write_note(
     for (kind, message) in &analysis.diagnostics {
         stmt.execute(params![id, kind.as_str(), message])?;
     }
+    refresh_note_query_caches(tx, id, analysis, options.block_ids)?;
     Ok(id)
 }
 
@@ -1346,6 +2260,8 @@ impl Index {
             catalog.observe_schema_versions()?;
         }
         let schemas = SchemaRegistry::load(vault.root())?;
+        let predicates = crate::predicates::PredicateRegistry::load(vault.root())
+            .map_err(|error| Error::Catalog(error.to_string()))?;
         let app_property_entries = if let Some(catalog) = catalog {
             catalog
                 .all_app_properties()
@@ -1388,6 +2304,19 @@ impl Index {
         };
         let schemas_changed =
             clear || previous_schema_hash.as_deref() != Some(schemas.content_hash.as_str());
+        let previous_predicate_hash: Option<String> = if clear {
+            None
+        } else {
+            self.conn
+                .query_row(
+                    "SELECT value FROM metadata_state WHERE key='predicate_hash'",
+                    [],
+                    |r| r.get(0),
+                )
+                .optional()?
+        };
+        let predicates_changed =
+            clear || previous_predicate_hash.as_deref() != Some(predicates.content_hash.as_str());
         let previous_app_property_hash: Option<String> = if clear {
             None
         } else {
@@ -1414,8 +2343,11 @@ impl Index {
         };
         let identities_changed =
             clear || previous_identity_hash.as_deref() != Some(identity_hash.as_str());
-        let derived_metadata_changed =
-            clear || schemas_changed || app_properties_changed || identities_changed;
+        let derived_metadata_changed = clear
+            || schemas_changed
+            || predicates_changed
+            || app_properties_changed
+            || identities_changed;
         let started = Instant::now();
         let mut report = SyncReport::default();
 
@@ -1518,7 +2450,6 @@ impl Index {
         } else {
             Vec::new()
         };
-
         let tx = self.conn.transaction()?;
         // A rebuild re-reads every available note, but leaves unavailable or unreadable rows
         // in place. A path is removed only after the metadata walk confirms it is gone.
@@ -1528,10 +2459,12 @@ impl Index {
         // UNIQUE violation inside this transaction.
         for (_, row) in &pending {
             if let Some(row) = row {
+                delete_query_caches_for_file(&tx, row.id)?;
                 tx.execute("DELETE FROM blocks WHERE file_id=?1", [row.id])?;
             }
         }
         for (_, row) in &gone {
+            delete_query_caches_for_file(&tx, row.id)?;
             tx.execute("DELETE FROM blocks WHERE file_id=?1", [row.id])?;
         }
         for (row, revision) in unchanged {
@@ -1788,7 +2721,10 @@ impl Index {
                 stmt.execute(params![alias, canonical])?;
             }
         }
+        refresh_relation_caches(&tx, vault, &predicates)?;
+        refresh_link_diagnostics(&tx, vault)?;
         tx.execute("INSERT INTO metadata_state(key,value) VALUES('schema_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[schemas.content_hash])?;
+        tx.execute("INSERT INTO metadata_state(key,value) VALUES('predicate_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[predicates.content_hash])?;
         tx.execute("INSERT INTO metadata_state(key,value) VALUES('app_property_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[app_property_hash])?;
         tx.execute("INSERT INTO metadata_state(key,value) VALUES('identity_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[identity_hash])?;
         Ok(PendingSync {
@@ -1927,6 +2863,1410 @@ impl IndexReader {
         })
     }
 
+    /// Runs a typed, paged query over the published index. The caller supplies property
+    /// filters and formula IDs only; formulas are loaded from the matched schema rows.
+    pub fn query(&self, vault: &Vault, request: &QueryRequest) -> Result<QueryPage> {
+        if request.page_size == 0 || request.page_size > 1000 {
+            return Err(Error::InvalidQuery(
+                "query page size must be between 1 and 1,000".into(),
+            ));
+        }
+        if request.filters.len() > 32 || request.formula_ids.len() > 32 {
+            return Err(Error::InvalidQuery(
+                "query supports at most 32 filters and formulas".into(),
+            ));
+        }
+        if request.filters.iter().any(|filter| {
+            filter.property.is_empty()
+                || filter.property.len() > 256
+                || matches!(
+                    filter.operator,
+                    QueryOperator::IsNull | QueryOperator::IsNotNull
+                ) != filter.value.is_none()
+        }) {
+            return Err(Error::InvalidQuery("query filter is invalid".into()));
+        }
+        let backlinks = self.backlink_metrics(vault)?;
+        let metrics = QueryMetrics {
+            backlinks,
+            relations: self.relation_metrics(vault)?,
+        };
+        let derivations = crate::derivations::DerivationRegistry::load(vault.root());
+        self.query_with_context(vault, request, &metrics, &derivations)
+    }
+
+    /// Loads and runs a saved view using typed query inputs. View expressions are compiled
+    /// by the core; the caller supplies only a saved view ID and paging context.
+    pub fn run_saved_view(
+        &self,
+        vault: &Vault,
+        request: &crate::views::SavedViewRequest,
+    ) -> Result<crate::views::SavedViewResult> {
+        if request.page_size == 0 || request.page_size > 1000 {
+            return Err(Error::InvalidQuery(
+                "saved view page size must be between 1 and 1,000".into(),
+            ));
+        }
+        let registry = crate::views::SavedViewRegistry::load(vault.root());
+        let view = registry.get(&request.id).ok_or_else(|| {
+            Error::InvalidQuery(format!("saved view '{}' is missing or invalid", request.id))
+        })?;
+        if view.tree.is_none()
+            && matches!(&view.source, crate::views::SavedViewSource::Name(name) if name == "focus")
+            && request.focused_note.is_none()
+        {
+            return Err(Error::InvalidQuery("this view needs a focused note".into()));
+        }
+
+        let backlinks = self.backlink_metrics(vault)?;
+        let metrics = QueryMetrics {
+            backlinks,
+            relations: self.relation_metrics(vault)?,
+        };
+        let derivations = crate::derivations::DerivationRegistry::load(vault.root());
+        let mut formula_ids = view.fields.clone();
+        formula_ids.extend(view.sort.iter().map(|sort| sort.field.clone()));
+        if let Some(group) = view.group_by.as_ref().or(view.column_field.as_ref()) {
+            formula_ids.push(group.clone());
+        }
+        formula_ids.sort();
+        formula_ids.dedup();
+
+        let source_expression = match &view.source {
+            crate::views::SavedViewSource::Selector(selector) => selector
+                .expression
+                .as_deref()
+                .map(|expression| {
+                    let mut engine = FormulaEngine::default();
+                    engine
+                        .insert("saved_view_source", expression)
+                        .map_err(|error| Error::InvalidQuery(error.to_string()))?;
+                    Ok::<_, Error>(engine)
+                })
+                .transpose()?,
+            _ => None,
+        };
+        let tag_paths = match &view.source {
+            crate::views::SavedViewSource::Selector(selector) => {
+                selector.tag.as_deref().map(|tag| {
+                    self.notes_with_tag(tag)
+                        .map(|paths| paths.into_iter().collect::<HashSet<_>>())
+                })
+            }
+            _ => None,
+        }
+        .transpose()?;
+        let schema_id = match &view.source {
+            crate::views::SavedViewSource::Selector(selector) => selector.schema.as_deref(),
+            _ => None,
+        };
+        let folder_glob = match &view.source {
+            crate::views::SavedViewSource::Selector(selector) => selector.folder.as_deref(),
+            _ => None,
+        };
+        let mut cursor = None;
+        let mut matches = Vec::<QueryRow>::new();
+        loop {
+            let page_request = QueryRequest {
+                scope: view.source_scope(),
+                filters: Vec::new(),
+                formula_ids: formula_ids.clone(),
+                cursor: cursor.clone(),
+                page_size: 1000,
+                today: request.today.clone(),
+            };
+            let page = self.query_with_context(vault, &page_request, &metrics, &derivations)?;
+            let next = page.next_cursor.clone();
+            for mut row in page.rows {
+                if !self.saved_view_source_matches(
+                    vault,
+                    view,
+                    request,
+                    &row,
+                    &metrics,
+                    &page_request,
+                    source_expression.as_ref(),
+                    tag_paths.as_ref(),
+                    schema_id,
+                    folder_glob,
+                )? {
+                    continue;
+                }
+                row.formulas.retain(|key, result| {
+                    !result
+                        .diagnostics
+                        .iter()
+                        .any(|diagnostic| diagnostic.code == "unknown_formula")
+                        || !row
+                            .properties
+                            .iter()
+                            .any(|property| property.key.eq_ignore_ascii_case(key))
+                });
+                matches.push(row);
+            }
+            let Some(next) = next else { break };
+            if next.is_empty() || cursor.as_deref() == Some(next.as_str()) {
+                return Err(Error::InvalidQuery(
+                    "saved view query did not advance its cursor".into(),
+                ));
+            }
+            cursor = Some(next);
+        }
+
+        if let Some(tree) = &view.tree {
+            let focus = request
+                .focused_note
+                .as_deref()
+                .ok_or_else(|| Error::InvalidQuery("tree views need a focused note".into()))?;
+            let reachable = relation_tree_reachable(
+                &metrics.relations.edges,
+                &tree.predicate,
+                focus,
+                &tree.direction,
+                tree.depth,
+            );
+            matches.retain(|row| reachable.contains(&row.note));
+        }
+
+        matches.sort_by(|left, right| compare_saved_view_rows(left, right, &view.sort));
+        let start = match request.cursor.as_deref() {
+            None => 0,
+            Some(cursor) => matches
+                .iter()
+                .position(|row| row.entity_id == cursor)
+                .map(|position| position + 1)
+                .ok_or_else(|| Error::InvalidQuery("saved view cursor is stale".into()))?,
+        };
+        let end = start
+            .saturating_add(request.page_size as usize)
+            .min(matches.len());
+        let has_more = end < matches.len();
+        let page_rows = matches[start..end].to_vec();
+        let next_cursor = has_more
+            .then(|| page_rows.last().map(|row| row.entity_id.clone()))
+            .flatten();
+
+        let grouping = view.group_by.as_ref().or(view.column_field.as_ref());
+        let groups = grouping.map_or_else(Vec::new, |field| {
+            let mut groups = Vec::<crate::views::SavedViewGroup>::new();
+            for row in &page_rows {
+                let value = saved_view_field_value(row, field);
+                if let Some(group) = groups.iter_mut().find(|group| group.value == value) {
+                    group.entity_ids.push(row.entity_id.clone());
+                } else {
+                    groups.push(crate::views::SavedViewGroup {
+                        value,
+                        entity_ids: vec![row.entity_id.clone()],
+                    });
+                }
+            }
+            groups
+        });
+        let visible_ids = page_rows
+            .iter()
+            .map(|row| row.note.as_str())
+            .collect::<HashSet<_>>();
+        let requested_predicates = if let Some(tree) = &view.tree {
+            vec![tree.predicate.as_str()]
+        } else if view.kind == crate::views::SavedViewKind::Graph {
+            view.edge_predicates.iter().map(String::as_str).collect()
+        } else {
+            Vec::new()
+        };
+        let edges = if view.tree.is_some() || view.kind == crate::views::SavedViewKind::Graph {
+            metrics
+                .relations
+                .edges
+                .into_iter()
+                .filter(|edge| {
+                    requested_predicates.is_empty()
+                        || requested_predicates.contains(&edge.predicate.as_str())
+                })
+                .filter(|edge| {
+                    visible_ids.contains(edge.source.as_str())
+                        && visible_ids.contains(edge.target.as_str())
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        Ok(crate::views::SavedViewResult {
+            view_id: view.id.clone(),
+            page: QueryPage {
+                rows: page_rows,
+                next_cursor,
+            },
+            groups,
+            edges,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn saved_view_source_matches(
+        &self,
+        _vault: &Vault,
+        view: &crate::views::SavedViewSpec,
+        request: &crate::views::SavedViewRequest,
+        row: &QueryRow,
+        metrics: &QueryMetrics,
+        query_request: &QueryRequest,
+        source_expression: Option<&FormulaEngine>,
+        tag_paths: Option<&HashSet<String>>,
+        schema_id: Option<&str>,
+        folder_glob: Option<&str>,
+    ) -> Result<bool> {
+        match &view.source {
+            crate::views::SavedViewSource::Name(name) if name == "focus" => {
+                if view.tree.is_none() && request.focused_note.as_deref() != Some(row.note.as_str())
+                {
+                    return Ok(false);
+                }
+            }
+            crate::views::SavedViewSource::Selector(_) => {
+                if let Some(folder) = folder_glob {
+                    let folder = folder.trim_matches('/');
+                    let pattern = if folder.is_empty() { "**" } else { folder };
+                    if !crate::metadata::glob_match(pattern, &row.note) {
+                        return Ok(false);
+                    }
+                }
+                if let Some(tags) = tag_paths
+                    && !tags.contains(&row.note)
+                {
+                    return Ok(false);
+                }
+                if let Some(schema_id) = schema_id {
+                    let matched: bool = self.conn.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM schema_matches m JOIN files f ON f.id=m.file_id
+                         WHERE f.path=?1 AND m.schema_id=?2)",
+                        params![row.note, schema_id],
+                        |record| record.get(0),
+                    )?;
+                    if !matched {
+                        return Ok(false);
+                    }
+                }
+            }
+            _ => {}
+        }
+        let Some(engine) = source_expression else {
+            return Ok(true);
+        };
+        let file_id: i64 = self.conn.query_row(
+            "SELECT id FROM files WHERE path=?1",
+            [&row.note],
+            |record| record.get(0),
+        )?;
+        let mut data = self.formula_data(
+            file_id,
+            &row.note,
+            row.block_id.as_deref(),
+            &row.properties,
+            query_request,
+            metrics,
+        )?;
+        for (key, value) in &row.formulas {
+            if !value
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "unknown_formula")
+            {
+                data.properties.insert(key.clone(), value.value.clone());
+            }
+        }
+        Ok(engine
+            .evaluate("saved_view_source", &data)
+            .is_ok_and(|result| result.value == FormulaValue::Bool(true)))
+    }
+
+    fn query_with_context(
+        &self,
+        _vault: &Vault,
+        request: &QueryRequest,
+        metrics: &QueryMetrics,
+        derivations: &crate::derivations::DerivationRegistry,
+    ) -> Result<QueryPage> {
+        let mut candidates = Vec::new();
+        let mut has_more = false;
+        match request.scope {
+            QueryScope::Notes => {
+                let mut stmt = self.conn.prepare_cached(
+                    "SELECT id,path FROM files WHERE (?1 IS NULL OR path>?1) ORDER BY path",
+                )?;
+                let mut rows = stmt.query([request.cursor.as_deref()])?;
+                while let Some(row) = rows.next()? {
+                    let file_id: i64 = row.get(0)?;
+                    let path: String = row.get(1)?;
+                    let mut properties = self.note_properties(file_id)?;
+                    self.add_virtual_relation_properties(
+                        &path,
+                        &metrics.relations,
+                        &mut properties,
+                    );
+                    self.add_relation_diagnostics(&path, &metrics.relations, &mut properties);
+                    self.add_derived_properties(
+                        file_id,
+                        &path,
+                        None,
+                        &mut properties,
+                        DerivationContext {
+                            registry: derivations,
+                            request,
+                            metrics,
+                        },
+                    )?;
+                    if !query_filters_match(&request.filters, &properties) {
+                        continue;
+                    }
+                    if candidates.len() == request.page_size as usize {
+                        has_more = true;
+                        break;
+                    }
+                    candidates.push((file_id, path, None, None, properties));
+                }
+            }
+            QueryScope::Blocks => {
+                let mut stmt = self.conn.prepare_cached(
+                    "SELECT b.file_id,f.path,b.block_id,b.kind
+                     FROM blocks b JOIN files f ON f.id=b.file_id
+                     WHERE (?1 IS NULL OR b.block_id>?1) ORDER BY b.block_id",
+                )?;
+                let mut rows = stmt.query([request.cursor.as_deref()])?;
+                while let Some(row) = rows.next()? {
+                    let file_id: i64 = row.get(0)?;
+                    let path: String = row.get(1)?;
+                    let block_id: String = row.get(2)?;
+                    let kind: String = row.get(3)?;
+                    let mut properties = self.effective_properties(&block_id)?;
+                    self.add_relation_diagnostics(&path, &metrics.relations, &mut properties);
+                    self.add_derived_properties(
+                        file_id,
+                        &path,
+                        Some(&block_id),
+                        &mut properties,
+                        DerivationContext {
+                            registry: derivations,
+                            request,
+                            metrics,
+                        },
+                    )?;
+                    if !query_filters_match(&request.filters, &properties) {
+                        continue;
+                    }
+                    if candidates.len() == request.page_size as usize {
+                        has_more = true;
+                        break;
+                    }
+                    candidates.push((file_id, path, Some(block_id), Some(kind), properties));
+                }
+            }
+        }
+
+        let mut rows = Vec::with_capacity(candidates.len());
+        for (file_id, note, block_id, kind, properties) in candidates {
+            let entity_id = block_id.clone().unwrap_or_else(|| note.clone());
+            let formulas = if request.formula_ids.is_empty() {
+                BTreeMap::new()
+            } else {
+                let data = self.formula_data(
+                    file_id,
+                    &note,
+                    block_id.as_deref(),
+                    &properties,
+                    request,
+                    metrics,
+                )?;
+                self.evaluate_formulas(file_id, &request.formula_ids, &data)?
+            };
+            rows.push(QueryRow {
+                entity_id,
+                note,
+                block_id,
+                kind,
+                properties,
+                formulas,
+            });
+        }
+        let next_cursor = has_more.then(|| {
+            rows.last()
+                .map(|row| row.entity_id.clone())
+                .unwrap_or_default()
+        });
+        Ok(QueryPage { rows, next_cursor })
+    }
+
+    fn note_properties(&self, file_id: i64) -> Result<Vec<EffectiveProperty>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT p.key,p.origin,p.value_type,p.value_text,p.value_num,p.value_json,p.conflict,
+                    p.span_start,p.span_end
+             FROM properties p WHERE p.file_id=?1 AND p.block_id IS NULL ORDER BY p.property_id",
+        )?;
+        let rows = stmt.query_map([file_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<f64>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, bool>(6)?,
+                row.get::<_, Option<u32>>(7)?,
+                row.get::<_, Option<u32>>(8)?,
+            ))
+        })?;
+        let mut properties = Vec::new();
+        for row in rows {
+            let (key, origin, kind, text, number, json, conflicted, start, end) = row?;
+            let value_type = PropertyType::parse(&kind)
+                .ok_or_else(|| Error::Formula(format!("unknown property type {kind}")))?;
+            let origin = match origin.as_str() {
+                "frontmatter" => PropertyOrigin::Frontmatter,
+                "line" => PropertyOrigin::Line,
+                "span" => PropertyOrigin::Span,
+                "catalog" => PropertyOrigin::Catalog,
+                "virtual" => PropertyOrigin::Virtual,
+                _ => continue,
+            };
+            let value = match value_type {
+                PropertyType::Number => number.map(Value::from),
+                PropertyType::Boolean => text
+                    .as_deref()
+                    .and_then(|value| value.parse::<bool>().ok())
+                    .map(Value::Bool),
+                PropertyType::List | PropertyType::Link => json
+                    .as_deref()
+                    .and_then(|value| serde_json::from_str(value).ok()),
+                _ => text.map(Value::String),
+            }
+            .unwrap_or(Value::Null);
+            let span = start
+                .zip(end)
+                .map(|(start, end)| crate::metadata::ByteSpan { start, end });
+            properties.push(crate::metadata::ExtractedProperty {
+                block_id: None,
+                block_ordinal: None,
+                key,
+                origin,
+                value_type,
+                value,
+                value_span: span.clone(),
+                remove_span: span.unwrap_or(crate::metadata::ByteSpan { start: 0, end: 0 }),
+                conflicted,
+            });
+        }
+        drop(stmt);
+
+        let mut schema = ResolvedSchema::default();
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT key,value_type,merge_mode,storage,default_json,placement,enum_json,
+                    minimum,maximum,auto_link,canonicalize_aliases,widget,formula,mirror,
+                    disambiguate_json,relation
+             FROM field_rules WHERE file_id=?1",
+        )?;
+        let rows = stmt.query_map([file_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, String>(6)?,
+                row.get::<_, Option<f64>>(7)?,
+                row.get::<_, Option<f64>>(8)?,
+                row.get::<_, bool>(9)?,
+                row.get::<_, bool>(10)?,
+                row.get::<_, Option<String>>(11)?,
+                row.get::<_, Option<String>>(12)?,
+                row.get::<_, Option<String>>(13)?,
+                row.get::<_, String>(14)?,
+                row.get::<_, bool>(15)?,
+            ))
+        })?;
+        for row in rows {
+            let (
+                key,
+                kind,
+                merge,
+                storage,
+                default_json,
+                placement,
+                enum_json,
+                minimum,
+                maximum,
+                auto_link,
+                canonicalize_aliases,
+                widget,
+                formula,
+                mirror,
+                disambiguate_json,
+                relation,
+            ) = row?;
+            schema.fields.insert(
+                key.clone(),
+                FieldSchema {
+                    value_type: Some(
+                        PropertyType::parse(&kind).ok_or_else(|| {
+                            Error::Formula(format!("unknown property type {kind}"))
+                        })?,
+                    ),
+                    enum_values: serde_json::from_str(&enum_json)
+                        .map_err(|error| Error::Formula(error.to_string()))?,
+                    minimum,
+                    maximum,
+                    storage,
+                    merge,
+                    default: default_json
+                        .as_deref()
+                        .map(serde_json::from_str)
+                        .transpose()
+                        .map_err(|error| Error::Formula(error.to_string()))?,
+                    placement,
+                    auto_link,
+                    canonicalize_aliases,
+                    widget,
+                    mirror,
+                    disambiguate_by: serde_json::from_str(&disambiguate_json)
+                        .map_err(|error| Error::Formula(error.to_string()))?,
+                    relation,
+                    formula,
+                },
+            );
+        }
+        Ok(resolve_effective_properties(
+            None,
+            &HashMap::new(),
+            &properties,
+            &schema,
+        ))
+    }
+
+    fn backlink_metrics(&self, vault: &Vault) -> Result<HashMap<String, usize>> {
+        let mut sources = HashMap::<String, HashSet<String>>::new();
+        for (source, target, kind, _) in self.links()? {
+            if let Some(entry) = vault.resolve_link(&link_name(&target, kind))
+                && entry.kind == EntryKind::Note
+                && entry.path != source
+            {
+                sources
+                    .entry(entry.path.clone())
+                    .or_default()
+                    .insert(source);
+            }
+        }
+        Ok(sources
+            .into_iter()
+            .map(|(path, notes)| (path, notes.len()))
+            .collect())
+    }
+
+    fn relation_metrics(&self, vault: &Vault) -> Result<RelationMetrics> {
+        let mut predicates = crate::predicates::PredicateRegistry::load(vault.root())
+            .map_err(|error| Error::Catalog(error.to_string()))?;
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT key,mirror FROM field_rules WHERE mirror IS NOT NULL")?;
+        let mirrors = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(stmt);
+        for (field, inverse) in mirrors {
+            predicates.add_schema_mirror(&field, &inverse);
+        }
+
+        let mut virtual_properties = HashMap::<(String, String), Vec<String>>::new();
+        let source_edges = read_relation_edges(
+            &self.conn,
+            "SELECT predicate,origin_key,source_path,target_path,target_text,origin,
+                    block_id,span_start,span_end
+               FROM relation_edge_sources
+              ORDER BY predicate,source_path,target_text,edge_id",
+        )?;
+        for edge in &source_edges {
+            if edge
+                .origins
+                .iter()
+                .any(|origin| origin.kind == RelationOriginKind::Promoted)
+            {
+                let values = virtual_properties
+                    .entry((edge.source.clone(), edge.predicate.clone()))
+                    .or_default();
+                if let Some(target) = &edge.target {
+                    values.push(target.clone());
+                }
+            }
+            let Some(target) = edge.target.as_deref() else {
+                continue;
+            };
+            if !predicates.definitions.contains_key(&edge.predicate) {
+                virtual_properties
+                    .entry((target.to_string(), edge.predicate.clone()))
+                    .or_default()
+                    .push(edge.source.clone());
+            }
+            if let Some(definition) = predicates.definitions.get(&edge.predicate) {
+                if let Some(inverse) = definition.inverse.as_deref() {
+                    virtual_properties
+                        .entry((target.to_string(), inverse.to_string()))
+                        .or_default()
+                        .push(edge.source.clone());
+                }
+                if definition.symmetric {
+                    virtual_properties
+                        .entry((target.to_string(), edge.predicate.clone()))
+                        .or_default()
+                        .push(edge.source.clone());
+                }
+            }
+        }
+        let edges = read_relation_edges(
+            &self.conn,
+            "SELECT predicate,origin_key,source_path,target_path,target_text,origin,
+                    block_id,span_start,span_end
+               FROM relation_edges_cache
+              ORDER BY predicate,source_path,target_text,cache_id",
+        )?;
+
+        let mut result = RelationMetrics {
+            declared_predicates: predicates.definitions.keys().cloned().collect(),
+            virtual_properties,
+            ..RelationMetrics::default()
+        };
+        for sources in result.virtual_properties.values_mut() {
+            sources.sort();
+            sources.dedup();
+        }
+        let mut unique = HashMap::<(String, String, Option<String>, Option<String>), usize>::new();
+        let mut unique_edges = Vec::<RelationEdge>::new();
+        for edge in edges {
+            let identity = (
+                edge.predicate.clone(),
+                edge.source.clone(),
+                edge.target.clone(),
+                edge.target.is_none().then(|| edge.target_text.clone()),
+            );
+            if let Some(index) = unique.get(&identity).copied() {
+                for origin in edge.origins {
+                    if !unique_edges[index].origins.contains(&origin) {
+                        unique_edges[index].origins.push(origin);
+                    }
+                }
+            } else {
+                unique.insert(identity, unique_edges.len());
+                unique_edges.push(edge);
+            }
+        }
+        let mut by_predicate = HashMap::<String, Vec<RelationEdge>>::new();
+        result.edges = unique_edges
+            .iter()
+            .filter_map(|edge| {
+                let target = edge.target.clone()?;
+                let mut origins = edge
+                    .origins
+                    .iter()
+                    .map(|origin| match origin.kind {
+                        RelationOriginKind::Authored => "authored".to_string(),
+                        RelationOriginKind::Promoted => "promoted".to_string(),
+                    })
+                    .collect::<Vec<_>>();
+                origins.sort();
+                origins.dedup();
+                Some(crate::views::SavedViewEdge {
+                    predicate: edge.predicate.clone(),
+                    source: edge.source.clone(),
+                    target,
+                    origins,
+                })
+            })
+            .collect();
+        for edge in unique_edges {
+            if let Some(target) = &edge.target {
+                *result.in_degree.entry(target.clone()).or_default() += 1;
+            }
+            by_predicate
+                .entry(edge.predicate.clone())
+                .or_default()
+                .push(edge);
+        }
+
+        let mut schema_matches = HashMap::<String, HashSet<String>>::new();
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT f.path,m.schema_id FROM schema_matches m JOIN files f ON f.id=m.file_id",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (path, schema_id) = row?;
+            schema_matches.entry(path).or_default().insert(schema_id);
+        }
+        drop(stmt);
+
+        for (predicate, edges) in &by_predicate {
+            let definition = predicates.definitions.get(predicate);
+            for edge in edges {
+                let Some(target) = edge.target.as_deref() else {
+                    if definition.is_some() {
+                        push_relation_diagnostic(
+                            &mut result,
+                            edge,
+                            "relation_unresolved",
+                            format!("Predicate '{predicate}' has an unresolved target."),
+                        );
+                    }
+                    continue;
+                };
+                let Some(definition) = definition else {
+                    continue;
+                };
+                if !definition.domain.is_empty()
+                    && !definition.domain.iter().any(|schema| {
+                        schema_matches
+                            .get(&edge.source)
+                            .is_some_and(|matched| matched.contains(schema))
+                    })
+                {
+                    push_relation_diagnostic(
+                        &mut result,
+                        edge,
+                        "relation_domain",
+                        format!(
+                            "Predicate '{predicate}' has a source outside its declared domain."
+                        ),
+                    );
+                }
+                if !definition.range.is_empty()
+                    && !definition.range.iter().any(|schema| {
+                        schema_matches
+                            .get(target)
+                            .is_some_and(|matched| matched.contains(schema))
+                    })
+                {
+                    push_relation_diagnostic(
+                        &mut result,
+                        edge,
+                        "relation_range",
+                        format!("Predicate '{predicate}' has a target outside its declared range."),
+                    );
+                }
+            }
+
+            if definition.is_some_and(|definition| {
+                definition.cardinality == Some(crate::predicates::PredicateCardinality::One)
+            }) {
+                let mut targets = HashMap::<&str, HashSet<&str>>::new();
+                for edge in edges {
+                    if let Some(target) = edge.target.as_deref() {
+                        targets.entry(&edge.source).or_default().insert(target);
+                    }
+                }
+                for edge in edges {
+                    if edge.target.is_some()
+                        && targets
+                            .get(edge.source.as_str())
+                            .is_some_and(|targets| targets.len() > 1)
+                    {
+                        push_relation_diagnostic(
+                            &mut result,
+                            edge,
+                            "relation_cardinality",
+                            format!("Predicate '{predicate}' allows only one target."),
+                        );
+                    }
+                }
+            }
+
+            if definition.is_some_and(|definition| definition.acyclic) {
+                let mut adjacency = HashMap::<String, HashSet<String>>::new();
+                for edge in edges {
+                    if let Some(target) = &edge.target {
+                        adjacency
+                            .entry(edge.source.clone())
+                            .or_default()
+                            .insert(target.clone());
+                    }
+                }
+                for edge in edges {
+                    if let Some(target) = edge.target.as_deref()
+                        && relation_reaches(&adjacency, target, &edge.source)
+                    {
+                        push_relation_diagnostic(
+                            &mut result,
+                            edge,
+                            "relation_cycle",
+                            format!("Predicate '{predicate}' contains a cycle."),
+                        );
+                    }
+                }
+            }
+        }
+
+        for diagnostic in &predicates.diagnostics {
+            let matching = by_predicate
+                .iter()
+                .filter(|(name, _)| {
+                    diagnostic
+                        .predicate
+                        .as_deref()
+                        .is_none_or(|predicate| predicate == name.as_str())
+                })
+                .flat_map(|(_, edges)| edges.iter())
+                .collect::<Vec<_>>();
+            for edge in matching {
+                push_relation_diagnostic(
+                    &mut result,
+                    edge,
+                    &diagnostic.code,
+                    diagnostic.message.clone(),
+                );
+            }
+        }
+
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT predicate,source_path,target_path FROM relation_closure_cache
+             ORDER BY predicate,source_path,target_path",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (predicate, source, target) = row?;
+            result
+                .ancestors
+                .entry((predicate.clone(), source.clone()))
+                .or_default()
+                .push(target.clone());
+            result
+                .descendants
+                .entry((predicate.clone(), target.clone()))
+                .or_default()
+                .push(source.clone());
+            result
+                .related
+                .entry((predicate.clone(), source.clone()))
+                .or_default()
+                .push(target.clone());
+            result
+                .related
+                .entry((predicate, target.clone()))
+                .or_default()
+                .push(source);
+        }
+        for related in result.related.values_mut() {
+            related.sort();
+            related.dedup();
+        }
+        Ok(result)
+    }
+
+    fn add_virtual_relation_properties(
+        &self,
+        path: &str,
+        relations: &RelationMetrics,
+        properties: &mut Vec<EffectiveProperty>,
+    ) {
+        for ((target, key), sources) in &relations.virtual_properties {
+            if target != path {
+                continue;
+            }
+            let mut values = sources
+                .iter()
+                .map(|source| Value::String(format!("[[{}]]", note_title_for_path(source))))
+                .collect::<Vec<_>>();
+            if let Some(existing) = properties
+                .iter_mut()
+                .find(|property| property.key.eq_ignore_ascii_case(key))
+            {
+                if let Some(value) = existing.value.take() {
+                    match value {
+                        Value::Array(previous) => values.extend(previous),
+                        value => values.push(value),
+                    }
+                }
+                values.sort_by_key(Value::to_string);
+                values.dedup();
+                existing.value_type = PropertyType::List;
+                existing.value = Some(Value::Array(values));
+            } else {
+                properties.push(EffectiveProperty {
+                    key: key.clone(),
+                    value_type: PropertyType::List,
+                    value: Some(Value::Array(values)),
+                    source: Some(format!("predicate:{key}")),
+                    source_block_id: None,
+                    origin: PropertyOrigin::Virtual,
+                    inheritance_depth: 0,
+                    conflicted: false,
+                    diagnostics: Vec::new(),
+                });
+            }
+        }
+    }
+
+    fn add_relation_diagnostics(
+        &self,
+        path: &str,
+        relations: &RelationMetrics,
+        properties: &mut [EffectiveProperty],
+    ) {
+        if let Some(diagnostics) = relations.diagnostics.get(path) {
+            for diagnostic in diagnostics {
+                if let Some(property) = properties
+                    .iter_mut()
+                    .find(|property| property.key.eq_ignore_ascii_case(&diagnostic.key))
+                {
+                    property
+                        .diagnostics
+                        .push(crate::metadata::MetadataDiagnostic {
+                            code: diagnostic.code.clone(),
+                            message: diagnostic.message.clone(),
+                            block_id: diagnostic.block_id.clone(),
+                            span: diagnostic.span.clone(),
+                        });
+                }
+            }
+        }
+    }
+
+    fn formula_data(
+        &self,
+        file_id: i64,
+        note: &str,
+        block_id: Option<&str>,
+        properties: &[EffectiveProperty],
+        request: &QueryRequest,
+        metrics: &QueryMetrics,
+    ) -> Result<FormulaData> {
+        let property_values = properties
+            .iter()
+            .map(|property| {
+                (
+                    property.key.clone(),
+                    property
+                        .value
+                        .as_ref()
+                        .map(FormulaValue::from_json)
+                        .unwrap_or(FormulaValue::Null),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let mut data = FormulaData {
+            entity_id: block_id.unwrap_or(note).to_string(),
+            properties: property_values,
+            today: request.today.clone(),
+            ..FormulaData::default()
+        };
+        data.metrics.insert(
+            "backlink_count".into(),
+            FormulaValue::Number(metrics.backlinks.get(note).copied().unwrap_or(0) as f64),
+        );
+        data.metrics.insert(
+            "in_degree".into(),
+            FormulaValue::Number(
+                metrics.relations.in_degree.get(note).copied().unwrap_or(0) as f64,
+            ),
+        );
+        let diagnostic_count: i64 = self.conn.query_row(
+            "SELECT
+               (SELECT COUNT(*) FROM file_diagnostics WHERE file_id=?1) +
+               (SELECT COUNT(*) FROM metadata_diagnostics
+                 WHERE file_id=?1 AND severity IN ('warning','error'))",
+            [file_id],
+            |row| row.get(0),
+        )?;
+        let diagnostic_count = diagnostic_count
+            + metrics
+                .relations
+                .diagnostics
+                .get(note)
+                .map_or(0, |diagnostics| diagnostics.len() as i64)
+            + properties
+                .iter()
+                .flat_map(|property| &property.diagnostics)
+                .filter(|diagnostic| {
+                    diagnostic.code == "derived_conflict" || diagnostic.code.starts_with("derive_")
+                })
+                .count() as i64;
+        data.metrics.insert(
+            "diagnostic_count".into(),
+            FormulaValue::Number(diagnostic_count as f64),
+        );
+
+        let structural_ids = if let Some(block_id) = block_id {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT block_id FROM blocks WHERE parent_id=?1 ORDER BY ordinal",
+            )?;
+            stmt.query_map([block_id], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        } else {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT block_id FROM blocks WHERE file_id=?1 AND parent_id IS NULL ORDER BY ordinal",
+            )?;
+            stmt.query_map([file_id], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for child in structural_ids {
+            data.collections
+                .structural_children
+                .push(self.formula_candidate_for_block(&child)?);
+        }
+        data.metrics.insert(
+            "structural_child_count".into(),
+            FormulaValue::Number(data.collections.structural_children.len() as f64),
+        );
+
+        let task_ids = if let Some(block_id) = block_id {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT t.block_id FROM tasks t JOIN block_ancestry a ON a.block_id=t.block_id
+                 WHERE a.ancestor_id=?1 AND t.counts=1 ORDER BY t.block_id",
+            )?;
+            stmt.query_map([block_id], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        } else {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT t.block_id FROM tasks t JOIN blocks b ON b.block_id=t.block_id
+                 WHERE b.file_id=?1 AND t.counts=1 ORDER BY b.ordinal",
+            )?;
+            stmt.query_map([file_id], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for task in task_ids {
+            data.collections
+                .tasks
+                .push(self.formula_candidate_for_task(&task)?);
+        }
+        data.metrics.insert(
+            "task_count".into(),
+            FormulaValue::Number(data.collections.tasks.len() as f64),
+        );
+        let completed = data
+            .collections
+            .tasks
+            .iter()
+            .filter(|task| task.task_complete == Some(true))
+            .count();
+        data.metrics.insert(
+            "completed_task_count".into(),
+            FormulaValue::Number(completed as f64),
+        );
+        if !data.collections.tasks.is_empty() {
+            data.metrics.insert(
+                "task_progress".into(),
+                FormulaValue::Number(completed as f64 / data.collections.tasks.len() as f64),
+            );
+        }
+        for predicate in &metrics.relations.declared_predicates {
+            let ancestors = metrics
+                .relations
+                .ancestors
+                .get(&(predicate.clone(), note.to_string()))
+                .cloned()
+                .unwrap_or_default();
+            let descendants = metrics
+                .relations
+                .descendants
+                .get(&(predicate.clone(), note.to_string()))
+                .cloned()
+                .unwrap_or_default();
+            let related = metrics
+                .relations
+                .related
+                .get(&(predicate.clone(), note.to_string()))
+                .cloned()
+                .unwrap_or_default();
+            data.collections.ancestors.insert(
+                predicate.clone(),
+                self.formula_candidates_for_notes(&ancestors)?,
+            );
+            data.collections.descendants.insert(
+                predicate.clone(),
+                self.formula_candidates_for_notes(&descendants)?,
+            );
+            data.collections.related.insert(
+                predicate.clone(),
+                self.formula_candidates_for_notes(&related)?,
+            );
+        }
+        Ok(data)
+    }
+
+    fn add_derived_properties(
+        &self,
+        file_id: i64,
+        note: &str,
+        block_id: Option<&str>,
+        properties: &mut Vec<EffectiveProperty>,
+        context: DerivationContext<'_>,
+    ) -> Result<()> {
+        let DerivationContext {
+            registry,
+            request,
+            metrics,
+        } = context;
+        if registry.evaluation_order.is_empty() {
+            return Ok(());
+        }
+        let mut engine = FormulaEngine::default();
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT key,formula FROM field_rules WHERE file_id=?1 AND formula IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([file_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (key, source) = row?;
+            let _ = engine.insert(key, &source);
+        }
+        drop(stmt);
+
+        let mut data = self.formula_data(file_id, note, block_id, properties, request, metrics)?;
+        for index in &registry.evaluation_order {
+            let rule = &registry.rules[*index];
+            let condition_id = format!("__derive_when_{}", rule.id);
+            if engine.insert(condition_id.clone(), &rule.when).is_err() {
+                continue;
+            }
+            let condition = engine.evaluate(&condition_id, &data);
+            let Ok(condition) = condition else {
+                continue;
+            };
+            match condition.value {
+                FormulaValue::Bool(true) => {
+                    for (key, value) in &rule.set {
+                        let existing = properties
+                            .iter_mut()
+                            .find(|property| property.key.eq_ignore_ascii_case(key));
+                        if let Some(existing) = existing {
+                            if matches!(existing.origin, PropertyOrigin::Default) {
+                                existing.value_type = crate::metadata::property_type(value);
+                                existing.value = Some(value.clone());
+                                existing.source = Some(format!("rule:{}", rule.id));
+                                existing.origin = PropertyOrigin::Virtual;
+                                existing.conflicted = false;
+                                existing.diagnostics.clear();
+                            } else if !matches!(existing.origin, PropertyOrigin::Virtual) {
+                                existing.diagnostics.push(crate::metadata::MetadataDiagnostic {
+                                    code: "derived_authored_wins".into(),
+                                    message: format!(
+                                        "Rule '{}' has a value for '{key}', but the authored value takes precedence.",
+                                        rule.id
+                                    ),
+                                    block_id: existing.source_block_id.clone(),
+                                    span: None,
+                                });
+                            } else if existing.value.as_ref() != Some(value) {
+                                existing.value = None;
+                                existing.conflicted = true;
+                                existing.diagnostics.push(crate::metadata::MetadataDiagnostic {
+                                    code: "derived_conflict".into(),
+                                    message: format!(
+                                        "More than one derivation produces a different value for '{key}'."
+                                    ),
+                                    block_id: existing.source_block_id.clone(),
+                                    span: None,
+                                });
+                            }
+                        } else {
+                            properties.push(EffectiveProperty {
+                                key: key.clone(),
+                                value_type: crate::metadata::property_type(value),
+                                value: Some(value.clone()),
+                                source: Some(format!("rule:{}", rule.id)),
+                                source_block_id: None,
+                                origin: PropertyOrigin::Virtual,
+                                inheritance_depth: 0,
+                                conflicted: false,
+                                diagnostics: Vec::new(),
+                            });
+                        }
+                        let derived_value = properties
+                            .iter()
+                            .find(|property| property.key.eq_ignore_ascii_case(key))
+                            .and_then(|property| property.value.as_ref())
+                            .map(FormulaValue::from_json)
+                            .unwrap_or(FormulaValue::Null);
+                        data.properties.insert(key.clone(), derived_value);
+                    }
+                }
+                FormulaValue::Null if !condition.diagnostics.is_empty() => {
+                    for key in rule.set.keys() {
+                        if let Some(existing) = properties
+                            .iter_mut()
+                            .find(|property| property.key.eq_ignore_ascii_case(key))
+                        {
+                            existing
+                                .diagnostics
+                                .extend(condition.diagnostics.iter().map(|diagnostic| {
+                                    crate::metadata::MetadataDiagnostic {
+                                        code: format!("derive_{}", diagnostic.code),
+                                        message: format!(
+                                            "Rule '{}' could not be evaluated: {}",
+                                            rule.id, diagnostic.message
+                                        ),
+                                        block_id: existing.source_block_id.clone(),
+                                        span: None,
+                                    }
+                                }));
+                        } else {
+                            properties.push(EffectiveProperty {
+                                key: key.clone(),
+                                value_type: PropertyType::Text,
+                                value: None,
+                                source: Some(format!("rule:{}", rule.id)),
+                                source_block_id: None,
+                                origin: PropertyOrigin::Virtual,
+                                inheritance_depth: 0,
+                                conflicted: false,
+                                diagnostics: condition
+                                    .diagnostics
+                                    .iter()
+                                    .map(|diagnostic| crate::metadata::MetadataDiagnostic {
+                                        code: format!("derive_{}", diagnostic.code),
+                                        message: format!(
+                                            "Rule '{}' could not be evaluated: {}",
+                                            rule.id, diagnostic.message
+                                        ),
+                                        block_id: None,
+                                        span: None,
+                                    })
+                                    .collect(),
+                            });
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn formula_candidates_for_notes(&self, paths: &[String]) -> Result<Vec<FormulaCandidate>> {
+        paths
+            .iter()
+            .map(|path| self.formula_candidate_for_note(path))
+            .collect()
+    }
+
+    fn formula_candidate_for_note(&self, path: &str) -> Result<FormulaCandidate> {
+        let file_id: i64 =
+            self.conn
+                .query_row("SELECT id FROM files WHERE path=?1", [path], |row| {
+                    row.get(0)
+                })?;
+        let properties = self.note_properties(file_id)?;
+        Ok(FormulaCandidate {
+            entity_id: path.to_string(),
+            properties: properties
+                .iter()
+                .map(|property| {
+                    (
+                        property.key.clone(),
+                        property
+                            .value
+                            .as_ref()
+                            .map(FormulaValue::from_json)
+                            .unwrap_or(FormulaValue::Null),
+                    )
+                })
+                .collect(),
+            metrics: BTreeMap::new(),
+            collections: FormulaCollections::default(),
+            task_complete: None,
+        })
+    }
+
+    fn formula_candidate_for_block(&self, block_id: &str) -> Result<FormulaCandidate> {
+        let properties = self.effective_properties(block_id)?;
+        Ok(FormulaCandidate {
+            entity_id: block_id.to_string(),
+            properties: properties
+                .iter()
+                .map(|property| {
+                    (
+                        property.key.clone(),
+                        property
+                            .value
+                            .as_ref()
+                            .map(FormulaValue::from_json)
+                            .unwrap_or(FormulaValue::Null),
+                    )
+                })
+                .collect(),
+            metrics: BTreeMap::new(),
+            collections: FormulaCollections::default(),
+            task_complete: None,
+        })
+    }
+
+    fn formula_candidate_for_task(&self, block_id: &str) -> Result<FormulaCandidate> {
+        let mut candidate = self.formula_candidate_for_block(block_id)?;
+        let (done, counts): (bool, bool) = self.conn.query_row(
+            "SELECT done,counts FROM tasks WHERE block_id=?1",
+            [block_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        candidate.task_complete = Some(done && counts);
+        Ok(candidate)
+    }
+
+    fn evaluate_formulas(
+        &self,
+        file_id: i64,
+        formula_ids: &[String],
+        data: &FormulaData,
+    ) -> Result<BTreeMap<String, crate::formula::FormulaResult>> {
+        let mut engine = FormulaEngine::default();
+        let mut compile_errors = HashMap::new();
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT key,formula FROM field_rules WHERE file_id=?1 AND formula IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([file_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (key, source) = row?;
+            if let Err(error) = engine.insert(key.clone(), &source) {
+                compile_errors.insert(key, error.to_string());
+            }
+        }
+        drop(stmt);
+        let mut results = BTreeMap::new();
+        for formula_id in formula_ids {
+            let result = if let Some(message) = compile_errors.get(formula_id) {
+                crate::formula::FormulaResult {
+                    value: FormulaValue::Null,
+                    diagnostics: vec![crate::formula::FormulaDiagnostic {
+                        code: "invalid_formula".into(),
+                        message: message.clone(),
+                        severity: FormulaSeverity::Warning,
+                    }],
+                }
+            } else if !engine.contains(formula_id) {
+                crate::formula::FormulaResult {
+                    value: FormulaValue::Null,
+                    diagnostics: vec![crate::formula::FormulaDiagnostic {
+                        code: "unknown_formula".into(),
+                        message: format!(
+                            "No formula named '{formula_id}' is defined for this note."
+                        ),
+                        severity: FormulaSeverity::Warning,
+                    }],
+                }
+            } else {
+                engine.evaluate_property(formula_id, data)
+            };
+            results.insert(formula_id.clone(), result);
+        }
+        Ok(results)
+    }
+
     /// Current location and source revision for a block in the published index.
     pub fn block_location(&self, block_id: &str) -> Result<Option<BlockLocation>> {
         let row = self
@@ -2019,6 +4359,7 @@ impl IndexReader {
                 "line" => PropertyOrigin::Line,
                 "span" => PropertyOrigin::Span,
                 "catalog" => PropertyOrigin::Catalog,
+                "virtual" => PropertyOrigin::Virtual,
                 _ => continue,
             };
             let value_type = PropertyType::parse(&kind)
@@ -2056,7 +4397,7 @@ impl IndexReader {
         let mut stmt = self.conn.prepare_cached(
             "SELECT key,value_type,merge_mode,storage,schema_id,default_json,placement,
                     enum_json,minimum,maximum,auto_link,canonicalize_aliases,widget,
-                    formula,mirror,relation
+                    formula,mirror,disambiguate_json,relation
              FROM field_rules WHERE file_id=?1",
         )?;
         let rows = stmt.query_map([file_id], |row| {
@@ -2076,7 +4417,8 @@ impl IndexReader {
                 row.get::<_, Option<String>>(12)?,
                 row.get::<_, Option<String>>(13)?,
                 row.get::<_, Option<String>>(14)?,
-                row.get::<_, bool>(15)?,
+                row.get::<_, String>(15)?,
+                row.get::<_, bool>(16)?,
             ))
         })?;
         for row in rows {
@@ -2096,6 +4438,7 @@ impl IndexReader {
                 widget,
                 formula,
                 mirror,
+                disambiguate_json,
                 relation,
             ) = row?;
             let value_type = PropertyType::parse(&kind)
@@ -2120,6 +4463,8 @@ impl IndexReader {
                     canonicalize_aliases,
                     widget,
                     mirror,
+                    disambiguate_by: serde_json::from_str(&disambiguate_json)
+                        .map_err(|error| Error::Catalog(error.to_string()))?,
                     relation,
                     formula,
                 },
@@ -2294,7 +4639,8 @@ impl IndexReader {
             .collect::<Result<Vec<_>>>()?;
         let mut stmt = self.conn.prepare_cached(
             "SELECT code,message,schema_id,key,span_start,span_end FROM metadata_diagnostics
-             WHERE file_id=?1 AND (schema_id IS NOT NULL OR key IS NOT NULL)
+             WHERE file_id=?1 AND (schema_id IS NOT NULL OR key IS NOT NULL
+               OR code IN ('ambiguous_link','alias_collision'))
              ORDER BY diagnostic_id",
         )?;
         let diagnostics = stmt
@@ -2321,6 +4667,167 @@ impl IndexReader {
             properties,
             diagnostics,
         })
+    }
+
+    pub fn property_inspector_with_context(
+        &self,
+        vault: &Vault,
+        path: &str,
+        line: Option<u32>,
+        target: Option<crate::metadata::PropertyTarget>,
+        today: &str,
+    ) -> Result<crate::metadata::PropertyInspector> {
+        let mut inspector = self.property_inspector(path, line, target)?;
+        let file_id: i64 =
+            self.conn
+                .query_row("SELECT id FROM files WHERE path=?1", [path], |row| {
+                    row.get(0)
+                })?;
+        let metrics = QueryMetrics {
+            backlinks: self.backlink_metrics(vault)?,
+            relations: self.relation_metrics(vault)?,
+        };
+        let derivations = crate::derivations::DerivationRegistry::load(vault.root());
+        if matches!(inspector.target, crate::metadata::PropertyTarget::File) {
+            self.add_virtual_relation_properties(
+                path,
+                &metrics.relations,
+                &mut inspector.properties,
+            );
+        }
+        self.add_relation_diagnostics(path, &metrics.relations, &mut inspector.properties);
+        let request = QueryRequest {
+            scope: QueryScope::Notes,
+            filters: Vec::new(),
+            formula_ids: Vec::new(),
+            cursor: None,
+            page_size: 1,
+            today: today.to_string(),
+        };
+        self.add_derived_properties(
+            file_id,
+            path,
+            match &inspector.target {
+                crate::metadata::PropertyTarget::File => None,
+                crate::metadata::PropertyTarget::Block(block_id) => Some(block_id),
+            },
+            &mut inspector.properties,
+            DerivationContext {
+                registry: &derivations,
+                request: &request,
+                metrics: &metrics,
+            },
+        )?;
+        inspector
+            .diagnostics
+            .extend(derivations.diagnostics.into_iter().map(|diagnostic| {
+                crate::metadata::SchemaDiagnostic {
+                    code: diagnostic.code,
+                    message: diagnostic.message,
+                    schema_id: diagnostic.rule_id,
+                    key: diagnostic.property,
+                    span: None,
+                }
+            }));
+        Ok(inspector)
+    }
+
+    pub fn effective_properties_with_context(
+        &self,
+        vault: &Vault,
+        block_id: &str,
+        today: &str,
+    ) -> Result<Vec<EffectiveProperty>> {
+        let location = self
+            .block_location(block_id)?
+            .ok_or_else(|| Error::BlockGone(format!("Block '{block_id}' is not indexed.")))?;
+        let file_id: i64 = self.conn.query_row(
+            "SELECT id FROM files WHERE path=?1",
+            [&location.path],
+            |row| row.get(0),
+        )?;
+        let mut properties = self.effective_properties(block_id)?;
+        let metrics = QueryMetrics {
+            backlinks: self.backlink_metrics(vault)?,
+            relations: self.relation_metrics(vault)?,
+        };
+        self.add_relation_diagnostics(&location.path, &metrics.relations, &mut properties);
+        let request = QueryRequest {
+            scope: QueryScope::Blocks,
+            filters: Vec::new(),
+            formula_ids: Vec::new(),
+            cursor: None,
+            page_size: 1,
+            today: today.to_string(),
+        };
+        let derivations = crate::derivations::DerivationRegistry::load(vault.root());
+        self.add_derived_properties(
+            file_id,
+            &location.path,
+            Some(block_id),
+            &mut properties,
+            DerivationContext {
+                registry: &derivations,
+                request: &request,
+                metrics: &metrics,
+            },
+        )?;
+        Ok(properties)
+    }
+
+    /// Returns the authored value at exactly one patch target, without following
+    /// inheritance or exposing SQL to the caller.
+    pub(crate) fn direct_property_value(
+        &self,
+        path: &str,
+        target: &crate::metadata::PropertyTarget,
+        key: &str,
+    ) -> Result<Option<Value>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT p.value_type,p.value_text,p.value_num,p.value_json,p.conflict
+             FROM properties p JOIN files f ON f.id=p.file_id
+             WHERE f.path=?1 AND lower(p.key)=lower(?2)
+               AND ((?3 IS NULL AND p.block_id IS NULL) OR p.block_id=?3)
+             ORDER BY p.property_id",
+        )?;
+        let block_id = match target {
+            crate::metadata::PropertyTarget::File => None,
+            crate::metadata::PropertyTarget::Block(block_id) => Some(block_id.as_str()),
+        };
+        let rows = stmt
+            .query_map(params![path, key, block_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<f64>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, bool>(4)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if rows.len() > 1 || rows.first().is_some_and(|row| row.4) {
+            return Err(Error::UnsafePatch(format!(
+                "property '{key}' has duplicate values in this scope"
+            )));
+        }
+        let Some((value_type, text, number, json, _)) = rows.into_iter().next() else {
+            return Ok(None);
+        };
+        let value_type = PropertyType::parse(&value_type)
+            .ok_or_else(|| Error::Formula(format!("unknown property type {value_type}")))?;
+        let value = match value_type {
+            PropertyType::Number => number.map(Value::from),
+            PropertyType::Boolean => text
+                .as_deref()
+                .and_then(|value| value.parse::<bool>().ok())
+                .map(Value::Bool),
+            PropertyType::List | PropertyType::Link => json
+                .as_deref()
+                .and_then(|value| serde_json::from_str(value).ok())
+                .or_else(|| text.map(Value::String)),
+            _ => text.map(Value::String),
+        };
+        Ok(value)
     }
 
     /// Notes matching every word (as a prefix), best first. Paths only: the caller reads
@@ -2449,7 +4956,7 @@ impl IndexReader {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Notes tagged `tag` or a tag nested under it (`project` finds `project/alpha`).
+    /// Notes tagged `tag` or a tag nested under it (`scope` finds `scope/alpha`).
     pub fn notes_with_tag(&self, tag: &str) -> Result<Vec<String>> {
         let key = tag.trim_start_matches('#').to_lowercase();
         let mut stmt = self.conn.prepare_cached(
@@ -2484,6 +4991,101 @@ impl IndexReader {
                 path: r.get(0)?,
                 title: r.get(1)?,
                 alias: r.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Ranks completion candidates against a note's declared link-field policy. Existing
+    /// Markdown link resolution is intentionally untouched; this only changes suggestions.
+    pub fn suggest_links_for_note(
+        &self,
+        current_note: &str,
+        field: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<LinkSuggestion>> {
+        let file_id: i64 = self
+            .conn
+            .query_row(
+                "SELECT id FROM files WHERE path=?1",
+                [current_note],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| Error::NotANote(current_note.to_string()))?;
+        let disambiguate: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT disambiguate_json FROM field_rules WHERE file_id=?1 AND key=?2",
+                params![file_id, field],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let keys = disambiguate
+            .as_deref()
+            .map(serde_json::from_str::<Vec<String>>)
+            .transpose()
+            .map_err(|error| Error::Catalog(error.to_string()))?
+            .unwrap_or_default();
+        if keys.is_empty() {
+            return self.suggest_links(query, limit);
+        }
+
+        let normalized = query.trim().to_lowercase();
+        let pattern = format!("%{}%", like_escape(&normalized));
+        let prefix = format!("{}%", like_escape(&normalized));
+        let mut arguments = vec![
+            rusqlite::types::Value::Text(pattern),
+            rusqlite::types::Value::Text(prefix),
+            rusqlite::types::Value::Text(current_note.to_string()),
+        ];
+        let mut policy_terms = Vec::with_capacity(keys.len());
+        for key in keys {
+            let position = arguments.len() + 1;
+            arguments.push(rusqlite::types::Value::Text(key));
+            policy_terms.push(format!(
+                "EXISTS(
+                   SELECT 1 FROM properties candidate_value
+                   JOIN properties current_value
+                     ON current_value.file_id=current.id
+                    AND current_value.block_id IS NULL
+                    AND current_value.key=candidate_value.key
+                   WHERE candidate_value.file_id=candidate.id
+                     AND candidate_value.block_id IS NULL
+                     AND candidate_value.key=?{position}
+                     AND candidate_value.conflict=0 AND current_value.conflict=0
+                     AND candidate_value.value_type=current_value.value_type
+                     AND candidate_value.value_text IS current_value.value_text
+                     AND candidate_value.value_num IS current_value.value_num
+                     AND candidate_value.value_json IS current_value.value_json)"
+            ));
+        }
+        let policy_match = policy_terms.join(" AND ");
+        let limit_position = arguments.len() + 1;
+        arguments.push(rusqlite::types::Value::Integer(limit as i64));
+        let sql = format!(
+            "SELECT suggestions.path,suggestions.title,suggestions.alias
+             FROM (
+               SELECT f.path,f.title,NULL AS alias,f.title_key AS key FROM files f
+               WHERE f.title_key LIKE ?1 ESCAPE '\\'
+               UNION ALL
+               SELECT f.path,f.title,a.alias,a.key FROM aliases a JOIN files f ON f.id=a.file_id
+               WHERE a.key LIKE ?1 ESCAPE '\\'
+             ) suggestions
+             JOIN files candidate ON candidate.path=suggestions.path
+             JOIN files current ON current.path=?3
+             ORDER BY CASE WHEN ({policy_match}) THEN 1 ELSE 0 END DESC,
+                      suggestions.key LIKE ?2 ESCAPE '\\' DESC,
+                      length(suggestions.key),suggestions.key,suggestions.path
+             LIMIT ?{limit_position}"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(arguments.iter()), |row| {
+            Ok(LinkSuggestion {
+                path: row.get(0)?,
+                title: row.get(1)?,
+                alias: row.get(2)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -2626,6 +5228,225 @@ fn link_targets_block_anchor(
         .is_some_and(|entry| entry.path == source_note)
 }
 
+fn relation_link_targets(value: &Value) -> Vec<String> {
+    match value {
+        Value::String(raw) => {
+            let target = raw.trim();
+            let target = target
+                .strip_prefix("[[")
+                .and_then(|target| target.strip_suffix("]]"))
+                .unwrap_or(target);
+            let target = target.split('|').next().unwrap_or(target).trim();
+            (!target.is_empty())
+                .then(|| target.to_string())
+                .into_iter()
+                .collect()
+        }
+        Value::Array(values) => values.iter().flat_map(relation_link_targets).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn push_relation_diagnostic(
+    relations: &mut RelationMetrics,
+    edge: &RelationEdge,
+    code: &str,
+    message: String,
+) {
+    for origin in &edge.origins {
+        relations
+            .diagnostics
+            .entry(origin.note.clone())
+            .or_default()
+            .push(RelationDiagnostic {
+                key: origin.key.clone(),
+                block_id: origin.block_id.clone(),
+                code: code.to_string(),
+                message: message.clone(),
+                span: origin.span.clone(),
+            });
+    }
+}
+
+fn relation_reaches(adjacency: &HashMap<String, HashSet<String>>, from: &str, to: &str) -> bool {
+    let mut pending = vec![from.to_string()];
+    let mut visited = HashSet::new();
+    while let Some(current) = pending.pop() {
+        if !visited.insert(current.clone()) {
+            continue;
+        }
+        if let Some(next) = adjacency.get(&current) {
+            if next.contains(to) {
+                return true;
+            }
+            pending.extend(next.iter().cloned());
+        }
+    }
+    false
+}
+
+fn relation_tree_reachable(
+    edges: &[crate::views::SavedViewEdge],
+    predicate: &str,
+    focus: &str,
+    direction: &str,
+    max_depth: u8,
+) -> HashSet<String> {
+    let mut reached = HashSet::from([focus.to_string()]);
+    let mut pending = std::collections::VecDeque::from([(focus.to_string(), 0_u8)]);
+    while let Some((current, depth)) = pending.pop_front() {
+        if depth >= max_depth {
+            continue;
+        }
+        for edge in edges.iter().filter(|edge| edge.predicate == predicate) {
+            let neighbor = match direction {
+                "down" if edge.source == current => Some(edge.target.as_str()),
+                "up" if edge.target == current => Some(edge.source.as_str()),
+                "any" if edge.source == current => Some(edge.target.as_str()),
+                "any" if edge.target == current => Some(edge.source.as_str()),
+                _ => None,
+            };
+            if let Some(neighbor) = neighbor
+                && reached.insert(neighbor.to_string())
+            {
+                pending.push_back((neighbor.to_string(), depth.saturating_add(1)));
+            }
+        }
+    }
+    reached
+}
+
+fn saved_view_field_value(row: &QueryRow, field: &str) -> Option<Value> {
+    row.properties
+        .iter()
+        .find(|property| property.key.eq_ignore_ascii_case(field))
+        .and_then(|property| property.value.clone())
+        .or_else(|| {
+            row.formulas
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case(field))
+                .and_then(|(_, result)| formula_value_as_json(&result.value))
+        })
+}
+
+fn formula_value_as_json(value: &FormulaValue) -> Option<Value> {
+    match value {
+        FormulaValue::Null => Some(Value::Null),
+        FormulaValue::Bool(value) => Some(Value::Bool(*value)),
+        FormulaValue::Number(value) => serde_json::Number::from_f64(*value).map(Value::Number),
+        FormulaValue::Text(value) | FormulaValue::Date(value) => Some(Value::String(value.clone())),
+        FormulaValue::List(values) => Some(Value::Array(
+            values
+                .iter()
+                .map(|value| formula_value_as_json(value).unwrap_or(Value::Null))
+                .collect(),
+        )),
+    }
+}
+
+fn compare_saved_view_rows(
+    left: &QueryRow,
+    right: &QueryRow,
+    sort: &[crate::views::SavedViewSort],
+) -> std::cmp::Ordering {
+    for selector in sort {
+        let left_value = saved_view_field_value(left, &selector.field);
+        let right_value = saved_view_field_value(right, &selector.field);
+        let ordering = compare_saved_view_values(left_value.as_ref(), right_value.as_ref());
+        let ordering = match selector.dir {
+            crate::views::SavedViewSortDirection::Asc => ordering,
+            crate::views::SavedViewSortDirection::Desc => ordering.reverse(),
+        };
+        if !ordering.is_eq() {
+            return ordering;
+        }
+    }
+    left.entity_id.cmp(&right.entity_id)
+}
+
+fn compare_saved_view_values(left: Option<&Value>, right: Option<&Value>) -> std::cmp::Ordering {
+    match (left, right) {
+        (None, None) | (Some(Value::Null), Some(Value::Null)) => std::cmp::Ordering::Equal,
+        (None, Some(_)) | (Some(Value::Null), Some(_)) => std::cmp::Ordering::Less,
+        (Some(_), None) | (Some(_), Some(Value::Null)) => std::cmp::Ordering::Greater,
+        (Some(Value::Bool(left)), Some(Value::Bool(right))) => left.cmp(right),
+        (Some(Value::Number(left)), Some(Value::Number(right))) => left
+            .as_f64()
+            .zip(right.as_f64())
+            .and_then(|(left, right)| left.partial_cmp(&right))
+            .unwrap_or(std::cmp::Ordering::Equal),
+        (Some(Value::String(left)), Some(Value::String(right))) => left.cmp(right),
+        (Some(left), Some(right)) => left.to_string().cmp(&right.to_string()),
+    }
+}
+
+fn note_title_for_path(path: &str) -> String {
+    path.strip_suffix(".md")
+        .or_else(|| path.strip_suffix(".MD"))
+        .unwrap_or(path)
+        .to_string()
+}
+
+fn query_filters_match(filters: &[QueryFilter], properties: &[EffectiveProperty]) -> bool {
+    filters.iter().all(|filter| {
+        let found = properties
+            .iter()
+            .find(|property| property.key.eq_ignore_ascii_case(&filter.property))
+            .and_then(|property| property.value.as_ref());
+        match filter.operator {
+            QueryOperator::IsNull => found.is_none_or(Value::is_null),
+            QueryOperator::IsNotNull => found.is_some_and(|value| !value.is_null()),
+            QueryOperator::Contains => {
+                let (Some(actual), Some(expected)) = (found, filter.value.as_ref()) else {
+                    return false;
+                };
+                match actual {
+                    Value::Array(values) => values.contains(expected),
+                    Value::String(actual) => expected
+                        .as_str()
+                        .is_some_and(|expected| actual.contains(expected)),
+                    _ => false,
+                }
+            }
+            operator => {
+                let (Some(actual), Some(expected)) = (found, filter.value.as_ref()) else {
+                    return false;
+                };
+                match operator {
+                    QueryOperator::Equal => actual == expected,
+                    QueryOperator::NotEqual => actual != expected,
+                    QueryOperator::Less
+                    | QueryOperator::LessEqual
+                    | QueryOperator::Greater
+                    | QueryOperator::GreaterEqual => {
+                        let ordering = match (actual, expected) {
+                            (Value::Number(a), Value::Number(b)) => a
+                                .as_f64()
+                                .zip(b.as_f64())
+                                .and_then(|(a, b)| a.partial_cmp(&b)),
+                            (Value::String(a), Value::String(b)) => Some(a.cmp(b)),
+                            _ => None,
+                        };
+                        let Some(ordering) = ordering else {
+                            return false;
+                        };
+                        match operator {
+                            QueryOperator::Less => ordering.is_lt(),
+                            QueryOperator::LessEqual => !ordering.is_gt(),
+                            QueryOperator::Greater => ordering.is_gt(),
+                            QueryOperator::GreaterEqual => !ordering.is_lt(),
+                            _ => false,
+                        }
+                    }
+                    QueryOperator::Contains | QueryOperator::IsNull | QueryOperator::IsNotNull => {
+                        false
+                    }
+                }
+            }
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2718,18 +5539,18 @@ mod tests {
         fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
         fs::write(
             dir.path().join("A.md"),
-            "---\nkind: topic\n---\n\n## Heading\nscore:: 2\n\nText.\n",
+            "---\nfixture_class: fixture_value\n---\n\n## Heading\nfixture_field:: 2\n\nText.\n",
         )
         .unwrap();
         fs::write(
-            dir.path().join(".notes-app/schemas/topic.json"),
+            dir.path().join(".notes-app/schemas/fixture.json"),
             r#"{
-              "$id":"topic",
-              "x-notes":{"match":[{"property":"kind","equals":"topic"}]},
+              "$id":"fixture_schema",
+              "x-notes":{"match":[{"property":"fixture_class","equals":"fixture_value"}]},
               "type":"object",
               "properties":{
-                "score":{"type":"integer","minimum":1,"maximum":5,"default":3,"x-notes":{"widget":"rating"}},
-                "app_value":{"type":"string","x-notes":{"storage":"app"}}
+                "fixture_field":{"type":"integer","minimum":1,"maximum":5,"default":3,"x-notes":{"widget":"generic_widget"}},
+                "app_field":{"type":"string","x-notes":{"storage":"app"}}
               }
             }"#,
         )
@@ -2740,27 +5561,27 @@ mod tests {
         let vault = Vault::open(dir.path()).unwrap();
         index.sync_with_catalog(&vault, &catalog).unwrap();
         catalog
-            .set_app_property("A.md", "app_value", Value::from("stored"), &[])
+            .set_app_property("A.md", "app_field", Value::from("stored"), &[])
             .unwrap();
         index.sync_with_catalog(&vault, &catalog).unwrap();
         let reader = index.reader().unwrap();
 
         let file_scope = reader.property_inspector("A.md", None, None).unwrap();
         assert_eq!(file_scope.target, crate::metadata::PropertyTarget::File);
-        let score_field = file_scope
+        let selected_field = file_scope
             .fields
             .iter()
-            .find(|field| field.key == "score")
+            .find(|field| field.key == "fixture_field")
             .unwrap();
-        assert_eq!(score_field.widget.as_deref(), Some("rating"));
-        assert_eq!(score_field.minimum, Some(1.0));
+        assert_eq!(selected_field.widget.as_deref(), Some("generic_widget"));
+        assert_eq!(selected_field.minimum, Some(1.0));
         assert!(file_scope.properties.iter().any(|property| {
-            property.key == "score"
+            property.key == "fixture_field"
                 && property.value == Some(Value::from(3))
                 && property.origin == PropertyOrigin::Default
         }));
         assert!(file_scope.properties.iter().any(|property| {
-            property.key == "app_value"
+            property.key == "app_field"
                 && property.value == Some(Value::from("stored"))
                 && property.origin == PropertyOrigin::Catalog
         }));
@@ -2783,7 +5604,7 @@ mod tests {
             .unwrap();
         assert_eq!(selected.breadcrumb.len(), 2);
         assert!(selected.properties.iter().any(|property| {
-            property.key == "score"
+            property.key == "fixture_field"
                 && property.value.as_ref().and_then(Value::as_f64) == Some(2.0)
                 && property.source_block_id.as_deref() == Some(heading.block.block_id.as_str())
         }));
@@ -2916,6 +5737,42 @@ mod tests {
     }
 
     #[test]
+    fn fts_results_match_a_reference_token_prefix_scan() {
+        let (dir, _index_dir, index) = indexed(&[
+            ("one.md", "Marble observatory records."),
+            ("two.md", "Observatory marble notes."),
+            ("three.md", "Marbling observation notes."),
+            ("four.md", "Marble field notes."),
+        ]);
+        let terms = ["mar", "obs"];
+        let reader = index.reader().unwrap();
+        let actual = reader
+            .search("mar obs", 20)
+            .unwrap()
+            .into_iter()
+            .collect::<HashSet<_>>();
+        let vault = Vault::open(dir.path()).unwrap();
+        let expected = vault
+            .notes()
+            .into_iter()
+            .filter_map(|entry| {
+                let (file, _) = vault.read_note_lossy(&entry.path).ok()?;
+                let text = file.text()?;
+                let tokens = text
+                    .split(|character: char| !character.is_alphanumeric())
+                    .filter(|token| !token.is_empty())
+                    .map(str::to_lowercase)
+                    .collect::<Vec<_>>();
+                terms
+                    .iter()
+                    .all(|term| tokens.iter().any(|token| token.starts_with(term)))
+                    .then_some(entry.path.clone())
+            })
+            .collect::<HashSet<_>>();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
     fn backlinks_resolve_names_fragments_and_markdown_targets() {
         let dir = sample();
         fs::write(
@@ -2943,6 +5800,436 @@ mod tests {
                 ("Other.md", "Projects/Plan.md", 1),
                 ("b note.md", "Plan", 2),
             ]
+        );
+    }
+
+    #[test]
+    fn typed_queries_filter_pages_and_evaluate_schema_formulas_and_relations() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/fixture.schema.json"),
+            r#"{
+              "$id": "fixture",
+              "x-notes": {"match": [{"property": "fixture_class", "equals": "fixture_value"}]},
+              "properties": {
+                "fixture_state": {"type": "string"},
+                "field_value": {"type": "number", "minimum": 3},
+                "edge_a": {"type": "string", "x-notes": {"kind": "link"}},
+                "edge_b": {"type": "array", "items": {"type": "string", "x-notes": {"kind": "link"}}},
+                "derived_value": {"type": "number", "x-notes": {"formula": "property(\"field_value\") * 2"}},
+                "degree_value": {"type": "number", "x-notes": {"formula": "in_degree"}},
+                "task_total": {"type": "number", "x-notes": {"formula": "task_count"}},
+                "completed_total": {"type": "number", "x-notes": {"formula": "completed_task_count"}},
+                "task_ratio": {"type": "number", "x-notes": {"formula": "task_progress"}},
+                "incoming_links": {"type": "number", "x-notes": {"formula": "backlink_count"}},
+                "diagnostic_total": {"type": "number", "x-notes": {"formula": "diagnostic_count"}}
+              }
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Dependent.md"),
+            "---\nfixture_class: fixture_value\nfixture_state: active\nfield_value: 2\nedge_a: \"[[Root]]\"\nedge_b:\n  - \"[[Root]]\"\n---\nDependent note.\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Root.md"),
+            "---\nfixture_class: fixture_value\nfixture_state: active\nfield_value: 5\n---\nRoot note.\n\n- [x] Complete\n- [ ] Pending\n",
+        )
+        .unwrap();
+        fs::write(dir.path().join("Reference.md"), "See [[Root]].\n").unwrap();
+
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+        let reader = index.reader().unwrap();
+        let request = QueryRequest {
+            scope: QueryScope::Notes,
+            filters: vec![QueryFilter {
+                property: "fixture_state".into(),
+                operator: QueryOperator::Equal,
+                value: Some(Value::String("active".into())),
+            }],
+            formula_ids: vec![
+                "derived_value".into(),
+                "degree_value".into(),
+                "task_total".into(),
+                "completed_total".into(),
+                "task_ratio".into(),
+                "incoming_links".into(),
+                "diagnostic_total".into(),
+            ],
+            cursor: None,
+            page_size: 1,
+            today: "2026-12-07".into(),
+        };
+        let first = reader.query(&vault, &request).unwrap();
+        assert_eq!(first.rows.len(), 1);
+        assert_eq!(first.rows[0].note, "Dependent.md");
+        assert_eq!(
+            first.rows[0].formulas["task_ratio"].value,
+            FormulaValue::Null
+        );
+        assert_eq!(
+            first.rows[0].formulas["task_ratio"].diagnostics[0].severity,
+            FormulaSeverity::Info
+        );
+        assert_eq!(
+            first.rows[0].formulas["diagnostic_total"].value,
+            FormulaValue::Number(1.0)
+        );
+        let cursor = first.next_cursor.clone().expect("second page");
+        let second = reader
+            .query(
+                &vault,
+                &QueryRequest {
+                    cursor: Some(cursor),
+                    page_size: 10,
+                    ..request
+                },
+            )
+            .unwrap();
+        assert_eq!(second.rows.len(), 1);
+        let root = second
+            .rows
+            .iter()
+            .find(|row| row.note == "Root.md")
+            .expect("root query row");
+        assert_eq!(
+            root.formulas["derived_value"].value,
+            FormulaValue::Number(10.0)
+        );
+        assert_eq!(
+            root.formulas["degree_value"].value,
+            FormulaValue::Number(2.0)
+        );
+        assert_eq!(root.formulas["task_total"].value, FormulaValue::Number(2.0));
+        assert_eq!(
+            root.formulas["completed_total"].value,
+            FormulaValue::Number(1.0)
+        );
+        assert_eq!(root.formulas["task_ratio"].value, FormulaValue::Number(0.5));
+        assert_eq!(
+            root.formulas["incoming_links"].value,
+            FormulaValue::Number(1.0)
+        );
+        assert_eq!(
+            root.formulas["diagnostic_total"].value,
+            FormulaValue::Number(0.0)
+        );
+    }
+
+    #[test]
+    fn saved_views_filter_sort_group_and_page_without_sending_query_text_from_host() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/views")).unwrap();
+        fs::create_dir_all(dir.path().join("Projects")).unwrap();
+        fs::write(
+            dir.path().join("Projects/A.md"),
+            "---\nfield_state: open\nfield_rank: 2\n---\nA.\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Projects/B.md"),
+            "---\nfield_state: open\nfield_rank: 1\n---\nB.\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Projects/Closed.md"),
+            "---\nfield_state: done\nfield_rank: 0\n---\nClosed.\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".notes-app/views/open.json"),
+            r#"{
+              "id":"open","name":"Open items","kind":"board",
+              "source":{"folder":"Projects/**","where":"property(\"field_state\") == \"open\""},
+              "fields":["field_state","field_rank"],"group_by":"field_state",
+              "sort":[{"field":"field_rank","dir":"asc"}]
+            }"#,
+        )
+        .unwrap();
+
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+        let reader = index.reader().unwrap();
+        let first = reader
+            .run_saved_view(
+                &vault,
+                &crate::views::SavedViewRequest {
+                    id: "open".into(),
+                    focused_note: None,
+                    cursor: None,
+                    page_size: 1,
+                    today: "2026-12-07".into(),
+                },
+            )
+            .unwrap();
+        assert_eq!(first.page.rows.len(), 1);
+        assert_eq!(first.page.rows[0].note, "Projects/B.md");
+        assert_eq!(first.page.next_cursor.as_deref(), Some("Projects/B.md"));
+        assert_eq!(first.groups.len(), 1);
+        assert_eq!(first.groups[0].value, Some(Value::String("open".into())));
+
+        let second = reader
+            .run_saved_view(
+                &vault,
+                &crate::views::SavedViewRequest {
+                    id: "open".into(),
+                    focused_note: None,
+                    cursor: first.page.next_cursor,
+                    page_size: 1,
+                    today: "2026-12-07".into(),
+                },
+            )
+            .unwrap();
+        assert_eq!(second.page.rows[0].note, "Projects/A.md");
+        assert!(second.page.next_cursor.is_none());
+    }
+
+    #[test]
+    fn saved_tree_view_expands_a_focused_note_through_declared_inverse_edges() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/views")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            r#"{"fixture_parent":{"inverse":"fixture_children","cardinality":"one"}}"#,
+        )
+        .unwrap();
+        fs::write(dir.path().join("Root.md"), "Root.\n").unwrap();
+        fs::write(
+            dir.path().join("A.md"),
+            "---\nfixture_parent: \"[[Root]]\"\n---\nA.\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("B.md"),
+            "---\nfixture_parent: \"[[Root]]\"\n---\nB.\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".notes-app/views/tree.json"),
+            r#"{
+              "id":"tree","name":"Tree","kind":"tree","source":"focus",
+              "tree":{"predicate":"fixture_children","direction":"down","depth":2}
+            }"#,
+        )
+        .unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+        let result = index
+            .reader()
+            .unwrap()
+            .run_saved_view(
+                &vault,
+                &crate::views::SavedViewRequest {
+                    id: "tree".into(),
+                    focused_note: Some("Root.md".into()),
+                    cursor: None,
+                    page_size: 10,
+                    today: "2026-12-07".into(),
+                },
+            )
+            .unwrap();
+        let paths = result
+            .page
+            .rows
+            .iter()
+            .map(|row| row.note.as_str())
+            .collect::<HashSet<_>>();
+        assert_eq!(paths, HashSet::from(["Root.md", "A.md", "B.md"]));
+        assert_eq!(result.edges.len(), 2);
+        assert!(
+            result
+                .edges
+                .iter()
+                .all(|edge| edge.predicate == "fixture_children" && edge.origins == ["authored"])
+        );
+    }
+
+    #[test]
+    fn declared_predicates_build_inverse_closure_and_non_blocking_diagnostics() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/fixture.schema.json"),
+            r#"{
+              "$id": "fixture_schema",
+              "x-notes": {"match": [{"property":"fixture_class","equals":"fixture_value"}]},
+              "properties": {
+                "fixture_class": {"type":"string"},
+                "relation_a": {"type":"string","x-notes":{"kind":"link"}},
+                "relation_list": {"type":"array","items":{"type":"string","x-notes":{"kind":"link"}}},
+                "untyped_relation": {"type":"string","x-notes":{"kind":"link"}},
+                "reach_count": {"type":"number","x-notes":{"formula":"count(ancestors(\"relation_a\") where property(\"fixture_class\") == \"fixture_value\")"}},
+                "reverse_count": {"type":"number","x-notes":{"formula":"count(ancestors(\"relation_b\") where property(\"fixture_class\") == \"fixture_value\")"}},
+                "diagnostic_total": {"type":"number","x-notes":{"formula":"diagnostic_count"}}
+              }
+            }"#,
+        )
+        .unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            r#"{
+              "relation_a": {"inverse":"relation_b","transitive":true,"max_depth":2,"acyclic":true,"domain":["fixture_schema"],"range":["fixture_schema"]},
+              "relation_list": {"cardinality":"one"}
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("A.md"),
+            "---\nfixture_class: fixture_value\nrelation_a: \"[[B]]\"\nrelation_list: [\"[[B]]\", \"[[C]]\"]\nuntyped_relation: \"[[B]]\"\n---\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("B.md"),
+            "---\nfixture_class: fixture_value\nrelation_a: \"[[C]]\"\n---\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("C.md"),
+            "---\nfixture_class: fixture_value\nrelation_a: \"[[A]]\"\n---\n",
+        )
+        .unwrap();
+
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+        let page = index
+            .reader()
+            .unwrap()
+            .query(
+                &vault,
+                &QueryRequest {
+                    scope: QueryScope::Notes,
+                    filters: Vec::new(),
+                    formula_ids: vec![
+                        "reach_count".into(),
+                        "reverse_count".into(),
+                        "diagnostic_total".into(),
+                    ],
+                    cursor: None,
+                    page_size: 10,
+                    today: "2026-12-07".into(),
+                },
+            )
+            .unwrap();
+        let a = page.rows.iter().find(|row| row.note == "A.md").unwrap();
+        assert_eq!(a.formulas["reach_count"].value, FormulaValue::Number(2.0));
+        assert_eq!(a.formulas["reverse_count"].value, FormulaValue::Number(2.0));
+        assert_eq!(
+            a.formulas["diagnostic_total"].value,
+            FormulaValue::Number(4.0)
+        );
+        assert!(a.properties.iter().any(|property| {
+            property.key == "relation_a"
+                && property
+                    .diagnostics
+                    .iter()
+                    .any(|diagnostic| diagnostic.code == "relation_cycle")
+        }));
+        assert!(a.properties.iter().any(|property| {
+            property.key == "relation_list"
+                && property
+                    .diagnostics
+                    .iter()
+                    .any(|diagnostic| diagnostic.code == "relation_cardinality")
+        }));
+        let b = page.rows.iter().find(|row| row.note == "B.md").unwrap();
+        assert!(b.properties.iter().any(|property| {
+            property.key == "relation_b"
+                && property.origin == PropertyOrigin::Virtual
+                && property.value == Some(serde_json::json!(["[[A]]"]))
+        }));
+        assert!(b.properties.iter().any(|property| {
+            property.key == "untyped_relation"
+                && property.origin == PropertyOrigin::Virtual
+                && property.value == Some(serde_json::json!(["[[A]]"]))
+        }));
+    }
+
+    #[test]
+    fn promoted_links_respect_heading_scopes_and_skip_embeds_and_code() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            r#"{
+              "represents":{"inverse":"represented_by","cardinality":"one","promote":[{"heading":"Relevant"}]},
+              "scoped":{"inverse":"scoped_by","promote":[{"where":"property(\"role\") == \"definition\""}]}
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("A.md"),
+            "## Relevant\nrole:: definition\n\nThis prose points to [[B]] and [[C]].\n\n### Nested\n\nA nested link to [[B]] also matches.\n\nAn unresolved target [[Missing]] stays visible as a diagnostic.\n\n![[D]]\n\n```md\n[[D]]\n```\n\n## Other\n\n[[D]] is outside the selected heading.\n",
+        )
+        .unwrap();
+        for name in ["B", "C", "D"] {
+            fs::write(dir.path().join(format!("{name}.md")), "Target.\n").unwrap();
+        }
+
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+        let page = index
+            .reader()
+            .unwrap()
+            .query(
+                &vault,
+                &QueryRequest {
+                    scope: QueryScope::Notes,
+                    filters: Vec::new(),
+                    formula_ids: Vec::new(),
+                    cursor: None,
+                    page_size: 10,
+                    today: "2026-12-07".into(),
+                },
+            )
+            .unwrap();
+        let a = page.rows.iter().find(|row| row.note == "A.md").unwrap();
+        let represents = a
+            .properties
+            .iter()
+            .find(|property| property.key == "represents")
+            .unwrap();
+        assert_eq!(represents.origin, PropertyOrigin::Virtual);
+        assert_eq!(
+            represents.value,
+            Some(serde_json::json!(["[[B]]", "[[C]]"]))
+        );
+        assert!(represents.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "relation_cardinality" && diagnostic.span.is_some()
+        }));
+        assert!(represents.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "relation_unresolved" && diagnostic.span.is_some()
+        }));
+        let b = page.rows.iter().find(|row| row.note == "B.md").unwrap();
+        assert!(b.properties.iter().any(|property| {
+            property.key == "represented_by"
+                && property.origin == PropertyOrigin::Virtual
+                && property.value == Some(serde_json::json!(["[[A]]"]))
+        }));
+        assert!(b.properties.iter().any(|property| {
+            property.key == "scoped_by"
+                && property.origin == PropertyOrigin::Virtual
+                && property.value == Some(serde_json::json!(["[[A]]"]))
+        }));
+        let c = page.rows.iter().find(|row| row.note == "C.md").unwrap();
+        assert!(c.properties.iter().any(|property| {
+            property.key == "represented_by"
+                && property.origin == PropertyOrigin::Virtual
+                && property.value == Some(serde_json::json!(["[[A]]"]))
+        }));
+        let d = page.rows.iter().find(|row| row.note == "D.md").unwrap();
+        assert!(
+            !d.properties
+                .iter()
+                .any(|property| property.key == "represented_by")
         );
     }
 
@@ -3063,6 +6350,95 @@ mod tests {
         (dir, idx_dir, idx)
     }
 
+    fn assert_query_caches_match_oracles(index: &Index) {
+        let mismatch: bool = index
+            .conn
+            .query_row(
+                "SELECT
+                   EXISTS(SELECT block_id,ancestor_id,depth FROM block_ancestry
+                          EXCEPT SELECT block_id,ancestor_id,depth FROM block_ancestry_cache)
+                   OR EXISTS(SELECT block_id,ancestor_id,depth FROM block_ancestry_cache
+                             EXCEPT SELECT block_id,ancestor_id,depth FROM block_ancestry)
+                   OR EXISTS(SELECT target_id,key,value_type,value_text,value_num,value_json,
+                                    source_block_id,origin,inheritance_depth,has_conflict
+                               FROM effective_properties
+                              EXCEPT
+                             SELECT target_id,key,value_type,value_text,value_num,value_json,
+                                    source_block_id,origin,inheritance_depth,has_conflict
+                               FROM effective_properties_cache)
+                   OR EXISTS(SELECT target_id,key,value_type,value_text,value_num,value_json,
+                                    source_block_id,origin,inheritance_depth,has_conflict
+                               FROM effective_properties_cache
+                              EXCEPT
+                             SELECT target_id,key,value_type,value_text,value_num,value_json,
+                                    source_block_id,origin,inheritance_depth,has_conflict
+                               FROM effective_properties)
+                   OR EXISTS(SELECT predicate,origin_key,source_path,target_path,target_text,
+                                    origin,block_id,span_start,span_end FROM relation_edges
+                              EXCEPT SELECT predicate,origin_key,source_path,target_path,target_text,
+                                    origin,block_id,span_start,span_end FROM relation_edges_cache)
+                   OR EXISTS(SELECT predicate,origin_key,source_path,target_path,target_text,
+                                    origin,block_id,span_start,span_end FROM relation_edges_cache
+                              EXCEPT SELECT predicate,origin_key,source_path,target_path,target_text,
+                                    origin,block_id,span_start,span_end FROM relation_edges)
+                   OR EXISTS(SELECT predicate,origin_key,source_path,target_path,target_text,
+                                    origin,block_id,span_start,span_end FROM promoted_edges
+                              EXCEPT SELECT predicate,origin_key,source_path,target_path,target_text,
+                                    origin,block_id,span_start,span_end FROM promoted_edges_cache)
+                   OR EXISTS(SELECT predicate,origin_key,source_path,target_path,target_text,
+                                    origin,block_id,span_start,span_end FROM promoted_edges_cache
+                              EXCEPT SELECT predicate,origin_key,source_path,target_path,target_text,
+                                    origin,block_id,span_start,span_end FROM promoted_edges)
+                   OR EXISTS(SELECT predicate,source_path,target_path,depth FROM relation_closure
+                              EXCEPT SELECT predicate,source_path,target_path,depth
+                                        FROM relation_closure_cache)
+                   OR EXISTS(SELECT predicate,source_path,target_path,depth FROM relation_closure_cache
+                              EXCEPT SELECT predicate,source_path,target_path,depth
+                                        FROM relation_closure)",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!mismatch, "query cache rows differ from Appendix A views");
+    }
+
+    #[test]
+    fn ancestry_and_effective_property_caches_match_views_after_full_and_incremental_sync() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(vault_dir.path().join(".notes-app")).unwrap();
+        fs::write(
+            vault_dir.path().join(".notes-app/predicates.json"),
+            r#"{
+              "edge":{"inverse":"reverse","transitive":true,"max_depth":3},
+              "represents":{"promote":[{"heading":"Relevant"}]},
+              "similar":{"symmetric":true}
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            vault_dir.path().join("A.md"),
+            "---\nquality: high\nedge: \"[[B]]\"\nsimilar: \"[[C]]\"\n---\n# Relevant\n\nProse to [[C]].\n",
+        )
+        .unwrap();
+        fs::write(vault_dir.path().join("B.md"), "# Another\n\nbody:: two\n").unwrap();
+        fs::write(vault_dir.path().join("C.md"), "# Target\n").unwrap();
+        let (_index_dir, mut index) = index_for(&vault_dir);
+        index.sync(&Vault::open(vault_dir.path()).unwrap()).unwrap();
+        assert_query_caches_match_oracles(&index);
+
+        fs::write(
+            vault_dir.path().join("A.md"),
+            "---\nquality: low\nedge: \"[[C]]\"\nsimilar: \"[[B]]\"\n---\n# Relevant\n\nProse to [[B]].\n\n## Child\n\nleaf:: value\n",
+        )
+        .unwrap();
+        index.sync(&Vault::open(vault_dir.path()).unwrap()).unwrap();
+        assert_query_caches_match_oracles(&index);
+
+        fs::remove_file(vault_dir.path().join("A.md")).unwrap();
+        index.sync(&Vault::open(vault_dir.path()).unwrap()).unwrap();
+        assert_query_caches_match_oracles(&index);
+    }
+
     #[test]
     fn readers_see_the_old_index_until_a_rebuild_commits() {
         let (v, _i, mut idx) = indexed(&[("A.md", "gardens"), ("B.md", "rivers")]);
@@ -3086,11 +6462,11 @@ mod tests {
         let (_v, _i, idx) = indexed(&[
             (
                 "A.md",
-                "---\ntags: [project/alpha, '#Draft']\n---\nBody #Project and #idea\n",
+                "---\ntags: [scope/alpha, '#Draft']\n---\nBody #Scope and #idea\n",
             ),
             (
                 "B.md",
-                "---\ntags: project, idea\n---\n`#notatag` #project/beta\n",
+                "---\ntags: scope, idea\n---\n`#notatag` #scope/beta\n",
             ),
             ("C.md", "#Idea again #idea\n"),
         ]);
@@ -3106,13 +6482,13 @@ mod tests {
             [
                 ("Draft".into(), 1),
                 ("idea".into(), 3),
-                ("Project".into(), 2), // a tie between spellings goes to the first by sort
-                ("project/alpha".into(), 1),
-                ("project/beta".into(), 1)
+                ("Scope".into(), 2), // a tie between spellings goes to the first by sort
+                ("scope/alpha".into(), 1),
+                ("scope/beta".into(), 1)
             ]
         );
-        assert_eq!(r.notes_with_tag("#PROJECT").unwrap(), ["A.md", "B.md"]);
-        assert_eq!(r.notes_with_tag("project/beta").unwrap(), ["B.md"]);
+        assert_eq!(r.notes_with_tag("#SCOPE").unwrap(), ["A.md", "B.md"]);
+        assert_eq!(r.notes_with_tag("scope/beta").unwrap(), ["B.md"]);
         assert!(
             r.notes_with_tag("proj").unwrap().is_empty(),
             "a tag is not a prefix"
@@ -3125,7 +6501,7 @@ mod tests {
             ("Plans/Roadmap.md", "---\naliases: [Plan of record]\n---\n"),
             ("Plan.md", ""),
             ("Explain 100%.md", ""),
-            ("Other.md", "---\nalias: Planning\n---\n"),
+            ("Other.md", "---\naliases: [Planning]\n---\n"),
         ]);
         let r = idx.reader().unwrap();
         let got: Vec<_> = r
@@ -3147,6 +6523,258 @@ mod tests {
             1,
             "% is not a wildcard"
         );
+    }
+
+    #[test]
+    fn schema_disambiguation_ranks_only_completion_candidates() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/fixture.schema.json"),
+            r#"{
+              "$id":"fixture_schema",
+              "x-notes":{"match":[{"property":"fixture_class","equals":"fixture_value"}]},
+              "properties":{
+                "fixture_class":{"type":"string"},
+                "attribute_a":{"type":"string"},
+                "attribute_b":{"type":"string"},
+                "link_field":{"type":"string","x-notes":{"kind":"link","disambiguate_by":["attribute_a","attribute_b"]}}
+              }
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Current.md"),
+            "---\nfixture_class: fixture_value\nattribute_a: local\nattribute_b: shared\n---\n",
+        )
+        .unwrap();
+        fs::create_dir_all(dir.path().join("A")).unwrap();
+        fs::create_dir_all(dir.path().join("M")).unwrap();
+        fs::create_dir_all(dir.path().join("Z")).unwrap();
+        fs::write(
+            dir.path().join("A/Real.md"),
+            "---\nattribute_a: other\nattribute_b: shared\n---\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("M/Real.md"),
+            "---\nattribute_a: local\nattribute_b: shared\n---\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Z/Real.md"),
+            "---\nattribute_a: local\nattribute_b: different\n---\n",
+        )
+        .unwrap();
+
+        let vault = Vault::open(dir.path()).unwrap();
+        let before = vault.resolve_link("Real").map(|entry| entry.path.clone());
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+        let reader = index.reader().unwrap();
+        let ordinary = reader.suggest_links("real", 10).unwrap();
+        let ranked = reader
+            .suggest_links_for_note("Current.md", "link_field", "real", 10)
+            .unwrap();
+        assert_eq!(ordinary[0].path, "A/Real.md");
+        assert_eq!(ranked[0].path, "M/Real.md");
+        assert_eq!(
+            vault.resolve_link("Real").map(|entry| entry.path.clone()),
+            before
+        );
+    }
+
+    #[test]
+    fn ambiguous_bare_links_and_duplicate_aliases_are_diagnostics() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/fixture.schema.json"),
+            r#"{
+              "$id":"fixture_schema",
+              "x-notes":{"match":[{"property":"fixture_class","equals":"fixture_value"}]},
+              "properties":{"link_field":{"type":"string","x-notes":{"kind":"link"}}}
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/alias_fixture.schema.json"),
+            r#"{
+              "$id":"alias_fixture_schema",
+              "x-notes":{"match":[{"property":"fixture_class","equals":"alias_value"}]},
+              "properties":{"link_field":{"type":"string","x-notes":{"kind":"link","disambiguate_by":["fixture_attribute"]}}}
+            }"#,
+        )
+        .unwrap();
+        fs::create_dir_all(dir.path().join("Alpha")).unwrap();
+        fs::create_dir_all(dir.path().join("Beta")).unwrap();
+        fs::write(dir.path().join("Alpha/Shared.md"), "One candidate.\n").unwrap();
+        fs::write(dir.path().join("Beta/Shared.md"), "Another candidate.\n").unwrap();
+        fs::write(
+            dir.path().join("Source.md"),
+            "---\nfixture_class: fixture_value\n---\n[[Shared]] and [[Alpha/Shared]].\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("AliasA.md"),
+            "---\naliases: [Common name]\n---\nFirst.\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("AliasB.md"),
+            "---\naliases: [Common name]\n---\nSecond.\n",
+        )
+        .unwrap();
+        for (name, attribute, alias) in [
+            ("ScopedOne", "value_a", "Scoped name"),
+            ("ScopedTwo", "value_b", "Scoped name"),
+            ("SameOne", "shared", "Scoped collision"),
+            ("SameTwo", "shared", "Scoped collision"),
+        ] {
+            fs::write(
+                dir.path().join(format!("{name}.md")),
+                format!(
+                    "---\nfixture_class: alias_value\nfixture_attribute: {attribute}\naliases: [{alias}]\n---\nNote.\n"
+                ),
+            )
+            .unwrap();
+        }
+
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+        let policies = {
+            let mut statement = index
+                .conn
+                .prepare(
+                    "SELECT disambiguate_json FROM field_rules
+                 WHERE key='link_field' AND disambiguate_json!='[]' ORDER BY file_id",
+                )
+                .unwrap();
+            statement
+                .query_map([], |row| row.get::<_, String>(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+        };
+        assert_eq!(policies, ["[\"fixture_attribute\"]"; 4]);
+        let reader = index.reader().unwrap();
+        let source = reader.property_inspector("Source.md", None, None).unwrap();
+        let ambiguous = source
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.code == "ambiguous_link")
+            .unwrap();
+        assert!(ambiguous.span.is_some());
+        assert!(ambiguous.message.contains("Alpha/Shared.md"));
+        assert!(ambiguous.message.contains("Beta/Shared.md"));
+        for path in ["AliasA.md", "AliasB.md"] {
+            let inspector = reader.property_inspector(path, None, None).unwrap();
+            assert!(inspector.diagnostics.iter().any(|diagnostic| {
+                diagnostic.code == "alias_collision" && diagnostic.message.contains("common name")
+            }));
+        }
+        for path in ["ScopedOne.md", "ScopedTwo.md"] {
+            let inspector = reader.property_inspector(path, None, None).unwrap();
+            assert!(
+                !inspector
+                    .diagnostics
+                    .iter()
+                    .any(|diagnostic| diagnostic.code == "alias_collision")
+            );
+        }
+        for path in ["SameOne.md", "SameTwo.md"] {
+            let inspector = reader.property_inspector(path, None, None).unwrap();
+            assert!(inspector.diagnostics.iter().any(|diagnostic| {
+                diagnostic.code == "alias_collision"
+                    && diagnostic.message.contains("scoped collision")
+            }));
+        }
+    }
+
+    #[test]
+    fn derivation_rules_are_read_only_ordered_and_conflicting_rules_are_disabled_per_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let rules_dir = dir.path().join(".notes-app/rules");
+        fs::create_dir_all(&rules_dir).unwrap();
+        fs::write(
+            rules_dir.join("derive.toml"),
+            "[[derive]]\nid='rule_a'\nwhen='property(\"fixture_class\") == \"fixture_value\"'\nset={ field_derived='value_a', field_state='value_automatic' }\n\
+             [[derive]]\nid='rule_b'\nwhen='property(\"field_derived\") == \"value_a\"'\nset={ field_chained='value_ready' }\n\
+             [[derive]]\nid='rule_c'\nwhen='property(\"fixture_class\") == \"fixture_value\"'\nset={ field_collision='value_left' }\n\
+             [[derive]]\nid='rule_d'\nwhen='property(\"fixture_class\") == \"fixture_value\"'\nset={ field_collision='value_right' }\n",
+        )
+        .unwrap();
+        let source = "---\nfixture_class: fixture_value\nfield_state: value_authored\n---\nBody.\n";
+        fs::write(dir.path().join("A.md"), source).unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+        let page = index
+            .reader()
+            .unwrap()
+            .query(
+                &vault,
+                &QueryRequest {
+                    scope: QueryScope::Notes,
+                    filters: vec![QueryFilter {
+                        property: "field_derived".into(),
+                        operator: QueryOperator::Equal,
+                        value: Some(Value::String("value_a".into())),
+                    }],
+                    formula_ids: Vec::new(),
+                    cursor: None,
+                    page_size: 10,
+                    today: "2026-12-07".into(),
+                },
+            )
+            .unwrap();
+        assert_eq!(page.rows.len(), 1);
+        let properties = &page.rows[0].properties;
+        let computed = properties
+            .iter()
+            .find(|property| property.key == "field_derived")
+            .unwrap();
+        assert_eq!(computed.value, Some(Value::String("value_a".into())));
+        assert_eq!(computed.source.as_deref(), Some("rule:rule_a"));
+        assert_eq!(
+            properties
+                .iter()
+                .find(|property| property.key == "field_chained")
+                .and_then(|property| property.value.as_ref()),
+            Some(&Value::String("value_ready".into()))
+        );
+        let authored = properties
+            .iter()
+            .find(|property| property.key == "field_state")
+            .unwrap();
+        assert_eq!(authored.value, Some(Value::String("value_authored".into())));
+        assert!(
+            authored
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "derived_authored_wins")
+        );
+        let collision = properties
+            .iter()
+            .find(|property| property.key == "field_collision")
+            .unwrap();
+        assert!(collision.value.is_none() && collision.conflicted);
+        assert!(
+            collision
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "derived_conflict")
+        );
+        let inspector = index
+            .reader()
+            .unwrap()
+            .property_inspector_with_context(&vault, "A.md", None, None, "2026-12-07")
+            .unwrap();
+        assert!(inspector.properties.iter().any(|property| {
+            property.key == "field_derived" && property.source.as_deref() == Some("rule:rule_a")
+        }));
+        assert_eq!(fs::read_to_string(dir.path().join("A.md")).unwrap(), source);
     }
 
     #[test]
@@ -3252,27 +6880,27 @@ mod tests {
         let (_v, _i, idx) = indexed(&[
             (
                 "A.md",
-                "---\nstatus: Done\nrating: 4\ndraft: false\nup: \"[[Home]]\"\n---\n",
+                "---\nfield_state: Done\nfield_number: 4\ndraft: false\nup: \"[[Home]]\"\n---\n",
             ),
             (
                 "B.md",
-                "---\nstatus: [done, review]\n\"odd \\\" key\": 1\n---\n",
+                "---\nfield_state: [done, review]\n\"odd \\\" key\": 1\n---\n",
             ),
-            ("C.md", "---\nstatus: open\n---\n"),
+            ("C.md", "---\nfield_state: open\n---\n"),
             ("D.md", "---\nbad: [unclosed\n---\n"),
             ("E.md", "no front matter"),
         ]);
         let r = idx.reader().unwrap();
         assert_eq!(
-            r.notes_with_property("status", None).unwrap(),
+            r.notes_with_property("field_state", None).unwrap(),
             ["A.md", "B.md", "C.md"]
         );
         assert_eq!(
-            r.notes_with_property("status", Some("done")).unwrap(),
+            r.notes_with_property("field_state", Some("done")).unwrap(),
             ["A.md", "B.md"]
         );
         assert_eq!(
-            r.notes_with_property("rating", Some("4")).unwrap(),
+            r.notes_with_property("field_number", Some("4")).unwrap(),
             ["A.md"]
         );
         assert_eq!(
@@ -3286,9 +6914,9 @@ mod tests {
             .into_iter()
             .map(|k| (k.key, k.notes))
             .collect();
-        assert_eq!(keys[0], ("status".into(), 3));
+        assert_eq!(keys[0], ("field_state".into(), 3));
         assert_eq!(
-            r.property_values("status", 10).unwrap(),
+            r.property_values("field_state", 10).unwrap(),
             ["Done", "done", "open", "review"]
         );
     }
@@ -3299,19 +6927,19 @@ mod tests {
         fs::create_dir_all(vault_dir.path().join(".notes-app/schemas")).unwrap();
         fs::write(
             vault_dir.path().join("A.md"),
-            "---\ntype: book\nlabels: [root]\n---\n# Parent\nlabels:: [parent]\n\n## Child\nbody paragraph\n",
+            "---\nfixture_class: fixture_value\nfixture_labels: [value_root]\n---\n# Parent\nfixture_labels:: [value_child]\n\n## Child\nbody paragraph\n",
         )
         .unwrap();
         fs::write(
             vault_dir
                 .path()
-                .join(".notes-app/schemas/book.schema.json"),
+                .join(".notes-app/schemas/fixture_schema.schema.json"),
             r#"{
-              "$id": "book",
-              "x-notes": {"match": {"type": "book"}},
+              "$id": "fixture_schema",
+              "x-notes": {"match": [{"property":"fixture_class","equals":"fixture_value"}]},
               "properties": {
-                "labels": {"type": "array", "items": {"type": "string"}, "x-notes": {"merge": "union"}},
-                "rating": {"type": "number", "x-notes": {"storage": "app"}}
+                "fixture_labels": {"type": "array", "items": {"type": "string"}, "x-notes": {"merge": "union"}},
+                "fixture_number": {"type": "number", "x-notes": {"storage": "app"}}
               }
             }"#,
         )
@@ -3333,11 +6961,11 @@ mod tests {
             .unwrap();
 
         let first = catalog
-            .set_app_property(&target_id, "rating", Value::from(3), &[])
+            .set_app_property(&target_id, "fixture_number", Value::from(3), &[])
             .unwrap();
         assert_eq!(first.value, Some(Value::from(3)));
         let second = catalog
-            .set_app_property(&target_id, "rating", Value::from(4), &first.heads)
+            .set_app_property(&target_id, "fixture_number", Value::from(4), &first.heads)
             .unwrap();
         assert!(!second.conflicted);
         assert_eq!(second.value, Some(Value::from(4)));
@@ -3348,18 +6976,21 @@ mod tests {
             .unwrap()
             .effective_properties(&target_id)
             .unwrap();
-        let labels = properties
+        let merged_field = properties
             .iter()
-            .find(|property| property.key == "labels")
+            .find(|property| property.key == "fixture_labels")
             .unwrap();
-        assert_eq!(labels.value, Some(serde_json::json!(["parent", "root"])));
-        assert_eq!(labels.inheritance_depth, 2);
-        let rating = properties
+        assert_eq!(
+            merged_field.value,
+            Some(serde_json::json!(["value_child", "value_root"]))
+        );
+        assert_eq!(merged_field.inheritance_depth, 2);
+        let app_number = properties
             .iter()
-            .find(|property| property.key == "rating")
+            .find(|property| property.key == "fixture_number")
             .unwrap();
-        assert_eq!(rating.value.as_ref().and_then(Value::as_f64), Some(4.0));
-        assert_eq!(rating.origin, PropertyOrigin::Catalog);
+        assert_eq!(app_number.value.as_ref().and_then(Value::as_f64), Some(4.0));
+        assert_eq!(app_number.origin, PropertyOrigin::Catalog);
     }
 
     #[test]

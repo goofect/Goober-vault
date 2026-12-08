@@ -20,7 +20,7 @@ use notes_core::transfer::{BackupOptions, BackupReport, ImportReport};
 use notes_core::{
     Backlink, BlockMoveDestination, BlockMovePlan, BlockMovePlanSummary, BlockMoveReport, BlockRef,
     Diagnostic, EntryKind, IncompleteBlockMove, LinkSuggestion, LinkTarget, NoteAnchors,
-    NoteBlocks, NoteSource, NoteState, PropertyKey,
+    NoteBlocks, NoteSource, NoteState, PropertyKey, QueryPage, QueryRequest, QuerySubscription,
     RenameReport, RenderedNote, Revision, SaveOutcome, TagCount, TreeEntry, VaultEvent, VaultInfo,
     VaultSession,
 };
@@ -441,10 +441,11 @@ async fn note_apply_edits(source: String, batches: Vec<Vec<SourceEdit>>) -> Host
 #[tauri::command]
 async fn property_effective(
     block_id: String,
+    today: String,
     state: State<'_, AppState>,
 ) -> HostResult<Vec<EffectiveProperty>> {
     let session = state.session()?;
-    Ok(spawn_blocking(move || session.effective_properties(&block_id)).await??)
+    Ok(spawn_blocking(move || session.effective_properties(&block_id, &today)).await??)
 }
 
 #[tauri::command]
@@ -452,10 +453,86 @@ async fn property_inspector(
     path: String,
     line: Option<u32>,
     target: Option<PropertyTarget>,
+    today: String,
     state: State<'_, AppState>,
 ) -> HostResult<PropertyInspector> {
     let session = state.session()?;
-    Ok(spawn_blocking(move || session.property_inspector(&path, line, target)).await??)
+    Ok(spawn_blocking(move || session.property_inspector(&path, line, target, &today)).await??)
+}
+
+#[tauri::command]
+async fn typed_query(request: QueryRequest, state: State<'_, AppState>) -> HostResult<QueryPage> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.query(&request)).await??)
+}
+
+#[tauri::command]
+async fn query_subscribe(
+    request: QueryRequest,
+    state: State<'_, AppState>,
+) -> HostResult<QuerySubscription> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.query_subscribe(request)).await??)
+}
+
+#[tauri::command]
+async fn query_unsubscribe(
+    subscription_id: String,
+    state: State<'_, AppState>,
+) -> HostResult<bool> {
+    Ok(state.session()?.query_unsubscribe(&subscription_id))
+}
+
+#[tauri::command]
+async fn saved_views_list(
+    state: State<'_, AppState>,
+) -> HostResult<notes_core::views::SavedViewRegistry> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.saved_views()).await??)
+}
+
+#[tauri::command]
+async fn saved_view_read(
+    id: String,
+    state: State<'_, AppState>,
+) -> HostResult<notes_core::views::SavedViewDocument> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.read_saved_view(&id)).await??)
+}
+
+#[tauri::command]
+async fn saved_view_validate(
+    view: notes_core::views::SavedViewSpec,
+    state: State<'_, AppState>,
+) -> HostResult<notes_core::views::SavedViewValidation> {
+    Ok(state.session()?.validate_saved_view(&view))
+}
+
+#[tauri::command]
+async fn saved_view_save(
+    request: notes_core::views::SavedViewSaveRequest,
+    state: State<'_, AppState>,
+) -> HostResult<notes_core::views::SavedViewDocument> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.save_saved_view(request)).await??)
+}
+
+#[tauri::command]
+async fn saved_view_run(
+    request: notes_core::views::SavedViewRequest,
+    state: State<'_, AppState>,
+) -> HostResult<notes_core::views::SavedViewResult> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.run_saved_view(&request)).await??)
+}
+
+#[tauri::command]
+async fn saved_view_write_back(
+    request: notes_core::views::SavedViewWriteBack,
+    state: State<'_, AppState>,
+) -> HostResult<notes_core::SaveOutcome> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.saved_view_write_back(request)).await??)
 }
 
 #[tauri::command]
@@ -821,6 +898,21 @@ async fn link_suggest(
 ) -> HostResult<Vec<LinkSuggestion>> {
     let session = state.session()?;
     Ok(spawn_blocking(move || session.suggest_links(&query, limit.min(200))).await??)
+}
+
+#[tauri::command]
+async fn link_suggest_for_note(
+    current_note: String,
+    field: String,
+    query: String,
+    limit: usize,
+    state: State<'_, AppState>,
+) -> HostResult<Vec<LinkSuggestion>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || {
+        session.suggest_links_for_note(&current_note, &field, &query, limit.min(200))
+    })
+    .await??)
 }
 
 #[tauri::command]
@@ -1261,6 +1353,15 @@ pub fn run(started: Instant) {
             note_apply_edits,
             property_effective,
             property_inspector,
+            typed_query,
+            query_subscribe,
+            query_unsubscribe,
+            saved_views_list,
+            saved_view_read,
+            saved_view_validate,
+            saved_view_save,
+            saved_view_run,
+            saved_view_write_back,
             property_app,
             property_app_set,
             property_app_resolve,
@@ -1285,6 +1386,7 @@ pub fn run(started: Instant) {
             link_resolve,
             link_backlinks,
             link_suggest,
+            link_suggest_for_note,
             note_create,
             vault_import,
             vault_export_obsidian,

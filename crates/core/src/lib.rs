@@ -6,6 +6,7 @@
 pub mod block_ops;
 pub mod catalog;
 pub mod census;
+pub mod derivations;
 pub mod error;
 pub mod formula;
 pub mod index;
@@ -13,11 +14,14 @@ pub mod markdown;
 pub mod metadata;
 pub mod note;
 pub mod ops;
+pub mod predicates;
+pub mod query;
 pub mod search;
 pub mod session;
 pub mod source_offset;
 pub mod transfer;
 pub mod vault;
+pub mod views;
 mod write_token;
 
 pub use block_ops::{
@@ -26,6 +30,7 @@ pub use block_ops::{
 };
 pub use catalog::SchemaResolution;
 pub use error::{Error, Result};
+pub use formula::{FormulaDiagnostic, FormulaResult, FormulaSeverity, FormulaValue};
 pub use index::{
     Backlink, BlockAnchor, BlockRef, HeadingAnchor, IndexedBlock, LinkSuggestion, NoteAnchors,
     NoteBlocks, PropertyKey, TagCount,
@@ -39,6 +44,10 @@ pub use metadata::{
 };
 pub use note::{NoteFile, NoteSource, RenderedNote, Revision, SaveOutcome};
 pub use ops::RenameReport;
+pub use query::{
+    QueryDelta, QueryFilter, QueryOperator, QueryPage, QueryRequest, QueryRow, QueryScope,
+    QuerySubscription,
+};
 pub use search::{Hit, HitKind};
 pub use session::{LinkTarget, NoteState, VaultEvent, VaultSession, index_path};
 pub use source_offset::{LineTerminator, OffsetMapError, SourceEdit, SourceOffsetMap};

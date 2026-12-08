@@ -1,8 +1,10 @@
 //! Bounded formula parser and evaluator. Formula source is never treated as SQL.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use ts_rs::TS;
 
 use crate::{Error, Result};
 
@@ -12,13 +14,22 @@ const MAX_DEPTH: usize = 16;
 const MAX_FILTERS: usize = 4;
 const MAX_CELL_SCAN: usize = 10_000;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum FormulaValue {
     Null,
     Bool(bool),
     Number(f64),
     Text(String),
     Date(String),
+    List(Vec<FormulaValue>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum FormulaSeverity {
+    Info,
+    Warning,
 }
 
 impl FormulaValue {
@@ -29,19 +40,20 @@ impl FormulaValue {
             Value::Number(v) => v.as_f64().map(Self::Number).unwrap_or(Self::Null),
             Value::String(v) if is_date(v) => Self::Date(v.clone()),
             Value::String(v) => Self::Text(v.clone()),
+            Value::Array(values) => Self::List(values.iter().map(Self::from_json).collect()),
             _ => Self::Null,
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct FormulaDiagnostic {
     pub code: String,
     pub message: String,
-    pub severity: &'static str,
+    pub severity: FormulaSeverity,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct FormulaResult {
     pub value: FormulaValue,
     pub diagnostics: Vec<FormulaDiagnostic>,
@@ -52,6 +64,19 @@ pub struct FormulaCandidate {
     pub entity_id: String,
     pub properties: BTreeMap<String, FormulaValue>,
     pub metrics: BTreeMap<String, FormulaValue>,
+    pub collections: FormulaCollections,
+    pub task_complete: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct FormulaCollections {
+    pub structural_children: Vec<FormulaCandidate>,
+    /// `None` means the roadmap's hard-coded `parent` mapping is unresolved under D25.
+    pub relational_children: Option<Vec<FormulaCandidate>>,
+    pub tasks: Vec<FormulaCandidate>,
+    pub ancestors: BTreeMap<String, Vec<FormulaCandidate>>,
+    pub descendants: BTreeMap<String, Vec<FormulaCandidate>>,
+    pub related: BTreeMap<String, Vec<FormulaCandidate>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -59,9 +84,7 @@ pub struct FormulaData {
     pub entity_id: String,
     pub properties: BTreeMap<String, FormulaValue>,
     pub metrics: BTreeMap<String, FormulaValue>,
-    pub structural_children: Vec<FormulaCandidate>,
-    pub relational_children: Vec<FormulaCandidate>,
-    pub tasks: Vec<FormulaCandidate>,
+    pub collections: FormulaCollections,
     /// Local date supplied by the caller, formatted `YYYY-MM-DD`.
     pub today: String,
 }
@@ -84,10 +107,28 @@ enum Expr {
         name: String,
         args: Vec<Expr>,
     },
-    Count {
-        collection: String,
+    Quantifier {
+        operation: CollectionOperation,
+        collection: Collection,
         predicate: Box<Expr>,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CollectionOperation {
+    Count,
+    Any,
+    All,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Collection {
+    StructuralChildren,
+    RelationalChildren,
+    Tasks,
+    Ancestors(String),
+    Descendants(String),
+    Related(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +137,7 @@ enum StaticType {
     Number,
     Text,
     Date,
+    List,
 }
 
 fn static_type(expr: &Expr) -> Option<StaticType> {
@@ -104,6 +146,7 @@ fn static_type(expr: &Expr) -> Option<StaticType> {
         Expr::Literal(FormulaValue::Number(_)) => Some(StaticType::Number),
         Expr::Literal(FormulaValue::Text(_)) => Some(StaticType::Text),
         Expr::Literal(FormulaValue::Date(_)) => Some(StaticType::Date),
+        Expr::Literal(FormulaValue::List(_)) => Some(StaticType::List),
         Expr::Literal(FormulaValue::Null) | Expr::Property(_) | Expr::Name(_) => None,
         Expr::Unary { op, rhs } => match op.as_str() {
             "not" => Some(StaticType::Boolean),
@@ -116,7 +159,10 @@ fn static_type(expr: &Expr) -> Option<StaticType> {
             Some(StaticType::Boolean)
         }
         Expr::Binary { .. } => Some(StaticType::Number),
-        Expr::Count { .. } => Some(StaticType::Number),
+        Expr::Quantifier { operation, .. } => match operation {
+            CollectionOperation::Count => Some(StaticType::Number),
+            CollectionOperation::Any | CollectionOperation::All => Some(StaticType::Boolean),
+        },
         Expr::Call { name, args } => match name.as_str() {
             "today" => Some(StaticType::Date),
             "days_between" | "min" | "max" => Some(StaticType::Number),
@@ -133,30 +179,140 @@ fn static_type(expr: &Expr) -> Option<StaticType> {
 
 fn validate_static_types(expr: &Expr) -> Result<()> {
     match expr {
-        Expr::Unary { rhs, .. } => validate_static_types(rhs),
-        Expr::Binary { lhs, rhs, .. } => {
+        Expr::Unary { op, rhs } => {
+            validate_static_types(rhs)?;
+            let expected = if op == "not" {
+                StaticType::Boolean
+            } else {
+                StaticType::Number
+            };
+            if static_type(rhs).is_some_and(|ty| ty != expected) {
+                return Err(Error::Formula(format!(
+                    "operator {op} received an incompatible value"
+                )));
+            }
+            Ok(())
+        }
+        Expr::Binary { op, lhs, rhs } => {
             validate_static_types(lhs)?;
-            validate_static_types(rhs)
+            validate_static_types(rhs)?;
+            let left = static_type(lhs);
+            let right = static_type(rhs);
+            let expected = match op.as_str() {
+                "and" | "or" => Some(StaticType::Boolean),
+                "+" | "-" | "*" | "/" => Some(StaticType::Number),
+                _ => None,
+            };
+            if let Some(expected) = expected
+                && (left.is_some_and(|ty| ty != expected) || right.is_some_and(|ty| ty != expected))
+            {
+                return Err(Error::Formula(format!(
+                    "operator {op} received an incompatible value"
+                )));
+            }
+            if ["==", "!="].contains(&op.as_str())
+                && left.is_some()
+                && right.is_some()
+                && left != right
+            {
+                return Err(Error::Formula(
+                    "comparison operands must have compatible types".into(),
+                ));
+            }
+            if ["<", "<=", ">", ">="].contains(&op.as_str())
+                && left.is_some()
+                && right.is_some()
+                && (left != right
+                    || !matches!(
+                        left,
+                        Some(StaticType::Number | StaticType::Text | StaticType::Date)
+                    ))
+            {
+                return Err(Error::Formula(
+                    "ordered comparison operands must be numbers, text, or dates of the same type"
+                        .into(),
+                ));
+            }
+            Ok(())
         }
         Expr::Call { name, args } => {
             for arg in args {
                 validate_static_types(arg)?;
             }
-            if name == "if" && args.len() == 3 {
-                if static_type(&args[0]).is_some_and(|ty| ty != StaticType::Boolean) {
-                    return Err(Error::Formula("if condition must be boolean".into()));
+            match name.as_str() {
+                "if" if args.len() == 3 => {
+                    if static_type(&args[0]).is_some_and(|ty| ty != StaticType::Boolean) {
+                        return Err(Error::Formula("if condition must be boolean".into()));
+                    }
+                    let then_type = static_type(&args[1]);
+                    let else_type = static_type(&args[2]);
+                    if then_type.is_some() && else_type.is_some() && then_type != else_type {
+                        return Err(Error::Formula(
+                            "if branches must have compatible types".into(),
+                        ));
+                    }
                 }
-                let then_type = static_type(&args[1]);
-                let else_type = static_type(&args[2]);
-                if then_type.is_some() && else_type.is_some() && then_type != else_type {
-                    return Err(Error::Formula(
-                        "if branches must have compatible types".into(),
-                    ));
+                "if" => return Err(Error::Formula("if expects three arguments".into())),
+                "today" if !args.is_empty() => {
+                    return Err(Error::Formula("today expects no arguments".into()));
                 }
+                "days_between" if args.len() != 2 => {
+                    return Err(Error::Formula("days_between expects two dates".into()));
+                }
+                "days_between" => {
+                    for arg in args {
+                        if static_type(arg).is_some_and(|ty| ty != StaticType::Date) {
+                            return Err(Error::Formula("days_between expects two dates".into()));
+                        }
+                    }
+                }
+                "min" | "max" if args.is_empty() => {
+                    return Err(Error::Formula(format!(
+                        "{name} expects at least one number"
+                    )));
+                }
+                "min" | "max" => {
+                    if args
+                        .iter()
+                        .any(|arg| static_type(arg).is_some_and(|ty| ty != StaticType::Number))
+                    {
+                        return Err(Error::Formula(format!("{name} expects numeric values")));
+                    }
+                }
+                "coalesce" if args.is_empty() => {
+                    return Err(Error::Formula("coalesce expects at least one value".into()));
+                }
+                "coalesce" => {
+                    let mut result_type = None;
+                    for ty in args.iter().filter_map(static_type) {
+                        if result_type.is_some_and(|previous| previous != ty) {
+                            return Err(Error::Formula(
+                                "coalesce values must have compatible types".into(),
+                            ));
+                        }
+                        result_type = Some(ty);
+                    }
+                }
+                "is_empty"
+                    if args.len() != 1 || !matches!(args.first(), Some(Expr::Property(_))) =>
+                {
+                    return Err(Error::Formula("is_empty expects property(\"key\")".into()));
+                }
+                "is_empty" => {}
+                "today" => {}
+                _ => return Err(Error::Formula(format!("unknown function {name}"))),
             }
             Ok(())
         }
-        Expr::Count { predicate, .. } => validate_static_types(predicate),
+        Expr::Quantifier { predicate, .. } => {
+            validate_static_types(predicate)?;
+            if static_type(predicate).is_some_and(|ty| ty != StaticType::Boolean) {
+                return Err(Error::Formula(
+                    "collection filter expressions must be boolean".into(),
+                ));
+            }
+            Ok(())
+        }
         Expr::Literal(_) | Expr::Property(_) | Expr::Name(_) => Ok(()),
     }
 }
@@ -379,22 +535,50 @@ impl Parser {
             return self.node(Expr::Name(name), depth);
         }
         self.take();
-        if name == "count" {
-            let collection = match self.take() {
-                Token::Ident(v)
-                    if ["structural_children", "relational_children", "tasks"]
-                        .contains(&v.as_str()) =>
-                {
-                    v
+        if ["count", "any", "all"].contains(&name.as_str()) {
+            let collection_name = match self.take() {
+                Token::Ident(v) => v,
+                _ => return Err(Error::Formula(format!("{name} expects a collection"))),
+            };
+            let collection = match collection_name.as_str() {
+                "structural_children" => Collection::StructuralChildren,
+                "relational_children" => Collection::RelationalChildren,
+                "tasks" => Collection::Tasks,
+                "ancestors" | "descendants" | "related" => {
+                    if self.take() != Token::LParen {
+                        return Err(Error::Formula(format!(
+                            "{collection_name} expects a declared predicate"
+                        )));
+                    }
+                    let predicate = match self.take() {
+                        Token::String(value) | Token::Ident(value) => value,
+                        _ => {
+                            return Err(Error::Formula(format!(
+                                "{collection_name} expects a declared predicate"
+                            )));
+                        }
+                    };
+                    if predicate.is_empty() || self.take() != Token::RParen {
+                        return Err(Error::Formula(format!(
+                            "{collection_name} expects one predicate name"
+                        )));
+                    }
+                    match collection_name.as_str() {
+                        "ancestors" => Collection::Ancestors(predicate),
+                        "descendants" => Collection::Descendants(predicate),
+                        _ => Collection::Related(predicate),
+                    }
                 }
                 _ => {
-                    return Err(Error::Formula(
-                        "count expects structural_children, relational_children, or tasks".into(),
-                    ));
+                    return Err(Error::Formula(format!(
+                        "unknown collection {collection_name}"
+                    )));
                 }
             };
             if self.take() != Token::Ident("where".into()) {
-                return Err(Error::Formula("count collection requires 'where'".into()));
+                return Err(Error::Formula(format!(
+                    "{name} collection requires 'where'"
+                )));
             }
             self.filter_depth += 1;
             if self.filter_depth > MAX_FILTERS {
@@ -407,8 +591,14 @@ impl Parser {
             if self.take() != Token::RParen {
                 return Err(Error::Formula("expected ')' after count filter".into()));
             }
+            let operation = match name.as_str() {
+                "count" => CollectionOperation::Count,
+                "any" => CollectionOperation::Any,
+                _ => CollectionOperation::All,
+            };
             return self.node(
-                Expr::Count {
+                Expr::Quantifier {
+                    operation,
                     collection,
                     predicate: Box::new(predicate),
                 },
@@ -434,7 +624,17 @@ impl Parser {
             }
             return Err(Error::Formula("property() expects one string key".into()));
         }
-        if !["min", "max", "coalesce", "if", "today", "days_between"].contains(&name.as_str()) {
+        if ![
+            "min",
+            "max",
+            "coalesce",
+            "if",
+            "today",
+            "days_between",
+            "is_empty",
+        ]
+        .contains(&name.as_str())
+        {
             return Err(Error::Formula(format!("unknown function {name}")));
         }
         self.node(Expr::Call { name, args }, depth)
@@ -467,6 +667,32 @@ impl FormulaProgram {
             ast: parse(source)?,
         })
     }
+
+    pub fn referenced_properties(&self) -> BTreeSet<String> {
+        let mut properties = BTreeSet::new();
+        collect_property_references(&self.ast, &mut properties);
+        properties
+    }
+}
+
+fn collect_property_references(expression: &Expr, properties: &mut BTreeSet<String>) {
+    match expression {
+        Expr::Property(key) => {
+            properties.insert(key.clone());
+        }
+        Expr::Unary { rhs, .. } => collect_property_references(rhs, properties),
+        Expr::Binary { lhs, rhs, .. } => {
+            collect_property_references(lhs, properties);
+            collect_property_references(rhs, properties);
+        }
+        Expr::Call { args, .. } => {
+            for arg in args {
+                collect_property_references(arg, properties);
+            }
+        }
+        Expr::Quantifier { predicate, .. } => collect_property_references(predicate, properties),
+        Expr::Literal(_) | Expr::Name(_) => {}
+    }
 }
 
 #[derive(Default)]
@@ -497,12 +723,17 @@ impl FormulaEngine {
             &data.entity_id,
             &data.properties,
             &data.metrics,
+            &data.collections,
             0,
         );
         Ok(FormulaResult {
             value,
             diagnostics: state.diagnostics,
         })
+    }
+
+    pub fn contains(&self, formula_id: &str) -> bool {
+        self.programs.contains_key(formula_id)
     }
 
     pub fn evaluate_property(&self, key: &str, data: &FormulaData) -> FormulaResult {
@@ -512,7 +743,14 @@ impl FormulaEngine {
             diagnostics: Vec::new(),
             stack: HashSet::new(),
         };
-        let value = state.property(key, &data.entity_id, &data.properties, &data.metrics, 0);
+        let value = state.property(
+            key,
+            &data.entity_id,
+            &data.properties,
+            &data.metrics,
+            &data.collections,
+            0,
+        );
         FormulaResult {
             value,
             diagnostics: state.diagnostics,
@@ -527,12 +765,20 @@ struct EvalState<'a> {
     stack: HashSet<(String, String)>,
 }
 
+struct EvalContext<'a> {
+    entity: &'a str,
+    properties: &'a BTreeMap<String, FormulaValue>,
+    metrics: &'a BTreeMap<String, FormulaValue>,
+    collections: &'a FormulaCollections,
+    depth: usize,
+}
+
 impl EvalState<'_> {
     fn diag(&mut self, code: &str, message: impl Into<String>) {
         self.diagnostics.push(FormulaDiagnostic {
             code: code.into(),
             message: message.into(),
-            severity: "warning",
+            severity: FormulaSeverity::Warning,
         });
     }
 
@@ -542,6 +788,7 @@ impl EvalState<'_> {
         entity: &str,
         properties: &BTreeMap<String, FormulaValue>,
         metrics: &BTreeMap<String, FormulaValue>,
+        collections: &FormulaCollections,
         depth: usize,
     ) -> FormulaValue {
         let Some(program) = self.engine.programs.get(key) else {
@@ -555,7 +802,14 @@ impl EvalState<'_> {
             );
             return FormulaValue::Null;
         }
-        let value = self.eval(&program.ast, entity, properties, metrics, depth + 1);
+        let value = self.eval(
+            &program.ast,
+            entity,
+            properties,
+            metrics,
+            collections,
+            depth + 1,
+        );
         self.stack.remove(&stack_key);
         value
     }
@@ -565,8 +819,9 @@ impl EvalState<'_> {
         name: &str,
         entity: &str,
         metrics: &BTreeMap<String, FormulaValue>,
+        collections: &FormulaCollections,
     ) -> FormulaValue {
-        if let Some(value) = metrics.get(name).or_else(|| self.data.metrics.get(name)) {
+        if let Some(value) = metrics.get(name) {
             return value.clone();
         }
         if entity != self.data.entity_id {
@@ -574,50 +829,37 @@ impl EvalState<'_> {
         }
         match name {
             "structural_child_count" => {
-                FormulaValue::Number(self.data.structural_children.len() as f64)
+                FormulaValue::Number(collections.structural_children.len() as f64)
             }
-            "relational_child_count" => {
-                FormulaValue::Number(self.data.relational_children.len() as f64)
-            }
-            "task_count" => FormulaValue::Number(self.data.tasks.len() as f64),
+            "relational_child_count" => collections
+                .relational_children
+                .as_ref()
+                .map(|children| FormulaValue::Number(children.len() as f64))
+                .unwrap_or(FormulaValue::Null),
+            "task_count" => FormulaValue::Number(collections.tasks.len() as f64),
             "completed_task_count" => FormulaValue::Number(
-                self.data
+                collections
                     .tasks
                     .iter()
-                    .filter(|task| {
-                        matches!(
-                            task.metrics
-                                .get("done")
-                                .or_else(|| task.properties.get("done")),
-                            Some(FormulaValue::Bool(true))
-                        )
-                    })
+                    .filter(|task| task.task_complete == Some(true))
                     .count() as f64,
             ),
             "task_progress" => {
-                if self.data.tasks.is_empty() {
+                if collections.tasks.is_empty() {
                     self.diagnostics.push(FormulaDiagnostic {
                         code: "empty_task_rollup".into(),
                         message: "task_progress is null because this entity has no counted tasks"
                             .into(),
-                        severity: "info",
+                        severity: FormulaSeverity::Info,
                     });
                     FormulaValue::Null
                 } else {
-                    let done = self
-                        .data
+                    let done = collections
                         .tasks
                         .iter()
-                        .filter(|task| {
-                            matches!(
-                                task.metrics
-                                    .get("done")
-                                    .or_else(|| task.properties.get("done")),
-                                Some(FormulaValue::Bool(true))
-                            )
-                        })
+                        .filter(|task| task.task_complete == Some(true))
                         .count();
-                    FormulaValue::Number(done as f64 / self.data.tasks.len() as f64)
+                    FormulaValue::Number(done as f64 / collections.tasks.len() as f64)
                 }
             }
             _ => FormulaValue::Null,
@@ -630,6 +872,7 @@ impl EvalState<'_> {
         entity: &str,
         properties: &BTreeMap<String, FormulaValue>,
         metrics: &BTreeMap<String, FormulaValue>,
+        collections: &FormulaCollections,
         depth: usize,
     ) -> FormulaValue {
         if depth > MAX_DEPTH {
@@ -638,7 +881,9 @@ impl EvalState<'_> {
         }
         match expr {
             Expr::Literal(v) => v.clone(),
-            Expr::Property(key) => self.property(key, entity, properties, metrics, depth),
+            Expr::Property(key) => {
+                self.property(key, entity, properties, metrics, collections, depth)
+            }
             Expr::Name(name) => match name.as_str() {
                 "backlink_count"
                 | "in_degree"
@@ -646,17 +891,15 @@ impl EvalState<'_> {
                 | "relational_child_count"
                 | "task_count"
                 | "completed_task_count"
-                | "task_progress" => metrics
-                    .get(name)
-                    .cloned()
-                    .unwrap_or_else(|| self.metric_value(name, entity, metrics)),
+                | "task_progress"
+                | "diagnostic_count" => self.metric_value(name, entity, metrics, collections),
                 _ => {
                     self.diag("unknown_name", format!("unknown value {name}"));
                     FormulaValue::Null
                 }
             },
             Expr::Unary { op, rhs } => {
-                let rhs = self.eval(rhs, entity, properties, metrics, depth + 1);
+                let rhs = self.eval(rhs, entity, properties, metrics, collections, depth + 1);
                 match (op.as_str(), rhs) {
                     ("-", FormulaValue::Number(v)) => FormulaValue::Number(-v),
                     ("not", FormulaValue::Bool(v)) => FormulaValue::Bool(!v),
@@ -671,10 +914,10 @@ impl EvalState<'_> {
                 }
             }
             Expr::Binary { op, lhs, rhs } if op == "and" => {
-                match self.eval(lhs, entity, properties, metrics, depth + 1) {
+                match self.eval(lhs, entity, properties, metrics, collections, depth + 1) {
                     FormulaValue::Bool(false) => FormulaValue::Bool(false),
                     FormulaValue::Bool(true) => {
-                        match self.eval(rhs, entity, properties, metrics, depth + 1) {
+                        match self.eval(rhs, entity, properties, metrics, collections, depth + 1) {
                             v @ FormulaValue::Bool(_) => v,
                             FormulaValue::Null => FormulaValue::Null,
                             _ => {
@@ -691,10 +934,10 @@ impl EvalState<'_> {
                 }
             }
             Expr::Binary { op, lhs, rhs } if op == "or" => {
-                match self.eval(lhs, entity, properties, metrics, depth + 1) {
+                match self.eval(lhs, entity, properties, metrics, collections, depth + 1) {
                     FormulaValue::Bool(true) => FormulaValue::Bool(true),
                     FormulaValue::Bool(false) => {
-                        match self.eval(rhs, entity, properties, metrics, depth + 1) {
+                        match self.eval(rhs, entity, properties, metrics, collections, depth + 1) {
                             v @ FormulaValue::Bool(_) => v,
                             FormulaValue::Null => FormulaValue::Null,
                             _ => {
@@ -711,18 +954,29 @@ impl EvalState<'_> {
                 }
             }
             Expr::Binary { op, lhs, rhs } => {
-                let left = self.eval(lhs, entity, properties, metrics, depth + 1);
-                let right = self.eval(rhs, entity, properties, metrics, depth + 1);
+                let left = self.eval(lhs, entity, properties, metrics, collections, depth + 1);
+                let right = self.eval(rhs, entity, properties, metrics, collections, depth + 1);
                 self.binary(op, left, right)
             }
-            Expr::Count {
+            Expr::Quantifier {
+                operation,
                 collection,
                 predicate,
             } => {
-                let candidates = match collection.as_str() {
-                    "structural_children" => &self.data.structural_children,
-                    "relational_children" => &self.data.relational_children,
-                    _ => &self.data.tasks,
+                let candidates = match collection {
+                    Collection::StructuralChildren => Some(&collections.structural_children),
+                    Collection::RelationalChildren => collections.relational_children.as_ref(),
+                    Collection::Tasks => Some(&collections.tasks),
+                    Collection::Ancestors(name) => collections.ancestors.get(name),
+                    Collection::Descendants(name) => collections.descendants.get(name),
+                    Collection::Related(name) => collections.related.get(name),
+                };
+                let Some(candidates) = candidates else {
+                    self.diag(
+                        "collection_unavailable",
+                        "this collection is unavailable under the declared relation configuration",
+                    );
+                    return FormulaValue::Null;
                 };
                 if candidates.len() > MAX_CELL_SCAN {
                     self.diag(
@@ -732,30 +986,52 @@ impl EvalState<'_> {
                     return FormulaValue::Null;
                 }
                 let mut count = 0usize;
-                let mut invalid_result = false;
+                let mut saw_null = false;
                 for candidate in candidates {
                     match self.eval(
                         predicate,
                         &candidate.entity_id,
                         &candidate.properties,
                         &candidate.metrics,
+                        &candidate.collections,
                         depth + 1,
                     ) {
-                        FormulaValue::Bool(true) => count += 1,
-                        FormulaValue::Bool(false) | FormulaValue::Null => {}
+                        FormulaValue::Bool(true) => match operation {
+                            CollectionOperation::Count => count += 1,
+                            CollectionOperation::Any => return FormulaValue::Bool(true),
+                            CollectionOperation::All => {}
+                        },
+                        FormulaValue::Bool(false) => {
+                            if *operation == CollectionOperation::All {
+                                return FormulaValue::Bool(false);
+                            }
+                        }
+                        FormulaValue::Null => saw_null = true,
                         _ => {
                             self.diag("type_error", "collection filters must return a boolean");
-                            invalid_result = true;
+                            return FormulaValue::Null;
                         }
                     }
                 }
-                if invalid_result {
-                    FormulaValue::Null
-                } else {
-                    FormulaValue::Number(count as f64)
+                match operation {
+                    CollectionOperation::Count => FormulaValue::Number(count as f64),
+                    CollectionOperation::Any if saw_null => FormulaValue::Null,
+                    CollectionOperation::Any => FormulaValue::Bool(false),
+                    CollectionOperation::All if saw_null => FormulaValue::Null,
+                    CollectionOperation::All => FormulaValue::Bool(true),
                 }
             }
-            Expr::Call { name, args } => self.call(name, args, entity, properties, metrics, depth),
+            Expr::Call { name, args } => self.call(
+                name,
+                args,
+                EvalContext {
+                    entity,
+                    properties,
+                    metrics,
+                    collections,
+                    depth,
+                },
+            ),
         }
     }
 
@@ -791,24 +1067,40 @@ impl EvalState<'_> {
         }
     }
 
-    fn call(
-        &mut self,
-        name: &str,
-        args: &[Expr],
-        entity: &str,
-        properties: &BTreeMap<String, FormulaValue>,
-        metrics: &BTreeMap<String, FormulaValue>,
-        depth: usize,
-    ) -> FormulaValue {
+    fn call(&mut self, name: &str, args: &[Expr], context: EvalContext<'_>) -> FormulaValue {
+        let EvalContext {
+            entity,
+            properties,
+            metrics,
+            collections,
+            depth,
+        } = context;
         match name {
             "if" if args.len() == 3 => {
-                match self.eval(&args[0], entity, properties, metrics, depth + 1) {
-                    FormulaValue::Bool(true) => {
-                        self.eval(&args[1], entity, properties, metrics, depth + 1)
-                    }
-                    FormulaValue::Bool(false) => {
-                        self.eval(&args[2], entity, properties, metrics, depth + 1)
-                    }
+                match self.eval(
+                    &args[0],
+                    entity,
+                    properties,
+                    metrics,
+                    collections,
+                    depth + 1,
+                ) {
+                    FormulaValue::Bool(true) => self.eval(
+                        &args[1],
+                        entity,
+                        properties,
+                        metrics,
+                        collections,
+                        depth + 1,
+                    ),
+                    FormulaValue::Bool(false) => self.eval(
+                        &args[2],
+                        entity,
+                        properties,
+                        metrics,
+                        collections,
+                        depth + 1,
+                    ),
                     FormulaValue::Null => FormulaValue::Null,
                     _ => {
                         self.diag("type_error", "if condition must be boolean");
@@ -818,7 +1110,7 @@ impl EvalState<'_> {
             }
             "coalesce" if !args.is_empty() => {
                 for arg in args {
-                    let value = self.eval(arg, entity, properties, metrics, depth + 1);
+                    let value = self.eval(arg, entity, properties, metrics, collections, depth + 1);
                     if value != FormulaValue::Null {
                         return value;
                     }
@@ -833,10 +1125,27 @@ impl EvalState<'_> {
                     FormulaValue::Null
                 }
             }
+            "is_empty" if args.len() == 1 => {
+                match self.eval(
+                    &args[0],
+                    entity,
+                    properties,
+                    metrics,
+                    collections,
+                    depth + 1,
+                ) {
+                    FormulaValue::Null => FormulaValue::Bool(true),
+                    FormulaValue::Text(value) => FormulaValue::Bool(value.is_empty()),
+                    FormulaValue::List(values) => FormulaValue::Bool(values.is_empty()),
+                    FormulaValue::Bool(_) | FormulaValue::Number(_) | FormulaValue::Date(_) => {
+                        FormulaValue::Bool(false)
+                    }
+                }
+            }
             "min" | "max" if !args.is_empty() => {
                 let mut values = Vec::new();
                 for arg in args {
-                    match self.eval(arg, entity, properties, metrics, depth + 1) {
+                    match self.eval(arg, entity, properties, metrics, collections, depth + 1) {
                         FormulaValue::Number(v) => values.push(v),
                         FormulaValue::Null => return FormulaValue::Null,
                         _ => {
@@ -855,8 +1164,22 @@ impl EvalState<'_> {
                     .unwrap_or(FormulaValue::Null)
             }
             "days_between" if args.len() == 2 => {
-                let a = self.eval(&args[0], entity, properties, metrics, depth + 1);
-                let b = self.eval(&args[1], entity, properties, metrics, depth + 1);
+                let a = self.eval(
+                    &args[0],
+                    entity,
+                    properties,
+                    metrics,
+                    collections,
+                    depth + 1,
+                );
+                let b = self.eval(
+                    &args[1],
+                    entity,
+                    properties,
+                    metrics,
+                    collections,
+                    depth + 1,
+                );
                 match (a, b) {
                     (FormulaValue::Date(a), FormulaValue::Date(b)) => {
                         match (civil_day(&a), civil_day(&b)) {
@@ -871,7 +1194,7 @@ impl EvalState<'_> {
                     }
                 }
             }
-            "if" | "coalesce" | "min" | "max" | "today" | "days_between" => {
+            "if" | "coalesce" | "min" | "max" | "today" | "days_between" | "is_empty" => {
                 self.diag("arity", format!("invalid arguments to {name}"));
                 FormulaValue::Null
             }
@@ -945,20 +1268,25 @@ mod tests {
     #[test]
     fn parses_and_evaluates_lazy_typed_formulas_and_rollups() {
         let mut engine = FormulaEngine::default();
-        engine.insert("reading", "if(property(\"status\") == \"done\", 1, 0) + count(tasks where property(\"done\") == true)").unwrap();
+        engine
+            .insert(
+                "fixture_formula",
+                "if(property(\"fixture_field\") == \"ready\", 1, 0) + count(tasks where property(\"task_done\") == true)",
+            )
+            .unwrap();
         let mut data = FormulaData {
             entity_id: "note".into(),
             today: "2026-12-07".into(),
             ..Default::default()
         };
         data.properties
-            .insert("status".into(), FormulaValue::Text("done".into()));
-        data.tasks.push(FormulaCandidate {
+            .insert("fixture_field".into(), FormulaValue::Text("ready".into()));
+        data.collections.tasks.push(FormulaCandidate {
             entity_id: "t1".into(),
-            properties: BTreeMap::from([("done".into(), FormulaValue::Bool(true))]),
+            properties: BTreeMap::from([("task_done".into(), FormulaValue::Bool(true))]),
             ..Default::default()
         });
-        let result = engine.evaluate("reading", &data).unwrap();
+        let result = engine.evaluate("fixture_formula", &data).unwrap();
         assert_eq!(result.value, FormulaValue::Number(2.0));
         assert!(result.diagnostics.is_empty());
     }
@@ -1006,5 +1334,106 @@ mod tests {
             "count(tasks where true == true) + count(tasks where false == true) + count(tasks where null == true) + count(tasks where 1 == 1) + count(tasks where 2 == 2)"
         )
         .is_ok());
+    }
+
+    #[test]
+    fn evaluates_quantifiers_closure_collections_and_empty_properties() {
+        let mut engine = FormulaEngine::default();
+        engine
+            .insert(
+                "child_count",
+                "count(structural_children where property(\"fixture_flag\") == true)",
+            )
+            .unwrap();
+        engine
+            .insert(
+                "has_ancestor",
+                "any(ancestors(\"declared_relation\") where property(\"fixture_flag\") == true)",
+            )
+            .unwrap();
+        engine
+            .insert(
+                "all_related",
+                "all(related(declared_relation) where property(\"fixture_flag\") == true)",
+            )
+            .unwrap();
+        engine
+            .insert("empty", "is_empty(property(\"fixture_list\"))")
+            .unwrap();
+
+        let candidate = |id: &str, flag| FormulaCandidate {
+            entity_id: id.into(),
+            properties: BTreeMap::from([("fixture_flag".into(), FormulaValue::Bool(flag))]),
+            ..Default::default()
+        };
+        let mut data = FormulaData {
+            entity_id: "root".into(),
+            properties: BTreeMap::from([("fixture_list".into(), FormulaValue::List(vec![]))]),
+            ..Default::default()
+        };
+        data.collections.structural_children =
+            vec![candidate("child-a", true), candidate("child-b", false)];
+        data.collections.ancestors.insert(
+            "declared_relation".into(),
+            vec![candidate("ancestor", true)],
+        );
+        data.collections
+            .related
+            .insert("declared_relation".into(), vec![candidate("related", true)]);
+
+        assert_eq!(
+            engine.evaluate("child_count", &data).unwrap().value,
+            FormulaValue::Number(1.0)
+        );
+        assert_eq!(
+            engine.evaluate("has_ancestor", &data).unwrap().value,
+            FormulaValue::Bool(true)
+        );
+        assert_eq!(
+            engine.evaluate("all_related", &data).unwrap().value,
+            FormulaValue::Bool(true)
+        );
+        assert_eq!(
+            engine.evaluate("empty", &data).unwrap().value,
+            FormulaValue::Bool(true)
+        );
+    }
+
+    #[test]
+    fn keeps_ambiguous_parent_collection_unavailable_and_caps_each_collection_scan() {
+        let mut engine = FormulaEngine::default();
+        engine
+            .insert("parent_count", "count(relational_children where true)")
+            .unwrap();
+        engine
+            .insert("has_child", "any(structural_children where true)")
+            .unwrap();
+        let mut data = FormulaData {
+            entity_id: "root".into(),
+            ..Default::default()
+        };
+        let unavailable = engine.evaluate("parent_count", &data).unwrap();
+        assert_eq!(unavailable.value, FormulaValue::Null);
+        assert_eq!(unavailable.diagnostics[0].code, "collection_unavailable");
+
+        data.collections.structural_children = (0..=MAX_CELL_SCAN)
+            .map(|index| FormulaCandidate {
+                entity_id: format!("child-{index}"),
+                ..Default::default()
+            })
+            .collect();
+        let limited = engine.evaluate("has_child", &data).unwrap();
+        assert_eq!(limited.value, FormulaValue::Null);
+        assert_eq!(limited.diagnostics[0].code, "scan_limit");
+    }
+
+    #[test]
+    fn rejects_invalid_static_operator_types_and_function_arity() {
+        assert!(FormulaProgram::compile("1 and true").is_err());
+        assert!(FormulaProgram::compile("if(1, 2, 3)").is_err());
+        assert!(FormulaProgram::compile("today(\"extra\")").is_err());
+        assert!(FormulaProgram::compile("days_between(1, 2)").is_err());
+        assert!(FormulaProgram::compile("min()").is_err());
+        assert!(FormulaProgram::compile("any(tasks where 3)").is_err());
     }
 }

@@ -8,7 +8,7 @@ Appendix A, and D10–D13, D25, D28, D32–D34, D41–D43, and D46.
 | Typed file, heading, block, and inline-span properties, origins, exact value spans, and block-contained inline spans. | `crates/core/src/metadata.rs::extract_properties`; `crates/core/src/index.rs` property rows | ok | Keep the unified representation; regression coverage remains in `metadata::tests` and Appendix A tests. |
 | File-root and nested scopes, heading property paragraphs, duplicate conflicts, and nearest structural inheritance. | `metadata.rs::resolve_effective_properties`; indexed block parent rows; metadata/index tests | ok | Keep structural inheritance. D27 dual-axis inheritance is proposed and remains deferred. |
 | `override`, `union`, `intersect`, `min`, and `max`; `!unset` clears inherited/default values while empty and null remain values (D28). | `metadata.rs::resolve_effective_properties` and `merge_values`; merge/unset tests | ok | Keep all strategies and sentinel behavior; tests cover empty and null as ordinary values. |
-| Schema-local selectors, property operators, property/tag/folder precedence, deterministic specificity and ID ties (D10, D25). | `SchemaRegistry::resolve` and `MatchSelector` in `metadata.rs`; selector tests | ok | Keep the user-confirmed selector-array form. The roadmap still says “type > tag > folder”; do not edit it. |
+| Schema-local selector arrays with property operators, property→tag→folder precedence, and schema-ID ties within each class (D10, D25; user clarification). | `SchemaRegistry::resolve` and `MatchSelector` in `metadata.rs`; selector tests for operators, composition, and deterministic ties | ok | Keep selectors in each schema; there is no vault-wide type key or default selector. |
 | Ordered `extends`, shared-ancestor deduplication, overrides, and cycle/missing-parent diagnostics (D32). | `SchemaRegistry::compose_document`; extends tests | ok | Keep graph composition and non-blocking diagnostics. |
 | Scalar and list link fields retain their declared link/list types (D26). | `parse_schema_value`; schema-link test | ok | A scalar `string` annotated `x-notes.kind: link` resolves as a link; link-valued arrays remain lists. |
 | Schema storage authority, app-only declaration checks, and both-stores conflict diagnostics. | `SchemaRegistry::validate`; catalog-backed index properties; index tests | ok | Keep diagnostics-only validation and full/incremental indexing coverage. |
@@ -22,7 +22,7 @@ Appendix A, and D10–D13, D25, D28, D32–D34, D41–D43, and D46.
 | Property/task patches preserve unrelated YAML, prose, spacing, comments, blank lines, and reject stale revisions. | `metadata.rs::patch_source`, `toggle_task`, source-span patcher; property and Stage 2 edit tests | ok | Keep source-span editing; D46 corpus is now a regression test. |
 | D46 frontmatter corpus: no-op and value changes preserve comments, quoting, flow style, order, aliases, and custom tags without a YAML writer. | `metadata::tests::frontmatter_span_patching_preserves_the_d46_lossless_yaml_corpus` | ok | Keep `yaml-rust2` read-only and the span patcher as writer. |
 | D42 benchmark uses 50k, 500k, and multi-million-row fixtures, checks filter placement, and compares Appendix A views with candidate full and incremental cache work before Stage 3 cache selection. | `crates/core/tests/index_cache_bench.rs` (explicit release benchmark); results in `docs/spikes/index-cache-benchmark.md` | ok | Use the measurements to choose Stage 3 caches; do not build cache tables before reporting the results. |
-| D25: core does not hardcode user note/property/predicate/view/panel/layout names; schema and rule declarations live in `.notes-app/`. | Schema selector keys are declared per schema. `crates/core/src/index.rs` still contains Stage 3 relation/rollup names; `tags`, `aliases`, and `cssclasses` remain Obsidian interop keys | drifted | Remove schema-specific Stage 3 names in Stage 3; keep only the closed Markdown interop keys and generic primitives. |
+| D25: core does not hardcode user note/property/predicate/view/panel/layout names; schema and rule declarations live in `.notes-app/`. | Schema and predicate names come from declarations; formulas use only the grammar’s fixed metrics; `tags` and `aliases` are Obsidian interop keys. Stage 3 audit records the repo-wide generic-fixture sweep. | ok | Keep names in declarations or generic primitives; do not add built-in workspace modes. |
 | Replace Obsidian-types-driven property editing with the schema inspector without losing raw YAML access. | Former `PropertiesWidget` and `.obsidian/types.json` controls in `blocks.ts`/`obsidian.rs`; current `PropertyInspector.tsx`, read-only frontmatter widget, and Edit YAML action | obsolete | Old type-specific facets and the extra free-form add control were removed. Schema inspector is the sole Add property control; raw YAML editing remains. |
 
 ## Clarification
@@ -47,9 +47,8 @@ the closed Obsidian interop exception. The supplied roadmap still uses older
   current default recognizes `x`/`X` only and counts all tasks.
 - D27 dual-axis inheritance is marked proposed. It remains unimplemented; Stage
   3 uses structural inheritance unless the roadmap changes.
-- Shape guards that require expressions depend on the Stage 3 grammar. Their
-  expression syntax and evaluation are deferred to that stage; direct shapes
-  and unguarded transition state checks already produce diagnostics.
+- Expression-guarded shapes and transitions are now supported by the Stage 3
+  bounded formula grammar; their diagnostics remain non-blocking.
 
 ## Stage summary
 
@@ -63,8 +62,9 @@ the closed Obsidian interop exception. The supplied roadmap still uses older
   access was retained.
 - **Deferred:** explicit cross-scope placement until clarified; configurable
   task status mapping until D15 defines its declaration format; D27 because it
-  is proposed; expression-guarded shapes until Stage 3; and file-app-property
-  rename identity until the roadmap defines it.
+  is proposed; and file-app-property rename identity until the roadmap defines
+  it. Expression-guarded shapes were implemented in Stage 3 with
+  non-blocking diagnostics.
 - **Verification:** `cargo test --workspace` (all tests passed; D42 multi-million
   benchmark is explicitly ignored in the default suite), `cargo clippy --workspace
   -- -D warnings`, `cargo fmt --all --check`, `npm run typecheck`, `npm test`

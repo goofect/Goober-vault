@@ -2743,7 +2743,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let catalog = open(&dir);
         catalog
-            .set_app_property("note-a", "rating", Value::from(4), &[])
+            .set_app_property("note-a", "field_number", Value::from(4), &[])
             .unwrap();
         let device = catalog.device_id();
         let first_path = event_path(dir.path(), &device, 1);
@@ -2752,17 +2752,17 @@ mod tests {
 
         let state = catalog.refresh().unwrap();
         assert_eq!(state.incomplete_devices, std::slice::from_ref(&device));
-        assert_eq!(catalog.app_property("note-a", "rating").value, None);
+        assert_eq!(catalog.app_property("note-a", "field_number").value, None);
         assert!(
             catalog
-                .set_app_property("note-a", "rating", Value::from(5), &[])
+                .set_app_property("note-a", "field_number", Value::from(5), &[])
                 .is_err()
         );
 
         fs::write(&first_path, first).unwrap();
         assert!(catalog.refresh().unwrap().incomplete_devices.is_empty());
         assert_eq!(
-            catalog.app_property("note-a", "rating").value,
+            catalog.app_property("note-a", "field_number").value,
             Some(Value::from(4))
         );
     }
@@ -2772,10 +2772,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let catalog = open(&dir);
         let first = catalog
-            .set_app_property("note-a", "rating", Value::from(4), &[])
+            .set_app_property("note-a", "field_number", Value::from(4), &[])
             .unwrap();
         let retired = catalog
-            .retire_app_property("note-a", "rating", &first.heads)
+            .retire_app_property("note-a", "field_number", &first.heads)
             .unwrap();
         assert_eq!(retired.value, None);
         assert!(!retired.conflicted);
@@ -2783,7 +2783,7 @@ mod tests {
         assert_ne!(retired.heads, first.heads);
 
         let next = catalog
-            .set_app_property("note-a", "rating", Value::from(5), &retired.heads)
+            .set_app_property("note-a", "field_number", Value::from(5), &retired.heads)
             .unwrap();
         assert_eq!(next.value, Some(Value::from(5)));
         assert!(!next.conflicted);
@@ -2791,7 +2791,7 @@ mod tests {
 
         let reopened = open(&dir);
         assert_eq!(
-            reopened.app_property("note-a", "rating").value,
+            reopened.app_property("note-a", "field_number").value,
             Some(Value::from(5))
         );
     }
@@ -2843,18 +2843,21 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let catalog = open(&dir);
         let first = catalog
-            .set_app_property("note-a", "rating", Value::from(3), &[])
+            .set_app_property("note-a", "field_number", Value::from(3), &[])
             .unwrap();
         assert!(!first.conflicted);
         assert!(
             catalog
-                .set_app_property("note-a", "rating", Value::from(4), &[])
+                .set_app_property("note-a", "field_number", Value::from(4), &[])
                 .is_err()
         );
         catalog
-            .set_app_property("note-b", "rating", Value::from(4), &[])
+            .set_app_property("note-b", "field_number", Value::from(4), &[])
             .unwrap();
-        assert_eq!(catalog.app_property("note-a", "rating").heads.len(), 1);
+        assert_eq!(
+            catalog.app_property("note-a", "field_number").heads.len(),
+            1
+        );
     }
 
     #[test]
@@ -2864,9 +2867,9 @@ mod tests {
         let local_b = tempfile::tempdir().unwrap();
         let a = Catalog::open(vault.path(), &local_a.path().join("device.json")).unwrap();
         let b = Catalog::open(vault.path(), &local_b.path().join("device.json")).unwrap();
-        a.set_app_property("note-a", "rating", Value::from(4), &[])
+        a.set_app_property("note-a", "field_number", Value::from(4), &[])
             .unwrap();
-        b.set_app_property("note-b", "rating", Value::from(5), &[])
+        b.set_app_property("note-b", "field_number", Value::from(5), &[])
             .unwrap();
         let a_device = a.device_id();
         let b_device = b.device_id();
@@ -2892,11 +2895,11 @@ mod tests {
         let reopened = Catalog::open(vault.path(), &local_a.path().join("device.json")).unwrap();
         reopened.refresh().unwrap();
         assert_eq!(
-            reopened.app_property("note-a", "rating").value,
+            reopened.app_property("note-a", "field_number").value,
             Some(Value::from(4))
         );
         assert_eq!(
-            reopened.app_property("note-b", "rating").value,
+            reopened.app_property("note-b", "field_number").value,
             Some(Value::from(5))
         );
     }
@@ -2908,9 +2911,9 @@ mod tests {
         let local_b = tempfile::tempdir().unwrap();
         let a = Catalog::open(vault.path(), &local_a.path().join("device.json")).unwrap();
         let b = Catalog::open(vault.path(), &local_b.path().join("device.json")).unwrap();
-        a.set_app_property("note-a", "rating", Value::from(4), &[])
+        a.set_app_property("note-a", "field_number", Value::from(4), &[])
             .unwrap();
-        b.set_app_property("note-b", "rating", Value::from(5), &[])
+        b.set_app_property("note-b", "field_number", Value::from(5), &[])
             .unwrap();
         let old_id = b.device_id();
         assert!(a.retire_device(&old_id, false).is_err());
@@ -2935,9 +2938,9 @@ mod tests {
         let local_b = tempfile::tempdir().unwrap();
         let a = Catalog::open(vault_a.path(), &local_a.path().join("device.json")).unwrap();
         let b = Catalog::open(vault_b.path(), &local_b.path().join("device.json")).unwrap();
-        a.set_app_property("note-a", "rating", Value::from(4), &[])
+        a.set_app_property("note-a", "field_number", Value::from(4), &[])
             .unwrap();
-        b.set_app_property("note-b", "rating", Value::from(5), &[])
+        b.set_app_property("note-b", "field_number", Value::from(5), &[])
             .unwrap();
         a.checkpoint_now().unwrap();
         b.checkpoint_now().unwrap();
@@ -2956,11 +2959,11 @@ mod tests {
             Catalog::open(merged_vault.path(), &local_a.path().join("device.json")).unwrap();
         merged.refresh().unwrap();
         assert_eq!(
-            merged.app_property("note-a", "rating").value,
+            merged.app_property("note-a", "field_number").value,
             Some(Value::from(4))
         );
         assert_eq!(
-            merged.app_property("note-b", "rating").value,
+            merged.app_property("note-b", "field_number").value,
             Some(Value::from(5))
         );
     }
@@ -3190,11 +3193,18 @@ mod tests {
         let local_b = tempfile::tempdir().unwrap();
         let a = Catalog::open(vault.path(), &local_a.path().join("device.json")).unwrap();
         let b = Catalog::open(vault.path(), &local_b.path().join("device.json")).unwrap();
-        let first = a.store_schema_version("book", b"{\"v\":1}", &[]).unwrap();
+        let first = a
+            .store_schema_version("fixture_schema", b"{\"v\":1}", &[])
+            .unwrap();
         // B never wrote a version before, yet its edit continues A's line.
-        let second = b.store_schema_version("book", b"{\"v\":2}", &[]).unwrap();
-        assert_eq!(b.schema_heads("book"), std::slice::from_ref(&second));
-        assert_eq!(b.active_schema_hash("book"), Some(second.clone()));
+        let second = b
+            .store_schema_version("fixture_schema", b"{\"v\":2}", &[])
+            .unwrap();
+        assert_eq!(
+            b.schema_heads("fixture_schema"),
+            std::slice::from_ref(&second)
+        );
+        assert_eq!(b.active_schema_hash("fixture_schema"), Some(second.clone()));
         assert!(
             b.events().iter().any(|e| e.kind == "schema.version"
                 && e.payload["parents"] == serde_json::json!([first]))
@@ -3202,17 +3212,28 @@ mod tests {
 
         // Two edits that both start from the second version are concurrent heads.
         let third = a
-            .store_schema_version("book", b"{\"v\":3}", std::slice::from_ref(&second))
+            .store_schema_version(
+                "fixture_schema",
+                b"{\"v\":3}",
+                std::slice::from_ref(&second),
+            )
             .unwrap();
         let fourth = b
-            .store_schema_version("book", b"{\"v\":4}", std::slice::from_ref(&second))
+            .store_schema_version(
+                "fixture_schema",
+                b"{\"v\":4}",
+                std::slice::from_ref(&second),
+            )
             .unwrap();
-        let mut heads = b.schema_heads("book");
+        let mut heads = b.schema_heads("fixture_schema");
         heads.sort();
         let mut expected = vec![third.clone(), fourth.clone()];
         expected.sort();
         assert_eq!(heads, expected);
-        assert_eq!(b.active_schema_hash("book"), expected.first().cloned());
+        assert_eq!(
+            b.active_schema_hash("fixture_schema"),
+            expected.first().cloned()
+        );
     }
 
     #[test]
@@ -3220,14 +3241,16 @@ mod tests {
         let vault = tempfile::tempdir().unwrap();
         let local = tempfile::tempdir().unwrap();
         let a = Catalog::open(vault.path(), &local.path().join("device.json")).unwrap();
-        let base = a.store_schema_version("book", b"{\"v\":0}", &[]).unwrap();
+        let base = a
+            .store_schema_version("fixture_schema", b"{\"v\":0}", &[])
+            .unwrap();
         let left = a
-            .store_schema_version("book", b"{\"v\":1}", std::slice::from_ref(&base))
+            .store_schema_version("fixture_schema", b"{\"v\":1}", std::slice::from_ref(&base))
             .unwrap();
         let right = a
-            .store_schema_version("book", b"{\"v\":2}", std::slice::from_ref(&base))
+            .store_schema_version("fixture_schema", b"{\"v\":2}", std::slice::from_ref(&base))
             .unwrap();
-        let mut heads = a.schema_heads("book");
+        let mut heads = a.schema_heads("fixture_schema");
         heads.sort();
         let mut both = vec![left.clone(), right.clone()];
         both.sort();
@@ -3235,7 +3258,7 @@ mod tests {
 
         // A stale citation writes nothing.
         let stale = a
-            .resolve_schema_version("book", b"{\"v\":1}", std::slice::from_ref(&left))
+            .resolve_schema_version("fixture_schema", b"{\"v\":1}", std::slice::from_ref(&left))
             .unwrap();
         assert_eq!(
             stale,
@@ -3243,19 +3266,21 @@ mod tests {
                 heads: both.clone()
             }
         );
-        assert_eq!(a.schema_heads("book").len(), 2);
+        assert_eq!(a.schema_heads("fixture_schema").len(), 2);
 
         // Keeping the left branch: its hash is already known, yet it must become the head.
         let resolved = a
-            .resolve_schema_version("book", b"{\"v\":1}", &both)
+            .resolve_schema_version("fixture_schema", b"{\"v\":1}", &both)
             .unwrap();
         assert_eq!(resolved, SchemaResolution::Resolved { hash: left.clone() });
-        assert_eq!(a.schema_heads("book"), vec![left.clone()]);
-        assert_eq!(a.active_schema_hash("book"), Some(left.clone()));
+        assert_eq!(a.schema_heads("fixture_schema"), vec![left.clone()]);
+        assert_eq!(a.active_schema_hash("fixture_schema"), Some(left.clone()));
 
         // The next hand edit descends from the resolved head, not from the dropped branch.
-        let next = a.store_schema_version("book", b"{\"v\":3}", &[]).unwrap();
-        assert_eq!(a.schema_heads("book"), vec![next]);
+        let next = a
+            .store_schema_version("fixture_schema", b"{\"v\":3}", &[])
+            .unwrap();
+        assert_eq!(a.schema_heads("fixture_schema"), vec![next]);
     }
 
     #[test]
@@ -3263,19 +3288,28 @@ mod tests {
         let vault = tempfile::tempdir().unwrap();
         let local = tempfile::tempdir().unwrap();
         let a = Catalog::open(vault.path(), &local.path().join("device.json")).unwrap();
-        let first = a.store_schema_version("book", b"{\"v\":1}", &[]).unwrap();
-        let second = a.store_schema_version("book", b"{\"v\":2}", &[]).unwrap();
+        let first = a
+            .store_schema_version("fixture_schema", b"{\"v\":1}", &[])
+            .unwrap();
+        let second = a
+            .store_schema_version("fixture_schema", b"{\"v\":2}", &[])
+            .unwrap();
         // Observing the restored file does not guess: known content adds no version.
         assert_eq!(
-            a.store_schema_version("book", b"{\"v\":1}", &[]).unwrap(),
+            a.store_schema_version("fixture_schema", b"{\"v\":1}", &[])
+                .unwrap(),
             first
         );
-        assert_eq!(a.schema_heads("book"), vec![second.clone()]);
+        assert_eq!(a.schema_heads("fixture_schema"), vec![second.clone()]);
         // Keeping it explicitly does.
-        a.resolve_schema_version("book", b"{\"v\":1}", std::slice::from_ref(&second))
-            .unwrap();
-        assert_eq!(a.schema_heads("book"), vec![first.clone()]);
-        assert_eq!(a.active_schema_hash("book"), Some(first));
+        a.resolve_schema_version(
+            "fixture_schema",
+            b"{\"v\":1}",
+            std::slice::from_ref(&second),
+        )
+        .unwrap();
+        assert_eq!(a.schema_heads("fixture_schema"), vec![first.clone()]);
+        assert_eq!(a.active_schema_hash("fixture_schema"), Some(first));
     }
 
     #[test]

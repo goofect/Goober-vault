@@ -81,6 +81,8 @@ pub struct EffectiveProperty {
     pub value_type: PropertyType,
     #[ts(type = "unknown | null")]
     pub value: Option<Value>,
+    /// Origin label for rule-derived, default, or projected values.
+    pub source: Option<String>,
     /// `None` denotes the file root.
     pub source_block_id: Option<String>,
     pub origin: PropertyOrigin,
@@ -772,6 +774,7 @@ pub struct FieldSchema {
     pub canonicalize_aliases: bool,
     pub widget: Option<String>,
     pub mirror: Option<String>,
+    pub disambiguate_by: Vec<String>,
     pub relation: bool,
     pub formula: Option<String>,
 }
@@ -1018,29 +1021,18 @@ impl SchemaRegistry {
         let mut folder_matches: Vec<_> = self
             .documents
             .iter()
-            .filter_map(|document| {
+            .filter(|document| {
                 document
                     .selectors
                     .iter()
-                    .filter_map(|selector| match selector {
-                        MatchSelector::Folder(glob) if glob_match(glob, path) => {
-                            Some((glob_specificity(glob), glob.clone(), document))
-                        }
-                        _ => None,
-                    })
-                    .max_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)))
+                    .any(|selector| matches!(selector, MatchSelector::Folder(glob) if glob_match(glob, path)))
             })
             .collect();
-        folder_matches.sort_by(|a, b| {
-            b.0.0
-                .cmp(&a.0.0)
-                .then_with(|| b.0.1.cmp(&a.0.1))
-                .then_with(|| a.2.id.cmp(&b.2.id))
-        });
+        folder_matches.sort_by(|a, b| a.id.cmp(&b.id));
         let ordered: Vec<&SchemaDocument> = property_matches
             .into_iter()
             .chain(tag_matches)
-            .chain(folder_matches.into_iter().map(|(_, _, d)| d))
+            .chain(folder_matches)
             .fold(Vec::new(), |mut ordered, document| {
                 if !ordered
                     .iter()
@@ -1518,6 +1510,7 @@ pub fn resolve_effective_properties(
                     .and_then(|f| f.value_type)
                     .unwrap_or(PropertyType::Text),
                 value: None,
+                source: None,
                 source_block_id: None,
                 origin: if app {
                     PropertyOrigin::Catalog
@@ -1624,6 +1617,7 @@ pub fn resolve_effective_properties(
                     key: spelling,
                     value_type: field.value_type.unwrap_or_else(|| property_type(default)),
                     value: Some(default.clone()),
+                    source: Some("default".into()),
                     source_block_id: None,
                     origin: PropertyOrigin::Default,
                     inheritance_depth: 0,
@@ -1668,6 +1662,7 @@ pub fn resolve_effective_properties(
                 .and_then(|f| f.value_type)
                 .unwrap_or(property.value_type),
             value,
+            source: None,
             source_block_id: property.block_id.clone(),
             origin: property.origin,
             inheritance_depth: depth,
@@ -1822,6 +1817,17 @@ fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<SchemaDocument
                         .and_then(|o| o.get("mirror"))
                         .and_then(Value::as_str)
                         .map(str::to_string),
+                    disambiguate_by: notes
+                        .and_then(|o| o.get("disambiguate_by"))
+                        .and_then(Value::as_array)
+                        .map(|values| {
+                            values
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .map(str::to_string)
+                                .collect()
+                        })
+                        .unwrap_or_default(),
                     relation: notes.and_then(|o| o.get("kind")).and_then(Value::as_str)
                         == Some("link")
                         || field
@@ -1918,17 +1924,7 @@ fn compatible_type(expected: PropertyType, actual: PropertyType) -> bool {
         || (expected == PropertyType::List && actual == PropertyType::Link)
 }
 
-fn glob_specificity(glob: &str) -> (usize, usize) {
-    let segments: Vec<_> = glob.split('/').collect();
-    let literal = segments
-        .iter()
-        .filter(|s| !s.contains('*') && !s.contains('?'))
-        .count();
-    let wildcards = glob.chars().filter(|c| matches!(c, '*' | '?')).count();
-    (literal, usize::MAX - wildcards)
-}
-
-fn glob_match(glob: &str, path: &str) -> bool {
+pub(crate) fn glob_match(glob: &str, path: &str) -> bool {
     let pattern = glob.split('/').collect::<Vec<_>>();
     let parts = path.split('/').collect::<Vec<_>>();
     fn match_parts(p: &[&str], s: &[&str]) -> bool {
@@ -3112,19 +3108,19 @@ mod tests {
     #[test]
     fn set_on_a_blank_value_writes_after_the_colon() {
         let out = patched(
-            "---\nstatus:\nother: 1\n---\n",
-            "status",
+            "---\nfield_state:\nother: 1\n---\n",
+            "field_state",
             PropertyPatch::Set(Value::String("done".into())),
         )
         .unwrap();
-        assert_eq!(out, "---\nstatus: done\nother: 1\n---\n");
+        assert_eq!(out, "---\nfield_state: done\nother: 1\n---\n");
         let out = patched(
-            "---\nstatus: # pending\n---\n",
-            "status",
+            "---\nfield_state: # pending\n---\n",
+            "field_state",
             PropertyPatch::Set(Value::String("done".into())),
         )
         .unwrap();
-        assert_eq!(front_matter(&out)["status"].as_str(), Some("done"));
+        assert_eq!(front_matter(&out)["field_state"].as_str(), Some("done"));
     }
 
     #[test]
@@ -3228,7 +3224,7 @@ mod tests {
 
     #[test]
     fn extracts_typed_values_and_flags_duplicate_scope_keys() {
-        let source = "---\ntitle: Example\ncount: 3\n---\n# H\nstatus:: open\nstatus:: done\nText [priority:: high]";
+        let source = "---\nfield_text: Example\nfield_count: 3\n---\n# H\nfield_state:: open\nfield_state:: done\nText [field_rank:: high]";
         let analysis = analyze(source);
         let metadata = extract_properties(
             source,
@@ -3239,20 +3235,20 @@ mod tests {
             metadata
                 .properties
                 .iter()
-                .any(|p| p.key == "count" && p.value_type == PropertyType::Number)
+                .any(|p| p.key == "field_count" && p.value_type == PropertyType::Number)
         );
         assert!(
             metadata
                 .properties
                 .iter()
-                .filter(|p| p.key == "status")
+                .filter(|p| p.key == "field_state")
                 .all(|p| p.conflicted)
         );
         assert!(
             metadata
                 .properties
                 .iter()
-                .any(|p| p.origin == PropertyOrigin::Span && p.key == "priority")
+                .any(|p| p.origin == PropertyOrigin::Span && p.key == "field_rank")
         );
     }
 
@@ -3261,15 +3257,15 @@ mod tests {
         let docs = vec![
             (
                 "folder".into(),
-                serde_json::json!({"$id":"folder","x-notes":{"match":[{"folder":"Library/**"}]},"properties":{"rating":{"type":"integer","minimum":1,"maximum":5}}}),
+                serde_json::json!({"$id":"folder","x-notes":{"match":[{"folder":"fixtures/**"}]},"properties":{"field_number":{"type":"integer","minimum":1,"maximum":5}}}),
             ),
             (
                 "tag".into(),
-                serde_json::json!({"$id":"tag","x-notes":{"match":[{"tag":"example"}]},"properties":{"state":{"enum":["first"]}}}),
+                serde_json::json!({"$id":"tag","x-notes":{"match":[{"tag":"fixture_tag"}]},"properties":{"field_state":{"enum":["first"]}}}),
             ),
             (
                 "property".into(),
-                serde_json::json!({"$id":"property","x-notes":{"match":[{"property":"kind","equals":"example"}]},"properties":{"state":{"enum":["second"]}}}),
+                serde_json::json!({"$id":"property","x-notes":{"match":[{"property":"fixture_class","equals":"fixture_value"}]},"properties":{"field_state":{"enum":["second"]}}}),
             ),
         ];
         let registry = SchemaRegistry::from_json_documents(docs);
@@ -3277,10 +3273,10 @@ mod tests {
         metadata.properties.push(ExtractedProperty {
             block_id: None,
             block_ordinal: None,
-            key: "kind".into(),
+            key: "fixture_class".into(),
             origin: PropertyOrigin::Frontmatter,
             value_type: PropertyType::Text,
-            value: Value::String("example".into()),
+            value: Value::String("fixture_value".into()),
             value_span: None,
             remove_span: ByteSpan { start: 0, end: 0 },
             conflicted: false,
@@ -3291,7 +3287,7 @@ mod tests {
             key: "tags".into(),
             origin: PropertyOrigin::Frontmatter,
             value_type: PropertyType::List,
-            value: serde_json::json!(["example"]),
+            value: serde_json::json!(["fixture_tag"]),
             value_span: None,
             remove_span: ByteSpan { start: 0, end: 0 },
             conflicted: false,
@@ -3299,7 +3295,7 @@ mod tests {
         metadata.properties.push(ExtractedProperty {
             block_id: None,
             block_ordinal: None,
-            key: "rating".into(),
+            key: "field_number".into(),
             origin: PropertyOrigin::Frontmatter,
             value_type: PropertyType::Number,
             value: Value::from(8),
@@ -3307,7 +3303,7 @@ mod tests {
             remove_span: ByteSpan { start: 0, end: 0 },
             conflicted: false,
         });
-        let schema = registry.resolve("Library/One.md", &metadata.properties);
+        let schema = registry.resolve("fixtures/One.md", &metadata.properties);
         assert_eq!(schema.matched, vec!["property", "tag", "folder"]);
         assert!(
             registry
@@ -3318,12 +3314,66 @@ mod tests {
     }
 
     #[test]
+    fn schema_selector_ties_are_broken_by_id_within_each_class() {
+        let registry = SchemaRegistry::from_json_documents([
+            (
+                "z-folder".into(),
+                serde_json::json!({"$id":"z-folder","x-notes":{"match":[{"folder":"fixtures/**"}]}}),
+            ),
+            (
+                "z-tag".into(),
+                serde_json::json!({"$id":"z-tag","x-notes":{"match":[{"tag":"fixture_tag"}]}}),
+            ),
+            (
+                "z-property".into(),
+                serde_json::json!({"$id":"z-property","x-notes":{"match":[{"property":"fixture_class","equals":"fixture_value"}]}}),
+            ),
+            (
+                "a-folder".into(),
+                serde_json::json!({"$id":"a-folder","x-notes":{"match":[{"folder":"**"}]}}),
+            ),
+            (
+                "a-tag".into(),
+                serde_json::json!({"$id":"a-tag","x-notes":{"match":[{"tag":"fixture_tag"}]}}),
+            ),
+            (
+                "a-property".into(),
+                serde_json::json!({"$id":"a-property","x-notes":{"match":[{"property":"fixture_class","equals":"fixture_value"}]}}),
+            ),
+        ]);
+        let property = ExtractedProperty {
+            block_id: None,
+            block_ordinal: None,
+            key: "fixture_class".into(),
+            origin: PropertyOrigin::Frontmatter,
+            value_type: PropertyType::Text,
+            value: Value::String("fixture_value".into()),
+            value_span: None,
+            remove_span: ByteSpan { start: 0, end: 0 },
+            conflicted: false,
+        };
+        let resolved =
+            registry.resolve_with_tags("fixtures/One.md", &[property], &["fixture_tag".into()]);
+        assert_eq!(
+            resolved.matched,
+            [
+                "a-property",
+                "z-property",
+                "a-tag",
+                "z-tag",
+                "a-folder",
+                "z-folder"
+            ]
+        );
+    }
+
+    #[test]
     fn schema_link_annotations_keep_scalar_links_typed_as_links() {
         let registry = SchemaRegistry::from_json_documents([(
             "fixture".into(),
             serde_json::json!({
                 "$id":"fixture",
-                "x-notes":{"match":[{"property":"kind","equals":"fixture"}]},
+                "x-notes":{"match":[{"property":"fixture_class","equals":"fixture_value"}]},
                 "properties":{
                     "edge":{"type":"string","x-notes":{"kind":"link"}},
                     "edge_list":{"type":"array","items":{"type":"string","x-notes":{"kind":"link"}}}
@@ -3335,10 +3385,10 @@ mod tests {
             ExtractedProperty {
                 block_id: None,
                 block_ordinal: None,
-                key: "kind".into(),
+                key: "fixture_class".into(),
                 origin: PropertyOrigin::Frontmatter,
                 value_type: PropertyType::Text,
-                value: Value::String("fixture".into()),
+                value: Value::String("fixture_value".into()),
                 value_span: None,
                 remove_span: ByteSpan { start: 0, end: 0 },
                 conflicted: false,
@@ -3373,20 +3423,20 @@ mod tests {
     fn property_match_selectors_support_operators_composition_and_no_default_match() {
         let registry = SchemaRegistry::from_json_documents([
             (
-                "by-kind".into(),
-                serde_json::json!({"$id":"by-kind","x-notes":{"match":[{"property":"kind","equals":"claim"}]},"properties":{"from_kind":{"type":"boolean"}}}),
+                "by-equality".into(),
+                serde_json::json!({"$id":"by-equality","x-notes":{"match":[{"property":"fixture_class","equals":"fixture_value"}]},"properties":{"from_equality":{"type":"boolean"}}}),
             ),
             (
-                "by-topic".into(),
-                serde_json::json!({"$id":"by-topic","x-notes":{"match":[{"property":"topics","contains":"ethics"}]},"properties":{"from_topic":{"type":"boolean"}}}),
+                "by-contains".into(),
+                serde_json::json!({"$id":"by-contains","x-notes":{"match":[{"property":"fixture_labels","contains":"fixture_label"}]},"properties":{"from_contains":{"type":"boolean"}}}),
             ),
             (
-                "by-state".into(),
-                serde_json::json!({"$id":"by-state","x-notes":{"match":[{"property":"state","in":["open","paused"]}]},"properties":{"from_state":{"type":"boolean"}}}),
+                "by-membership".into(),
+                serde_json::json!({"$id":"by-membership","x-notes":{"match":[{"property":"fixture_state","in":["value_a","value_b"]}]},"properties":{"from_membership":{"type":"boolean"}}}),
             ),
             (
                 "missing-field".into(),
-                serde_json::json!({"$id":"missing-field","x-notes":{"match":[{"property":"not-present","exists":false}]},"properties":{"from_absence":{"type":"boolean"}}}),
+                serde_json::json!({"$id":"missing-field","x-notes":{"match":[{"property":"missing_field","exists":false}]},"properties":{"from_absence":{"type":"boolean"}}}),
             ),
             (
                 "unmatched".into(),
@@ -3397,10 +3447,10 @@ mod tests {
             ExtractedProperty {
                 block_id: None,
                 block_ordinal: None,
-                key: "kind".into(),
+                key: "fixture_class".into(),
                 origin: PropertyOrigin::Frontmatter,
                 value_type: PropertyType::Text,
-                value: Value::String("claim".into()),
+                value: Value::String("fixture_value".into()),
                 value_span: None,
                 remove_span: ByteSpan { start: 0, end: 0 },
                 conflicted: false,
@@ -3408,10 +3458,10 @@ mod tests {
             ExtractedProperty {
                 block_id: None,
                 block_ordinal: None,
-                key: "topics".into(),
+                key: "fixture_labels".into(),
                 origin: PropertyOrigin::Frontmatter,
                 value_type: PropertyType::List,
-                value: serde_json::json!(["ethics", "logic"]),
+                value: serde_json::json!(["fixture_label", "other_label"]),
                 value_span: None,
                 remove_span: ByteSpan { start: 0, end: 0 },
                 conflicted: false,
@@ -3419,31 +3469,36 @@ mod tests {
             ExtractedProperty {
                 block_id: None,
                 block_ordinal: None,
-                key: "state".into(),
+                key: "fixture_state".into(),
                 origin: PropertyOrigin::Frontmatter,
                 value_type: PropertyType::Text,
-                value: Value::String("open".into()),
+                value: Value::String("value_a".into()),
                 value_span: None,
                 remove_span: ByteSpan { start: 0, end: 0 },
                 conflicted: false,
             },
         ];
-        let resolved = registry.resolve("Inbox/One.md", &properties);
+        let resolved = registry.resolve("fixtures/One.md", &properties);
         assert_eq!(
             resolved.matched,
-            ["by-kind", "by-state", "by-topic", "missing-field"]
+            [
+                "by-contains",
+                "by-equality",
+                "by-membership",
+                "missing-field"
+            ]
         );
-        assert!(resolved.fields.contains_key("from_kind"));
-        assert!(resolved.fields.contains_key("from_state"));
+        assert!(resolved.fields.contains_key("from_equality"));
+        assert!(resolved.fields.contains_key("from_membership"));
         assert!(resolved.fields.contains_key("from_absence"));
-        assert!(resolved.fields.contains_key("from_topic"));
+        assert!(resolved.fields.contains_key("from_contains"));
         assert!(!resolved.fields.contains_key("should_not_apply"));
 
         let body_tag = SchemaRegistry::from_json_documents([(
             "tagged".into(),
-            serde_json::json!({"$id":"tagged","x-notes":{"match":[{"tag":"ethics"}]},"properties":{"tagged_field":{"type":"boolean"}}}),
+            serde_json::json!({"$id":"tagged","x-notes":{"match":[{"tag":"fixture_tag"}]},"properties":{"tagged_field":{"type":"boolean"}}}),
         )]);
-        let resolved = body_tag.resolve_with_tags("One.md", &properties, &["Ethics".into()]);
+        let resolved = body_tag.resolve_with_tags("One.md", &properties, &["Fixture_Tag".into()]);
         assert_eq!(resolved.matched, ["tagged"]);
     }
 
@@ -3464,11 +3519,11 @@ mod tests {
             ),
             (
                 "root".into(),
-                serde_json::json!({"$id":"root","extends":["left","right"],"x-notes":{"match":[{"property":"kind","equals":"item"}]},"properties":{"own":{"type":"boolean"}}}),
+                serde_json::json!({"$id":"root","extends":["left","right"],"x-notes":{"match":[{"property":"fixture_class","equals":"fixture_value"}]},"properties":{"own":{"type":"boolean"}}}),
             ),
             (
                 "cycle-a".into(),
-                serde_json::json!({"$id":"cycle-a","extends":["cycle-b"],"x-notes":{"match":[{"property":"kind","equals":"cycle"}]},"properties":{"a":{"type":"boolean"}}}),
+                serde_json::json!({"$id":"cycle-a","extends":["cycle-b"],"x-notes":{"match":[{"property":"fixture_class","equals":"cycle_value"}]},"properties":{"a":{"type":"boolean"}}}),
             ),
             (
                 "cycle-b".into(),
@@ -3478,10 +3533,10 @@ mod tests {
         let item = [ExtractedProperty {
             block_id: None,
             block_ordinal: None,
-            key: "kind".into(),
+            key: "fixture_class".into(),
             origin: PropertyOrigin::Frontmatter,
             value_type: PropertyType::Text,
-            value: Value::String("item".into()),
+            value: Value::String("fixture_value".into()),
             value_span: None,
             remove_span: ByteSpan { start: 0, end: 0 },
             conflicted: false,
@@ -3496,7 +3551,7 @@ mod tests {
         assert_eq!(resolved.matched, ["base", "left", "right", "root"]);
 
         let cycle = [ExtractedProperty {
-            value: Value::String("cycle".into()),
+            value: Value::String("cycle_value".into()),
             ..item[0].clone()
         }];
         let resolved = registry.resolve("Cycle.md", &cycle);
@@ -3513,8 +3568,8 @@ mod tests {
     #[test]
     fn merge_strategies_and_unset_resolve_structural_scopes_without_mutation() {
         let parents = HashMap::from([
-            ("child".to_string(), Some("parent".to_string())),
-            ("parent".to_string(), None),
+            ("child".to_string(), Some("fixture_parent".to_string())),
+            ("fixture_parent".to_string(), None),
         ]);
         let cases = [
             (
@@ -3547,7 +3602,7 @@ mod tests {
             );
             let properties = [
                 extracted(Some("child"), "field", child, value_type),
-                extracted(Some("parent"), "field", parent, value_type),
+                extracted(Some("fixture_parent"), "field", parent, value_type),
             ];
             let effective =
                 resolve_effective_properties(Some("child"), &parents, &properties, &schema);
@@ -3566,9 +3621,9 @@ mod tests {
                 PropertyType::Text,
             ),
             extracted(
-                Some("parent"),
+                Some("fixture_parent"),
                 "field",
-                serde_json::json!(["parent"]),
+                serde_json::json!(["fixture_parent"]),
                 PropertyType::List,
             ),
         ];
@@ -3585,7 +3640,7 @@ mod tests {
                 PropertyType::List,
             ),
             extracted(
-                Some("parent"),
+                Some("fixture_parent"),
                 "field",
                 Value::String("!unset".into()),
                 PropertyType::Text,
@@ -3820,7 +3875,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::write(
             dir.path().join("A.md"),
-            "---\ntitle: 'Old' # keep\n---\nBody",
+            "---\nfield_text: 'Old' # keep\n---\nBody",
         )
         .unwrap();
         let vault = Vault::open(dir.path()).unwrap();
@@ -3833,7 +3888,7 @@ mod tests {
             "A.md",
             &file.revision,
             PropertyTarget::File,
-            "title",
+            "field_text",
             PropertyPatch::Set(Value::String("New".into())),
         )
         .unwrap()
@@ -3841,7 +3896,7 @@ mod tests {
         assert!(matches!(outcome, SaveOutcome::Saved { .. }));
         assert_eq!(
             fs::read_to_string(dir.path().join("A.md")).unwrap(),
-            "---\ntitle: New # keep\n---\nBody"
+            "---\nfield_text: New # keep\n---\nBody"
         );
         let stale = patch_property(
             &vault,
@@ -3849,7 +3904,7 @@ mod tests {
             "A.md",
             &file.revision,
             PropertyTarget::File,
-            "title",
+            "field_text",
             PropertyPatch::Set(Value::String("Again".into())),
         )
         .unwrap()
@@ -3862,7 +3917,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::write(
             dir.path().join("A.md"),
-            "---\ntitle: Old\n---\n# One\n\nfirst\n\n## Two\n\nsecond\n",
+            "---\nfield_text: Old\n---\n# One\n\nfirst\n\n## Two\n\nsecond\n",
         )
         .unwrap();
         let vault = Vault::open(dir.path()).unwrap();
@@ -3884,7 +3939,7 @@ mod tests {
             "A.md",
             &base,
             PropertyTarget::File,
-            "title",
+            "field_text",
             PropertyPatch::Set(Value::String("New".into())),
         )
         .unwrap();
@@ -3909,7 +3964,7 @@ mod tests {
             "A.md",
             &file.revision,
             PropertyTarget::Block(ids[second].clone()),
-            "status",
+            "field_state",
             PropertyPatch::Add(Value::String("open".into())),
         )
         .unwrap();

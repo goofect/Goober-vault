@@ -230,7 +230,7 @@ mod tests {
             dir.path().join("a.md"),
             "---\ntags: [x]\naliases: []\n---\n\
              > [!warning] Careful\n> body\n\n\
-             See [[B]] and ![[img.png]] and ==this== #topic ^blk1\n\
+             See [[B]] and ![[img.png]] and ==this== #fixture ^blk1\n\
              Footnote[^1] and $x^2$ inline.\n\n\
              [^1]: the note\n\n\
              | a | b |\n| --- | --- |\n| 1 | 2 |\n\n\
