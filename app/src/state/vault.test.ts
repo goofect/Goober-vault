@@ -58,6 +58,17 @@ describe("opening a vault", () => {
     expect(host.vaultOpen).toHaveBeenLastCalledWith("/vaults/Alpha", { readOnly: true });
   });
 
+  it("opens read-only with a notice when the chosen folder cannot be used either", async () => {
+    const { openFolder, state } = await load();
+    host.vaultOpen.mockRejectedValueOnce(needsFolder()).mockResolvedValueOnce({ info, readOnly: true });
+    host.pickFolder.mockResolvedValue("/vaults/Alpha/inside");
+    host.indexLocationSet.mockRejectedValueOnce(failure("index_location_needed", "Inside the vault."));
+    await openFolder("/vaults/Alpha");
+    expect(host.vaultOpen).toHaveBeenLastCalledWith("/vaults/Alpha", { readOnly: true });
+    expect(state.readOnly).toBe(true);
+    expect(state.error).toBeNull();
+  });
+
   it("asks copy or move for a second folder with a known vault ID and passes the answer", async () => {
     const { openFolder } = await load();
     host.vaultOpen

@@ -96,8 +96,13 @@ async function openAnswering(
         folderPickerOffered = true;
         const folder = await host.pickFolder(`${errorText(e)} Choose a local folder for this device's index and drafts`);
         if (folder) {
-          await host.indexLocationSet(folder);
-          return openAnswering(path, duplicate);
+          try {
+            await host.indexLocationSet(folder);
+            return openAnswering(path, duplicate);
+          } catch (chosen) {
+            // The chosen folder cannot be used either: open read-only and say why.
+            setState("notice", errorText(chosen));
+          }
         }
       }
       return host.vaultOpen(path, { readOnly: true });

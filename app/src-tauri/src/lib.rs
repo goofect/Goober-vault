@@ -228,6 +228,9 @@ pub struct AppState {
     images: Mutex<ImageRegistry>,
     /// The consumer holds one dry-run block move plan until commit or replacement.
     move_plan: Mutex<Option<(u64, BlockMovePlan)>>,
+    /// A folder chosen for the stores this session that could not be remembered in
+    /// `sync.json`, because the app-data folder holding it is unwritable (D66).
+    chosen_data_dir: Mutex<Option<PathBuf>>,
 }
 
 impl AppState {
@@ -287,31 +290,42 @@ const OLD_STORE_DIRS: &[&str] = &["vault-index", "index"];
 /// `sync.json`, or the local, non-roaming app-data folder. Each vault gets
 /// `vaults/<vault_id>/` inside it. An unusable folder asks the person for a local one
 /// (`index_location_needed`).
-fn data_dir(app_data: &Path) -> HostResult<PathBuf> {
-    let settings = SyncSettings::load(app_data);
-    let chosen = settings
-        .index_location
-        .clone()
+fn data_dir(app_data: &Path, chosen_this_session: Option<PathBuf>) -> HostResult<PathBuf> {
+    let chosen = chosen_this_session
+        .or_else(|| SyncSettings::load(app_data).index_location)
         .unwrap_or_else(|| app_data.to_path_buf());
-    notes_core::storage::usable_index_dir(&chosen).map_err(|error| HostError {
+    notes_core::storage::usable_index_dir(&chosen).map_err(|error| index_location_needed(&error))
+}
+
+fn index_location_needed(error: &dyn std::fmt::Display) -> HostError {
+    HostError {
         code: "index_location_needed",
         message: format!(
             "The folder for this device's index and drafts cannot be used ({error}). Choose a local folder."
         ),
-    })
+    }
 }
 
 /// Remembers a local folder for the index and drafts in `sync.json` (D66), after
-/// checking it can be used.
+/// checking it can be used. When `sync.json` cannot be written (the app-data folder is
+/// the one that failed), the folder is still used for the rest of this session.
 #[tauri::command]
-async fn index_location_set(path: String, app: AppHandle) -> HostResult<()> {
+async fn index_location_set(
+    path: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> HostResult<()> {
     let app_data = app.path().app_local_data_dir()?;
-    spawn_blocking(move || {
-        let usable = notes_core::storage::usable_index_dir(Path::new(&path))?;
-        notes_core::storage::remember_index_location(&app_data, &usable)?;
-        Ok::<_, HostError>(())
+    let usable = spawn_blocking(move || {
+        let usable = notes_core::storage::usable_index_dir(Path::new(&path))
+            .map_err(|error| index_location_needed(&error))?;
+        let remembered = notes_core::storage::remember_index_location(&app_data, &usable);
+        Ok::<_, HostError>((usable, remembered.is_ok()))
     })
-    .await?
+    .await??;
+    let (usable, remembered) = usable;
+    *state.chosen_data_dir.lock().unwrap() = (!remembered).then_some(usable);
+    Ok(())
 }
 
 #[tauri::command]
@@ -335,6 +349,7 @@ async fn vault_open(
         }
     };
     let read_only = read_only.unwrap_or(false);
+    let chosen_data_dir = state.chosen_data_dir.lock().unwrap().clone();
     let subscribers = state.subscribers.clone();
     let generation = state.generations.fetch_add(1, Ordering::SeqCst) + 1;
     let mut active = spawn_blocking(move || {
@@ -348,7 +363,7 @@ async fn vault_open(
             }
         } else {
             SessionStorage {
-                data_dir: data_dir(&app_data)?,
+                data_dir: data_dir(&app_data, chosen_data_dir)?,
                 settings_dir: Some(app_data.clone()),
                 old_dirs: OLD_STORE_DIRS
                     .iter()
@@ -360,6 +375,13 @@ async fn vault_open(
         };
         let session = VaultSession::open_with(path, &storage, move |events| {
             send(&subscribers, generation, events)
+        })
+        .map_err(|error| match error {
+            // The chosen folder cannot hold this vault's stores: ask for another (D66).
+            notes_core::Error::IndexInsideVault(_) | notes_core::Error::IndexOnNetworkDrive(_) => {
+                index_location_needed(&error)
+            }
+            error => HostError::from(error),
         })?;
         session.watch()?;
         let vault_identity = session.vault_key().to_string();
@@ -1493,6 +1515,7 @@ pub fn run(started: Instant) {
             close: Mutex::new(CloseCoordinator::default()),
             images: Mutex::new(ImageRegistry::default()),
             move_plan: Mutex::new(None),
+            chosen_data_dir: Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
             vault_open,
