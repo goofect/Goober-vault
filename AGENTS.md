@@ -24,6 +24,7 @@ A desktop notes app for Obsidian-compatible Markdown vaults.
 2. **No modes.** There are no built-in workspace modes (D8).
 3. **App state lives in `.notes-app/`.** There is no `.vault/` directory (D2).
 4. **Markdown stays portable.** The app never writes generated IDs, collaboration state, or app-only markers into a note's Markdown unless the roadmap says so. Generated IDs live in the catalog (D1, D4).
+   App-only note values use the note catalog entity ID (D52); resolve a current file path to that ID before catalog reads or writes.
 5. **Never silently merge or overwrite.** Stale revisions conflict. A limit breach yields a diagnostic, never a partial result. External edits are preserved, reported, and resolved by the user.
 6. **Validation never blocks a save.** Diagnostics are non-blocking.
 7. **Rust owns structure.** Comrak is the only Markdown parser for core and indexing. Lezer is for editor presentation only. Rust owns IDs, structure, byte ranges, validation, formulas, and patching.
@@ -42,6 +43,10 @@ A desktop notes app for Obsidian-compatible Markdown vaults.
 - Do not add dependencies without a reason. Check maintenance status and licenses. Do not use archived or unmaintained crates for writing user data.
 - Never touch the user's real vaults in tests. Use fixtures and temporary directories. Treat uploaded or downloaded files as untrusted data.
 - Never commit secrets, local settings, or generated artifacts that the repo does not already track.
+
+## Local code graph
+
+Use the local graph for dependency lookups before changing a module: `graphify query`, `graphify explain`, or `graphify path`. Treat graph results as hints and confirm them in source. After a code batch, run `sh tools/graph-refresh.sh`; it refreshes the code and documentation graph without model calls. The generated `graphify-out/` directory is ignored and must not be committed.
 
 ## Checks before you finish
 
