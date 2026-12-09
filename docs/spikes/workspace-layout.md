@@ -12,7 +12,7 @@ layout at a different window size, and does its JSON use normalized weights?
 
 - Dockview `8.11.1`, MIT; its `dockview-core` package is also MIT.
 - `app/spikes/workspace-layout/layout.test.ts`, run by
-  `cd app && npm test -- spikes/workspace-layout/layout.test.ts`.
+  `cd app && ./node_modules/.bin/vitest run --silent=false spikes/workspace-layout/layout.test.ts`.
 - A 1000×600 container held two neutral panels, `item` and `entry`. The second
   group was set to 350 px, giving the first group the remaining 650 px.
 - The saved JSON was restored at a different container size. `proportionalLayout`
@@ -33,6 +33,21 @@ normalized weights. The app's declared layout files therefore remain the
 source of truth; the workspace adapter must translate their relative weights
 to Dockview sizes when constructing or resizing a layout. Raw Dockview JSON is
 not the declared layout format.
+
+## Many-panel restore timing
+
+The same harness builds a neutral D81 tree with 80 `note` panels in 40 tab
+groups, arranged as 5 by 8 nested split groups with two panels per group. Each
+sample measures layout projection, Dockview creation, `fromJSON`, and the first
+`layout()` call. It verifies all 80 panels were restored. Five warmups are
+discarded, followed by 90 measured samples.
+
+| Environment | Median | p95 | Maximum |
+| --- | ---: | ---: | ---: |
+| Node 24.14.1, macOS 27.0.0 arm64, JSDOM 29.1.1 | 11.85 ms | 17.86 ms | 35.02 ms |
+
+This is a local synthetic JSDOM measurement, not a paint or interaction
+measurement. Real Tauri WebView restore time remains unmeasured.
 
 ## Limits
 
