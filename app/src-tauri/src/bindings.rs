@@ -6,6 +6,10 @@ use notes_core::catalog::{AppPropertyState, CatalogDeviceState, CatalogSyncState
 use notes_core::derivations::RuleFailureSummary;
 use notes_core::formula::{FormulaDiagnostic, FormulaResult, FormulaSeverity, FormulaValue};
 use notes_core::index::{IdentityCandidate, IdentityMatch, IdentityReview};
+use notes_core::layouts::{
+    LayoutChild, LayoutDiagnostic, LayoutDirection, LayoutDocument, LayoutNode, LayoutPanelEntry,
+    LayoutRegistry, LayoutSpec,
+};
 use notes_core::live::{LiveBlock, LiveParse};
 use notes_core::metadata::{
     DiagnosticSeverity, EffectiveProperty, InspectorField, MetadataDiagnostic, PropertyInspector,
@@ -99,6 +103,14 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         HostError,
         LinkSuggestion,
         LinkTarget,
+        LayoutChild,
+        LayoutDiagnostic,
+        LayoutDirection,
+        LayoutDocument,
+        LayoutNode,
+        LayoutPanelEntry,
+        LayoutRegistry,
+        LayoutSpec,
         Metrics,
         NoteAnchors,
         NoteBlocks,

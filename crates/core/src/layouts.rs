@@ -26,6 +26,7 @@ pub struct LayoutDocument {
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct LayoutSpec {
+    #[ts(type = "number")]
     pub format: u64,
     pub id: String,
     pub name: Option<String>,
