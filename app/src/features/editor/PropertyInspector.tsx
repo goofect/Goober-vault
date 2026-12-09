@@ -1,5 +1,5 @@
 import { createEffect, createResource, createSignal, For, on, Show } from "solid-js";
-import { errorText, host, type EffectiveProperty, type PropertyInspector as PropertyInspectorData, type PropertyPatch, type PropertyTarget } from "../../host";
+import { errorText, host, type EffectiveProperty, type LinkSuggestion, type PropertyInspector as PropertyInspectorData, type PropertyPatch, type PropertyTarget } from "../../host";
 import { collectPaneDiagnostics, diagnosticSeverityLabel, type PaneDiagnostic } from "./paneDiagnostics";
 
 interface Props {
@@ -8,6 +8,7 @@ interface Props {
   indexVersion: number;
   disabled: () => boolean;
   onDiagnostics?: (diagnostics: PaneDiagnostic[]) => void;
+  onEditInSource?: () => void;
   applyMarkdownPatch: (
     target: PropertyTarget,
     key: string,
@@ -45,18 +46,168 @@ function sourceLabel(property: EffectiveProperty, data: PropertyInspectorData): 
   return data.breadcrumb.find((crumb) => targetId(crumb.target) === property.source_block_id)?.label ?? "Parent scope";
 }
 
+type ListItemControlSpec = {
+  kind: "text" | "number" | "integer" | "boolean" | "date" | "link" | "enum";
+  enumValues?: unknown[];
+  minimum?: number;
+  maximum?: number;
+};
+
+function listItemControlSpec(field: PropertyInspectorData["fields"][number]): ListItemControlSpec | null {
+  if (!field.items || typeof field.items !== "object" || Array.isArray(field.items)) return null;
+  const schema = field.items as Record<string, unknown>;
+  if (["oneOf", "anyOf", "allOf", "$ref"].some((key) => key in schema)) return null;
+  const type = schema.type;
+  if (type !== "string" && type !== "number" && type !== "integer" && type !== "boolean") return null;
+  const notes = schema["x-notes"];
+  if (notes !== undefined && (notes === null || typeof notes !== "object" || Array.isArray(notes))) return null;
+  const noteOptions = notes as Record<string, unknown> | undefined;
+  const noteKind = noteOptions?.kind;
+  if (noteKind !== undefined && noteKind !== "link") return null;
+  const format = schema.format;
+  if (format !== undefined && (type !== "string" || (format !== "date" && format !== "date-time"))) return null;
+  const widget = noteOptions?.widget;
+  if (widget !== undefined && widget !== null && widget !== "rating") return null;
+  const enumValues = schema.enum;
+  if (enumValues !== undefined && (!Array.isArray(enumValues) || enumValues.length === 0
+    || enumValues.some((value) => {
+      if (type === "string") return typeof value !== "string";
+      if (type === "boolean") return typeof value !== "boolean";
+      if (type === "integer") return typeof value !== "number" || !Number.isSafeInteger(value);
+      return typeof value !== "number" || !Number.isFinite(value);
+    }))) {
+    return null;
+  }
+  if (noteKind === "link") return type === "string" ? { kind: "link" } : null;
+  if (enumValues !== undefined) {
+    return { kind: "enum", enumValues };
+  }
+  if (format === "date") return { kind: "date" };
+  const minimum = typeof schema.minimum === "number" ? schema.minimum : undefined;
+  const maximum = typeof schema.maximum === "number" ? schema.maximum : undefined;
+  if (type === "number") return { kind: "number", minimum, maximum };
+  if (type === "integer") return { kind: "integer", minimum, maximum };
+  if (type === "boolean") return { kind: "boolean" };
+  return { kind: "text" };
+}
+
+function listItemMatches(spec: ListItemControlSpec, value: unknown): boolean {
+  if (spec.kind === "enum") return spec.enumValues?.some((option) => JSON.stringify(option) === JSON.stringify(value)) ?? false;
+  if (spec.kind === "number") return typeof value === "number" && Number.isFinite(value);
+  if (spec.kind === "integer") return typeof value === "number" && Number.isSafeInteger(value);
+  if (spec.kind === "boolean") return typeof value === "boolean";
+  if (typeof value !== "string") return false;
+  if (spec.kind === "link") return /^\[\[[^\]\r\n]+\]\]$/.test(value);
+  if (spec.kind === "date") return /^\d{4}-\d{2}-\d{2}$/.test(value);
+  return true;
+}
+
+interface NoteLinkPickerProps {
+  path: string;
+  field: string;
+  value: string;
+  label: string;
+  inputId: string;
+  disabled: boolean;
+  onChoose: (value: string) => void;
+}
+
+function NoteLinkPicker(props: NoteLinkPickerProps) {
+  const [query, setQuery] = createSignal<string | null>(null);
+  const [selected, setSelected] = createSignal<string | null>(null);
+  const [suggestions] = createResource(
+    () => [props.path, props.field, query()?.trim() ?? ""] as const,
+    ([path, field, search]) => search
+      ? host.linkSuggestForNote(path, field, search, 12).catch(() => [] as LinkSuggestion[])
+      : Promise.resolve([] as LinkSuggestion[]),
+  );
+  const listId = `property-link-options-${props.inputId}`;
+
+  function wikilink(suggestion: LinkSuggestion, matches: LinkSuggestion[]): string {
+    const sameTitle = matches.filter((match) => match.title.toLocaleLowerCase() === suggestion.title.toLocaleLowerCase()).length;
+    const name = sameTitle > 1 ? suggestion.path.replace(/\.md$/i, "") : suggestion.title;
+    return `[[${name}${suggestion.alias ? `|${suggestion.alias}` : ""}]]`;
+  }
+
+  function choose(suggestion: LinkSuggestion) {
+    const matches = suggestions() ?? [];
+    const link = wikilink(suggestion, matches);
+    setSelected(link);
+    props.onChoose(link);
+    setQuery(null);
+  }
+
+  return (
+    <div class="property-inspector-link-picker">
+      <input
+        id={props.inputId}
+        class="property-inspector-control"
+        type="text"
+        role="combobox"
+        aria-label={props.label}
+        aria-autocomplete="list"
+        aria-expanded={(suggestions()?.length ?? 0) > 0}
+        aria-controls={listId}
+        value={query() ?? selected() ?? props.value}
+        disabled={props.disabled}
+        onInput={(event) => {
+          setSelected(null);
+          setQuery(event.currentTarget.value);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown") {
+            event.preventDefault();
+            document.getElementById(listId)?.querySelector<HTMLButtonElement>("button")?.focus();
+          } else if (event.key === "Enter" && suggestions()?.[0]) {
+            event.preventDefault();
+            choose(suggestions()![0]);
+          } else if (event.key === "Escape") {
+            setQuery(null);
+          }
+        }}
+      />
+      <Show when={(suggestions()?.length ?? 0) > 0}>
+        <ul class="property-inspector-link-options" id={listId} role="listbox" aria-label={`${props.label} suggestions`}>
+          <For each={suggestions()}>{(suggestion) => (
+            <li>
+              <button
+                type="button"
+                role="option"
+                aria-selected="false"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => choose(suggestion)}
+              >
+                <span>{suggestion.alias ?? suggestion.title}</span>
+                <span class="property-inspector-muted">{suggestion.path}</span>
+              </button>
+            </li>
+          )}</For>
+        </ul>
+      </Show>
+    </div>
+  );
+}
+
 /** Schema-driven controls for the currently selected file or block scope. */
 export function PropertyInspector(props: Props) {
   const [selectedTarget, setSelectedTarget] = createSignal<PropertyTarget>();
   const [busy, setBusy] = createSignal(false);
   const [message, setMessage] = createSignal("");
   const [slotDrafts, setSlotDrafts] = createSignal<Record<string, string>>({});
+  const [addingListItems, setAddingListItems] = createSignal<Record<string, boolean>>({});
+  const [listDraftValues, setListDraftValues] = createSignal<Record<string, string>>({});
   createEffect(on(() => [props.path, props.line] as const, () => {
     setSelectedTarget(undefined);
     setMessage("");
     setSlotDrafts({});
+    setAddingListItems({});
+    setListDraftValues({});
   }));
-  createEffect(on(selectedTarget, () => setSlotDrafts({})));
+  createEffect(on(selectedTarget, () => {
+    setSlotDrafts({});
+    setAddingListItems({});
+    setListDraftValues({});
+  }));
 
   const [data] = createResource(
     () => [props.path, props.line, props.indexVersion, selectedTarget()] as const,
@@ -77,6 +228,7 @@ export function PropertyInspector(props: Props) {
       for (const key of valuedKeys) delete remaining[key];
       return remaining;
     });
+    setListDraftValues({});
   }));
 
   createEffect(() => props.onDiagnostics?.(collectPaneDiagnostics(data()?.properties ?? [])));
@@ -132,8 +284,8 @@ export function PropertyInspector(props: Props) {
     next: unknown,
     target: PropertyTarget,
     revision: PropertyInspectorData["revision"],
-  ) {
-    if (props.disabled() || busy()) return;
+  ): Promise<boolean> {
+    if (props.disabled() || busy()) return false;
     setBusy(true);
     setMessage("");
     try {
@@ -142,15 +294,93 @@ export function PropertyInspector(props: Props) {
         const state = await host.appProperty(entity, field.key);
         if (state.conflicted) throw new Error("Resolve the competing app values before editing this field.");
         await host.setAppProperty(entity, field.key, next, state.heads);
+        return true;
       } else {
         const patch: PropertyPatch = current && directAt(current, target)
           ? { kind: "set", value: next }
           : { kind: "add", value: next };
         const applied = await props.applyMarkdownPatch(target, field.key, patch, revision);
         if (!applied) setMessage("The note or its draft changed while this edit was prepared. Try the edit again.");
+        return applied;
       }
     } catch (error) {
       setMessage(errorText(error));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function writeListItem(
+    field: PropertyInspectorData["fields"][number],
+    index: number,
+    next: unknown,
+    target: PropertyTarget,
+    revision: PropertyInspectorData["revision"],
+  ): Promise<boolean> {
+    const spec = listItemControlSpec(field);
+    if (!spec || !listItemMatches(spec, next)) {
+      setMessage("This value does not match the declared list item type.");
+      return false;
+    }
+    if (props.disabled() || busy()) return false;
+    setBusy(true);
+    setMessage("");
+    try {
+      if (field.storage === "app") {
+        const entity = targetId(target) ?? props.path;
+        const state = await host.appProperty(entity, field.key);
+        if (state.conflicted) throw new Error("Resolve the competing app values before editing this field.");
+        if (!Array.isArray(state.value) || index > state.value.length) {
+          throw new Error("The list changed while this item was being edited.");
+        }
+        const updated = [...state.value];
+        if (index === updated.length) updated.push(next);
+        else updated[index] = next;
+        await host.setAppProperty(entity, field.key, updated, state.heads);
+        return true;
+      }
+      const patch: PropertyPatch = { kind: "set_list_item", value: { index, value: next } };
+      const applied = await props.applyMarkdownPatch(target, field.key, patch, revision);
+      if (!applied) setMessage("The note or its draft changed while this edit was prepared. Try the edit again.");
+      return applied;
+    } catch (error) {
+      setMessage(errorText(error));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeListItem(
+    field: PropertyInspectorData["fields"][number],
+    index: number,
+    target: PropertyTarget,
+    revision: PropertyInspectorData["revision"],
+  ): Promise<boolean> {
+    if (props.disabled() || busy()) return false;
+    setBusy(true);
+    setMessage("");
+    try {
+      if (field.storage === "app") {
+        const entity = targetId(target) ?? props.path;
+        const state = await host.appProperty(entity, field.key);
+        if (state.conflicted) throw new Error("Resolve the competing app values before editing this field.");
+        if (!Array.isArray(state.value) || index >= state.value.length) {
+          throw new Error("The list changed while this item was being removed.");
+        }
+        const updated = [...state.value];
+        updated.splice(index, 1);
+        await host.setAppProperty(entity, field.key, updated, state.heads);
+        return true;
+      }
+      const patch: PropertyPatch = { kind: "remove_list_item", value: index };
+      const applied = await props.applyMarkdownPatch(target, field.key, patch, revision);
+      if (!applied) setMessage("The note or its draft changed while this edit was prepared. Try the edit again.");
+      return applied;
+    } catch (error) {
+      setMessage(errorText(error));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -210,14 +440,13 @@ export function PropertyInspector(props: Props) {
     target: PropertyTarget,
     revision: PropertyInspectorData["revision"],
   ) {
-    if (raw === "" || props.disabled() || busy()) return;
-    const next = field.value_type === "number" ? Number(raw)
-      : field.value_type === "list" ? raw.split(",").map((item) => item.trim()).filter(Boolean)
-        : raw;
+    if (raw === "" || field.value_type === "list" || props.disabled() || busy()) return;
+    const next = field.value_type === "number" ? Number(raw) : raw;
     void writeField(field, undefined, next, target, revision);
   }
 
   function slotControl(field: PropertyInspectorData["fields"][number], target: PropertyTarget, revision: PropertyInspectorData["revision"]) {
+    if (field.value_type === "list") return listSlotControl(field, target, revision);
     const disabled = () => props.disabled() || busy();
     const draft = () => slotDrafts()[field.key] ?? "";
     const setDraft = (raw: string) => setSlotDrafts((drafts) => ({ ...drafts, [field.key]: raw }));
@@ -292,6 +521,212 @@ export function PropertyInspector(props: Props) {
     );
   }
 
+  function listItemControl(
+    field: PropertyInspectorData["fields"][number],
+    spec: ListItemControlSpec,
+    item: unknown,
+    index: number,
+    draft: boolean,
+    commit: (value: unknown) => Promise<boolean>,
+  ) {
+    const label = `${field.key} item ${index + 1}`;
+    const disabled = () => props.disabled() || busy() || field.storage === "app" && data()?.properties.find((property) => property.key === field.key)?.conflicted === true;
+    const valueKey = `${field.key}:${index}`;
+    const currentText = () => listDraftValues()[valueKey] ?? (draft ? "" : textValue(item));
+    const input = (event: InputEvent & { currentTarget: HTMLInputElement }) => {
+      setListDraftValues((values) => ({ ...values, [valueKey]: event.currentTarget.value }));
+    };
+    const commitTyped = (raw: string) => {
+      if (raw === "") return;
+      const next: unknown = spec.kind === "number" || spec.kind === "integer" ? Number(raw) : raw;
+      if (!listItemMatches(spec, next)) return;
+      if (!draft && JSON.stringify(next) === JSON.stringify(item)) return;
+      void commit(next).then((saved) => {
+        if (saved && draft) setAddingListItems((values) => ({ ...values, [field.key]: false }));
+      });
+    };
+    const enter = (event: KeyboardEvent & { currentTarget: HTMLInputElement }) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        event.currentTarget.blur();
+      }
+    };
+
+    if (spec.kind === "enum") {
+      return (
+        <select
+          class="property-inspector-control"
+          aria-label={label}
+          data-empty-slot={draft ? "true" : undefined}
+          value={draft ? "" : String(spec.enumValues?.findIndex((option) => JSON.stringify(option) === JSON.stringify(item)) ?? -1)}
+          disabled={disabled()}
+          onChange={(event) => {
+            const selected = Number(event.currentTarget.value);
+            const next = spec.enumValues?.[selected];
+            if (event.currentTarget.value === "" || next === undefined) return;
+            void commit(next).then((saved) => {
+              if (saved && draft) setAddingListItems((values) => ({ ...values, [field.key]: false }));
+            });
+          }}
+        >
+          <Show when={draft}><option value="">Choose…</option></Show>
+          <For each={spec.enumValues}>{(option, optionIndex) => <option value={String(optionIndex())}>{textValue(option)}</option>}</For>
+        </select>
+      );
+    }
+
+    if (spec.kind === "boolean") {
+      if (draft) {
+        return (
+          <select
+            class="property-inspector-control"
+            aria-label={label}
+            data-empty-slot="true"
+            value=""
+            disabled={disabled()}
+            onChange={(event) => {
+              if (event.currentTarget.value === "") return;
+              void commit(event.currentTarget.value === "true").then((saved) => {
+                if (saved) setAddingListItems((values) => ({ ...values, [field.key]: false }));
+              });
+            }}
+          >
+            <option value="">Choose…</option>
+            <option value="true">True</option>
+            <option value="false">False</option>
+          </select>
+        );
+      }
+      return (
+        <input
+          class="property-inspector-control"
+          type="checkbox"
+          aria-label={label}
+          checked={item === true}
+          disabled={disabled()}
+          onChange={(event) => void commit(event.currentTarget.checked)}
+        />
+      );
+    }
+
+    if (spec.kind === "link") {
+      return (
+        <NoteLinkPicker
+          path={props.path}
+          field={field.key}
+          value={draft ? "" : typeof item === "string" ? item : ""}
+          label={label}
+          inputId={`property-link-${field.key.replace(/[^a-zA-Z0-9_-]/g, "-")}-${index}`}
+          disabled={disabled()}
+          onChoose={(next) => {
+            void commit(next).then((saved) => {
+              if (saved && draft) setAddingListItems((values) => ({ ...values, [field.key]: false }));
+            });
+          }}
+        />
+      );
+    }
+
+    const type = spec.kind === "date" ? "date"
+      : spec.kind === "number" || spec.kind === "integer" ? "number"
+        : "text";
+    return (
+      <input
+        class="property-inspector-control"
+        type={type}
+        aria-label={label}
+        data-empty-slot={draft ? "true" : undefined}
+        value={currentText()}
+        min={spec.minimum}
+        max={spec.maximum}
+        step={spec.kind === "integer" ? 1 : spec.kind === "number" ? "any" : undefined}
+        disabled={disabled()}
+        onInput={input}
+        onChange={(event) => {
+          if (!draft && (spec.kind === "number" || spec.kind === "integer" || spec.kind === "date")) {
+            commitTyped(event.currentTarget.value);
+          }
+        }}
+        onBlur={(event) => {
+          if (draft || spec.kind === "text") commitTyped(event.currentTarget.value);
+        }}
+        onKeyDown={enter}
+      />
+    );
+  }
+
+  function listSlotControl(field: PropertyInspectorData["fields"][number], target: PropertyTarget, revision: PropertyInspectorData["revision"]) {
+    const spec = listItemControlSpec(field);
+    if (!spec) {
+      return (
+        <div class="property-inspector-list-readonly">
+          <span>This list item schema cannot be edited here.</span>
+          <button class="property-inspector-transfer" onClick={() => props.onEditInSource?.()}>Edit in source</button>
+        </div>
+      );
+    }
+    return listItemControl(field, spec, null, 0, true, async (next) =>
+      writeField(field, undefined, [next], target, revision));
+  }
+
+  function listControl(
+    field: PropertyInspectorData["fields"][number],
+    value: EffectiveProperty | undefined,
+    target: PropertyTarget,
+    revision: PropertyInspectorData["revision"],
+  ) {
+    const current = value?.value;
+    const items = Array.isArray(current) ? current : [];
+    const spec = listItemControlSpec(field);
+    const readOnly = !spec || !Array.isArray(current) || items.some((item) => !listItemMatches(spec, item));
+    if (readOnly) {
+      return (
+        <div class="property-inspector-list-readonly" aria-label={`${field.key} read-only list`}>
+          <ul>
+            <For each={items}>{(item) => <li>{item === null ? "Empty" : typeof item === "object" ? "Unsupported value" : textValue(item)}</li>}</For>
+          </ul>
+          <span>This list item schema cannot be edited here.</span>
+          <button class="property-inspector-transfer" onClick={() => props.onEditInSource?.()}>Edit in source</button>
+        </div>
+      );
+    }
+    const typedSpec = spec!;
+    return (
+      <div class="property-inspector-list-editor" aria-label={`${field.key} list items`}>
+        <For each={items}>{(item, index) => (
+          <div class="property-inspector-list-item">
+            {listItemControl(
+              field,
+              typedSpec,
+              item,
+              index(),
+              false,
+              (next) => writeListItem(field, index(), next, target, revision),
+            )}
+            <button
+              class="property-inspector-remove-item"
+              type="button"
+              aria-label={`Remove ${field.key} item ${index() + 1}`}
+              disabled={props.disabled() || busy()}
+              onClick={() => void removeListItem(field, index(), target, revision)}
+            >Remove</button>
+          </div>
+        )}</For>
+        <Show when={addingListItems()[field.key]}>
+          {listItemControl(field, typedSpec, null, items.length, true, async (next) =>
+            value ? writeListItem(field, items.length, next, target, revision)
+              : writeField(field, undefined, [next], target, revision))}
+        </Show>
+        <button
+          class="property-inspector-add-item"
+          type="button"
+          disabled={props.disabled() || busy()}
+          onClick={() => setAddingListItems((values) => ({ ...values, [field.key]: true }))}
+        >Add item</button>
+      </div>
+    );
+  }
+
   function control(field: PropertyInspectorData["fields"][number], value: EffectiveProperty | undefined, slot = false) {
     const snapshot = data();
     if (!snapshot) return null;
@@ -300,6 +735,22 @@ export function PropertyInspector(props: Props) {
     const disabled = () => props.disabled() || busy() || field.storage === "app" && value?.conflicted === true;
     const change = (next: unknown) => void writeField(field, value, next, snapshot.target, snapshot.revision);
     const label = field.key;
+
+    if (field.value_type === "list") return listControl(field, value, snapshot.target, snapshot.revision);
+
+    if (field.value_type === "link" || field.relation_cardinality === "one") {
+      return (
+        <NoteLinkPicker
+          path={props.path}
+          field={field.key}
+          value={textValue(current)}
+          label={field.key}
+          inputId={`property-link-${field.key.replace(/[^a-zA-Z0-9_-]/g, "-")}`}
+          disabled={disabled()}
+          onChoose={change}
+        />
+      );
+    }
 
     if (
       field.widget === "rating" &&
@@ -363,9 +814,7 @@ export function PropertyInspector(props: Props) {
         disabled={disabled()}
         onChange={(event) => {
           const raw = event.currentTarget.value;
-          const next = field.value_type === "number" ? (raw === "" ? null : Number(raw))
-            : field.value_type === "list" ? raw.split(",").map((item) => item.trim()).filter(Boolean)
-              : raw;
+          const next = field.value_type === "number" ? (raw === "" ? null : Number(raw)) : raw;
           change(next);
         }}
       />

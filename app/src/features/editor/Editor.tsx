@@ -90,6 +90,7 @@ const fileName = (path: string) => path.split("/").pop()!;
 export function Editor(props: EditorProps) {
   let surface!: HTMLDivElement;
   let view: EditorView | undefined;
+  let inspectorShell: HTMLDetailsElement | undefined;
   const [session, setSession] = createSignal<EditorSession | null>(null);
   const [paneDiagnostics, setPaneDiagnostics] = createSignal<PaneDiagnostic[]>([]);
   let buffer!: EditorBuffer;
@@ -368,12 +369,16 @@ export function Editor(props: EditorProps) {
         </Show>
       </header>
 
-      <details class="property-inspector-shell">
+      <details class="property-inspector-shell" ref={inspectorShell}>
         <summary>Inspect properties</summary>
         <PropertyInspector
           path={session()?.path() ?? props.path}
           line={cursorPosition()?.line ?? null}
           indexVersion={props.indexVersion ?? 0}
+          onEditInSource={() => {
+            if (inspectorShell) inspectorShell.open = false;
+            view?.focus();
+          }}
           onDiagnostics={(diagnostics) => setPaneDiagnostics(diagnostics)}
           disabled={() => {
             const kind = session()?.status().kind;
