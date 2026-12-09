@@ -1,8 +1,8 @@
 # W1 overlay positioning probe
 
-This probe measures the completion popup paths required by roadmap §8. The
-fixtures use only neutral names. Browser results are local to this machine; a
-platform or engine not run remains unmeasured.
+This probe measures the completion popup paths and command-palette open latency
+required by roadmap §8. The fixtures use only neutral names. Browser results are
+local to this machine; a platform or engine not run remains unmeasured.
 
 ## Results
 
@@ -15,6 +15,7 @@ platform or engine not run remains unmeasured.
 | Native CSS anchor placement | unmeasured because the required `position-area` value is unsupported | unmeasured for the same reason | not run | not run |
 | Internal-link hover preview fallback positioning and dismissal | not run | pass in headless Chrome: one target rectangle read, expected position, popup visible in viewport, Popover open, excerpt rendered, scroll dismissal | not run | not run |
 | Internal-link hover preview native anchor placement | unmeasured | unmeasured: `position-area: block-end span-right` unsupported | not run | not run |
+| Command-palette command-to-open-state latency | not run | measured: median 4 ms, p95 4.1 ms, max 4.1 ms across 30 samples; focus verified | not run | not run |
 
 ## Run details
 
@@ -51,3 +52,8 @@ platform or engine not run remains unmeasured.
   The Popover API opened, the expected excerpt rendered, and a scroll dismissed
   the popup. This does not measure the native anchor path or WKWebView behavior
   for the internal-link preview; those remain unmeasured.
+- In the same local Chrome run, command-palette latency measured the time from
+  invoking the registered opener to the next event-loop task with the dialog
+  open and its input focused. Four warmups preceded 30 samples: median 4 ms,
+  p95 4.1 ms, maximum 4.1 ms. This reports open-state latency, not first paint;
+  palette first-paint timing and other engines remain unmeasured.

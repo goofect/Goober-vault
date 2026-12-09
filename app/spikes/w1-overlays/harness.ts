@@ -1,16 +1,66 @@
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { commands } from "../../src/commands";
+import { CommandPalette } from "../../src/features/commands/CommandPalette";
 import { livePreview, previewHooks } from "../../src/features/editor/livePreview";
 import { linkHoverPreview } from "../../src/features/editor/linkHoverPreview";
 import { obsidianMarkdown } from "../../src/features/editor/markdownSyntax";
 import "../../src/styles/index.css";
+import { render } from "solid-js/web";
 
 const wait = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
+
+async function measurePaletteOpenLatency() {
+  const root = document.createElement("div");
+  document.body.append(root);
+  const dispose = render(() => CommandPalette(), root);
+  const open = commands.find((command) => command.id === "palette.open");
+  if (!open) throw new Error("command palette opener is not registered");
+  const dialog = root.querySelector<HTMLDialogElement>("dialog")!;
+  const input = root.querySelector<HTMLInputElement>("input")!;
+  const samples: number[] = [];
+  try {
+    for (let index = 0; index < 4; index++) {
+      open.run();
+      dialog.close();
+      await wait(20);
+    }
+    for (let index = 0; index < 30; index++) {
+      const started = performance.now();
+      open.run();
+      if (!dialog.open || document.activeElement !== input) {
+        throw new Error("command palette did not open with input focus");
+      }
+      await wait(0);
+      samples.push(performance.now() - started);
+      dialog.close();
+      await wait(20);
+    }
+  } finally {
+    dispose();
+    root.remove();
+  }
+  const sorted = [...samples].sort((left, right) => left - right);
+  const median = (sorted[14]! + sorted[15]!) / 2;
+  const p95 = sorted[Math.ceil(sorted.length * 0.95) - 1]!;
+  return {
+    status: "measured",
+    browser: navigator.userAgent,
+    measure: "command to next task with dialog open and input focused; first paint is not measured",
+    warmups: 4,
+    samples: sorted.length,
+    focus_verified: true,
+    median_ms: Math.round(median * 10_000) / 10_000,
+    p95_ms: Math.round(p95 * 10_000) / 10_000,
+    max_ms: Math.round(sorted.at(-1)! * 10_000) / 10_000,
+  };
+}
 
 async function run() {
   const stage = document.querySelector<HTMLElement>("#stage")!;
   const resultElement = document.querySelector<HTMLElement>("#result")!;
+  const paletteLatency = await measurePaletteOpenLatency();
   let embedCalls = 0;
   const view = new EditorView({
     parent: stage,
@@ -90,6 +140,7 @@ async function run() {
       status: "measured",
       pass: visible && insideViewport && placementMatches && anchorRectReads === (anchorSupported ? 0 : 1)
         && embedCalls === 1 && containsPreviewExcerpt && (!popoverApi || popoverOpen === true) && closesOnScroll,
+      command_palette_open_latency: paletteLatency,
       browser: navigator.userAgent,
       anchor_support: anchorSupported,
       anchor_support_checks: anchorSupport,
