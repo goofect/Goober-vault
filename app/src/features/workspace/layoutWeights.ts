@@ -1,0 +1,191 @@
+import type { SerializedDockview } from "dockview";
+import type { LayoutDiagnostic, LayoutDocument, LayoutNode } from "../../host";
+import { normalizeWeights } from "./splitWeights";
+
+type RuntimeNode = { type: string; size?: number; data?: unknown };
+type RuntimeBranch = RuntimeNode & { type: "branch"; data: RuntimeNode[] };
+
+export type LayoutWeightCapture =
+  | { ok: true; changed: boolean; raw: unknown }
+  | { ok: false; diagnostic: LayoutDiagnostic };
+
+function diagnostic(path: string, code: string, message: string): LayoutDiagnostic {
+  return { path, code, message };
+}
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
+}
+
+function branch(value: unknown): RuntimeBranch | undefined {
+  const candidate = record(value);
+  if (candidate?.type !== "branch" || !Array.isArray(candidate.data)) return undefined;
+  return candidate as RuntimeBranch;
+}
+
+function sameTopology(expectedValue: unknown, actualValue: unknown): boolean {
+  const expected = record(expectedValue);
+  const actual = record(actualValue);
+  if (!expected || !actual || expected.type !== actual.type) return false;
+  if (expected.type === "branch") {
+    const expectedChildren = expected.data;
+    const actualChildren = actual.data;
+    if (!Array.isArray(expectedChildren) || !Array.isArray(actualChildren) || expectedChildren.length !== actualChildren.length) return false;
+    return expectedChildren.every((child, index) => sameTopology(child, actualChildren[index]));
+  }
+  if (expected.type !== "leaf") return false;
+  const expectedData = record(expected.data);
+  const actualData = record(actual.data);
+  if (!expectedData || !actualData || expectedData.id !== actualData.id) return false;
+  const expectedViews = expectedData.views;
+  const actualViews = actualData.views;
+  if (!Array.isArray(expectedViews) || !Array.isArray(actualViews)) return false;
+  return expectedViews.length === actualViews.length &&
+    expectedViews.every((view, index) => view === actualViews[index]);
+}
+
+function flattenedCount(node: LayoutNode, direction: "row" | "column"): number {
+  if (node.node_type !== "split" || node.direction !== direction) return 1;
+  return node.children.reduce((count, child) => count + flattenedCount(child.node, direction), 0);
+}
+
+function declaredWeights(node: Extract<LayoutNode, { node_type: "split" }>): number[] | undefined {
+  if (node.children.length === 1) return [1];
+  if (node.children.length < 2) return undefined;
+  const missing = node.children.filter((child) => child.weight === null).length;
+  if (missing === node.children.length) return node.children.map(() => 1 / node.children.length);
+  if (missing > 0) return undefined;
+  const weights = node.children.map((child) => child.weight);
+  if (weights.some((weight) => typeof weight !== "number" || !Number.isFinite(weight) || weight <= 0)) {
+    return undefined;
+  }
+  return normalizeWeights(weights as number[]);
+}
+
+type CaptureContext = { changed: boolean };
+
+function captureSplit(
+  node: Extract<LayoutNode, { node_type: "split" }>,
+  rawNode: Record<string, unknown>,
+  runtime: unknown,
+  startIndex: number,
+  path: string,
+  context: CaptureContext,
+): LayoutDiagnostic | undefined {
+  const runtimeBranch = branch(runtime);
+  if (!runtimeBranch) {
+    return diagnostic(path, "layout_snapshot_mismatch", "The resized split no longer matches the declared layout tree.");
+  }
+  const rawChildren = rawNode.children;
+  if (!Array.isArray(rawChildren) || rawChildren.length !== node.children.length) {
+    return diagnostic(path, "layout_raw_mismatch", "The retained layout data no longer matches the parsed split.");
+  }
+
+  const spans: number[] = [];
+  let totalSpan = 0;
+  for (const child of node.children) {
+    const span = flattenedCount(child.node, node.direction);
+    if (span < 1) {
+      return diagnostic(path, "layout_split_empty", "An empty split cannot save resized weights.");
+    }
+    spans.push(span);
+    totalSpan += span;
+  }
+  if (startIndex < 0 || startIndex + totalSpan > runtimeBranch.data.length) {
+    return diagnostic(path, "layout_snapshot_mismatch", "The resized split no longer matches the declared layout tree.");
+  }
+
+  const segments: RuntimeNode[][] = [];
+  let offset = startIndex;
+  const sizes: number[] = [];
+  for (const span of spans) {
+    const segment = runtimeBranch.data.slice(offset, offset + span);
+    if (segment.length !== span || segment.some((child) => !Number.isFinite(child.size) || (child.size ?? 0) <= 0)) {
+      return diagnostic(path, "layout_snapshot_size_invalid", "A split with a zero or invalid size cannot update declared weights.");
+    }
+    segments.push(segment);
+    sizes.push(segment.reduce((sum, child) => sum + (child.size as number), 0));
+    offset += span;
+  }
+
+  const currentWeights = declaredWeights(node);
+  if (!currentWeights) {
+    return diagnostic(path, "layout_weight_decision_required", "This split's invalid weights need a rule before they can be saved.");
+  }
+  if (node.children.length > 1) {
+    const liveWeights = normalizeWeights(sizes);
+    const totalSize = sizes.reduce((sum, size) => sum + size, 0);
+    const onePixel = 1 / totalSize;
+    const wasResized = liveWeights.some((weight, index) => Math.abs(weight - currentWeights[index]) > onePixel + Number.EPSILON);
+    if (wasResized) {
+      for (const [index, child] of rawChildren.entries()) {
+        const rawChild = record(child);
+        if (!rawChild) return diagnostic(`${path}/children/${index}`, "layout_raw_mismatch", "The retained layout child is invalid.");
+        rawChild.weight = liveWeights[index];
+      }
+      context.changed = true;
+    }
+  }
+
+  offset = startIndex;
+  for (const [index, child] of node.children.entries()) {
+    if (child.node.node_type !== "split") {
+      offset += spans[index];
+      continue;
+    }
+    const rawChild = record(rawChildren[index]);
+    const rawNested = rawChild && record(rawChild.node);
+    if (!rawNested) {
+      return diagnostic(`${path}/children/${index}/node`, "layout_raw_mismatch", "The retained nested layout node is invalid.");
+    }
+    const nestedPath = `${path}/children/${index}/node`;
+    const nestedRuntime = child.node.direction === node.direction ? runtimeBranch : segments[index][0];
+    const nestedStart = child.node.direction === node.direction ? offset : 0;
+    const nestedError = captureSplit(child.node, rawNested, nestedRuntime, nestedStart, nestedPath, context);
+    if (nestedError) return nestedError;
+    offset += spans[index];
+  }
+}
+
+/** Captures user-resized Dockview proportions into the retained D81 JSON tree. */
+export function captureLayoutWeights(
+  document: LayoutDocument,
+  expected: SerializedDockview,
+  snapshot: SerializedDockview,
+): LayoutWeightCapture {
+  if (document.read_only) {
+    return { ok: false, diagnostic: diagnostic("/", "layout_read_only", "A newer layout format cannot be rewritten.") };
+  }
+  if (expected.grid.orientation !== snapshot.grid.orientation || !sameTopology(expected.grid.root, snapshot.grid.root)) {
+    return {
+      ok: false,
+      diagnostic: diagnostic("/root", "layout_snapshot_mismatch", "The workspace structure changed while split sizes were being captured."),
+    };
+  }
+  if (document.spec.root.node_type !== "split") {
+    return { ok: true, changed: false, raw: document.raw };
+  }
+
+  const raw = record(document.raw);
+  const rawRoot = raw && record(raw.root);
+  if (!rawRoot) {
+    return { ok: false, diagnostic: diagnostic("/root", "layout_raw_mismatch", "The retained layout root is invalid.") };
+  }
+  let copied: unknown;
+  try {
+    copied = JSON.parse(JSON.stringify(document.raw)) as unknown;
+  } catch {
+    return { ok: false, diagnostic: diagnostic("/", "layout_raw_mismatch", "The retained layout data cannot be copied safely.") };
+  }
+  const copiedRoot = record(record(copied)?.root);
+  if (!copiedRoot) {
+    return { ok: false, diagnostic: diagnostic("/root", "layout_raw_mismatch", "The retained layout root is invalid.") };
+  }
+
+  const context = { changed: false };
+  const error = captureSplit(document.spec.root, copiedRoot, snapshot.grid.root, 0, "/root", context);
+  if (error) return { ok: false, diagnostic: error };
+  return { ok: true, changed: context.changed, raw: context.changed ? copied : document.raw };
+}
