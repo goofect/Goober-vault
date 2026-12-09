@@ -68,6 +68,17 @@ assumed. See the relevant ledger for each result.
 
 ## W1 implementation question
 
+- **Serialized recursive layout shape in §8:** the roadmap requires split nodes
+  with direction and relative child weights, tab nodes holding panels, and
+  panels with kind, source, and scope, but does not define the JSON member names
+  or split-child representation. The Workbench names are proposals under D73.
+  Options: (A) add a minimal format using `type`, `children`, `weight`, and
+  `panels`; (B) use `split`/`tabs` as node keys with panel arrays; (C) defer
+  serialization and layout restore until the persisted shape is decided.
+  Recommendation: A, since it maps the roadmap terms directly and can be
+  versioned before any data ships. Keep recursive layout loading and saving
+  unimplemented until this format is approved.
+
 - **Array item controls in §5.3:** the inspector response carries a collection
   value type but omits array item type and item enum details; schema parsing
   records relation presence without distinguishing a scalar link from a
