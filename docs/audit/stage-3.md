@@ -35,12 +35,11 @@ The in-repo Rust cache/view oracle, `index::tests::ancestry_and_effective_proper
 
 ## Check results
 
-- `cargo fmt --all -- --check`: passed after the latest Rust changes.
-- `node tools/work.mjs check`: passed after commit `b047d74` (286 Rust tests),
-  including relation-cache and schema-condition tests, the Stage 3 relation-cache
-  benchmark integration, and the Appendix A oracle.
-- Workspace clippy with warnings denied, frontend typecheck, native WASM tests,
-  the WASM runtime test, and 209 UI tests across 23 files passed.
+- On 2026-12-09 after commit `bbc3326`, `cargo fmt --all -- --check` and
+  `node tools/work.mjs check --budget` passed: 301 Rust tests, relation-cache
+  and schema-condition tests, the Stage 3 relation-cache benchmark integration,
+  clippy, frontend typecheck, native and runtime WASM tests, 223 UI tests, and
+  the bundle budget. The Appendix A oracle passed.
 - Cross-platform Stage 4 editor/provider checks remain unmeasured as listed
   above; those results are not inferred from this macOS run.
 
