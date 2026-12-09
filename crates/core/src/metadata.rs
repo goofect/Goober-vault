@@ -2647,9 +2647,16 @@ pub enum PropertyPatch {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct PropertyPatchEntry {
     pub key: String,
-    pub add: bool,
-    #[ts(type = "unknown")]
-    pub value: Value,
+    pub operation: PropertyPatchOperation,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum PropertyPatchOperation {
+    Set(#[ts(type = "unknown")] Value),
+    Add(#[ts(type = "unknown")] Value),
+    SetListItem(ListItemPatch),
+    RemoveListItem(usize),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -3889,20 +3896,24 @@ fn patch_source(
                 "a property batch must contain file-level edits".into(),
             ));
         }
-        let mut seen = HashSet::new();
         let mut current = source.to_string();
         for entry in entries {
-            if entry.key.trim().is_empty() || !seen.insert(entry.key.to_ascii_lowercase()) {
-                return Err(Error::UnsafePatch(
-                    "a property batch contains an empty or repeated key".into(),
-                ));
-            }
             let analysis = analyze(&current);
             let metadata = extract_properties(&current, &analysis, block_ids);
-            let operation = if entry.add {
-                PropertyPatch::Add(entry.value.clone())
-            } else {
-                PropertyPatch::Set(entry.value.clone())
+            if entry.key.trim().is_empty() {
+                return Err(Error::UnsafePatch(
+                    "a property batch contains an empty key".into(),
+                ));
+            }
+            let operation = match &entry.operation {
+                PropertyPatchOperation::Set(value) => PropertyPatch::Set(value.clone()),
+                PropertyPatchOperation::Add(value) => PropertyPatch::Add(value.clone()),
+                PropertyPatchOperation::SetListItem(item) => {
+                    PropertyPatch::SetListItem(item.clone())
+                }
+                PropertyPatchOperation::RemoveListItem(index) => {
+                    PropertyPatch::RemoveListItem(*index)
+                }
             };
             current = patch_source(
                 &current, &analysis, block_ids, &metadata, target, &entry.key, &operation,
@@ -4414,12 +4425,9 @@ fn prepare_property_patch_source(
                 "a property batch must contain file-level edits".into(),
             ));
         }
-        let mut seen = HashSet::new();
-        if entries.iter().any(|entry| {
-            entry.key.trim().is_empty() || !seen.insert(entry.key.to_ascii_lowercase())
-        }) {
+        if entries.iter().any(|entry| entry.key.trim().is_empty()) {
             return Err(Error::UnsafePatch(
-                "a property batch contains an empty or repeated key".into(),
+                "a property batch contains an empty key".into(),
             ));
         }
     }
@@ -4703,13 +4711,11 @@ mod tests {
             PropertyPatch::Batch(vec![
                 PropertyPatchEntry {
                     key: "status".into(),
-                    add: false,
-                    value: Value::String("Bravo".into()),
+                    operation: PropertyPatchOperation::Set(Value::String("Bravo".into())),
                 },
                 PropertyPatchEntry {
                     key: "owner".into(),
-                    add: true,
-                    value: Value::String("Alpha".into()),
+                    operation: PropertyPatchOperation::Add(Value::String("Alpha".into())),
                 },
             ]),
         )
@@ -4725,17 +4731,50 @@ mod tests {
             PropertyPatch::Batch(vec![
                 PropertyPatchEntry {
                     key: "owner".into(),
-                    add: true,
-                    value: Value::String("Alpha".into()),
+                    operation: PropertyPatchOperation::Add(Value::String("Alpha".into())),
                 },
                 PropertyPatchEntry {
                     key: "status".into(),
-                    add: true,
-                    value: Value::String("Bravo".into()),
+                    operation: PropertyPatchOperation::Add(Value::String("Bravo".into())),
                 },
             ]),
         );
         assert!(rejected.is_err(), "a failing entry rejects the whole batch");
+    }
+
+    #[test]
+    fn property_batch_preserves_untouched_list_item_text() {
+        let source = "---\nentries:\n  - first # keep first\n  - untouched # keep this\n  - removed\n---\nBody\n";
+        let output = patched(
+            source,
+            "",
+            PropertyPatch::Batch(vec![
+                PropertyPatchEntry {
+                    key: "entries".into(),
+                    operation: PropertyPatchOperation::SetListItem(ListItemPatch {
+                        index: 0,
+                        value: Value::String("changed".into()),
+                    }),
+                },
+                PropertyPatchEntry {
+                    key: "entries".into(),
+                    operation: PropertyPatchOperation::SetListItem(ListItemPatch {
+                        index: 3,
+                        value: Value::String("added".into()),
+                    }),
+                },
+                PropertyPatchEntry {
+                    key: "entries".into(),
+                    operation: PropertyPatchOperation::RemoveListItem(2),
+                },
+            ]),
+        )
+        .unwrap();
+
+        assert_eq!(
+            output,
+            "---\nentries:\n  - changed # keep first\n  - untouched # keep this\n  - added\n---\nBody\n"
+        );
     }
 
     fn front_matter(note: &str) -> Yaml {
@@ -6254,13 +6293,11 @@ mod tests {
         let patch = PropertyPatch::Batch(vec![
             PropertyPatchEntry {
                 key: "status".into(),
-                add: false,
-                value: Value::String("Bravo".into()),
+                operation: PropertyPatchOperation::Set(Value::String("Bravo".into())),
             },
             PropertyPatchEntry {
                 key: "owner".into(),
-                add: true,
-                value: Value::String("Alpha".into()),
+                operation: PropertyPatchOperation::Add(Value::String("Alpha".into())),
             },
         ]);
 

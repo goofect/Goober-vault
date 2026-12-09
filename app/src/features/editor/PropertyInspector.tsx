@@ -23,6 +23,8 @@ type DirectInspectorRow = {
   value?: EffectiveProperty;
   slot: boolean;
 };
+type TransitionListItem = { draftKey: string; originalIndex: number | null; value: unknown };
+type TransitionListDraft = { items: TransitionListItem[]; confirmed: boolean; adding: boolean; nextId: number };
 
 function textValue(value: unknown): string {
   if (value == null) return "";
@@ -195,6 +197,7 @@ export function PropertyInspector(props: Props) {
   const [message, setMessage] = createSignal("");
   const [slotDrafts, setSlotDrafts] = createSignal<Record<string, string>>({});
   const [transitionDrafts, setTransitionDrafts] = createSignal<Record<string, string>>({});
+  const [transitionListDrafts, setTransitionListDrafts] = createSignal<Record<string, TransitionListDraft>>({});
   const [addingListItems, setAddingListItems] = createSignal<Record<string, boolean>>({});
   const [listDraftValues, setListDraftValues] = createSignal<Record<string, string>>({});
   createEffect(on(() => [props.path, props.line] as const, () => {
@@ -202,12 +205,14 @@ export function PropertyInspector(props: Props) {
     setMessage("");
     setSlotDrafts({});
     setTransitionDrafts({});
+    setTransitionListDrafts({});
     setAddingListItems({});
     setListDraftValues({});
   }));
   createEffect(on(selectedTarget, () => {
     setSlotDrafts({});
     setTransitionDrafts({});
+    setTransitionListDrafts({});
     setAddingListItems({});
     setListDraftValues({});
   }));
@@ -224,6 +229,7 @@ export function PropertyInspector(props: Props) {
   createEffect(on(data, (snapshot) => {
     if (!snapshot) return;
     setTransitionDrafts({});
+    setTransitionListDrafts({});
     const valuedKeys = new Set(snapshot.properties
       .filter((property) => property.value !== null && property.value !== undefined)
       .map((property) => property.key));
@@ -273,15 +279,195 @@ export function PropertyInspector(props: Props) {
   };
   const transitionDraftKey = (transition: PropertyInspectorData["transitions"][number], key: string) =>
     `${JSON.stringify([transition.schema_id, transition.field, transition.from, transition.to])}:${key}`;
-  function transitionInputControl(
+  function transitionListDraft(
     transition: PropertyInspectorData["transitions"][number],
     field: PropertyInspectorData["fields"][number],
+    snapshot: PropertyInspectorData,
+  ): TransitionListDraft {
+    const id = transitionDraftKey(transition, field.key);
+    const existing = transitionListDrafts()[id];
+    if (existing) return existing;
+    const property = snapshot.properties.find((item) => item.key === field.key);
+    const values = property && directAt(property, snapshot.target) && Array.isArray(property.value)
+      ? property.value
+      : [];
+    return {
+      items: values.map((value, index) => ({ draftKey: `${id}:original:${index}`, originalIndex: index, value })),
+      confirmed: false,
+      adding: false,
+      nextId: 0,
+    };
+  }
+  function updateTransitionListDraft(
+    transition: PropertyInspectorData["transitions"][number],
+    field: PropertyInspectorData["fields"][number],
+    snapshot: PropertyInspectorData,
+    update: (draft: TransitionListDraft) => TransitionListDraft,
   ) {
+    const id = transitionDraftKey(transition, field.key);
+    const initial = transitionListDraft(transition, field, snapshot);
+    setTransitionListDrafts((drafts) => ({ ...drafts, [id]: update(drafts[id] ?? initial) }));
+  }
+  function transitionListOperations(
+    transition: PropertyInspectorData["transitions"][number],
+    field: PropertyInspectorData["fields"][number],
+    snapshot: PropertyInspectorData,
+  ): PropertyPatchEntry[] | undefined {
+    const draft = transitionListDraft(transition, field, snapshot);
+    if (!draft.confirmed) return undefined;
+    const property = snapshot.properties.find((item) => item.key === field.key);
+    const direct = property && directAt(property, snapshot.target);
+    if (!direct) {
+      return [{
+        key: field.key,
+        operation: { kind: "add", value: draft.items.map((item) => item.value) },
+      }];
+    }
+    if (!Array.isArray(property.value)) return undefined;
+    const originalLength = property.value.length;
+    const keptOriginal = new Set(draft.items
+      .flatMap((item) => item.originalIndex === null ? [] : [item.originalIndex]));
+    const entries: PropertyPatchEntry[] = [];
+    for (const item of draft.items) {
+      if (item.originalIndex !== null) {
+        entries.push({
+          key: field.key,
+          operation: {
+            kind: "set_list_item",
+            value: { index: item.originalIndex, value: item.value },
+          },
+        });
+      }
+    }
+    let nextIndex = originalLength;
+    for (const item of draft.items.filter((candidate) => candidate.originalIndex === null)) {
+      entries.push({
+        key: field.key,
+        operation: {
+          kind: "set_list_item",
+          value: { index: nextIndex, value: item.value },
+        },
+      });
+      nextIndex += 1;
+    }
+    const removed = Array.from({ length: originalLength }, (_, index) => index)
+      .filter((index) => !keptOriginal.has(index))
+      .sort((left, right) => right - left);
+    for (const index of removed) {
+      entries.push({ key: field.key, operation: { kind: "remove_list_item", value: index } });
+    }
+    return entries;
+  }
+  function TransitionListInput(componentProps: {
+    transition: PropertyInspectorData["transitions"][number];
+    field: PropertyInspectorData["fields"][number];
+    snapshot: PropertyInspectorData;
+  }) {
+    const { transition, field, snapshot } = componentProps;
+    const spec = listItemControlSpec(field);
+    if (!spec) {
+      return (
+        <div class="property-inspector-list-readonly">
+          <span>This list item schema cannot be edited here.</span>
+          <button type="button" class="property-inspector-transfer" onClick={() => props.onEditInSource?.()}>Edit in source</button>
+        </div>
+      );
+    }
+    const id = transitionDraftKey(transition, field.key);
+    const draft = () => transitionListDraft(transition, field, snapshot);
+    const pendingKey = `${id}:pending:${draft().nextId}`;
+    return (
+      <div class="property-inspector-list-editor" aria-label={`${field.key} transition list items`}>
+        <For each={draft().items}>{(item, index) => (
+          <div class="property-inspector-list-item">
+            {listItemControl(
+              field,
+              spec,
+              item.value,
+              item.originalIndex ?? index(),
+              false,
+              async (value) => {
+                updateTransitionListDraft(transition, field, snapshot, (current) => ({
+                  ...current,
+                  confirmed: true,
+                  items: current.items.map((candidate) => candidate.draftKey === item.draftKey
+                    ? { ...candidate, value }
+                    : candidate),
+                }));
+                return true;
+              },
+              item.draftKey,
+            )}
+            <button
+              type="button"
+              class="property-inspector-remove-item"
+              aria-label={`Remove ${field.key} transition input item ${index() + 1}`}
+              onClick={() => {
+                updateTransitionListDraft(transition, field, snapshot, (current) => ({
+                  ...current,
+                  confirmed: true,
+                  items: current.items.filter((candidate) => candidate.draftKey !== item.draftKey),
+                }));
+                setListDraftValues((values) => Object.fromEntries(
+                  Object.entries(values).filter(([key]) => key !== item.draftKey && !key.startsWith(`${item.draftKey}:`)),
+                ));
+              }}
+            >Remove</button>
+          </div>
+        )}</For>
+        <Show when={draft().adding}>
+          {listItemControl(
+            field,
+            spec,
+            null,
+            draft().items.length,
+            true,
+            async (value) => {
+              updateTransitionListDraft(transition, field, snapshot, (current) => ({
+                ...current,
+                confirmed: true,
+                adding: false,
+                nextId: current.nextId + 1,
+                items: [...current.items, {
+                  draftKey: `${id}:new:${current.nextId}`,
+                  originalIndex: null,
+                  value,
+                }],
+              }));
+              return true;
+            },
+            pendingKey,
+            () => setListDraftValues((values) => Object.fromEntries(
+              Object.entries(values).filter(([key]) => key !== pendingKey),
+            )),
+          )}
+        </Show>
+        <button
+          type="button"
+          class="property-inspector-add-item"
+          onClick={() => updateTransitionListDraft(transition, field, snapshot, (current) => ({ ...current, adding: true }))}
+        >Add item</button>
+        <Show when={!draft().confirmed}>
+          <button
+            type="button"
+            class="property-inspector-transfer"
+            onClick={() => updateTransitionListDraft(transition, field, snapshot, (current) => ({ ...current, confirmed: true }))}
+          >{draft().items.length > 0 ? "Use this list" : "Use empty list"}</button>
+        </Show>
+      </div>
+    );
+  }
+  function TransitionInputControl(componentProps: {
+    transition: PropertyInspectorData["transitions"][number];
+    field: PropertyInspectorData["fields"][number];
+    snapshot: PropertyInspectorData;
+  }) {
+    const { transition, field, snapshot } = componentProps;
     const id = transitionDraftKey(transition, field.key);
     const draft = () => transitionDrafts()[id] ?? "";
     const disabled = props.disabled() || busy();
     if (field.value_type === "list") {
-      return <span class="property-inspector-muted">A list input control is not available here.</span>;
+      return <TransitionListInput transition={transition} field={field} snapshot={snapshot} />;
     }
     if (field.value_type === "enum" && field.enum_values.length === 0) {
       return <span class="property-inspector-muted">This enum has no available choices.</span>;
@@ -386,7 +572,16 @@ export function PropertyInspector(props: Props) {
       if (field.placement === "inline") return `${key} cannot be written at file scope with its declared placement.`;
       const property = snapshot.properties.find((item) => item.key === key);
       if (property?.conflicted) return `Resolve the conflict on ${key} before applying this transition.`;
-      if (field.value_type === "list") return `${key} needs a list input control that is not available here.`;
+      if (field.value_type === "list") {
+        const spec = listItemControlSpec(field);
+        if (!spec) return `${key} has a list item schema that cannot be edited here.`;
+        if (property && directAt(property, snapshot.target)
+          && (!Array.isArray(property.value) || property.value.some((item) => !listItemMatches(spec, item)))) {
+          return `${key} has list values that cannot be edited with its declared item schema.`;
+        }
+        if (!transitionListDraft(transition, field, snapshot).confirmed) return `Review and confirm a value for ${key}.`;
+        continue;
+      }
       if (field.value_type === "enum" && field.enum_values.length === 0) return `${key} has no declared choices to collect.`;
       if (transitionInputValue(transition, field) === undefined) return `Enter a value for ${key}.`;
     }
@@ -459,16 +654,28 @@ export function PropertyInspector(props: Props) {
       if (transitionIssue(transition, snapshot)) return;
       const entries: PropertyPatchEntry[] = [{
         key: field.key,
-        add: !current || !directAt(current, snapshot.target),
-        value: transition.to,
+        operation: !current || !directAt(current, snapshot.target)
+          ? { kind: "add", value: transition.to }
+          : { kind: "set", value: transition.to },
       }];
       for (const key of transition.require_input) {
         const input = snapshot.fields.find((item) => item.key === key);
         if (!input) return;
+        if (input.value_type === "list") {
+          const operations = transitionListOperations(transition, input, snapshot);
+          if (!operations) return;
+          entries.push(...operations);
+          continue;
+        }
         const property = snapshot.properties.find((item) => item.key === key);
         const value = transitionInputValue(transition, input);
         if (value === undefined) return;
-        entries.push({ key, add: !property || !directAt(property, snapshot.target), value });
+        entries.push({
+          key,
+          operation: !property || !directAt(property, snapshot.target)
+            ? { kind: "add", value }
+            : { kind: "set", value },
+        });
       }
       setBusy(true);
       setMessage("");
@@ -729,10 +936,17 @@ export function PropertyInspector(props: Props) {
     index: number,
     draft: boolean,
     commit: (value: unknown) => Promise<boolean>,
+    draftKeyPrefix?: string,
+    onDraftSaved?: () => void,
   ) {
-    const label = `${field.key} item ${index + 1}`;
+    const label = `${field.key}${draftKeyPrefix ? " transition input" : ""} item ${index + 1}`;
     const disabled = () => props.disabled() || busy() || field.storage === "app" && data()?.properties.find((property) => property.key === field.key)?.conflicted === true;
-    const valueKey = `${field.key}:${index}`;
+    const valueKey = draftKeyPrefix ?? `${field.key}:${index}`;
+    const finishDraft = (saved: boolean) => {
+      if (!saved || !draft) return;
+      if (onDraftSaved) onDraftSaved();
+      else setAddingListItems((values) => ({ ...values, [field.key]: false }));
+    };
     const currentText = () => listDraftValues()[valueKey] ?? (draft ? "" : textValue(item));
     const input = (event: InputEvent & { currentTarget: HTMLInputElement }) => {
       setListDraftValues((values) => ({ ...values, [valueKey]: event.currentTarget.value }));
@@ -742,9 +956,7 @@ export function PropertyInspector(props: Props) {
       const next: unknown = spec.kind === "number" || spec.kind === "integer" ? Number(raw) : raw;
       if (!listItemMatches(spec, next)) return;
       if (!draft && JSON.stringify(next) === JSON.stringify(item)) return;
-      void commit(next).then((saved) => {
-        if (saved && draft) setAddingListItems((values) => ({ ...values, [field.key]: false }));
-      });
+      void commit(next).then(finishDraft);
     };
     const enter = (event: KeyboardEvent & { currentTarget: HTMLInputElement }) => {
       if (event.key === "Enter") {
@@ -765,9 +977,7 @@ export function PropertyInspector(props: Props) {
             const selected = Number(event.currentTarget.value);
             const next = spec.enumValues?.[selected];
             if (event.currentTarget.value === "" || next === undefined) return;
-            void commit(next).then((saved) => {
-              if (saved && draft) setAddingListItems((values) => ({ ...values, [field.key]: false }));
-            });
+            void commit(next).then(finishDraft);
           }}
         >
           <Show when={draft}><option value="">Choose…</option></Show>
@@ -787,9 +997,7 @@ export function PropertyInspector(props: Props) {
             disabled={disabled()}
             onChange={(event) => {
               if (event.currentTarget.value === "") return;
-              void commit(event.currentTarget.value === "true").then((saved) => {
-                if (saved) setAddingListItems((values) => ({ ...values, [field.key]: false }));
-              });
+              void commit(event.currentTarget.value === "true").then(finishDraft);
             }}
           >
             <option value="">Choose…</option>
@@ -817,12 +1025,10 @@ export function PropertyInspector(props: Props) {
           field={field.key}
           value={draft ? "" : typeof item === "string" ? item : ""}
           label={label}
-          inputId={`property-link-${field.key.replace(/[^a-zA-Z0-9_-]/g, "-")}-${index}`}
+          inputId={`property-link-${field.key.replace(/[^a-zA-Z0-9_-]/g, "-")}-${(draftKeyPrefix ?? String(index)).replace(/[^a-zA-Z0-9_-]/g, "-")}`}
           disabled={disabled()}
           onChoose={(next) => {
-            void commit(next).then((saved) => {
-              if (saved && draft) setAddingListItems((values) => ({ ...values, [field.key]: false }));
-            });
+            void commit(next).then(finishDraft);
           }}
         />
       );
@@ -1089,7 +1295,7 @@ export function PropertyInspector(props: Props) {
                       return field ? (
                         <label class="property-inspector-transition-input">
                           <span>{field.key}</span>
-                          {transitionInputControl(transition, field)}
+                          <TransitionInputControl transition={transition} field={field} snapshot={snapshot()} />
                         </label>
                       ) : null;
                     }}</For>
