@@ -332,6 +332,9 @@
   .query-tree-field-name { @apply shrink-0 text-label text-fg-muted; }
   .query-tree-field > span:last-child { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap; }
   .query-tree-empty { @apply m-3 text-fg-muted; }
+  .layout-placeholder { @apply flex h-full min-h-0 flex-col justify-center p-4 text-fg-muted; }
+  .layout-placeholder h2 { @apply m-0 mb-2 font-semibold text-fg; }
+  .layout-placeholder p { @apply m-0; }
   .saved-view-panel-host { @apply flex h-full min-h-0 min-w-0 flex-col overflow-hidden; }
   .saved-view-panel { @apply flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden; }
   .saved-view-panel-host > p { @apply m-3 text-fg-muted; }

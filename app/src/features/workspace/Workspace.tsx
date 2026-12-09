@@ -50,6 +50,17 @@ function panelContent(name: string) {
             ? <RecordPanel />
             : <p role="status">This record panel source or scope is not available yet.</p>;
         }
+        if (name === "layout-placeholder") {
+          const message = typeof params?.message === "string"
+            ? params.message
+            : "This layout entry cannot be displayed.";
+          return (
+            <section class="layout-placeholder" aria-label="Unavailable panel">
+              <h2>Unavailable panel</h2>
+              <p role="status">{message}</p>
+            </section>
+          );
+        }
         if (name === "view") {
           const panel = params && typeof params === "object"
             ? params as { source?: unknown; scope?: unknown }
