@@ -31,8 +31,12 @@ pub struct SnapshotDraft {
 /// Reads the drafts in a backup snapshot. The snapshot is copied to a temporary file
 /// first, so opening it never writes journal files into the backup folder.
 pub fn read_snapshot(snapshot: &Path) -> HostResult<Vec<SnapshotDraft>> {
+    notes_core::index::ensure_supported_sqlite_version().map_err(core_storage_error)?;
     let copy = TempCopy::new(snapshot)?;
     let connection = Connection::open(&copy.0).map_err(storage_error)?;
+    connection
+        .execute_batch("PRAGMA query_only = ON;")
+        .map_err(storage_error)?;
     let mut statement = connection
         .prepare("SELECT path, text, updated_at FROM drafts ORDER BY path")
         .map_err(storage_error)?;
@@ -86,6 +90,7 @@ pub struct DraftStore {
 
 impl DraftStore {
     pub fn open(path: &Path) -> HostResult<DraftStore> {
+        notes_core::index::ensure_supported_sqlite_version().map_err(core_storage_error)?;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|error| HostError {
                 code: "storage",
@@ -98,6 +103,9 @@ impl DraftStore {
             .execute_batch(
                 "PRAGMA journal_mode = WAL;
                  PRAGMA synchronous = FULL;
+                 PRAGMA foreign_keys = ON;
+                 PRAGMA busy_timeout = 2000;
+                 PRAGMA journal_size_limit = 67108864;
                  CREATE TABLE IF NOT EXISTS drafts (
                    path TEXT PRIMARY KEY NOT NULL,
                    text TEXT NOT NULL,
@@ -216,11 +224,47 @@ fn storage_error(error: rusqlite::Error) -> HostError {
     }
 }
 
+fn core_storage_error(error: notes_core::Error) -> HostError {
+    HostError {
+        code: "storage",
+        message: format!("The linked SQLite version is not supported: {error}"),
+    }
+}
+
 use rusqlite::OptionalExtension;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn draft_store_uses_the_supported_sqlite_floor_and_safe_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = DraftStore::open(&dir.path().join("drafts.sqlite")).unwrap();
+        let connection = store.connection.lock().unwrap();
+        let journal_mode: String = connection
+            .pragma_query_value(None, "journal_mode", |row| row.get(0))
+            .unwrap();
+        let synchronous: i64 = connection
+            .pragma_query_value(None, "synchronous", |row| row.get(0))
+            .unwrap();
+        let foreign_keys: i64 = connection
+            .pragma_query_value(None, "foreign_keys", |row| row.get(0))
+            .unwrap();
+        let busy_timeout: i64 = connection
+            .pragma_query_value(None, "busy_timeout", |row| row.get(0))
+            .unwrap();
+        let journal_size_limit: i64 = connection
+            .pragma_query_value(None, "journal_size_limit", |row| row.get(0))
+            .unwrap();
+
+        assert!(notes_core::index::ensure_supported_sqlite_version().is_ok());
+        assert_eq!(journal_mode.to_ascii_lowercase(), "wal");
+        assert_eq!(synchronous, 2, "FULL");
+        assert_eq!(foreign_keys, 1);
+        assert_eq!(busy_timeout, 2000);
+        assert_eq!(journal_size_limit, 64 * 1024 * 1024);
+    }
 
     #[test]
     fn restoring_a_snapshot_adds_missing_drafts_and_keeps_local_ones() {
