@@ -38,6 +38,63 @@ const snapshot = {
   ],
   diagnostics: [],
 };
+const fileTarget = { scope: "file" } as const;
+const transitionSnapshot = {
+  ...snapshot,
+  target: fileTarget,
+  breadcrumb: [{ target: fileTarget, label: "item.md" }],
+  fields: [{
+    key: "status",
+    value_type: "enum",
+    enum_values: ["Alpha", "Bravo"],
+    minimum: null,
+    maximum: null,
+    storage: "markdown",
+    placement: "frontmatter",
+    widget: null,
+    computed: false,
+  }, {
+    key: "owner",
+    value_type: "text",
+    enum_values: [],
+    minimum: null,
+    maximum: null,
+    storage: "markdown",
+    placement: "frontmatter",
+    widget: null,
+    computed: false,
+  }, {
+    key: "group",
+    value_type: "enum",
+    enum_values: ["Alpha", "Bravo"],
+    minimum: null,
+    maximum: null,
+    storage: "markdown",
+    placement: "frontmatter",
+    widget: null,
+    computed: false,
+  }],
+  properties: [{
+    key: "status",
+    value_type: "enum",
+    value: "Alpha",
+    source_block_id: null,
+    origin: "line",
+    inheritance_depth: 0,
+    conflicted: false,
+    diagnostics: [],
+  }],
+  transitions: [{
+    schema_id: "schema",
+    field: "status",
+    from: "Alpha",
+    to: "Bravo",
+    enabled: true,
+    guard: null,
+    disabled_reason: null,
+    require_input: [],
+  }],
+};
 
 let root: HTMLDivElement;
 let dispose: (() => void) | undefined;
@@ -174,5 +231,122 @@ describe("PropertyInspector", () => {
     expect(root.querySelector<HTMLInputElement>('[aria-label="field_text"]')!.disabled).toBe(true);
     expect(root.querySelector<HTMLSelectElement>('[aria-label="Add property"]')!.disabled).toBe(true);
     expect(applyMarkdownPatch).not.toHaveBeenCalled();
+  });
+
+  it("applies an enabled transition through the revision-checked patcher", async () => {
+    host.propertyInspector.mockResolvedValue(transitionSnapshot);
+    await mount();
+
+    const action = root.querySelector<HTMLButtonElement>('[aria-label="Set status to Bravo"]')!;
+    expect(action.disabled).toBe(false);
+    action.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(applyMarkdownPatch).toHaveBeenCalledWith(
+      fileTarget,
+      "status",
+      { kind: "set", value: "Bravo" },
+      revision,
+    );
+  });
+
+  it("shows a false transition guard and does not apply the edge", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...transitionSnapshot,
+      transitions: [{
+        ...transitionSnapshot.transitions[0],
+        enabled: false,
+        guard: "owner != null",
+        disabled_reason: "Condition is not met: owner != null",
+      }],
+    });
+    await mount();
+
+    const action = root.querySelector<HTMLButtonElement>('[aria-label="Set status to Bravo"]')!;
+    expect(action.disabled).toBe(true);
+    expect(root.textContent).toContain("Condition is not met: owner != null");
+    action.click();
+    expect(applyMarkdownPatch).not.toHaveBeenCalled();
+  });
+
+  it("keeps a file transition with inline placement disabled", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...transitionSnapshot,
+      fields: [{ ...transitionSnapshot.fields[0], placement: "inline" }],
+    });
+    await mount();
+
+    const action = root.querySelector<HTMLButtonElement>('[aria-label="Set status to Bravo"]')!;
+    expect(action.disabled).toBe(true);
+    expect(root.textContent).toContain("cannot be written at file scope");
+    action.click();
+    expect(applyMarkdownPatch).not.toHaveBeenCalled();
+  });
+
+  it("does not apply an app transition after its value has changed", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...transitionSnapshot,
+      fields: [{ ...transitionSnapshot.fields[0], storage: "app" }],
+      properties: [{ ...transitionSnapshot.properties[0], origin: "catalog" }],
+    });
+    host.appProperty.mockResolvedValue({ value: "Bravo", heads: ["head"], conflicted: false });
+    await mount();
+
+    root.querySelector<HTMLButtonElement>('[aria-label="Set status to Bravo"]')!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(host.setAppProperty).not.toHaveBeenCalled();
+    expect(root.querySelector(".property-inspector-message")?.textContent)
+      .toContain("The app value changed while this transition was open.");
+    expect(applyMarkdownPatch).not.toHaveBeenCalled();
+  });
+
+  it("does not apply a transition until all required inputs are collected", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...transitionSnapshot,
+      transitions: [{ ...transitionSnapshot.transitions[0], require_input: ["owner"] }],
+    });
+    await mount();
+
+    const action = root.querySelector<HTMLButtonElement>('[aria-label="Set status to Bravo"]')!;
+    expect(action.disabled).toBe(true);
+    expect(root.textContent).toContain("Enter a value for owner.");
+    action.click();
+    expect(applyMarkdownPatch).not.toHaveBeenCalled();
+  });
+
+  it("collects typed required inputs into one revision-checked patch", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...transitionSnapshot,
+      transitions: [{ ...transitionSnapshot.transitions[0], require_input: ["owner", "group"] }],
+    });
+    await mount();
+
+    const owner = root.querySelector<HTMLInputElement>('[aria-label="owner transition input"]')!;
+    owner.value = "Alpha";
+    owner.dispatchEvent(new Event("input", { bubbles: true }));
+    const group = root.querySelector<HTMLSelectElement>('[aria-label="group transition input"]')!;
+    group.value = "0";
+    group.dispatchEvent(new Event("change", { bubbles: true }));
+
+    const action = root.querySelector<HTMLButtonElement>('[aria-label="Set status to Bravo"]')!;
+    expect(action.disabled).toBe(false);
+    action.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(applyMarkdownPatch).toHaveBeenCalledTimes(1);
+    expect(applyMarkdownPatch).toHaveBeenCalledWith(
+      fileTarget,
+      "status",
+      {
+        kind: "batch",
+        value: [
+          { key: "status", add: false, value: "Bravo" },
+          { key: "owner", add: true, value: "Alpha" },
+          { key: "group", add: true, value: "Alpha" },
+        ],
+      },
+      revision,
+    );
   });
 });
