@@ -1,15 +1,25 @@
-/* Semantic tokens: the only place colour, type and spacing values live. Values from
-   Claude Design, "Notes app — main window design" (2026-12-07). Components read these
-   names, never raw values, and user CSS snippets override them at :root. */
+/* Semantic tokens are the only place shared colour values are set. The utility
+   aliases below map the current component class names to these tokens. */
 :root {
   color-scheme: light;
 
-  --bg: #fbfbfa;
-  --bg-raised: #f3f3f1;
-  --fg: #1d1d1b;
-  --fg-muted: #66665f;
-  --line: #e2e2de;
+  --surface-base: #fbfbfa;
+  --surface-elevated: #f3f3f1;
+  --surface-overlay: #ffffff;
+  --border-subtle: #e2e2de;
+  --text-primary: #1d1d1b;
+  --text-secondary: #66665f;
   --accent: #2f5fd0;
+  --accent-contrast: #ffffff;
+  --focus-ring: 2px solid var(--accent);
+  --density-scale: 1;
+
+  /* Active utility aliases; components and editor themes resolve through semantics. */
+  --bg: var(--surface-base);
+  --bg-raised: var(--surface-elevated);
+  --fg: var(--text-primary);
+  --fg-muted: var(--text-secondary);
+  --line: var(--border-subtle);
   --accent-strong: #1f45a3;  /* a link under the pointer */
   --danger: #b42318;
   --danger-bg: #fdecea;
@@ -44,5 +54,13 @@
   --h4-size: 1.1em;
   --h5-size: 1em;
   --h6-size: 0.95em;
-  --focus-ring: 2px solid var(--accent);
+}
+
+/* Density changes are one root attribute update. No control needs inline styles. */
+:root[data-density="compact"] {
+  --density-scale: 0.875;
+  --space: 3.5px;
+  --row-height: 24.5px;
+  --field-height: 28px;
+  --button-height: 26px;
 }

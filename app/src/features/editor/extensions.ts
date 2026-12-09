@@ -67,6 +67,88 @@ export interface EditorHooks {
 const WIKILINK = /!?\[\[([^\[\]|]+)(?:\|[^\[\]]*)?\]\]/g;
 const MD_LINK = /!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g;
 
+/** CodeMirror owns its component selectors; semantic values arrive through root tokens. */
+const semanticEditorTheme = EditorView.theme({
+  "&": {
+    color: "var(--text-primary)",
+    backgroundColor: "var(--editor-surface, var(--surface-base))",
+  },
+  "&.cm-focused": { outline: "none" },
+  ".cm-scroller": {
+    fontFamily: "var(--font-text)",
+    overflow: "visible",
+    lineHeight: "var(--line-height)",
+  },
+  ".cm-content": { padding: "0", caretColor: "var(--text-primary)" },
+  ".cm-line": { paddingInline: "0" },
+  ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--text-primary)" },
+  ".cm-selectionBackground, &.cm-focused .cm-selectionBackground": {
+    backgroundColor: "var(--selection)",
+  },
+  ".cm-content ::selection": { backgroundColor: "var(--selection)" },
+  ".cm-selectionMatch, .cm-searchMatch": { backgroundColor: "var(--selection)" },
+  ".cm-panels": {
+    backgroundColor: "var(--surface-elevated)",
+    color: "var(--text-primary)",
+    borderColor: "var(--border-subtle)",
+  },
+  ".cm-panels-top": { borderBottom: "1px solid var(--border-subtle)" },
+  ".cm-search": {
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: "var(--space)",
+    padding: "calc(2 * var(--space)) calc(6 * var(--space))",
+    fontFamily: "var(--font-ui)",
+    fontSize: "var(--text-size)",
+  },
+  ".cm-search input, .cm-search .cm-textfield": {
+    padding: "0 calc(2 * var(--space))",
+    backgroundColor: "var(--surface-base)",
+    color: "var(--text-primary)",
+    border: "1px solid var(--border-subtle)",
+    fontFamily: "var(--font-ui)",
+    fontSize: "var(--text-size)",
+    height: "var(--row-height)",
+  },
+  ".cm-search .cm-button": {
+    padding: "0 calc(2 * var(--space))",
+    backgroundColor: "transparent",
+    backgroundImage: "none",
+    color: "var(--text-primary)",
+    border: "1px solid var(--border-subtle)",
+    fontFamily: "var(--font-ui)",
+    fontSize: "var(--text-size)",
+  },
+  ".cm-search label": { color: "var(--text-secondary)" },
+  ".cm-searchMatch-selected": { outline: "1px solid var(--accent)" },
+  ".cm-tooltip-autocomplete": {
+    padding: "var(--space)",
+    backgroundColor: "var(--surface-elevated)",
+    color: "var(--text-primary)",
+    border: "1px solid var(--border-subtle)",
+    borderRadius: "var(--radius)",
+    fontFamily: "var(--font-ui)",
+    fontSize: "var(--text-size)",
+    boxShadow: "var(--shadow)",
+  },
+  ".cm-tooltip-autocomplete > ul > li": {
+    paddingInline: "calc(2 * var(--space))",
+    borderRadius: "var(--radius-small)",
+    lineHeight: "var(--row-height)",
+  },
+  ".cm-tooltip-autocomplete > ul > li[aria-selected]": {
+    backgroundColor: "var(--selection)",
+    color: "var(--text-primary)",
+  },
+  ".cm-completionDetail": {
+    marginInlineStart: "calc(3 * var(--space))",
+    color: "var(--text-secondary)",
+    fontStyle: "normal",
+  },
+  ".cm-completionMatchedText": { textDecoration: "none", fontWeight: "600" },
+});
+
 /** The link whose source covers `offset` in one line of text, if any. */
 export function linkAt(line: string, offset: number): string | null {
   return linkSpanAt(line, offset)?.target ?? null;
@@ -119,6 +201,7 @@ function addProperties(view: EditorView): boolean {
 /** The note editor: live preview over plain Markdown (see livePreview.ts). */
 export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
   return [
+    semanticEditorTheme,
     drawSelection(),
     highlightSpecialChars(),
     EditorView.lineWrapping,

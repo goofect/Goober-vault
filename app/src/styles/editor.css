@@ -1,9 +1,4 @@
-/* Not in a cascade layer: CodeMirror's own theme is unlayered, and layered rules would
-   lose to it whatever their specificity.
-   Note editor, live preview. Built from tokens only; text is one size (headings differ by
-   weight), after Claude Design's main window.
-   CodeMirror's own classes (.cm-*) are styled here rather than through an EditorView
-   theme, so user snippets can override them like any other component. */
+/* Note editor and live preview. App-owned classes are styled in the editor layer. */
 .editor { @apply flex flex-col min-h-0 min-w-0 h-full; }
 
 .editor-bar {
@@ -105,28 +100,6 @@
 .editor-three-way-hunks input { accent-color: var(--accent); }
 .editor-three-way-message { @apply text-danger; }
 
-/* CodeMirror */
-.editor .cm-editor { @apply bg-bg text-fg; }
-.editor .cm-editor.cm-focused { outline: none; }
-/* The page (.editor-scroll) scrolls, not CodeMirror, so the title scrolls away too. */
-.editor .cm-scroller { @apply font-text; overflow: visible; line-height: var(--line-height); }
-.editor .cm-editor .cm-content { padding: 0; caret-color: var(--fg); }
-.editor .cm-editor .cm-line { padding-inline: 0; }
-.editor .cm-cursor { border-left-color: var(--fg); }
-.editor .cm-selectionBackground,
-.editor .cm-focused .cm-selectionBackground,
-.editor .cm-content ::selection { background: var(--selection); }
-.editor .cm-selectionMatch { background: var(--selection); }
-.editor .cm-panels { @apply bg-bg-raised text-fg border-line; }
-.editor .cm-panels-top { @apply border-b; }
-.editor .cm-search { @apply flex flex-wrap gap-2 items-center px-6 py-2 font-ui text-base; }
-.editor .cm-search input,
-.editor .cm-search .cm-textfield { @apply px-2 bg-bg text-fg border border-line font-ui text-base; height: var(--row-height); }
-.editor .cm-search .cm-button { @apply px-2 bg-transparent text-fg border border-line font-ui text-base; background-image: none; }
-.editor .cm-search label { @apply text-fg-muted; }
-.editor .cm-searchMatch { background: var(--selection); }
-.editor .cm-searchMatch-selected { outline: 1px solid var(--accent); }
-
 /* Markdown syntax (classes from extensions.ts) */
 .editor .tok-heading { @apply font-semibold; }
 .editor .tok-emphasis { font-style: italic; }
@@ -135,7 +108,7 @@
 .editor .tok-link { @apply text-accent; }
 .editor .tok-url { @apply text-fg-muted; }
 .editor .tok-code { @apply font-code text-code; }
-.editor .cm-line:not(.cm-lp-codeblock) .tok-code { @apply bg-code-bg rounded-sm; padding: 1px 4px; }
+.editor .tok-code:not(.cm-lp-codeblock) { @apply bg-code-bg rounded-sm; padding: 1px 4px; }
 .editor .tok-quote { @apply text-fg-muted; }
 .editor .tok-mark,
 .editor .tok-rule,
@@ -154,13 +127,13 @@
 @media (any-hover: hover) { .editor .cm-lp-link:hover { color: var(--accent-strong); } }
 .editor .cm-lp-embed { @apply text-fg-muted; }
 .editor .cm-lp-highlight { background: var(--mark); }
-.editor .cm-content .cm-lp-quote { @apply border-l-2 border-line text-fg-muted; padding-left: calc(3 * var(--space)); }
-.editor .cm-content .cm-lp-callout { @apply border-l-2 border-accent bg-bg-raised; padding-left: calc(3 * var(--space)); }
+.editor .cm-lp-quote { @apply border-l-2 border-line text-fg-muted; padding-left: calc(3 * var(--space)); }
+.editor .cm-lp-callout { @apply border-l-2 border-accent bg-bg-raised; padding-left: calc(3 * var(--space)); }
 .editor .cm-lp-callout-title,
 .editor .cm-lp-callout-label { @apply font-semibold; }
 /* Lists: a hanging indent, so wrapped lines start under the text, not the marker. */
 .editor .cm-live-preview { --lp-col: 0.5em; --lp-marker: 1.5em; }
-.editor .cm-content .cm-lp-list {
+.editor .cm-lp-list {
   padding-left: calc(var(--lp-indent) * var(--lp-col) + var(--lp-marker));
   text-indent: calc(-1 * (var(--lp-indent) * var(--lp-col) + var(--lp-marker)));
 }
@@ -172,7 +145,7 @@
 .editor .cm-lp-hr { @apply inline-block w-full border-t border-line align-middle; }
 .editor .cm-lp-codeblock,
 .editor .cm-lp-table { @apply font-code; }
-.editor .cm-content .cm-lp-codeblock { @apply bg-code-bg text-code; padding-left: calc(3 * var(--space)); }
+.editor .cm-lp-codeblock { @apply bg-code-bg text-code; padding-left: calc(3 * var(--space)); }
 .editor .cm-lp-frontmatter { @apply font-code text-code text-fg-muted; }
 .editor .cm-lp-frontmatter :is(.tok-heading, .tok-rule, .tok-mark) { @apply font-normal text-fg-muted; }
 .editor .cm-lp-blockid { @apply text-fg-muted; }
@@ -194,7 +167,7 @@
 }
 .editor .cm-lp-embed-title { @apply text-fg-muted; }
 .editor .cm-lp-embed-live { @apply border-l border-line; padding-left: calc(2 * var(--space)); }
-.editor .cm-lp-embed-live .cm-editor { background: transparent; }
+.editor .cm-lp-embed-live { --editor-surface: transparent; }
 .editor .cm-lp-embed-message { @apply text-fg-muted italic; }
 .editor .cm-lp-embed-body :is(h1, h2, h3, h4, h5, h6) { @apply font-semibold mt-2; }
 .editor .cm-lp-embed-body :is(p, ul, ol, pre, blockquote, table) { @apply my-1; }
@@ -293,13 +266,6 @@
 .cm-lp-image { @apply inline-block align-bottom; }
 .cm-lp-image img { @apply block max-w-full h-auto; }
 .cm-lp-image-problem { @apply text-fg-muted; }
-
-/* Suggestions while typing (CodeMirror autocomplete) */
-.editor .cm-tooltip-autocomplete { @apply p-1 bg-bg-raised border border-line rounded-md font-ui text-base; box-shadow: var(--shadow); }
-.editor .cm-tooltip-autocomplete > ul > li { @apply px-2 rounded-sm; line-height: var(--row-height); }
-.editor .cm-tooltip-autocomplete > ul > li[aria-selected] { @apply bg-selection text-fg; }
-.editor .cm-completionDetail { @apply ml-3 text-fg-muted not-italic; }
-.editor .cm-completionMatchedText { @apply no-underline font-semibold; }
 
 /* Notes that link to this one, under its text */
 .backlinks { @apply mt-8 pt-4 border-t border-line; }

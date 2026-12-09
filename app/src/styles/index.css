@@ -1,19 +1,20 @@
-/* Build order: Tailwind's base, tokens, then named components. Tailwind is used only
-   through @apply inside named classes, so the DOM keeps semantic class names that user
-   snippets can target. Its theme points at the tokens, so @apply only resolves to tokens. */
-@import "tailwindcss";
-@import "./tokens.css";
-@import "./tokens-dark.css";
-@import "./components.css";
-@import "./editor.css";
+/* One cascade contract for core styles, extensions and user overrides. */
+@layer reset, tokens, shell, editor, plugin, user-override;
+
+/* Tailwind supplies the reset and @apply compiler; app rules live in named layers. */
+@reference "tailwindcss";
+@import "./tokens.css" layer(tokens);
+@import "./tokens-dark.css" layer(tokens);
+@import "./components.css" layer(shell);
+@import "./editor.css" layer(editor);
 
 @theme inline {
   --color-*: initial;
-  --color-bg: var(--bg);
-  --color-bg-raised: var(--bg-raised);
-  --color-fg: var(--fg);
-  --color-fg-muted: var(--fg-muted);
-  --color-line: var(--line);
+  --color-bg: var(--surface-base);
+  --color-bg-raised: var(--surface-elevated);
+  --color-fg: var(--text-primary);
+  --color-fg-muted: var(--text-secondary);
+  --color-line: var(--border-subtle);
   --color-accent: var(--accent);
   --color-danger: var(--danger);
   --color-danger-bg: var(--danger-bg);
