@@ -1,11 +1,16 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const calls: { command: string; resolve: (v: unknown) => void }[] = [];
+const calls: { command: string; args?: Record<string, unknown>; resolve: (v: unknown) => void }[] = [];
+const sent: { command: string; args?: Record<string, unknown> }[] = [];
 const channels: { onmessage: (m: unknown) => void }[] = [];
 
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: (command: string) => new Promise((resolve) => calls.push({ command, resolve })),
+  invoke: (command: string, args?: Record<string, unknown>) => new Promise((resolve) => {
+    const call = { command, args, resolve };
+    calls.push(call);
+    sent.push(call);
+  }),
   Channel: class {
     onmessage: (m: unknown) => void = () => {};
     constructor() {
@@ -29,6 +34,7 @@ const info = { root: "/v" };
 describe("vault generations", () => {
   beforeEach(() => {
     calls.length = 0;
+    sent.length = 0;
   });
 
   it("drops events from a vault that is no longer open, and refuses its late answers", async () => {
@@ -58,5 +64,18 @@ describe("vault generations", () => {
     await answer("search", [{ path: "a.md" }]);
     await expect(fresh).resolves.toEqual([{ path: "a.md" }]);
     expect(seen).toEqual(["one", "two", "three, opened elsewhere first"]);
+  });
+
+  it("sends the current vault generation with layout writes", async () => {
+    const opening = host.vaultOpen("/one");
+    await answer("vault_open", { info, vault_key: "vault-a", generation: 7 });
+    await opening;
+
+    const request = { id: "alpha", raw: { format: 1 }, expected_hash: "hash" };
+    const saving = host.layoutSave(request);
+    const result = { spec: {}, hash: "next", read_only: false, diagnostics: [], raw: request.raw };
+    await answer("layout_save", result);
+    await expect(saving).resolves.toEqual(result);
+    expect(sent.find((call) => call.command === "layout_save")?.args).toEqual({ request, generation: 7 });
   });
 });

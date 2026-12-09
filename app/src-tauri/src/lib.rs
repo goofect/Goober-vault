@@ -285,6 +285,14 @@ fn vault_changed() -> HostError {
     }
 }
 
+fn require_current_generation(active_generation: u64, requested_generation: u64) -> HostResult<()> {
+    if active_generation == requested_generation {
+        Ok(())
+    } else {
+        Err(vault_changed())
+    }
+}
+
 /// The draft store's file in a vault's store folder.
 const DRAFTS_FILE: &str = "drafts.sqlite";
 
@@ -786,9 +794,12 @@ async fn layouts_list(
 #[tauri::command]
 async fn layout_save(
     request: notes_core::layouts::LayoutSaveRequest,
+    generation: u64,
     state: State<'_, AppState>,
 ) -> HostResult<notes_core::layouts::LayoutDocument> {
-    let session = state.session()?;
+    let active = state.active_vault()?;
+    require_current_generation(active.generation, generation)?;
+    let session = active.session;
     Ok(spawn_blocking(move || session.save_layout(request)).await??)
 }
 
@@ -1840,4 +1851,16 @@ pub fn run(started: Instant) {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod layout_generation_tests {
+    use super::require_current_generation;
+
+    #[test]
+    fn layout_save_accepts_only_the_current_vault_generation() {
+        assert!(require_current_generation(7, 7).is_ok());
+        let error = require_current_generation(8, 7).unwrap_err();
+        assert_eq!(error.code, "vault_changed");
+    }
 }

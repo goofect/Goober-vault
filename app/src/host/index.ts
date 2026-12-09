@@ -135,7 +135,7 @@ export const host = {
     invoke<import("./types").WorkspaceState>("workspace_state_write", { vaultKey, generation, value }),
   layoutsList: () => read<LayoutRegistry>("layouts_list"),
   layoutSave: (request: LayoutSaveRequest) =>
-    invoke<LayoutDocument>("layout_save", { request }),
+    invoke<LayoutDocument>("layout_save", { request, generation }),
   savedViewsList: () => read<SavedViewRegistry>("saved_views_list"),
   savedViewRead: (id: string) => read<SavedViewDocument>("saved_view_read", { id }),
   savedViewValidate: (view: SavedViewSpec) =>

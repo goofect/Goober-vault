@@ -10,6 +10,7 @@ import { RecordPanel } from "../record/RecordPanel";
 import { SavedViewPanel } from "../views/SavedViewPanel";
 import { splitSizes } from "./splitWeights";
 import { projectLayoutToDockview } from "./layoutProjection";
+import { captureLayoutWeights } from "./layoutWeights";
 import { attachWorkspaceTransitionRoot } from "./workspaceTransition";
 
 const FILE_TREE_PANEL = "fallback-file-tree";
@@ -141,6 +142,62 @@ export function Workspace() {
   let fallbackLayout: SerializedDockview | null = null;
   let appliedLayoutKey = "fallback";
   let appliedLayoutHash: string | null = null;
+  let activeLayoutProjection: SerializedDockview | null = null;
+  let layoutWriteTimer: ReturnType<typeof setTimeout> | undefined;
+  let layoutWriteQueue: Promise<void> = Promise.resolve();
+
+  const cancelLayoutWrite = () => {
+    if (layoutWriteTimer !== undefined) clearTimeout(layoutWriteTimer);
+    layoutWriteTimer = undefined;
+  };
+
+  const scheduleLayoutWrite = (dock: DockviewApi) => {
+    cancelLayoutWrite();
+    const layoutId = state.activeLayoutId;
+    const vaultKey = state.vaultKey;
+    if (!layoutId || !vaultKey || state.readOnly) return;
+
+    layoutWriteTimer = setTimeout(() => {
+      layoutWriteTimer = undefined;
+      layoutWriteQueue = layoutWriteQueue.catch(() => undefined).then(async () => {
+        if (state.vaultKey !== vaultKey || state.activeLayoutId !== layoutId || state.readOnly) return;
+        const document = state.layoutRegistry?.layouts.find((layout) => layout.spec.id === layoutId);
+        const expected = activeLayoutProjection;
+        if (
+          !document || document.read_only || !expected ||
+          appliedLayoutKey !== `layout:${layoutId}` || document.hash !== appliedLayoutHash
+        ) return;
+
+        const capture = captureLayoutWeights(document, expected, dock.toJSON());
+        if (!capture.ok) {
+          setState("notice", capture.diagnostic.message);
+          return;
+        }
+        if (!capture.changed) return;
+
+        try {
+          const saved = await host.layoutSave({
+            id: document.spec.id,
+            raw: capture.raw,
+            expected_hash: document.hash,
+          });
+          if (state.vaultKey !== vaultKey || state.activeLayoutId !== layoutId) return;
+          const current = state.layoutRegistry;
+          const currentDocument = current?.layouts.find((layout) => layout.spec.id === layoutId);
+          if (!current || !currentDocument || currentDocument.hash !== document.hash) return;
+          appliedLayoutHash = saved.hash;
+          setState("layoutRegistry", {
+            ...current,
+            layouts: current.layouts.map((layout) => layout.spec.id === layoutId ? saved : layout),
+          });
+        } catch (error: unknown) {
+          if (state.vaultKey === vaultKey && state.activeLayoutId === layoutId) {
+            setState("notice", `The layout changed before its resized weights could be saved: ${errorText(error)}`);
+          }
+        }
+      });
+    }, 220);
+  };
 
   createEffect(() => {
     const vaultKey = state.vaultKey;
@@ -204,6 +261,8 @@ export function Workspace() {
     if (!dock || !workspaceSized()) return;
 
     if (selectedId === null) {
+      cancelLayoutWrite();
+      activeLayoutProjection = null;
       if (appliedLayoutKey !== "fallback" && fallbackLayout) {
         try {
           dock.fromJSON(fallbackLayout, { reuseExistingPanels: false });
@@ -221,12 +280,16 @@ export function Workspace() {
     const key = `layout:${selectedId}`;
     const document = registry.layouts.find((layout) => layout.spec.id === selectedId);
     if (!document) {
+      cancelLayoutWrite();
+      activeLayoutProjection = null;
       setState("notice", "The selected layout is no longer available. The code fallback is active.");
       setState("activeLayoutId", null);
       return;
     }
     if (appliedLayoutKey === key && appliedLayoutHash === document.hash) return;
 
+    cancelLayoutWrite();
+    activeLayoutProjection = null;
     const projection = projectLayoutToDockview(document, root.clientWidth, root.clientHeight);
     if (!projection.ok) {
       setState("notice", projection.diagnostic.message);
@@ -237,11 +300,13 @@ export function Workspace() {
       dock.fromJSON(projection.layout, { reuseExistingPanels: false });
       appliedLayoutKey = key;
       appliedLayoutHash = document.hash;
+      activeLayoutProjection = projection.layout;
       clearSidebarSashAttributes(root);
       if (projection.diagnostics.length > 0) {
         setState("notice", projection.diagnostics[0].message);
       }
     } catch (error: unknown) {
+      activeLayoutProjection = null;
       setState("notice", `The selected layout could not be restored: ${errorText(error)}`);
       setState("activeLayoutId", null);
     }
@@ -296,7 +361,11 @@ export function Workspace() {
     applyInitialSize();
 
     const updateWidth = (event: { reasons: ReadonlySet<string> }) => {
-      if (state.activeLayoutId !== null || !event.reasons.has("geometry")) return;
+      if (!event.reasons.has("geometry")) return;
+      if (state.activeLayoutId !== null) {
+        scheduleLayoutWrite(dock);
+        return;
+      }
       const panel = dock.getPanel(FILE_TREE_PANEL);
       if (!panel) return;
       const current = panel.group.api.width;
@@ -325,6 +394,7 @@ export function Workspace() {
 
     onCleanup(() => {
       detachTransitionRoot();
+      cancelLayoutWrite();
       root.removeEventListener("keydown", onSashKeyDown);
       resizeObserver.disconnect();
       layoutListener.dispose();
