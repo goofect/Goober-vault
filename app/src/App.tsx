@@ -1,20 +1,19 @@
 import { ContextMenu } from "./features/file-tree/ContextMenu";
 import { StatusBar } from "./features/metrics/StatusBar";
-import { NoteView } from "./features/note-view/NoteView";
-import { Sidebar, SidebarResizer, sidebarHidden, sidebarWidth } from "./features/sidebar/Sidebar";
+import { lazy, Suspense } from "solid-js";
 import { state } from "./state/vault";
+
+const Workspace = lazy(() => import("./features/workspace/Workspace").then(({ Workspace: component }) => ({ default: component })));
 
 export function App() {
   return (
     <div
       class="app"
       aria-busy={state.opening}
-      data-sidebar={sidebarHidden() || !state.info ? "hidden" : undefined}
-      style={{ "--sidebar-width": `${sidebarWidth()}px` }}
     >
-      <Sidebar />
-      <SidebarResizer />
-      <NoteView />
+      <Suspense fallback={<div class="workspace" aria-label="Workspace" aria-busy="true" />}>
+        <Workspace />
+      </Suspense>
       <StatusBar />
       <ContextMenu />
     </div>

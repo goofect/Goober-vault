@@ -13,22 +13,41 @@
 
   .app {
     @apply grid h-full;
-    grid-template-columns: var(--sidebar-width) 0 minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;
-    grid-template-areas: "side edge note" "status status status";
+    grid-template-areas: "workspace" "status";
   }
-  .app[data-sidebar="hidden"] { grid-template-columns: 0 0 minmax(0, 1fr); }
-  .app > .sidebar { grid-area: side; }
-  .app > .sidebar-resizer { grid-area: edge; }
-  .app > .note-pane { grid-area: note; }
+  .app > .workspace { grid-area: workspace; }
   .app > .status-bar { grid-area: status; }
   .app[aria-busy="true"] { cursor: progress; }
 
-  /* A wide, invisible grip on the sidebar's edge. */
-  .sidebar-resizer { @apply relative z-10 cursor-col-resize; width: 0; }
-  .sidebar-resizer::after { content: ""; @apply absolute inset-y-0; left: calc(-1 * var(--space)); width: calc(2 * var(--space)); }
-  .sidebar-resizer:focus-visible::after { @apply bg-accent; }
-  .app[data-sidebar="hidden"] .sidebar-resizer { display: none; }
+  .workspace { @apply min-h-0 min-w-0 overflow-hidden; }
+  .workspace-panel-content { @apply h-full min-h-0 min-w-0 overflow-hidden; }
+  .workspace-theme {
+    color-scheme: light dark;
+    --dv-tabs-and-actions-container-height: var(--row-height);
+    --dv-tabs-and-actions-container-font-size: var(--label-size);
+    --dv-group-view-background-color: var(--surface-base);
+    --dv-tabs-and-actions-container-background-color: var(--surface-elevated);
+    --dv-activegroup-visiblepanel-tab-background-color: var(--surface-base);
+    --dv-activegroup-hiddenpanel-tab-background-color: var(--surface-elevated);
+    --dv-inactivegroup-visiblepanel-tab-background-color: var(--surface-base);
+    --dv-inactivegroup-hiddenpanel-tab-background-color: var(--surface-elevated);
+    --dv-tab-divider-color: var(--border-subtle);
+    --dv-activegroup-visiblepanel-tab-color: var(--text-primary);
+    --dv-activegroup-hiddenpanel-tab-color: var(--text-secondary);
+    --dv-inactivegroup-visiblepanel-tab-color: var(--text-secondary);
+    --dv-inactivegroup-hiddenpanel-tab-color: var(--text-secondary);
+    --dv-separator-border: var(--border-subtle);
+    --dv-paneview-header-border-color: var(--border-subtle);
+    --dv-sash-color: var(--border-subtle);
+    --dv-active-sash-color: var(--accent);
+    --dv-paneview-active-outline-color: var(--accent);
+    --dv-drag-over-background-color: var(--selection);
+    --dv-drag-over-border-color: var(--accent);
+    --dv-drag-over-border: 2px solid var(--accent);
+  }
+  .workspace-theme .dv-sash[role="separator"]:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 
   /* Sidebar */
   .sidebar {

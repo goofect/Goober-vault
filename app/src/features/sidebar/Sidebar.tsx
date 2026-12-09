@@ -1,4 +1,4 @@
-import { createResource, createSignal, For, onCleanup, Show } from "solid-js";
+import { createResource, createSignal, For, Show } from "solid-js";
 import { host, type TagCount } from "../../host";
 import { pickAndOpenFolder, runSearch, setState, state } from "../../state/vault";
 import { FileTree } from "../file-tree/FileTree";
@@ -7,8 +7,8 @@ import { FilesIcon, TagIcon, VaultIcon } from "../icons";
 
 const WIDTH = "notes.sidebarWidth";
 const HIDDEN = "notes.sidebarHidden";
-const MIN = 180;
-const MAX = 640;
+export const SIDEBAR_MIN_WIDTH = 180;
+export const SIDEBAR_MAX_WIDTH = 640;
 
 const [width, setWidth] = createSignal(Number(localStorage.getItem(WIDTH)) || 280);
 const [hidden, setHidden] = createSignal(localStorage.getItem(HIDDEN) === "1");
@@ -19,47 +19,10 @@ export function toggleSidebar() {
   localStorage.setItem(HIDDEN, hidden() ? "1" : "0");
 }
 
-function resizeTo(px: number) {
-  const w = Math.round(Math.min(MAX, Math.max(MIN, px)));
+export function storeSidebarWidth(px: number) {
+  const w = Math.round(Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, px)));
   setWidth(w);
   localStorage.setItem(WIDTH, String(w));
-}
-
-/** The edge between the sidebar and the note: drag it, or use the arrow keys on it. */
-export function SidebarResizer() {
-  function onPointerDown(e: PointerEvent) {
-    e.preventDefault();
-    const el = e.currentTarget as HTMLElement;
-    el.setPointerCapture(e.pointerId);
-    const move = (m: PointerEvent) => resizeTo(m.clientX);
-    const up = () => {
-      el.removeEventListener("pointermove", move);
-      el.removeEventListener("pointerup", up);
-    };
-    el.addEventListener("pointermove", move);
-    el.addEventListener("pointerup", up);
-    onCleanup(up);
-  }
-  return (
-    <div
-      class="sidebar-resizer"
-      role="separator"
-      aria-orientation="vertical"
-      aria-label="Sidebar width"
-      aria-valuenow={width()}
-      aria-valuemin={MIN}
-      aria-valuemax={MAX}
-      tabIndex={0}
-      onPointerDown={onPointerDown}
-      onDblClick={() => resizeTo(280)}
-      onKeyDown={(e) => {
-        if (e.key === "ArrowLeft") resizeTo(width() - 16);
-        else if (e.key === "ArrowRight") resizeTo(width() + 16);
-        else return;
-        e.preventDefault();
-      }}
-    />
-  );
 }
 
 function TagList() {
