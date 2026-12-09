@@ -1,9 +1,9 @@
-// Every action is a named command with an optional key. Whether a command palette lists
-// them is a design decision pending from Claude Design (docs/design-request.md).
+// Every action is a named command with an optional key. The palette lists this registry.
 
 import { lastRename, newFolder, newNote, selected, setRenaming, trash, undoRename } from "./features/file-tree/actions";
 import { backupWorkspace, exportObsidian, importVault, restoreDrafts } from "./features/catalog";
 import { toggleSidebar } from "./features/sidebar/Sidebar";
+import { openCommandPalette } from "./features/commands/paletteState";
 import { pickAndOpenFolder, setState, state } from "./state/vault";
 
 export interface Command {
@@ -29,6 +29,7 @@ function toggleTheme() {
 }
 
 export const commands: Command[] = [
+  { id: "palette.open", title: "Open command palette", keys: "Mod+P", run: openCommandPalette },
   { id: "open-folder", title: "Open folder", keys: "Mod+O", run: () => void pickAndOpenFolder() },
   { id: "search", title: "Search the folder", keys: "Mod+Shift+F", run: () => focus(".search-field") },
   { id: "focus-files", title: "Go to files", keys: "Mod+Shift+E", run: () => focus(".tree") },
@@ -83,12 +84,14 @@ function matches(keys: string, e: KeyboardEvent): boolean {
 }
 
 export function installKeys() {
-  window.addEventListener("keydown", (e) => {
+  const onKeyDown = (e: KeyboardEvent) => {
     const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
     const cmd = typing ? undefined : commands.find((c) => c.keys && matches(c.keys, e));
     if (cmd) {
       e.preventDefault();
       cmd.run();
     }
-  });
+  };
+  window.addEventListener("keydown", onKeyDown);
+  return () => window.removeEventListener("keydown", onKeyDown);
 }

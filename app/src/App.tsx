@@ -1,4 +1,5 @@
 import { ContextMenu } from "./features/file-tree/ContextMenu";
+import { CommandPalette } from "./features/commands/CommandPalette";
 import { StatusBar } from "./features/metrics/StatusBar";
 import { lazy, Suspense } from "solid-js";
 import { state } from "./state/vault";
@@ -16,6 +17,7 @@ export function App() {
       </Suspense>
       <StatusBar />
       <ContextMenu />
+      <CommandPalette />
     </div>
   );
 }
