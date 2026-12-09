@@ -8,7 +8,7 @@ import { setState } from "../../state/vault";
 import { FileTree } from "./FileTree";
 
 function entries(n: number): TreeEntry[] {
-  return Array.from({ length: n }, (_, i) => ({ id: i, path: `n${i}.md`, name: `n${i}.md`, depth: 0, kind: "note", parent: null }));
+  return Array.from({ length: n }, (_, i) => ({ id: i, path: `item-${i}.md`, name: `item-${i}.md`, depth: 0, kind: "note", parent: null }));
 }
 
 describe("FileTree", () => {
@@ -32,5 +32,33 @@ describe("FileTree", () => {
     expect(rows).toBeLessThan(100);
     // The spacer still stands for every row, so the scrollbar is the vault's full length.
     expect(parseFloat(canvas!.style.height)).toBeGreaterThan(10_000 * 20);
+  });
+
+  it("keeps the far active row announced with tree sibling positions", async () => {
+    const rect = { x: 0, y: 0, top: 0, left: 0, right: 280, bottom: 600, width: 280, height: 600, toJSON() {} };
+    HTMLElement.prototype.getBoundingClientRect = () => rect as DOMRect;
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 600 });
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 280 });
+    setState("entries", entries(10_000));
+    setState("cursor", "item-0.md");
+    const host = document.createElement("div");
+    document.body.append(host);
+    const dispose = render(() => <FileTree />, host);
+    await new Promise((r) => setTimeout(r, 50));
+
+    const tree = host.querySelector<HTMLElement>("[role='tree']")!;
+    tree.focus();
+    tree.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    const activeId = tree.getAttribute("aria-activedescendant");
+    const activeRow = activeId ? document.getElementById(activeId) : null;
+
+    expect(document.activeElement).toBe(tree);
+    expect(activeRow?.querySelector(".tree-name")?.textContent).toBe("item-9999.md");
+    expect(activeRow?.getAttribute("aria-posinset")).toBe("10000");
+    expect(activeRow?.getAttribute("aria-setsize")).toBe("10000");
+    expect(host.querySelectorAll("[role='treeitem']").length).toBeLessThan(100);
+
+    dispose();
+    host.remove();
   });
 });
