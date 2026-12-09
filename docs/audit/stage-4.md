@@ -8,7 +8,7 @@ tree on 2026-12-07.
 
 | Precondition | State |
 | --- | --- |
-| Stages 2–3 finished (§1 order: Stage 3, then the Stage 4 spike). D22 needs the Stage 2 property patch path for inspector edits as session transactions. | Audited complete by Codex (final checks in `stage-2.md`, `stage-3.md`). Deferred items that touch Stage 4: D52 note entity IDs and relink (sessions fall back to vault ID plus path), the D33 guards, the task-status picker UI. |
+| Stages 2–3 core closeout and D22 property patch path. | The latest full check passes; stage audits retain later W1/W5 UI work and explicitly unmeasured provider/platform checks. D52 note IDs are minted during indexing, but the editor registry still keys sessions by vault ID plus path and does not yet use the note entity ID. D33 guard UI and the task-status picker remain W1/W5 work. |
 | A committed baseline. | Committed; the macOS spike ran on `011d887`. |
 | A WASM toolchain for the D16 measurement (Comrak compiled to WASM). | Installed and used by the spike: `wasm32-unknown-unknown` target and `wasm-bindgen-cli` 0.2.130. A scratch Comrak 1.3.0 build produced a 417 KiB module (not a spike measurement). |
 | A real WebView for frame-budget, scroll and IME measurements. | The harness runs inside the Tauri app; macOS done, Windows and Linux not run. |
@@ -18,7 +18,7 @@ tree on 2026-12-07.
 | Roadmap requirement | Where it lives now (or “missing”) | Status |
 | --- | --- | --- |
 | 7.2 CodeMirror 6 with `@lezer/markdown`; Markdown text is the document. | `app/src/features/editor/extensions.ts`, `markdownSyntax.ts` | ok |
-| 7.2 One canonical source session per note, keyed by the vault ID and the note's catalog entity ID (D52, D67); a not-yet-indexed file uses vault ID plus path until its ID is minted; revision, ChangeSet stream and shared undo owned by the session; per-view selection and viewport. | `registry.ts::acquireSession` keys by `vaultKey + path` until D52; `EditorSession` owns revision, exact edits, LiveSync and the only `history()` state; attached views have no history and retain independent selections | ok |
+| 7.2 One canonical source session per note, keyed by the vault ID and the note's catalog entity ID (D52, D67); a not-yet-indexed file uses vault ID plus path until its ID is minted; revision, ChangeSet stream and shared undo owned by the session; per-view selection and viewport. | `registry.ts::acquireSession` and `EditorSession.registryKey` currently key by `vaultKey + path`; the frontend does not consume the catalog note ID. Shared history, revision handling, and per-view selections are tested. | partial |
 | 7.2 An in-app rename keeps the session through the identity transition; an external rename detaches it, keeps its draft, and shows the file as missing until the relink is confirmed (5.1). | Core `FileRenamed.in_app` distinguishes app moves from external moves; the registry rekeys app moves, and external moves leave the session at its old path in a removed conflict | ok |
 | 7.2 Transclusion edits save the target note with its own revision. | Each mirror acquires the target's canonical `EditorSession`; edits enter its shared history and revision-checked save queue | ok |
 | 7.2 ChangeSets tagged with source note and origin (for W7). | The canonical session annotates editor transactions with source path and origin; peer view transactions carry the same annotation | ok |
@@ -120,6 +120,13 @@ so the spec needs no change.
   adopted.
 - **LiveDoc buffer:** the plain buffer through `SourceOffsetMap`; no rope.
 - **Incremental reparse:** not needed; full reparse stays.
+
+## Spike gate status
+
+The latest local macOS run and the jsdom correctness tests meet their measured
+targets. The real IME handoff remains unmeasured; Windows WebView2 and Linux
+WebKitGTK remain not run. Those cells are not treated as passes. See the
+dated results in `docs/spikes/stage-4-editor.md`.
 
 ## Build progress
 
