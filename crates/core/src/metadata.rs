@@ -2638,6 +2638,7 @@ pub enum PropertyTarget {
 pub enum PropertyPatch {
     Set(#[ts(type = "unknown")] Value),
     SetListItem(ListItemPatch),
+    RemoveListItem(usize),
     Add(#[ts(type = "unknown")] Value),
     Remove,
 }
@@ -3385,6 +3386,97 @@ fn append_list_item(
     replace_source_span(offsets, insertion_at..insertion_at, &insertion)
 }
 
+fn remove_list_item(
+    source: &str,
+    offsets: &SourceOffsetMap,
+    span: &ByteSpan,
+    item_spans: &[std::ops::Range<usize>],
+    index: usize,
+) -> Result<String> {
+    let start = span.start as usize;
+    let end = span.end as usize;
+    let raw = source
+        .get(start..end)
+        .ok_or_else(|| Error::UnsafePatch("list value span is outside the source".into()))?;
+    let (token_start, token) = line_table(raw)
+        .into_iter()
+        .find_map(|(line_start, line_end, _)| {
+            let line = &raw[line_start..line_end];
+            let trimmed = line.trim_start();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                None
+            } else {
+                let indent = line.len() - trimmed.len();
+                Some((line_start + indent, trimmed))
+            }
+        })
+        .ok_or_else(|| Error::UnsafePatch("list value has no source items".into()))?;
+    let item = item_spans
+        .get(index)
+        .ok_or_else(|| Error::UnsafePatch(format!("list has no item at index {index}")))?;
+    let original = source
+        .get(item.clone())
+        .ok_or_else(|| Error::UnsafePatch("list item has an invalid source span".into()))?;
+    if original.trim_start().starts_with(['&', '!', '*']) {
+        return Err(Error::UnsafePatch(
+            "anchored, aliased, or tagged list items cannot be removed safely".into(),
+        ));
+    }
+
+    if token.starts_with('[') {
+        let close = raw
+            .rfind(']')
+            .ok_or_else(|| Error::UnsafePatch("flow list is missing its closing bracket".into()))?;
+        if raw[token_start + 1..close].contains('#') {
+            return Err(Error::UnsafePatch(
+                "flow-list comments prevent a safe removal".into(),
+            ));
+        }
+        if item_spans.len() == 1 {
+            return replace_source_span(offsets, start..end, "[]");
+        }
+        let range = if index == 0 {
+            item.start..item_spans[1].start
+        } else {
+            item_spans[index - 1].end..item.end
+        };
+        return replace_source_span(offsets, range, "");
+    }
+
+    let local_item_start = item.start.saturating_sub(start);
+    let (line_start, line_end, after_line, indent) = line_table(raw)
+        .into_iter()
+        .find_map(|(line_start, line_end, after_line)| {
+            if line_start <= local_item_start && local_item_start <= line_end {
+                let line = &raw[line_start..line_end];
+                let trimmed = line.trim_start();
+                Some((line_start, line_end, after_line, line.len() - trimmed.len()))
+            } else {
+                None
+            }
+        })
+        .ok_or_else(|| Error::UnsafePatch("list item line cannot be found safely".into()))?;
+    let item_line = raw
+        .get(line_start..line_end)
+        .unwrap_or_default()
+        .trim_start();
+    if !(item_line == "-" || item_line.starts_with("- ")) {
+        return Err(Error::UnsafePatch(
+            "list is not a simple YAML sequence".into(),
+        ));
+    }
+    if item_spans.len() == 1 {
+        let terminator = raw.get(line_end..after_line).unwrap_or_default();
+        let replacement = format!("{}[]{terminator}", " ".repeat(indent));
+        return replace_source_span(
+            offsets,
+            (start + line_start)..(start + after_line),
+            &replacement,
+        );
+    }
+    replace_source_span(offsets, (start + line_start)..(start + after_line), "")
+}
+
 fn block_list_item_spans(raw: &str, source_start: usize) -> Result<Vec<std::ops::Range<usize>>> {
     let lines = line_table(raw);
     let first = lines
@@ -3842,6 +3934,30 @@ fn patch_source(
                 serialized.insert(0, ' ');
             }
             replace_source_span(&offsets, range.clone(), &serialized)
+        }
+        (PropertyPatch::RemoveListItem(_), None) => Err(Error::UnsafePatch(format!(
+            "property '{key}' does not exist in this scope"
+        ))),
+        (PropertyPatch::RemoveListItem(index), Some(property)) => {
+            let items = property
+                .value
+                .as_array()
+                .ok_or_else(|| Error::UnsafePatch(format!("property '{key}' is not a list")))?;
+            if *index >= items.len() {
+                return Err(Error::UnsafePatch(format!(
+                    "property '{key}' has no item at index {index}"
+                )));
+            }
+            let span = property.value_span.as_ref().ok_or_else(|| {
+                Error::UnsafePatch("this list's formatting cannot be patched safely".into())
+            })?;
+            let item_spans = list_item_spans(source, span)?;
+            if item_spans.len() != items.len() {
+                return Err(Error::UnsafePatch(
+                    "list item source spans do not match the parsed list".into(),
+                ));
+            }
+            remove_list_item(source, &offsets, span, &item_spans, *index)
         }
         (PropertyPatch::Set(_), None) => Err(Error::UnsafePatch(format!(
             "property '{key}' does not exist in this scope"
@@ -4789,6 +4905,55 @@ mod tests {
             source,
             "---\nentries: [one, # keep this note\n  two]\n---\nBody.\n"
         );
+    }
+
+    #[test]
+    fn list_item_removal_preserves_other_flow_items_byte_for_byte() {
+        let source =
+            "---\nentries: [\"keep as written\", old, true] # keep list note\n---\nBody.\n";
+        let changed = patched(source, "entries", PropertyPatch::RemoveListItem(1))
+            .expect("one flow-list item can be removed by its source span");
+        assert_eq!(
+            changed,
+            "---\nentries: [\"keep as written\", true] # keep list note\n---\nBody.\n"
+        );
+    }
+
+    #[test]
+    fn list_item_removal_preserves_other_block_items_and_removes_its_inline_comment() {
+        let source = "---\nentries:\n  - \"keep as written\"\n  - old # remove with this item\n  - true\n---\nBody.\n";
+        let changed = patched(source, "entries", PropertyPatch::RemoveListItem(1))
+            .expect("a block-list row and its inline comment are removed together");
+        assert_eq!(
+            changed,
+            "---\nentries:\n  - \"keep as written\"\n  - true\n---\nBody.\n"
+        );
+    }
+
+    #[test]
+    fn removing_the_last_block_item_keeps_an_empty_list_value() {
+        let source = "---\nentries:\n  - old # remove this item\n---\nBody.\n";
+        let changed = patched(source, "entries", PropertyPatch::RemoveListItem(0))
+            .expect("the final block item becomes an explicit empty list");
+        assert_eq!(changed, "---\nentries:\n  []\n---\nBody.\n");
+        assert!(
+            front_matter(&changed)["entries"]
+                .as_vec()
+                .is_some_and(Vec::is_empty)
+        );
+    }
+
+    #[test]
+    fn list_item_removal_refuses_flow_comments_and_anchored_items() {
+        for (source, key) in [
+            (
+                "---\nentries: [one, # keep this note\n  two]\n---\n",
+                "entries",
+            ),
+            ("---\nentries: [&base old, *base]\n---\n", "entries"),
+        ] {
+            assert!(patched(source, key, PropertyPatch::RemoveListItem(0)).is_err());
+        }
     }
 
     #[test]
