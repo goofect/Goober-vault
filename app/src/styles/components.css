@@ -23,6 +23,9 @@
 
   .workspace { @apply min-h-0 min-w-0 overflow-hidden; }
   .workspace-panel-content { @apply h-full min-h-0 min-w-0 overflow-hidden; }
+  @supports (view-transition-scope: all) {
+    .workspace-panel-content { view-transition-scope: all; }
+  }
   .workspace-theme {
     color-scheme: light dark;
     --dv-tabs-and-actions-container-height: var(--row-height);
