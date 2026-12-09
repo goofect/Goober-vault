@@ -1,6 +1,6 @@
 import type { SerializedDockview } from "dockview";
 import type { LayoutDiagnostic, LayoutDocument, LayoutNode } from "../../host";
-import { normalizeWeights } from "./splitWeights";
+import { normalizeWeights, resolveSplitWeights } from "./splitWeights";
 
 type RuntimeNode = { type: string; size?: number; data?: unknown };
 type RuntimeBranch = RuntimeNode & { type: "branch"; data: RuntimeNode[] };
@@ -52,16 +52,8 @@ function flattenedCount(node: LayoutNode, direction: "row" | "column"): number {
 }
 
 function declaredWeights(node: Extract<LayoutNode, { node_type: "split" }>): number[] | undefined {
-  if (node.children.length === 1) return [1];
-  if (node.children.length < 2) return undefined;
-  const missing = node.children.filter((child) => child.weight === null).length;
-  if (missing === node.children.length) return node.children.map(() => 1 / node.children.length);
-  if (missing > 0) return undefined;
-  const weights = node.children.map((child) => child.weight);
-  if (weights.some((weight) => typeof weight !== "number" || !Number.isFinite(weight) || weight <= 0)) {
-    return undefined;
-  }
-  return normalizeWeights(weights as number[]);
+  if (node.children.length === 0) return undefined;
+  return resolveSplitWeights(node.children.map((child) => child.weight));
 }
 
 type CaptureContext = { changed: boolean };
@@ -112,7 +104,7 @@ function captureSplit(
 
   const currentWeights = declaredWeights(node);
   if (!currentWeights) {
-    return diagnostic(path, "layout_weight_decision_required", "This split's invalid weights need a rule before they can be saved.");
+    return diagnostic(path, "layout_split_empty", "A split without children cannot save resized weights.");
   }
   if (node.children.length > 1) {
     const liveWeights = normalizeWeights(sizes);

@@ -46,3 +46,20 @@ export function normalizeWeights(weights: readonly number[]): number[] {
     return normalized;
   });
 }
+
+/** Resolves invalid layout children from their siblings, then normalizes the split. */
+export function resolveSplitWeights(weights: readonly (number | null)[]): number[] {
+  if (weights.length === 0) return [];
+  if (weights.length === 1) return [1];
+
+  const isValid = (weight: number | null): weight is number =>
+    typeof weight === "number" && Number.isFinite(weight) && weight > 0;
+  const valid = weights.filter(isValid);
+  if (valid.length === 0) return normalizeWeights(weights.map(() => 1));
+
+  let mean = 0;
+  for (const [index, weight] of valid.entries()) {
+    mean += (weight - mean) / (index + 1);
+  }
+  return normalizeWeights(weights.map((weight) => isValid(weight) ? weight : mean));
+}

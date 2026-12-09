@@ -1,6 +1,6 @@
 import { Orientation, type SerializedDockview, type SerializedGridObject } from "dockview";
 import type { LayoutChild, LayoutDiagnostic, LayoutDocument, LayoutNode, LayoutPanelEntry } from "../../host";
-import { normalizeWeights } from "./splitWeights";
+import { resolveSplitWeights } from "./splitWeights";
 
 type GroupState = { id: string; views: string[]; activeView?: string };
 type ProjectedChild = { node: LayoutNode; weight: number; path: string };
@@ -38,31 +38,7 @@ function weightsFor(children: LayoutChild[], path: string):
   if (children.length === 0) {
     return { ok: false, diagnostic: diagnostic(path, "layout_split_empty", "A split without children cannot be displayed.") };
   }
-  if (children.length === 1) return { ok: true, weights: [1] };
-
-  const missing = children.filter((child) => child.weight === null).length;
-  if (missing === children.length) {
-    return { ok: true, weights: children.map(() => 1 / children.length) };
-  }
-  if (missing > 0) {
-    return {
-      ok: false,
-      diagnostic: diagnostic(
-        path,
-        "layout_weight_decision_required",
-        "This split mixes valid and invalid weights; the app needs a weight rule before it can restore the layout.",
-      ),
-    };
-  }
-
-  const values = children.map((child) => child.weight);
-  if (values.some((weight) => typeof weight !== "number" || !Number.isFinite(weight) || weight <= 0)) {
-    return {
-      ok: false,
-      diagnostic: diagnostic(path, "layout_weight_invalid", "Split weights must be positive finite numbers."),
-    };
-  }
-  return { ok: true, weights: normalizeWeights(values as number[]) };
+  return { ok: true, weights: resolveSplitWeights(children.map((child) => child.weight)) };
 }
 
 function flattenedChildren(

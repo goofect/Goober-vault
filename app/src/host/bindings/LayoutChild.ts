@@ -4,6 +4,6 @@ import type { LayoutNode } from "./LayoutNode";
 export type LayoutChild = {
 /**
  * The declared ratio when it is a positive finite number. Invalid or missing
- * weights stay `None` here; the workspace adapter applies the equal-share fallback.
+ * weights stay absent here; the workspace applies the sibling-mean or equal-share fallback.
  */
 weight: number | null, node: LayoutNode, };

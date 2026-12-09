@@ -104,7 +104,7 @@ describe("declared layout projection", () => {
     expect(result.diagnostics).toEqual([]);
   });
 
-  it("uses equal shares when every weight is invalid and reports mixed weights as decision-needed", () => {
+  it("uses equal shares when none are valid and the mean of valid siblings otherwise", () => {
     const allInvalid = layoutDocument({
       node_type: "split",
       id: "root",
@@ -126,15 +126,47 @@ describe("declared layout projection", () => {
       id: "root",
       direction: "row",
       children: [
-        { weight: 2, node: { node_type: "tabs", id: "left", panels: [panel("item")] } },
-        { weight: null, node: { node_type: "tabs", id: "right", panels: [panel("entry")] } },
+        { weight: 0.2, node: { node_type: "tabs", id: "left", panels: [panel("item")] } },
+        { weight: 0.3, node: { node_type: "tabs", id: "middle", panels: [panel("entry")] } },
+        { weight: null, node: { node_type: "tabs", id: "right", panels: [panel("owner")] } },
+        { weight: null, node: { node_type: "tabs", id: "bottom", panels: [panel("status")] } },
       ],
+    }, [
+      { path: "/root/children/2/weight", code: "layout_weight_invalid", message: "Invalid weight." },
+      { path: "/root/children/3/weight", code: "layout_weight_invalid", message: "Invalid weight." },
+    ]);
+    const mixedResult = projectLayoutToDockview(mixed, 1000, 600);
+    expect(mixedResult.ok).toBe(true);
+    if (!mixedResult.ok) return;
+
+    const mixedChildren = branch(mixedResult.layout.grid.root).data;
+    expect(mixedChildren.map((child) => child.size)).toEqual([200, 300, 250, 250]);
+    expect(mixedResult.diagnostics).toEqual(mixed.diagnostics);
+
+    const rawChildren = (mixed.raw as { root: { children: Array<{ weight: number | null }> } }).root.children;
+    expect(rawChildren.map((child) => child.weight)).toEqual([0.2, 0.3, null, null]);
+    expect(captureLayoutWeights(mixed, mixedResult.layout, mixedResult.layout)).toEqual({
+      ok: true,
+      changed: false,
+      raw: mixed.raw,
     });
-    const mixedResult = projectLayoutToDockview(mixed, 800, 600);
-    expect(mixedResult).toMatchObject({
-      ok: false,
-      diagnostic: { code: "layout_weight_decision_required", path: "/root/children" },
-    });
+
+    const resized = JSON.parse(JSON.stringify(mixedResult.layout)) as SerializedDockview;
+    const resizedChildren = branch(resized.grid.root).data;
+    resizedChildren[0].size = 400;
+    resizedChildren[1].size = 300;
+    resizedChildren[2].size = 150;
+    resizedChildren[3].size = 150;
+    const captured = captureLayoutWeights(mixed, mixedResult.layout, resized);
+    expect(captured).toMatchObject({ ok: true, changed: true });
+    if (!captured.ok) return;
+    const savedChildren = (captured.raw as { root: { children: Array<{ weight: number }> } }).root.children;
+    expect(savedChildren.map((child) => child.weight)).toEqual([
+      expect.closeTo(0.4, 10),
+      expect.closeTo(0.3, 10),
+      expect.closeTo(0.15, 10),
+      expect.closeTo(0.15, 10),
+    ]);
   });
 
   it("projects single tab roots and unknown entries as readable placeholders", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { normalizeWeights, splitSizes } from "./splitWeights";
+import { normalizeWeights, resolveSplitWeights, splitSizes } from "./splitWeights";
 
 describe("workspace split weights", () => {
   it("normalizes relative weights without changing their order", () => {
@@ -11,6 +11,19 @@ describe("workspace split weights", () => {
     const weights = [Number.MAX_VALUE, Number.MAX_VALUE];
     expect(normalizeWeights(weights)).toEqual([0.5, 0.5]);
     expect(splitSizes(weights, 100)).toEqual([50, 50]);
+  });
+
+  it("uses the mean of valid siblings for invalid layout weights", () => {
+    expect(resolveSplitWeights([0.2, 0.3, null, null])).toEqual([0.2, 0.3, 0.25, 0.25]);
+    for (const weights of [
+      resolveSplitWeights([null, null, null]),
+      resolveSplitWeights([Number.MAX_VALUE, Number.MAX_VALUE, null]),
+    ]) {
+      expect(weights[0]).toBeCloseTo(1 / 3, 14);
+      expect(weights[1]).toBeCloseTo(1 / 3, 14);
+      expect(weights[2]).toBeCloseTo(1 / 3, 14);
+    }
+    expect(resolveSplitWeights([0.2, 0, -1, Number.NaN])).toEqual([0.25, 0.25, 0.25, 0.25]);
   });
 
   it("scales weights to the available size and assigns the remainder to the last child", () => {
