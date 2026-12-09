@@ -6,6 +6,7 @@ const hostMock = vi.hoisted(() => ({ linkBacklinks: vi.fn() }));
 vi.mock("../../host", () => ({ host: hostMock }));
 
 import { Backlinks } from "./Backlinks";
+import { setState } from "../../state/vault";
 
 let root: HTMLDivElement;
 let dispose: (() => void) | undefined;
@@ -15,6 +16,7 @@ const clientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clie
 
 beforeEach(() => {
   vi.clearAllMocks();
+  setState("indexVersion", 0);
   hostMock.linkBacklinks.mockResolvedValue([]);
   const rect = {
     x: 0, y: 0, top: 0, left: 0, right: 360, bottom: 240, width: 360, height: 240,
@@ -104,6 +106,39 @@ describe("Backlinks", () => {
     expect(activeRow?.getAttribute("aria-posinset")).toBe("10000");
     expect(activeRow?.getAttribute("aria-setsize")).toBe("10000");
     expect(root.querySelectorAll("[role='treeitem']").length).toBeLessThan(100);
+  });
+
+  it("keeps the active source path through an index reorder", async () => {
+    hostMock.linkBacklinks
+      .mockResolvedValueOnce([
+        { source_path: "item-a.md", target: "item", line: 1 },
+        { source_path: "item-b.md", target: "item", line: 2 },
+        { source_path: "item-c.md", target: "item", line: 3 },
+      ])
+      .mockResolvedValueOnce([
+        { source_path: "item-b.md", target: "item", line: 2 },
+        { source_path: "item-a.md", target: "item", line: 1 },
+        { source_path: "item-c.md", target: "item", line: 3 },
+      ]);
+    dispose = render(() => <Backlinks path="item.md" />, root);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const tree = root.querySelector<HTMLElement>("[role='tree']")!;
+    tree.focus();
+    tree.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    const activeId = tree.getAttribute("aria-activedescendant");
+    expect(document.getElementById(activeId!)?.textContent).toContain("item-b");
+
+    setState("indexVersion", 1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const activeRow = document.getElementById(activeId!);
+    expect(hostMock.linkBacklinks).toHaveBeenCalledTimes(2);
+    expect(tree.getAttribute("aria-activedescendant")).toBe(activeId);
+    expect(document.activeElement).toBe(tree);
+    expect(activeRow?.textContent).toContain("item-b");
+    expect(activeRow?.getAttribute("aria-posinset")).toBe("1");
+    expect(activeRow?.getAttribute("aria-setsize")).toBe("3");
   });
 
   it("keeps an explicit empty state when no source links are present", async () => {
