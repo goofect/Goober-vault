@@ -22,22 +22,32 @@ behavior from later UI and platform work.
 | Incrementally refresh relation edges/closure within `max_depth`; measure initial sync, rebuild, edit depths 3/12/32, 10,000-edge import and migration; select eager or lazy closure from measurements (D58). | done | `crates/core/src/index.rs`, `crates/core/tests/relation_cache_bench.rs`, `docs/spikes/relation-cache.md` | Final-code release recheck: 11.4/14.0/23.3 ms initial sync; 25.1/49.0/38.4 ms rebuild; 6.7/10.8/21.6 ms single edit; 672.7/1,629.6 ms bulk passes. Appendix A oracle passed. The earlier run is retained above for comparison; no lazy implementation or cross-hardware result was measured. |
 | Keep the second inheritance axis deferred until a concrete case survives `nearest` and derivations; reserve response `axis` (D27, D54). | done | `crates/core/src/metadata.rs`, `crates/core/src/predicates.rs` | `EffectiveProperty.axis`; deferred-axis diagnostics and structural inheritance tests |
 | Report derivation compile failures once and runtime failures on affected notes, with no value and a Problems summary (D64). | done | `crates/core/src/derivations.rs`, `crates/core/src/index.rs`, `crates/core/src/session.rs` | `derivation_failures_are_note_warnings_and_summarized_once_per_note`; `rule_compile_errors_are_reported_once_on_the_rule_file_with_a_line` |
-| Keep schema shapes and transition controls non-blocking and expose guard/required-input data (D33, D74). | partial | `crates/core/src/metadata.rs`, `crates/core/src/index.rs`, `app/src/features/editor/PropertyInspector.tsx` | Stage 2 D33 row covers the behavior and tests. Relation-based `requires_if` conditions and batch input patches remain incomplete. D74 diagnostic-count semantics are settled and covered by `index::tests::shape_conditions_exclude_shape_diagnostics_but_formula_counts_include_them` |
+| Keep schema shapes and transition controls non-blocking and expose guard/required-input data (D33, D74). | partial | `crates/core/src/metadata.rs`, `crates/core/src/index.rs`, `app/src/features/editor/PropertyInspector.tsx` | `index::tests::requires_if_shapes_read_relation_collections_and_nearest` covers relation metrics, filtered collections, and root-only `nearest`; `index::tests::shape_conditions_exclude_shape_diagnostics_but_formula_counts_include_them` covers D74 through a derived dependency. UI batching of `require_input` into one revision-checked patch remains W1/W5 work. |
 | Keep `LiveDoc` debounced and slice-split validation local; build incremental reparse only if profiling requires it and differential tests pass (D44). | partial | `crates/core/src/live.rs`, `app/spikes/stage-4/`, `docs/spikes/stage-4-editor.md` | Stage 4 spike measurements cover macOS only. Windows/Linux WebView and real IME cases remain unmeasured; incremental reparse is not enabled |
 | Keep collaboration markers out of Markdown and route external edits through explicit compare (D41). | partial | `docs/implementation-roadmap.md` §7.6; no Yrs implementation yet | Stage 2 offset/line-ending behavior is tested; W7 collaboration markers and external compare are later work |
 | Keep UI-visible severity and state accessible with keyboard and text cues; build query/table/graph/Problems/conflict screens from the roadmap and use the Workbench only for workspace/layout (D73). | missing | current app has editor and a minimal property inspector; the supplied Workbench file is a workspace/layout reference | frontend tests cover existing editor/inspector pieces only; the remaining screens and accessibility review are still required |
 | Apply Windows translucency defaults and plugin resource limits (D48–D49). | missing | no W2b native-material policy or W4 Wasmtime runtime exists yet | These decisions belong to later W2b/W4 workstreams; Windows, Linux WebView, and plugin-limit checks have not run |
-| Establish semantic theme tokens and CSS layer order before Stage 3 UI work (W2a, as requested). | partial | `app/src/styles/tokens.css`, `app/src/styles/tokens-dark.css`, `app/src/styles/index.css`, `app/src/styles/components.css` | Semantic tokens and component styles exist, but the roadmap's declared layer order and semantic token names are not implemented. W2a remains scheduled alongside Stage 3 UI work in Part 2 |
+| Establish semantic theme tokens and CSS layer order before Stage 3 UI work (W2a, as requested). | done | `app/src/styles/tokens.css`, `app/src/styles/tokens-dark.css`, `app/src/styles/index.css`, `app/src/features/editor/extensions.ts`, `app/src/commands.ts` | `app/src/styles/tokens.test.mjs` checks the declared layer order, root semantic/dark/density tokens, and Tailwind reference; `app/src/commands.test.ts` checks root-only theme switching. `npm run build` passes. CodeMirror consumes semantic variables through its `EditorView.theme` extension; editor CSS uses app-owned live-preview classes. |
 
 ## Appendix A regression status
 
-The in-repo Rust cache/view oracle passed in the post-commit `cargo test
---workspace` run after full and incremental indexing. D76 names this Rust
-comparison as the required harness; no separate Python script is required.
+The in-repo Rust cache/view oracle, `index::tests::ancestry_and_effective_property_caches_match_views_after_full_and_incremental_sync`, passed in the latest full workspace check after full and incremental indexing. D76 names this Rust comparison as the required harness; no separate Python script is required.
+
+## Check results
+
+- `cargo fmt --all -- --check`: passed after the latest Rust changes.
+- `node tools/work.mjs check`: passed after commit `b047d74` (286 Rust tests),
+  including relation-cache and schema-condition tests, the Stage 3 relation-cache
+  benchmark integration, and the Appendix A oracle.
+- Workspace clippy with warnings denied, frontend typecheck, native WASM tests,
+  the WASM runtime test, and 209 UI tests across 23 files passed.
+- Cross-platform Stage 4 editor/provider checks remain unmeasured as listed
+  above; those results are not inferred from this macOS run.
 
 ## Remaining Stage 3 checks
 
-- W2a has semantic tokens already, but still needs the roadmap layer order and
-  token contract alongside Stage 3 UI work.
+- W2b theme files, per-pane `@scope` fallback, contrast validation, native
+  materials, and OS adaptation remain later work; W2a's root token and layer
+  contract is complete.
 - The W1 saved-view and Problems screens and W5 CLI interaction remain later
   work; no UI completion is inferred from the core APIs.
