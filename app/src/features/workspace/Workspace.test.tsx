@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { LayoutDocument } from "../../host";
+import type { SerializedDockview } from "dockview";
+import type { LayoutDocument, LayoutSaveRequest } from "../../host";
 
-const hostMock = vi.hoisted(() => ({ workspaceStateRead: vi.fn(), workspaceStateWrite: vi.fn() }));
-const dock = vi.hoisted(() => ({ createDockview: vi.fn(), resizeCallback: undefined as ResizeObserverCallback | undefined, api: undefined as any, componentFactory: undefined as unknown, containerSize: { width: 0, height: 0 }, workspaceElement: undefined as HTMLElement | undefined }));
+const hostMock = vi.hoisted(() => ({ workspaceStateRead: vi.fn(), workspaceStateWrite: vi.fn(), layoutSave: vi.fn() }));
+const dock = vi.hoisted(() => ({ createDockview: vi.fn(), resizeCallback: undefined as ResizeObserverCallback | undefined, layoutCallback: undefined as ((event: { reasons: ReadonlySet<string> }) => void) | undefined, api: undefined as any, componentFactory: undefined as unknown, containerSize: { width: 0, height: 0 }, workspaceElement: undefined as HTMLElement | undefined }));
 
 vi.mock("dockview", () => ({
   createDockview: (...args: unknown[]) => dock.createDockview(...args),
@@ -28,7 +29,7 @@ vi.mock("../views/SavedViewPanel", () => ({
 
 import { Workspace } from "./Workspace";
 import { restoreSidebarState, sidebarHidden, sidebarWidth, storeSidebarWidth, toggleSidebar } from "../sidebar/Sidebar";
-import { setState } from "../../state/vault";
+import { setState, state } from "../../state/vault";
 
 let root: HTMLDivElement;
 let dispose: (() => void) | undefined;
@@ -65,7 +66,10 @@ function makeDock() {
     }),
     getPanel: vi.fn((id: string) => panels.get(id)),
     layout: vi.fn(),
-    onDidLayoutChange: vi.fn(() => ({ dispose: vi.fn() })),
+    onDidLayoutChange: vi.fn((callback: (event: { reasons: ReadonlySet<string> }) => void) => {
+      dock.layoutCallback = callback;
+      return { dispose: vi.fn() };
+    }),
     dispose: vi.fn(),
   };
   dock.api = api;
@@ -117,14 +121,88 @@ function declaredLayout(name: string): LayoutDocument {
   };
 }
 
+function resizableLayout(): LayoutDocument {
+  const left = {
+    entry_type: "panel" as const,
+    id: "panel-left",
+    name: "Alpha",
+    kind: "note",
+    source: "focus",
+    scope: "follows_focus",
+    raw: {},
+  };
+  const right = {
+    entry_type: "panel" as const,
+    id: "panel-right",
+    name: "Bravo",
+    kind: "note",
+    source: "focus",
+    scope: "follows_focus",
+    raw: {},
+  };
+  return {
+    spec: {
+      format: 1,
+      id: "alpha",
+      name: "Alpha",
+      root: {
+        node_type: "split",
+        id: "root",
+        direction: "row",
+        children: [
+          { weight: 0.5, node: { node_type: "tabs", id: "left", panels: [left] } },
+          { weight: 0.5, node: { node_type: "tabs", id: "right", panels: [right] } },
+        ],
+      },
+    },
+    hash: "initial-hash",
+    read_only: false,
+    diagnostics: [],
+    raw: {
+      format: 1,
+      id: "alpha",
+      name: "Alpha",
+      root: {
+        type: "split",
+        id: "root",
+        direction: "row",
+        children: [
+          { weight: 0.5, node: { type: "tabs", id: "left", panels: [left] } },
+          { weight: 0.5, node: { type: "tabs", id: "right", panels: [right] } },
+        ],
+      },
+    },
+  };
+}
+
+function layoutAfterSave(document: LayoutDocument, request: LayoutSaveRequest, hash: string): LayoutDocument {
+  const raw = request.raw as { root: { children: Array<{ weight: number }> } };
+  const root = document.spec.root;
+  if (root.node_type !== "split") return { ...document, hash, raw: request.raw };
+  return {
+    ...document,
+    hash,
+    raw: request.raw,
+    spec: {
+      ...document.spec,
+      root: {
+        ...root,
+        children: root.children.map((child, index) => ({ ...child, weight: raw.root.children[index].weight })),
+      },
+    },
+  };
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
+  hostMock.layoutSave.mockReset();
   localStorage.clear();
   restoreSidebarState(280, false);
   setState({ info: null, vaultKey: null, readOnly: false, error: null, layoutRegistry: null, activeLayoutId: null });
   hostMock.workspaceStateRead.mockResolvedValue({ format_version: 1, sidebar_width: 280, sidebar_hidden: false });
   hostMock.workspaceStateWrite.mockResolvedValue({ format_version: 1, sidebar_width: 280, sidebar_hidden: false });
   dock.resizeCallback = undefined;
+  dock.layoutCallback = undefined;
   vi.stubGlobal("ResizeObserver", class {
     constructor(callback: ResizeObserverCallback) { dock.resizeCallback = callback; }
     observe() {}
@@ -327,5 +405,97 @@ describe("fallback workspace", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(dock.api.fromJSON).toHaveBeenCalledTimes(3);
     expect(dock.api.fromJSON.mock.calls[2][0].panels).toEqual({});
+  });
+
+  it("debounces split resizing and saves normalized weights against the loaded revision", async () => {
+    const document = resizableLayout();
+    hostMock.layoutSave.mockImplementation(async (request: LayoutSaveRequest) =>
+      layoutAfterSave(document, request, "saved-hash"));
+    setState({
+      vaultKey: "Alpha",
+      readOnly: false,
+      activeLayoutId: document.spec.id,
+      layoutRegistry: { layouts: [document], diagnostics: [] },
+    });
+    mount(1000, 600);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(dock.api.fromJSON).toHaveBeenCalledTimes(1);
+
+    const firstSnapshot = JSON.parse(JSON.stringify(dock.api.fromJSON.mock.calls[0][0])) as SerializedDockview;
+    const firstChildren = firstSnapshot.grid.root.data as Array<{ size: number }>;
+    firstChildren[0].size = 600;
+    firstChildren[1].size = 400;
+    dock.api.toJSON.mockReturnValue(firstSnapshot);
+    dock.layoutCallback?.({ reasons: new Set(["geometry"]) });
+
+    const finalSnapshot = JSON.parse(JSON.stringify(firstSnapshot)) as SerializedDockview;
+    const finalChildren = finalSnapshot.grid.root.data as Array<{ size: number }>;
+    finalChildren[0].size = 700;
+    finalChildren[1].size = 300;
+    dock.api.toJSON.mockReturnValue(finalSnapshot);
+    dock.layoutCallback?.({ reasons: new Set(["geometry"]) });
+    await new Promise((resolve) => setTimeout(resolve, 260));
+
+    expect(hostMock.layoutSave).toHaveBeenCalledTimes(1);
+    const request = hostMock.layoutSave.mock.calls[0][0] as LayoutSaveRequest;
+    expect(request.id).toBe("alpha");
+    expect(request.expected_hash).toBe("initial-hash");
+    const weights = (request.raw as { root: { children: Array<{ weight: number }> } }).root.children.map((child) => child.weight);
+    expect(weights[0]).toBeCloseTo(0.7, 10);
+    expect(weights[1]).toBeCloseTo(0.3, 10);
+    expect(state.layoutRegistry?.layouts[0].hash).toBe("saved-hash");
+    const savedRoot = state.layoutRegistry?.layouts[0].spec.root;
+    expect(savedRoot?.node_type).toBe("split");
+    if (savedRoot?.node_type === "split") {
+      expect(savedRoot.children[0].weight).toBeCloseTo(0.7, 10);
+      expect(savedRoot.children[1].weight).toBeCloseTo(0.3, 10);
+    }
+  });
+
+  it("reports a stale layout revision without replacing the loaded declaration", async () => {
+    const document = resizableLayout();
+    hostMock.layoutSave.mockRejectedValue(new Error("layout_revision_conflict"));
+    setState({
+      vaultKey: "Alpha",
+      readOnly: false,
+      activeLayoutId: document.spec.id,
+      layoutRegistry: { layouts: [document], diagnostics: [] },
+    });
+    mount(1000, 600);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const snapshot = JSON.parse(JSON.stringify(dock.api.fromJSON.mock.calls[0][0])) as SerializedDockview;
+    const children = snapshot.grid.root.data as Array<{ size: number }>;
+    children[0].size = 600;
+    children[1].size = 400;
+    dock.api.toJSON.mockReturnValue(snapshot);
+    dock.layoutCallback?.({ reasons: new Set(["geometry"]) });
+    await new Promise((resolve) => setTimeout(resolve, 260));
+
+    expect(hostMock.layoutSave).toHaveBeenCalledTimes(1);
+    expect(state.layoutRegistry?.layouts[0].hash).toBe("initial-hash");
+    expect(state.notice).toContain("changed before its resized weights could be saved");
+  });
+
+  it("keeps read-only layout resizing in memory", async () => {
+    const document = resizableLayout();
+    setState({
+      vaultKey: "Alpha",
+      readOnly: true,
+      activeLayoutId: document.spec.id,
+      layoutRegistry: { layouts: [document], diagnostics: [] },
+    });
+    mount(1000, 600);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const snapshot = JSON.parse(JSON.stringify(dock.api.fromJSON.mock.calls[0][0])) as SerializedDockview;
+    const children = snapshot.grid.root.data as Array<{ size: number }>;
+    children[0].size = 600;
+    children[1].size = 400;
+    dock.api.toJSON.mockReturnValue(snapshot);
+    dock.layoutCallback?.({ reasons: new Set(["geometry"]) });
+    await new Promise((resolve) => setTimeout(resolve, 260));
+
+    expect(hostMock.layoutSave).not.toHaveBeenCalled();
   });
 });
