@@ -3293,6 +3293,98 @@ fn list_item_spans(source: &str, span: &ByteSpan) -> Result<Vec<std::ops::Range<
     block_list_item_spans(raw, start)
 }
 
+fn append_list_item(
+    source: &str,
+    offsets: &SourceOffsetMap,
+    span: &ByteSpan,
+    item_spans: &[std::ops::Range<usize>],
+    value: &Value,
+    origin: PropertyOrigin,
+) -> Result<String> {
+    let start = span.start as usize;
+    let end = span.end as usize;
+    let raw = source
+        .get(start..end)
+        .ok_or_else(|| Error::UnsafePatch("list value span is outside the source".into()))?;
+    let serialized = serialize_patch_value(value, origin);
+    let (token_start, token) = line_table(raw)
+        .into_iter()
+        .find_map(|(line_start, line_end, _)| {
+            let line = &raw[line_start..line_end];
+            let trimmed = line.trim_start();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                None
+            } else {
+                let indent = line.len() - trimmed.len();
+                Some((line_start + indent, trimmed))
+            }
+        })
+        .ok_or_else(|| Error::UnsafePatch("list value has no source items".into()))?;
+
+    if token.starts_with('[') {
+        let close = raw
+            .rfind(']')
+            .ok_or_else(|| Error::UnsafePatch("flow list is missing its closing bracket".into()))?;
+        if raw[token_start + 1..close].contains('#') {
+            return Err(Error::UnsafePatch(
+                "flow-list comments prevent a safe append".into(),
+            ));
+        }
+        let insertion = if item_spans.is_empty() {
+            serialized
+        } else {
+            let tail_start = item_spans
+                .last()
+                .map(|range| range.end.saturating_sub(start))
+                .unwrap_or(close);
+            let tail = raw.get(tail_start..close).ok_or_else(|| {
+                Error::UnsafePatch("flow-list item spans do not match the source".into())
+            })?;
+            if tail.trim_end().ends_with(',') {
+                format!(" {serialized}")
+            } else {
+                format!(", {serialized}")
+            }
+        };
+        return replace_source_span(offsets, (start + close)..(start + close), &insertion);
+    }
+
+    let last = item_spans.last().ok_or_else(|| {
+        Error::UnsafePatch("an empty block list cannot be appended safely".into())
+    })?;
+    let last_line_start = last.start.saturating_sub(start);
+    let (line_start, line_end, after_line, indent) = line_table(raw)
+        .into_iter()
+        .find_map(|(line_start, line_end, after_line)| {
+            if line_start <= last_line_start && last_line_start <= line_end {
+                let line = &raw[line_start..line_end];
+                let trimmed = line.trim_start();
+                Some((line_start, line_end, after_line, line.len() - trimmed.len()))
+            } else {
+                None
+            }
+        })
+        .ok_or_else(|| Error::UnsafePatch("list item line cannot be found safely".into()))?;
+    let item_line = raw
+        .get(line_start..line_end)
+        .unwrap_or_default()
+        .trim_start();
+    if !(item_line == "-" || item_line.starts_with("- ")) {
+        return Err(Error::UnsafePatch(
+            "list is not a simple YAML sequence".into(),
+        ));
+    }
+    let newline = newline_for(offsets);
+    let indentation = " ".repeat(indent);
+    let insertion = if after_line == line_end {
+        format!("{newline}{indentation}- {serialized}")
+    } else {
+        format!("{indentation}- {serialized}{newline}")
+    };
+    let insertion_at = start + after_line;
+    replace_source_span(offsets, insertion_at..insertion_at, &insertion)
+}
+
 fn block_list_item_spans(raw: &str, source_start: usize) -> Result<Vec<std::ops::Range<usize>>> {
     let lines = line_table(raw);
     let first = lines
@@ -3684,21 +3776,11 @@ fn patch_source(
                 .value
                 .as_array()
                 .ok_or_else(|| Error::UnsafePatch(format!("property '{key}' is not a list")))?;
-            let current = items.get(item.index).ok_or_else(|| {
-                Error::UnsafePatch(format!(
+            if item.index > items.len() {
+                return Err(Error::UnsafePatch(format!(
                     "property '{key}' has no item at index {}",
                     item.index
-                ))
-            })?;
-            if current == &item.value {
-                return Ok(source.to_string());
-            }
-            if !current.is_null()
-                && !(current.is_string() || current.is_number() || current.is_boolean())
-            {
-                return Err(Error::UnsafePatch(
-                    "nested list items cannot be edited by the inspector".into(),
-                ));
+                )));
             }
             if !(item.value.is_null()
                 || item.value.is_string()
@@ -3716,6 +3798,32 @@ fn patch_source(
             if item_spans.len() != items.len() {
                 return Err(Error::UnsafePatch(
                     "list item source spans do not match the parsed list".into(),
+                ));
+            }
+            if item.index == items.len() {
+                return append_list_item(
+                    source,
+                    &offsets,
+                    span,
+                    &item_spans,
+                    &item.value,
+                    property.origin,
+                );
+            }
+            let current = items.get(item.index).ok_or_else(|| {
+                Error::UnsafePatch(format!(
+                    "property '{key}' has no item at index {}",
+                    item.index
+                ))
+            })?;
+            if current == &item.value {
+                return Ok(source.to_string());
+            }
+            if !current.is_null()
+                && !(current.is_string() || current.is_number() || current.is_boolean())
+            {
+                return Err(Error::UnsafePatch(
+                    "nested list items cannot be edited by the inspector".into(),
                 ));
             }
             let range = item_spans.get(item.index).ok_or_else(|| {
@@ -4568,7 +4676,7 @@ mod tests {
                 source,
                 "entries",
                 PropertyPatch::SetListItem(ListItemPatch {
-                    index: 2,
+                    index: 3,
                     value: Value::String("three".into()),
                 }),
             )
@@ -4585,6 +4693,101 @@ mod tests {
             )
             .unwrap(),
             source
+        );
+    }
+
+    #[test]
+    fn list_item_patch_appends_to_a_flow_list_without_rewriting_existing_items() {
+        let source = "---\nentries: [\"keep as written\", old] # keep list note\n---\nBody.\n";
+        let changed = patched(
+            source,
+            "entries",
+            PropertyPatch::SetListItem(ListItemPatch {
+                index: 2,
+                value: Value::String("next".into()),
+            }),
+        )
+        .expect("an item at the list length is appended by its source span");
+        assert_eq!(
+            changed,
+            "---\nentries: [\"keep as written\", old, next] # keep list note\n---\nBody.\n"
+        );
+        assert_eq!(
+            front_matter(&changed)["entries"][0].as_str(),
+            Some("keep as written")
+        );
+        assert_eq!(front_matter(&changed)["entries"][2].as_str(), Some("next"));
+    }
+
+    #[test]
+    fn list_item_patch_appends_to_an_empty_flow_list() {
+        let source = "---\nentries: []\n---\nBody.\n";
+        let changed = patched(
+            source,
+            "entries",
+            PropertyPatch::SetListItem(ListItemPatch {
+                index: 0,
+                value: Value::from(4),
+            }),
+        )
+        .expect("the first list item can be added without replacing its property line");
+        assert_eq!(changed, "---\nentries: [4]\n---\nBody.\n");
+    }
+
+    #[test]
+    fn list_item_patch_appends_to_a_block_list_and_preserves_existing_text() {
+        let source =
+            "---\nentries:\n  - \"keep as written\"\n  - old # keep item note\n---\nBody.\n";
+        let changed = patched(
+            source,
+            "entries",
+            PropertyPatch::SetListItem(ListItemPatch {
+                index: 2,
+                value: Value::from(4),
+            }),
+        )
+        .expect("a block-list item is inserted after the last source line");
+        assert_eq!(
+            changed,
+            "---\nentries:\n  - \"keep as written\"\n  - old # keep item note\n  - 4\n---\nBody.\n"
+        );
+    }
+
+    #[test]
+    fn list_item_patch_uses_the_source_line_ending_when_appending_to_a_block_list() {
+        let source = "---\r\nentries:\r\n  - old\r\n---\r\nBody.\r\n";
+        let changed = patched(
+            source,
+            "entries",
+            PropertyPatch::SetListItem(ListItemPatch {
+                index: 1,
+                value: Value::String("next".into()),
+            }),
+        )
+        .expect("new block items use the file's dominant line ending");
+        assert_eq!(
+            changed,
+            "---\r\nentries:\r\n  - old\r\n  - next\r\n---\r\nBody.\r\n"
+        );
+    }
+
+    #[test]
+    fn list_item_patch_refuses_a_flow_list_with_comments_when_appending() {
+        let source = "---\nentries: [one, # keep this note\n  two]\n---\nBody.\n";
+        assert!(
+            patched(
+                source,
+                "entries",
+                PropertyPatch::SetListItem(ListItemPatch {
+                    index: 2,
+                    value: Value::String("next".into()),
+                }),
+            )
+            .is_err()
+        );
+        assert_eq!(
+            source,
+            "---\nentries: [one, # keep this note\n  two]\n---\nBody.\n"
         );
     }
 
