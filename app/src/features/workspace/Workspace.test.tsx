@@ -198,9 +198,9 @@ beforeEach(() => {
   hostMock.layoutSave.mockReset();
   localStorage.clear();
   restoreSidebarState(280, false);
-  setState({ info: null, vaultKey: null, readOnly: false, error: null, layoutRegistry: null, activeLayoutId: null });
-  hostMock.workspaceStateRead.mockResolvedValue({ format_version: 1, sidebar_width: 280, sidebar_hidden: false });
-  hostMock.workspaceStateWrite.mockResolvedValue({ format_version: 1, sidebar_width: 280, sidebar_hidden: false });
+  setState({ info: null, vaultKey: null, readOnly: false, error: null, layoutRegistry: null, activeLayoutId: null, workspaceStateLoadedFor: null });
+  hostMock.workspaceStateRead.mockResolvedValue({ format_version: 2, sidebar_width: 280, sidebar_hidden: false, active_layout_id: null });
+  hostMock.workspaceStateWrite.mockResolvedValue({ format_version: 2, sidebar_width: 280, sidebar_hidden: false, active_layout_id: null });
   dock.resizeCallback = undefined;
   dock.layoutCallback = undefined;
   vi.stubGlobal("ResizeObserver", class {
@@ -312,7 +312,7 @@ describe("fallback workspace", () => {
   });
 
   it("loads and saves sidebar preferences for the active vault", async () => {
-    hostMock.workspaceStateRead.mockResolvedValue({ format_version: 1, sidebar_width: 360, sidebar_hidden: true });
+    hostMock.workspaceStateRead.mockResolvedValue({ format_version: 2, sidebar_width: 360, sidebar_hidden: true, active_layout_id: null });
     setState({ vaultKey: "Alpha", readOnly: false });
     mount(1000, 600);
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -325,9 +325,10 @@ describe("fallback workspace", () => {
     toggleSidebar();
     await new Promise((resolve) => setTimeout(resolve, 250));
     expect(hostMock.workspaceStateWrite).toHaveBeenCalledWith("Alpha", {
-      format_version: 1,
+      format_version: 2,
       sidebar_width: 360,
       sidebar_hidden: false,
+      active_layout_id: null,
     });
   });
 
@@ -339,9 +340,10 @@ describe("fallback workspace", () => {
     let finishFirst!: () => void;
     const firstWrite = new Promise<void>((resolve) => { finishFirst = resolve; });
     hostMock.workspaceStateWrite.mockImplementationOnce(() => firstWrite).mockResolvedValue({
-      format_version: 1,
+      format_version: 2,
       sidebar_width: 320,
       sidebar_hidden: false,
+      active_layout_id: null,
     });
 
     storeSidebarWidth(300);
@@ -355,9 +357,10 @@ describe("fallback workspace", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(hostMock.workspaceStateWrite).toHaveBeenCalledTimes(2);
     expect(hostMock.workspaceStateWrite).toHaveBeenNthCalledWith(2, "Alpha", {
-      format_version: 1,
+      format_version: 2,
       sidebar_width: 320,
       sidebar_hidden: false,
+      active_layout_id: null,
     });
   });
 
@@ -382,6 +385,7 @@ describe("fallback workspace", () => {
 
   it("projects the selected registry layout, reloads a refreshed document, and returns to fallback", async () => {
     const first = declaredLayout("Alpha");
+    hostMock.workspaceStateRead.mockResolvedValue({ format_version: 2, sidebar_width: 280, sidebar_hidden: false, active_layout_id: first.spec.id });
     setState({
       vaultKey: "Alpha",
       readOnly: false,
@@ -409,6 +413,7 @@ describe("fallback workspace", () => {
 
   it("debounces split resizing and saves normalized weights against the loaded revision", async () => {
     const document = resizableLayout();
+    hostMock.workspaceStateRead.mockResolvedValue({ format_version: 2, sidebar_width: 280, sidebar_hidden: false, active_layout_id: document.spec.id });
     hostMock.layoutSave.mockImplementation(async (request: LayoutSaveRequest) =>
       layoutAfterSave(document, request, "saved-hash"));
     setState({
@@ -454,6 +459,7 @@ describe("fallback workspace", () => {
 
   it("reports a stale layout revision without replacing the loaded declaration", async () => {
     const document = resizableLayout();
+    hostMock.workspaceStateRead.mockResolvedValue({ format_version: 2, sidebar_width: 280, sidebar_hidden: false, active_layout_id: document.spec.id });
     hostMock.layoutSave.mockRejectedValue(new Error("layout_revision_conflict"));
     setState({
       vaultKey: "Alpha",
@@ -479,6 +485,7 @@ describe("fallback workspace", () => {
 
   it("keeps read-only layout resizing in memory", async () => {
     const document = resizableLayout();
+    hostMock.workspaceStateRead.mockResolvedValue({ format_version: 2, sidebar_width: 280, sidebar_hidden: false, active_layout_id: document.spec.id });
     setState({
       vaultKey: "Alpha",
       readOnly: true,
@@ -497,5 +504,40 @@ describe("fallback workspace", () => {
     await new Promise((resolve) => setTimeout(resolve, 260));
 
     expect(hostMock.layoutSave).not.toHaveBeenCalled();
+  });
+
+  it("restores a device-local layout after the registry arrives", async () => {
+    const document = declaredLayout("Alpha");
+    hostMock.workspaceStateRead.mockResolvedValue({ format_version: 2, sidebar_width: 280, sidebar_hidden: false, active_layout_id: document.spec.id });
+    setState({ vaultKey: "Alpha", readOnly: false, layoutRegistry: null, activeLayoutId: null });
+    mount(1000, 600);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(state.activeLayoutId).toBe(document.spec.id);
+    expect(state.workspaceStateLoadedFor).toBe("Alpha");
+    expect(dock.api.fromJSON).not.toHaveBeenCalled();
+
+    setState("layoutRegistry", { layouts: [document], diagnostics: [] });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(dock.api.fromJSON).toHaveBeenCalledTimes(1);
+    expect(dock.api.fromJSON.mock.calls[0][0].panels["panel-note"].title).toBe("Alpha");
+  });
+
+  it("persists layout selection with the per-vault workspace preferences", async () => {
+    const document = declaredLayout("Alpha");
+    setState({
+      vaultKey: "Alpha",
+      readOnly: false,
+      layoutRegistry: { layouts: [document], diagnostics: [] },
+    });
+    mount(1000, 600);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    setState("activeLayoutId", document.spec.id);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+
+    expect(hostMock.workspaceStateWrite).toHaveBeenCalledWith("Alpha", expect.objectContaining({
+      active_layout_id: document.spec.id,
+    }));
   });
 });
