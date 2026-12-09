@@ -353,6 +353,22 @@ fn vault_refresh(state: State<'_, AppState>) -> HostResult<()> {
     Ok(())
 }
 
+/// Explicitly backs up and recreates an unusable synced vault identity (D77).
+#[tauri::command]
+fn vault_identity_recreate(
+    generation: u64,
+    state: State<'_, AppState>,
+) -> HostResult<Option<String>> {
+    let active = state.active_vault()?;
+    if active.generation != generation {
+        return Err(vault_changed());
+    }
+    active
+        .session
+        .backup_and_recreate_vault_identity()
+        .map_err(HostError::from)
+}
+
 #[tauri::command]
 async fn vault_open(
     path: String,
@@ -1717,6 +1733,7 @@ pub fn run(started: Instant) {
             vault_restore_drafts,
             index_location_set,
             vault_refresh,
+            vault_identity_recreate,
             folder_create,
             path_rename,
             rename_undo,

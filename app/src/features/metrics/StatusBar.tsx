@@ -3,7 +3,7 @@ import { cursorPosition, parkedPaths } from "../editor";
 import { CatalogStatus } from "../catalog";
 import { UndoIcon } from "../icons";
 import { lastRename, undoRename } from "../file-tree/actions";
-import { chooseDataFolder, openUnsaved, refreshMetrics, refreshReadOnly, state } from "../../state/vault";
+import { backupAndRecreateVaultIdentity, chooseDataFolder, openUnsaved, refreshMetrics, refreshReadOnly, state } from "../../state/vault";
 import type { Diagnostic } from "../../host";
 
 const ms = (n: number) => `${n < 10 ? n.toFixed(1) : Math.round(n)} ms`;
@@ -29,7 +29,13 @@ export function diagnosticsSummary(diagnostics: readonly Diagnostic[]): string {
   return parts.join(" · ");
 }
 
+export function identityRecoveryIssue(readOnly: boolean, diagnostics: readonly Diagnostic[]): Diagnostic | null {
+  return readOnly ? diagnostics.find((issue) => issue.kind === "invalid_vault_identity") ?? null : null;
+}
+
 export function StatusBar() {
+  const identityIssue = () => identityRecoveryIssue(state.readOnly, state.diagnostics);
+
   onMount(() => {
     void refreshMetrics();
     const t = setInterval(() => void refreshMetrics(), 5000);
@@ -39,16 +45,33 @@ export function StatusBar() {
   return (
     <footer class="status-bar" aria-live="polite">
       <Show when={state.readOnly && state.info}>
-        <span class="status-error" role="alert">
-          Read-only: no local folder can hold this vault's index and drafts, so nothing is saved.
-          Changes made outside the app still show.
-        </span>
+        <Show when={identityIssue()}>
+          {(issue) => (
+            <span class="status-error" role="alert">
+              Read-only: {issue().message}
+            </span>
+          )}
+        </Show>
+        <Show when={!identityIssue()}>
+          <span class="status-error" role="alert">
+            Read-only: no local folder can hold this vault's index and drafts, so nothing is saved.
+            Changes made outside the app still show.
+          </span>
+        </Show>
         <button class="link-button" onClick={() => void refreshReadOnly()}>
           Refresh
         </button>
         <button class="link-button" onClick={() => void chooseDataFolder()}>
           Choose a local folder
         </button>
+        <Show when={identityIssue()}>
+          <span class="status-error">
+            Per-vault drafts and state under the old ID will not reattach after recovery.
+          </span>
+          <button class="link-button" onClick={() => void backupAndRecreateVaultIdentity()}>
+            Back up and recreate
+          </button>
+        </Show>
       </Show>
       <Show when={state.error}>{(e) => <span class="status-error">{e()}</span>}</Show>
       <Show when={!state.error && state.notice}>{(n) => <span>{n()}</span>}</Show>

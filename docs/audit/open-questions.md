@@ -29,10 +29,11 @@ a passing result.
   the app has never shipped and no vault or database contains values from the
   old model. There is no migration or recovery UI; D52 entity-ID storage is
   the only app-value model.
-- **D67 — invalid writable vault identity:** preserve an invalid or unwritable
-  `.notes-app/vault.json` and refuse writable open. D66 read-only open remains
-  available, uses only an in-memory path key when no usable ID exists, and
-  reports invalid identity content without writing.
+- **D67/D77 — invalid writable vault identity:** preserve an invalid or
+  unwritable `.notes-app/vault.json` and refuse writable open. D66 read-only
+  open uses a fresh random vault ID in memory only; it is never path-derived
+  or persisted. The read-only banner names the cause and offers explicit
+  backup/recreation. The invalid file is preserved until that action.
 
 ## Remaining external measurements
 

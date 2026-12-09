@@ -7,13 +7,24 @@ const host = vi.hoisted(() => ({
   pickFolder: vi.fn(),
   indexLocationSet: vi.fn(),
   askCopyOrMove: vi.fn(),
+  askYesNo: vi.fn(),
+  vaultIdentityRecreate: vi.fn(),
 }));
 vi.mock("../host", () => ({ host, errorText: (e: unknown) => String((e as Error)?.message ?? e) }));
 vi.mock("./lifecycle", () => ({
   vaultLifecycle: () => ({ beforeSwitch: async () => {}, opened: async () => {} }),
 }));
 
-const info = { root: "/vaults/Alpha" };
+const info = {
+  root: "/vaults/Alpha",
+  name: "Alpha",
+  folder_count: 0,
+  note_count: 0,
+  attachment_count: 0,
+  note_bytes: 0,
+  diagnostic_count: 0,
+  scan_ms: 0,
+};
 const opened = { info, vaultKey: "vault-a", readOnly: false };
 const failure = (code: string, message: string) => ({ code, message });
 const needsFolder = () => failure("index_location_needed", "The folder cannot be used.");
@@ -88,5 +99,49 @@ describe("opening a vault", () => {
     expect(host.vaultOpen).toHaveBeenCalledTimes(1);
     expect(host.vaultSnapshot).not.toHaveBeenCalled();
     expect(state.notice).toBe("The folder was not opened.");
+  });
+});
+
+describe("vault identity recovery", () => {
+  it("asks first, backs up the unusable identity, and reopens the vault", async () => {
+    const { backupAndRecreateVaultIdentity, setState, state } = await load();
+    setState({
+      info,
+      readOnly: true,
+      diagnostics: [{
+        path: ".notes-app/vault.json",
+        kind: "invalid_vault_identity",
+        message: "vault.json cannot be read",
+      }],
+    });
+    host.askYesNo.mockResolvedValue(true);
+    host.vaultIdentityRecreate.mockResolvedValue(".notes-app/vault.json.invalid.fixture.bak");
+    host.vaultOpen.mockResolvedValue(opened);
+
+    await backupAndRecreateVaultIdentity();
+
+    expect(host.askYesNo).toHaveBeenCalledWith(
+      expect.stringContaining("will not reattach"),
+      "Back up and recreate vault identity",
+    );
+    expect(host.vaultIdentityRecreate).toHaveBeenCalledOnce();
+    expect(host.vaultOpen).toHaveBeenCalledWith(info.root, { duplicate: undefined });
+    expect(state.readOnly).toBe(false);
+    expect(state.notice).toContain("vault.json.invalid.fixture.bak");
+  });
+
+  it("does nothing when the person cancels identity recovery", async () => {
+    const { backupAndRecreateVaultIdentity, setState } = await load();
+    setState({
+      info,
+      readOnly: true,
+      diagnostics: [{ path: ".notes-app/vault.json", kind: "invalid_vault_identity", message: "bad" }],
+    });
+    host.askYesNo.mockResolvedValue(false);
+
+    await backupAndRecreateVaultIdentity();
+
+    expect(host.vaultIdentityRecreate).not.toHaveBeenCalled();
+    expect(host.vaultOpen).not.toHaveBeenCalled();
   });
 });

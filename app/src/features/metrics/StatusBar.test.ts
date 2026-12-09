@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Diagnostic } from "../../host";
-import { diagnosticsSummary } from "./StatusBar";
+import { diagnosticsSummary, identityRecoveryIssue } from "./StatusBar";
 
 const issue = (kind: Diagnostic["kind"]): Diagnostic => ({ path: "a.md", kind, message: "" });
 
@@ -11,5 +11,14 @@ describe("diagnosticsSummary", () => {
     );
     expect(diagnosticsSummary([issue("downloading")])).toBe("1 downloading");
     expect(diagnosticsSummary([issue("not_utf8"), issue("symlink")])).toBe("2 problems in the vault");
+  });
+});
+
+describe("identity recovery banner", () => {
+  it("offers identity recovery only for a read-only vault with an identity diagnostic", () => {
+    const invalid = issue("invalid_vault_identity");
+    expect(identityRecoveryIssue(true, [invalid])).toBe(invalid);
+    expect(identityRecoveryIssue(false, [invalid])).toBeNull();
+    expect(identityRecoveryIssue(true, [issue("read_only_vault")])).toBeNull();
   });
 });

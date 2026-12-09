@@ -1374,20 +1374,29 @@ impl VaultSession {
         })?;
         crate::index::ensure_supported_sqlite_version()?;
         if storage.read_only {
-            return Self::open_read_only(root, storage, on_events);
+            return Self::open_read_only(root, storage, on_events, None);
         }
+        let known_vault_id = match crate::identity::read_vault_id(&root) {
+            Ok(id) => id,
+            Err(error) => return Self::open_read_only(root, storage, on_events, Some(error)),
+        };
         let data_dir = checked_index_dir(&storage.data_dir, &root)?;
         let settings_dir = storage
             .settings_dir
             .as_ref()
             .map(|dir| dir.canonicalize().unwrap_or_else(|_| dir.clone()))
             .unwrap_or_else(|| data_dir.clone());
-        let identity = crate::identity::resolve(
-            &data_dir,
-            &root,
-            crate::identity::read_or_mint(&root)?,
-            storage.duplicate,
-        )?;
+        let identity = match known_vault_id {
+            Some(key) => crate::identity::Identity { key },
+            None => match crate::identity::read_or_mint(&root) {
+                Ok(identity) => identity,
+                Err(error) if crate::identity::should_open_read_only(&error, &root) => {
+                    return Self::open_read_only(root, storage, on_events, Some(error));
+                }
+                Err(error) => return Err(error),
+            },
+        };
+        let identity = crate::identity::resolve(&data_dir, &root, identity, storage.duplicate)?;
         let store_dir = crate::identity::store_dir(&data_dir, &identity.key);
         std::fs::create_dir_all(&store_dir).map_err(|source| Error::Io {
             path: store_dir.clone(),
@@ -1503,30 +1512,30 @@ impl VaultSession {
     }
 
     /// Opens a vault read-only because no local folder can hold its index and drafts
-    /// (D66). The index is built in memory, there is no writer thread, the catalog keeps
-    /// events in memory only, no device ID or vault ID is minted, and nothing is written
-    /// anywhere. Every changing call returns `Error::ReadOnly`.
+    /// (D66), or because the synced vault identity cannot be read or created (D77). The
+    /// index is built in memory, there is no writer thread, the catalog keeps events in
+    /// memory only, and a random session-only vault ID is never persisted. Every changing
+    /// call returns `Error::ReadOnly`.
     fn open_read_only(
         root: PathBuf,
         storage: &SessionStorage,
         on_events: impl Fn(Vec<VaultEvent>) + Send + Sync + 'static,
+        identity_failure: Option<Error>,
     ) -> Result<VaultSession> {
         let settings_dir = storage
             .settings_dir
             .clone()
             .unwrap_or_else(|| storage.data_dir.clone());
-        let (key, identity_diagnostic) = match crate::identity::read_vault_id(&root) {
-            Ok(Some(id)) => (id, None),
-            Ok(None) => (crate::identity::path_key(&root), None),
-            Err(error) => (
-                crate::identity::path_key(&root),
-                Some(Diagnostic {
-                    path: format!(".notes-app/{}", crate::identity::VAULT_FILE),
-                    kind: crate::vault::DiagnosticKind::InvalidVaultIdentity,
-                    message: error.to_string(),
-                }),
-            ),
+        let identity_error = match crate::identity::read_vault_id(&root) {
+            Ok(_) => identity_failure,
+            Err(error) => Some(error),
         };
+        let key = crate::identity::in_memory_vault_id();
+        let identity_diagnostic = identity_error.map(|error| Diagnostic {
+            path: format!(".notes-app/{}", crate::identity::VAULT_FILE),
+            kind: crate::vault::DiagnosticKind::InvalidVaultIdentity,
+            message: format!("Vault identity is unavailable for a writable session: {error}"),
+        });
         let sync_settings = crate::storage::SyncSettings::load(&settings_dir);
         let mut storage_diagnostics =
             settings_diagnostics(&storage.data_dir, &settings_dir, &sync_settings);
@@ -1534,7 +1543,13 @@ impl VaultSession {
         storage_diagnostics.push(Diagnostic {
             path: String::new(),
             kind: crate::vault::DiagnosticKind::ReadOnlyVault,
-            message: "Opened read-only: no local folder can hold this vault's index and drafts, so nothing is saved and nothing is written.".into(),
+            message: match identity_diagnostic.as_ref() {
+                Some(issue) => format!(
+                    "Opened read-only because {}. Nothing is written unless you explicitly back up and recreate the vault identity.",
+                    issue.message
+                ),
+                None => "Opened read-only: no local folder can hold this vault's index and drafts, so nothing is saved and nothing is written.".into(),
+            },
         });
         let conflict_patterns = sync_settings.conflict_patterns;
         let sink: Sink = Arc::new(on_events);
@@ -1789,10 +1804,22 @@ impl VaultSession {
         Ok(())
     }
 
-    /// The key naming this vault's device-local stores: its vault ID (D67). A read-only
-    /// D66 session without a usable ID uses an in-memory path key only.
+    /// The vault ID (D67), or a fresh in-memory session ID for read-only opens (D77).
+    /// The latter is never persisted or used to name device-local stores.
     pub fn vault_key(&self) -> &str {
         &self.shared.storage.key
+    }
+
+    /// Backs up a bad synced identity and writes a new ID after explicit user approval.
+    /// The open session remains read-only; the caller must reopen it to use the new ID.
+    pub fn backup_and_recreate_vault_identity(&self) -> Result<Option<String>> {
+        if !self.shared.read_only || self.shared.identity_diagnostic.is_none() {
+            return Err(Error::InvalidVaultIdentity(
+                "identity recovery is only available for a read-only session with an identity error".into(),
+            ));
+        }
+        let (_, backup) = crate::identity::backup_and_recreate(&self.shared.root)?;
+        Ok(backup.map(|path| path.to_string_lossy().into_owned()))
     }
 
     /// This vault's device-local store folder, `<data>/vaults/<vault_id>/` (D67). The
@@ -4863,7 +4890,7 @@ mod tests {
     }
 
     #[test]
-    fn a_writable_open_refuses_an_invalid_vault_identity_before_creating_a_store() {
+    fn a_writable_open_with_an_invalid_identity_falls_back_to_read_only_and_offers_recovery() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join(".notes-app")).unwrap();
         let identity = dir.path().join(".notes-app/vault.json");
@@ -4875,12 +4902,75 @@ mod tests {
             data_dir: data.path().to_path_buf(),
             ..SessionStorage::default()
         };
-
-        let error = VaultSession::open_with(dir.path(), &storage, |_| {})
-            .err()
+        let before = tree_snapshot(dir.path());
+        let session = VaultSession::open_with(dir.path(), &storage, |_| {}).unwrap();
+        assert!(session.read_only());
+        assert!(session.store_dir().is_none());
+        assert_eq!(fs::read_to_string(&identity).unwrap(), contents);
+        assert_eq!(
+            tree_snapshot(dir.path()),
+            before,
+            "open never changes the bad ID"
+        );
+        assert!(
+            tree_snapshot(data.path()).is_empty(),
+            "no local store is created"
+        );
+        assert!(session.diagnostics().iter().any(
+            |diagnostic| diagnostic.kind == crate::vault::DiagnosticKind::InvalidVaultIdentity
+        ));
+        let banner = session
+            .diagnostics()
+            .into_iter()
+            .find(|diagnostic| diagnostic.kind == crate::vault::DiagnosticKind::ReadOnlyVault)
             .unwrap();
-        assert_eq!(error.code(), "invalid_vault_identity");
-        assert_eq!(fs::read_to_string(identity).unwrap(), contents);
-        assert!(!data.path().join("vaults").exists());
+        assert!(banner.message.contains("invalid vault identity"));
+
+        let session_id = session.vault_key().to_string();
+        drop(session);
+
+        let recovery_session = VaultSession::open_with(dir.path(), &storage, |_| {}).unwrap();
+        assert_ne!(recovery_session.vault_key(), session_id);
+        let backup = recovery_session
+            .backup_and_recreate_vault_identity()
+            .unwrap()
+            .unwrap();
+        assert_eq!(fs::read(backup).unwrap(), contents.as_bytes());
+        let new_id = crate::identity::read_vault_id(dir.path()).unwrap().unwrap();
+        assert_ne!(new_id, session_id);
+        assert!(
+            recovery_session.read_only(),
+            "recovery requires an explicit reopen"
+        );
+        assert!(
+            tree_snapshot(data.path()).is_empty(),
+            "recovery creates no local store"
+        );
+    }
+
+    #[test]
+    fn an_unreadable_vault_identity_falls_back_to_read_only_without_path_keying() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/vault.json")).unwrap();
+        fs::write(dir.path().join("item.md"), "item\n").unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let storage = SessionStorage {
+            data_dir: data.path().to_path_buf(),
+            ..SessionStorage::default()
+        };
+
+        let first = VaultSession::open_with(dir.path(), &storage, |_| {}).unwrap();
+        assert!(first.read_only());
+        assert!(first.vault_key().len() >= 32);
+        assert!(first.diagnostics().iter().any(
+            |diagnostic| diagnostic.kind == crate::vault::DiagnosticKind::InvalidVaultIdentity
+        ));
+        let first_key = first.vault_key().to_string();
+        drop(first);
+
+        let second = VaultSession::open_with(dir.path(), &storage, |_| {}).unwrap();
+        assert_ne!(second.vault_key(), first_key);
+        assert!(tree_snapshot(data.path()).is_empty());
+        assert!(dir.path().join(".notes-app/vault.json").is_dir());
     }
 }
