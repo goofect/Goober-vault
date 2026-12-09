@@ -64,6 +64,7 @@ describe("QueryList", () => {
     const list = root.querySelector<HTMLElement>("[role='listbox']")!;
     const options = root.querySelectorAll("[role='option']");
     const canvas = root.querySelector<HTMLElement>(".query-list-canvas")!;
+    console.info("W1_VIRTUAL_ROWS=" + JSON.stringify({ surface: "query_list", total: rows.length, rendered: options.length }));
     expect(options.length).toBeGreaterThan(8);
     expect(options.length).toBeLessThan(100);
     expect(parseFloat(canvas.style.height)).toBeGreaterThan(10_000 * 50);

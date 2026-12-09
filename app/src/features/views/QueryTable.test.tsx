@@ -64,6 +64,7 @@ describe("QueryTable", () => {
     const grid = root.querySelector<HTMLElement>("[role='grid']")!;
     const renderedRows = root.querySelectorAll("[role='row']");
     const canvas = root.querySelector<HTMLElement>(".query-table-canvas")!;
+    console.info("W1_VIRTUAL_ROWS=" + JSON.stringify({ surface: "query_table", total: rows.length, rendered: renderedRows.length, includes_header: true }));
     expect(renderedRows.length).toBeGreaterThan(8);
     expect(renderedRows.length).toBeLessThan(100);
     expect(parseFloat(canvas.style.height)).toBeGreaterThan(10_000 * 20);
