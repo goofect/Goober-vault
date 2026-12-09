@@ -1,0 +1,126 @@
+// @vitest-environment jsdom
+import { render } from "solid-js/web";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const host = vi.hoisted(() => ({
+  propertyInspector: vi.fn(),
+  propertyPromote: vi.fn(),
+  propertyDemote: vi.fn(),
+  appProperty: vi.fn(),
+  setAppProperty: vi.fn(),
+}));
+vi.mock("../../host", () => ({
+  host,
+  errorText: (error: unknown) => String(error),
+}));
+
+import { PropertyInspector } from "./PropertyInspector";
+
+const applyMarkdownPatch = vi.fn();
+const revision = { size: 10, mtime_ms: 1, hash: "base" };
+const target = { scope: "block", block_id: "entry" } as const;
+const snapshot = {
+  revision,
+  target,
+  breadcrumb: [
+    { target: { scope: "file" }, label: "item.md" },
+    { target: { scope: "block", block_id: "entry" }, label: "entry" },
+  ],
+  fields: [
+    { key: "owner", value_type: "text", enum_values: [], minimum: null, maximum: null, storage: "markdown", placement: "frontmatter", widget: null, required: true, prompt: false, computed: false },
+    { key: "status", value_type: "text", enum_values: [], minimum: null, maximum: null, storage: "markdown", placement: "inline", widget: null, required: true, prompt: false, computed: false },
+    { key: "entry", value_type: "text", enum_values: [], minimum: null, maximum: null, storage: "markdown", placement: "inline", widget: null, required: false, prompt: true, computed: false },
+    { key: "group", value_type: "text", enum_values: [], minimum: null, maximum: null, storage: "markdown", placement: "inline", widget: null, required: false, prompt: true, computed: false },
+    { key: "item", value_type: "text", enum_values: [], minimum: null, maximum: null, storage: "markdown", placement: "inline", widget: null, required: true, prompt: false, computed: true },
+  ],
+  properties: [
+    { key: "group", value_type: "text", value: "Alpha", source_block_id: "owner", origin: "line", inheritance_depth: 1, conflicted: false, diagnostics: [] },
+  ],
+  diagnostics: [],
+  task_statuses: [],
+  transitions: [],
+};
+
+let root: HTMLDivElement;
+let dispose: (() => void) | undefined;
+
+async function mount() {
+  root = document.createElement("div");
+  document.body.append(root);
+  dispose = render(() => <PropertyInspector path="item.md" line={8} indexVersion={1} disabled={() => false} applyMarkdownPatch={applyMarkdownPatch} />, root);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  host.propertyInspector.mockResolvedValue(snapshot);
+  applyMarkdownPatch.mockResolvedValue(true);
+});
+afterEach(() => {
+  dispose?.();
+  root?.remove();
+});
+
+describe("PropertyInspector empty slots", () => {
+  it("renders eligible slots in schema order and focuses only on request", async () => {
+    await mount();
+    const slots = [...root.querySelectorAll<HTMLElement>('[data-empty-slot="true"]')];
+    expect(slots.map((slot) => slot.getAttribute("aria-label"))).toEqual(["status", "entry"]);
+    expect(document.activeElement).not.toBe(slots[0]);
+    expect(applyMarkdownPatch).not.toHaveBeenCalled();
+
+    root.querySelector<HTMLButtonElement>('[aria-label="Fill in properties"]')!.click();
+    expect(document.activeElement).toBe(slots[0]);
+  });
+
+  it("offers a declared frontmatter slot at file scope and skips inline slots there", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      target: { scope: "file" },
+      breadcrumb: [{ target: { scope: "file" }, label: "item.md" }],
+    });
+    await mount();
+    expect([...root.querySelectorAll<HTMLElement>('[data-empty-slot="true"]')]
+      .map((slot) => slot.getAttribute("aria-label")))
+      .toEqual(["owner"]);
+  });
+
+  it("leaves an untouched slot unpersisted and saves a filled slot on blur", async () => {
+    await mount();
+    const slot = root.querySelector<HTMLInputElement>('[aria-label="status"]')!;
+    slot.focus();
+    slot.blur();
+    expect(applyMarkdownPatch).not.toHaveBeenCalled();
+
+    slot.focus();
+    slot.value = "Bravo";
+    slot.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(applyMarkdownPatch).not.toHaveBeenCalled();
+    slot.blur();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(applyMarkdownPatch).toHaveBeenCalledWith(
+      target,
+      "status",
+      { kind: "add", value: "Bravo" },
+      revision,
+    );
+  });
+
+  it("saves a filled slot when Enter is pressed", async () => {
+    await mount();
+    const slot = root.querySelector<HTMLInputElement>('[aria-label="status"]')!;
+    slot.focus();
+    slot.value = "Alpha";
+    slot.dispatchEvent(new Event("input", { bubbles: true }));
+    slot.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(applyMarkdownPatch).toHaveBeenCalledWith(
+      target,
+      "status",
+      { kind: "add", value: "Alpha" },
+      revision,
+    );
+  });
+});

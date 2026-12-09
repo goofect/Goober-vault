@@ -94,7 +94,9 @@
 .property-inspector-crumb { @apply p-0 bg-transparent border-0 text-fg-muted underline cursor-pointer; }
 .property-inspector-crumb[aria-current="location"] { @apply text-fg no-underline; }
 .property-inspector-list { @apply grid gap-1; }
+.property-inspector-fill { @apply justify-self-start px-2 bg-transparent border border-line rounded-md text-label text-fg cursor-pointer; min-height: calc(var(--button-height) - 4px); }
 .property-inspector-row { @apply grid items-center gap-2; grid-template-columns: minmax(7rem, 1fr) minmax(8rem, 2fr) auto; }
+.property-inspector-row[data-origin="empty"] .property-inspector-control { border-style: dashed; }
 .property-inspector-key { @apply truncate text-label text-fg-muted; }
 .property-inspector-control,
 .property-inspector-add { @apply min-w-0 px-2 bg-bg-raised border border-line rounded-md text-fg font-ui; min-height: var(--button-height); }
