@@ -32,6 +32,8 @@ interface State {
   metrics: Metrics | null;
   /** Counts index updates, so views built from the index know to read it again. */
   indexVersion: number;
+  /** Changes when a note path may have changed, so entity-ID references can resolve again. */
+  noteIdentityVersion: number;
   /** Current declared layout files, refreshed after watcher events. */
   layoutRegistry: LayoutRegistry | null;
   /** Layout selected for this running workspace; empty selects the code fallback. */
@@ -60,6 +62,7 @@ export const [state, setState] = createStore<State>({
   notice: null,
   metrics: null,
   indexVersion: 0,
+  noteIdentityVersion: 0,
   layoutRegistry: null,
   activeLayoutId: null,
   workspaceStateLoadedFor: null,
@@ -261,6 +264,7 @@ export async function handleVaultEvent(event: VaultEvent) {
     batch(() => {
       if (state.cursor === event.from) setState("cursor", event.to);
       if (state.expanded[event.from]) setState("expanded", event.to, true);
+      setState("noteIdentityVersion", (version) => version + 1);
     });
   }
   // Folders and attachments change the tree without changing the index.

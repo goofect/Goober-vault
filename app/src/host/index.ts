@@ -94,6 +94,7 @@ export const host = {
   diagnostics: () => read<Diagnostic[]>("vault_diagnostics"),
   noteIdentityReviews: () => read<NoteIdentityReview[]>("note_identity_reviews"),
   noteIdentityId: (path: string) => read<string | null>("note_identity_id", { path }),
+  noteIdentityPath: (noteId: string) => read<string | null>("note_identity_path", { noteId }),
   noteIdentityRelink: (fromPath: string, toPath: string) =>
     invoke<string>("note_identity_relink", { fromPath, toPath }),
   noteRender: (path: string) => read<Rendered>("note_render", { path }),

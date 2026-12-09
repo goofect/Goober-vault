@@ -48,10 +48,10 @@ let session: {
   applySessionEditsIfCurrent: ReturnType<typeof vi.fn>;
 };
 
-async function mount() {
+async function mount(path?: string) {
   root = document.createElement("div");
   document.body.append(root);
-  dispose = render(() => <RecordPanel />, root);
+  dispose = render(() => <RecordPanel path={path} />, root);
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
@@ -130,4 +130,15 @@ describe("RecordPanel", () => {
     root.querySelector<HTMLButtonElement>(".property-inspector-list-readonly button")!.click();
     expect(registryMock.focusEditorForNote).toHaveBeenCalledWith("Alpha", "entry.md");
   });
+
+  it("keeps a pinned record inspector read-only when no editor session exists", async () => {
+    registryMock.editorSessionFor.mockReturnValue(undefined);
+    setState("current", null);
+    await mount("group/entry.md");
+
+    expect(hostMock.propertyInspector).toHaveBeenLastCalledWith("group/entry.md", undefined, undefined);
+    expect(root.querySelector<HTMLSelectElement>('[aria-label="Add property"]')?.disabled).toBe(true);
+    expect(hostMock.propertyPatchPreview).not.toHaveBeenCalled();
+  });
+
 });

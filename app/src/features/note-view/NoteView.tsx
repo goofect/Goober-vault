@@ -81,7 +81,7 @@ const suggest: Suggestions = {
 };
 
 /** The open note, in live preview. There is no source mode and no separate reading view. */
-export function NoteView() {
+export function NoteView(props: { path?: string } = {}) {
   return (
     <main class="note-pane">
       <Show
@@ -98,14 +98,14 @@ export function NoteView() {
         }
       >
         {(info) => (
-          <Show when={state.current} fallback={<p class="empty">No note open.</p>}>
+          <Show when={props.path ?? state.current} fallback={<p class="empty">No note open.</p>}>
             {(path) => (
               <Editor
                 path={path()}
                 scope={info().root}
                 vaultKey={state.vaultKey ?? ""}
                 indexVersion={state.indexVersion}
-                line={state.scrollToLine}
+                line={props.path ? null : state.scrollToLine}
                 backend={hostBackend}
                 onPathChange={notePathChanged}
                 onFollowLink={(target) => void followLink(linkTarget(target))}
@@ -115,7 +115,7 @@ export function NoteView() {
                 suggest={suggest}
                 sanitize={host.htmlSanitize}
                 onRename={renameFromTitle}
-                focusTitle={titleFocus() === path()}
+                focusTitle={!props.path && titleFocus() === path()}
                 footer={<Backlinks path={path()} />}
               />
             )}
