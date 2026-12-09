@@ -65,7 +65,7 @@ pub enum LayoutDirection {
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct LayoutChild {
     /// The declared ratio when it is a positive finite number. Invalid or missing
-    /// weights stay `None` here; the workspace adapter applies the equal-share fallback.
+    /// weights stay absent here; the workspace applies the sibling-mean or equal-share fallback.
     pub weight: Option<f64>,
     pub node: LayoutNode,
 }
@@ -629,9 +629,7 @@ fn parse_weight(node: &Value, path: &str, diagnostics: &mut Vec<LayoutDiagnostic
         diagnostics.push(LayoutDiagnostic {
             path: format!("{path}/weight"),
             code: "layout_weight_invalid".into(),
-            message:
-                "A missing, non-numeric, zero, or negative weight needs an equal-share fallback."
-                    .into(),
+            message: "An invalid child weight uses the split's fallback allocation.".into(),
         });
     }
     weight
@@ -1064,6 +1062,46 @@ mod tests {
                 .iter()
                 .any(|item| item.code == "layout_node_id_duplicate")
         );
+    }
+
+    #[test]
+    fn invalid_child_weights_keep_valid_siblings_and_report_each_invalid_weight() {
+        let raw = json!({
+            "format": 1,
+            "id": "main",
+            "root": {
+                "id": "root",
+                "type": "split",
+                "direction": "row",
+                "children": [
+                    { "id": "left", "type": "tabs", "weight": 0.2, "panels": [panel("item")] },
+                    { "id": "middle", "type": "tabs", "weight": 0.3, "panels": [panel("entry")] },
+                    { "id": "right", "type": "tabs", "panels": [panel("owner")] }
+                ]
+            }
+        });
+        let document = parse(raw);
+        let LayoutNode::Split { children, .. } = &document.spec.root else {
+            panic!("root should be a split");
+        };
+        assert_eq!(
+            children
+                .iter()
+                .map(|child| child.weight)
+                .collect::<Vec<_>>(),
+            [Some(0.2), Some(0.3), None]
+        );
+        let invalid = document
+            .diagnostics
+            .iter()
+            .filter(|item| item.code == "layout_weight_invalid")
+            .collect::<Vec<_>>();
+        assert_eq!(invalid.len(), 1);
+        assert_eq!(invalid[0].path, "/root/children/2/weight");
+        let raw_children = document.raw["root"]["children"].as_array().unwrap();
+        assert_eq!(raw_children[0]["weight"], 0.2);
+        assert_eq!(raw_children[1]["weight"], 0.3);
+        assert!(raw_children[2].get("weight").is_none());
     }
 
     #[test]
