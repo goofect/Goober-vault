@@ -137,6 +137,23 @@ export function PropertyInspector(props: Props) {
     }
   }
 
+  function overrideField(property: EffectiveProperty): PropertyInspectorData["fields"][number] | undefined {
+    const snapshot = data();
+    if (!snapshot || property.value === null || property.conflicted || property.origin === "default") return;
+    const field = snapshot.fields.find((item) => item.key === property.key);
+    if (field || property.origin === "catalog") return field;
+    return {
+      key: property.key,
+      value_type: property.value_type,
+      enum_values: [],
+      minimum: null,
+      maximum: null,
+      storage: "markdown",
+      placement: null,
+      widget: null,
+    };
+  }
+
   function control(field: PropertyInspectorData["fields"][number], value: EffectiveProperty | undefined) {
     const snapshot = data();
     if (!snapshot) return null;
@@ -265,6 +282,16 @@ export function PropertyInspector(props: Props) {
                     <span class="property-inspector-key">{property.key}</span>
                     <span class="property-inspector-value">{textValue(property.value)}</span>
                     <span class="property-inspector-source">{sourceLabel(property, snapshot())}</span>
+                    <Show when={overrideField(property)}>
+                      {(field) => (
+                        <button
+                          class="property-inspector-transfer"
+                          aria-label={`Override ${property.key} here`}
+                          disabled={props.disabled() || busy()}
+                          onClick={() => void writeField(field(), property, property.value, snapshot().target, snapshot().revision)}
+                        >Override here</button>
+                      )}
+                    </Show>
                   </div>
                 )}</For>
               </details>

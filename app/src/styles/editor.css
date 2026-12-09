@@ -54,7 +54,7 @@
 .property-inspector-transfer:disabled { @apply opacity-50 cursor-not-allowed; }
 .property-inspector-inherited { @apply grid gap-1 text-fg-muted; }
 .property-inspector-inherited > summary { @apply cursor-pointer; }
-.property-inspector-inherited .property-inspector-row { @apply pl-3; }
+.property-inspector-inherited .property-inspector-row { @apply pl-3; grid-template-columns: minmax(6rem, 1fr) minmax(6rem, 2fr) auto auto; }
 .property-inspector-value { @apply min-w-0 truncate text-fg; }
 .property-inspector-muted,
 .property-inspector-message,
