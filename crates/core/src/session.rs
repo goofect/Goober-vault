@@ -5666,20 +5666,48 @@ mod tests {
     }
 
     #[test]
-    fn detected_sync_root_produces_a_startup_warning() {
-        let root = tempfile::tempdir().unwrap();
-        let index_dir = root.path().join("app-data/index");
+    fn declared_sync_root_is_reported_by_session_startup() {
+        let temporary = tempfile::tempdir().unwrap();
+        let vault = temporary.path().join("vault");
+        fs::create_dir_all(&vault).unwrap();
+        fs::write(vault.join("entry.md"), "# Entry\n").unwrap();
+
+        let declared_root = temporary.path().join("group");
+        let index_dir = declared_root.join("app-data");
+        let settings_dir = temporary.path().join("settings");
         fs::create_dir_all(&index_dir).unwrap();
-        let hit = crate::storage::SyncRootHit {
-            root: root.path().to_path_buf(),
-            reason: "Dropbox marker .dropbox".into(),
+        fs::create_dir_all(&settings_dir).unwrap();
+        let declared_root = declared_root.canonicalize().unwrap();
+        let index_dir = index_dir.canonicalize().unwrap();
+        let declared_root_text = declared_root.display().to_string();
+        fs::write(
+            settings_dir.join(crate::storage::SYNC_SETTINGS_FILE),
+            serde_json::to_vec(&serde_json::json!({
+                "sync_roots": [declared_root_text],
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let storage = SessionStorage {
+            data_dir: index_dir.clone(),
+            settings_dir: Some(settings_dir),
+            ..SessionStorage::default()
         };
-        let warning = index_sync_root_diagnostic(&index_dir, Some(hit))
-            .expect("warning for an index below a sync root");
-        assert_eq!(warning.kind, crate::vault::DiagnosticKind::IndexInSyncRoot);
-        assert!(warning.message.contains(&root.path().display().to_string()));
-        assert!(warning.message.contains(".dropbox"));
-        assert!(index_sync_root_diagnostic(&index_dir, None).is_none());
+        let session = VaultSession::open_with(&vault, &storage, |_| {}).unwrap();
+        let warning = session
+            .diagnostics()
+            .into_iter()
+            .find(|diagnostic| diagnostic.kind == crate::vault::DiagnosticKind::IndexInSyncRoot)
+            .expect("a declared sync root produces a startup warning");
+
+        assert_eq!(warning.path, index_dir.display().to_string());
+        assert!(
+            warning
+                .message
+                .contains(&declared_root.display().to_string())
+        );
+        assert!(warning.message.contains("declared in sync.json"));
     }
 
     #[test]
