@@ -289,11 +289,19 @@
   @apply m-0 mb-2 text-label font-semibold uppercase text-fg-muted;
   letter-spacing: var(--label-tracking);
 }
+.backlinks-scroll { height: min(15rem, 40vh); overflow: auto; }
+.backlinks-canvas { position: relative; min-width: 0; }
 .backlink {
   @apply flex w-full gap-3 px-0 bg-transparent text-fg text-base font-ui text-left border-0 cursor-pointer;
+  position: absolute;
+  top: 0;
+  left: 0;
   min-height: var(--row-height);
+  height: var(--row-height);
   align-items: center;
+  overflow: hidden;
 }
+.backlink[aria-selected="true"] { background: var(--selection); outline: 1px solid var(--accent); }
 .backlink-path { @apply flex-1 truncate text-accent; }
 .backlink-lines { @apply text-fg-muted; }
 @media (any-hover: hover) { .backlink:hover .backlink-path { @apply underline; } }
