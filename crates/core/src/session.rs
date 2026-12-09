@@ -2355,6 +2355,27 @@ impl VaultSession {
             .map(|identity| identity.id))
     }
 
+    /// Resolves a pinned layout note ID to its current indexed path without minting or
+    /// repairing an identity. Missing paths remain unavailable until the person relinks.
+    pub fn note_identity_path(&self, note_id: &str) -> Result<Option<String>> {
+        let _published = self.shared.published.read().unwrap();
+        self.shared.catalog.refresh()?;
+        let Some(identity) = self
+            .shared
+            .catalog
+            .note_identity_records()
+            .into_iter()
+            .find(|identity| identity.id == note_id)
+        else {
+            return Ok(None);
+        };
+        let vault = self.vault();
+        Ok(vault
+            .lookup(&identity.path)
+            .is_ok_and(|entry| entry.kind == crate::vault::EntryKind::Note)
+            .then_some(identity.path))
+    }
+
     /// Opens (or restarts) the live parse for an editor session (7.2). `source` is the
     /// session's exact text when it is not the file on disk (a restored draft); otherwise
     /// the note is read. Nothing is written, so this works in a read-only vault too.
@@ -5048,6 +5069,36 @@ mod tests {
             fs::read_to_string(dir.path().join("Bravo.md")).unwrap(),
             "Entry.\n"
         );
+    }
+
+    #[test]
+    fn pinned_note_identity_follows_in_app_rename_and_does_not_guess_external_moves() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("item.md"), "Entry.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let identity = session.note_identity_id("item.md").unwrap().unwrap();
+
+        assert_eq!(
+            session.note_identity_path(&identity).unwrap().as_deref(),
+            Some("item.md")
+        );
+
+        session.rename("item.md", "group/entry.md").unwrap();
+        session.wait_for_index_barrier().unwrap();
+        assert_eq!(
+            session.note_identity_path(&identity).unwrap().as_deref(),
+            Some("group/entry.md")
+        );
+
+        fs::create_dir_all(dir.path().join("moved")).unwrap();
+        fs::rename(
+            dir.path().join("group/entry.md"),
+            dir.path().join("moved/entry.md"),
+        )
+        .unwrap();
+        session.reconcile();
+        session.wait_for_index_barrier().unwrap();
+        assert_eq!(session.note_identity_path(&identity).unwrap(), None);
     }
 
     #[test]

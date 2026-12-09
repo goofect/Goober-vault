@@ -1,5 +1,5 @@
 import { createDockview, type DockviewApi, type DockviewTheme, type SerializedDockview } from "dockview";
-import { batch, createEffect, createSignal, onCleanup, onMount, untrack } from "solid-js";
+import { batch, createEffect, createSignal, onCleanup, onMount, Show, untrack } from "solid-js";
 import { render } from "solid-js/web";
 import "../../styles/workspace-vendor.css";
 import { errorText, host } from "../../host";
@@ -41,6 +41,65 @@ function followsFocusedNote(params: Record<string, unknown> | undefined): boolea
   return params.source === "focus" && params.scope === "follows_focus";
 }
 
+function pinnedNoteId(scope: unknown): string | null {
+  if (!scope || typeof scope !== "object" || Array.isArray(scope)) return null;
+  const entries = Object.entries(scope);
+  return entries.length === 1 && entries[0][0] === "pinned" && typeof entries[0][1] === "string"
+    ? entries[0][1]
+    : null;
+}
+
+/** A note or record panel pinned to one note: the catalog ID is resolved to its current
+ *  path. Focus-following panels render NoteView and RecordPanel directly, which follow
+ *  the focused note themselves. */
+function PinnedNotePanel(props: { scope: unknown; kind: "note" | "record" }) {
+  const [reference, setReference] = createSignal<{ path: string | null; reason: "pinned" | "invalid" }>({
+    path: null,
+    reason: "invalid",
+  });
+  let sequence = 0;
+
+  createEffect(() => {
+    const scope = props.scope;
+    const vaultKey = state.vaultKey;
+    const identityVersion = state.noteIdentityVersion;
+    const current = ++sequence;
+    const noteId = pinnedNoteId(scope);
+    if (!noteId) {
+      setReference({ path: null, reason: "invalid" });
+      return;
+    }
+    setReference({ path: null, reason: "pinned" });
+    void host.noteIdentityPath(noteId).then((path) => {
+      if (
+        current === sequence
+        && state.vaultKey === vaultKey
+        && state.noteIdentityVersion === identityVersion
+      ) setReference({ path, reason: "pinned" });
+    }).catch(() => {
+      if (
+        current === sequence
+        && state.vaultKey === vaultKey
+        && state.noteIdentityVersion === identityVersion
+      ) setReference({ path: null, reason: "pinned" });
+    });
+  });
+
+  return (
+    <Show when={reference().path} fallback={
+      <p role="status">
+        {reference().reason === "pinned"
+          ? "Pinned note unavailable. Relink this panel in the layout."
+          : "This panel scope is invalid."}
+      </p>
+    }>
+      {(path) => props.kind === "note"
+        ? <NoteView path={path()} />
+        : <RecordPanel path={path()} />}
+    </Show>
+  );
+}
+
 function panelContent(name: string) {
   const element = document.createElement("div");
   element.className = "workspace-panel-content";
@@ -52,14 +111,16 @@ function panelContent(name: string) {
       dispose = render(() => {
         if (name === FILE_TREE_COMPONENT) return <Sidebar />;
         if (name === NOTE_COMPONENT) {
-          return followsFocusedNote(params)
-            ? <NoteView />
-            : <p role="status">This note panel source or scope is not available yet.</p>;
+          if (followsFocusedNote(params)) return <NoteView />;
+          return params?.source === "focus" && pinnedNoteId(params.scope)
+            ? <PinnedNotePanel scope={params.scope} kind="note" />
+            : <p role="status">This note panel source or scope is invalid.</p>;
         }
         if (name === RECORD_COMPONENT) {
-          return followsFocusedNote(params)
-            ? <RecordPanel />
-            : <p role="status">This record panel source or scope is not available yet.</p>;
+          if (followsFocusedNote(params)) return <RecordPanel />;
+          return params?.source === "focus" && pinnedNoteId(params.scope)
+            ? <PinnedNotePanel scope={params.scope} kind="record" />
+            : <p role="status">This record panel source or scope is invalid.</p>;
         }
         if (name === "layout-placeholder") {
           const message = typeof params?.message === "string"

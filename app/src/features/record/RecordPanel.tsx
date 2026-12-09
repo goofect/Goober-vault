@@ -12,9 +12,9 @@ function unavailableForEdit(kind: string | undefined): boolean {
 }
 
 /** The record panel follows the note and editor session that currently have focus. */
-export function RecordPanel() {
+export function RecordPanel(props: { path?: string } = {}) {
   const [diagnostics, setDiagnostics] = createSignal<PaneDiagnostic[]>([]);
-  const path = () => state.current;
+  const path = () => props.path ?? state.current;
   const vaultKey = () => state.vaultKey;
   const session = () => {
     const vault = vaultKey();
@@ -41,18 +41,19 @@ export function RecordPanel() {
       </header>
       <Show when={path()} fallback={<p class="record-panel-empty">Open a note to inspect its properties.</p>}>
         {(notePath) => (
-          <Show when={session()} fallback={<p class="record-panel-empty" role="status">Waiting for the editor session.</p>}>
-            {(current) => (
-              <PropertyInspector
+          <PropertyInspector
                 path={notePath()}
-                line={cursorPosition()?.line ?? null}
+                line={props.path ? null : cursorPosition()?.line ?? null}
                 indexVersion={state.indexVersion}
                 onDiagnostics={setDiagnostics}
                 onEditInSource={() => {
                   const vault = vaultKey();
                   if (vault) focusEditorForNote(vault, notePath());
                 }}
-                disabled={() => state.readOnly || unavailableForEdit(current().status().kind)}
+                disabled={() => {
+                  const active = session();
+                  return state.readOnly || !active || unavailableForEdit(active.status().kind);
+                }}
                 applyMarkdownPatch={async (
                   target: PropertyTarget,
                   key: string,
@@ -61,9 +62,9 @@ export function RecordPanel() {
                 ) => {
                   const vault = vaultKey();
                   const note = notePath();
-                  const active = current();
-                  const base = active.baseRevision;
-                  if (!vault || state.readOnly || !base || base.hash !== expectedRevision.hash) return false;
+                  const active = session();
+                  const base = active?.baseRevision;
+                  if (!vault || state.readOnly || !active || !base || base.hash !== expectedRevision.hash) return false;
                   const source = active.text;
                   const generation = active.generation;
                   const edits = await host.propertyPatchPreview(note, base, source, target, key, patch);
@@ -71,14 +72,18 @@ export function RecordPanel() {
                     edits === null
                     || state.readOnly
                     || state.vaultKey !== vault
-                    || state.current !== note
+                    || (!props.path && state.current !== note)
                     || editorSessionFor(vault, note) !== active
                   ) return false;
                   return active.applySessionEditsIfCurrent(edits, "inspector", source, generation);
                 }}
+                recordAppStep={(part) => {
+                  const vault = vaultKey();
+                  const active = session();
+                  if (active && vault && editorSessionFor(vault, notePath()) === active) active.recordAppStep(part);
+                }}
+                moveProperty={session() ? (request) => session()!.moveProperty(request) : undefined}
               />
-            )}
-          </Show>
         )}
       </Show>
     </section>

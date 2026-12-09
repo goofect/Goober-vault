@@ -142,6 +142,17 @@ describe("layout registry refresh", () => {
   });
 });
 
+describe("note identity path changes", () => {
+  it("publishes a new identity resolution version on rename", async () => {
+    const { handleVaultEvent, state } = await load();
+
+    await handleVaultEvent({ type: "file_renamed", from: "entry.md", to: "group/entry.md", in_app: true });
+
+    expect(state.noteIdentityVersion).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+  });
+});
+
 describe("vault identity recovery", () => {
   it("asks first, backs up the unusable identity, and reopens the vault", async () => {
     const { backupAndRecreateVaultIdentity, setState, state } = await load();

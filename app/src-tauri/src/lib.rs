@@ -602,6 +602,15 @@ async fn note_identity_id(path: String, state: State<'_, AppState>) -> HostResul
 }
 
 #[tauri::command]
+async fn note_identity_path(
+    note_id: String,
+    state: State<'_, AppState>,
+) -> HostResult<Option<String>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.note_identity_path(&note_id)).await??)
+}
+
+#[tauri::command]
 async fn note_identity_relink(
     from_path: String,
     to_path: String,
@@ -1754,6 +1763,7 @@ pub fn run(started: Instant) {
             vault_diagnostics,
             note_identity_reviews,
             note_identity_id,
+            note_identity_path,
             note_identity_relink,
             note_render,
             note_read,

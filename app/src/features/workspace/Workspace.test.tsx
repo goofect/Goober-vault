@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SerializedDockview } from "dockview";
 import type { LayoutDocument, LayoutSaveRequest } from "../../host";
 
-const hostMock = vi.hoisted(() => ({ workspaceStateRead: vi.fn(), workspaceStateWrite: vi.fn(), layoutSave: vi.fn() }));
+const hostMock = vi.hoisted(() => ({ workspaceStateRead: vi.fn(), workspaceStateWrite: vi.fn(), layoutSave: vi.fn(), noteIdentityPath: vi.fn() }));
 const dock = vi.hoisted(() => ({ createDockview: vi.fn(), resizeCallback: undefined as ResizeObserverCallback | undefined, layoutCallback: undefined as ((event: { reasons: ReadonlySet<string> }) => void) | undefined, activePanelCallback: undefined as ((event: { panel: { id: string; group: { id: string } } | undefined; origin: "user" | "api" }) => void) | undefined, api: undefined as any, componentFactory: undefined as unknown, containerSize: { width: 0, height: 0 }, workspaceElement: undefined as HTMLElement | undefined }));
 
 vi.mock("dockview", () => ({
@@ -15,8 +15,8 @@ vi.mock("../../host", () => ({
   host: hostMock,
   errorText: (error: unknown) => String((error as { message?: unknown })?.message ?? error),
 }));
-vi.mock("../note-view/NoteView", () => ({ NoteView: () => <main class="note-pane">Note</main> }));
-vi.mock("../record/RecordPanel", () => ({ RecordPanel: () => <aside class="record-panel">Record</aside> }));
+vi.mock("../note-view/NoteView", () => ({ NoteView: (props: { path?: string }) => <main class="note-pane" data-path={props.path}>Note</main> }));
+vi.mock("../record/RecordPanel", () => ({ RecordPanel: (props: { path?: string }) => <aside class="record-panel" data-path={props.path}>Record</aside> }));
 vi.mock("../views/SavedViewPanel", () => ({
   SavedViewPanel: (props: { source?: unknown; scope?: unknown }) => {
     const element = document.createElement("section");
@@ -224,6 +224,7 @@ function layoutAfterSave(document: LayoutDocument, request: LayoutSaveRequest, h
 beforeEach(() => {
   vi.clearAllMocks();
   hostMock.layoutSave.mockReset();
+  hostMock.noteIdentityPath.mockResolvedValue(null);
   localStorage.clear();
   restoreSidebarState(280, false);
   setState({ info: null, vaultKey: null, readOnly: false, error: null, layoutRegistry: null, activeLayoutId: null, workspaceStateLoadedFor: null });
@@ -325,6 +326,65 @@ describe("fallback workspace", () => {
     declaredRecord.dispose();
     unavailableNote.dispose();
     unavailableLayout.dispose();
+  });
+
+  it("resolves a pinned note panel through its catalog entity ID", async () => {
+    hostMock.noteIdentityPath.mockResolvedValueOnce("entry.md");
+    mount(1000, 600);
+    const createComponent = dock.componentFactory as (input: { name: string }) => { element: HTMLElement; init(options?: { params?: Record<string, unknown> }): void; dispose(): void };
+    const note = createComponent({ name: "note" });
+    root.append(note.element);
+    note.init({ params: { source: "focus", scope: { pinned: "entry-id" } } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(hostMock.noteIdentityPath).toHaveBeenCalledWith("entry-id");
+    expect(note.element.querySelector(".note-pane")?.getAttribute("data-path")).toBe("entry.md");
+    note.dispose();
+  });
+
+  it("resolves a pinned note again after its catalog identity is renamed", async () => {
+    hostMock.noteIdentityPath.mockReset()
+      .mockResolvedValueOnce("entry.md")
+      .mockResolvedValueOnce("group/entry.md");
+    setState({ vaultKey: "Alpha", noteIdentityVersion: 0 });
+    mount(1000, 600);
+    const createComponent = dock.componentFactory as (input: { name: string }) => { element: HTMLElement; init(options?: { params?: Record<string, unknown> }): void; dispose(): void };
+    const note = createComponent({ name: "note" });
+    root.append(note.element);
+    note.init({ params: { source: "focus", scope: { pinned: "entry-id" } } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(note.element.querySelector(".note-pane")?.getAttribute("data-path")).toBe("entry.md");
+
+    setState("noteIdentityVersion", 1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(hostMock.noteIdentityPath).toHaveBeenCalledTimes(2);
+    expect(hostMock.noteIdentityPath).toHaveBeenLastCalledWith("entry-id");
+    expect(note.element.querySelector(".note-pane")?.getAttribute("data-path")).toBe("group/entry.md");
+    note.dispose();
+  });
+
+  it("does not let an older pinned-path lookup replace the result after a rename", async () => {
+    let resolveOldPath!: (path: string | null) => void;
+    const oldPath = new Promise<string | null>((resolve) => { resolveOldPath = resolve; });
+    hostMock.noteIdentityPath.mockReset()
+      .mockReturnValueOnce(oldPath)
+      .mockResolvedValueOnce("group/entry.md");
+    setState({ vaultKey: "Alpha", noteIdentityVersion: 0 });
+    mount(1000, 600);
+    const createComponent = dock.componentFactory as (input: { name: string }) => { element: HTMLElement; init(options?: { params?: Record<string, unknown> }): void; dispose(): void };
+    const note = createComponent({ name: "note" });
+    root.append(note.element);
+    note.init({ params: { source: "focus", scope: { pinned: "entry-id" } } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    setState("noteIdentityVersion", 1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(note.element.querySelector(".note-pane")?.getAttribute("data-path")).toBe("group/entry.md");
+
+    resolveOldPath("entry.md");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(note.element.querySelector(".note-pane")?.getAttribute("data-path")).toBe("group/entry.md");
+    note.dispose();
   });
 
   it("waits for a measurable workspace before applying the fallback split", () => {
