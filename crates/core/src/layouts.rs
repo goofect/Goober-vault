@@ -12,6 +12,7 @@ use ts_rs::TS;
 
 pub const CURRENT_LAYOUT_FORMAT: u64 = 1;
 pub const MAX_LAYOUT_BYTES: u64 = 1_048_576;
+pub const MAX_LAYOUT_DEPTH: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct LayoutDocument {
@@ -367,6 +368,11 @@ fn layout_path_diagnostic(root: &Path, path: &Path, code: &str, message: &str) -
 /// Parses a layout while retaining its raw JSON for lossless unknown-member handling.
 /// `expected_id` is the layout file name without its `.json` extension.
 pub fn parse_layout(bytes: &[u8], expected_id: &str) -> Result<LayoutDocument, String> {
+    if bytes.len() as u64 > MAX_LAYOUT_BYTES {
+        return Err(format!(
+            "layout file exceeds the {MAX_LAYOUT_BYTES}-byte size limit"
+        ));
+    }
     if !safe_layout_id(expected_id) {
         return Err("layout ID must be a simple file name".into());
     }
@@ -399,6 +405,7 @@ pub fn parse_layout(bytes: &[u8], expected_id: &str) -> Result<LayoutDocument, S
     let root_value = object
         .get("root")
         .ok_or_else(|| "layout root is missing".to_string())?;
+    validate_layout_depth(root_value, object)?;
 
     let mut diagnostics = Vec::new();
     let read_only = format > CURRENT_LAYOUT_FORMAT;
@@ -439,6 +446,39 @@ pub fn safe_layout_id(id: &str) -> bool {
                     '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*'
                 )
         })
+}
+
+fn validate_layout_depth(root: &Value, layout: &Map<String, Value>) -> Result<(), String> {
+    validate_node_depth(root, 1)?;
+    if let Some(docks) = layout.get("docks").and_then(Value::as_array) {
+        for dock in docks {
+            if let Some(root) = dock.as_object().and_then(|object| object.get("root")) {
+                validate_node_depth(root, 1)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_node_depth(node: &Value, depth: usize) -> Result<(), String> {
+    if depth > MAX_LAYOUT_DEPTH {
+        return Err(format!(
+            "layout nesting exceeds the {MAX_LAYOUT_DEPTH}-level limit"
+        ));
+    }
+    let Some(object) = node.as_object() else {
+        return Ok(());
+    };
+    let children = match object.get("type").and_then(Value::as_str) {
+        Some("split") => object.get("children").and_then(Value::as_array),
+        _ => None,
+    };
+    if let Some(children) = children {
+        for child in children {
+            validate_node_depth(child, depth + 1)?;
+        }
+    }
+    Ok(())
 }
 
 fn parse_node(
@@ -852,6 +892,26 @@ mod tests {
         })
     }
 
+    fn nested_layout_node(levels: usize) -> Value {
+        let mut node = json!({
+            "id": "leaf",
+            "type": "tabs",
+            "panels": [panel("item")]
+        });
+        for level in 1..levels {
+            node.as_object_mut()
+                .unwrap()
+                .insert("weight".into(), json!(1));
+            node = json!({
+                "id": format!("node_{level}"),
+                "type": "split",
+                "direction": "row",
+                "children": [node]
+            });
+        }
+        node
+    }
+
     #[test]
     fn parses_nested_layouts_and_retains_unknown_members() {
         let raw = json!({
@@ -1122,6 +1182,46 @@ mod tests {
                 .contains("size limit")
         );
         assert!(read_layout(root.path(), "../Alpha").is_err());
+    }
+
+    #[test]
+    fn layout_depth_limit_rejects_root_and_dock_trees_without_truncation() {
+        let mut at_limit = layout_file("main");
+        at_limit["root"] = nested_layout_node(MAX_LAYOUT_DEPTH);
+        assert!(parse_layout(&serde_json::to_vec(&at_limit).unwrap(), "main").is_ok());
+
+        let mut too_deep = layout_file("main");
+        too_deep["root"] = nested_layout_node(MAX_LAYOUT_DEPTH + 1);
+        let error = parse_layout(&serde_json::to_vec(&too_deep).unwrap(), "main").unwrap_err();
+        assert!(error.contains("32-level limit"));
+
+        let root = tempfile::tempdir().unwrap();
+        write_layout(root.path(), "Alpha", &{
+            let mut invalid = layout_file("Alpha");
+            invalid["root"] = nested_layout_node(MAX_LAYOUT_DEPTH + 1);
+            invalid
+        });
+        let registry = LayoutRegistry::load(root.path());
+        assert!(registry.layouts.is_empty());
+        assert_eq!(registry.diagnostics[0].code, "layout_file_invalid");
+        assert!(registry.diagnostics[0].message.contains("32-level limit"));
+
+        let mut dock_too_deep = layout_file("main");
+        dock_too_deep["docks"] = json!([{
+            "id": "dock",
+            "root": nested_layout_node(MAX_LAYOUT_DEPTH + 1)
+        }]);
+        let error = parse_layout(&serde_json::to_vec(&dock_too_deep).unwrap(), "main").unwrap_err();
+        assert!(error.contains("32-level limit"));
+    }
+
+    #[test]
+    fn parse_layout_rejects_oversized_bytes_before_parsing() {
+        assert!(
+            parse_layout(&vec![b' '; MAX_LAYOUT_BYTES as usize + 1], "main")
+                .unwrap_err()
+                .contains("size limit")
+        );
     }
 
     #[cfg(unix)]

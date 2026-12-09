@@ -1,7 +1,7 @@
 # Stage 3 audit — Typed queries, formulas, and relations
 
 Scope: roadmap §6, §10, Appendix A, and decisions D3, D14, D20–D21,
-D25–D30, D36, D39, D42, D54–D60, D63–D64, D71, D74, and D76. Stage status distinguishes core
+D25–D30, D36, D39, D42, D54–D60, D63–D64, D71, D74, D76, and D95. Stage status distinguishes core
 behavior from later UI and platform work.
 
 | Requirement | Status | Code | Test or measurement |
@@ -22,7 +22,7 @@ behavior from later UI and platform work.
 | Incrementally refresh relation edges/closure within `max_depth`; measure initial sync, rebuild, edit depths 3/12/32, 10,000-edge import and migration; select eager or lazy closure from measurements (D58). | done | `crates/core/src/index.rs`, `crates/core/tests/relation_cache_bench.rs`, `docs/spikes/relation-cache.md` | Final-code release recheck: 11.4/14.0/23.3 ms initial sync; 25.1/49.0/38.4 ms rebuild; 6.7/10.8/21.6 ms single edit; 672.7/1,629.6 ms bulk passes. Appendix A oracle passed. The earlier run is retained above for comparison; no lazy implementation or cross-hardware result was measured. |
 | Keep the second inheritance axis deferred until a concrete case survives `nearest` and derivations; reserve response `axis` (D27, D54). | done | `crates/core/src/metadata.rs`, `crates/core/src/predicates.rs` | `EffectiveProperty.axis`; deferred-axis diagnostics and structural inheritance tests |
 | Report derivation compile failures once and runtime failures on affected notes, with no value and a Problems summary (D64). | done | `crates/core/src/derivations.rs`, `crates/core/src/index.rs`, `crates/core/src/session.rs` | `derivation_failures_are_note_warnings_and_summarized_once_per_note`; `rule_compile_errors_are_reported_once_on_the_rule_file_with_a_line` |
-| Keep schema shapes and transition controls non-blocking and expose guard/required-input data (D33, D74). | partial | `crates/core/src/metadata.rs`, `crates/core/src/index.rs`, `app/src/features/editor/PropertyInspector.tsx` | `index::tests::requires_if_shapes_read_relation_collections_and_nearest` covers relation metrics, filtered collections, and root-only `nearest`; `index::tests::shape_conditions_exclude_shape_diagnostics_but_formula_counts_include_them` covers D74 through a derived dependency; `metadata::tests::property_batch_updates_multiple_root_fields_as_one_patch`, `metadata::tests::property_batch_preserves_untouched_list_item_text`, `metadata::tests::property_batch_saves_all_values_under_one_revision_check`, and `PropertyInspector.test.tsx` cover typed scalar/list inputs and a single Markdown revision-checked batch. Atomic app batches and mixed-store transaction semantics remain open in `open-questions.md`; D33 is partial. |
+| Keep schema shapes and transition controls non-blocking and expose guard/required-input data (D33, D74, D95). | partial | `crates/core/src/metadata.rs`, `crates/core/src/index.rs`, `crates/core/src/catalog.rs`, `crates/core/src/session.rs`, `app/src-tauri/src/lib.rs`, `app/src/features/editor/PropertyInspector.tsx` | `index::tests::requires_if_shapes_read_relation_collections_and_nearest`; `index::tests::shape_conditions_exclude_shape_diagnostics_but_formula_counts_include_them`; Markdown batch preservation tests; `catalog::tests::app_property_batch_is_one_event_and_survives_checkpoint_reopen`; `catalog::tests::stale_head_on_one_app_batch_key_rejects_the_whole_event`; `PropertyInspector.test.tsx` covers same-store Markdown/app batches and named mixed-storage fields. The inspector path is complete; CLI transition handling remains W5 work, so the full D33 requirement stays partial. |
 | Keep `LiveDoc` debounced and slice-split validation local; build incremental reparse only if profiling requires it and differential tests pass (D44). | partial | `crates/core/src/live.rs`, `app/spikes/stage-4/`, `docs/spikes/stage-4-editor.md` | Stage 4 spike measurements cover macOS only. Windows/Linux WebView and real IME cases remain unmeasured; incremental reparse is not enabled |
 | Keep collaboration markers out of Markdown and route external edits through explicit compare (D41). | partial | `docs/implementation-roadmap.md` §7.6; no Yrs implementation yet | Stage 2 offset/line-ending behavior is tested; W7 collaboration markers and external compare are later work |
 | Keep UI-visible severity and state accessible with keyboard and text cues; build query/table/graph/Problems/conflict screens from the roadmap and use the Workbench only for workspace/layout (D73). | missing | current app has editor and a minimal property inspector; the supplied Workbench file is a workspace/layout reference | frontend tests cover existing editor/inspector pieces only; the remaining screens and accessibility review are still required |
@@ -36,9 +36,9 @@ The in-repo Rust cache/view oracle, `index::tests::ancestry_and_effective_proper
 ## Check results
 
 - On 2026-12-09, `cargo fmt --all -- --check` and
-  `node tools/work.mjs check --budget` passed: 320 Rust tests, relation-cache
+  `node tools/work.mjs check --budget` passed: 328 Rust tests, relation-cache
   and schema-condition tests, the Stage 3 relation-cache benchmark integration,
-  clippy, frontend typecheck, native and runtime WASM tests, 239 UI tests, and
+  clippy, frontend typecheck, native and runtime WASM tests, 268 UI tests, and
   the bundle budget. The Appendix A oracle passed.
 - Cross-platform Stage 4 editor/provider checks remain unmeasured as listed
   above; those results are not inferred from this macOS run.
