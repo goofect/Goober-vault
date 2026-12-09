@@ -60,18 +60,49 @@ afterEach(() => {
 });
 
 describe("PropertyInspector", () => {
-  it("shows a scope breadcrumb and keeps inherited values collapsed with a source pill", async () => {
+  it("shows a scope breadcrumb and an inherited value with a source pill", async () => {
     await mount();
     expect(host.propertyInspector).toHaveBeenCalledWith("A.md", 8, undefined);
     const nav = root.querySelector('[aria-label="Property scope"]')!;
     expect(nav.textContent).toContain("Heading");
     const inherited = root.querySelector(".property-inspector-inherited") as HTMLDetailsElement;
-    expect(inherited.open).toBe(false);
+    expect(inherited.open).toBe(true);
     expect(inherited.textContent).toContain("fixture_field");
     expect(inherited.textContent).toContain("Heading");
     expect(root.querySelectorAll(".property-inspector-add")).toHaveLength(1);
   });
 
+  it("keeps five inherited values expanded", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      fields: [],
+      properties: Array.from({ length: 5 }, (_, index) => ({
+        ...snapshot.properties[1],
+        key: `field_${index + 1}`,
+        value: index + 1,
+      })),
+    });
+    await mount();
+    const inherited = root.querySelector(".property-inspector-inherited") as HTMLDetailsElement;
+    expect(inherited.open).toBe(true);
+    expect(inherited.querySelectorAll(".property-inspector-row")).toHaveLength(5);
+  });
+
+  it("collapses inherited values when there are more than five", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      fields: [],
+      properties: Array.from({ length: 6 }, (_, index) => ({
+        ...snapshot.properties[1],
+        key: `field_${index + 1}`,
+        value: index + 1,
+      })),
+    });
+    await mount();
+    const inherited = root.querySelector(".property-inspector-inherited") as HTMLDetailsElement;
+    expect(inherited.open).toBe(false);
+    expect(inherited.querySelectorAll(".property-inspector-row")).toHaveLength(6);
+  });
   it("adds a declared field through the revision-checked patcher", async () => {
     await mount();
     const add = root.querySelector<HTMLSelectElement>('[aria-label="Add property"]')!;

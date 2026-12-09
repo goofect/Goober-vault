@@ -230,7 +230,7 @@ export function PropertyInspector(props: Props) {
             </div>
 
             <Show when={indirectRows().length > 0}>
-              <details class="property-inspector-inherited">
+              <details class="property-inspector-inherited" open={indirectRows().length <= 5}>
                 <summary>Inherited / computed ({indirectRows().length})</summary>
                 <For each={indirectRows()}>{(property) => (
                   <div class="property-inspector-row" data-origin={property.origin}>
