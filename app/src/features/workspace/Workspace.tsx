@@ -147,6 +147,7 @@ export function Workspace() {
   const [activeTabsByLayout, setActiveTabsByLayout] = createSignal<Record<string, Record<string, string>>>({});
   const [workspaceSized, setWorkspaceSized] = createSignal(false);
   let loadSequence = 0;
+  let initialLayoutChoiceResolvedFor: string | null = null;
   let lastSavedSignature: string | null = null;
   let saveQueue: Promise<void> = Promise.resolve();
   let fallbackLayout: SerializedDockview | null = null;
@@ -235,6 +236,27 @@ export function Workspace() {
       setState("workspaceStateLoadedFor", vaultKey);
       setState("error", `Workspace state could not be read: ${errorText(error)}`);
     });
+  });
+
+  createEffect(() => {
+    const vaultKey = state.vaultKey;
+    const registry = state.layoutRegistry;
+    if (!vaultKey || state.workspaceStateLoadedFor !== vaultKey) {
+      initialLayoutChoiceResolvedFor = null;
+      return;
+    }
+    if (registry === null || initialLayoutChoiceResolvedFor === vaultKey) return;
+
+    const storedId = state.activeLayoutId;
+    const storedLayoutExists = storedId !== null && registry.layouts.some((layout) => layout.spec.id === storedId);
+    const initialId = storedLayoutExists
+      ? storedId
+      : registry.layouts.length === 1
+        ? registry.layouts[0].spec.id
+        : null;
+
+    initialLayoutChoiceResolvedFor = vaultKey;
+    if (initialId !== storedId) setState("activeLayoutId", initialId);
   });
 
   createEffect(() => {
