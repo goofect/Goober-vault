@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const host = vi.hoisted(() => ({
   vaultOpen: vi.fn(),
   vaultSnapshot: vi.fn(),
+  layoutsList: vi.fn(),
   pickFolder: vi.fn(),
   indexLocationSet: vi.fn(),
   askCopyOrMove: vi.fn(),
@@ -38,6 +39,7 @@ beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
   host.vaultSnapshot.mockResolvedValue({ info, entries: [], diagnostics: [] });
+  host.layoutsList.mockResolvedValue({ layouts: [], diagnostics: [] });
 });
 
 describe("opening a vault", () => {
@@ -99,6 +101,23 @@ describe("opening a vault", () => {
     expect(host.vaultOpen).toHaveBeenCalledTimes(1);
     expect(host.vaultSnapshot).not.toHaveBeenCalled();
     expect(state.notice).toBe("The folder was not opened.");
+  });
+});
+
+describe("layout registry refresh", () => {
+  it("loads layouts when opening and refreshes them after an external edit event", async () => {
+    const first = { layouts: [], diagnostics: [{ path: "Alpha.json", code: "first", message: "first" }] };
+    const second = { layouts: [], diagnostics: [{ path: "Bravo.json", code: "second", message: "second" }] };
+    host.vaultOpen.mockResolvedValue(opened);
+    host.layoutsList.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+    const { handleVaultEvent, openFolder, state } = await load();
+
+    await openFolder("/vaults/Alpha");
+    expect(state.layoutRegistry).toEqual(first);
+
+    await handleVaultEvent({ type: "layouts_changed" });
+    expect(host.layoutsList).toHaveBeenCalledTimes(2);
+    expect(state.layoutRegistry).toEqual(second);
   });
 });
 
