@@ -11,7 +11,7 @@ const revision: Revision = { size: 5, mtime_ms: 1, hash: "r0" };
 
 const backend: EditorBackend = {
   async read(path): Promise<NoteSource> {
-    return { path, text: "hello", revision, lossy: false, vault_read_only: false };
+    return { path, text: "hello", revision, note_entity_id: null, lossy: false, vault_read_only: false };
   },
   async save(_path, text): Promise<SaveOutcome> {
     return { outcome: "saved", revision: { ...revision, size: text.length, hash: "r1" } };

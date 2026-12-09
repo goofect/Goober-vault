@@ -73,7 +73,7 @@ function makeBackend(initial: Record<string, string>) {
     async read(path): Promise<NoteSource> {
       const text = files.get(path);
       if (text === undefined) throw { code: "not_found", message: "missing" };
-      return { path, text, revision: revision(path), lossy: false, vault_read_only: false };
+      return { path, text, revision: revision(path), note_entity_id: null, lossy: false, vault_read_only: false };
     },
     async save(path, text, base) {
       if (base.hash !== revision(path).hash) return { outcome: "conflict", disk: revision(path) };

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NoteSource, NoteState, Revision, SaveOutcome, SourceEdit } from "../../host/types";
 import type { EditorBackend } from "./contract";
 import { linkAt } from "./extensions";
-import { EditorSession, editorTextOf, type EditorBuffer } from "./session";
+import { EditorSession, editorSessionKey, editorTextOf, type EditorBuffer } from "./session";
 
 const rev = (hash: string): Revision => ({ size: hash.length, mtime_ms: 1, hash });
 
@@ -53,6 +53,7 @@ class FakeDisk implements EditorBackend {
   hash = "h0";
   lossy = false;
   vaultReadOnly = false;
+  noteEntityId: string | null = null;
   missing = false;
   saves: string[] = [];
   missingCode = "not_found";
@@ -66,7 +67,14 @@ class FakeDisk implements EditorBackend {
   }
   async read(path: string): Promise<NoteSource> {
     if (this.missing) throw { code: "not_in_vault", message: "gone" };
-    return { path, text: this.text, revision: rev(this.hash), lossy: this.lossy, vault_read_only: this.vaultReadOnly };
+    return {
+      path,
+      text: this.text,
+      revision: rev(this.hash),
+      note_entity_id: this.noteEntityId,
+      lossy: this.lossy,
+      vault_read_only: this.vaultReadOnly,
+    };
   }
   async save(_path: string, text: string, base: Revision): Promise<SaveOutcome> {
     if (this.gate) await this.gate;
@@ -128,6 +136,32 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 describe("EditorSession", () => {
+  it("uses the indexed catalog entity ID as its stable registry key", async () => {
+    const { disk, s } = setup();
+    disk.noteEntityId = "device:7";
+    const register = vi.fn(() => true);
+    s.setNoteIdentityRegistrar(register);
+
+    await s.load();
+
+    expect(s.catalogEntityId).toBe("device:7");
+    expect(register).toHaveBeenCalledWith("device:7");
+    expect(s.registryKey).toBe(editorSessionKey("vault-a", "Note.md", "device:7"));
+    expect(s.adoptNoteEntityId("device:8")).toBe(false);
+  });
+
+  it("refuses to load content when another path already owns the catalog identity", async () => {
+    const { disk, s } = setup();
+    disk.noteEntityId = "device:7";
+    s.setNoteIdentityRegistrar(() => false);
+
+    await s.load();
+
+    expect(s.catalogEntityId).toBeNull();
+    expect(s.status()).toMatchObject({ kind: "error" });
+    expect(s.text).toBe("");
+  });
+
   it("loads, autosaves after a pause, and returns to clean", async () => {
     const { disk, buf, s } = setup();
     await s.load();

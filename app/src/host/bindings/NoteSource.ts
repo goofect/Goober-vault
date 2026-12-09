@@ -6,6 +6,10 @@ import type { Revision } from "./Revision";
  */
 export type NoteSource = { path: string, text: string, revision: Revision,
 /**
+ * Stable catalog identity for this note, when it has been indexed (D52).
+ */
+note_entity_id: string | null,
+/**
  * True when replacement characters were needed; such a note must stay read-only.
  */
 lossy: boolean,

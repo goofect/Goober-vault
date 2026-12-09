@@ -89,6 +89,7 @@ export const host = {
   treeList: () => read<TreeEntry[]>("tree_list"),
   vaultInfo: () => read<VaultInfo>("vault_info"),
   diagnostics: () => read<Diagnostic[]>("vault_diagnostics"),
+  noteIdentityId: (path: string) => read<string | null>("note_identity_id", { path }),
   noteRender: (path: string) => read<Rendered>("note_render", { path }),
   noteRead: (path: string) => read<NoteSource>("note_read", { path }),
   noteCheck: (path: string, base: Revision) => read<NoteState>("note_check", { path, base }),

@@ -260,6 +260,28 @@ export function Editor(props: EditorProps) {
     ),
   );
 
+  // A new file can open before its first index pass gives it a catalog ID. Promote the
+  // temporary vault+path session key when that pass publishes a revision.
+  let identityLookup = 0;
+  createEffect(
+    on(
+      () => [props.vaultKey, props.path, props.indexVersion] as const,
+      ([vaultKey, path]) => {
+        const current = session();
+        if (!current || current.vaultKey !== vaultKey || current.path() !== path) return;
+        const lookup = ++identityLookup;
+        void host.noteIdentityId(path).then((id) => {
+          if (
+            id && lookup === identityLookup && session() === current && current.path() === path
+          ) current.adoptNoteEntityId(id);
+        }).catch((error) => {
+          console.error("Unable to refresh the catalog identity for an open note", error);
+        });
+      },
+      { defer: true },
+    ),
+  );
+
   // A new line in the note already open (another search hit, a link to a heading).
   createEffect(
     on(

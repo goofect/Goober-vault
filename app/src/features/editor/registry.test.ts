@@ -6,7 +6,7 @@ vi.mock("../../host", () => ({ host: {} })); // the registry is tested against a
 const { acquireSession, applyCliPatch, dispatchToEditors, flushEditors, loadDrafts, park, parkedPaths, takeParked, trackClosing, useDraftStore } =
   await import("./registry");
 import type { DraftStore } from "./contract";
-import type { EditorSession } from "./session";
+import { editorSessionKey, type EditorSession } from "./session";
 
 class FakeDrafts implements DraftStore {
   saved = new Map<string, string>();
@@ -22,10 +22,20 @@ class FakeDrafts implements DraftStore {
 
 function fakeSession(vaultKey: string, path: string, unsaved: string | null) {
   let currentPath = path;
+  let noteEntityId: string | null = null;
+  let registerIdentity: ((id: string) => boolean) | null = null;
   return {
     vaultKey,
     path: () => currentPath,
-    get registryKey() { return JSON.stringify([vaultKey, currentPath]); },
+    get registryKey() { return editorSessionKey(vaultKey, currentPath, noteEntityId); },
+    get catalogEntityId() { return noteEntityId; },
+    setNoteIdentityRegistrar(register: (id: string) => boolean) { registerIdentity = register; },
+    adoptNoteEntityId(id: string) {
+      if (noteEntityId === id) return true;
+      if (noteEntityId !== null || (registerIdentity && !registerIdentity(id))) return false;
+      noteEntityId = id;
+      return true;
+    },
     async handleEvent(event: { type: string; from?: string; to?: string; in_app?: boolean }) {
       if (event.type === "file_renamed" && event.in_app && event.from === currentPath) currentPath = event.to!;
     },
@@ -71,9 +81,36 @@ describe("drafts", () => {
     otherVault.release();
   });
 
+  it("promotes a temporary path key to the catalog entity ID without replacing the session", () => {
+    const first = acquireSession("vault-a", "Entry.md", () => fakeSession("vault-a", "Entry.md", null), () => {});
+    expect(first.session.adoptNoteEntityId("note-id-a")).toBe(true);
+    expect(first.session.registryKey).toBe(editorSessionKey("vault-a", "Entry.md", "note-id-a"));
+
+    const pane = acquireSession("vault-a", "Entry.md", () => fakeSession("vault-a", "Entry.md", null), () => {});
+    expect(pane.created).toBe(false);
+    expect(pane.session).toBe(first.session);
+    first.release();
+    pane.release();
+  });
+
+  it("keeps distinct paths separate when a catalog identity is already active elsewhere", () => {
+    const original = acquireSession("vault-a", "Entry.md", () => fakeSession("vault-a", "Entry.md", null), () => {});
+    expect(original.session.adoptNoteEntityId("note-id-a")).toBe(true);
+    const otherPath = acquireSession("vault-a", "Moved.md", () => fakeSession("vault-a", "Moved.md", null), () => {});
+
+    expect(otherPath.session).not.toBe(original.session);
+    expect(otherPath.session.adoptNoteEntityId("note-id-a")).toBe(false);
+    expect(otherPath.session.catalogEntityId).toBeNull();
+    original.release();
+    otherPath.release();
+  });
+
   it("rekeys the canonical session after an in-app rename", () => {
     const first = acquireSession("vault-a", "Entry.md", () => fakeSession("vault-a", "Entry.md", null), () => {});
+    expect(first.session.adoptNoteEntityId("note-id-a")).toBe(true);
+    const stableKey = first.session.registryKey;
     dispatchToEditors({ type: "file_renamed", from: "Entry.md", to: "Moved/Entry.md", in_app: true });
+    expect(first.session.registryKey).toBe(stableKey);
     const moved = acquireSession("vault-a", "Moved/Entry.md", () => fakeSession("vault-a", "Moved/Entry.md", null), () => {});
     expect(moved.created).toBe(false);
     expect(moved.session).toBe(first.session);
@@ -83,6 +120,7 @@ describe("drafts", () => {
 
   it("routes connected CLI patches to the canonical open session", async () => {
     const lease = acquireSession("vault-a", "Entry.md", () => fakeSession("vault-a", "Entry.md", null), () => {});
+    expect(lease.session.adoptNoteEntityId("note-id-a")).toBe(true);
     const batches = [[{ from: 0, to: 0, insert: "entry" }]];
     await applyCliPatch("vault-a", "Entry.md", batches);
     expect(lease.session.applyCliPatch).toHaveBeenCalledWith(batches);
@@ -105,6 +143,7 @@ describe("drafts", () => {
     let finishClose!: () => void;
     const closed = new Promise<void>((resolve) => (finishClose = resolve));
     const first = acquireSession("vault-r", "Reopen.md", () => fakeSession("vault-r", "Reopen.md", null), () => closed);
+    expect(first.session.adoptNoteEntityId("note-id-r")).toBe(true);
     first.release();
     const second = acquireSession("vault-r", "Reopen.md", () => fakeSession("vault-r", "Reopen.md", null), () => {});
     expect(second.created).toBe(true);

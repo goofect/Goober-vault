@@ -1827,8 +1827,21 @@ impl VaultSession {
     /// Loads one note's editable source on demand, with the revision it was read from.
     pub fn read_note_source(&self, path: &str) -> Result<NoteSource> {
         let mut source = self.vault().read_note_source(path)?;
+        source.note_entity_id = self.note_identity_id(path)?;
         source.vault_read_only = self.shared.read_only;
         Ok(source)
+    }
+
+    /// Returns the indexed catalog identity for a note without minting one. A note that
+    /// has not reached the index yet uses its vault-relative path as a temporary session key.
+    pub fn note_identity_id(&self, path: &str) -> Result<Option<String>> {
+        let _published = self.shared.published.read().unwrap();
+        self.shared.catalog.refresh()?;
+        Ok(self
+            .shared
+            .catalog
+            .note_identity_for_path(path)
+            .map(|identity| identity.id))
     }
 
     /// Opens (or restarts) the live parse for an editor session (7.2). `source` is the

@@ -55,6 +55,13 @@ export const fromSession = Annotation.define<boolean>();
 
 export const AUTOSAVE_MS = 1500;
 
+/** The stable session key uses the catalog entity ID once indexing has minted it. */
+export function editorSessionKey(vaultKey: string, path: string, noteEntityId: string | null = null): string {
+  return noteEntityId === null
+    ? JSON.stringify([vaultKey, "path", path])
+    : JSON.stringify([vaultKey, "note", noteEntityId]);
+}
+
 export interface ConflictSnapshot {
   base: string;
   draft: string;
@@ -100,6 +107,8 @@ export class EditorSession {
   private closed = false;
   private sourceLineSeparator = "\n";
   private cliPatchPending = false;
+  private noteEntityId: string | null = null;
+  private noteIdentityRegistrar: ((id: string) => boolean) | null = null;
 
   constructor(
     readonly vaultKey: string,
@@ -115,7 +124,26 @@ export class EditorSession {
   }
 
   get registryKey(): string {
-    return JSON.stringify([this.vaultKey, this.path()]);
+    return editorSessionKey(this.vaultKey, this.path(), this.noteEntityId);
+  }
+
+  get catalogEntityId(): string | null {
+    return this.noteEntityId;
+  }
+
+  /** The registry rekeys atomically when the core reports the first indexed ID. */
+  setNoteIdentityRegistrar(registrar: (id: string) => boolean): void {
+    this.noteIdentityRegistrar = registrar;
+  }
+
+  /** Keeps the temporary path key until the core has minted this note's catalog ID. */
+  adoptNoteEntityId(id: string): boolean {
+    if (!id) return false;
+    if (this.noteEntityId === id) return true;
+    if (this.noteEntityId !== null) return false;
+    if (this.noteIdentityRegistrar && !this.noteIdentityRegistrar(id)) return false;
+    this.noteEntityId = id;
+    return true;
   }
 
   get text(): string {
@@ -150,6 +178,10 @@ export class EditorSession {
     try {
       const doc = await this.backend.read(this.path());
       if (this.closed) return;
+      if (doc.note_entity_id && !this.adoptNoteEntityId(doc.note_entity_id)) {
+        this.fail(new Error("This note identity is already open at another path. Close that session before reopening it here."));
+        return;
+      }
       this.adoptDisk(doc.text, doc.revision, !doc.lossy, doc.vault_read_only);
     } catch (e) {
       this.fail(e);
