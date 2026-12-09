@@ -9,6 +9,7 @@ interface CommandPaletteProps {
 export function CommandPalette(props: CommandPaletteProps = {}) {
   let dialog!: HTMLDialogElement;
   let input!: HTMLInputElement;
+  let opener: HTMLElement | null = null;
   const [query, setQuery] = createSignal("");
   const [activeIndex, setActiveIndex] = createSignal(0);
   const visibleCommands = createMemo(() => {
@@ -19,6 +20,7 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
 
   const open = () => {
     if (dialog.open) return;
+    opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setQuery("");
     setActiveIndex(0);
     dialog.showModal();
@@ -57,6 +59,13 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
       onClose={() => {
         setQuery("");
         setActiveIndex(0);
+        if (dialog.open) return;
+        const activeElement = document.activeElement;
+        const previous = opener;
+        opener = null;
+        if (previous?.isConnected && (activeElement === dialog || dialog.contains(activeElement))) {
+          previous.focus();
+        }
       }}
       ref={dialog}
     >
