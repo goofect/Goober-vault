@@ -1,7 +1,7 @@
 # Stage 2 audit — Metadata and revision-checked editing
 
 Scope: roadmap §5 and decisions D10–D13, D18–D19, D25, D28, D31–D37,
-D41, D43, D46, D52–D54, D62, D70, D74, and D75. Sections 5.8–5.9 are after
+D41, D43, D46, D52–D54, D62, D70, D74, D75, D82, D83, and D85. Sections 5.8–5.9 are after
 Milestone 1; by D75, user migrations belong to W5 and constructors to W1, not
 Stage 2 closeout.
 
@@ -14,6 +14,9 @@ Stage 2 closeout.
 | Evaluate `exactly_one_of`, `mutually_exclusive`, `disjoint_with`, and `requires_if`; parse object-form transitions; evaluate guards in inspector context and expose `require_input` (D33, D74). | partial | `crates/core/src/metadata.rs`, `crates/core/src/index.rs`, `app/src/features/editor/PropertyInspector.tsx` | `metadata::tests::requires_if_shapes_evaluate_conditions_and_transitions_accept_object_form`; `shape_and_transition_expression_errors_are_reported_once_on_the_schema`; `index::tests::requires_if_shapes_read_relation_collections_and_nearest`; `index::tests::shape_conditions_exclude_shape_diagnostics_but_formula_counts_include_them`; `index::tests::property_inspector_exposes_transition_guards_and_required_inputs`; `session::tests::schema_validation_diagnostics_do_not_block_revision_checked_saves`. Indexing now evaluates `requires_if` with Stage 3 metrics, collections, derived values, and `nearest` after relation caches refresh. D74 excludes shape diagnostics through nested evaluation of a shape condition, while views, ordinary formulas, and guards still count them. The UI does not yet combine `require_input` fields into one revision-checked patch (W1/W5). |
 | Apply seed defaults only as effective values, respect `!unset`, and never write defaults during indexing (D34). | done | `crates/core/src/metadata.rs`, `crates/core/src/index.rs` | `metadata::tests::seed_defaults_are_lowest_precedence_and_empty_or_null_are_not_unset`; `index::tests::property_inspector_returns_schema_fields_scopes_and_seed_defaults` |
 | Present typed property controls, inherited/derived tiers, source and scope breadcrumb, and optional fields through a schema-driven inspector (D43). | partial | `crates/core/src/metadata.rs`, `app/src/features/editor/PropertyInspector.tsx` | Core field/value/source data is covered by inspector tests; frontend tests cover declared fields, the add-property picker, and inherited groups opening at five rows and collapsing above five. Specialized rating, list, and link[] controls, override-here actions, and full workspace scope navigation remain W1 work. |
+| Expose declared list-item schema and scalar/list link cardinality to the inspector (D82). | partial | `crates/core/src/metadata.rs` parses the `items` schema and `one`/`many` cardinality; `crates/core/src/index.rs` stores and returns them from the derived cache; generated Host bindings expose both fields | `metadata::tests::schema_link_annotations_keep_scalar_links_typed_as_links` checks scalar versus list cardinality and the item schema; `index::tests::property_inspector_returns_schema_fields_scopes_and_seed_defaults` checks the cached inspector response. Typed per-item controls, lossless item-level writes, link selection, and unsupported-schema read-only handling remain unimplemented. |
+| Mount the inspector as a `record` panel in the three-panel in-code fallback (D83). | missing | The property inspector is still inside the editor's disclosure section; the fallback workspace has no `record` panel renderer | No fallback-layout test yet verifies editing through a `record` panel. |
+| Apply authored/inherited, derived, and seed-default precedence; conflicts and `!unset` stop fallback (D85). | partial | `crates/core/src/metadata.rs` and `crates/core/src/index.rs` resolve authored and derived values; precedence and hidden-value diagnostics have not yet been checked against D85 | Existing tests cover seed-default precedence and authored values, but no test yet covers inherited authored values shadowing derived values or conflicts/`!unset` stopping derived/default fallback. |
 | Keep one immutable-per-revision UTF-16/UTF-8 map; preserve mixed endings and BOM; reject invalid UTF-8 and unsafe boundaries; only normalize endings on explicit action (D13, D41). | done | `crates/core/src/source_offset.rs`, `crates/core/src/live.rs`, `app/src/features/editor/Editor.tsx` | all offset, BOM, invalid UTF-8, mixed-ending, CRLF-boundary, and later-revision tests in `source_offset.rs`; `live::tests` randomized Unicode/mixed-ending transactions |
 | Patch only target bytes through the Rust patch path; reject stale revisions; preserve YAML formatting and never patch under unsaved editor text (D22, D46). | done | `crates/core/src/metadata.rs`, `crates/core/src/session.rs`, `crates/core/tests/stage2_edits.rs` | `frontmatter_span_patching_preserves_the_d46_lossless_yaml_corpus`; `stage2_edits` task-toggle, heading, and block-move cases; `metadata::tests::patch_changes_only_the_yaml_value_and_rejects_stale_revision`; session save and edit tests |
 | Keep generated IDs out of Markdown; make a block portable with deterministic collision-safe anchors and recover the commit boundary (D4, D18). | done | `crates/core/src/metadata.rs`, `crates/core/src/catalog.rs`, `crates/core/src/block_ops.rs` | `block_ops::tests::move_makes_generated_block_portable_with_deterministic_anchor`; `index::tests::indexing_recovers_a_portable_anchor_saved_before_catalog_aliasing`; anchor placement tests in `stage2_edits.rs` |
@@ -34,14 +37,17 @@ Stage 2 closeout.
   condition excludes its own shape diagnostics while formulas retain them.
 - D75 schedules migrations to W5 and constructors to W1. Neither belongs to
   Stage 2 closeout; both remain not implemented here.
+- D82's Rust schema-to-inspector transport now passes. The typed item controls
+  and lossless item patching remain incomplete, so D82 is still partial.
 - The remaining inspector controls and combined transition input patch are UI
   work in W1/W5; no diagnostic blocks a save.
 
 ## Check results
 
 - `cargo fmt --all -- --check`: passed after the latest Rust changes.
-- `node tools/work.mjs check`: passed after commit `b047d74` (286 Rust tests),
-  including 8 Stage 2 edit tests, workspace integrations, Host bindings, and
-  doc tests. The Appendix A oracle also passed.
+- On 2026-12-09, `cargo fmt --all -- --check` and
+  `node tools/work.mjs check --budget` passed: 286 Rust tests, Clippy,
+  typecheck, 209 UI tests, and the bundle budget. The Appendix A full/incremental
+  cache/view oracle passed in the Rust suite.
 - Workspace clippy with warnings denied, frontend typecheck, native WASM tests,
   the WASM runtime test, and 209 UI tests across 23 files passed.

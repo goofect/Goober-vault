@@ -109,6 +109,12 @@ pub struct EffectiveProperty {
 pub struct InspectorField {
     pub key: String,
     pub value_type: PropertyType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "unknown")]
+    pub items: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub relation_cardinality: Option<RelationCardinality>,
     #[ts(type = "unknown[]")]
     pub enum_values: Vec<Value>,
     pub minimum: Option<f64>,
@@ -119,6 +125,13 @@ pub struct InspectorField {
     pub required: bool,
     pub prompt: bool,
     pub computed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum RelationCardinality {
+    One,
+    Many,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -809,6 +822,8 @@ fn make_schema_status(
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FieldSchema {
     pub value_type: Option<PropertyType>,
+    pub items: Option<Value>,
+    pub relation_cardinality: Option<RelationCardinality>,
     pub enum_values: Vec<Value>,
     pub minimum: Option<f64>,
     pub maximum: Option<f64>,
@@ -2390,10 +2405,29 @@ fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<SchemaDocument
             {
                 value_type = Some(PropertyType::Link);
             }
+            let relation_cardinality = if notes
+                .and_then(|notes| notes.get("kind"))
+                .and_then(Value::as_str)
+                == Some("link")
+            {
+                Some(RelationCardinality::One)
+            } else if field
+                .get("items")
+                .and_then(|items| items.get("x-notes"))
+                .and_then(|notes| notes.get("kind"))
+                .and_then(Value::as_str)
+                == Some("link")
+            {
+                Some(RelationCardinality::Many)
+            } else {
+                None
+            };
             fields.insert(
                 key.clone(),
                 FieldSchema {
                     value_type,
+                    items: field.get("items").cloned(),
+                    relation_cardinality,
                     enum_values: field
                         .get("enum")
                         .and_then(Value::as_array)
@@ -4644,9 +4678,25 @@ mod tests {
         ]);
         let resolved = registry.resolve("A.md", &metadata.properties);
         assert_eq!(resolved.fields["edge"].value_type, Some(PropertyType::Link));
+        assert_eq!(resolved.fields["edge"].items, None);
+        assert_eq!(
+            resolved.fields["edge"].relation_cardinality,
+            Some(RelationCardinality::One)
+        );
         assert_eq!(
             resolved.fields["edge_list"].value_type,
             Some(PropertyType::List)
+        );
+        assert_eq!(
+            resolved.fields["edge_list"].relation_cardinality,
+            Some(RelationCardinality::Many)
+        );
+        assert_eq!(
+            resolved.fields["edge_list"].items,
+            Some(serde_json::json!({
+                "type":"string",
+                "x-notes":{"kind":"link"}
+            }))
         );
         assert!(
             registry

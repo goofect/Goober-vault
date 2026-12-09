@@ -149,7 +149,7 @@ pub struct PropertyKey {
 }
 
 /// Bump when the schema changes; an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 16;
+const SCHEMA_VERSION: i64 = 17;
 /// Notes read and parsed in parallel per step, so only this many bodies are in memory.
 const CHUNK: usize = 16;
 const STATEMENT_CACHE_CAPACITY: usize = 128;
@@ -161,6 +161,20 @@ const JOURNAL_SIZE_LIMIT_BYTES: i64 = 64 * 1024 * 1024;
 const SQLITE_3_51_3: i32 = 3_051_003;
 const SQLITE_3_52_0: i32 = 3_052_000;
 const SQLITE_3_53_0: i32 = 3_053_000;
+
+fn parse_relation_cardinality(
+    value: Option<String>,
+) -> Result<Option<crate::metadata::RelationCardinality>> {
+    value
+        .map(|value| match value.as_str() {
+            "one" => Ok(crate::metadata::RelationCardinality::One),
+            "many" => Ok(crate::metadata::RelationCardinality::Many),
+            _ => Err(Error::Catalog(format!(
+                "unknown relation cardinality '{value}'"
+            ))),
+        })
+        .transpose()
+}
 
 fn sqlite_version_is_supported(version: i32) -> bool {
     (SQLITE_3_51_3..SQLITE_3_52_0).contains(&version) || version >= SQLITE_3_53_0
@@ -250,6 +264,8 @@ CREATE TABLE field_rules(
   file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
   key TEXT NOT NULL,
   value_type TEXT NOT NULL,
+  items_json TEXT CHECK(items_json IS NULL OR json_valid(items_json)),
+  relation_cardinality TEXT CHECK(relation_cardinality IS NULL OR relation_cardinality IN ('one','many')),
   merge_mode TEXT NOT NULL DEFAULT 'override' CHECK(merge_mode IN ('override','nearest','union','intersect','min','max')),
   storage TEXT NOT NULL DEFAULT 'markdown' CHECK(storage IN ('markdown','app')),
   schema_id TEXT,
@@ -2224,11 +2240,11 @@ fn write_note(
             ])?;
         }
         let mut rule_stmt = tx.prepare_cached(
-            "INSERT INTO field_rules(file_id,key,value_type,merge_mode,storage,schema_id,
+            "INSERT INTO field_rules(file_id,key,value_type,items_json,relation_cardinality,merge_mode,storage,schema_id,
               default_json,placement,enum_json,minimum,maximum,auto_link,
               canonicalize_aliases,widget,formula,mirror,disambiguate_json,relation,
               display_order,required,prompt)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)",
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23)",
         )?;
         let mut field_keys = resolved.field_order.clone();
         for key in resolved.fields.keys() {
@@ -2260,6 +2276,13 @@ fn write_note(
                 id,
                 key,
                 value_type,
+                field.items.as_ref().map(Value::to_string),
+                field
+                    .relation_cardinality
+                    .map(|cardinality| match cardinality {
+                        crate::metadata::RelationCardinality::One => "one",
+                        crate::metadata::RelationCardinality::Many => "many",
+                    }),
                 merge,
                 storage,
                 resolved.field_sources.get(key),
@@ -4170,7 +4193,7 @@ where
 
         let mut schema = ResolvedSchema::default();
         let mut stmt = self.conn.prepare_cached(
-            "SELECT key,value_type,merge_mode,storage,default_json,placement,enum_json,
+            "SELECT key,value_type,items_json,relation_cardinality,merge_mode,storage,default_json,placement,enum_json,
                     minimum,maximum,auto_link,canonicalize_aliases,widget,formula,mirror,
                     disambiguate_json,relation
              FROM field_rules WHERE file_id=?1",
@@ -4179,26 +4202,30 @@ where
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, Option<String>>(4)?,
-                row.get::<_, Option<String>>(5)?,
-                row.get::<_, String>(6)?,
-                row.get::<_, Option<f64>>(7)?,
-                row.get::<_, Option<f64>>(8)?,
-                row.get::<_, bool>(9)?,
-                row.get::<_, bool>(10)?,
-                row.get::<_, Option<String>>(11)?,
-                row.get::<_, Option<String>>(12)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, String>(5)?,
+                row.get::<_, Option<String>>(6)?,
+                row.get::<_, Option<String>>(7)?,
+                row.get::<_, String>(8)?,
+                row.get::<_, Option<f64>>(9)?,
+                row.get::<_, Option<f64>>(10)?,
+                row.get::<_, bool>(11)?,
+                row.get::<_, bool>(12)?,
                 row.get::<_, Option<String>>(13)?,
-                row.get::<_, String>(14)?,
-                row.get::<_, bool>(15)?,
+                row.get::<_, Option<String>>(14)?,
+                row.get::<_, Option<String>>(15)?,
+                row.get::<_, String>(16)?,
+                row.get::<_, bool>(17)?,
             ))
         })?;
         for row in rows {
             let (
                 key,
                 kind,
+                items_json,
+                relation_cardinality,
                 merge,
                 storage,
                 default_json,
@@ -4222,6 +4249,12 @@ where
                             Error::Formula(format!("unknown property type {kind}"))
                         })?,
                     ),
+                    items: items_json
+                        .as_deref()
+                        .map(serde_json::from_str)
+                        .transpose()
+                        .map_err(|error| Error::Formula(error.to_string()))?,
+                    relation_cardinality: parse_relation_cardinality(relation_cardinality)?,
                     enum_values: serde_json::from_str(&enum_json)
                         .map_err(|error| Error::Formula(error.to_string()))?,
                     minimum,
@@ -5618,7 +5651,7 @@ where
 
         let mut schema = ResolvedSchema::default();
         let mut stmt = self.conn.prepare_cached(
-            "SELECT key,value_type,merge_mode,storage,schema_id,default_json,placement,
+            "SELECT key,value_type,items_json,relation_cardinality,merge_mode,storage,schema_id,default_json,placement,
                     enum_json,minimum,maximum,auto_link,canonicalize_aliases,widget,
                     formula,mirror,disambiguate_json,relation
              FROM field_rules WHERE file_id=?1",
@@ -5627,27 +5660,31 @@ where
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, Option<String>>(4)?,
-                row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, String>(5)?,
                 row.get::<_, Option<String>>(6)?,
-                row.get::<_, String>(7)?,
-                row.get::<_, Option<f64>>(8)?,
-                row.get::<_, Option<f64>>(9)?,
-                row.get::<_, bool>(10)?,
-                row.get::<_, bool>(11)?,
-                row.get::<_, Option<String>>(12)?,
-                row.get::<_, Option<String>>(13)?,
+                row.get::<_, Option<String>>(7)?,
+                row.get::<_, Option<String>>(8)?,
+                row.get::<_, String>(9)?,
+                row.get::<_, Option<f64>>(10)?,
+                row.get::<_, Option<f64>>(11)?,
+                row.get::<_, bool>(12)?,
+                row.get::<_, bool>(13)?,
                 row.get::<_, Option<String>>(14)?,
-                row.get::<_, String>(15)?,
-                row.get::<_, bool>(16)?,
+                row.get::<_, Option<String>>(15)?,
+                row.get::<_, Option<String>>(16)?,
+                row.get::<_, String>(17)?,
+                row.get::<_, bool>(18)?,
             ))
         })?;
         for row in rows {
             let (
                 key,
                 kind,
+                items_json,
+                relation_cardinality,
                 merge,
                 storage,
                 source,
@@ -5670,6 +5707,12 @@ where
                 key.clone(),
                 FieldSchema {
                     value_type: Some(value_type),
+                    items: items_json
+                        .as_deref()
+                        .map(serde_json::from_str)
+                        .transpose()
+                        .map_err(|error| Error::Catalog(error.to_string()))?,
+                    relation_cardinality: parse_relation_cardinality(relation_cardinality)?,
                     enum_values: serde_json::from_str(&enum_json)
                         .map_err(|error| Error::Catalog(error.to_string()))?,
                     minimum,
@@ -5829,7 +5872,7 @@ where
             }
         };
         let mut stmt = self.conn.prepare_cached(
-            "SELECT key,value_type,enum_json,minimum,maximum,storage,placement,widget,
+            "SELECT key,value_type,items_json,relation_cardinality,enum_json,minimum,maximum,storage,placement,widget,
                     required,prompt,(formula IS NOT NULL)
              FROM field_rules WHERE file_id=?1 ORDER BY display_order,key COLLATE NOCASE,key",
         )?;
@@ -5838,21 +5881,25 @@ where
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, Option<f64>>(3)?,
-                    row.get::<_, Option<f64>>(4)?,
-                    row.get::<_, String>(5)?,
-                    row.get::<_, Option<String>>(6)?,
-                    row.get::<_, Option<String>>(7)?,
-                    row.get::<_, bool>(8)?,
-                    row.get::<_, bool>(9)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, Option<f64>>(5)?,
+                    row.get::<_, Option<f64>>(6)?,
+                    row.get::<_, String>(7)?,
+                    row.get::<_, Option<String>>(8)?,
+                    row.get::<_, Option<String>>(9)?,
                     row.get::<_, bool>(10)?,
+                    row.get::<_, bool>(11)?,
+                    row.get::<_, bool>(12)?,
                 ))
             })?
             .map(|row| {
                 let (
                     key,
                     kind,
+                    items_json,
+                    relation_cardinality,
                     enum_json,
                     minimum,
                     maximum,
@@ -5867,6 +5914,12 @@ where
                     key,
                     value_type: PropertyType::parse(&kind)
                         .ok_or_else(|| Error::Catalog(format!("unknown property type '{kind}'")))?,
+                    items: items_json
+                        .as_deref()
+                        .map(serde_json::from_str)
+                        .transpose()
+                        .map_err(|error| Error::Catalog(error.to_string()))?,
+                    relation_cardinality: parse_relation_cardinality(relation_cardinality)?,
                     enum_values: serde_json::from_str(&enum_json)
                         .map_err(|error| Error::Catalog(error.to_string()))?,
                     minimum,
@@ -7165,6 +7218,7 @@ mod tests {
               "type":"object",
               "properties":{
                 "fixture_field":{"type":"integer","minimum":1,"maximum":5,"default":3,"x-notes":{"widget":"generic_widget"}},
+                "entries":{"type":"array","items":{"type":"string","x-notes":{"kind":"link"}}},
                 "app_field":{"type":"string","x-notes":{"storage":"app"}}
               }
             }"#,
@@ -7191,6 +7245,22 @@ mod tests {
             .unwrap();
         assert_eq!(selected_field.widget.as_deref(), Some("generic_widget"));
         assert_eq!(selected_field.minimum, Some(1.0));
+        let entries_field = file_scope
+            .fields
+            .iter()
+            .find(|field| field.key == "entries")
+            .unwrap();
+        assert_eq!(
+            entries_field.items,
+            Some(serde_json::json!({
+                "type":"string",
+                "x-notes":{"kind":"link"}
+            }))
+        );
+        assert_eq!(
+            entries_field.relation_cardinality,
+            Some(crate::metadata::RelationCardinality::Many)
+        );
         assert!(file_scope.properties.iter().any(|property| {
             property.key == "fixture_field"
                 && property.value == Some(Value::from(3))
