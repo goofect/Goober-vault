@@ -5,6 +5,16 @@ roadmap and the user's decisions do not settle it. Provider and platform
 measurements are tracked separately in `docs/spikes/`; an unmeasured row is not
 a passing result.
 
+## Decision needed
+
+- **D81 layout file size limit:** the roadmap requires layout files to load and
+  unreadable nodes to degrade safely, but it does not set a maximum file size.
+  Options: (A) cap layout JSON at 1 MiB and report oversized files, (B) choose a
+  larger fixed cap, or (C) impose no cap. Recommendation: A, because layouts
+  describe a small panel tree and a bound limits memory use for malformed or
+  untrusted files. The current registry reader applies A and has an oversized
+  file test; that behavior remains decision-needed until accepted.
+
 ## Resolved decisions
 
 - **D70 — placement across scopes:** block `frontmatter` and file `inline` are

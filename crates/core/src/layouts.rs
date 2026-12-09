@@ -1,6 +1,9 @@
 //! Declared workspace layout files from `.notes-app/layouts/*.json`.
 
 use std::collections::HashSet;
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 use serde::de::{MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -8,6 +11,7 @@ use serde_json::{Map, Number, Value};
 use ts_rs::TS;
 
 pub const CURRENT_LAYOUT_FORMAT: u64 = 1;
+const MAX_LAYOUT_BYTES: u64 = 1_048_576;
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct LayoutDocument {
@@ -93,6 +97,186 @@ pub struct LayoutDiagnostic {
     pub path: String,
     pub code: String,
     pub message: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, TS)]
+pub struct LayoutRegistry {
+    pub layouts: Vec<LayoutDocument>,
+    pub diagnostics: Vec<LayoutDiagnostic>,
+}
+
+impl LayoutRegistry {
+    pub fn load(root: &Path) -> Self {
+        let directory = match layout_directory(root) {
+            Ok(Some(directory)) => directory,
+            Ok(None) => return Self::default(),
+            Err(diagnostic) => {
+                return Self {
+                    diagnostics: vec![diagnostic],
+                    ..Self::default()
+                };
+            }
+        };
+        let entries = match fs::read_dir(&directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Self::default();
+            }
+            Err(error) => {
+                return Self {
+                    diagnostics: vec![LayoutDiagnostic {
+                        path: ".notes-app/layouts".into(),
+                        code: "layout_directory_unreadable".into(),
+                        message: format!("Could not read layout directory: {error}"),
+                    }],
+                    ..Self::default()
+                };
+            }
+        };
+
+        let mut registry = Self::default();
+        let mut paths = Vec::new();
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    registry.diagnostics.push(LayoutDiagnostic {
+                        path: ".notes-app/layouts".into(),
+                        code: "layout_entry_unreadable".into(),
+                        message: format!("Could not read a layout directory entry: {error}"),
+                    });
+                    continue;
+                }
+            };
+            let path = entry.path();
+            if !path
+                .extension()
+                .is_some_and(|extension| extension == "json")
+            {
+                continue;
+            }
+            match fs::symlink_metadata(&path) {
+                Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+                    registry.diagnostics.push(layout_path_diagnostic(
+                        root,
+                        &path,
+                        "layout_file_unsafe",
+                        "Layout entries must be regular files.",
+                    ));
+                }
+                Ok(_) => paths.push(path),
+                Err(error) => registry.diagnostics.push(layout_path_diagnostic(
+                    root,
+                    &path,
+                    "layout_file_unreadable",
+                    &format!("Could not inspect layout file: {error}"),
+                )),
+            }
+        }
+        paths.sort();
+
+        for path in paths {
+            let Some(id) = path.file_stem().and_then(|name| name.to_str()) else {
+                registry.diagnostics.push(layout_path_diagnostic(
+                    root,
+                    &path,
+                    "layout_file_name_invalid",
+                    "Layout file name must be valid UTF-8.",
+                ));
+                continue;
+            };
+            match read_layout(root, id) {
+                Ok(layout) => registry.layouts.push(layout),
+                Err(message) => registry.diagnostics.push(layout_path_diagnostic(
+                    root,
+                    &path,
+                    "layout_file_invalid",
+                    &message,
+                )),
+            }
+        }
+        registry
+            .layouts
+            .sort_by(|left, right| left.spec.id.cmp(&right.spec.id));
+        registry
+    }
+
+    pub fn get(&self, id: &str) -> Option<&LayoutDocument> {
+        self.layouts.iter().find(|layout| layout.spec.id == id)
+    }
+}
+
+pub fn read_layout(root: &Path, id: &str) -> Result<LayoutDocument, String> {
+    if !safe_layout_id(id) {
+        return Err("layout ID must be a simple file name".into());
+    }
+    let directory = layout_directory(root)
+        .map_err(|diagnostic| diagnostic.message)?
+        .ok_or_else(|| "layout file is missing".to_string())?;
+    let path = directory.join(format!("{id}.json"));
+    let metadata = fs::symlink_metadata(&path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            "layout file is missing".to_string()
+        } else {
+            format!("Could not inspect layout file: {error}")
+        }
+    })?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err("layout entries must be regular files".into());
+    }
+    if metadata.len() > MAX_LAYOUT_BYTES {
+        return Err(format!(
+            "layout file exceeds the {MAX_LAYOUT_BYTES}-byte size limit"
+        ));
+    }
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    fs::File::open(&path)
+        .and_then(|file| file.take(MAX_LAYOUT_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|error| format!("Could not read layout file: {error}"))?;
+    if bytes.len() as u64 > MAX_LAYOUT_BYTES {
+        return Err(format!(
+            "layout file exceeds the {MAX_LAYOUT_BYTES}-byte size limit"
+        ));
+    }
+    parse_layout(&bytes, id)
+}
+
+fn layout_directory(root: &Path) -> Result<Option<PathBuf>, LayoutDiagnostic> {
+    let app_data = root.join(".notes-app");
+    let layouts = app_data.join("layouts");
+    for (path, relative) in [(&app_data, ".notes-app"), (&layouts, ".notes-app/layouts")] {
+        match fs::symlink_metadata(path) {
+            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+                return Err(LayoutDiagnostic {
+                    path: relative.into(),
+                    code: "layout_directory_unsafe".into(),
+                    message: "Layout folders must be real directories.".into(),
+                });
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => {
+                return Err(LayoutDiagnostic {
+                    path: relative.into(),
+                    code: "layout_directory_unreadable".into(),
+                    message: format!("Could not inspect layout folder: {error}"),
+                });
+            }
+        }
+    }
+    Ok(Some(layouts))
+}
+
+fn layout_path_diagnostic(root: &Path, path: &Path, code: &str, message: &str) -> LayoutDiagnostic {
+    LayoutDiagnostic {
+        path: path
+            .strip_prefix(root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/"),
+        code: code.into(),
+        message: message.into(),
+    }
 }
 
 /// Parses a layout while retaining its raw JSON for lossless unknown-member handling.
@@ -551,6 +735,24 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn layout_file(id: &str) -> Value {
+        json!({
+            "format": 1,
+            "id": id,
+            "root": { "id": "root", "type": "tabs", "panels": [panel("item")] }
+        })
+    }
+
+    fn write_layout(root: &Path, id: &str, value: &Value) {
+        let directory = root.join(".notes-app/layouts");
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(
+            directory.join(format!("{id}.json")),
+            serde_json::to_vec(value).unwrap(),
+        )
+        .unwrap();
+    }
+
     fn parse(value: Value) -> LayoutDocument {
         parse_layout(&serde_json::to_vec(&value).unwrap(), "main").unwrap()
     }
@@ -767,5 +969,109 @@ mod tests {
                 .unwrap_err()
                 .contains("match its file name")
         );
+    }
+
+    #[test]
+    fn missing_layout_directory_is_an_empty_registry() {
+        let root = tempfile::tempdir().unwrap();
+        let registry = LayoutRegistry::load(root.path());
+        assert!(registry.layouts.is_empty());
+        assert!(registry.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn registry_loads_json_files_in_id_order_and_ignores_other_extensions() {
+        let root = tempfile::tempdir().unwrap();
+        write_layout(root.path(), "Bravo", &layout_file("Bravo"));
+        write_layout(root.path(), "Alpha", &layout_file("Alpha"));
+        fs::write(
+            root.path().join(".notes-app/layouts/ignored.txt"),
+            b"not json",
+        )
+        .unwrap();
+
+        let registry = LayoutRegistry::load(root.path());
+        let ids = registry
+            .layouts
+            .iter()
+            .map(|layout| layout.spec.id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(ids, ["Alpha", "Bravo"]);
+        assert!(registry.diagnostics.is_empty());
+        assert!(registry.get("Bravo").is_some());
+        assert!(registry.get("missing").is_none());
+    }
+
+    #[test]
+    fn invalid_layout_file_does_not_hide_valid_registry_entries() {
+        let root = tempfile::tempdir().unwrap();
+        write_layout(root.path(), "Alpha", &layout_file("Alpha"));
+        let directory = root.path().join(".notes-app/layouts");
+        fs::write(directory.join("Bravo.json"), b"{").unwrap();
+
+        let registry = LayoutRegistry::load(root.path());
+        assert_eq!(registry.layouts.len(), 1);
+        assert_eq!(registry.layouts[0].spec.id, "Alpha");
+        assert_eq!(registry.diagnostics.len(), 1);
+        assert_eq!(
+            registry.diagnostics[0].path,
+            ".notes-app/layouts/Bravo.json"
+        );
+        assert_eq!(registry.diagnostics[0].code, "layout_file_invalid");
+    }
+
+    #[test]
+    fn read_layout_rejects_oversized_files_and_unsafe_ids() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join(".notes-app/layouts");
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(
+            directory.join("Alpha.json"),
+            vec![b' '; MAX_LAYOUT_BYTES as usize + 1],
+        )
+        .unwrap();
+
+        assert!(
+            read_layout(root.path(), "Alpha")
+                .unwrap_err()
+                .contains("size limit")
+        );
+        assert!(read_layout(root.path(), "../Alpha").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn registry_ignores_symlinked_layout_files_and_directories() {
+        use std::os::unix::fs::symlink;
+
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(
+            outside.path().join("Alpha.json"),
+            serde_json::to_vec(&layout_file("Alpha")).unwrap(),
+        )
+        .unwrap();
+        let directory = root.path().join(".notes-app/layouts");
+        fs::create_dir_all(&directory).unwrap();
+        symlink(
+            outside.path().join("Alpha.json"),
+            directory.join("Alpha.json"),
+        )
+        .unwrap();
+
+        let registry = LayoutRegistry::load(root.path());
+        assert!(registry.layouts.is_empty());
+        assert_eq!(registry.diagnostics[0].code, "layout_file_unsafe");
+
+        let app_data = root.path().join(".notes-app");
+        fs::remove_dir_all(&directory).unwrap();
+        symlink(outside.path(), &directory).unwrap();
+        let registry = LayoutRegistry::load(root.path());
+        assert_eq!(registry.diagnostics[0].code, "layout_directory_unsafe");
+        fs::remove_file(&directory).unwrap();
+        fs::remove_dir(&app_data).unwrap();
+        symlink(outside.path(), &app_data).unwrap();
+        let registry = LayoutRegistry::load(root.path());
+        assert_eq!(registry.diagnostics[0].code, "layout_directory_unsafe");
     }
 }
