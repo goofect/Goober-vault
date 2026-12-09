@@ -69,6 +69,7 @@ describe("PropertyInspector", () => {
     expect(inherited.open).toBe(true);
     expect(inherited.textContent).toContain("fixture_field");
     expect(inherited.textContent).toContain("Heading");
+    expect(inherited.textContent).toContain("depth 1");
     expect(root.querySelectorAll(".property-inspector-add")).toHaveLength(1);
   });
 
