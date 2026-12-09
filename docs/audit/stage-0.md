@@ -20,15 +20,11 @@ as unmeasured when this checkout cannot produce them.
 
 ## Check results
 
-- `cargo fmt --all -- --check`: passed after the latest Rust changes.
-- `node tools/work.mjs check`: passed after commit `b047d74` (286 Rust tests),
-  including baseline/budget/data-safety/index-cache/relation-cache integrations,
-  8 Stage 2 edit tests, 2 Stage 4 embed tests, syntax spec, Host bindings, and
-  doc tests. The Appendix A cache/view oracle passed. Two release-only
-  benchmark tests remain ignored by the default suite.
-- That full check also passed workspace clippy with warnings denied, frontend
-  typecheck, native WASM tests, the WASM runtime test, and 209 UI tests across
-  23 files.
+- On 2026-12-09 after commit `bbc3326`, `cargo fmt --all -- --check` and
+  `node tools/work.mjs check --budget` passed: 301 Rust tests, clippy, frontend
+  typecheck, native and runtime WASM tests, 223 UI tests, and the bundle budget.
+  The Appendix A cache/view oracle passed. Two release-only benchmark tests
+  remain ignored by the default suite.
 - `npm run build`: passed with a Vite warning that the main JavaScript chunk is
   larger than 500 kB after minification.
 

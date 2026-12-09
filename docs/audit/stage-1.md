@@ -35,11 +35,11 @@ behavior or placeholder detection is claimed as measured.
 
 ## Check results
 
-- `cargo fmt --all -- --check`: passed after the latest Rust changes.
-- `node tools/work.mjs check`: passed after commit `b047d74` (286 Rust tests),
-  including workspace integration tests, Host bindings, and doc tests.
-- Workspace clippy with warnings denied, frontend typecheck, native WASM tests,
-  the WASM runtime test, and 209 UI tests across 23 files passed in that run.
+- On 2026-12-09 after commit `bbc3326`, `cargo fmt --all -- --check` and
+  `node tools/work.mjs check --budget` passed: 301 Rust tests, workspace
+  integration tests, Host bindings, doc tests, clippy, frontend typecheck,
+  native and runtime WASM tests, 223 UI tests, and the bundle budget. The
+  Appendix A cache/view oracle passed.
 - Provider round trips, second-device convergence, dataless hydration,
   placeholder states, Windows path checks, and real remote mounts remain
   unmeasured; passing local tests do not close those ledger entries.

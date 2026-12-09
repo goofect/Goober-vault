@@ -166,10 +166,11 @@ paragraphs, split paragraphs, lists, lazy list continuation, tables, nested list
 fences, and front matter. The real IME check and Windows/Linux runs remain manual
 platform checks.
 
-The gate review (step 2) has these inputs:
-- **D16:** WASM, which needs `'wasm-unsafe-eval'` in the CSP, or IPC.
-- **D7:** live editors already fit the budget at 50 blocks.
-- **D44:** incremental reparse is not needed.
+Gate choices from the user review are recorded in `docs/spikes/stage-4-editor.md`:
+D16 uses synchronous Comrak WASM; D7 keeps viewport-bounded live editors; the
+buffer remains the plain `SourceOffsetMap`-backed string; and incremental reparse
+is not needed. The gate is not fully measured: real IME behavior and Windows and
+Linux WebView runs remain open, so no result is inferred for those environments.
 
 ## Step 4 boundaries and open questions
 
