@@ -50,6 +50,29 @@ spike is built until the gate review is done. Fixtures use neutral names (`Alpha
 | WASM Comrak vs `@lezer/markdown` size and parse time | numbers recorded | pass: Lezer with GFM 76,999 B minified (21,852 B gzip) vs Comrak WASM 464,667 B (144,372 B gzip); full parse of the 64 KB note: Lezer 9.1 ms, Comrak WASM 1.1 ms, Comrak native 0.61 ms | not run | not run |
 | Block decorations from a `StateField`; `eq()` DOM reuse; atomic ranges; IME (D23) | each confirmed | partial: StateField block widgets kept their DOM through 20 edits (jsdom and WKWebView); hidden markers are atomic ranges and the cursor steps over them (jsdom); the IME guard maps decorations instead of rebuilding them while composing, checked only with synthetic events | not run | not run |
 
+## Latest macOS recheck
+
+- **Run:** `npm run spike:stage4`, local 2026-12-08 (2026-12-09 UTC), macOS 27.0.1
+  arm64, Tauri WKWebView. The harness wrote its raw result to the ignored
+  `app/spikes/stage-4/results/tauri-webview.json`.
+- **Correctness:** the WebView reported two-view convergence, shared undo, and widget
+  reuse as true. `npx vitest run spikes/stage-4/spike.test.ts` passed all 10 tests,
+  including per-view selections, external changes, nested embeds, and slice bounds.
+- **D16:** Comrak WASM was 464,667 B (144,372 B gzip), cold start 13 ms, and per-slice
+  checks ranged from 0.002 to 0.012 ms. IPC slice round trip was p50 0 ms, p95 1 ms,
+  max 4 ms; whole-note round trip was p95 1 ms, max 1 ms.
+- **D44:** for 10,690 words, keystroke work was p50 4 ms, p95 6 ms, max 10 ms, with
+  0/300 samples over 16.7 ms. Debounced WASM reparse was p95 3 ms. Native full parse
+  was 0.44 ms.
+- **D7:** for 50 mirrors, scroll work was p95 1 ms static and 5 ms live, max 4 ms and
+  10 ms respectively; neither exceeded the frame budget. Static-to-live handoff took
+  11 ms and kept the caret. IME remains **unmeasured** beyond synthetic composition.
+- **Parser comparison:** on the 64,083 B corpus, Lezer full parse was 5.3 ms, Comrak
+  WASM was 0.6 ms, and Comrak native was 0.44 ms. Lezer GFM remained 76,999 B minified
+  (21,852 B gzip); Comrak WASM remained 464,667 B (144,372 B gzip).
+- **Still unmeasured:** real IME behavior and Windows WebView2 and Linux WebKitGTK runs.
+  No result is inferred for those environments.
+
 ## Findings for the gate review
 
 - **D16:** both paths are far inside budget on macOS.
