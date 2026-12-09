@@ -148,7 +148,7 @@ pub struct PropertyKey {
 }
 
 /// Bump when the schema changes; an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 15;
+const SCHEMA_VERSION: i64 = 16;
 /// Notes read and parsed in parallel per step, so only this many bodies are in memory.
 const CHUNK: usize = 16;
 /// How long either side waits on a lock before giving up with a retryable error.
@@ -262,6 +262,9 @@ CREATE TABLE field_rules(
   mirror TEXT,
   disambiguate_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(disambiguate_json)),
   relation INTEGER NOT NULL DEFAULT 0 CHECK(relation IN (0,1)),
+  display_order INTEGER NOT NULL DEFAULT 0,
+  required INTEGER NOT NULL DEFAULT 0 CHECK(required IN (0,1)),
+  prompt INTEGER NOT NULL DEFAULT 0 CHECK(prompt IN (0,1)),
   PRIMARY KEY(file_id,key)
 ) WITHOUT ROWID;
 CREATE TABLE schema_matches(
@@ -1835,10 +1838,20 @@ fn write_note(
         let mut rule_stmt = tx.prepare_cached(
             "INSERT INTO field_rules(file_id,key,value_type,merge_mode,storage,schema_id,
               default_json,placement,enum_json,minimum,maximum,auto_link,
-              canonicalize_aliases,widget,formula,mirror,disambiguate_json,relation)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
+              canonicalize_aliases,widget,formula,mirror,disambiguate_json,relation,
+              display_order,required,prompt)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)",
         )?;
-        for (key, field) in &resolved.fields {
+        let mut field_keys = resolved.field_order.clone();
+        for key in resolved.fields.keys() {
+            if !field_keys.contains(key) {
+                field_keys.push(key.clone());
+            }
+        }
+        for (display_order, key) in field_keys.iter().enumerate() {
+            let Some(field) = resolved.fields.get(key) else {
+                continue;
+            };
             let value_type = match field.value_type.unwrap_or(PropertyType::Text) {
                 PropertyType::Text => "text",
                 PropertyType::Number => "number",
@@ -1873,7 +1886,10 @@ fn write_note(
                 field.formula,
                 field.mirror,
                 serde_json::to_string(&field.disambiguate_by).unwrap_or_else(|_| "[]".into()),
-                field.relation
+                field.relation,
+                display_order as i64,
+                resolved.required.contains(key),
+                field.prompt,
             ])?;
         }
         drop(rule_stmt);
@@ -3685,6 +3701,7 @@ impl IndexReader {
                         .map_err(|error| Error::Formula(error.to_string()))?,
                     relation,
                     formula,
+                    prompt: false,
                 },
             );
         }
@@ -4944,6 +4961,7 @@ impl IndexReader {
                         .map_err(|error| Error::Catalog(error.to_string()))?,
                     relation,
                     formula,
+                    prompt: false,
                 },
             );
             if let Some(source) = source {
@@ -5082,8 +5100,9 @@ impl IndexReader {
             }
         };
         let mut stmt = self.conn.prepare_cached(
-            "SELECT key,value_type,enum_json,minimum,maximum,storage,placement,widget
-             FROM field_rules WHERE file_id=?1 ORDER BY key COLLATE NOCASE,key",
+            "SELECT key,value_type,enum_json,minimum,maximum,storage,placement,widget,
+                    required,prompt,(formula IS NOT NULL)
+             FROM field_rules WHERE file_id=?1 ORDER BY display_order,key COLLATE NOCASE,key",
         )?;
         let fields = stmt
             .query_map([file_id], |row| {
@@ -5099,7 +5118,19 @@ impl IndexReader {
                 ))
             })?
             .map(|row| {
-                let (key, kind, enum_json, minimum, maximum, storage, placement, widget) = row?;
+                let (
+                    key,
+                    kind,
+                    enum_json,
+                    minimum,
+                    maximum,
+                    storage,
+                    placement,
+                    widget,
+                    required,
+                    prompt,
+                    computed,
+                ) = row?;
                 Ok(InspectorField {
                     key,
                     value_type: PropertyType::parse(&kind)
@@ -5111,6 +5142,9 @@ impl IndexReader {
                     storage,
                     placement,
                     widget,
+                    required,
+                    prompt,
+                    computed,
                 })
             })
             .collect::<Result<Vec<_>>>()?;
@@ -5183,6 +5217,16 @@ impl IndexReader {
             relations: self.relation_metrics(vault)?,
         };
         let derivations = crate::derivations::DerivationRegistry::load(vault.root());
+        let derived_fields = derivations
+            .rules
+            .iter()
+            .flat_map(|rule| rule.set.keys())
+            .collect::<HashSet<_>>();
+        for field in &mut inspector.fields {
+            if derived_fields.contains(&field.key) {
+                field.computed = true;
+            }
+        }
         if matches!(inspector.target, crate::metadata::PropertyTarget::File) {
             self.add_virtual_relation_properties(
                 path,

@@ -17,6 +17,11 @@ interface Props {
 }
 
 const targetId = (target: PropertyTarget) => target.scope === "block" ? target.block_id : null;
+type DirectInspectorRow = {
+  field: PropertyInspectorData["fields"][number];
+  value?: EffectiveProperty;
+  slot: boolean;
+};
 
 function textValue(value: unknown): string {
   if (value == null) return "";
@@ -45,10 +50,13 @@ export function PropertyInspector(props: Props) {
   const [selectedTarget, setSelectedTarget] = createSignal<PropertyTarget>();
   const [busy, setBusy] = createSignal(false);
   const [message, setMessage] = createSignal("");
+  const [slotDrafts, setSlotDrafts] = createSignal<Record<string, string>>({});
   createEffect(on(() => [props.path, props.line] as const, () => {
     setSelectedTarget(undefined);
     setMessage("");
+    setSlotDrafts({});
   }));
+  createEffect(on(selectedTarget, () => setSlotDrafts({})));
 
   const [data] = createResource(
     () => [props.path, props.line, props.indexVersion, selectedTarget()] as const,
@@ -58,6 +66,18 @@ export function PropertyInspector(props: Props) {
         return null;
       }),
   );
+
+  createEffect(on(data, (snapshot) => {
+    if (!snapshot) return;
+    const valuedKeys = new Set(snapshot.properties
+      .filter((property) => property.value !== null && property.value !== undefined)
+      .map((property) => property.key));
+    setSlotDrafts((drafts) => {
+      const remaining = { ...drafts };
+      for (const key of valuedKeys) delete remaining[key];
+      return remaining;
+    });
+  }));
 
   createEffect(() => props.onDiagnostics?.(collectPaneDiagnostics(data()?.properties ?? [])));
 
@@ -72,9 +92,17 @@ export function PropertyInspector(props: Props) {
   const directRows = () => {
     const snapshot = data();
     if (!snapshot) return [];
-    return snapshot.fields.flatMap((field) => {
+    return snapshot.fields.flatMap<DirectInspectorRow>((field) => {
       const value = snapshot.properties.find((property) => property.key === field.key);
-      return value && directAt(value, snapshot.target) ? [{ field, value }] : [];
+      if (value && directAt(value, snapshot.target)) return [{ field, value, slot: false }];
+      const placementFits = !(snapshot.target.scope === "block" && field.placement === "frontmatter")
+        && !(snapshot.target.scope === "file" && field.placement === "inline");
+      const shouldPrompt = field.required || field.prompt;
+      const hasValue = value?.value !== null && value?.value !== undefined;
+      if (shouldPrompt && placementFits && !field.computed && !hasValue && !value?.conflicted) {
+        return [{ field, value: undefined, slot: true }];
+      }
+      return [];
     });
   };
   const indirectRows = () => {
@@ -163,12 +191,104 @@ export function PropertyInspector(props: Props) {
       storage: "markdown",
       placement: null,
       widget: null,
+      required: false,
+      prompt: false,
+      computed: false,
     };
   }
 
-  function control(field: PropertyInspectorData["fields"][number], value: EffectiveProperty | undefined) {
+  function commitSlot(
+    field: PropertyInspectorData["fields"][number],
+    raw: string,
+    target: PropertyTarget,
+    revision: PropertyInspectorData["revision"],
+  ) {
+    if (raw === "" || props.disabled() || busy()) return;
+    const next = field.value_type === "number" ? Number(raw)
+      : field.value_type === "list" ? raw.split(",").map((item) => item.trim()).filter(Boolean)
+        : raw;
+    void writeField(field, undefined, next, target, revision);
+  }
+
+  function slotControl(field: PropertyInspectorData["fields"][number], target: PropertyTarget, revision: PropertyInspectorData["revision"]) {
+    const disabled = () => props.disabled() || busy();
+    const draft = () => slotDrafts()[field.key] ?? "";
+    const setDraft = (raw: string) => setSlotDrafts((drafts) => ({ ...drafts, [field.key]: raw }));
+    const leave = (event: FocusEvent & { currentTarget: HTMLInputElement | HTMLSelectElement }) => {
+      commitSlot(field, event.currentTarget.value, target, revision);
+    };
+    const enter = (event: KeyboardEvent & { currentTarget: HTMLInputElement | HTMLSelectElement }) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        event.currentTarget.blur();
+      }
+    };
+    if (field.enum_values.length) {
+      return (
+        <select
+          class="property-inspector-control"
+          aria-label={field.key}
+          data-empty-slot="true"
+          value={draft()}
+          disabled={disabled()}
+          onChange={(event) => setDraft(event.currentTarget.value)}
+          onBlur={(event) => {
+            const index = Number(event.currentTarget.value);
+            if (event.currentTarget.value !== "" && Number.isInteger(index) && field.enum_values[index] !== undefined) {
+              void writeField(field, undefined, field.enum_values[index], target, revision);
+            }
+          }}
+          onKeyDown={enter}
+        >
+          <option value="">Choose…</option>
+          <For each={field.enum_values}>{(option, index) => <option value={String(index())}>{textValue(option)}</option>}</For>
+        </select>
+      );
+    }
+    if (field.value_type === "boolean") {
+      return (
+        <select
+          class="property-inspector-control"
+          aria-label={field.key}
+          data-empty-slot="true"
+          value={draft()}
+          disabled={disabled()}
+          onChange={(event) => setDraft(event.currentTarget.value)}
+          onBlur={(event) => {
+            if (event.currentTarget.value !== "") {
+              void writeField(field, undefined, event.currentTarget.value === "true", target, revision);
+            }
+          }}
+          onKeyDown={enter}
+        >
+          <option value="">Choose…</option>
+          <option value="true">True</option>
+          <option value="false">False</option>
+        </select>
+      );
+    }
+    const type = field.value_type === "number" ? "number" : field.value_type === "date" ? "date" : field.value_type === "datetime" ? "datetime-local" : "text";
+    return (
+      <input
+        class="property-inspector-control"
+        type={type}
+        aria-label={field.key}
+        data-empty-slot="true"
+        value={draft()}
+        min={field.minimum ?? undefined}
+        max={field.maximum ?? undefined}
+        disabled={disabled()}
+        onInput={(event) => setDraft(event.currentTarget.value)}
+        onBlur={leave}
+        onKeyDown={enter}
+      />
+    );
+  }
+
+  function control(field: PropertyInspectorData["fields"][number], value: EffectiveProperty | undefined, slot = false) {
     const snapshot = data();
     if (!snapshot) return null;
+    if (slot) return slotControl(field, snapshot.target, snapshot.revision);
     const current = value?.value ?? null;
     const disabled = () => props.disabled() || busy() || field.storage === "app" && value?.conflicted === true;
     const change = (next: unknown) => void writeField(field, value, next, snapshot.target, snapshot.revision);
@@ -270,16 +390,23 @@ export function PropertyInspector(props: Props) {
       <Show when={data()}>
         {(snapshot) => (
           <>
+            <Show when={directRows().some((row) => row.slot)}>
+              <button
+                class="property-inspector-fill"
+                aria-label="Fill in properties"
+                onClick={(event) => event.currentTarget.closest(".property-inspector")?.querySelector<HTMLElement>('[data-empty-slot="true"]')?.focus()}
+              >Fill in properties</button>
+            </Show>
             <div class="property-inspector-list">
-              <For each={directRows()}>{({ field, value }) => (
-                <div class="property-inspector-row" data-origin={value.origin}>
+              <For each={directRows()}>{({ field, value, slot }) => (
+                <div class="property-inspector-row" data-origin={value?.origin ?? (slot ? "empty" : undefined)}>
                   <span class="property-inspector-key">{field.key}</span>
-                  {control(field, value)}
-                  <span class="property-inspector-source">{value.origin === "catalog" ? "App" : "Direct"}</span>
-                  <Show when={field.storage === "app" && value.origin === "catalog"}>
+                  {control(field, value, slot)}
+                  <span class="property-inspector-source">{value?.origin === "catalog" ? "App" : slot ? "Empty" : "Direct"}</span>
+                  <Show when={!slot && field.storage === "app" && value?.origin === "catalog"}>
                     <button class="property-inspector-transfer" disabled={props.disabled() || busy()} onClick={() => void transferField(field)}>Promote to note</button>
                   </Show>
-                  <Show when={field.storage === "markdown" && value.origin !== "catalog"}>
+                  <Show when={!slot && field.storage === "markdown" && value?.origin !== "catalog"}>
                     <button class="property-inspector-transfer" disabled={props.disabled() || busy()} onClick={() => void transferField(field)}>Demote to app</button>
                   </Show>
                 </div>

@@ -105,6 +105,9 @@ pub struct InspectorField {
     pub storage: String,
     pub placement: Option<String>,
     pub widget: Option<String>,
+    pub required: bool,
+    pub prompt: bool,
+    pub computed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -781,11 +784,13 @@ pub struct FieldSchema {
     pub disambiguate_by: Vec<String>,
     pub relation: bool,
     pub formula: Option<String>,
+    pub prompt: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ResolvedSchema {
     pub fields: BTreeMap<String, FieldSchema>,
+    pub field_order: Vec<String>,
     pub field_sources: BTreeMap<String, String>,
     pub required: HashSet<String>,
     pub matched: Vec<String>,
@@ -803,6 +808,7 @@ struct SchemaDocument {
     inherit_from_declared: bool,
     children_predicate: Option<String>,
     fields: BTreeMap<String, FieldSchema>,
+    field_order: Vec<String>,
     required: Vec<String>,
     shapes: Vec<Value>,
     transitions: Vec<Value>,
@@ -1015,7 +1021,16 @@ impl SchemaRegistry {
         for doc in ordered {
             let mut composed = ResolvedSchema::default();
             self.compose_document(doc, &mut Vec::new(), &mut HashSet::new(), &mut composed);
-            for (key, field) in composed.fields {
+            let mut field_keys = composed.field_order.clone();
+            for key in composed.fields.keys() {
+                if !field_keys.contains(key) {
+                    field_keys.push(key.clone());
+                }
+            }
+            for key in field_keys {
+                let Some(field) = composed.fields.get(&key).cloned() else {
+                    continue;
+                };
                 if resolved.fields.contains_key(&key) {
                     let previous = resolved
                         .field_sources
@@ -1045,6 +1060,7 @@ impl SchemaRegistry {
                             .cloned()
                             .unwrap_or_else(|| doc.id.clone()),
                     );
+                    resolved.field_order.push(key.clone());
                     resolved.fields.insert(key, field);
                 }
             }
@@ -1210,6 +1226,16 @@ impl SchemaRegistry {
         }
         active.pop();
 
+        for key in &document.field_order {
+            if !output.field_order.contains(key) {
+                output.field_order.push(key.clone());
+            }
+        }
+        for key in document.fields.keys() {
+            if !output.field_order.contains(key) {
+                output.field_order.push(key.clone());
+            }
+        }
         for (key, field) in &document.fields {
             output.fields.insert(key.clone(), field.clone());
             output
@@ -1933,7 +1959,65 @@ fn parse_schema(bytes: &[u8], path: &Path) -> Result<SchemaDocument> {
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("schema");
-    parse_schema_value(&value, fallback)
+    let mut document = parse_schema_value(&value, fallback)?;
+    if let Some(order) = serde_json::from_slice::<SchemaPropertyOrder>(bytes)
+        .ok()
+        .and_then(|schema| schema.properties)
+    {
+        let mut seen = HashSet::new();
+        let mut field_order = order
+            .0
+            .into_iter()
+            .filter(|key| document.fields.contains_key(key) && seen.insert(key.clone()))
+            .collect::<Vec<_>>();
+        field_order.extend(
+            document
+                .field_order
+                .iter()
+                .filter(|key| seen.insert((*key).clone()))
+                .cloned(),
+        );
+        document.field_order = field_order;
+    }
+    Ok(document)
+}
+
+#[derive(Deserialize)]
+struct SchemaPropertyOrder {
+    properties: Option<OrderedPropertyNames>,
+}
+
+struct OrderedPropertyNames(Vec<String>);
+
+impl<'de> Deserialize<'de> for OrderedPropertyNames {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct PropertyNamesVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for PropertyNamesVisitor {
+            type Value = OrderedPropertyNames;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a schema properties object")
+            }
+
+            fn visit_map<M>(self, mut map: M) -> std::result::Result<Self::Value, M::Error>
+            where
+                M: serde::de::MapAccess<'de>,
+            {
+                let mut names = Vec::new();
+                while let Some(name) = map.next_key::<String>()? {
+                    let _: serde::de::IgnoredAny = map.next_value()?;
+                    names.push(name);
+                }
+                Ok(OrderedPropertyNames(names))
+            }
+        }
+
+        deserializer.deserialize_map(PropertyNamesVisitor)
+    }
 }
 
 fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<SchemaDocument> {
@@ -1984,8 +2068,10 @@ fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<SchemaDocument
         .cloned()
         .unwrap_or_default();
     let mut fields = BTreeMap::new();
+    let mut field_order = Vec::new();
     if let Some(properties) = value.get("properties").and_then(Value::as_object) {
         for (key, field) in properties {
+            field_order.push(key.clone());
             let notes = field.get("x-notes").and_then(Value::as_object);
             let mut value_type = field
                 .get("enum")
@@ -2082,6 +2168,10 @@ fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<SchemaDocument
                         .and_then(|o| o.get("formula"))
                         .and_then(Value::as_str)
                         .map(str::to_string),
+                    prompt: notes
+                        .and_then(|o| o.get("prompt"))
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
                 },
             );
         }
@@ -2093,6 +2183,7 @@ fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<SchemaDocument
         inherit_from_declared,
         children_predicate,
         fields,
+        field_order,
         required,
         shapes,
         transitions,
