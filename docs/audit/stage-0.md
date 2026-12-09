@@ -20,8 +20,8 @@ as unmeasured when this checkout cannot produce them.
 
 ## Check results
 
-- On 2026-12-09 after commit `bbc3326`, `cargo fmt --all -- --check` and
-  `node tools/work.mjs check --budget` passed: 301 Rust tests, clippy, frontend
+- On 2026-12-09, `cargo fmt --all -- --check` and
+  `node tools/work.mjs check --budget` passed: 308 Rust tests, clippy, frontend
   typecheck, native and runtime WASM tests, 223 UI tests, and the bundle budget.
   The Appendix A cache/view oracle passed. Two release-only benchmark tests
   remain ignored by the default suite.

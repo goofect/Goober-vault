@@ -39,6 +39,12 @@ a passing result.
   carry weights, and tabs contain identified panels. Unknown members survive
   rewrites, unknown node types become placeholders, and active tabs remain
   device-local.
+- **D81 — panel `source` and `scope` (user chose option A):** both members are
+  required; no kind-specific defaults are inferred. Incomplete panel entries
+  become placeholders with diagnostics. The current Appendix B example still
+  omits `scope` on three panels and `source` on one, despite D81 saying the
+  example was updated. The implementation follows D81 and preserves those
+  entries as placeholders until the roadmap example is corrected.
 - **D82 — list item controls:** inspector data exposes the declared item schema
   and scalar-versus-list relation cardinality. Supported items use their typed
   controls, untouched items retain their source text, and unsupported item
@@ -64,14 +70,3 @@ assumed. See the relevant ledger for each result.
   both checks ended with `StopIteration` while looking for the initialize,
   tools/list, and query responses. The project CLI is available for graph
   queries; the MCP connection was not confirmed in this session.
-
-## W1 implementation question
-
-- **Panel `source` and `scope` in Appendix B:** D81 says each panel has both
-  members, but the current Appendix B example omits `scope` on some panels and
-  `source` on another. Options: (A) require both exactly as D81 states and treat
-  those example rows as incomplete; (B) allow omissions with implicit defaults,
-  which the roadmap does not define; or (C) leave those panels as placeholders
-  until the example is corrected. Recommendation: A; it follows D81 and avoids
-  adding kind-specific defaults. This question concerns the example's
-  conformance; the implementation must not synthesize missing values.

@@ -35,8 +35,8 @@ behavior or placeholder detection is claimed as measured.
 
 ## Check results
 
-- On 2026-12-09 after commit `bbc3326`, `cargo fmt --all -- --check` and
-  `node tools/work.mjs check --budget` passed: 301 Rust tests, workspace
+- On 2026-12-09, `cargo fmt --all -- --check` and
+  `node tools/work.mjs check --budget` passed: 308 Rust tests, workspace
   integration tests, Host bindings, doc tests, clippy, frontend typecheck,
   native and runtime WASM tests, 223 UI tests, and the bundle budget. The
   Appendix A cache/view oracle passed.
