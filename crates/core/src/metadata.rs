@@ -2637,8 +2637,16 @@ pub enum PropertyTarget {
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum PropertyPatch {
     Set(#[ts(type = "unknown")] Value),
+    SetListItem(ListItemPatch),
     Add(#[ts(type = "unknown")] Value),
     Remove,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ListItemPatch {
+    pub index: usize,
+    #[ts(type = "unknown")]
+    pub value: Value,
 }
 
 pub(crate) fn validate_property_placement(
@@ -3258,6 +3266,224 @@ fn replace_source_span(
         })
 }
 
+fn list_item_spans(source: &str, span: &ByteSpan) -> Result<Vec<std::ops::Range<usize>>> {
+    let start = span.start as usize;
+    let end = span.end as usize;
+    let raw = source
+        .get(start..end)
+        .ok_or_else(|| Error::UnsafePatch("list value span is outside the source".into()))?;
+    let first_token = line_table(raw)
+        .into_iter()
+        .find_map(|(line_start, line_end, _)| {
+            let line = &raw[line_start..line_end];
+            let trimmed = line.trim_start();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                None
+            } else {
+                let indent = line.len() - trimmed.len();
+                Some((line_start + indent, trimmed))
+            }
+        });
+    let Some((token_start, token)) = first_token else {
+        return Err(Error::UnsafePatch("list value has no source items".into()));
+    };
+    if token.starts_with('[') {
+        return flow_list_item_spans(raw, start, token_start);
+    }
+    block_list_item_spans(raw, start)
+}
+
+fn block_list_item_spans(raw: &str, source_start: usize) -> Result<Vec<std::ops::Range<usize>>> {
+    let lines = line_table(raw);
+    let first = lines
+        .iter()
+        .find_map(|&(line_start, line_end, _)| {
+            let line = &raw[line_start..line_end];
+            let trimmed = line.trim_start();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                return None;
+            }
+            let indent = line.len() - trimmed.len();
+            (trimmed == "-" || trimmed.starts_with("- ")).then_some((line_start, line_end, indent))
+        })
+        .ok_or_else(|| Error::UnsafePatch("list is not a simple YAML sequence".into()))?;
+    let (_, _, sequence_indent) = first;
+    let mut item_spans = Vec::new();
+    for &(line_start, line_end, _) in &lines {
+        let line = &raw[line_start..line_end];
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indent = line.len() - trimmed.len();
+        if indent < sequence_indent {
+            break;
+        }
+        if indent > sequence_indent {
+            return Err(Error::UnsafePatch(
+                "multiline list items cannot be edited safely".into(),
+            ));
+        }
+        let Some(after_dash) = trimmed.strip_prefix('-') else {
+            break;
+        };
+        if !after_dash.is_empty() && !after_dash.starts_with(char::is_whitespace) {
+            break;
+        }
+        let mut value_start = line_start + indent + 1;
+        while value_start < line_end
+            && raw
+                .as_bytes()
+                .get(value_start)
+                .is_some_and(u8::is_ascii_whitespace)
+        {
+            value_start += 1;
+        }
+        let local_start = value_start - line_start;
+        if matches!(line.as_bytes().get(local_start), Some(b'|') | Some(b'>')) {
+            return Err(Error::UnsafePatch(
+                "block scalar list items cannot be edited safely".into(),
+            ));
+        }
+        let local_end = yaml_value_end(line, local_start);
+        item_spans.push((source_start + value_start)..(source_start + line_start + local_end));
+    }
+    Ok(item_spans)
+}
+
+fn flow_list_item_spans(
+    raw: &str,
+    source_start: usize,
+    opening: usize,
+) -> Result<Vec<std::ops::Range<usize>>> {
+    let bytes = raw.as_bytes();
+    let mut position = opening + 1;
+    let mut spans = Vec::new();
+    let mut item_just_finished = false;
+    loop {
+        while position < bytes.len() {
+            if bytes[position].is_ascii_whitespace() {
+                position += 1;
+            } else if bytes[position] == b'#'
+                && (position == 0 || bytes[position - 1].is_ascii_whitespace())
+            {
+                while position < bytes.len() && !matches!(bytes[position], b'\r' | b'\n') {
+                    position += 1;
+                }
+            } else {
+                break;
+            }
+        }
+        match bytes.get(position) {
+            Some(b']') => return Ok(spans),
+            Some(b',') if item_just_finished => {
+                position += 1;
+                item_just_finished = false;
+                continue;
+            }
+            Some(b',') => {
+                return Err(Error::UnsafePatch(
+                    "empty flow-list items cannot be edited safely".into(),
+                ));
+            }
+            Some(_) if item_just_finished => {
+                return Err(Error::UnsafePatch(
+                    "flow-list item boundaries cannot be identified safely".into(),
+                ));
+            }
+            Some(_) => {}
+            None => {
+                return Err(Error::UnsafePatch(
+                    "flow list is missing its closing bracket".into(),
+                ));
+            }
+        }
+
+        let item_start = position;
+        let mut nested = Vec::<u8>::new();
+        let mut quote = None;
+        let mut escaped = false;
+        let mut item_end = None;
+        while position < bytes.len() {
+            let byte = bytes[position];
+            if let Some(active_quote) = quote {
+                if active_quote == b'"' && escaped {
+                    escaped = false;
+                    position += 1;
+                    continue;
+                }
+                if active_quote == b'"' && byte == b'\\' {
+                    escaped = true;
+                    position += 1;
+                    continue;
+                }
+                if byte == active_quote {
+                    if active_quote == b'\'' && bytes.get(position + 1) == Some(&b'\'') {
+                        position += 2;
+                        continue;
+                    }
+                    quote = None;
+                }
+                position += 1;
+                continue;
+            }
+            match byte {
+                b'"' | b'\'' => {
+                    quote = Some(byte);
+                    position += 1;
+                }
+                b'[' => {
+                    nested.push(b']');
+                    position += 1;
+                }
+                b'{' => {
+                    nested.push(b'}');
+                    position += 1;
+                }
+                b']' if nested.last() == Some(&b']') => {
+                    nested.pop();
+                    position += 1;
+                }
+                b'}' if nested.last() == Some(&b'}') => {
+                    nested.pop();
+                    position += 1;
+                }
+                b']' if nested.is_empty() => {
+                    item_end = Some(position);
+                    break;
+                }
+                b',' if nested.is_empty() => {
+                    item_end = Some(position);
+                    break;
+                }
+                b'#' if nested.is_empty()
+                    && (position == item_start || bytes[position - 1].is_ascii_whitespace()) =>
+                {
+                    item_end = Some(position);
+                    while position < bytes.len() && !matches!(bytes[position], b'\r' | b'\n') {
+                        position += 1;
+                    }
+                    break;
+                }
+                _ => position += 1,
+            }
+        }
+        let end = item_end
+            .ok_or_else(|| Error::UnsafePatch("flow-list item has no safe ending".into()))?;
+        let mut trimmed_end = end;
+        while trimmed_end > item_start && bytes[trimmed_end - 1].is_ascii_whitespace() {
+            trimmed_end -= 1;
+        }
+        if trimmed_end == item_start {
+            return Err(Error::UnsafePatch(
+                "empty flow-list items cannot be edited safely".into(),
+            ));
+        }
+        spans.push((source_start + item_start)..(source_start + trimmed_end));
+        item_just_finished = true;
+    }
+}
+
 pub(crate) fn portable_anchor(fingerprint: &BlockFingerprint, collision: u32) -> Result<String> {
     const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
     let key = fingerprint.key()?;
@@ -3450,6 +3676,65 @@ fn patch_source(
         )));
     }
     match (patch, matches.first()) {
+        (PropertyPatch::SetListItem(_), None) => Err(Error::UnsafePatch(format!(
+            "property '{key}' does not exist in this scope"
+        ))),
+        (PropertyPatch::SetListItem(item), Some(property)) => {
+            let items = property
+                .value
+                .as_array()
+                .ok_or_else(|| Error::UnsafePatch(format!("property '{key}' is not a list")))?;
+            let current = items.get(item.index).ok_or_else(|| {
+                Error::UnsafePatch(format!(
+                    "property '{key}' has no item at index {}",
+                    item.index
+                ))
+            })?;
+            if current == &item.value {
+                return Ok(source.to_string());
+            }
+            if !current.is_null()
+                && !(current.is_string() || current.is_number() || current.is_boolean())
+            {
+                return Err(Error::UnsafePatch(
+                    "nested list items cannot be edited by the inspector".into(),
+                ));
+            }
+            if !(item.value.is_null()
+                || item.value.is_string()
+                || item.value.is_number()
+                || item.value.is_boolean())
+            {
+                return Err(Error::UnsafePatch(
+                    "inspector list items must stay scalar values".into(),
+                ));
+            }
+            let span = property.value_span.as_ref().ok_or_else(|| {
+                Error::UnsafePatch("this list's formatting cannot be patched safely".into())
+            })?;
+            let item_spans = list_item_spans(source, span)?;
+            if item_spans.len() != items.len() {
+                return Err(Error::UnsafePatch(
+                    "list item source spans do not match the parsed list".into(),
+                ));
+            }
+            let range = item_spans.get(item.index).ok_or_else(|| {
+                Error::UnsafePatch("this list item has no safe source span".into())
+            })?;
+            let original = source.get(range.clone()).ok_or_else(|| {
+                Error::UnsafePatch("this list item has an invalid source span".into())
+            })?;
+            if original.trim_start().starts_with('&') || original.trim_start().starts_with('!') {
+                return Err(Error::UnsafePatch(
+                    "anchored or tagged list items cannot be edited safely".into(),
+                ));
+            }
+            let mut serialized = serialize_patch_value(&item.value, property.origin);
+            if range.start > 0 && source.as_bytes().get(range.start - 1) == Some(&b'-') {
+                serialized.insert(0, ' ');
+            }
+            replace_source_span(&offsets, range.clone(), &serialized)
+        }
         (PropertyPatch::Set(_), None) => Err(Error::UnsafePatch(format!(
             "property '{key}' does not exist in this scope"
         ))),
@@ -4231,6 +4516,92 @@ mod tests {
                 source
             );
         }
+    }
+
+    #[test]
+    fn setting_one_flow_list_item_preserves_every_other_byte_and_type() {
+        let source =
+            "---\nentries: [\"keep as written\", old, true] # keep list note\n---\nBody.\n";
+        let changed = patched(
+            source,
+            "entries",
+            PropertyPatch::SetListItem(ListItemPatch {
+                index: 1,
+                value: Value::from(3),
+            }),
+        )
+        .expect("a flow-list scalar can be patched by its item span");
+        assert_eq!(
+            changed,
+            "---\nentries: [\"keep as written\", 3, true] # keep list note\n---\nBody.\n"
+        );
+        assert_eq!(front_matter(&changed)["entries"][1].as_i64(), Some(3));
+    }
+
+    #[test]
+    fn setting_one_block_list_item_preserves_other_items_and_inline_comments() {
+        let source = "---\nentries:\n  - \"[[Alpha]]\"\n  - old # keep item note\n---\nBody.\n";
+        let changed = patched(
+            source,
+            "entries",
+            PropertyPatch::SetListItem(ListItemPatch {
+                index: 1,
+                value: Value::String("[[Bravo]]".into()),
+            }),
+        )
+        .expect("a block-list scalar can be patched by its item span");
+        assert_eq!(
+            changed,
+            "---\nentries:\n  - \"[[Alpha]]\"\n  - \"[[Bravo]]\" # keep item note\n---\nBody.\n"
+        );
+        assert_eq!(
+            front_matter(&changed)["entries"][1].as_str(),
+            Some("[[Bravo]]")
+        );
+    }
+
+    #[test]
+    fn list_item_patch_rejects_an_invalid_index_without_changing_the_source() {
+        let source = "---\nentries: [one, two]\n---\nBody.\n";
+        assert!(
+            patched(
+                source,
+                "entries",
+                PropertyPatch::SetListItem(ListItemPatch {
+                    index: 2,
+                    value: Value::String("three".into()),
+                }),
+            )
+            .is_err()
+        );
+        assert_eq!(
+            patched(
+                source,
+                "entries",
+                PropertyPatch::SetListItem(ListItemPatch {
+                    index: 0,
+                    value: Value::String("one".into()),
+                })
+            )
+            .unwrap(),
+            source
+        );
+    }
+
+    #[test]
+    fn list_item_patch_refuses_to_remove_a_shared_anchor() {
+        let source = "---\nentries: [&base old, *base]\n---\nBody.\n";
+        assert!(
+            patched(
+                source,
+                "entries",
+                PropertyPatch::SetListItem(ListItemPatch {
+                    index: 0,
+                    value: Value::String("new".into()),
+                }),
+            )
+            .is_err()
+        );
     }
 
     #[test]

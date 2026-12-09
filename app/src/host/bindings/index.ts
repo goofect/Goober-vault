@@ -42,6 +42,7 @@ export type * from "./InspectorField";
 export type * from "./InspectorTransition";
 export type * from "./LinkSuggestion";
 export type * from "./LinkTarget";
+export type * from "./ListItemPatch";
 export type * from "./LiveBlock";
 export type * from "./LiveParse";
 export type * from "./ManifestEntry";
