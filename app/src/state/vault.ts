@@ -4,7 +4,7 @@
 import { batch } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { errorText, host } from "../host";
-import type { Diagnostic, Hit, Metrics, TreeEntry, VaultEvent, VaultInfo } from "../host";
+import type { Diagnostic, Hit, LayoutRegistry, Metrics, TreeEntry, VaultEvent, VaultInfo } from "../host";
 import { vaultLifecycle } from "./lifecycle";
 
 const LAST_FOLDER = "notes.lastFolder"; // a preference only; the vault holds all content
@@ -32,6 +32,8 @@ interface State {
   metrics: Metrics | null;
   /** Counts index updates, so views built from the index know to read it again. */
   indexVersion: number;
+  /** Current declared layout files, refreshed after watcher events. */
+  layoutRegistry: LayoutRegistry | null;
   /** What the sidebar lists when no search is typed. */
   sidebarView: "files" | "tags";
   /** The vault is open read-only: no local folder can hold its stores (D66). */
@@ -54,6 +56,7 @@ export const [state, setState] = createStore<State>({
   notice: null,
   metrics: null,
   indexVersion: 0,
+  layoutRegistry: null,
   sidebarView: "files",
   readOnly: false,
 });
@@ -69,6 +72,7 @@ function showError(e: unknown) {
 let idByPath = new Map<string, number>();
 let treeTimer: ReturnType<typeof setTimeout> | undefined;
 let refreshSeq = 0;
+let layoutRefreshSeq = 0;
 
 export async function pickAndOpenFolder() {
   const path = await host.pickFolder();
@@ -182,8 +186,9 @@ export async function openFolder(path: string) {
     const opened = await openAnswering(path);
     if (!opened) return;
     const { info, vaultKey, readOnly } = opened;
-    setState({ vaultKey, readOnly });
+    setState({ vaultKey, readOnly, layoutRegistry: null });
     await refreshVaultSnapshot();
+    await refreshLayouts();
     void vaultLifecycle().opened(info.root).catch(showError);
     batch(() => {
       setState({ expanded: {}, cursor: null, current: null, query: "", hits: [] });
@@ -193,6 +198,19 @@ export async function openFolder(path: string) {
     setState("error", errorText(e));
   } finally {
     setState("opening", false);
+  }
+}
+
+async function refreshLayouts() {
+  const vaultKey = state.vaultKey;
+  if (!vaultKey) return;
+  const seq = ++layoutRefreshSeq;
+  try {
+    const registry = await host.layoutsList();
+    if (seq !== layoutRefreshSeq || state.vaultKey !== vaultKey) return;
+    setState("layoutRegistry", registry);
+  } catch (e) {
+    if (seq === layoutRefreshSeq && state.vaultKey === vaultKey) showError(e);
   }
 }
 
@@ -226,6 +244,10 @@ export async function handleVaultEvent(event: VaultEvent) {
   }
   if (event.type === "diagnostics_changed") {
     await refreshVaultSnapshot();
+    return;
+  }
+  if (event.type === "layouts_changed") {
+    await refreshLayouts();
     return;
   }
   // Tree state is keyed by path: follow renames so the cursor and open folders stay.
