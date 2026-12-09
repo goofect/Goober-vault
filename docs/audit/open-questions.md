@@ -55,17 +55,6 @@ assumed. See the relevant ledger for each result.
   tools/list, and query responses. The project CLI is available for graph
   queries; the MCP connection was not confirmed in this session.
 
-## W1 verification
-
-- **Backlink active descendant outside the virtual range:** two JSDOM runs of
-  the 10,000-row End-key case failed because the active treeitem was absent
-  from the mounted DOM. Options: (A) add a deterministic virtualizer scroll
-  harness and verify its range extractor, or (B) run a browser-level test that
-  moves to the far row and verifies `aria-activedescendant` and scrolling.
-  Recommendation: keep the W1 row partial and verify this in a real browser;
-  the JSDOM coverage currently verifies bounded rows and keyboard navigation
-  among visible rows only.
-
 ## W1 implementation question
 
 - **Serialized recursive layout shape in §8:** the roadmap requires split nodes
