@@ -28,6 +28,17 @@ a passing result.
   (B) choose the first layout by ID; (C) add a declared default-layout setting.
   Recommendation: A, which avoids silently selecting an arbitrary user layout
   and adds no built-in layout name.
+- **D33 transition batches across storage:** transitions require one
+  revision-checked patch, while Markdown values use note revisions and app values
+  use catalog heads. The roadmap does not define atomicity for batches that touch
+  both stores. Options: (A) allow transition batches only for Markdown fields;
+  (B) build a cross-store journaled transaction; (C) allow a batch only when all
+  participating fields share one storage, with a revision-checked Markdown
+  patch or an atomic catalog event batch, and leave mixed-storage batches
+  disabled. Recommendation: C, because it preserves one storage authority per
+  edit and avoids inventing recovery behavior for a partial cross-store write.
+  Current UI batches Markdown inputs and keeps mixed/app input batches disabled;
+  atomic app-field batches remain unimplemented pending this decision.
 
 ## Resolved decisions
 

@@ -70,6 +70,7 @@ export type * from "./PropertyMoveOutcome";
 export type * from "./PropertyMoveRequest";
 export type * from "./PropertyOrigin";
 export type * from "./PropertyPatch";
+export type * from "./PropertyPatchEntry";
 export type * from "./PropertyScope";
 export type * from "./PropertyStorage";
 export type * from "./PropertyTarget";

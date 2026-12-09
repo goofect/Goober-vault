@@ -2641,6 +2641,15 @@ pub enum PropertyPatch {
     RemoveListItem(usize),
     Add(#[ts(type = "unknown")] Value),
     Remove,
+    Batch(Vec<PropertyPatchEntry>),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct PropertyPatchEntry {
+    pub key: String,
+    pub add: bool,
+    #[ts(type = "unknown")]
+    pub value: Value,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -3874,6 +3883,34 @@ fn patch_source(
     key: &str,
     patch: &PropertyPatch,
 ) -> Result<String> {
+    if let PropertyPatch::Batch(entries) = patch {
+        if !matches!(target, PropertyTarget::File) || entries.is_empty() {
+            return Err(Error::UnsafePatch(
+                "a property batch must contain file-level edits".into(),
+            ));
+        }
+        let mut seen = HashSet::new();
+        let mut current = source.to_string();
+        for entry in entries {
+            if entry.key.trim().is_empty() || !seen.insert(entry.key.to_ascii_lowercase()) {
+                return Err(Error::UnsafePatch(
+                    "a property batch contains an empty or repeated key".into(),
+                ));
+            }
+            let analysis = analyze(&current);
+            let metadata = extract_properties(&current, &analysis, block_ids);
+            let operation = if entry.add {
+                PropertyPatch::Add(entry.value.clone())
+            } else {
+                PropertyPatch::Set(entry.value.clone())
+            };
+            current = patch_source(
+                &current, &analysis, block_ids, &metadata, target, &entry.key, &operation,
+            )?;
+        }
+        return Ok(current);
+    }
+
     let offsets = SourceOffsetMap::new(source.as_bytes())
         .map_err(|error| Error::UnsafePatch(format!("source cannot be mapped safely: {error}")))?;
     let matches: Vec<_> = metadata
@@ -4117,6 +4154,9 @@ fn patch_source(
                 }
             }
         }
+        (PropertyPatch::Batch(_), _) => Err(Error::UnsafePatch(
+            "nested property batches are not supported".into(),
+        )),
     }
 }
 
@@ -4368,6 +4408,22 @@ fn prepare_property_patch_source(
     key: &str,
     patch: &PropertyPatch,
 ) -> Result<PreparedPropertyPatch> {
+    if let PropertyPatch::Batch(entries) = patch {
+        if !matches!(target, PropertyTarget::File) || entries.is_empty() {
+            return Err(Error::UnsafePatch(
+                "a property batch must contain file-level edits".into(),
+            ));
+        }
+        let mut seen = HashSet::new();
+        if entries.iter().any(|entry| {
+            entry.key.trim().is_empty() || !seen.insert(entry.key.to_ascii_lowercase())
+        }) {
+            return Err(Error::UnsafePatch(
+                "a property batch contains an empty or repeated key".into(),
+            ));
+        }
+    }
+
     let analysis = analyze(source);
     let fingerprints = block_fingerprints(path, source, &analysis);
     let mut raw_ids = catalog.identities_or_provisional(&fingerprints)?;
@@ -4397,7 +4453,40 @@ fn prepare_property_patch_source(
         .collect::<Vec<_>>();
     let schemas = SchemaRegistry::load(vault_root)?;
     let resolved = schemas.resolve_with_tags(path, &validation_metadata.properties, &body_tags);
-    if let Some(field) = resolved
+    if let PropertyPatch::Batch(entries) = patch {
+        let derivations = crate::derivations::DerivationRegistry::load(vault_root);
+        let derived_fields = derivations
+            .rules
+            .iter()
+            .flat_map(|rule| rule.set.keys())
+            .collect::<Vec<_>>();
+        for entry in entries {
+            let field = resolved
+                .fields
+                .iter()
+                .find_map(|(field_key, field)| {
+                    field_key.eq_ignore_ascii_case(&entry.key).then_some(field)
+                })
+                .ok_or_else(|| {
+                    Error::UnsafePatch(format!(
+                        "property '{}' is not declared by the matching schema",
+                        entry.key
+                    ))
+                })?;
+            if field.formula.is_some()
+                || derived_fields
+                    .iter()
+                    .any(|key| key.eq_ignore_ascii_case(&entry.key))
+                || field.storage != "markdown"
+            {
+                return Err(Error::UnsafePatch(format!(
+                    "property '{}' cannot be included in a Markdown property batch",
+                    entry.key
+                )));
+            }
+            validate_property_placement(&field.storage, field.placement.as_deref(), target)?;
+        }
+    } else if let Some(field) = resolved
         .fields
         .iter()
         .find_map(|(field_key, field)| field_key.eq_ignore_ascii_case(key).then_some(field))
@@ -4603,6 +4692,50 @@ mod tests {
             key,
             &patch,
         )
+    }
+
+    #[test]
+    fn property_batch_updates_multiple_root_fields_as_one_patch() {
+        let source = "---\nstatus: Alpha # keep\n---\nBody\n";
+        let output = patched(
+            source,
+            "",
+            PropertyPatch::Batch(vec![
+                PropertyPatchEntry {
+                    key: "status".into(),
+                    add: false,
+                    value: Value::String("Bravo".into()),
+                },
+                PropertyPatchEntry {
+                    key: "owner".into(),
+                    add: true,
+                    value: Value::String("Alpha".into()),
+                },
+            ]),
+        )
+        .unwrap();
+        assert_eq!(
+            output,
+            "---\nstatus: Bravo # keep\nowner: Alpha\n---\nBody\n"
+        );
+
+        let rejected = patched(
+            source,
+            "",
+            PropertyPatch::Batch(vec![
+                PropertyPatchEntry {
+                    key: "owner".into(),
+                    add: true,
+                    value: Value::String("Alpha".into()),
+                },
+                PropertyPatchEntry {
+                    key: "status".into(),
+                    add: true,
+                    value: Value::String("Bravo".into()),
+                },
+            ]),
+        );
+        assert!(rejected.is_err(), "a failing entry rejects the whole batch");
     }
 
     fn front_matter(note: &str) -> Yaml {
@@ -6090,6 +6223,78 @@ mod tests {
         .unwrap()
         .outcome;
         assert!(matches!(stale, SaveOutcome::Conflict { .. }));
+    }
+
+    #[test]
+    fn property_batch_saves_all_values_under_one_revision_check() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join("item.md"),
+            "---\nstatus: Alpha # keep\n---\nBody\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/schema.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "$id": "schema",
+                "x-notes": {"match": [{"folder": "**"}]},
+                "properties": {
+                    "status": {"type": "string"},
+                    "owner": {"type": "string"}
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let file = vault.read_note("item.md").unwrap();
+        let local = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(dir.path(), &local.path().join("device.json")).unwrap();
+        let patch = PropertyPatch::Batch(vec![
+            PropertyPatchEntry {
+                key: "status".into(),
+                add: false,
+                value: Value::String("Bravo".into()),
+            },
+            PropertyPatchEntry {
+                key: "owner".into(),
+                add: true,
+                value: Value::String("Alpha".into()),
+            },
+        ]);
+
+        let saved = patch_property(
+            &vault,
+            &catalog,
+            "item.md",
+            &file.revision,
+            PropertyTarget::File,
+            "status",
+            patch.clone(),
+        )
+        .unwrap();
+        assert!(matches!(saved.outcome, SaveOutcome::Saved { .. }));
+        assert_eq!(
+            fs::read_to_string(dir.path().join("item.md")).unwrap(),
+            "---\nstatus: Bravo # keep\nowner: Alpha\n---\nBody\n"
+        );
+
+        let stale = patch_property(
+            &vault,
+            &catalog,
+            "item.md",
+            &file.revision,
+            PropertyTarget::File,
+            "status",
+            patch,
+        )
+        .unwrap();
+        assert!(matches!(stale.outcome, SaveOutcome::Conflict { .. }));
+        assert_eq!(
+            fs::read_to_string(dir.path().join("item.md")).unwrap(),
+            "---\nstatus: Bravo # keep\nowner: Alpha\n---\nBody\n"
+        );
     }
 
     #[test]

@@ -1,5 +1,5 @@
 import { createEffect, createResource, createSignal, For, on, Show } from "solid-js";
-import { errorText, host, type EffectiveProperty, type LinkSuggestion, type PropertyInspector as PropertyInspectorData, type PropertyPatch, type PropertyTarget } from "../../host";
+import { errorText, host, type EffectiveProperty, type LinkSuggestion, type PropertyInspector as PropertyInspectorData, type PropertyPatch, type PropertyPatchEntry, type PropertyTarget } from "../../host";
 import { collectPaneDiagnostics, diagnosticSeverityLabel, type PaneDiagnostic } from "./paneDiagnostics";
 
 interface Props {
@@ -194,17 +194,20 @@ export function PropertyInspector(props: Props) {
   const [busy, setBusy] = createSignal(false);
   const [message, setMessage] = createSignal("");
   const [slotDrafts, setSlotDrafts] = createSignal<Record<string, string>>({});
+  const [transitionDrafts, setTransitionDrafts] = createSignal<Record<string, string>>({});
   const [addingListItems, setAddingListItems] = createSignal<Record<string, boolean>>({});
   const [listDraftValues, setListDraftValues] = createSignal<Record<string, string>>({});
   createEffect(on(() => [props.path, props.line] as const, () => {
     setSelectedTarget(undefined);
     setMessage("");
     setSlotDrafts({});
+    setTransitionDrafts({});
     setAddingListItems({});
     setListDraftValues({});
   }));
   createEffect(on(selectedTarget, () => {
     setSlotDrafts({});
+    setTransitionDrafts({});
     setAddingListItems({});
     setListDraftValues({});
   }));
@@ -220,6 +223,7 @@ export function PropertyInspector(props: Props) {
 
   createEffect(on(data, (snapshot) => {
     if (!snapshot) return;
+    setTransitionDrafts({});
     const valuedKeys = new Set(snapshot.properties
       .filter((property) => property.value !== null && property.value !== undefined)
       .map((property) => property.key));
@@ -257,6 +261,137 @@ export function PropertyInspector(props: Props) {
       return [];
     });
   };
+  const availableTransitions = (snapshot: PropertyInspectorData) => {
+    if (snapshot.target.scope !== "file") return [];
+    return (snapshot.transitions ?? []).filter((transition) => {
+      const field = snapshot.fields.find((item) => item.key === transition.field);
+      const value = snapshot.properties.find((property) => property.key === transition.field);
+      return field !== undefined && !field.computed && !value?.conflicted
+        && value?.source_block_id == null
+        && JSON.stringify(value?.value ?? null) === JSON.stringify(transition.from);
+    });
+  };
+  const transitionDraftKey = (transition: PropertyInspectorData["transitions"][number], key: string) =>
+    `${JSON.stringify([transition.schema_id, transition.field, transition.from, transition.to])}:${key}`;
+  function transitionInputControl(
+    transition: PropertyInspectorData["transitions"][number],
+    field: PropertyInspectorData["fields"][number],
+  ) {
+    const id = transitionDraftKey(transition, field.key);
+    const draft = () => transitionDrafts()[id] ?? "";
+    const disabled = props.disabled() || busy();
+    if (field.value_type === "list") {
+      return <span class="property-inspector-muted">A list input control is not available here.</span>;
+    }
+    if (field.value_type === "enum" && field.enum_values.length === 0) {
+      return <span class="property-inspector-muted">This enum has no available choices.</span>;
+    }
+    if (field.value_type === "link" || field.relation_cardinality === "one") {
+      return (
+        <NoteLinkPicker
+          path={props.path}
+          field={field.key}
+          value={draft()}
+          label={`${field.key} transition input`}
+          inputId={`property-transition-${id.replace(/[^a-zA-Z0-9_-]/g, "-")}`}
+          disabled={disabled}
+          onChoose={(value) => setTransitionDrafts((values) => ({ ...values, [id]: value }))}
+        />
+      );
+    }
+    if (field.enum_values.length > 0) {
+      return (
+        <select
+          class="property-inspector-control"
+          aria-label={`${field.key} transition input`}
+          value={draft()}
+          disabled={disabled}
+          onChange={(event) => setTransitionDrafts((values) => ({ ...values, [id]: event.currentTarget.value }))}
+        >
+          <option value="">Choose…</option>
+          <For each={field.enum_values}>{(option, index) => <option value={String(index())}>{textValue(option)}</option>}</For>
+        </select>
+      );
+    }
+    if (field.value_type === "boolean") {
+      return (
+        <select
+          class="property-inspector-control"
+          aria-label={`${field.key} transition input`}
+          value={draft()}
+          disabled={disabled}
+          onChange={(event) => setTransitionDrafts((values) => ({ ...values, [id]: event.currentTarget.value }))}
+        >
+          <option value="">Choose…</option>
+          <option value="true">True</option>
+          <option value="false">False</option>
+        </select>
+      );
+    }
+    const type = field.value_type === "number" ? "number"
+      : field.value_type === "date" ? "date"
+        : field.value_type === "datetime" ? "datetime-local" : "text";
+    return (
+      <input
+        class="property-inspector-control"
+        type={type}
+        aria-label={`${field.key} transition input`}
+        min={field.minimum ?? undefined}
+        max={field.maximum ?? undefined}
+        value={draft()}
+        disabled={disabled}
+        onInput={(event) => setTransitionDrafts((values) => ({ ...values, [id]: event.currentTarget.value }))}
+      />
+    );
+  }
+  function transitionInputValue(
+    transition: PropertyInspectorData["transitions"][number],
+    field: PropertyInspectorData["fields"][number],
+  ): unknown | undefined {
+    const raw = transitionDrafts()[transitionDraftKey(transition, field.key)];
+    if (raw === undefined || raw === "" || field.value_type === "list") return undefined;
+    if (field.value_type === "number") {
+      const value = Number(raw);
+      return Number.isFinite(value) ? value : undefined;
+    }
+    if (field.value_type === "boolean") return raw === "true" ? true : raw === "false" ? false : undefined;
+    if (field.value_type === "enum" || field.enum_values.length > 0) {
+      const index = Number(raw);
+      return Number.isInteger(index) && index >= 0 ? field.enum_values[index] : undefined;
+    }
+    return raw;
+  }
+  function transitionIssue(
+    transition: PropertyInspectorData["transitions"][number],
+    snapshot: PropertyInspectorData,
+  ): string | undefined {
+    if (!transition.enabled) return transition.disabled_reason ?? "This transition is disabled.";
+    const transitionField = snapshot.fields.find((field) => field.key === transition.field);
+    if (!transitionField || transitionField.computed) return "The transition field is unavailable for editing.";
+    if (transitionField.placement === "inline") return "The transition field cannot be written at file scope with its declared placement.";
+    if (transition.require_input.length === 0) return undefined;
+    if (transitionField.storage !== "markdown") {
+      return "Required inputs and the transition field need the same storage for one revision-checked edit.";
+    }
+    if (new Set(transition.require_input).size !== transition.require_input.length
+      || transition.require_input.includes(transition.field)) {
+      return "The transition schema repeats a field in its required inputs.";
+    }
+    for (const key of transition.require_input) {
+      const field = snapshot.fields.find((item) => item.key === key);
+      if (!field || field.computed) return `The declared input ${key} is unavailable for editing.`;
+      if (field.storage !== "markdown") {
+        return "Required inputs and the transition field need the same storage for one revision-checked edit.";
+      }
+      if (field.placement === "inline") return `${key} cannot be written at file scope with its declared placement.`;
+      const property = snapshot.properties.find((item) => item.key === key);
+      if (property?.conflicted) return `Resolve the conflict on ${key} before applying this transition.`;
+      if (field.value_type === "list") return `${key} needs a list input control that is not available here.`;
+      if (field.value_type === "enum" && field.enum_values.length === 0) return `${key} has no declared choices to collect.`;
+      if (transitionInputValue(transition, field) === undefined) return `Enter a value for ${key}.`;
+    }
+    return undefined;
+  }
   const indirectRows = () => {
     const snapshot = data();
     if (!snapshot) return [];
@@ -309,6 +444,72 @@ export function PropertyInspector(props: Props) {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function applyTransition(
+    transition: PropertyInspectorData["transitions"][number],
+    snapshot: PropertyInspectorData,
+  ) {
+    if (!transition.enabled || props.disabled() || busy()) return;
+    const field = snapshot.fields.find((item) => item.key === transition.field);
+    const current = snapshot.properties.find((property) => property.key === transition.field);
+    if (!field || field.computed || current?.conflicted
+      || JSON.stringify(current?.value ?? null) !== JSON.stringify(transition.from)) return;
+    if (transition.require_input.length > 0) {
+      if (transitionIssue(transition, snapshot)) return;
+      const entries: PropertyPatchEntry[] = [{
+        key: field.key,
+        add: !current || !directAt(current, snapshot.target),
+        value: transition.to,
+      }];
+      for (const key of transition.require_input) {
+        const input = snapshot.fields.find((item) => item.key === key);
+        if (!input) return;
+        const property = snapshot.properties.find((item) => item.key === key);
+        const value = transitionInputValue(transition, input);
+        if (value === undefined) return;
+        entries.push({ key, add: !property || !directAt(property, snapshot.target), value });
+      }
+      setBusy(true);
+      setMessage("");
+      try {
+        const applied = await props.applyMarkdownPatch(
+          snapshot.target,
+          field.key,
+          { kind: "batch", value: entries },
+          snapshot.revision,
+        );
+        if (!applied) setMessage("The note or its draft changed while this transition was prepared. Try it again.");
+      } catch (error) {
+        setMessage(errorText(error));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    if (field.storage === "app") {
+      if (props.disabled() || busy()) return;
+      setBusy(true);
+      setMessage("");
+      try {
+        const entity = targetId(snapshot.target) ?? props.path;
+        const state = await host.appProperty(entity, field.key);
+        if (state.conflicted) {
+          throw new Error("Resolve the competing app values before applying this transition.");
+        }
+        if (JSON.stringify(state.value ?? null) !== JSON.stringify(transition.from)) {
+          setMessage("The app value changed while this transition was open. Review it and try again.");
+          return;
+        }
+        await host.setAppProperty(entity, field.key, transition.to, state.heads);
+      } catch (error) {
+        setMessage(errorText(error));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    await writeField(field, current, transition.to, snapshot.target, snapshot.revision);
   }
 
   async function writeListItem(
@@ -868,6 +1069,39 @@ export function PropertyInspector(props: Props) {
                 </div>
               )}</For>
             </div>
+
+            <Show when={availableTransitions(snapshot()).length > 0}>
+              <section class="property-inspector-transitions" aria-label="Property transitions">
+                <h3>Transitions</h3>
+                <For each={availableTransitions(snapshot())}>{(transition, index) => (
+                  <div class="property-inspector-transition">
+                    <button
+                      type="button"
+                      class="property-inspector-transition-action"
+                      aria-label={`Set ${transition.field} to ${textValue(transition.to)}`}
+                      disabled={props.disabled() || busy() || transitionIssue(transition, snapshot()) !== undefined}
+                      aria-describedby={transitionIssue(transition, snapshot()) !== undefined
+                        ? `property-transition-note-${index()}` : undefined}
+                      onClick={() => void applyTransition(transition, snapshot())}
+                    >{transition.field}: {textValue(transition.from)} → {textValue(transition.to)}</button>
+                    <For each={transition.require_input}>{(key) => {
+                      const field = snapshot().fields.find((item) => item.key === key);
+                      return field ? (
+                        <label class="property-inspector-transition-input">
+                          <span>{field.key}</span>
+                          {transitionInputControl(transition, field)}
+                        </label>
+                      ) : null;
+                    }}</For>
+                    <Show when={transitionIssue(transition, snapshot())}>
+                      <span id={`property-transition-note-${index()}`} role="status">
+                        {transitionIssue(transition, snapshot())}
+                      </span>
+                    </Show>
+                  </div>
+                )}</For>
+              </section>
+            </Show>
 
             <Show when={propertyDiagnostics().length > 0}>
               <ul class="property-inspector-diagnostics" aria-label="Property value diagnostics">
