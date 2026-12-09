@@ -7,6 +7,7 @@ import { setState, state } from "../../state/vault";
 import { restoreSidebarState, Sidebar, sidebarHidden, sidebarWidth, storeSidebarWidth, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from "../sidebar/Sidebar";
 import { NoteView } from "../note-view/NoteView";
 import { RecordPanel } from "../record/RecordPanel";
+import { SavedViewPanel } from "../views/SavedViewPanel";
 import { splitSizes } from "./splitWeights";
 import { attachWorkspaceTransitionRoot } from "./workspaceTransition";
 
@@ -30,11 +31,18 @@ function panelContent(name: string) {
   let dispose: (() => void) | undefined;
   return {
     element,
-    init() {
+    init(options?: { params?: Record<string, unknown> }) {
+      const params = options?.params;
       dispose = render(() => {
         if (name === FILE_TREE_COMPONENT) return <Sidebar />;
         if (name === NOTE_COMPONENT) return <NoteView />;
         if (name === RECORD_COMPONENT) return <RecordPanel />;
+        if (name === "view") {
+          const panel = params && typeof params === "object"
+            ? params as { source?: unknown; scope?: unknown }
+            : {};
+          return <SavedViewPanel source={panel.source} scope={panel.scope} />;
+        }
         return <p role="status">This panel is unavailable.</p>;
       }, element);
     },

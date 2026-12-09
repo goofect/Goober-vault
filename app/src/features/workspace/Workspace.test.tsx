@@ -12,6 +12,15 @@ vi.mock("../../host", () => ({
 }));
 vi.mock("../note-view/NoteView", () => ({ NoteView: () => <main class="note-pane">Note</main> }));
 vi.mock("../record/RecordPanel", () => ({ RecordPanel: () => <aside class="record-panel">Record</aside> }));
+vi.mock("../views/SavedViewPanel", () => ({
+  SavedViewPanel: (props: { source?: unknown; scope?: unknown }) => {
+    const element = document.createElement("section");
+    element.className = "saved-view-test-panel";
+    element.dataset.source = String(props.source);
+    element.dataset.scope = String(props.scope);
+    return element;
+  },
+}));
 
 import { Workspace } from "./Workspace";
 import { restoreSidebarState, sidebarHidden, sidebarWidth, storeSidebarWidth, toggleSidebar } from "../sidebar/Sidebar";
@@ -119,24 +128,29 @@ describe("fallback workspace", () => {
 
   it("renders the existing file tree and note view in their fallback panels", () => {
     mount(1000, 600);
-    const createComponent = dock.componentFactory as (input: { name: string }) => { element: HTMLElement; init(): void; dispose(): void };
+    const createComponent = dock.componentFactory as (input: { name: string }) => { element: HTMLElement; init(options?: { params?: Record<string, unknown> }): void; dispose(): void };
     const fileTree = createComponent({ name: "file-tree" });
     const note = createComponent({ name: "note" });
     const record = createComponent({ name: "record" });
+    const view = createComponent({ name: "view" });
     const content = document.createElement("div");
     root.append(content);
-    content.append(fileTree.element, note.element, record.element);
+    content.append(fileTree.element, note.element, record.element, view.element);
 
     fileTree.init();
     note.init();
     record.init();
+    view.init({ params: { source: "Alpha", scope: "whole_vault" } });
     expect(content.querySelector(".sidebar")).not.toBeNull();
     expect(content.querySelector(".note-pane")?.textContent).toBe("Note");
     expect(content.querySelector(".record-panel")?.textContent).toBe("Record");
+    expect(content.querySelector(".saved-view-test-panel")?.getAttribute("data-source")).toBe("Alpha");
+    expect(content.querySelector(".saved-view-test-panel")?.getAttribute("data-scope")).toBe("whole_vault");
 
     fileTree.dispose();
     note.dispose();
     record.dispose();
+    view.dispose();
   });
 
   it("waits for a measurable workspace before applying the fallback split", () => {

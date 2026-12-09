@@ -301,3 +301,7 @@
     white-space: nowrap;
   }
   .query-table-empty { @apply m-3 text-fg-muted; }
+  .saved-view-panel-host { @apply flex h-full min-h-0 min-w-0 flex-col overflow-hidden; }
+  .saved-view-panel { @apply flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden; }
+  .saved-view-panel-host > p { @apply m-3 text-fg-muted; }
+  .saved-view-load-more { @apply self-center my-2 px-3 py-1 bg-bg-raised border border-line rounded-md; }
