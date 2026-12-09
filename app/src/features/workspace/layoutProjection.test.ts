@@ -175,12 +175,26 @@ describe("declared layout projection", () => {
       disconnect() {}
     } as unknown as typeof ResizeObserver;
     const root = document.createElement("div");
+    const reopenedRoot = document.createElement("div");
     document.body.append(root);
+    document.body.append(reopenedRoot);
     Object.defineProperties(root, {
       clientWidth: { configurable: true, value: 1000 },
       clientHeight: { configurable: true, value: 600 },
     });
+    Object.defineProperties(reopenedRoot, {
+      clientWidth: { configurable: true, value: 1200 },
+      clientHeight: { configurable: true, value: 800 },
+    });
     const api = createDockview(root, {
+      proportionalLayout: true,
+      createComponent: ({ name }) => ({
+        element: Object.assign(document.createElement("div"), { textContent: name }),
+        init() {},
+        dispose() {},
+      }),
+    });
+    const reopenedApi = createDockview(reopenedRoot, {
       proportionalLayout: true,
       createComponent: ({ name }) => ({
         element: Object.assign(document.createElement("div"), { textContent: name }),
@@ -199,9 +213,21 @@ describe("declared layout projection", () => {
       const restored = api.toJSON() as SerializedDockview;
       expect(restored.grid.orientation).toBe(Orientation.HORIZONTAL);
       expect(branch(restored.grid.root).data.map((child) => child.size)).toEqual([600, 150, 450]);
+
+      const restartedProjection = projectLayoutToDockview(nestedLayout(), 1200, 800);
+      expect(restartedProjection.ok).toBe(true);
+      if (!restartedProjection.ok) return;
+      reopenedApi.fromJSON(restartedProjection.layout, { reuseExistingPanels: false });
+      reopenedApi.layout(1200, 800);
+      const reopened = reopenedApi.toJSON() as SerializedDockview;
+      const reopenedRootBranch = branch(reopened.grid.root);
+      expect(reopenedRootBranch.data.map((child) => child.size)).toEqual([600, 150, 450]);
+      expect(branch(reopenedRootBranch.data[2]).data.map((child) => child.size)).toEqual([600, 200]);
     } finally {
       api.dispose();
+      reopenedApi.dispose();
       root.remove();
+      reopenedRoot.remove();
       if (oldResizeObserver === undefined) delete (globalThis as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver;
       else globalThis.ResizeObserver = oldResizeObserver;
     }
