@@ -43,6 +43,23 @@ export function Backlinks(props: { path: string }) {
       return [...indexes, active].sort((left, right) => left - right);
     },
   });
+  const virtualItems = createMemo(() => virtual.getVirtualItems());
+  const focusedGroup = createMemo(() => bySource()[focusedIndex()] ?? null);
+  const focusedOutsideWindow = createMemo(() => {
+    const index = focusedIndex();
+    return index >= 0 && !virtualItems().some((item) => item.index === index);
+  });
+  const focusedAccessibleName = () => {
+    const group = focusedGroup();
+    if (!group) return "";
+    const lines = group[1].map((link) => link.line);
+    const summary = lines.length === 1
+      ? `line ${lines[0]}`
+      : lines.length > 4
+        ? `lines ${lines.slice(0, 3).join(", ")}… (${lines.length})`
+        : `lines ${lines.join(", ")}`;
+    return `${group[0].replace(/\.md$/i, "")}, ${summary}`;
+  };
 
   createEffect(() => {
     const groups = bySource();
@@ -98,7 +115,7 @@ export function Backlinks(props: { path: string }) {
         onKeyDown={onKeyDown}
       >
         <div class="backlinks-canvas" style={{ height: `${virtual.getTotalSize()}px` }}>
-          <For each={virtual.getVirtualItems()}>
+          <For each={virtualItems()}>
             {(item) => {
               const group = () => bySource()[item.index];
               const source = () => group()?.[0] ?? "";
@@ -128,6 +145,18 @@ export function Backlinks(props: { path: string }) {
             }}
           </For>
         </div>
+        <Show when={focusedOutsideWindow()}>
+          <div
+            id={rowId(focusedSource()!)}
+            class="backlink-active-proxy"
+            role="treeitem"
+            aria-label={focusedAccessibleName()}
+            aria-level={1}
+            aria-posinset={focusedIndex() + 1}
+            aria-setsize={bySource().length}
+            aria-selected="true"
+          />
+        </Show>
       </div>
     </section>
   );

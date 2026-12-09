@@ -294,6 +294,17 @@
 }
 .backlinks-scroll { height: min(15rem, 40vh); overflow: auto; }
 .backlinks-canvas { position: relative; min-width: 0; }
+.backlink-active-proxy {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
 .backlink {
   @apply flex w-full gap-3 px-0 bg-transparent text-fg text-base font-ui text-left border-0 cursor-pointer;
   position: absolute;

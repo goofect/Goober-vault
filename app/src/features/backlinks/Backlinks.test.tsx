@@ -80,6 +80,32 @@ describe("Backlinks", () => {
     expect(activeRow?.getAttribute("aria-setsize")).toBe("3");
   });
 
+  it("keeps the far keyboard-active row announced without expanding the virtual range", async () => {
+    hostMock.linkBacklinks.mockResolvedValue(
+      Array.from({ length: 10_000 }, (_, index) => ({
+        source_path: `item-${index}.md`,
+        target: "item",
+        line: index + 1,
+      })),
+    );
+    dispose = render(() => <Backlinks path="item.md" />, root);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const tree = root.querySelector<HTMLElement>("[role='tree']")!;
+    tree.focus();
+    tree.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const activeId = tree.getAttribute("aria-activedescendant");
+    const activeRow = activeId ? document.getElementById(activeId) : null;
+    const accessibleName = activeRow?.getAttribute("aria-label") ?? activeRow?.textContent ?? "";
+    expect(activeRow).not.toBeNull();
+    expect(accessibleName).toContain("item-9999");
+    expect(activeRow?.getAttribute("aria-posinset")).toBe("10000");
+    expect(activeRow?.getAttribute("aria-setsize")).toBe("10000");
+    expect(root.querySelectorAll("[role='treeitem']").length).toBeLessThan(100);
+  });
+
   it("keeps an explicit empty state when no source links are present", async () => {
     dispose = render(() => <Backlinks path="item.md" />, root);
     await new Promise((resolve) => setTimeout(resolve, 0));
