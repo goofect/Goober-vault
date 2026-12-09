@@ -1,0 +1,104 @@
+// @vitest-environment jsdom
+import { render } from "solid-js/web";
+import { createSignal } from "solid-js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { QueryRow, SavedViewSpec } from "../../host";
+import { QueryList } from "./QueryList";
+
+const view: Pick<SavedViewSpec, "name" | "fields"> = { name: "Declared list", fields: ["status"] };
+const row = (index: number): QueryRow => ({
+  entity_id: `entry-${index}`,
+  note: `entry-${index}.md`,
+  block_id: null,
+  kind: null,
+  properties: [{
+    key: "status",
+    value_type: "text",
+    value: index % 2 === 0 ? "Alpha" : "Bravo",
+    source: null,
+    source_block_id: null,
+    origin: "frontmatter",
+    axis: null,
+    inheritance_depth: 0,
+    conflicted: false,
+    diagnostics: [],
+  }],
+  formulas: {},
+});
+
+let root: HTMLDivElement;
+let dispose: (() => void) | undefined;
+const originalRect = HTMLElement.prototype.getBoundingClientRect;
+const clientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+const clientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+
+beforeEach(() => {
+  const rect = {
+    x: 0, y: 0, top: 0, left: 0, right: 720, bottom: 240, width: 720, height: 240,
+    toJSON() {},
+  };
+  HTMLElement.prototype.getBoundingClientRect = () => rect as DOMRect;
+  Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 240 });
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 720 });
+  root = document.createElement("div");
+  document.body.append(root);
+});
+
+afterEach(() => {
+  dispose?.();
+  dispose = undefined;
+  root.remove();
+  HTMLElement.prototype.getBoundingClientRect = originalRect;
+  if (clientHeight) Object.defineProperty(HTMLElement.prototype, "clientHeight", clientHeight);
+  else Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
+  if (clientWidth) Object.defineProperty(HTMLElement.prototype, "clientWidth", clientWidth);
+  else Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
+});
+
+describe("QueryList", () => {
+  it("keeps the DOM bounded and exposes listbox position and item text", async () => {
+    const rows = Array.from({ length: 10_000 }, (_, index) => row(index));
+    dispose = render(() => <QueryList view={view} rows={rows} />, root);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const list = root.querySelector<HTMLElement>("[role='listbox']")!;
+    const options = root.querySelectorAll("[role='option']");
+    const canvas = root.querySelector<HTMLElement>(".query-list-canvas")!;
+    expect(options.length).toBeGreaterThan(8);
+    expect(options.length).toBeLessThan(100);
+    expect(parseFloat(canvas.style.height)).toBeGreaterThan(10_000 * 50);
+    expect(list.getAttribute("aria-label")).toBe("Declared list");
+    expect(root.querySelector("[role='option']")?.getAttribute("aria-setsize")).toBe("10000");
+    expect(root.querySelector("[role='option']")?.getAttribute("aria-label")).toContain("status: Alpha");
+  });
+
+  it("keeps focus on the same entry after reorder and opens only on Enter", async () => {
+    const open = vi.fn();
+    const first = row(0);
+    const second = row(1);
+    const [rows, setRows] = createSignal([first, second]);
+    dispose = render(() => <QueryList view={view} rows={rows()} onOpenEntry={open} />, root);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const list = root.querySelector<HTMLElement>("[role='listbox']")!;
+    list.focus();
+    list.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    const activeId = list.getAttribute("aria-activedescendant");
+    expect(document.getElementById(activeId!)?.getAttribute("aria-label")).toContain("entry-1.md");
+    expect(open).not.toHaveBeenCalled();
+
+    setRows([second, first]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(document.getElementById(activeId!)?.getAttribute("aria-posinset")).toBe("1");
+
+    list.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(open).toHaveBeenCalledOnce();
+    expect(open).toHaveBeenCalledWith(second);
+  });
+
+  it("announces an empty result without creating an empty option", () => {
+    dispose = render(() => <QueryList view={view} rows={[]} />, root);
+    expect(root.querySelector("[role='status']")?.textContent).toBe("No entries.");
+    expect(root.querySelector("[role='option']")).toBeNull();
+  });
+});

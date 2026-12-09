@@ -2,11 +2,14 @@ import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-j
 import type { QueryRow, SavedViewSpec } from "../../host";
 import { errorText, host } from "../../host";
 import { openNote, state } from "../../state/vault";
+import { QueryList } from "./QueryList";
 import { QueryTable } from "./QueryTable";
+
+type RenderableView = Omit<SavedViewSpec, "kind"> & { kind: "list" | "table" };
 
 type ReadyState = {
   status: "ready";
-  view: SavedViewSpec;
+  view: RenderableView;
   rows: QueryRow[];
   nextCursor: string | null;
   loadingMore: boolean;
@@ -20,7 +23,11 @@ type PanelState =
 
 const PAGE_SIZE = 100;
 
-/** Displays a saved table view in a declared workspace panel. The panel is read-only. */
+function isRenderableView(view: SavedViewSpec): view is RenderableView {
+  return view.kind === "table" || view.kind === "list";
+}
+
+/** Displays a saved list or table view in a declared workspace panel. The panel is read-only. */
 export function SavedViewPanel(props: { source: unknown; scope: unknown }) {
   const [panelState, setPanelState] = createSignal<PanelState>({ status: "loading" });
   let requestSequence = 0;
@@ -53,12 +60,13 @@ export function SavedViewPanel(props: { source: unknown; scope: unknown }) {
       try {
         const document = await host.savedViewRead(source);
         if (sequence !== requestSequence) return;
-        if (document.view.id !== source) {
+        const view = document.view;
+        if (view.id !== source) {
           setPanelState({ status: "error", text: "The saved view response did not match the requested ID." });
           return;
         }
-        if (document.view.kind !== "table") {
-          setPanelState({ status: "message", text: `The ${document.view.kind} view renderer is not available yet.` });
+        if (!isRenderableView(view)) {
+          setPanelState({ status: "message", text: `The ${view.kind} view renderer is not available yet.` });
           return;
         }
 
@@ -75,7 +83,7 @@ export function SavedViewPanel(props: { source: unknown; scope: unknown }) {
         }
         setPanelState({
           status: "ready",
-          view: document.view,
+          view,
           rows: result.page.rows,
           nextCursor: result.page.next_cursor,
           loadingMore: false,
@@ -125,13 +133,21 @@ export function SavedViewPanel(props: { source: unknown; scope: unknown }) {
     if (current.status === "message") return <p role="status">{current.text}</p>;
     if (current.status === "error") return <p role="alert">{current.text}</p>;
 
-    return (
-      <section class="saved-view-panel" aria-label={current.view.name}>
-        <QueryTable
+    const renderer = current.view.kind === "table"
+      ? <QueryTable
           view={current.view}
           rows={current.rows}
           onOpenEntry={(row) => void openNote(row.note)}
         />
+      : <QueryList
+          view={current.view}
+          rows={current.rows}
+          onOpenEntry={(row) => void openNote(row.note)}
+        />;
+
+    return (
+      <section class="saved-view-panel" aria-label={current.view.name}>
+        {renderer}
         <Show when={current.nextCursor !== null}>
           <button
             class="saved-view-load-more"
