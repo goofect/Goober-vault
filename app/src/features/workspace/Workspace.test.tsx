@@ -11,6 +11,7 @@ vi.mock("../../host", () => ({
   errorText: (error: unknown) => String((error as { message?: unknown })?.message ?? error),
 }));
 vi.mock("../note-view/NoteView", () => ({ NoteView: () => <main class="note-pane">Note</main> }));
+vi.mock("../record/RecordPanel", () => ({ RecordPanel: () => <aside class="record-panel">Record</aside> }));
 
 import { Workspace } from "./Workspace";
 import { restoreSidebarState, sidebarHidden, sidebarWidth, storeSidebarWidth, toggleSidebar } from "../sidebar/Sidebar";
@@ -97,6 +98,7 @@ describe("fallback workspace", () => {
     expect(dock.resizeCallback).toBeDefined();
     expect(dock.api.addPanel).toHaveBeenNthCalledWith(1, expect.objectContaining({ id: "fallback-file-tree", component: "file-tree" }));
     expect(dock.api.addPanel).toHaveBeenNthCalledWith(2, expect.objectContaining({ id: "fallback-note", component: "note" }));
+    expect(dock.api.addPanel).toHaveBeenNthCalledWith(3, expect.objectContaining({ id: "fallback-record", component: "record" }));
     expect(dock.api.layout).toHaveBeenCalledWith(1000, 600);
     expect(fileWidth).toBe(280);
 
@@ -120,17 +122,21 @@ describe("fallback workspace", () => {
     const createComponent = dock.componentFactory as (input: { name: string }) => { element: HTMLElement; init(): void; dispose(): void };
     const fileTree = createComponent({ name: "file-tree" });
     const note = createComponent({ name: "note" });
+    const record = createComponent({ name: "record" });
     const content = document.createElement("div");
     root.append(content);
-    content.append(fileTree.element, note.element);
+    content.append(fileTree.element, note.element, record.element);
 
     fileTree.init();
     note.init();
+    record.init();
     expect(content.querySelector(".sidebar")).not.toBeNull();
     expect(content.querySelector(".note-pane")?.textContent).toBe("Note");
+    expect(content.querySelector(".record-panel")?.textContent).toBe("Record");
 
     fileTree.dispose();
     note.dispose();
+    record.dispose();
   });
 
   it("waits for a measurable workspace before applying the fallback split", () => {

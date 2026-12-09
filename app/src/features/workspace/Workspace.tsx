@@ -6,13 +6,16 @@ import { errorText, host } from "../../host";
 import { setState, state } from "../../state/vault";
 import { restoreSidebarState, Sidebar, sidebarHidden, sidebarWidth, storeSidebarWidth, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from "../sidebar/Sidebar";
 import { NoteView } from "../note-view/NoteView";
+import { RecordPanel } from "../record/RecordPanel";
 import { splitSizes } from "./splitWeights";
 import { attachWorkspaceTransitionRoot } from "./workspaceTransition";
 
 const FILE_TREE_PANEL = "fallback-file-tree";
 const NOTE_PANEL = "fallback-note";
+const RECORD_PANEL = "fallback-record";
 const FILE_TREE_COMPONENT = "file-tree";
 const NOTE_COMPONENT = "note";
+const RECORD_COMPONENT = "record";
 
 const theme: DockviewTheme = {
   name: "workspace",
@@ -31,6 +34,7 @@ function panelContent(name: string) {
       dispose = render(() => {
         if (name === FILE_TREE_COMPONENT) return <Sidebar />;
         if (name === NOTE_COMPONENT) return <NoteView />;
+        if (name === RECORD_COMPONENT) return <RecordPanel />;
         return <p role="status">This panel is unavailable.</p>;
       }, element);
     },
@@ -65,7 +69,7 @@ function clampWidth(width: number, availableWidth: number): number {
   return Math.min(maximum, Math.max(minimum, width));
 }
 
-/** The code fallback workspace contains the file tree and the open note. */
+/** The code fallback workspace contains the file tree, open note, and record inspector. */
 export function Workspace() {
   let root!: HTMLDivElement;
   const [api, setApi] = createSignal<DockviewApi>();
@@ -157,6 +161,12 @@ export function Workspace() {
       component: NOTE_COMPONENT,
       title: "Note",
       position: { referencePanel: FILE_TREE_PANEL, direction: "right" },
+    });
+    dock.addPanel({
+      id: RECORD_PANEL,
+      component: RECORD_COMPONENT,
+      title: "Record",
+      position: { referencePanel: NOTE_PANEL, direction: "right" },
     });
 
     let initialized = false;
