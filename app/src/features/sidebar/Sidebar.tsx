@@ -4,6 +4,7 @@ import { pickAndOpenFolder, runSearch, setState, state } from "../../state/vault
 import { FileTree } from "../file-tree/FileTree";
 import { SearchField, SearchResults } from "../search/Search";
 import { FilesIcon, TagIcon, VaultIcon } from "../icons";
+import { runWorkspaceTransition } from "../workspace/workspaceTransition";
 
 export const SIDEBAR_MIN_WIDTH = 180;
 export const SIDEBAR_MAX_WIDTH = 640;
@@ -13,7 +14,7 @@ const [hidden, setHidden] = createSignal(false);
 export { hidden as sidebarHidden, width as sidebarWidth };
 
 export function toggleSidebar() {
-  setHidden(!hidden());
+  runWorkspaceTransition(() => setHidden(!hidden()));
 }
 
 export function storeSidebarWidth(px: number) {

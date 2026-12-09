@@ -7,6 +7,7 @@ import { setState, state } from "../../state/vault";
 import { restoreSidebarState, Sidebar, sidebarHidden, sidebarWidth, storeSidebarWidth, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from "../sidebar/Sidebar";
 import { NoteView } from "../note-view/NoteView";
 import { splitSizes } from "./splitWeights";
+import { attachWorkspaceTransitionRoot } from "./workspaceTransition";
 
 const FILE_TREE_PANEL = "fallback-file-tree";
 const NOTE_PANEL = "fallback-note";
@@ -140,6 +141,7 @@ export function Workspace() {
   });
 
   onMount(() => {
+    const detachTransitionRoot = attachWorkspaceTransitionRoot(root);
     const dock = createDockview(root, {
       proportionalLayout: true,
       theme,
@@ -200,6 +202,7 @@ export function Workspace() {
     setApi(dock);
 
     onCleanup(() => {
+      detachTransitionRoot();
       root.removeEventListener("keydown", onSashKeyDown);
       resizeObserver.disconnect();
       layoutListener.dispose();
