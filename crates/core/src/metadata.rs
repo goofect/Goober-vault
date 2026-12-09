@@ -3294,6 +3294,39 @@ fn list_item_spans(source: &str, span: &ByteSpan) -> Result<Vec<std::ops::Range<
     block_list_item_spans(raw, start)
 }
 
+fn flow_list_has_comment(raw: &str, opening: usize, closing: usize) -> bool {
+    let bytes = raw.as_bytes();
+    let mut position = opening + 1;
+    let mut quote = None;
+    let mut escaped = false;
+    while position < closing {
+        let byte = bytes[position];
+        if let Some(active_quote) = quote {
+            if active_quote == b'"' && escaped {
+                escaped = false;
+            } else if active_quote == b'"' && byte == b'\\' {
+                escaped = true;
+            } else if byte == active_quote {
+                if active_quote == b'\'' && bytes.get(position + 1) == Some(&b'\'') {
+                    position += 2;
+                    continue;
+                }
+                quote = None;
+            }
+            position += 1;
+            continue;
+        }
+        if byte == b'#' && (position == 0 || bytes[position - 1].is_ascii_whitespace()) {
+            return true;
+        }
+        if matches!(byte, b'"' | b'\'') {
+            quote = Some(byte);
+        }
+        position += 1;
+    }
+    false
+}
+
 fn append_list_item(
     source: &str,
     offsets: &SourceOffsetMap,
@@ -3326,7 +3359,7 @@ fn append_list_item(
         let close = raw
             .rfind(']')
             .ok_or_else(|| Error::UnsafePatch("flow list is missing its closing bracket".into()))?;
-        if raw[token_start + 1..close].contains('#') {
+        if flow_list_has_comment(raw, token_start, close) {
             return Err(Error::UnsafePatch(
                 "flow-list comments prevent a safe append".into(),
             ));
@@ -3427,7 +3460,7 @@ fn remove_list_item(
         let close = raw
             .rfind(']')
             .ok_or_else(|| Error::UnsafePatch("flow list is missing its closing bracket".into()))?;
-        if raw[token_start + 1..close].contains('#') {
+        if flow_list_has_comment(raw, token_start, close) {
             return Err(Error::UnsafePatch(
                 "flow-list comments prevent a safe removal".into(),
             ));
@@ -4833,6 +4866,24 @@ mod tests {
             Some("keep as written")
         );
         assert_eq!(front_matter(&changed)["entries"][2].as_str(), Some("next"));
+    }
+
+    #[test]
+    fn list_item_patch_appends_when_a_quoted_item_contains_a_hash() {
+        let source = "---\nentries: [\"keep # as text\", old]\n---\nBody.\n";
+        let changed = patched(
+            source,
+            "entries",
+            PropertyPatch::SetListItem(ListItemPatch {
+                index: 2,
+                value: Value::String("next".into()),
+            }),
+        )
+        .expect("a hash inside a quoted item is not a YAML comment");
+        assert_eq!(
+            changed,
+            "---\nentries: [\"keep # as text\", old, next]\n---\nBody.\n"
+        );
     }
 
     #[test]
