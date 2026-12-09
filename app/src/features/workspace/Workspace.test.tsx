@@ -2,13 +2,19 @@
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const hostMock = vi.hoisted(() => ({ workspaceStateRead: vi.fn(), workspaceStateWrite: vi.fn() }));
 const dock = vi.hoisted(() => ({ createDockview: vi.fn(), resizeCallback: undefined as ResizeObserverCallback | undefined, api: undefined as any, componentFactory: undefined as unknown, containerSize: { width: 0, height: 0 }, workspaceElement: undefined as HTMLElement | undefined }));
 
 vi.mock("dockview", () => ({ createDockview: (...args: unknown[]) => dock.createDockview(...args) }));
+vi.mock("../../host", () => ({
+  host: hostMock,
+  errorText: (error: unknown) => String((error as { message?: unknown })?.message ?? error),
+}));
 vi.mock("../note-view/NoteView", () => ({ NoteView: () => <main class="note-pane">Note</main> }));
 
 import { Workspace } from "./Workspace";
-import { sidebarHidden, storeSidebarWidth, toggleSidebar } from "../sidebar/Sidebar";
+import { restoreSidebarState, sidebarHidden, sidebarWidth, storeSidebarWidth, toggleSidebar } from "../sidebar/Sidebar";
+import { setState } from "../../state/vault";
 
 let root: HTMLDivElement;
 let dispose: (() => void) | undefined;
@@ -63,8 +69,10 @@ function mount(width: number, height: number) {
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
-  if (sidebarHidden()) toggleSidebar();
-  storeSidebarWidth(280);
+  restoreSidebarState(280, false);
+  setState({ info: null, vaultKey: null, readOnly: false, error: null });
+  hostMock.workspaceStateRead.mockResolvedValue({ format_version: 1, sidebar_width: 280, sidebar_hidden: false });
+  hostMock.workspaceStateWrite.mockResolvedValue({ format_version: 1, sidebar_width: 280, sidebar_hidden: false });
   dock.resizeCallback = undefined;
   vi.stubGlobal("ResizeObserver", class {
     constructor(callback: ResizeObserverCallback) { dock.resizeCallback = callback; }
@@ -98,7 +106,6 @@ describe("fallback workspace", () => {
     expect(sash.getAttribute("aria-valuenow")).toBe("280");
     sash.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     expect(fileWidth).toBe(296);
-    expect(localStorage.getItem("notes.sidebarWidth")).toBe("296");
     expect(sash.getAttribute("aria-valuenow")).toBe("296");
 
     toggleSidebar();
@@ -137,5 +144,74 @@ describe("fallback workspace", () => {
     dock.resizeCallback?.([], {} as ResizeObserver);
     expect(dock.api.layout).toHaveBeenCalledWith(900, 500);
     expect(fileWidth).toBe(280);
+  });
+
+  it("loads and saves sidebar preferences for the active vault", async () => {
+    hostMock.workspaceStateRead.mockResolvedValue({ format_version: 1, sidebar_width: 360, sidebar_hidden: true });
+    setState({ vaultKey: "Alpha", readOnly: false });
+    mount(1000, 600);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(hostMock.workspaceStateRead).toHaveBeenCalledOnce();
+    expect(sidebarWidth()).toBe(360);
+    expect(sidebarHidden()).toBe(true);
+    expect(fileWidth).toBe(0);
+
+    toggleSidebar();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(hostMock.workspaceStateWrite).toHaveBeenCalledWith("Alpha", {
+      format_version: 1,
+      sidebar_width: 360,
+      sidebar_hidden: false,
+    });
+  });
+
+  it("serializes preference writes so an older resize cannot finish last", async () => {
+    setState({ vaultKey: "Alpha", readOnly: false });
+    mount(1000, 600);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    let finishFirst!: () => void;
+    const firstWrite = new Promise<void>((resolve) => { finishFirst = resolve; });
+    hostMock.workspaceStateWrite.mockImplementationOnce(() => firstWrite).mockResolvedValue({
+      format_version: 1,
+      sidebar_width: 320,
+      sidebar_hidden: false,
+    });
+
+    storeSidebarWidth(300);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(hostMock.workspaceStateWrite).toHaveBeenCalledTimes(1);
+    storeSidebarWidth(320);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(hostMock.workspaceStateWrite).toHaveBeenCalledTimes(1);
+
+    finishFirst();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(hostMock.workspaceStateWrite).toHaveBeenCalledTimes(2);
+    expect(hostMock.workspaceStateWrite).toHaveBeenNthCalledWith(2, "Alpha", {
+      format_version: 1,
+      sidebar_width: 320,
+      sidebar_hidden: false,
+    });
+  });
+
+  it("does not persist workspace changes in read-only mode or after a failed state read", async () => {
+    setState({ vaultKey: "Alpha", readOnly: true });
+    mount(1000, 600);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    toggleSidebar();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(hostMock.workspaceStateWrite).not.toHaveBeenCalled();
+
+    dispose?.();
+    root.remove();
+    hostMock.workspaceStateRead.mockRejectedValue(new Error("state is unreadable"));
+    setState({ vaultKey: "Bravo", readOnly: false });
+    mount(1000, 600);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    toggleSidebar();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(hostMock.workspaceStateWrite).not.toHaveBeenCalled();
   });
 });

@@ -106,3 +106,4 @@ export type * from "./VaultEnvelope";
 export type * from "./VaultEvent";
 export type * from "./VaultInfo";
 export type * from "./VaultSnapshot";
+export type * from "./WorkspaceState";

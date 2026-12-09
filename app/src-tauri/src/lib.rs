@@ -2,6 +2,7 @@
 
 pub mod bindings;
 mod drafts;
+mod workspace_state;
 
 use std::collections::HashMap;
 use std::fs;
@@ -142,6 +143,8 @@ struct ActiveVault {
     /// The vault ID (D67), recorded with a draft snapshot so it is restored only into a
     /// vault with that ID (D61).
     vault_identity: String,
+    /// Window preferences under this vault's device-local store. No disk path in D66.
+    workspace_state: Arc<workspace_state::WorkspaceStateStore>,
     generation: u64,
 }
 
@@ -408,11 +411,15 @@ async fn vault_open(
             Some(path) => Some(Arc::new(DraftStore::open(path)?)),
             None => None,
         };
+        let workspace_state = Arc::new(workspace_state::WorkspaceStateStore::for_store_dir(
+            session.store_dir(),
+        ));
         Ok::<_, HostError>(ActiveVault {
             session: Arc::new(session),
             drafts,
             draft_path,
             vault_identity,
+            workspace_state,
             generation: 0,
         })
     })
@@ -693,6 +700,29 @@ async fn query_unsubscribe(
     state: State<'_, AppState>,
 ) -> HostResult<bool> {
     Ok(state.session()?.query_unsubscribe(&subscription_id))
+}
+
+#[tauri::command]
+async fn workspace_state_read(
+    state: State<'_, AppState>,
+) -> HostResult<workspace_state::WorkspaceState> {
+    let store = state.active_vault()?.workspace_state;
+    spawn_blocking(move || store.read()).await?
+}
+
+#[tauri::command]
+async fn workspace_state_write(
+    vault_key: String,
+    generation: u64,
+    value: workspace_state::WorkspaceState,
+    state: State<'_, AppState>,
+) -> HostResult<workspace_state::WorkspaceState> {
+    let active = state.active_vault()?;
+    if active.generation != generation || active.vault_identity != vault_key {
+        return Err(vault_changed());
+    }
+    let store = active.workspace_state;
+    spawn_blocking(move || store.write(value)).await?
 }
 
 #[tauri::command]
@@ -1646,6 +1676,8 @@ pub fn run(started: Instant) {
             typed_query,
             query_subscribe,
             query_unsubscribe,
+            workspace_state_read,
+            workspace_state_write,
             saved_views_list,
             saved_view_read,
             saved_view_validate,

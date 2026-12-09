@@ -36,6 +36,7 @@ use notes_core::{
 use ts_rs::{Config, TS};
 
 use crate::drafts::DraftRestoreOutcome;
+use crate::workspace_state::WorkspaceState;
 use crate::{
     CloseRequest, CloseRequestKind, EmbedLoad, HostError, Metrics, OpenedVault, VaultEnvelope,
     VaultSnapshot,
@@ -157,6 +158,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         VaultEvent,
         VaultInfo,
         VaultSnapshot,
+        WorkspaceState,
     ];
 
     for entry in std::fs::read_dir(out_dir)? {

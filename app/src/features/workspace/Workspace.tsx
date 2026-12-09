@@ -1,8 +1,10 @@
 import { createDockview, type DockviewApi, type DockviewTheme } from "dockview";
-import { createEffect, createSignal, onCleanup, onMount } from "solid-js";
+import { batch, createEffect, createSignal, onCleanup, onMount } from "solid-js";
 import { render } from "solid-js/web";
 import "../../styles/workspace-vendor.css";
-import { Sidebar, sidebarHidden, sidebarWidth, storeSidebarWidth, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from "../sidebar/Sidebar";
+import { errorText, host } from "../../host";
+import { setState, state } from "../../state/vault";
+import { restoreSidebarState, Sidebar, sidebarHidden, sidebarWidth, storeSidebarWidth, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from "../sidebar/Sidebar";
 import { NoteView } from "../note-view/NoteView";
 import { splitSizes } from "./splitWeights";
 
@@ -66,6 +68,58 @@ function clampWidth(width: number, availableWidth: number): number {
 export function Workspace() {
   let root!: HTMLDivElement;
   const [api, setApi] = createSignal<DockviewApi>();
+  const [preferencesLoaded, setPreferencesLoaded] = createSignal<string | null>(null);
+  let loadSequence = 0;
+  let lastSavedSignature: string | null = null;
+  let saveQueue: Promise<void> = Promise.resolve();
+
+  createEffect(() => {
+    const vaultKey = state.vaultKey;
+    const sequence = ++loadSequence;
+    lastSavedSignature = null;
+    setPreferencesLoaded(null);
+    restoreSidebarState(280, false);
+    if (!vaultKey) return;
+
+    void host.workspaceStateRead().then((value) => {
+      if (sequence !== loadSequence || state.vaultKey !== vaultKey) return;
+      batch(() => {
+        restoreSidebarState(value.sidebar_width, value.sidebar_hidden);
+        lastSavedSignature = `${value.sidebar_width}:${value.sidebar_hidden ? 1 : 0}`;
+        setPreferencesLoaded(vaultKey);
+      });
+    }).catch((error: unknown) => {
+      if (sequence !== loadSequence || state.vaultKey !== vaultKey) return;
+      setPreferencesLoaded(vaultKey);
+      setState("error", `Workspace state could not be read: ${errorText(error)}`);
+    });
+  });
+
+  createEffect(() => {
+    const vaultKey = state.vaultKey;
+    const width = sidebarWidth();
+    const hidden = sidebarHidden();
+    if (!vaultKey || preferencesLoaded() !== vaultKey || state.readOnly || lastSavedSignature === null) return;
+    const signature = `${width}:${hidden ? 1 : 0}`;
+    if (signature === lastSavedSignature) return;
+
+    const value = { format_version: 1, sidebar_width: width, sidebar_hidden: hidden };
+    const timer = setTimeout(() => {
+      if (state.vaultKey !== vaultKey || preferencesLoaded() !== vaultKey || state.readOnly) return;
+      saveQueue = saveQueue.catch(() => undefined).then(async () => {
+        if (state.vaultKey !== vaultKey || preferencesLoaded() !== vaultKey || state.readOnly) return;
+        try {
+          await host.workspaceStateWrite(vaultKey, value);
+          if (state.vaultKey === vaultKey) lastSavedSignature = signature;
+        } catch (error: unknown) {
+          if (state.vaultKey === vaultKey) {
+            setState("error", `Workspace state could not be saved: ${errorText(error)}`);
+          }
+        }
+      });
+    }, 200);
+    onCleanup(() => clearTimeout(timer));
+  });
 
   createEffect(() => {
     const dock = api();

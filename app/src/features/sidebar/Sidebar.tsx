@@ -5,24 +5,28 @@ import { FileTree } from "../file-tree/FileTree";
 import { SearchField, SearchResults } from "../search/Search";
 import { FilesIcon, TagIcon, VaultIcon } from "../icons";
 
-const WIDTH = "notes.sidebarWidth";
-const HIDDEN = "notes.sidebarHidden";
 export const SIDEBAR_MIN_WIDTH = 180;
 export const SIDEBAR_MAX_WIDTH = 640;
 
-const [width, setWidth] = createSignal(Number(localStorage.getItem(WIDTH)) || 280);
-const [hidden, setHidden] = createSignal(localStorage.getItem(HIDDEN) === "1");
+const [width, setWidth] = createSignal(280);
+const [hidden, setHidden] = createSignal(false);
 export { hidden as sidebarHidden, width as sidebarWidth };
 
 export function toggleSidebar() {
   setHidden(!hidden());
-  localStorage.setItem(HIDDEN, hidden() ? "1" : "0");
 }
 
 export function storeSidebarWidth(px: number) {
   const w = Math.round(Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, px)));
   setWidth(w);
-  localStorage.setItem(WIDTH, String(w));
+}
+
+export function restoreSidebarState(restoredWidth: number, restoredHidden: boolean) {
+  const w = Number.isFinite(restoredWidth)
+    ? Math.round(Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, restoredWidth)))
+    : 280;
+  setWidth(w);
+  setHidden(restoredHidden);
 }
 
 function TagList() {
