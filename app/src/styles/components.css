@@ -316,6 +316,22 @@
   .query-list-field-name { @apply shrink-0 text-label text-fg-muted; }
   .query-list-field > span:last-child { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap; }
   .query-list-empty { @apply m-3 text-fg-muted; }
+  .query-tree-shell { @apply flex h-full min-h-0 min-w-0 flex-col overflow-hidden; }
+  .query-tree-scroll { @apply relative min-h-0 min-w-0 flex-1 overflow-auto bg-bg; }
+  .query-tree-canvas { @apply relative min-w-full; }
+  .query-tree-item {
+    @apply absolute left-0 top-0 grid min-w-full items-center gap-2 border-b border-line bg-bg px-2 text-left;
+    grid-template-columns: 1.25rem minmax(8rem, 0.8fr) minmax(0, 1.2fr);
+    height: 44px;
+  }
+  .query-tree-item[aria-selected="true"] { background: var(--selection); box-shadow: inset 3px 0 var(--accent); }
+  .query-tree-disclosure { @apply text-center text-fg-muted; }
+  .query-tree-entry { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-semibold; }
+  .query-tree-fields { @apply flex min-w-0 gap-3 overflow-hidden; }
+  .query-tree-field { @apply flex min-w-0 items-baseline gap-1 overflow-hidden; }
+  .query-tree-field-name { @apply shrink-0 text-label text-fg-muted; }
+  .query-tree-field > span:last-child { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap; }
+  .query-tree-empty { @apply m-3 text-fg-muted; }
   .saved-view-panel-host { @apply flex h-full min-h-0 min-w-0 flex-col overflow-hidden; }
   .saved-view-panel { @apply flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden; }
   .saved-view-panel-host > p { @apply m-3 text-fg-muted; }

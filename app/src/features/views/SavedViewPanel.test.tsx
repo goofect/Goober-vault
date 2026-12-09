@@ -2,7 +2,7 @@
 import { render } from "solid-js/web";
 import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { QueryRow, SavedViewDocument, SavedViewResult, SavedViewSpec } from "../../host";
+import type { QueryRow, SavedViewDocument, SavedViewEdge, SavedViewResult, SavedViewSpec } from "../../host";
 
 const hostMock = vi.hoisted(() => ({
   savedViewRead: vi.fn(),
@@ -27,7 +27,7 @@ const makeView = (id: string, kind: SavedViewSpec["kind"] = "table"): SavedViewS
   sort: [],
   group_by: null,
   column_field: null,
-  tree: null,
+  tree: kind === "tree" ? { predicate: "owner", direction: "down", depth: 4 } : null,
   edge_predicates: [],
   rules: [],
   on_drop: null,
@@ -48,11 +48,23 @@ const documentFor = (id: string, kind?: SavedViewSpec["kind"]): SavedViewDocumen
   hash: "view-hash",
 });
 
-const resultFor = (id: string, rows: QueryRow[], next: string | null = null): SavedViewResult => ({
+const resultFor = (
+  id: string,
+  rows: QueryRow[],
+  next: string | null = null,
+  edges: SavedViewEdge[] = [],
+): SavedViewResult => ({
   view_id: id,
   page: { rows, next_cursor: next },
   groups: [],
-  edges: [],
+  edges,
+});
+
+const edge = (source: string, target: string): SavedViewEdge => ({
+  predicate: "owner",
+  source,
+  target,
+  origins: ["authored"],
 });
 
 let root: HTMLDivElement;
@@ -124,6 +136,48 @@ describe("SavedViewPanel", () => {
       cursor: null,
       page_size: 100,
     });
+  });
+
+  it("renders a focused tree in a follows-focus panel and adds edges as pages load", async () => {
+    setState("current", "entry.md");
+    hostMock.savedViewRead.mockResolvedValueOnce(documentFor("Bravo", "tree"));
+    hostMock.savedViewRun
+      .mockResolvedValueOnce(resultFor("Bravo", [row("entry.md"), row("item.md")], "next", [edge("entry.md", "item.md")]))
+      .mockResolvedValueOnce(resultFor("Bravo", [row("group.md")], null, [edge("item.md", "group.md")]));
+    dispose = render(() => <SavedViewPanel source="Bravo" scope="follows_focus" />, root);
+    await settle();
+
+    expect(root.querySelector("[role='tree']")?.getAttribute("aria-label")).toBe("View Bravo");
+    expect(root.querySelectorAll("[role='treeitem']")).toHaveLength(2);
+    expect(hostMock.savedViewRun).toHaveBeenCalledWith({
+      id: "Bravo",
+      focused_note: "entry.md",
+      cursor: null,
+      page_size: 100,
+    });
+
+    root.querySelector<HTMLButtonElement>("button")?.click();
+    await settle();
+    expect(root.querySelectorAll("[role='treeitem']")).toHaveLength(3);
+    expect(root.textContent).toContain("group.md");
+  });
+
+  it("requires a focused note in a follows-focus panel for tree views", async () => {
+    hostMock.savedViewRead.mockResolvedValueOnce(documentFor("Alpha", "tree"));
+    dispose = render(() => <SavedViewPanel source="Alpha" scope="follows_focus" />, root);
+    await settle();
+
+    expect(root.textContent).toContain("This tree view needs a focused note in a follows-focus panel.");
+    expect(hostMock.savedViewRun).not.toHaveBeenCalled();
+
+    dispose?.();
+    setState("current", "entry.md");
+    hostMock.savedViewRead.mockResolvedValueOnce(documentFor("Bravo", "tree"));
+    dispose = render(() => <SavedViewPanel source="Bravo" scope="whole_vault" />, root);
+    await settle();
+
+    expect(root.textContent).toContain("This tree view needs a focused note in a follows-focus panel.");
+    expect(hostMock.savedViewRun).not.toHaveBeenCalled();
   });
 
   it("uses the focused note for a follows-focus scope and reloads when focus changes", async () => {

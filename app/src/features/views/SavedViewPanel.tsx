@@ -1,16 +1,24 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
-import type { QueryRow, SavedViewSpec } from "../../host";
+import type { QueryRow, SavedViewEdge, SavedViewSpec } from "../../host";
 import { errorText, host } from "../../host";
 import { openNote, state } from "../../state/vault";
 import { QueryList } from "./QueryList";
 import { QueryTable } from "./QueryTable";
+import { QueryTree } from "./QueryTree";
 
-type RenderableView = Omit<SavedViewSpec, "kind"> & { kind: "list" | "table" };
+type ListOrTableView = Omit<SavedViewSpec, "kind"> & { kind: "list" | "table" };
+type TreeView = Omit<SavedViewSpec, "kind" | "tree"> & {
+  kind: "tree";
+  tree: NonNullable<SavedViewSpec["tree"]>;
+};
+type RenderableView = ListOrTableView | TreeView;
 
 type ReadyState = {
   status: "ready";
   view: RenderableView;
   rows: QueryRow[];
+  edges: SavedViewEdge[];
+  focusedNote: string | null;
   nextCursor: string | null;
   loadingMore: boolean;
 };
@@ -24,10 +32,28 @@ type PanelState =
 const PAGE_SIZE = 100;
 
 function isRenderableView(view: SavedViewSpec): view is RenderableView {
-  return view.kind === "table" || view.kind === "list";
+  return view.kind === "table" || view.kind === "list" || (view.kind === "tree" && view.tree !== null);
 }
 
-/** Displays a saved list or table view in a declared workspace panel. The panel is read-only. */
+function isTreeView(view: RenderableView): view is TreeView {
+  return view.kind === "tree";
+}
+
+function mergeEdges(current: readonly SavedViewEdge[], added: readonly SavedViewEdge[]): SavedViewEdge[] {
+  const merged = new Map<string, SavedViewEdge>();
+  for (const edge of [...current, ...added]) {
+    const key = JSON.stringify([edge.predicate, edge.source, edge.target]);
+    const previous = merged.get(key);
+    if (!previous) {
+      merged.set(key, { ...edge, origins: [...edge.origins] });
+    } else {
+      merged.set(key, { ...previous, origins: [...new Set([...previous.origins, ...edge.origins])] });
+    }
+  }
+  return [...merged.values()];
+}
+
+/** Displays a saved view in a declared workspace panel. The panel is read-only. */
 export function SavedViewPanel(props: { source: unknown; scope: unknown }) {
   const [panelState, setPanelState] = createSignal<PanelState>({ status: "loading" });
   let requestSequence = 0;
@@ -69,10 +95,18 @@ export function SavedViewPanel(props: { source: unknown; scope: unknown }) {
           setPanelState({ status: "message", text: `The ${view.kind} view renderer is not available yet.` });
           return;
         }
+        if (view.kind === "tree" && (scope !== "follows_focus" || focusedNote === null)) {
+          setPanelState({
+            status: "message",
+            text: "This tree view needs a focused note in a follows-focus panel.",
+          });
+          return;
+        }
+        const queryFocusedNote = focusedNote;
 
         const result = await host.savedViewRun({
           id: source,
-          focused_note: focusedNote,
+          focused_note: queryFocusedNote,
           cursor: null,
           page_size: PAGE_SIZE,
         });
@@ -85,6 +119,8 @@ export function SavedViewPanel(props: { source: unknown; scope: unknown }) {
           status: "ready",
           view,
           rows: result.page.rows,
+          edges: result.edges,
+          focusedNote: queryFocusedNote,
           nextCursor: result.page.next_cursor,
           loadingMore: false,
         });
@@ -99,7 +135,7 @@ export function SavedViewPanel(props: { source: unknown; scope: unknown }) {
   async function loadMore(current: ReadyState) {
     const sequence = requestSequence;
     const source = props.source;
-    const focusedNote = props.scope === "follows_focus" ? state.current : null;
+    const focusedNote = current.focusedNote;
     if (typeof source !== "string" || current.nextCursor === null || current.loadingMore) return;
     setPanelState({ ...current, loadingMore: true });
     try {
@@ -117,6 +153,7 @@ export function SavedViewPanel(props: { source: unknown; scope: unknown }) {
       setPanelState({
         ...current,
         rows: [...current.rows, ...result.page.rows],
+        edges: mergeEdges(current.edges, result.edges),
         nextCursor: result.page.next_cursor,
         loadingMore: false,
       });
@@ -139,11 +176,20 @@ export function SavedViewPanel(props: { source: unknown; scope: unknown }) {
           rows={current.rows}
           onOpenEntry={(row) => void openNote(row.note)}
         />
-      : <QueryList
+      : current.view.kind === "list"
+      ? <QueryList
           view={current.view}
           rows={current.rows}
           onOpenEntry={(row) => void openNote(row.note)}
-        />;
+        />
+      : isTreeView(current.view) ? <QueryTree
+          view={current.view}
+          rows={current.rows}
+          edges={current.edges}
+          focusedNote={current.focusedNote}
+          onOpenEntry={(row) => void openNote(row.note)}
+        />
+      : null;
 
     return (
       <section class="saved-view-panel" aria-label={current.view.name}>

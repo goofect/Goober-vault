@@ -20,6 +20,26 @@ a passing result.
   in-app rename. The current renderer only handles a `view` source ID and
   `follows_focus` or `whole_vault` scopes; in-memory list/table sources are
   deferred until the values can be validated without guessing.
+- **D31 tree views with multiple parents:** tree views follow a declared
+  predicate and direction from the focused note, but the roadmap does not say
+  how to display a note reachable through more than one parent, or how to show
+  non-tree edges in a cyclic relation set. Options: (A) render each note once
+  under its first parent in deterministic query order and stop revisiting it;
+  (B) render one item per parent path and stop only cyclic paths, which can
+  duplicate notes and grow the visible tree; or (C) report ambiguous structure
+  and leave multiply-parent notes out of the tree. Recommendation: A, because
+  it keeps one stable focus target per note and bounds the hierarchy to the
+  query result. The current renderer uses A provisionally and has a cycle test;
+  whether extra parent edges need a separate visible cue remains undecided.
+- **D31 tree root and panel scope:** the saved-view runner requires a focused
+  note for tree views, while D31 also permits `pinned` and `whole_vault` panel
+  scopes. The roadmap does not say which note roots a tree outside a
+  follows-focus panel. Options: (A) allow tree views only in follows-focus
+  panels; (B) use the active editor note as the root while keeping the panel's
+  broader data scope; or (C) add an explicit root note ID to the panel
+  declaration. Recommendation: A until a fixed-root representation is
+  specified; it avoids treating the current editor focus as a hidden panel
+  setting. The current renderer follows A and reports unsupported scopes.
 - **D81 layout file size limit:** the roadmap requires layout files to load and
   unreadable nodes to degrade safely, but it does not set a maximum file size.
   Options: (A) cap layout JSON at 1 MiB and report oversized files, (B) choose a

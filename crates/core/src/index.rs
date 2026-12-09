@@ -3829,7 +3829,21 @@ where
             matches.retain(|row| reachable.contains(&row.note));
         }
 
-        matches.sort_by(|left, right| compare_saved_view_rows(left, right, &view.sort));
+        let tree_root = request.focused_note.as_deref().filter(|_| view.tree.is_some());
+        matches.sort_by(|left, right| {
+            if let Some(root) = tree_root {
+                let left_is_root = left.note == root;
+                let right_is_root = right.note == root;
+                if left_is_root != right_is_root {
+                    return right_is_root.cmp(&left_is_root);
+                }
+            }
+            compare_saved_view_rows(left, right, &view.sort)
+        });
+        let matching_ids = matches
+            .iter()
+            .map(|row| row.note.as_str())
+            .collect::<HashSet<_>>();
         let start = match request.cursor.as_deref() {
             None => 0,
             Some(cursor) => matches
@@ -3884,8 +3898,15 @@ where
                         || requested_predicates.contains(&edge.predicate.as_str())
                 })
                 .filter(|edge| {
-                    visible_ids.contains(edge.source.as_str())
-                        && visible_ids.contains(edge.target.as_str())
+                    if view.tree.is_some() {
+                        matching_ids.contains(edge.source.as_str())
+                            && matching_ids.contains(edge.target.as_str())
+                            && (visible_ids.contains(edge.source.as_str())
+                                || visible_ids.contains(edge.target.as_str()))
+                    } else {
+                        visible_ids.contains(edge.source.as_str())
+                            && visible_ids.contains(edge.target.as_str())
+                    }
                 })
                 .collect()
         } else {
@@ -7923,6 +7944,43 @@ mod tests {
                 .iter()
                 .all(|edge| edge.predicate == "fixture_children" && edge.origins == ["authored"])
         );
+
+        let first_page = index
+            .reader()
+            .unwrap()
+            .run_saved_view(
+                &vault,
+                &crate::views::SavedViewRequest {
+                    id: "tree".into(),
+                    focused_note: Some("Root.md".into()),
+                    cursor: None,
+                    page_size: 1,
+                    today: "2026-12-07".into(),
+                },
+            )
+            .unwrap();
+        assert_eq!(first_page.page.rows[0].note, "Root.md");
+        assert!(first_page.page.next_cursor.is_some());
+        assert_eq!(first_page.edges.len(), 2);
+
+        let second_page = index
+            .reader()
+            .unwrap()
+            .run_saved_view(
+                &vault,
+                &crate::views::SavedViewRequest {
+                    id: "tree".into(),
+                    focused_note: Some("Root.md".into()),
+                    cursor: first_page.page.next_cursor,
+                    page_size: 1,
+                    today: "2026-12-07".into(),
+                },
+            )
+            .unwrap();
+        assert_eq!(second_page.page.rows[0].note, "A.md");
+        assert_eq!(second_page.edges.len(), 1);
+        assert_eq!(second_page.edges[0].source, "Root.md");
+        assert_eq!(second_page.edges[0].target, "A.md");
     }
 
     #[test]
