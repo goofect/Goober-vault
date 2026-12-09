@@ -12,7 +12,7 @@ unchanged.
 | --- | --- | --- |
 | D72 path-keyed app-value migration, migration-conflict diagnostic, migration journal/API, conflict write guard, and related UI/bindings/tests. App values now resolve note paths to catalog entity IDs; an unindexed Markdown path cannot be used as a value key. | `crates/core/src/catalog.rs`, `crates/core/src/session.rs`, `crates/core/src/metadata.rs`, `crates/core/src/index.rs`, `crates/core/src/vault.rs`, `app/src-tauri/src/lib.rs`, `app/src-tauri/src/bindings.rs`, `app/src/features/catalog/CatalogStatus.tsx`, `app/src/features/catalog/catalog.ts`, `app/src/host/bindings/DiagnosticKind.ts`, `app/src/host/bindings/MetadataDiagnostic.ts`, `app/src/host/bindings/index.ts`, `app/src/styles/components.css` | No separate commit: this code was in the pre-existing uncommitted Stage 0–3 work and was removed without committing unrelated implementation. D72 was withdrawn because no older app or vault data exists. |
 | Interim/older store discovery and adoption: `location.json` registry hints, cleanup of those hints, old `<key>.<suffix>` files, `vault-index`/`index` source directories, and the adopter test. | `crates/core/src/identity.rs`, `crates/core/src/session.rs`, `app/src-tauri/src/lib.rs` | `c33c660` — “Remove old store layout adoption; no legacy data exists” |
-| Writable path-keyed local store fallback for invalid/unwritable `vault.json`. Invalid identity files are preserved and writable open is refused. At this commit, a path-derived ID still named D66's in-memory read-only session; D77 subsequently removed that last path-derived ID in the current worktree. | `crates/core/src/identity.rs`, `crates/core/src/session.rs`, `crates/core/src/error.rs` | `dca1f77` — “Remove path-keyed store fallback; D67 requires vault IDs”; D77 follow-up is in the current uncommitted Stage 1 work |
+| Writable path-keyed local store fallback for invalid/unwritable `vault.json`, followed by the path-derived key for D66 in-memory read-only sessions. Invalid identity files are preserved; writable open falls back to read-only with a fresh random session ID, and recovery requires explicit backup/recreation. | `crates/core/src/identity.rs`, `crates/core/src/session.rs`, `app/src-tauri/src/lib.rs`, `app/src/state/vault.ts`, `app/src/features/metrics/StatusBar.tsx` | `dca1f77` — “Remove path-keyed store fallback; D67 requires vault IDs”; `3267ed5` — “Remove path-derived read-only IDs under D77” |
 | Stale Stage 0–1 handoff note that described the removed `old_dirs` adapter. | `docs/inbox/2026-12-07-claude-to-codex-stage-0-1-in-progress.md` | Deleted in the worktree; not part of `c33c660`. |
 
 The D67 store path is still created and opened directly by
@@ -64,27 +64,23 @@ No unresolved removal candidates remain. The removed store adopter was not
 part of the D67 or D66 current layout; the current read-only fallback uses a
 fresh in-memory ID and creates no durable store.
 
-## Checks after `c33c660` and `dca1f77`
+## Checks after `c33c660`, `dca1f77`, and `3267ed5`
 
 - `cargo fmt --all -- --check`: passed.
-- `cargo clippy --workspace --all-targets -- -D warnings`: passed.
-- `node tools/work.mjs check`: passed on the current worktree; 278 Rust tests,
-  clippy, typecheck, and 155 UI tests passed. The Appendix A full/incremental
-  oracle `index::tests::ancestry_and_effective_property_caches_match_views_after_full_and_incremental_sync`
-  passed. Integration, Stage 2 edit, Stage 4 embed, syntax-spec, Host binding,
-  native/runtime WASM, D67 identity-refusal, and D71 nearest-conflict tests
-  passed. Two release-only benchmark tests
-  remain ignored in the default suite.
-- `npm run build`: passed with a Vite warning that the main JavaScript chunk is
-  larger than 500 kB after minification.
-- `tools/graph-refresh.sh`: passed with zero model tokens after the latest code
-  and audit batch. Graph queries found the D66/D67 functions and the writable
-  identity-refusal test; `adopt_old_stores` is absent from the graph. The
-  adapter check confirmed `store_dir` is the D67 path and read-only sessions
-  have no persistent store directory.
-  `graphify def adopt_old_stores` returned no symbol;
-  two MCP reload attempts returned no JSON-RPC response frames; the tooling
-  note is in `docs/audit/open-questions.md`.
+- `node tools/work.mjs check --budget`: passed after `3267ed5`; 286 Rust tests,
+  Clippy, typecheck, 209 UI tests, bundle budget, and the Appendix A
+  full/incremental cache/view oracle passed. The WASM and Host binding checks
+  are included in this command.
+- `tools/graph-refresh.sh`: passed after the commit with zero model tokens;
+  the graph timestamp advanced to `2026-12-09 02:08:15`. A query found the D77
+  recovery path, and `rg` found no `identity::path_key`, `fn path_key`, or
+  `path_key(&root)` in `crates/` or `app/`. The CLI serves current graph queries.
+  Two MCP reload attempts previously returned no JSON-RPC response frames; the
+  tooling note is in `docs/audit/open-questions.md`, and no further retry was made.
+- The adapter check confirmed `identity::store_dir` resolves the required D67
+  `<app-data>/vaults/<vault_id>` path and D66 read-only sessions have no durable
+  store directory. The per-event catalog reader and writer remain kept because
+  roadmap §4.2 and D40 require them.
 
 ## Lines removed
 
@@ -92,5 +88,8 @@ fresh in-memory ID and creates no durable store.
   binding with an immutable one.
 - The `dca1f77` D67 change deleted 81 code lines while adding typed refusal
   handling and focused tests.
+- The `3267ed5` D77 follow-up deleted 45 lines across code, tests, and audit
+  text while removing the path-derived read-only ID and adding explicit
+  recovery behavior and coverage.
 - D72 code was removed from uncommitted work before a separate patch or commit
   existed, so its line count is unmeasured rather than estimated.
