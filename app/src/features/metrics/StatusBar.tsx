@@ -3,8 +3,9 @@ import { cursorPosition, parkedPaths } from "../editor";
 import { CatalogStatus } from "../catalog";
 import { UndoIcon } from "../icons";
 import { lastRename, undoRename } from "../file-tree/actions";
-import { backupAndRecreateVaultIdentity, chooseDataFolder, openUnsaved, refreshMetrics, refreshReadOnly, state } from "../../state/vault";
+import { backupAndRecreateVaultIdentity, chooseDataFolder, openUnsaved, refreshMetrics, refreshReadOnly, setState, state } from "../../state/vault";
 import type { Diagnostic } from "../../host";
+import { ActiveLayoutSelect } from "../workspace/ActiveLayoutSelect";
 
 const ms = (n: number) => `${n < 10 ? n.toFixed(1) : Math.round(n)} ms`;
 const mb = (bytes: number) => `${(bytes / 1048576).toFixed(1)} MB`;
@@ -98,6 +99,13 @@ export function StatusBar() {
             {state.opening ? "Indexing…" : "Index up to date"}
           </span>
         )}
+      </Show>
+      <Show when={state.layoutRegistry?.layouts.length}>
+        <ActiveLayoutSelect
+          layouts={state.layoutRegistry!.layouts}
+          activeId={state.activeLayoutId}
+          onChange={(id) => setState("activeLayoutId", id)}
+        />
       </Show>
       <Show when={state.current ? cursorPosition() : null}>
         {(c) => <span>Line {c().line}, column {c().column}</span>}

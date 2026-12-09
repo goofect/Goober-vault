@@ -1,4 +1,4 @@
-import { createDockview, type DockviewApi, type DockviewTheme } from "dockview";
+import { createDockview, type DockviewApi, type DockviewTheme, type SerializedDockview } from "dockview";
 import { batch, createEffect, createSignal, onCleanup, onMount } from "solid-js";
 import { render } from "solid-js/web";
 import "../../styles/workspace-vendor.css";
@@ -9,6 +9,7 @@ import { NoteView } from "../note-view/NoteView";
 import { RecordPanel } from "../record/RecordPanel";
 import { SavedViewPanel } from "../views/SavedViewPanel";
 import { splitSizes } from "./splitWeights";
+import { projectLayoutToDockview } from "./layoutProjection";
 import { attachWorkspaceTransitionRoot } from "./workspaceTransition";
 
 const FILE_TREE_PANEL = "fallback-file-tree";
@@ -88,6 +89,17 @@ function sashAttributes(root: HTMLElement, width: number) {
   });
 }
 
+function clearSidebarSashAttributes(root: HTMLElement) {
+  root.querySelectorAll<HTMLElement>(".dv-sash").forEach((sash) => {
+    if (sash.getAttribute("aria-label") !== "Sidebar width") return;
+    sash.removeAttribute("aria-label");
+    sash.removeAttribute("aria-orientation");
+    sash.removeAttribute("aria-valuemin");
+    sash.removeAttribute("aria-valuemax");
+    sash.removeAttribute("aria-valuenow");
+  });
+}
+
 function preferredWidth(availableWidth: number): number {
   const stored = sidebarWidth();
   const preferred = Number.isFinite(stored) ? stored : 280;
@@ -101,14 +113,34 @@ function clampWidth(width: number, availableWidth: number): number {
   return Math.min(maximum, Math.max(minimum, width));
 }
 
+function applyFallbackSidebar(root: HTMLElement, dock: DockviewApi, hidden: boolean) {
+  if (root.clientWidth <= 0) return;
+  const panel = dock.getPanel(FILE_TREE_PANEL);
+  if (!panel) return;
+  const group = panel.group.api;
+  if (hidden) {
+    group.setConstraints({ minimumWidth: 0, maximumWidth: 0 });
+    group.setSize({ width: 0 });
+    sashAttributes(root, 0);
+  } else {
+    group.setConstraints({ minimumWidth: SIDEBAR_MIN_WIDTH, maximumWidth: SIDEBAR_MAX_WIDTH });
+    group.setSize({ width: preferredWidth(root.clientWidth) });
+    sashAttributes(root, group.width);
+  }
+}
+
 /** The code fallback workspace contains the file tree, open note, and record inspector. */
 export function Workspace() {
   let root!: HTMLDivElement;
   const [api, setApi] = createSignal<DockviewApi>();
   const [preferencesLoaded, setPreferencesLoaded] = createSignal<string | null>(null);
+  const [workspaceSized, setWorkspaceSized] = createSignal(false);
   let loadSequence = 0;
   let lastSavedSignature: string | null = null;
   let saveQueue: Promise<void> = Promise.resolve();
+  let fallbackLayout: SerializedDockview | null = null;
+  let appliedLayoutKey = "fallback";
+  let appliedLayoutHash: string | null = null;
 
   createEffect(() => {
     const vaultKey = state.vaultKey;
@@ -161,18 +193,57 @@ export function Workspace() {
   createEffect(() => {
     const dock = api();
     if (!dock) return;
-    const panel = dock.getPanel(FILE_TREE_PANEL);
-    if (!panel || root.clientWidth <= 0) return;
-    const hidden = sidebarHidden();
-    const group = panel.group.api;
-    if (hidden) {
-      group.setConstraints({ minimumWidth: 0, maximumWidth: 0 });
-      group.setSize({ width: 0 });
-      sashAttributes(root, 0);
-    } else {
-      group.setConstraints({ minimumWidth: SIDEBAR_MIN_WIDTH, maximumWidth: SIDEBAR_MAX_WIDTH });
-      group.setSize({ width: preferredWidth(root.clientWidth) });
-      sashAttributes(root, group.width);
+    if (state.activeLayoutId !== null) return;
+    applyFallbackSidebar(root, dock, sidebarHidden());
+  });
+
+  createEffect(() => {
+    const dock = api();
+    const selectedId = state.activeLayoutId;
+    const registry = state.layoutRegistry;
+    if (!dock || !workspaceSized()) return;
+
+    if (selectedId === null) {
+      if (appliedLayoutKey !== "fallback" && fallbackLayout) {
+        try {
+          dock.fromJSON(fallbackLayout, { reuseExistingPanels: false });
+          appliedLayoutKey = "fallback";
+          appliedLayoutHash = null;
+          clearSidebarSashAttributes(root);
+          applyFallbackSidebar(root, dock, sidebarHidden());
+        } catch (error: unknown) {
+          setState("error", `The code fallback could not be restored: ${errorText(error)}`);
+        }
+      }
+      return;
+    }
+    if (!registry) return;
+    const key = `layout:${selectedId}`;
+    const document = registry.layouts.find((layout) => layout.spec.id === selectedId);
+    if (!document) {
+      setState("notice", "The selected layout is no longer available. The code fallback is active.");
+      setState("activeLayoutId", null);
+      return;
+    }
+    if (appliedLayoutKey === key && appliedLayoutHash === document.hash) return;
+
+    const projection = projectLayoutToDockview(document, root.clientWidth, root.clientHeight);
+    if (!projection.ok) {
+      setState("notice", projection.diagnostic.message);
+      setState("activeLayoutId", null);
+      return;
+    }
+    try {
+      dock.fromJSON(projection.layout, { reuseExistingPanels: false });
+      appliedLayoutKey = key;
+      appliedLayoutHash = document.hash;
+      clearSidebarSashAttributes(root);
+      if (projection.diagnostics.length > 0) {
+        setState("notice", projection.diagnostics[0].message);
+      }
+    } catch (error: unknown) {
+      setState("notice", `The selected layout could not be restored: ${errorText(error)}`);
+      setState("activeLayoutId", null);
     }
   });
 
@@ -200,6 +271,7 @@ export function Workspace() {
       title: "Record",
       position: { referencePanel: NOTE_PANEL, direction: "right" },
     });
+    fallbackLayout = dock.toJSON();
 
     let initialized = false;
     const applyInitialSize = () => {
@@ -216,28 +288,36 @@ export function Workspace() {
       }
       initialized = true;
       sashAttributes(root, files.group.api.width);
+      fallbackLayout = dock.toJSON();
+      setWorkspaceSized(true);
     };
     const resizeObserver = new ResizeObserver(applyInitialSize);
     resizeObserver.observe(root);
     applyInitialSize();
 
     const updateWidth = (event: { reasons: ReadonlySet<string> }) => {
-      if (!event.reasons.has("geometry")) return;
-      const current = files.group.api.width;
+      if (state.activeLayoutId !== null || !event.reasons.has("geometry")) return;
+      const panel = dock.getPanel(FILE_TREE_PANEL);
+      if (!panel) return;
+      const current = panel.group.api.width;
       if (!sidebarHidden() && current > 0) storeSidebarWidth(current);
       sashAttributes(root, current);
+      fallbackLayout = dock.toJSON();
     };
     const layoutListener = dock.onDidLayoutChange(updateWidth);
     const onSashKeyDown = (event: KeyboardEvent) => {
       const sash = (event.target as Element | null)?.closest(".dv-sash");
-      if (!sash || sidebarHidden() || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+      if (state.activeLayoutId !== null || !sash || sidebarHidden() || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
       event.preventDefault();
       const delta = event.key === "ArrowLeft" ? -16 : 16;
-      const current = files.group.api.width;
+      const panel = dock.getPanel(FILE_TREE_PANEL);
+      if (!panel) return;
+      const current = panel.group.api.width;
       const next = clampWidth(current + delta, root.clientWidth);
-      files.group.api.setSize({ width: next });
+      panel.group.api.setSize({ width: next });
       storeSidebarWidth(next);
       sashAttributes(root, next);
+      fallbackLayout = dock.toJSON();
     };
     root.addEventListener("keydown", onSashKeyDown);
     sashAttributes(root, files.group.api.width);

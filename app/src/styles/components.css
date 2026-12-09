@@ -246,6 +246,12 @@
   }
   .status-bar .link-button { @apply text-label; }
   .status-bar .lucide { width: 12px; height: 12px; }
+  .status-layout-select { @apply inline-flex items-center gap-1; }
+  .status-layout-select select {
+    @apply max-w-48 rounded-sm border border-line bg-bg px-1 text-fg;
+    min-height: var(--field-height);
+    font: inherit;
+  }
   .status-spacer { @apply flex-1; }
   .status-error { @apply text-danger; }
   .status-unsaved { @apply flex gap-2 text-danger; }
