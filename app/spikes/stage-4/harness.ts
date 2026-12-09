@@ -3,10 +3,12 @@
 // also measures IPC. Not shipped.
 
 import { EditorState } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { EditorView, repositionTooltips } from "@codemirror/view";
+import { completionStatus, startCompletion } from "@codemirror/autocomplete";
 import { markdown } from "@codemirror/lang-markdown";
 import { GFM, parser as markdownParser } from "@lezer/markdown";
 import { noteEditorExtensions } from "../../src/features/editor/extensions";
+import { suggestions } from "../../src/features/editor/completion";
 import { obsidianMarkdown } from "../../src/features/editor/markdownSyntax";
 import { MemoryDisk, NoteSession } from "./session";
 import { spikeDecorations, widgetStats } from "./decorations";
@@ -274,6 +276,160 @@ async function correctness() {
   return { two_views_converge: converged, shared_undo: undone, widget_eq_reuse: widgetReused };
 }
 
+/** W1: exercise the non-anchor tooltip positioning path with real WebView geometry. */
+async function completionAnchorFallback() {
+  const box = stage();
+  box.replaceChildren();
+  const css = window.CSS;
+  const descriptor = Object.getOwnPropertyDescriptor(css, "supports");
+  Object.defineProperty(css, "supports", { configurable: true, value: () => false });
+  let view: EditorView | null = null;
+  try {
+    view = new EditorView({
+      parent: box,
+      state: EditorState.create({
+        doc: "[[it",
+        selection: { anchor: 4 },
+        extensions: [markdown(), suggestions({
+          notes: async () => [{ path: "item.md", title: "item", alias: null }],
+          anchors: async () => ({ headings: [], blocks: [] }),
+          tags: async () => [],
+        })],
+      }),
+    });
+    let coordinateReads = 0;
+    const coordsAtPos = view.coordsAtPos.bind(view);
+    view.coordsAtPos = (position) => {
+      coordinateReads++;
+      return coordsAtPos(position);
+    };
+
+    const started = startCompletion(view);
+    await sleep(100);
+    await frame();
+    const popup = box.querySelector<HTMLElement>(".cm-tooltip-autocomplete");
+    if (!popup) throw new Error("completion tooltip did not render");
+    const readsAfterOpen = coordinateReads;
+    repositionTooltips(view);
+    await frame();
+    const readsAfterReposition = coordinateReads;
+    const rect = popup.getBoundingClientRect();
+    const position = getComputedStyle(popup).position;
+    const popover = popup as HTMLElement & { showPopover?: () => void };
+    const popoverApi = typeof popover.showPopover === "function";
+    let popoverOpen: boolean | null = null;
+    if (popoverApi) {
+      try { popoverOpen = popup.matches(":popover-open"); } catch { popoverOpen = false; }
+    }
+    const tooltipVisible = Number.isFinite(rect.top) && Number.isFinite(rect.left)
+      && rect.width > 0 && rect.height > 0 && rect.top > -9999;
+    const cachedRectangleReused = readsAfterOpen === 1 && readsAfterReposition === readsAfterOpen;
+    const fallbackClass = popup.classList.contains("cm-completion-rect-fallback");
+    const statusBeforeScroll = completionStatus(view.state);
+    box.dispatchEvent(new Event("scroll"));
+    view.scrollDOM.dispatchEvent(new Event("scroll"));
+    await frame();
+    const closedOnScroll = statusBeforeScroll !== null && completionStatus(view.state) === null;
+    return {
+      started,
+      pass: started && fallbackClass && cachedRectangleReused && tooltipVisible
+        && (!popoverApi || popoverOpen === true) && closedOnScroll,
+      fallback_class: fallbackClass,
+      completion_status_before_scroll: statusBeforeScroll,
+      coordinate_reads_after_open: readsAfterOpen,
+      coordinate_reads_after_reposition: readsAfterReposition,
+      cached_rectangle_reused: cachedRectangleReused,
+      tooltip_visible: tooltipVisible,
+      tooltip_rect: { top: rect.top, left: rect.left, width: rect.width, height: rect.height },
+      tooltip_text: popup.textContent,
+      tooltip_has_popover_attribute: popup.hasAttribute("popover"),
+      popover_api: popoverApi,
+      popover_open: popoverOpen,
+      closes_on_scroll: closedOnScroll,
+      position,
+      top: popup.style.top,
+      left: popup.style.left,
+    };
+  } finally {
+    view?.destroy();
+    if (descriptor) Object.defineProperty(css, "supports", descriptor);
+    else Reflect.deleteProperty(css, "supports");
+  }
+}
+
+/** W1: verify native anchor placement against the application's actual editor stylesheet. */
+async function completionAnchorNative() {
+  const checks = [
+    "anchor-name: --completion-caret",
+    "anchor-scope: --completion-caret",
+    "position-anchor: --completion-caret",
+    "position-area: block-end span-right",
+    "position-try-fallbacks: flip-block",
+  ];
+  const support = Object.fromEntries(checks.map((property) => [property, CSS.supports(property)]));
+  if (Object.values(support).some((available) => !available)) {
+    return { status: "unmeasured", reason: "WebView does not support every required anchor property", support };
+  }
+
+  await import("../../src/styles/index.css");
+  const box = stage();
+  box.replaceChildren();
+  const view = new EditorView({
+    parent: box,
+    state: EditorState.create({
+      doc: "[[it",
+      selection: { anchor: 4 },
+      extensions: [markdown(), suggestions({
+        notes: async () => [{ path: "item.md", title: "item", alias: null }],
+        anchors: async () => ({ headings: [], blocks: [] }),
+        tags: async () => [],
+      })],
+    }),
+  });
+  try {
+    view.focus();
+    const started = startCompletion(view);
+    await sleep(100);
+    await frame();
+    const popup = box.querySelector<HTMLElement>(".cm-tooltip-autocomplete");
+    if (!popup) return { pass: false, reason: "completion tooltip did not render" };
+    const popupRect = popup.getBoundingClientRect();
+    const caretRect = view.coordsAtPos(4);
+    const styles = getComputedStyle(popup);
+    const popoverApi = typeof popup.showPopover === "function";
+    let popoverOpen: boolean | null = null;
+    if (popoverApi) {
+      try { popoverOpen = popup.matches(":popover-open"); } catch { popoverOpen = false; }
+    }
+    const placement = styles.getPropertyValue("position-area");
+    const anchored = !!caretRect && Math.abs(popupRect.left - caretRect.left) <= 3
+      && popupRect.top >= caretRect.bottom - 1;
+    const visible = popupRect.width > 0 && popupRect.height > 0 && popupRect.top > -9999;
+    const pass = started && popup.classList.contains("cm-completion-anchor")
+      && !popup.classList.contains("cm-completion-rect-fallback")
+      && styles.position === "fixed" && placement.includes("block-end") && anchored && visible
+      && (!popoverApi || popoverOpen === true);
+    return {
+      status: "measured",
+      pass,
+      support,
+      started,
+      anchor_class: popup.classList.contains("cm-completion-anchor"),
+      fallback_class: popup.classList.contains("cm-completion-rect-fallback"),
+      computed_position: styles.position,
+      computed_position_area: placement,
+      anchor_alignment: anchored,
+      popup_visible: visible,
+      popover_api: popoverApi,
+      popover_open: popoverOpen,
+      popup_rect: { top: popupRect.top, left: popupRect.left, width: popupRect.width, height: popupRect.height },
+      caret_rect: caretRect && { top: caretRect.top, left: caretRect.left, bottom: caretRect.bottom },
+    };
+  } finally {
+    view.destroy();
+  }
+}
+
 async function run() {
   const engine = new URLSearchParams(location.search).get("engine") ?? (isTauri ? "tauri-webview" : "browser");
   const results: Record<string, unknown> = {
@@ -288,6 +444,7 @@ async function run() {
     ["ipc", () => ipc(large)],
     ["parsers", () => parsers(large)],
     ["correctness", correctness],
+    ["completion_anchor_fallback", completionAnchorFallback],
     ["typing", () => typing(large)],
     ["mirrors", mirrors],
   ];
@@ -300,6 +457,13 @@ async function run() {
     }
     log(`${name}: ${JSON.stringify(results[name])}`);
   }
+  log("completion_anchor_native…");
+  try {
+    results.completion_anchor_native = await completionAnchorNative();
+  } catch (error) {
+    results.completion_anchor_native = { error: String(error) };
+  }
+  log(`completion_anchor_native: ${JSON.stringify(results.completion_anchor_native)}`);
   await fetch(`/__spike/results?name=${encodeURIComponent(engine)}`, { method: "POST", body: JSON.stringify(results, null, 2) });
   log("done");
 }
