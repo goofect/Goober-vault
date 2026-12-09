@@ -5270,17 +5270,23 @@ where
                                 existing.conflicted = false;
                                 existing.diagnostics.clear();
                             } else if !matches!(existing.origin, PropertyOrigin::Virtual) {
-                                existing.diagnostics.push(crate::metadata::MetadataDiagnostic {
-                                    code: "derived_authored_wins".into(),
-                                    message: format!(
-                                        "Rule '{}' has a value for '{key}', but the authored value takes precedence.",
-                                        rule.id
-                                    ),
-                                    block_id: existing.source_block_id.clone(),
-                                    span: None,
-                                    source: Some(format!("rule:{}", rule.id)),
-                                    severity: Some(crate::metadata::DiagnosticSeverity::Info),
-                                });
+                                if !existing.conflicted && existing.value.is_some() {
+                                    existing.diagnostics.push(
+                                        crate::metadata::MetadataDiagnostic {
+                                            code: "derived_authored_wins".into(),
+                                            message: format!(
+                                                "Rule '{}' has a value for '{key}', but the authored value takes precedence.",
+                                                rule.id
+                                            ),
+                                            block_id: existing.source_block_id.clone(),
+                                            span: None,
+                                            source: Some(format!("rule:{}", rule.id)),
+                                            severity: Some(
+                                                crate::metadata::DiagnosticSeverity::Info,
+                                            ),
+                                        },
+                                    );
+                                }
                             } else if existing.value.as_ref() != Some(value) {
                                 existing.value = None;
                                 existing.conflicted = true;
@@ -9420,6 +9426,131 @@ mod tests {
             property.key == "field_derived" && property.source.as_deref() == Some("rule:rule_a")
         }));
         assert_eq!(fs::read_to_string(dir.path().join("A.md")).unwrap(), source);
+    }
+
+    #[test]
+    fn derived_values_follow_authored_inherited_default_clear_and_conflict_precedence() {
+        let dir = tempfile::tempdir().unwrap();
+        let schemas_dir = dir.path().join(".notes-app/schemas");
+        let rules_dir = dir.path().join(".notes-app/rules");
+        fs::create_dir_all(&schemas_dir).unwrap();
+        fs::create_dir_all(&rules_dir).unwrap();
+        fs::write(
+            schemas_dir.join("fixture.schema.json"),
+            r#"{
+              "$id":"fixture_schema",
+              "x-notes":{"match":[{"property":"owner","equals":"Alpha"}]},
+              "properties":{
+                "item":{"type":"string","default":"value_seed"},
+                "group":{"type":"string","default":"value_seed"},
+                "status":{"type":"string","default":"value_seed"},
+                "entry":{"type":"string","default":"value_seed"}
+              }
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            rules_dir.join("derive.toml"),
+            "[[derive]]\nid='rule_a'\nwhen='property(\"owner\") == \"Alpha\"'\nset={ item='value_derived', group='value_derived', status='value_derived', entry='value_derived' }\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("item.md"),
+            "---\nowner: Alpha\ngroup: value_authored\nstatus: \"!unset\"\nentry: value_first\nentry: value_second\n---\n## Heading\n- item\n",
+        )
+        .unwrap();
+
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+        let reader = index.reader().unwrap();
+        let file = reader
+            .property_inspector_with_context(
+                &vault,
+                "item.md",
+                None,
+                Some(crate::metadata::PropertyTarget::File),
+                "2026-12-09",
+            )
+            .unwrap();
+        fn property<'a>(
+            properties: &'a [crate::metadata::EffectiveProperty],
+            key: &str,
+        ) -> &'a crate::metadata::EffectiveProperty {
+            properties
+                .iter()
+                .find(|property| property.key == key)
+                .unwrap_or_else(|| panic!("missing property {key}"))
+        }
+
+        let item = property(&file.properties, "item");
+        assert_eq!(item.value, Some(Value::String("value_derived".into())));
+        assert_eq!(item.origin, PropertyOrigin::Virtual);
+        assert_eq!(item.source.as_deref(), Some("rule:rule_a"));
+
+        let group = property(&file.properties, "group");
+        assert_eq!(group.value, Some(Value::String("value_authored".into())));
+        assert!(group.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "derived_authored_wins"
+                && diagnostic.severity == Some(crate::metadata::DiagnosticSeverity::Info)
+        }));
+
+        let status = property(&file.properties, "status");
+        assert!(status.value.is_none() && !status.conflicted, "{status:?}");
+        assert!(
+            !status
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "derived_authored_wins")
+        );
+
+        let entry = property(&file.properties, "entry");
+        assert!(entry.value.is_none() && entry.conflicted, "{entry:?}");
+        assert!(
+            !entry
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "derived_authored_wins")
+        );
+
+        let blocks = reader
+            .query(
+                &vault,
+                &QueryRequest {
+                    scope: QueryScope::Blocks,
+                    filters: Vec::new(),
+                    formula_ids: Vec::new(),
+                    cursor: None,
+                    page_size: 100,
+                    today: "2026-12-09".into(),
+                },
+            )
+            .unwrap();
+        let list_item = blocks
+            .rows
+            .iter()
+            .find(|row| row.note == "item.md" && row.kind.as_deref() == Some("list_item"))
+            .unwrap();
+        let inherited = property(&list_item.properties, "group");
+        assert_eq!(
+            inherited.value,
+            Some(Value::String("value_authored".into()))
+        );
+        assert!(inherited.inheritance_depth > 0);
+        assert!(
+            inherited
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "derived_authored_wins")
+        );
+        let inherited_item = property(&list_item.properties, "item");
+        assert_eq!(
+            inherited_item.value,
+            Some(Value::String("value_derived".into()))
+        );
+        assert_eq!(inherited_item.origin, PropertyOrigin::Virtual);
+        assert!(property(&list_item.properties, "status").value.is_none());
+        assert!(property(&list_item.properties, "entry").conflicted);
     }
 
     #[test]
