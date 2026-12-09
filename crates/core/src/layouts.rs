@@ -11,7 +11,7 @@ use serde_json::{Map, Number, Value};
 use ts_rs::TS;
 
 pub const CURRENT_LAYOUT_FORMAT: u64 = 1;
-const MAX_LAYOUT_BYTES: u64 = 1_048_576;
+pub const MAX_LAYOUT_BYTES: u64 = 1_048_576;
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct LayoutDocument {
@@ -104,6 +104,17 @@ pub struct LayoutDiagnostic {
 pub struct LayoutRegistry {
     pub layouts: Vec<LayoutDocument>,
     pub diagnostics: Vec<LayoutDiagnostic>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutSaveRequest {
+    pub id: String,
+    /// The parsed document JSON. Keeping this tree intact preserves unknown members.
+    #[ts(type = "unknown")]
+    pub raw: Value,
+    /// The hash from the last read. `None` means create only.
+    pub expected_hash: Option<String>,
 }
 
 impl LayoutRegistry {
@@ -242,6 +253,25 @@ pub fn read_layout(root: &Path, id: &str) -> Result<LayoutDocument, String> {
     parse_layout(&bytes, id)
 }
 
+pub fn encode_layout_for_save(id: &str, raw: &Value) -> Result<(LayoutDocument, Vec<u8>), String> {
+    if !safe_layout_id(id) {
+        return Err("layout ID must be a simple file name".into());
+    }
+    let mut bytes = serde_json::to_vec_pretty(raw)
+        .map_err(|error| format!("layout JSON could not be encoded: {error}"))?;
+    bytes.push(b'\n');
+    if bytes.len() as u64 > MAX_LAYOUT_BYTES {
+        return Err(format!(
+            "layout file exceeds the {MAX_LAYOUT_BYTES}-byte size limit"
+        ));
+    }
+    let document = parse_layout(&bytes, id)?;
+    if document.read_only {
+        return Err("a layout with a newer format cannot be rewritten".into());
+    }
+    Ok((document, bytes))
+}
+
 fn layout_directory(root: &Path) -> Result<Option<PathBuf>, LayoutDiagnostic> {
     let app_data = root.join(".notes-app");
     let layouts = app_data.join("layouts");
@@ -266,6 +296,60 @@ fn layout_directory(root: &Path) -> Result<Option<PathBuf>, LayoutDiagnostic> {
         }
     }
     Ok(Some(layouts))
+}
+
+pub(crate) fn ensure_layout_directory(root: &Path) -> crate::Result<PathBuf> {
+    let app_data = root.join(".notes-app");
+    let layouts = app_data.join("layouts");
+    for path in [&app_data, &layouts] {
+        let metadata = match fs::symlink_metadata(path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                match fs::create_dir(path) {
+                    Ok(()) => fs::symlink_metadata(path),
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                        fs::symlink_metadata(path)
+                    }
+                    Err(source) => {
+                        return Err(crate::Error::Io {
+                            path: path.clone(),
+                            source,
+                        });
+                    }
+                }
+                .map_err(|source| crate::Error::Io {
+                    path: path.clone(),
+                    source,
+                })?
+            }
+            Err(source) => {
+                return Err(crate::Error::Io {
+                    path: path.clone(),
+                    source,
+                });
+            }
+        };
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            return Err(crate::Error::UnsafePatch(format!(
+                "layout directory {} must be a real directory",
+                path.display()
+            )));
+        }
+    }
+    let canonical_root = root.canonicalize().map_err(|source| crate::Error::Io {
+        path: root.to_path_buf(),
+        source,
+    })?;
+    let canonical_layouts = layouts.canonicalize().map_err(|source| crate::Error::Io {
+        path: layouts.clone(),
+        source,
+    })?;
+    if !canonical_layouts.starts_with(canonical_root) {
+        return Err(crate::Error::UnsafePatch(
+            "layout directory must stay inside the vault".into(),
+        ));
+    }
+    Ok(canonical_layouts)
 }
 
 fn layout_path_diagnostic(root: &Path, path: &Path, code: &str, message: &str) -> LayoutDiagnostic {
