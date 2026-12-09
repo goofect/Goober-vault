@@ -145,6 +145,34 @@ export function PropertyInspector(props: Props) {
     const change = (next: unknown) => void writeField(field, value, next, snapshot.target, snapshot.revision);
     const label = field.key;
 
+    if (
+      field.widget === "rating" &&
+      field.value_type === "number" &&
+      field.minimum !== null &&
+      field.maximum !== null &&
+      Number.isSafeInteger(field.minimum) &&
+      Number.isSafeInteger(field.maximum) &&
+      field.maximum > field.minimum
+    ) {
+      return (
+        <div class="property-inspector-rating">
+          <input
+            class="property-inspector-control"
+            type="range"
+            aria-label={label}
+            aria-valuetext={current === null ? "Unset" : `${textValue(current)} of ${field.maximum}`}
+            value={current === null ? field.minimum : textValue(current)}
+            min={field.minimum}
+            max={field.maximum}
+            step={1}
+            disabled={disabled()}
+            onChange={(event) => change(Number(event.currentTarget.value))}
+          />
+          <output aria-label={`${label} value`}>{current === null ? "Unset" : textValue(current)}</output>
+        </div>
+      );
+    }
+
     if (field.enum_values.length) {
       return (
         <select
