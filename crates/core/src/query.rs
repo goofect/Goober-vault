@@ -81,4 +81,8 @@ pub struct QueryDelta {
     pub added: Vec<QueryRow>,
     pub changed: Vec<QueryRow>,
     pub removed: Vec<String>,
+    /// Current rows whose formulas are temporarily null while the index refreshes.
+    pub refreshing: Vec<QueryRow>,
+    /// Rows whose refresh completed, including passes that did not change their result.
+    pub refreshed: Vec<String>,
 }

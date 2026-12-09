@@ -61,3 +61,28 @@ only as a repeatability check. The filtered plans still scan the recursive
 `walk` result before returning the requested rows. This benchmark covers
 ancestry and effective-property caches, not relation-closure cost; D58 remains
 deferred pending its separate relation benchmark.
+
+## D45 writer page-cache tuning (2026-12-08)
+
+The release startup fixture (`cargo test --release -p notes-core --test
+budgets -- --nocapture`, 3,000 notes) was measured with the same bundled SQLite
+and unchanged WAL, `synchronous = NORMAL`, foreign-key, busy-timeout, and
+journal-limit settings. `cache_size` is expressed in pages here; SQLite's
+default was the 2 MiB negative setting. The measured first-open times were:
+
+| Writer `cache_size` | First open | Result against 1,000 ms budget |
+| ---: | ---: | --- |
+| SQLite default (2 MiB) | 1,370 ms | fail |
+| 8,192 pages (32 MiB at 4 KiB pages) | 1,021 ms | fail |
+| 16,384 pages (64 MiB at 4 KiB pages) | 957 ms; 911 ms | pass, two runs |
+
+The 16,384-page setting is used for the writable rebuildable index connection.
+The read-only query connection keeps the SQLite default. The setting changes
+only the in-process page cache; the writer still uses the D45 safe durability
+profile. The remaining startup, search, backlink, link-suggestion, tag, and save
+budgets passed in both 16,384-page runs.
+
+After the indexer added a no-predicate short circuit (the same path measured in
+the full suite), a further release run at 16,384 pages measured: first open
+921.8 ms, reopen 250.3 ms, search 1.0 ms, backlinks 13.4 ms, link suggestions
+0.4 ms, tag query 1.6 ms, and save-to-index 228.1 ms. All listed budgets passed.

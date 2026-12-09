@@ -2885,7 +2885,7 @@ mod tests {
     }
 
     #[test]
-    fn catalog_reader_accepts_hashed_ndjson_segments_and_old_event_files_together() {
+    fn catalog_reader_accepts_per_event_fallback_and_hashed_ndjson_segments_together() {
         let vault = tempfile::tempdir().unwrap();
         let device = "device-segments";
         let dir = vault.path().join(CATALOG_DIR).join(device);
@@ -3476,7 +3476,7 @@ mod tests {
     }
 
     #[test]
-    fn fingerprint_key_stays_compatible_and_provisional_ids_are_stable() {
+    fn fingerprint_key_is_canonical_and_provisional_ids_are_stable() {
         let value = fingerprint("plain ASCII block");
         let previous_key = serde_json::to_value(&value).unwrap().to_string();
         assert_eq!(value.key().unwrap(), previous_key);

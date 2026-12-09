@@ -20,7 +20,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use notify::{EventKind, RecursiveMode, Watcher};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
@@ -49,17 +49,194 @@ const MAX_DELAY: Duration = Duration::from_millis(1000);
 const IDLE_CHECKPOINT_INTERVAL: Duration = Duration::from_secs(30);
 const WRITE_RETRIES: u32 = 3;
 
-fn property_entity(path: &str, target: &PropertyTarget) -> String {
+fn property_entity(catalog: &Catalog, path: &str, target: &PropertyTarget) -> Result<String> {
     match target {
-        PropertyTarget::File => path.to_string(),
-        PropertyTarget::Block(id) => id.clone(),
+        PropertyTarget::File => catalog.ensure_note_identity(path),
+        PropertyTarget::Block(id) => Ok(id.clone()),
     }
+}
+
+fn is_markdown_path(entity: &str) -> bool {
+    Path::new(entity)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PropertyMoveJournal {
+    request: crate::metadata::PropertyMoveRequest,
+    value: Value,
+    destination_hash: Option<String>,
+}
+
+fn same_property_move_route(
+    left: &crate::metadata::PropertyMoveRequest,
+    right: &crate::metadata::PropertyMoveRequest,
+) -> bool {
+    left.source_path == right.source_path
+        && left.source_target == right.source_target
+        && left.source_storage == right.source_storage
+        && left.destination_path == right.destination_path
+        && left.destination_target == right.destination_target
+        && left.destination_storage == right.destination_storage
+        && left.key.eq_ignore_ascii_case(&right.key)
+}
+
+fn property_move_journals(dir: &Path) -> Result<Vec<(PathBuf, PropertyMoveJournal)>> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(source) => {
+            return Err(Error::Io {
+                path: dir.to_path_buf(),
+                source,
+            });
+        }
+    };
+    let mut journals = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|source| Error::Io {
+            path: dir.to_path_buf(),
+            source,
+        })?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !name.starts_with("property-move-") || !name.ends_with(".json") {
+            continue;
+        }
+        let path = entry.path();
+        let metadata = fs::symlink_metadata(&path).map_err(|source| Error::Io {
+            path: path.clone(),
+            source,
+        })?;
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
+            return Err(Error::UnsafePatch(format!(
+                "property move journal {} must be a regular file",
+                path.display()
+            )));
+        }
+        let bytes = fs::read(&path).map_err(|source| Error::Io {
+            path: path.clone(),
+            source,
+        })?;
+        let journal = serde_json::from_slice(&bytes)
+            .map_err(|error| Error::Catalog(format!("invalid property move journal: {error}")))?;
+        journals.push((path, journal));
+    }
+    journals.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(journals)
+}
+
+fn write_property_move_journal(dir: &Path, journal: &PropertyMoveJournal) -> Result<PathBuf> {
+    match fs::symlink_metadata(dir) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            return Err(Error::UnsafePatch(format!(
+                "property move journal folder {} must be a real directory",
+                dir.display()
+            )));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir_all(dir).map_err(|source| Error::Io {
+                path: dir.to_path_buf(),
+                source,
+            })?;
+        }
+        Err(source) => {
+            return Err(Error::Io {
+                path: dir.to_path_buf(),
+                source,
+            });
+        }
+    }
+    let path = dir.join(format!(
+        "property-move-{}.json",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let bytes = serde_json::to_vec(journal).map_err(|error| Error::Catalog(error.to_string()))?;
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(|source| Error::Io {
+            path: path.clone(),
+            source,
+        })?;
+    file.write_all(&bytes).map_err(|source| Error::Io {
+        path: path.clone(),
+        source,
+    })?;
+    file.sync_all().map_err(|source| Error::Io {
+        path: path.clone(),
+        source,
+    })?;
+    #[cfg(unix)]
+    if let Some(parent) = path.parent() {
+        fs::File::open(parent)
+            .and_then(|file| file.sync_all())
+            .map_err(|source| Error::Io {
+                path: parent.to_path_buf(),
+                source,
+            })?;
+    }
+    Ok(path)
+}
+
+fn remove_property_move_journal(path: &Path) -> Result<()> {
+    fs::remove_file(path).map_err(|source| Error::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    #[cfg(unix)]
+    if let Some(parent) = path.parent() {
+        fs::File::open(parent)
+            .and_then(|file| file.sync_all())
+            .map_err(|source| Error::Io {
+                path: parent.to_path_buf(),
+                source,
+            })?;
+    }
+    Ok(())
 }
 
 fn sorted_heads(heads: &[String]) -> Vec<String> {
     let mut sorted = heads.to_vec();
     sorted.sort();
     sorted
+}
+
+fn indexed_property_value(
+    shared: &Shared,
+    path: &str,
+    target: &PropertyTarget,
+    key: &str,
+    storage: crate::metadata::PropertyStorage,
+) -> Result<Option<Value>> {
+    let _published = shared.published.read().unwrap();
+    let target = match target {
+        PropertyTarget::File => PropertyTarget::File,
+        PropertyTarget::Block(id) => PropertyTarget::Block(shared.catalog.resolve_identity(id)?),
+    };
+    shared
+        .reader
+        .lock()
+        .unwrap()
+        .direct_property_value_with_storage(path, &target, key, Some(storage))
+}
+
+fn property_move_save_outcome(outcome: crate::metadata::PropertyMoveOutcome) -> SaveOutcome {
+    match outcome {
+        crate::metadata::PropertyMoveOutcome::Saved {
+            destination_revision,
+            ..
+        } => SaveOutcome::Saved {
+            revision: destination_revision,
+        },
+        crate::metadata::PropertyMoveOutcome::Conflict { disk, .. } => {
+            SaveOutcome::Conflict { disk }
+        }
+    }
 }
 
 fn saved_view_directory(root: &Path, create: bool) -> Result<PathBuf> {
@@ -187,6 +364,15 @@ pub enum VaultEvent {
     },
 }
 
+/// A missing note identity with content-matched relink candidates. No candidate is
+/// accepted until the person confirms it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct NoteIdentityReview {
+    pub note_id: String,
+    pub from_path: String,
+    pub candidate_paths: Vec<String>,
+}
+
 /// What the file on disk is, compared with the revision a view or editor holds.
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -270,6 +456,9 @@ struct Shared {
     save_lock: Mutex<()>,
     /// Set when events may have been missed; the next pass reconciles everything.
     needs_reconcile: AtomicBool,
+    /// Queries stay responsive during a write pass and temporarily mark cached values
+    /// unavailable until the new index revision is published.
+    index_building: AtomicBool,
     diagnostic_count: Mutex<usize>,
     hydration_diagnostics: Mutex<Vec<Diagnostic>>,
     reader: Mutex<IndexReader>,
@@ -317,6 +506,21 @@ struct Shared {
 struct QuerySubscriptionState {
     request: QueryRequest,
     rows: BTreeMap<String, QueryRow>,
+}
+
+struct IndexBuildGuard<'a>(&'a AtomicBool);
+
+impl<'a> IndexBuildGuard<'a> {
+    fn begin(state: &'a AtomicBool) -> Self {
+        state.store(true, Ordering::SeqCst);
+        Self(state)
+    }
+}
+
+impl Drop for IndexBuildGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 pub struct VaultSession {
@@ -510,6 +714,12 @@ fn preserve_moved_note_ids(
     catalog.refresh()?;
     let vault = Vault::open(root)?;
     for (from, to) in moved {
+        if catalog.note_identity_for_path(from).is_some() {
+            catalog.transition_note_identity(from, to)?;
+            if let Ok(file) = vault.read_note(to) {
+                catalog.update_note_identity_hash(to, &file.revision.hash)?;
+            }
+        }
         let Some(snapshot) = snapshots.get(from) else {
             continue;
         };
@@ -579,6 +789,25 @@ impl Shared {
         out.extend(self.hydration_diagnostics.lock().unwrap().iter().cloned());
         out.extend(self.storage_diagnostics.read().unwrap().iter().cloned());
         out.extend(self.identity_diagnostic.iter().cloned());
+        match property_move_journals(&self.journal_dir) {
+            Ok(journals) => {
+                for (_, journal) in journals {
+                    out.push(Diagnostic {
+                        path: journal.request.destination_path.clone(),
+                        kind: crate::vault::DiagnosticKind::PropertyMoveInterrupted,
+                        message: format!(
+                            "The move of '{}' is unfinished. Any saved destination and the source are preserved; retry the move to finish it.",
+                            journal.request.key
+                        ),
+                    });
+                }
+            }
+            Err(error) => out.push(Diagnostic {
+                path: ".notes-app/property-moves".into(),
+                kind: crate::vault::DiagnosticKind::UnreadableFile,
+                message: format!("Could not read a property move journal: {error}"),
+            }),
+        }
         let candidates = self.vault.read().unwrap().conflict_candidates().to_vec();
         let reader = self.reader.lock().unwrap();
         match reader.diagnostics() {
@@ -600,6 +829,38 @@ impl Shared {
             }
         }
         drop(reader);
+        let mut rule_issues = BTreeMap::<String, Vec<String>>::new();
+        for issue in crate::derivations::DerivationRegistry::load(&self.root).diagnostics {
+            let path = issue.path.unwrap_or_else(|| ".notes-app/rules".to_string());
+            let message = match issue.line {
+                Some(line) => format!("Line {line}: {}", issue.message),
+                None => issue.message,
+            };
+            rule_issues.entry(path).or_default().push(message);
+        }
+        for (path, messages) in rule_issues {
+            out.push(Diagnostic {
+                path,
+                kind: crate::vault::DiagnosticKind::RuleCompileError,
+                message: messages.join("\n"),
+            });
+        }
+        let vault = self.vault.read().unwrap();
+        let app_properties = self.catalog.all_app_properties();
+        for identity in self.catalog.note_identity_records() {
+            if vault.confirms_note_gone(&identity.path)
+                && app_properties.iter().any(|entry| {
+                    entry.entity == identity.id
+                        && (entry.state.value.is_some() || entry.state.conflicted)
+                })
+            {
+                out.push(Diagnostic {
+                    path: identity.path,
+                    kind: crate::vault::DiagnosticKind::OrphanedNoteProperties,
+                    message: "This note moved or was removed outside the app. Its app properties are preserved; review and confirm a matching note to relink them.".into(),
+                });
+            }
+        }
         let mut seen = HashSet::new();
         out.retain(|d| seen.insert((d.path.clone(), d.kind)));
         out
@@ -995,15 +1256,16 @@ fn run_updater(shared: Arc<Shared>, mut index: Index, jobs: mpsc::Receiver<Job>)
             }
             return;
         }
+        let _building = IndexBuildGuard::begin(&shared.index_building);
+        let refreshing = publish_query_refreshing(&shared);
         let pass = shared
             .pass(&mut index, rebuild)
             .map_err(|error| error.to_string());
+        drop(_building);
         for barrier in barriers {
             let _ = barrier.send(pass.clone());
         }
-        if pass.is_ok() {
-            publish_query_deltas(&shared);
-        }
+        publish_query_deltas(&shared, &refreshing);
     }
 }
 
@@ -1098,9 +1360,12 @@ fn run_worker(shared: Arc<Shared>, mut index: Index, jobs: mpsc::Receiver<Job>) 
             .filter(|(_, scheduled)| scheduled.due <= Instant::now())
             .map(|(move_id, _)| move_id.clone())
             .collect::<Vec<_>>();
+        let _building = IndexBuildGuard::begin(&shared.index_building);
+        let refreshing = publish_query_refreshing(&shared);
         let pass = shared
             .pass(&mut index, rebuild)
             .map_err(|error| error.to_string());
+        drop(_building);
         if pass.is_ok() {
             // The worker drained the queue before this pass, so no index writes are active.
             // A live reader may defer TRUNCATE; the next idle interval retries it.
@@ -1109,8 +1374,8 @@ fn run_worker(shared: Arc<Shared>, mut index: Index, jobs: mpsc::Receiver<Job>) 
         for barrier in barriers {
             let _ = barrier.send(pass.clone());
         }
+        publish_query_deltas(&shared, &refreshing);
         if pass.is_ok() {
-            publish_query_deltas(&shared);
             let reader = index.reader();
             for move_id in &due_moves {
                 let outcome = (|| {
@@ -1199,9 +1464,98 @@ fn query_rows(rows: Vec<QueryRow>) -> BTreeMap<String, QueryRow> {
         .collect()
 }
 
+fn mark_query_row_refreshing(row: &QueryRow) -> QueryRow {
+    let mut row = row.clone();
+    for property in &mut row.properties {
+        if property.origin == crate::metadata::PropertyOrigin::Virtual {
+            property.value = None;
+            if !property
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "index_building")
+            {
+                property
+                    .diagnostics
+                    .push(crate::metadata::MetadataDiagnostic {
+                        code: "index_building".into(),
+                        message: "This value is refreshing while the index updates.".into(),
+                        block_id: property.source_block_id.clone(),
+                        span: None,
+                        source: property.source.clone(),
+                        severity: Some(crate::metadata::DiagnosticSeverity::Info),
+                    });
+            }
+        }
+    }
+    for formula in row.formulas.values_mut() {
+        formula.value = crate::formula::FormulaValue::Null;
+        if !formula
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "index_building")
+        {
+            formula.diagnostics.push(crate::formula::FormulaDiagnostic {
+                code: "index_building".into(),
+                message: "This value is refreshing while the index updates.".into(),
+                severity: crate::formula::FormulaSeverity::Info,
+            });
+        }
+    }
+    row
+}
+
+fn mark_query_page_refreshing(mut page: crate::query::QueryPage) -> crate::query::QueryPage {
+    for row in &mut page.rows {
+        *row = mark_query_row_refreshing(row);
+    }
+    page
+}
+
+/// Let subscribers show formulas as unavailable without waiting for the writer. The
+/// completed pass publishes ordinary row deltas and clears these temporary values.
+fn publish_query_refreshing(shared: &Shared) -> BTreeMap<String, Vec<String>> {
+    let subscriptions = shared
+        .query_subscriptions
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(id, subscription)| {
+            (
+                id.clone(),
+                subscription.rows.values().cloned().collect::<Vec<_>>(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let mut events = Vec::new();
+    let mut refreshing = BTreeMap::new();
+    for (subscription_id, rows) in subscriptions {
+        if rows.is_empty() {
+            continue;
+        }
+        refreshing.insert(
+            subscription_id.clone(),
+            rows.iter().map(|row| row.entity_id.clone()).collect(),
+        );
+        events.push(VaultEvent::QueryUpdated {
+            delta: Box::new(QueryDelta {
+                subscription_id,
+                added: Vec::new(),
+                changed: Vec::new(),
+                removed: Vec::new(),
+                refreshing: rows.iter().map(mark_query_row_refreshing).collect(),
+                refreshed: Vec::new(),
+            }),
+        });
+    }
+    if !events.is_empty() {
+        (shared.sink)(events);
+    }
+    refreshing
+}
+
 /// Re-evaluate active subscriptions after a complete index publication. The subscription
 /// mutex is never held while reading SQLite or computing formulas.
-fn publish_query_deltas(shared: &Shared) {
+fn publish_query_deltas(shared: &Shared, refreshing: &BTreeMap<String, Vec<String>>) {
     let subscriptions = shared
         .query_subscriptions
         .lock()
@@ -1249,13 +1603,20 @@ fn publish_query_deltas(shared: &Shared) {
             .cloned()
             .collect::<Vec<_>>();
         subscription.rows = updated;
-        if !added.is_empty() || !changed.is_empty() || !removed.is_empty() {
+        let refreshed = refreshing
+            .get(&subscription_id)
+            .cloned()
+            .unwrap_or_default();
+        if !added.is_empty() || !changed.is_empty() || !removed.is_empty() || !refreshed.is_empty()
+        {
             events.push(VaultEvent::QueryUpdated {
                 delta: Box::new(QueryDelta {
                     subscription_id,
                     added,
                     changed,
                     removed,
+                    refreshing: Vec::new(),
+                    refreshed,
                 }),
             });
         }
@@ -1361,8 +1722,8 @@ impl VaultSession {
         Self::open_with(root, &storage, on_events)
     }
 
-    /// Like `open`, with the settings folder, older index folders, and the answer to a
-    /// duplicate vault ID given (D66, D67).
+    /// Like `open`, with the settings folder and the answer to a duplicate vault ID
+    /// given (D66, D67).
     pub fn open_with(
         root: impl AsRef<Path>,
         storage: &SessionStorage,
@@ -1462,6 +1823,7 @@ impl VaultSession {
             save_lock: Mutex::new(()),
             move_gate: Mutex::new(()),
             needs_reconcile: AtomicBool::new(false),
+            index_building: AtomicBool::new(false),
             diagnostic_count: Mutex::new(0),
             hydration_diagnostics: Mutex::new(Vec::new()),
             reader: Mutex::new(reader),
@@ -1584,6 +1946,7 @@ impl VaultSession {
             save_lock: Mutex::new(()),
             move_gate: Mutex::new(()),
             needs_reconcile: AtomicBool::new(false),
+            index_building: AtomicBool::new(false),
             diagnostic_count: Mutex::new(0),
             hydration_diagnostics: Mutex::new(Vec::new()),
             reader: Mutex::new(reader),
@@ -1847,6 +2210,72 @@ impl VaultSession {
         self.shared.diagnostics()
     }
 
+    pub fn note_identity_reviews(&self) -> Result<Vec<NoteIdentityReview>> {
+        let _published = self.shared.published.read().unwrap();
+        let vault = self.vault();
+        let current_paths = vault
+            .notes()
+            .map(|note| note.path.clone())
+            .collect::<HashSet<_>>();
+        let app_properties = self.shared.catalog.all_app_properties();
+        let mut reviews = Vec::new();
+        for identity in self.shared.catalog.note_identity_records() {
+            if current_paths.contains(&identity.path)
+                || !app_properties.iter().any(|entry| {
+                    entry.entity == identity.id
+                        && (entry.state.value.is_some() || entry.state.conflicted)
+                })
+            {
+                continue;
+            }
+            let mut candidate_paths = Vec::new();
+            if let Some(expected_hash) = identity.content_hash.as_deref() {
+                for note in vault.notes() {
+                    if vault
+                        .note_revision(&note.path)
+                        .is_ok_and(|revision| revision.hash == expected_hash)
+                    {
+                        candidate_paths.push(note.path.clone());
+                    }
+                }
+            }
+            candidate_paths.sort();
+            reviews.push(NoteIdentityReview {
+                note_id: identity.id,
+                from_path: identity.path,
+                candidate_paths,
+            });
+        }
+        reviews.sort_by(|a, b| a.from_path.cmp(&b.from_path));
+        Ok(reviews)
+    }
+
+    /// Confirms an external note move only when the selected path is the sole current
+    /// content match. Changed candidates or ambiguous matches leave the old identity intact.
+    pub fn relink_note_identity(&self, from_path: &str, to_path: &str) -> Result<String> {
+        self.writable()?;
+        self.wait_for_index_barrier()?;
+        let review = self
+            .note_identity_reviews()?
+            .into_iter()
+            .find(|review| review.from_path == from_path)
+            .ok_or_else(|| {
+                Error::Catalog("orphaned note identity is no longer available".into())
+            })?;
+        if review.candidate_paths.as_slice() != [to_path] {
+            return Err(Error::StalePlan(
+                "the selected note is no longer the unique content match".into(),
+            ));
+        }
+        let _save = self.shared.save_lock.lock().unwrap();
+        let id = self
+            .shared
+            .catalog
+            .relink_note_identity(from_path, to_path)?;
+        self.enqueue(Job::Reconcile);
+        Ok(id)
+    }
+
     pub fn render_note(&self, path: &str) -> Result<RenderedNote> {
         self.vault().render_note(path)
     }
@@ -2098,7 +2527,12 @@ impl VaultSession {
     pub fn query(&self, request: &QueryRequest) -> Result<crate::query::QueryPage> {
         let _published = self.shared.published.read().unwrap();
         let vault = self.shared.vault.read().unwrap().clone();
-        self.shared.reader.lock().unwrap().query(&vault, request)
+        let page = self.shared.reader.lock().unwrap().query(&vault, request)?;
+        Ok(if self.shared.index_building.load(Ordering::SeqCst) {
+            mark_query_page_refreshing(page)
+        } else {
+            page
+        })
     }
 
     /// Registers a live query and returns its first page. Holding the publication read
@@ -2108,6 +2542,11 @@ impl VaultSession {
         let _published = self.shared.published.read().unwrap();
         let vault = self.shared.vault.read().unwrap().clone();
         let initial = self.shared.reader.lock().unwrap().query(&vault, &request)?;
+        let initial = if self.shared.index_building.load(Ordering::SeqCst) {
+            mark_query_page_refreshing(initial)
+        } else {
+            initial
+        };
         let subscription_id = uuid::Uuid::new_v4().to_string();
         self.shared.query_subscriptions.lock().unwrap().insert(
             subscription_id.clone(),
@@ -2285,7 +2724,7 @@ impl VaultSession {
     pub fn saved_view_write_back(
         &self,
         request: crate::views::SavedViewWriteBack,
-    ) -> Result<SaveOutcome> {
+    ) -> Result<crate::views::SavedViewWriteBackOutcome> {
         self.writable()?;
         let registry = self.saved_views()?;
         match request {
@@ -2311,15 +2750,27 @@ impl VaultSession {
                     .unwrap()
                     .direct_property_value(&note_path, &target, key)?
                     .is_some();
-                self.patch_property(
-                    &note_path,
-                    &base,
-                    target,
-                    key,
-                    if exists {
-                        PropertyPatch::Set(value)
-                    } else {
-                        PropertyPatch::Add(value)
+                Ok(
+                    match self.patch_property(
+                        &note_path,
+                        &base,
+                        target,
+                        key,
+                        if exists {
+                            PropertyPatch::Set(value)
+                        } else {
+                            PropertyPatch::Add(value)
+                        },
+                    )? {
+                        SaveOutcome::Saved { revision } => {
+                            crate::views::SavedViewWriteBackOutcome::Saved { revision }
+                        }
+                        SaveOutcome::Conflict { disk } => {
+                            crate::views::SavedViewWriteBackOutcome::Conflict {
+                                disk: Some(disk),
+                                reason: None,
+                            }
+                        }
                     },
                 )
             }
@@ -2330,6 +2781,8 @@ impl VaultSession {
                 base,
                 target,
                 predicate,
+                replace_of,
+                replace_app_revision,
             } => {
                 let view = registry.get(&view_id).ok_or_else(|| {
                     Error::InvalidQuery(format!("saved view '{view_id}' is missing or invalid"))
@@ -2346,7 +2799,12 @@ impl VaultSession {
                 let vault = self.vault();
                 match self.check_note(&source_path, &base)? {
                     NoteState::Unchanged => {}
-                    NoteState::Changed { disk } => return Ok(SaveOutcome::Conflict { disk }),
+                    NoteState::Changed { disk } => {
+                        return Ok(crate::views::SavedViewWriteBackOutcome::Conflict {
+                            disk: Some(disk),
+                            reason: None,
+                        });
+                    }
                     NoteState::Missing => return Err(Error::NotANote(source_path)),
                 }
                 let target_entry = vault.lookup(&target_path)?;
@@ -2375,7 +2833,7 @@ impl VaultSession {
                 let many =
                     definition.cardinality != Some(crate::predicates::PredicateCardinality::One);
                 let app_state = if storage.as_deref() == Some("app") {
-                    let entity = property_entity(&source_path, &target);
+                    let entity = property_entity(&self.shared.catalog, &source_path, &target)?;
                     let state = self.app_property(&entity, &predicate)?;
                     if state.conflicted {
                         return Err(Error::Catalog(format!(
@@ -2390,6 +2848,38 @@ impl VaultSession {
                     .as_ref()
                     .and_then(|(_, state)| state.value.clone())
                     .or(direct_existing);
+                let existing = existing.filter(|value| !value.is_null());
+                if many && (replace_of.is_some() || replace_app_revision.is_some()) {
+                    return Err(Error::InvalidQuery(
+                        "replace_of is only valid for a cardinality-one relation".into(),
+                    ));
+                }
+                if let Some(replace_of) = replace_of.as_ref() {
+                    if existing.as_ref() != Some(replace_of) {
+                        return Ok(crate::views::SavedViewWriteBackOutcome::Conflict {
+                            disk: None,
+                            reason: Some(
+                                "The relation changed after confirmation was requested.".into(),
+                            ),
+                        });
+                    }
+                    if let Some((_, state)) = app_state.as_ref() {
+                        if replace_app_revision.as_ref() != Some(&state.heads) {
+                            return Ok(crate::views::SavedViewWriteBackOutcome::Conflict {
+                                disk: None,
+                                reason: Some("The app-stored relation changed after confirmation was requested.".into()),
+                            });
+                        }
+                    } else if replace_app_revision.is_some() {
+                        return Err(Error::InvalidQuery(
+                            "replace_app_revision is only valid for app-stored relations".into(),
+                        ));
+                    }
+                } else if replace_app_revision.is_some() {
+                    return Err(Error::InvalidQuery(
+                        "replace_app_revision requires replace_of".into(),
+                    ));
+                }
                 let value = if many {
                     let mut values = match existing.as_ref() {
                         None | Some(Value::Null) => Vec::new(),
@@ -2406,29 +2896,67 @@ impl VaultSession {
                     }
                     Value::Array(values)
                 } else {
-                    if existing.as_ref().is_some_and(|existing| existing != &link) {
-                        return Err(Error::UnsafePatch(format!(
-                            "predicate '{predicate}' already has a target; explicit replacement is not available"
-                        )));
+                    if existing.as_ref().is_some_and(|existing| existing != &link)
+                        && replace_of.is_none()
+                    {
+                        let app_revision = app_state.as_ref().map(|(_, state)| state.heads.clone());
+                        return Ok(
+                            crate::views::SavedViewWriteBackOutcome::ConfirmationRequired {
+                                existing: existing.clone().expect("checked above"),
+                                app_revision,
+                            },
+                        );
                     }
                     link
                 };
                 if let Some((entity, state)) = app_state {
                     if state.value.as_ref() == Some(&value) {
-                        return Ok(SaveOutcome::Saved { revision: base });
+                        return Ok(crate::views::SavedViewWriteBackOutcome::Saved {
+                            revision: base,
+                        });
                     }
-                    self.set_app_property(&entity, &predicate, value, &state.heads)?;
-                    return Ok(SaveOutcome::Saved { revision: base });
+                    let expected_heads = replace_app_revision
+                        .as_deref()
+                        .filter(|_| replace_of.is_some())
+                        .unwrap_or(&state.heads);
+                    match self.set_app_property(&entity, &predicate, value, expected_heads) {
+                        Ok(_) => {}
+                        Err(Error::Catalog(message))
+                            if message == "app-property revision conflict" =>
+                        {
+                            return Ok(crate::views::SavedViewWriteBackOutcome::Conflict {
+                                disk: None,
+                                reason: Some(
+                                    "The app-stored relation changed before it could be saved."
+                                        .into(),
+                                ),
+                            });
+                        }
+                        Err(error) => return Err(error),
+                    }
+                    return Ok(crate::views::SavedViewWriteBackOutcome::Saved { revision: base });
                 }
-                self.patch_property(
-                    &source_path,
-                    &base,
-                    target,
-                    &predicate,
-                    if existing.is_some() {
-                        PropertyPatch::Set(value)
-                    } else {
-                        PropertyPatch::Add(value)
+                Ok(
+                    match self.patch_property(
+                        &source_path,
+                        &base,
+                        target,
+                        &predicate,
+                        if existing.is_some() {
+                            PropertyPatch::Set(value)
+                        } else {
+                            PropertyPatch::Add(value)
+                        },
+                    )? {
+                        SaveOutcome::Saved { revision } => {
+                            crate::views::SavedViewWriteBackOutcome::Saved { revision }
+                        }
+                        SaveOutcome::Conflict { disk } => {
+                            crate::views::SavedViewWriteBackOutcome::Conflict {
+                                disk: Some(disk),
+                                reason: None,
+                            }
+                        }
                     },
                 )
             }
@@ -2588,6 +3116,19 @@ impl VaultSession {
             .property_inspector_with_context(&vault, path, line, target, today)
     }
 
+    pub fn rule_failure_summaries(
+        &self,
+        today: &str,
+    ) -> Result<Vec<crate::derivations::RuleFailureSummary>> {
+        let _published = self.shared.published.read().unwrap();
+        let vault = self.vault();
+        self.shared
+            .reader
+            .lock()
+            .unwrap()
+            .rule_failure_summaries(&vault, today)
+    }
+
     /// Has the note changed on disk since `base` was read? Reads and hashes the file now;
     /// does not depend on the watcher.
     pub fn check_note(&self, path: &str, base: &Revision) -> Result<NoteState> {
@@ -2712,45 +3253,20 @@ impl VaultSession {
         key: &str,
         expected_heads: &[String],
     ) -> Result<SaveOutcome> {
-        self.writable()?;
-        let _save = self.shared.save_lock.lock().unwrap();
-        self.shared.catalog.refresh()?;
-        let entity = property_entity(path, &target);
-        let state = self.shared.catalog.app_property(&entity, key);
-        if state.conflicted || sorted_heads(&state.heads) != sorted_heads(expected_heads) {
-            return Err(Error::Catalog("app-property revision conflict".into()));
-        }
-        let value = state.value.clone().ok_or_else(|| {
-            Error::Catalog("the app-backed property has no value to promote".into())
+        let outcome = self.move_property_value(crate::metadata::PropertyMoveRequest {
+            source_path: path.to_string(),
+            source_revision: base.clone(),
+            source_target: target.clone(),
+            source_storage: crate::metadata::PropertyStorage::App,
+            source_app_revision: Some(expected_heads.to_vec()),
+            destination_path: path.to_string(),
+            destination_revision: base.clone(),
+            destination_target: target,
+            destination_storage: crate::metadata::PropertyStorage::Markdown,
+            destination_app_revision: None,
+            key: key.to_string(),
         })?;
-        let edit = crate::metadata::patch_property(
-            &self.vault(),
-            &self.shared.catalog,
-            path,
-            base,
-            target,
-            key,
-            crate::metadata::PropertyPatch::Add(value),
-        )?;
-        let outcome = self.finish_edit(path, base, edit)?;
-        if matches!(outcome, SaveOutcome::Saved { .. }) {
-            match self
-                .shared
-                .catalog
-                .retire_app_property(&entity, key, expected_heads)
-            {
-                Ok(_) => self.enqueue(Job::Reconcile),
-                Err(error) => {
-                    (self.shared.sink)(vec![VaultEvent::IndexFailed {
-                        message: format!(
-                            "'{key}' was copied into Markdown, but the app value could not be retired: {error}"
-                        ),
-                    }]);
-                    self.enqueue(Job::Reconcile);
-                }
-            }
-        }
-        Ok(outcome)
+        Ok(property_move_save_outcome(outcome))
     }
 
     pub fn demote_property(
@@ -2761,68 +3277,532 @@ impl VaultSession {
         key: &str,
         expected_heads: &[String],
     ) -> Result<SaveOutcome> {
+        let outcome = self.move_property_value(crate::metadata::PropertyMoveRequest {
+            source_path: path.to_string(),
+            source_revision: base.clone(),
+            source_target: target.clone(),
+            source_storage: crate::metadata::PropertyStorage::Markdown,
+            source_app_revision: None,
+            destination_path: path.to_string(),
+            destination_revision: base.clone(),
+            destination_target: target,
+            destination_storage: crate::metadata::PropertyStorage::App,
+            destination_app_revision: Some(expected_heads.to_vec()),
+            key: key.to_string(),
+        })?;
+        Ok(property_move_save_outcome(outcome))
+    }
+
+    /// Moves one direct value between scopes, stores, or both. The durable journal is
+    /// written before the destination; the source is retired only after the index
+    /// confirms the destination value. A retry resumes the same route and value.
+    pub fn move_property_value(
+        &self,
+        request: crate::metadata::PropertyMoveRequest,
+    ) -> Result<crate::metadata::PropertyMoveOutcome> {
+        use crate::metadata::{PropertyMoveOutcome, PropertyStorage};
+
         self.writable()?;
-        let _save = self.shared.save_lock.lock().unwrap();
-        let vault = self.vault();
-        let file = vault.read_note(path)?;
-        if file.revision.hash != base.hash {
-            return Ok(SaveOutcome::Conflict {
-                disk: file.revision,
-            });
+        if request.key.trim().is_empty() {
+            return Err(Error::UnsafePatch("property key cannot be empty".into()));
         }
-        let source = file
-            .text()
-            .ok_or_else(|| Error::InvalidEncoding(path.to_string()))?;
-        let analysis = crate::markdown::analyze(source);
-        let block_ids = self
-            .shared
-            .reader
-            .lock()
-            .unwrap()
-            .blocks(path)?
-            .blocks
+        if request.source_path == request.destination_path
+            && request.source_target == request.destination_target
+            && request.source_storage == request.destination_storage
+        {
+            return Err(Error::UnsafePatch(
+                "source and destination identify the same property location".into(),
+            ));
+        }
+
+        let _move = self.shared.move_gate.lock().unwrap();
+        self.wait_for_index_barrier()?;
+
+        {
+            let reader = self.shared.reader.lock().unwrap();
+            if request.source_storage == PropertyStorage::Markdown
+                && let Some(placement) =
+                    reader.field_placement(&request.source_path, &request.key)?
+            {
+                crate::metadata::validate_property_placement(
+                    "markdown",
+                    Some(&placement),
+                    &request.source_target,
+                )?;
+            }
+            if request.destination_storage == PropertyStorage::Markdown
+                && let Some(placement) =
+                    reader.field_placement(&request.destination_path, &request.key)?
+            {
+                crate::metadata::validate_property_placement(
+                    "markdown",
+                    Some(&placement),
+                    &request.destination_target,
+                )?;
+            }
+        }
+
+        self.shared.catalog.refresh()?;
+
+        let existing = property_move_journals(&self.shared.journal_dir)?
             .into_iter()
-            .map(|block| block.block.block_id)
+            .filter(|(_, journal)| same_property_move_route(&journal.request, &request))
             .collect::<Vec<_>>();
-        let metadata = crate::metadata::extract_properties(source, &analysis, &block_ids);
-        let direct = metadata
-            .properties
-            .iter()
-            .filter(|property| {
-                property.key.eq_ignore_ascii_case(key)
-                    && property.origin != crate::metadata::PropertyOrigin::Catalog
-                    && match &target {
-                        crate::metadata::PropertyTarget::File => property.block_id.is_none(),
-                        crate::metadata::PropertyTarget::Block(id) => {
-                            property.block_id.as_deref() == Some(id)
+        if existing.len() > 1 {
+            return Err(Error::Catalog(
+                "multiple journals exist for the same property move route".into(),
+            ));
+        }
+
+        let (journal_path, journal, resuming) = if let Some((path, journal)) =
+            existing.into_iter().next()
+        {
+            (path, journal, true)
+        } else {
+            let vault = self.vault();
+            let source_file = vault.read_note(&request.source_path)?;
+            if source_file.revision.hash != request.source_revision.hash {
+                return Ok(PropertyMoveOutcome::Conflict {
+                    path: request.source_path,
+                    disk: source_file.revision,
+                });
+            }
+            let destination_file = if request.source_path == request.destination_path {
+                if source_file.revision.hash != request.destination_revision.hash {
+                    return Ok(PropertyMoveOutcome::Conflict {
+                        path: request.destination_path,
+                        disk: source_file.revision,
+                    });
+                }
+                source_file
+            } else {
+                let file = vault.read_note(&request.destination_path)?;
+                if file.revision.hash != request.destination_revision.hash {
+                    return Ok(PropertyMoveOutcome::Conflict {
+                        path: request.destination_path,
+                        disk: file.revision,
+                    });
+                }
+                file
+            };
+
+            self.shared.catalog.refresh()?;
+            let source_entity = property_entity(
+                &self.shared.catalog,
+                &request.source_path,
+                &request.source_target,
+            )?;
+            let source_value = match request.source_storage {
+                PropertyStorage::Markdown => indexed_property_value(
+                    &self.shared,
+                    &request.source_path,
+                    &request.source_target,
+                    &request.key,
+                    PropertyStorage::Markdown,
+                )?,
+                PropertyStorage::App => {
+                    let state = self
+                        .shared
+                        .catalog
+                        .app_property(&source_entity, &request.key);
+                    let Some(expected) = request.source_app_revision.as_ref() else {
+                        return Err(Error::Catalog(
+                            "app-backed source requires its catalog revision".into(),
+                        ));
+                    };
+                    if state.conflicted || sorted_heads(&state.heads) != sorted_heads(expected) {
+                        return Err(Error::Catalog("app-property revision conflict".into()));
+                    }
+                    state.value
+                }
+            }
+            .ok_or_else(|| {
+                Error::UnsafePatch(format!(
+                    "property '{}' has no direct source value to move",
+                    request.key
+                ))
+            })?;
+
+            let destination_value = indexed_property_value(
+                &self.shared,
+                &request.destination_path,
+                &request.destination_target,
+                &request.key,
+                request.destination_storage,
+            )?;
+            if destination_value.is_some() {
+                return Err(Error::UnsafePatch(format!(
+                    "destination already has a value for '{}'",
+                    request.key
+                )));
+            }
+            if request.source_target != request.destination_target
+                || request.source_path != request.destination_path
+            {
+                let other_storage = match request.destination_storage {
+                    PropertyStorage::Markdown => PropertyStorage::App,
+                    PropertyStorage::App => PropertyStorage::Markdown,
+                };
+                if indexed_property_value(
+                    &self.shared,
+                    &request.destination_path,
+                    &request.destination_target,
+                    &request.key,
+                    other_storage,
+                )?
+                .is_some()
+                {
+                    return Err(Error::UnsafePatch(format!(
+                        "destination scope already has a value for '{}'",
+                        request.key
+                    )));
+                }
+            }
+
+            if request.destination_storage == PropertyStorage::App
+                && request.destination_app_revision.is_none()
+            {
+                return Err(Error::Catalog(
+                    "app-backed destination requires its catalog revision".into(),
+                ));
+            }
+            let destination_hash = if request.destination_storage == PropertyStorage::Markdown {
+                let Some(text) = crate::metadata::preview_property_patch_text(
+                    &vault,
+                    &self.shared.catalog,
+                    &request.destination_path,
+                    &destination_file.revision,
+                    request.destination_target.clone(),
+                    &request.key,
+                    crate::metadata::PropertyPatch::Add(source_value.clone()),
+                )?
+                else {
+                    let disk = vault.read_note(&request.destination_path)?.revision;
+                    return Ok(PropertyMoveOutcome::Conflict {
+                        path: request.destination_path.clone(),
+                        disk,
+                    });
+                };
+                Some(blake3::hash(text.as_bytes()).to_hex().to_string())
+            } else {
+                None
+            };
+            let journal = PropertyMoveJournal {
+                request,
+                value: source_value,
+                destination_hash,
+            };
+            let path = write_property_move_journal(&self.shared.journal_dir, &journal)?;
+            (path, journal, false)
+        };
+
+        let request = &journal.request;
+        let vault = self.vault();
+        let source_already_retired = if resuming {
+            match request.source_storage {
+                PropertyStorage::Markdown => indexed_property_value(
+                    &self.shared,
+                    &request.source_path,
+                    &request.source_target,
+                    &request.key,
+                    PropertyStorage::Markdown,
+                )?
+                .is_none(),
+                PropertyStorage::App => {
+                    self.shared.catalog.refresh()?;
+                    let entity = property_entity(
+                        &self.shared.catalog,
+                        &request.source_path,
+                        &request.source_target,
+                    )?;
+                    self.shared
+                        .catalog
+                        .app_property(&entity, &request.key)
+                        .value
+                        .is_none()
+                }
+            }
+        } else {
+            false
+        };
+        let destination_value = indexed_property_value(
+            &self.shared,
+            &request.destination_path,
+            &request.destination_target,
+            &request.key,
+            request.destination_storage,
+        )?;
+        let destination_is_written = match request.destination_storage {
+            PropertyStorage::Markdown => {
+                if destination_value.as_ref() == Some(&journal.value) {
+                    let current = vault.read_note(&request.destination_path)?;
+                    let source_retired_same_note = source_already_retired
+                        && request.source_path == request.destination_path
+                        && request.source_storage == PropertyStorage::Markdown;
+                    if source_retired_same_note
+                        || journal.destination_hash.as_deref()
+                            == Some(current.revision.hash.as_str())
+                    {
+                        true
+                    } else {
+                        return Ok(PropertyMoveOutcome::Conflict {
+                            path: request.destination_path.clone(),
+                            disk: current.revision,
+                        });
+                    }
+                } else {
+                    if destination_value.is_some() {
+                        return Err(Error::UnsafePatch(format!(
+                            "destination already has a different value for '{}'",
+                            request.key
+                        )));
+                    }
+                    let current = vault.read_note(&request.destination_path)?;
+                    let expected_hash = request.destination_revision.hash.as_str();
+                    if current.revision.hash != expected_hash {
+                        return Ok(PropertyMoveOutcome::Conflict {
+                            path: request.destination_path.clone(),
+                            disk: current.revision,
+                        });
+                    }
+                    let outcome = {
+                        let _save = self.shared.save_lock.lock().unwrap();
+                        let edit = crate::metadata::patch_property(
+                            &vault,
+                            &self.shared.catalog,
+                            &request.destination_path,
+                            &request.destination_revision,
+                            request.destination_target.clone(),
+                            &request.key,
+                            crate::metadata::PropertyPatch::Add(journal.value.clone()),
+                        )?;
+                        self.finish_edit(
+                            &request.destination_path,
+                            &request.destination_revision,
+                            edit,
+                        )?
+                    };
+                    match outcome {
+                        SaveOutcome::Saved { revision } => {
+                            if journal.destination_hash.as_deref() != Some(revision.hash.as_str()) {
+                                return Ok(PropertyMoveOutcome::Conflict {
+                                    path: request.destination_path.clone(),
+                                    disk: revision,
+                                });
+                            }
+                            true
+                        }
+                        SaveOutcome::Conflict { disk } => {
+                            return Ok(PropertyMoveOutcome::Conflict {
+                                path: request.destination_path.clone(),
+                                disk,
+                            });
                         }
                     }
-            })
-            .collect::<Vec<_>>();
-        if direct.len() != 1 || direct[0].conflicted {
-            return Err(Error::UnsafePatch(format!(
-                "property '{key}' must have one non-conflicted Markdown value to demote"
+                }
+            }
+            PropertyStorage::App => {
+                if destination_value.as_ref() == Some(&journal.value) {
+                    true
+                } else if destination_value.is_some() {
+                    return Err(Error::UnsafePatch(format!(
+                        "destination already has a different value for '{}'",
+                        request.key
+                    )));
+                } else {
+                    self.shared.catalog.refresh()?;
+                    let entity = property_entity(
+                        &self.shared.catalog,
+                        &request.destination_path,
+                        &request.destination_target,
+                    )?;
+                    let state = self.shared.catalog.app_property(&entity, &request.key);
+                    let expected = request.destination_app_revision.as_ref().ok_or_else(|| {
+                        Error::Catalog(
+                            "app-backed destination requires its catalog revision".into(),
+                        )
+                    })?;
+                    if state.conflicted || sorted_heads(&state.heads) != sorted_heads(expected) {
+                        return Err(Error::Catalog("app-property revision conflict".into()));
+                    }
+                    self.shared.catalog.set_app_property(
+                        &entity,
+                        &request.key,
+                        journal.value.clone(),
+                        expected,
+                    )?;
+                    self.enqueue(Job::Reconcile);
+                    true
+                }
+            }
+        };
+        if !destination_is_written {
+            return Err(Error::Catalog(
+                "property destination was not written".into(),
+            ));
+        }
+
+        self.wait_for_index_barrier()?;
+        let indexed_destination = indexed_property_value(
+            &self.shared,
+            &request.destination_path,
+            &request.destination_target,
+            &request.key,
+            request.destination_storage,
+        )?;
+        if indexed_destination.as_ref() != Some(&journal.value) {
+            return Err(Error::Catalog(format!(
+                "the index did not confirm the destination value for '{}'",
+                request.key
             )));
         }
-        let entity = property_entity(path, &target);
-        self.shared.catalog.set_app_property(
-            &entity,
-            key,
-            direct[0].value.clone(),
-            expected_heads,
-        )?;
-        let edit = crate::metadata::patch_property(
-            &vault,
+        if request.destination_storage == PropertyStorage::Markdown {
+            let current = vault.read_note(&request.destination_path)?;
+            if journal.destination_hash.as_deref() != Some(current.revision.hash.as_str()) {
+                return Ok(PropertyMoveOutcome::Conflict {
+                    path: request.destination_path.clone(),
+                    disk: current.revision,
+                });
+            }
+        }
+
+        self.shared.catalog.refresh()?;
+        let source_entity = property_entity(
             &self.shared.catalog,
-            path,
-            base,
-            target,
-            key,
-            crate::metadata::PropertyPatch::Remove,
+            &request.source_path,
+            &request.source_target,
         )?;
-        let outcome = self.finish_edit(path, base, edit)?;
-        self.enqueue(Job::Reconcile);
-        Ok(outcome)
+        let source_still_present = match request.source_storage {
+            PropertyStorage::Markdown => indexed_property_value(
+                &self.shared,
+                &request.source_path,
+                &request.source_target,
+                &request.key,
+                PropertyStorage::Markdown,
+            )?,
+            PropertyStorage::App => {
+                self.shared
+                    .catalog
+                    .app_property(&source_entity, &request.key)
+                    .value
+            }
+        };
+        if let Some(value) = source_still_present {
+            if value != journal.value {
+                return Err(Error::Catalog(format!(
+                    "source value for '{}' changed during the move",
+                    request.key
+                )));
+            }
+            if request.destination_storage == PropertyStorage::App {
+                let destination = vault.read_note(&request.destination_path)?;
+                if destination.revision.hash != request.destination_revision.hash {
+                    return Ok(PropertyMoveOutcome::Conflict {
+                        path: request.destination_path.clone(),
+                        disk: destination.revision,
+                    });
+                }
+            }
+            match request.source_storage {
+                PropertyStorage::App => {
+                    let source = vault.read_note(&request.source_path)?;
+                    let expected_hash = if request.source_path == request.destination_path
+                        && request.destination_storage == PropertyStorage::Markdown
+                    {
+                        journal.destination_hash.as_deref().unwrap_or("")
+                    } else {
+                        request.source_revision.hash.as_str()
+                    };
+                    if source.revision.hash != expected_hash {
+                        return Ok(PropertyMoveOutcome::Conflict {
+                            path: request.source_path.clone(),
+                            disk: source.revision,
+                        });
+                    }
+                    let state = self
+                        .shared
+                        .catalog
+                        .app_property(&source_entity, &request.key);
+                    let expected = request.source_app_revision.as_ref().ok_or_else(|| {
+                        Error::Catalog("app-backed source requires its catalog revision".into())
+                    })?;
+                    if state.conflicted || sorted_heads(&state.heads) != sorted_heads(expected) {
+                        return Err(Error::Catalog("app-property revision conflict".into()));
+                    }
+                    self.shared.catalog.retire_app_property(
+                        &source_entity,
+                        &request.key,
+                        expected,
+                    )?;
+                    self.enqueue(Job::Reconcile);
+                }
+                PropertyStorage::Markdown => {
+                    let current = vault.read_note(&request.source_path)?;
+                    let expected_hash = if request.source_path == request.destination_path
+                        && request.destination_storage == PropertyStorage::Markdown
+                    {
+                        journal.destination_hash.as_deref().unwrap_or("")
+                    } else {
+                        request.source_revision.hash.as_str()
+                    };
+                    if current.revision.hash != expected_hash {
+                        return Ok(PropertyMoveOutcome::Conflict {
+                            path: request.source_path.clone(),
+                            disk: current.revision,
+                        });
+                    }
+                    let outcome = {
+                        let _save = self.shared.save_lock.lock().unwrap();
+                        let edit = crate::metadata::patch_property(
+                            &vault,
+                            &self.shared.catalog,
+                            &request.source_path,
+                            &current.revision,
+                            request.source_target.clone(),
+                            &request.key,
+                            crate::metadata::PropertyPatch::Remove,
+                        )?;
+                        self.finish_edit(&request.source_path, &current.revision, edit)?
+                    };
+                    match outcome {
+                        SaveOutcome::Saved { .. } => {}
+                        SaveOutcome::Conflict { disk } => {
+                            return Ok(PropertyMoveOutcome::Conflict {
+                                path: request.source_path.clone(),
+                                disk,
+                            });
+                        }
+                    }
+                }
+            }
+        } else if !resuming {
+            return Err(Error::Catalog(format!(
+                "source value for '{}' disappeared before the move started",
+                request.key
+            )));
+        }
+
+        self.wait_for_index_barrier()?;
+        let remaining_source = indexed_property_value(
+            &self.shared,
+            &request.source_path,
+            &request.source_target,
+            &request.key,
+            request.source_storage,
+        )?;
+        if remaining_source.is_some() {
+            return Err(Error::Catalog(format!(
+                "the index still shows the source value for '{}'",
+                request.key
+            )));
+        }
+        remove_property_move_journal(&journal_path)?;
+        let source_revision = vault.read_note(&request.source_path)?.revision;
+        let destination_revision = vault.read_note(&request.destination_path)?.revision;
+        Ok(PropertyMoveOutcome::Saved {
+            source_revision,
+            destination_revision,
+        })
     }
 
     pub fn toggle_task(&self, path: &str, base: &Revision, block_id: &str) -> Result<SaveOutcome> {
@@ -3073,13 +4053,38 @@ impl VaultSession {
         }]);
     }
 
+    fn app_property_entity(&self, entity: &str, create_identity: bool) -> Result<Option<String>> {
+        self.shared.catalog.refresh()?;
+        if let Some(identity) = self.shared.catalog.note_identity_for_path(entity) {
+            return Ok(Some(identity.id));
+        }
+        if is_markdown_path(entity) {
+            if create_identity
+                && self
+                    .vault()
+                    .lookup(entity)
+                    .is_ok_and(|entry| entry.kind == EntryKind::Note)
+            {
+                return self.shared.catalog.ensure_note_identity(entity).map(Some);
+            }
+            return Ok(None);
+        }
+        Ok(Some(self.shared.catalog.resolve_note_entity(entity)))
+    }
+
     pub fn app_property(
         &self,
         entity: &str,
         key: &str,
     ) -> Result<crate::catalog::AppPropertyState> {
-        self.shared.catalog.refresh()?;
-        Ok(self.shared.catalog.app_property(entity, key))
+        let Some(resolved) = self.app_property_entity(entity, false)? else {
+            return Ok(crate::catalog::AppPropertyState {
+                value: None,
+                heads: Vec::new(),
+                conflicted: false,
+            });
+        };
+        Ok(self.shared.catalog.app_property(&resolved, key))
     }
 
     pub fn catalog_sync_state(&self) -> CatalogSyncState {
@@ -3234,10 +4239,15 @@ impl VaultSession {
         expected_heads: &[String],
     ) -> Result<crate::catalog::AppPropertyState> {
         self.writable()?;
+        let _move = self.shared.move_gate.lock().unwrap();
+        let resolved = self.app_property_entity(entity, true)?.ok_or_else(|| {
+            Error::Catalog("note identity is missing for app-property write".into())
+        })?;
+        let expected = expected_heads.to_vec();
         let state = self
             .shared
             .catalog
-            .set_app_property(entity, key, value, expected_heads)?;
+            .set_app_property(&resolved, key, value, &expected)?;
         self.enqueue(Job::Reconcile);
         Ok(state)
     }
@@ -3250,10 +4260,15 @@ impl VaultSession {
         competing_heads: &[String],
     ) -> Result<crate::catalog::AppPropertyState> {
         self.writable()?;
-        let state =
-            self.shared
-                .catalog
-                .resolve_app_property(entity, key, value, competing_heads)?;
+        let _move = self.shared.move_gate.lock().unwrap();
+        let resolved = self.app_property_entity(entity, true)?.ok_or_else(|| {
+            Error::Catalog("note identity is missing for app-property resolution".into())
+        })?;
+        let expected = competing_heads.to_vec();
+        let state = self
+            .shared
+            .catalog
+            .resolve_app_property(&resolved, key, value, &expected)?;
         self.enqueue(Job::Reconcile);
         Ok(state)
     }
@@ -3415,6 +4430,533 @@ mod tests {
     }
 
     #[test]
+    fn rule_compile_errors_are_reported_once_on_the_rule_file_with_a_line() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/rules")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/rules/derive.toml"),
+            "[[derive]]\nid = 'missing_relation'\nwhen = 'incoming_count(\"absent\") > 0'\nset = { field = 'value' }\n",
+        )
+        .unwrap();
+        fs::write(dir.path().join("Alpha.md"), "Alpha.\n").unwrap();
+        fs::write(dir.path().join("Bravo.md"), "Bravo.\n").unwrap();
+
+        let (_index_dir, session, _events) = open(&dir);
+        let rule_errors = session
+            .diagnostics()
+            .into_iter()
+            .filter(|diagnostic| diagnostic.kind == crate::vault::DiagnosticKind::RuleCompileError)
+            .collect::<Vec<_>>();
+        assert_eq!(rule_errors.len(), 1);
+        assert_eq!(rule_errors[0].path, ".notes-app/rules/derive.toml");
+        assert!(rule_errors[0].message.contains("Line 1"));
+        assert!(rule_errors[0].message.contains("absent"));
+    }
+
+    #[test]
+    fn promote_and_demote_use_the_shared_journaled_move_path() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "Entry.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let base = session.vault().read_note("Alpha.md").unwrap().revision;
+        let app = session
+            .set_app_property("Alpha.md", "status", Value::String("ready".into()), &[])
+            .unwrap();
+
+        assert!(matches!(
+            session
+                .promote_property(
+                    "Alpha.md",
+                    &base,
+                    PropertyTarget::File,
+                    "status",
+                    &app.heads
+                )
+                .unwrap(),
+            SaveOutcome::Saved { .. }
+        ));
+        session.wait_for_index_barrier().unwrap();
+        assert_eq!(
+            indexed_property_value(
+                &session.shared,
+                "Alpha.md",
+                &PropertyTarget::File,
+                "status",
+                crate::metadata::PropertyStorage::Markdown,
+            )
+            .unwrap(),
+            Some(Value::String("ready".into()))
+        );
+        let app = session.app_property("Alpha.md", "status").unwrap();
+        assert_eq!(app.value, None);
+
+        let base = session.vault().read_note("Alpha.md").unwrap().revision;
+        assert!(matches!(
+            session
+                .demote_property(
+                    "Alpha.md",
+                    &base,
+                    PropertyTarget::File,
+                    "status",
+                    &app.heads
+                )
+                .unwrap(),
+            SaveOutcome::Saved { .. }
+        ));
+        session.wait_for_index_barrier().unwrap();
+        assert_eq!(
+            session.app_property("Alpha.md", "status").unwrap().value,
+            Some(Value::String("ready".into()))
+        );
+        assert_eq!(
+            indexed_property_value(
+                &session.shared,
+                "Alpha.md",
+                &PropertyTarget::File,
+                "status",
+                crate::metadata::PropertyStorage::Markdown,
+            )
+            .unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn general_property_move_changes_note_scope_and_storage_safely() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("Alpha.md"),
+            "---\nstatus: ready\n---\nEntry.\n",
+        )
+        .unwrap();
+        fs::write(dir.path().join("Bravo.md"), "Entry.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let destination_block = session
+            .shared
+            .reader
+            .lock()
+            .unwrap()
+            .blocks("Bravo.md")
+            .unwrap()
+            .blocks[0]
+            .block
+            .block_id
+            .clone();
+        let destination_text = session
+            .vault()
+            .read_note("Bravo.md")
+            .unwrap()
+            .text()
+            .unwrap()
+            .to_string();
+        let destination_analysis = crate::markdown::analyze(&destination_text);
+        let destination_fingerprints = crate::metadata::block_fingerprints(
+            "Bravo.md",
+            &destination_text,
+            &destination_analysis,
+        );
+        assert_eq!(
+            session
+                .shared
+                .catalog
+                .identities_or_provisional(&destination_fingerprints)
+                .unwrap()[0],
+            destination_block
+        );
+        let request = crate::metadata::PropertyMoveRequest {
+            source_path: "Alpha.md".into(),
+            source_revision: session.vault().read_note("Alpha.md").unwrap().revision,
+            source_target: PropertyTarget::File,
+            source_storage: crate::metadata::PropertyStorage::Markdown,
+            source_app_revision: None,
+            destination_path: "Bravo.md".into(),
+            destination_revision: session.vault().read_note("Bravo.md").unwrap().revision,
+            destination_target: PropertyTarget::Block(destination_block.clone()),
+            destination_storage: crate::metadata::PropertyStorage::Markdown,
+            destination_app_revision: None,
+            key: "status".into(),
+        };
+        assert!(
+            crate::metadata::preview_property_patch_text(
+                &session.vault(),
+                &session.shared.catalog,
+                "Bravo.md",
+                &request.destination_revision,
+                request.destination_target.clone(),
+                "status",
+                crate::metadata::PropertyPatch::Add(Value::String("ready".into())),
+            )
+            .unwrap()
+            .is_some()
+        );
+        assert_ne!(
+            session
+                .shared
+                .catalog
+                .resolve_identity(&destination_block)
+                .unwrap(),
+            destination_block
+        );
+
+        assert!(matches!(
+            session.move_property_value(request).unwrap(),
+            crate::metadata::PropertyMoveOutcome::Saved { .. }
+        ));
+        session.wait_for_index_barrier().unwrap();
+        assert_eq!(
+            indexed_property_value(
+                &session.shared,
+                "Alpha.md",
+                &PropertyTarget::File,
+                "status",
+                crate::metadata::PropertyStorage::Markdown,
+            )
+            .unwrap(),
+            None
+        );
+        assert_eq!(
+            indexed_property_value(
+                &session.shared,
+                "Bravo.md",
+                &PropertyTarget::Block(destination_block),
+                "status",
+                crate::metadata::PropertyStorage::Markdown,
+            )
+            .unwrap(),
+            Some(Value::String("ready".into()))
+        );
+        assert_eq!(
+            indexed_property_value(
+                &session.shared,
+                "Bravo.md",
+                &PropertyTarget::File,
+                "status",
+                crate::metadata::PropertyStorage::Markdown,
+            )
+            .unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn app_property_move_changes_scope_without_touching_markdown() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = "Entry.\n";
+        fs::write(dir.path().join("Alpha.md"), original).unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let block_id = session
+            .shared
+            .reader
+            .lock()
+            .unwrap()
+            .blocks("Alpha.md")
+            .unwrap()
+            .blocks[0]
+            .block
+            .block_id
+            .clone();
+        let source = session
+            .set_app_property(&block_id, "status", Value::String("ready".into()), &[])
+            .unwrap();
+        session.wait_for_index_barrier().unwrap();
+
+        let base = session.vault().read_note("Alpha.md").unwrap().revision;
+        let destination = session.app_property("Alpha.md", "status").unwrap();
+        assert!(destination.value.is_none());
+        assert!(destination.heads.is_empty());
+        let request = crate::metadata::PropertyMoveRequest {
+            source_path: "Alpha.md".into(),
+            source_revision: base.clone(),
+            source_target: PropertyTarget::Block(block_id.clone()),
+            source_storage: crate::metadata::PropertyStorage::App,
+            source_app_revision: Some(source.heads),
+            destination_path: "Alpha.md".into(),
+            destination_revision: base,
+            destination_target: PropertyTarget::File,
+            destination_storage: crate::metadata::PropertyStorage::App,
+            destination_app_revision: Some(destination.heads),
+            key: "status".into(),
+        };
+
+        assert!(matches!(
+            session.move_property_value(request).unwrap(),
+            crate::metadata::PropertyMoveOutcome::Saved { .. }
+        ));
+        session.wait_for_index_barrier().unwrap();
+
+        assert_eq!(
+            session.app_property(&block_id, "status").unwrap().value,
+            None
+        );
+        assert_eq!(
+            session.app_property("Alpha.md", "status").unwrap().value,
+            Some(Value::String("ready".into()))
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("Alpha.md")).unwrap(),
+            original
+        );
+    }
+
+    #[test]
+    fn property_move_rejects_an_occupied_destination_without_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("Alpha.md"),
+            "---\nstatus: ready\n---\nEntry.\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Bravo.md"),
+            "---\nstatus: waiting\n---\nEntry.\n",
+        )
+        .unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let source = session.vault().read_note("Alpha.md").unwrap();
+        let destination = session.vault().read_note("Bravo.md").unwrap();
+        let request = crate::metadata::PropertyMoveRequest {
+            source_path: "Alpha.md".into(),
+            source_revision: source.revision,
+            source_target: PropertyTarget::File,
+            source_storage: crate::metadata::PropertyStorage::Markdown,
+            source_app_revision: None,
+            destination_path: "Bravo.md".into(),
+            destination_revision: destination.revision,
+            destination_target: PropertyTarget::File,
+            destination_storage: crate::metadata::PropertyStorage::Markdown,
+            destination_app_revision: None,
+            key: "status".into(),
+        };
+
+        assert!(session.move_property_value(request).is_err());
+        assert_eq!(
+            fs::read_to_string(dir.path().join("Alpha.md")).unwrap(),
+            "---\nstatus: ready\n---\nEntry.\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("Bravo.md")).unwrap(),
+            "---\nstatus: waiting\n---\nEntry.\n"
+        );
+        assert!(
+            property_move_journals(&session.shared.journal_dir)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn interrupted_property_move_is_reported_and_retry_retires_source() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "Entry.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let base = session.vault().read_note("Alpha.md").unwrap().revision;
+        let app = session
+            .set_app_property("Alpha.md", "status", Value::String("ready".into()), &[])
+            .unwrap();
+        session.wait_for_index_barrier().unwrap();
+        let request = crate::metadata::PropertyMoveRequest {
+            source_path: "Alpha.md".into(),
+            source_revision: base.clone(),
+            source_target: PropertyTarget::File,
+            source_storage: crate::metadata::PropertyStorage::App,
+            source_app_revision: Some(app.heads),
+            destination_path: "Alpha.md".into(),
+            destination_revision: base.clone(),
+            destination_target: PropertyTarget::File,
+            destination_storage: crate::metadata::PropertyStorage::Markdown,
+            destination_app_revision: None,
+            key: "status".into(),
+        };
+        let text = crate::metadata::preview_property_patch_text(
+            &session.vault(),
+            &session.shared.catalog,
+            "Alpha.md",
+            &base,
+            PropertyTarget::File,
+            "status",
+            crate::metadata::PropertyPatch::Add(Value::String("ready".into())),
+        )
+        .unwrap()
+        .unwrap();
+        let destination_hash = blake3::hash(text.as_bytes()).to_hex().to_string();
+        let journal = PropertyMoveJournal {
+            request: request.clone(),
+            value: Value::String("ready".into()),
+            destination_hash: Some(destination_hash),
+        };
+        write_property_move_journal(&session.shared.journal_dir, &journal).unwrap();
+        session
+            .patch_property(
+                "Alpha.md",
+                &base,
+                PropertyTarget::File,
+                "status",
+                crate::metadata::PropertyPatch::Add(Value::String("ready".into())),
+            )
+            .unwrap();
+        session.wait_for_index_barrier().unwrap();
+        assert!(session.diagnostics().iter().any(|diagnostic| {
+            diagnostic.kind == crate::vault::DiagnosticKind::PropertyMoveInterrupted
+                && diagnostic.path == "Alpha.md"
+        }));
+
+        assert!(matches!(
+            session.move_property_value(request).unwrap(),
+            crate::metadata::PropertyMoveOutcome::Saved { .. }
+        ));
+        assert!(
+            property_move_journals(&session.shared.journal_dir)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            session.app_property("Alpha.md", "status").unwrap().value,
+            None
+        );
+        assert_eq!(
+            indexed_property_value(
+                &session.shared,
+                "Alpha.md",
+                &PropertyTarget::File,
+                "status",
+                crate::metadata::PropertyStorage::Markdown,
+            )
+            .unwrap(),
+            Some(Value::String("ready".into()))
+        );
+    }
+
+    #[test]
+    fn app_property_write_refuses_an_unindexed_note_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+
+        assert!(
+            session
+                .set_app_property("item.md", "status", Value::String("ready".into()), &[])
+                .is_err()
+        );
+        assert!(
+            session
+                .resolve_app_property(
+                    "item.md",
+                    "status",
+                    Value::String("ready".into()),
+                    &["old-head".into()],
+                )
+                .is_err()
+        );
+        assert_eq!(
+            session
+                .shared
+                .catalog
+                .app_property("item.md", "status")
+                .value,
+            None
+        );
+        assert_eq!(
+            session.app_property("item.md", "status").unwrap().value,
+            None
+        );
+    }
+
+    #[test]
+    fn note_app_properties_follow_in_app_renames_by_catalog_entity_id() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "Entry.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let identity = session
+            .shared
+            .catalog
+            .note_identity_for_path("Alpha.md")
+            .unwrap()
+            .id;
+        session
+            .set_app_property("Alpha.md", "status", Value::String("ready".into()), &[])
+            .unwrap();
+        assert_eq!(
+            session
+                .shared
+                .catalog
+                .app_property("Alpha.md", "status")
+                .value,
+            None
+        );
+
+        session.rename("Alpha.md", "Bravo.md").unwrap();
+        session.wait_for_index_barrier().unwrap();
+
+        assert_eq!(
+            session
+                .shared
+                .catalog
+                .note_identity_for_path("Bravo.md")
+                .unwrap()
+                .id,
+            identity
+        );
+        assert_eq!(
+            session.app_property("Bravo.md", "status").unwrap().value,
+            Some(Value::String("ready".into()))
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("Bravo.md")).unwrap(),
+            "Entry.\n"
+        );
+    }
+
+    #[test]
+    fn external_note_move_keeps_values_orphaned_until_unique_relink_confirmation() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "Entry.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let identity = session
+            .shared
+            .catalog
+            .note_identity_for_path("Alpha.md")
+            .unwrap()
+            .id;
+        session
+            .set_app_property("Alpha.md", "status", Value::String("ready".into()), &[])
+            .unwrap();
+        fs::rename(dir.path().join("Alpha.md"), dir.path().join("Bravo.md")).unwrap();
+        session.enqueue(Job::Reconcile);
+        session.wait_for_index_barrier().unwrap();
+
+        let reviews = session.note_identity_reviews().unwrap();
+        assert_eq!(reviews.len(), 1);
+        assert_eq!(reviews[0].note_id, identity);
+        assert_eq!(reviews[0].from_path, "Alpha.md");
+        assert_eq!(reviews[0].candidate_paths, ["Bravo.md"]);
+        assert!(session.diagnostics().iter().any(|diagnostic| {
+            diagnostic.kind == crate::vault::DiagnosticKind::OrphanedNoteProperties
+                && diagnostic.path == "Alpha.md"
+        }));
+
+        assert_eq!(
+            session
+                .relink_note_identity("Alpha.md", "Bravo.md")
+                .unwrap(),
+            identity
+        );
+        session.wait_for_index_barrier().unwrap();
+        assert_eq!(
+            session
+                .shared
+                .catalog
+                .note_identity_for_path("Bravo.md")
+                .unwrap()
+                .id,
+            identity
+        );
+        assert_eq!(
+            session.app_property("Bravo.md", "status").unwrap().value,
+            Some(Value::String("ready".into()))
+        );
+        assert!(session.note_identity_reviews().unwrap().is_empty());
+    }
+
+    #[test]
     fn embed_resolution_follows_the_block_identity_alias_to_its_portable_anchor() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("A.md"), "# Alpha\n\nPortable block.\n").unwrap();
@@ -3536,8 +5078,11 @@ mod tests {
             })
             .unwrap();
         let revision = match dropped {
-            SaveOutcome::Saved { revision } => revision,
-            SaveOutcome::Conflict { .. } => panic!("the initial drop should save"),
+            crate::views::SavedViewWriteBackOutcome::Saved { revision } => revision,
+            crate::views::SavedViewWriteBackOutcome::Conflict { .. }
+            | crate::views::SavedViewWriteBackOutcome::ConfirmationRequired { .. } => {
+                panic!("the initial drop should save")
+            }
         };
         let connected = session
             .saved_view_write_back(crate::views::SavedViewWriteBack::Connect {
@@ -3547,9 +5092,14 @@ mod tests {
                 base: revision,
                 target: PropertyTarget::File,
                 predicate: "related".into(),
+                replace_of: None,
+                replace_app_revision: None,
             })
             .unwrap();
-        assert!(matches!(connected, SaveOutcome::Saved { .. }));
+        assert!(matches!(
+            connected,
+            crate::views::SavedViewWriteBackOutcome::Saved { .. }
+        ));
         let current = fs::read_to_string(dir.path().join("A.md")).unwrap();
         assert!(current.contains("field_state: done"));
         assert!(current.contains("related:"));
@@ -3563,7 +5113,7 @@ mod tests {
                 target: PropertyTarget::File,
                 value: Value::String("stale".into()),
             }),
-            Ok(SaveOutcome::Conflict { .. })
+            Ok(crate::views::SavedViewWriteBackOutcome::Conflict { .. })
         ));
         assert!(matches!(
             session.saved_view_write_back(crate::views::SavedViewWriteBack::Connect {
@@ -3573,9 +5123,108 @@ mod tests {
                 base: session.read_note_source("A.md").unwrap().revision,
                 target: PropertyTarget::File,
                 predicate: "unlisted".into(),
+                replace_of: None,
+                replace_app_revision: None,
             }),
             Err(Error::InvalidQuery(_))
         ));
+    }
+
+    #[test]
+    fn cardinality_one_connect_requires_confirmation_and_rechecks_the_seen_value() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/views")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/views/entry.json"),
+            r#"{
+              "id":"entry","name":"Entry","kind":"board","source":"notes",
+              "group_by":"related",
+              "on_connect":{"predicate":"related"}
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            r#"{"related":{"cardinality":"one"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Alpha.md"),
+            "---\nrelated: '[[Bravo]]'\n---\nEntry.\n",
+        )
+        .unwrap();
+        fs::write(dir.path().join("Bravo.md"), "Bravo.\n").unwrap();
+        fs::write(dir.path().join("item.md"), "Item.\n").unwrap();
+
+        let (_index_dir, session, _events) = open(&dir);
+        let source = session.read_note_source("Alpha.md").unwrap();
+        let request = |base, replace_of| crate::views::SavedViewWriteBack::Connect {
+            view_id: "entry".into(),
+            source_path: "Alpha.md".into(),
+            target_path: "item.md".into(),
+            base,
+            target: PropertyTarget::File,
+            predicate: "related".into(),
+            replace_of,
+            replace_app_revision: None,
+        };
+        let first = session
+            .saved_view_write_back(request(source.revision.clone(), None))
+            .unwrap();
+        assert!(matches!(
+            first,
+            crate::views::SavedViewWriteBackOutcome::ConfirmationRequired {
+                existing: Value::String(ref value),
+                app_revision: None,
+            } if value == "[[Bravo]]"
+        ));
+        assert_eq!(
+            fs::read_to_string(dir.path().join("Alpha.md")).unwrap(),
+            "---\nrelated: '[[Bravo]]'\n---\nEntry.\n"
+        );
+
+        let confirmed = session
+            .saved_view_write_back(request(
+                source.revision.clone(),
+                Some(Value::String("[[Bravo]]".into())),
+            ))
+            .unwrap();
+        assert!(matches!(
+            confirmed,
+            crate::views::SavedViewWriteBackOutcome::Saved { .. }
+        ));
+        assert!(
+            fs::read_to_string(dir.path().join("Alpha.md"))
+                .unwrap()
+                .contains("[[item]]")
+        );
+
+        fs::write(
+            dir.path().join("Alpha.md"),
+            "---\nrelated: '[[Bravo]]'\n---\nEntry.\n",
+        )
+        .unwrap();
+        session.enqueue(Job::Reconcile);
+        session.wait_for_index_barrier().unwrap();
+        let changed = session.read_note_source("Alpha.md").unwrap();
+        let stale = session
+            .saved_view_write_back(request(
+                changed.revision,
+                Some(Value::String("[[item]]".into())),
+            ))
+            .unwrap();
+        assert!(matches!(
+            stale,
+            crate::views::SavedViewWriteBackOutcome::Conflict {
+                disk: None,
+                reason: Some(_),
+            }
+        ));
+        assert!(
+            fs::read_to_string(dir.path().join("Alpha.md"))
+                .unwrap()
+                .contains("[[Bravo]]")
+        );
     }
 
     #[test]
@@ -3617,9 +5266,14 @@ mod tests {
                 base: source.revision.clone(),
                 target: PropertyTarget::File,
                 predicate: "relation_a".into(),
+                replace_of: None,
+                replace_app_revision: None,
             })
             .unwrap();
-        assert!(matches!(outcome, SaveOutcome::Saved { .. }));
+        assert!(matches!(
+            outcome,
+            crate::views::SavedViewWriteBackOutcome::Saved { .. }
+        ));
         assert_eq!(
             fs::read_to_string(dir.path().join("A.md")).unwrap(),
             "A note.\n"
@@ -3627,6 +5281,127 @@ mod tests {
         assert_eq!(
             session.app_property("A.md", "relation_a").unwrap().value,
             Some(Value::Array(vec![Value::String("[[B]]".into())]))
+        );
+    }
+
+    #[test]
+    fn cardinality_one_app_connect_rechecks_value_and_catalog_heads_after_confirmation() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/views")).unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/views/tree.json"),
+            r#"{
+              "id":"tree","name":"Tree","kind":"tree","source":"notes",
+              "tree":{"predicate":"related","direction":"down","depth":4}
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            r#"{"related":{"cardinality":"one"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/entry.schema.json"),
+            r#"{
+              "$id":"entry_schema",
+              "x-notes":{"match":[{"folder":"**"}]},
+              "properties":{"related":{"type":"string","x-notes":{"kind":"link","storage":"app"}}}
+            }"#,
+        )
+        .unwrap();
+        fs::write(dir.path().join("Alpha.md"), "Alpha.\n").unwrap();
+        fs::write(dir.path().join("Bravo.md"), "Bravo.\n").unwrap();
+        fs::write(dir.path().join("item.md"), "Item.\n").unwrap();
+
+        let (_index_dir, session, _events) = open(&dir);
+        let source = session.read_note_source("Alpha.md").unwrap();
+        let app_state = session
+            .set_app_property(
+                "Alpha.md",
+                "related",
+                Value::String("[[Bravo]]".into()),
+                &[],
+            )
+            .unwrap();
+        let request = |target_path: &str,
+                       replace_of: Option<Value>,
+                       replace_app_revision: Option<Vec<String>>| {
+            crate::views::SavedViewWriteBack::Connect {
+                view_id: "tree".into(),
+                source_path: "Alpha.md".into(),
+                target_path: target_path.into(),
+                base: source.revision.clone(),
+                target: PropertyTarget::File,
+                predicate: "related".into(),
+                replace_of,
+                replace_app_revision,
+            }
+        };
+        let confirmation = session
+            .saved_view_write_back(request("item.md", None, None))
+            .unwrap();
+        assert!(matches!(
+            confirmation,
+            crate::views::SavedViewWriteBackOutcome::ConfirmationRequired {
+                existing: Value::String(ref value),
+                app_revision: Some(ref heads),
+            } if value == "[[Bravo]]" && heads == &app_state.heads
+        ));
+
+        let saved = session
+            .saved_view_write_back(request(
+                "item.md",
+                Some(Value::String("[[Bravo]]".into())),
+                Some(app_state.heads.clone()),
+            ))
+            .unwrap();
+        assert!(matches!(
+            saved,
+            crate::views::SavedViewWriteBackOutcome::Saved { .. }
+        ));
+        let replaced = session.app_property("Alpha.md", "related").unwrap();
+        assert_eq!(replaced.value, Some(Value::String("[[item]]".into())));
+
+        let second_confirmation = session
+            .saved_view_write_back(request("Bravo.md", None, None))
+            .unwrap();
+        let heads_seen = match second_confirmation {
+            crate::views::SavedViewWriteBackOutcome::ConfirmationRequired {
+                existing: Value::String(value),
+                app_revision: Some(heads),
+            } => {
+                assert_eq!(value, "[[item]]");
+                heads
+            }
+            other => panic!("expected replacement confirmation, got {other:?}"),
+        };
+        let changed = session
+            .set_app_property(
+                "Alpha.md",
+                "related",
+                Value::String("[[Bravo]]".into()),
+                &heads_seen,
+            )
+            .unwrap();
+        let stale = session
+            .saved_view_write_back(request(
+                "Bravo.md",
+                Some(Value::String("[[item]]".into())),
+                Some(heads_seen),
+            ))
+            .unwrap();
+        assert!(matches!(
+            stale,
+            crate::views::SavedViewWriteBackOutcome::Conflict {
+                disk: None,
+                reason: Some(_),
+            }
+        ));
+        assert_eq!(
+            session.app_property("Alpha.md", "related").unwrap().heads,
+            changed.heads
         );
     }
 
@@ -3653,14 +5428,22 @@ mod tests {
         fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
         fs::write(
             dir.path().join("A.md"),
-            "---\nfixture_class: fixture_value\nfixture_field: 1\n---\nBody.\n",
+            "---\nfixture_class: fixture_value\nfixture_field: 1\nfixture_state: value_active\n---\nBody.\n",
         )
         .unwrap();
         fs::write(
             dir.path().join(".notes-app/schemas/fixture.json"),
             r#"{
               "$id":"fixture_schema",
-              "x-notes":{"match":[{"property":"fixture_class","equals":"fixture_value"}]},
+              "x-notes":{
+                "match":[{"property":"fixture_class","equals":"fixture_value"}],
+                "shapes":[{
+                  "requires_if":{
+                    "when":"property(\"fixture_state\") == \"value_active\"",
+                    "require":["fixture_owner"]
+                  }
+                }]
+              },
               "type":"object",
               "required":["fixture_field"],
               "properties":{"fixture_field":{"type":"number","minimum":10}}
@@ -3673,7 +5456,7 @@ mod tests {
             session
                 .save_note(
                     "A.md",
-                    "---\nfixture_class: fixture_value\nfixture_field: 2\n---\nBody.\n",
+                    "---\nfixture_class: fixture_value\nfixture_field: 2\nfixture_state: value_active\n---\nBody.\n",
                     &file.revision
                 )
                 .unwrap(),
@@ -3699,6 +5482,67 @@ mod tests {
                 .diagnostics
                 .iter()
                 .any(|diagnostic| diagnostic.key.as_deref() == Some("fixture_field"))
+        );
+        assert!(inspector.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "shape_requires_if"
+                && diagnostic.key.as_deref() == Some("fixture_owner")
+        }));
+    }
+
+    #[test]
+    fn structured_property_writes_refuse_unrepresentable_placements_without_touching_text() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        let source = "---\nfield_inline: value_a\n---\n# Alpha\nfield_frontmatter:: value_b\n";
+        fs::write(dir.path().join("item.md"), source).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/fixture.schema.json"),
+            r#"{
+              "$id":"fixture_schema",
+              "x-notes":{"match":[{"folder":"**"}]},
+              "properties":{
+                "field_inline":{"type":"string","x-notes":{"placement":"inline"}},
+                "field_frontmatter":{"type":"string","x-notes":{"placement":"frontmatter"}}
+              }
+            }"#,
+        )
+        .unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let file = session.vault().read_note("item.md").unwrap();
+        assert!(
+            session
+                .patch_property(
+                    "item.md",
+                    &file.revision,
+                    PropertyTarget::File,
+                    "field_inline",
+                    PropertyPatch::Set(Value::String("value_c".into())),
+                )
+                .is_err()
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("item.md")).unwrap(),
+            source
+        );
+
+        let block = session.blocks("item.md").unwrap().blocks[0]
+            .block
+            .block_id
+            .clone();
+        assert!(
+            session
+                .patch_property(
+                    "item.md",
+                    &file.revision,
+                    PropertyTarget::Block(block),
+                    "field_frontmatter",
+                    PropertyPatch::Set(Value::String("value_c".into())),
+                )
+                .is_err()
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("item.md")).unwrap(),
+            source
         );
     }
 
@@ -4306,11 +6150,19 @@ mod tests {
                 .unwrap();
         }
         let device = session.shared.catalog.device_id();
+        let last_sequence = session
+            .shared
+            .catalog
+            .devices()
+            .into_iter()
+            .find(|device_state| device_state.device_id == device)
+            .unwrap()
+            .last_sequence;
         let gap = dir
             .path()
             .join(".notes-app/catalog")
             .join(&device)
-            .join(format!("{:020}.json", 3));
+            .join(format!("{:020}.json", last_sequence.saturating_sub(1)));
         assert!(gap.is_file());
         fs::remove_file(gap).unwrap();
         session.shared.catalog.refresh().unwrap();
@@ -4504,29 +6356,29 @@ mod tests {
     }
 
     #[test]
-    fn a_burst_of_jobs_becomes_one_pass() {
+    fn queue_overflow_forces_full_reconciliation() {
         let dir = sample();
         let (_i, s, rx) = open(&dir);
         fs::write(dir.path().join("New.md"), "fresh").unwrap();
-        for _ in 0..(QUEUE * 3) {
-            s.enqueue(Job::Changed); // overflows the queue on purpose
-        }
-        let events = next(&rx);
-        assert!(
-            events
+        let (full_jobs, _full_rx) = mpsc::sync_channel(1);
+        enqueue(&full_jobs, &s.shared, Job::Changed);
+        enqueue(&full_jobs, &s.shared, Job::Changed); // deterministic queue overflow
+        s.reconcile();
+        s.wait_for_index_barrier().unwrap();
+        let mut saw_created = false;
+        let mut saw_full = false;
+        while let Ok(events) = rx.recv_timeout(Duration::from_millis(100)) {
+            saw_created |= events
                 .iter()
-                .any(|e| matches!(e, VaultEvent::FileCreated { path } if path == "New.md")),
-            "{events:?}"
-        );
-        // Whatever was dropped turned into a full reconciliation, not lost work.
-        let mut saw_full = events
-            .iter()
-            .any(|e| matches!(e, VaultEvent::IndexUpdated { full: true, .. }));
-        while let Ok(more) = rx.recv_timeout(Duration::from_millis(1500)) {
-            saw_full |= more
+                .any(|e| matches!(e, VaultEvent::FileCreated { path } if path == "New.md"));
+            saw_full |= events
                 .iter()
                 .any(|e| matches!(e, VaultEvent::IndexUpdated { full: true, .. }));
+            if saw_created && saw_full {
+                break;
+            }
         }
+        assert!(saw_created, "new path must be found after overflow");
         assert!(saw_full);
     }
 
@@ -4567,7 +6419,10 @@ mod tests {
             r#"{
               "$id": "fixture_schema",
               "x-notes": {"match": [{"property":"fixture_class","equals":"fixture_value"}]},
-              "properties": {"fixture_state": {"type": "string"}}
+              "properties": {
+                "fixture_state": {"type": "string"},
+                "fixture_computed": {"type": "number", "x-notes": {"formula": "1 + 1"}}
+              }
             }"#,
         )
         .unwrap();
@@ -4585,7 +6440,7 @@ mod tests {
                     operator: crate::query::QueryOperator::Equal,
                     value: Some(serde_json::Value::String("value_a".into())),
                 }],
-                formula_ids: vec![],
+                formula_ids: vec!["fixture_computed".into()],
                 cursor: None,
                 page_size: 20,
                 today: "2026-12-07".into(),
@@ -4593,6 +6448,10 @@ mod tests {
             .unwrap();
         assert_eq!(subscription.initial.rows.len(), 1);
         assert_eq!(subscription.initial.rows[0].entity_id, "Record.md");
+        assert_eq!(
+            subscription.initial.rows[0].formulas["fixture_computed"].value,
+            crate::formula::FormulaValue::Number(2.0)
+        );
 
         let base = session.vault().read_note("Record.md").unwrap().revision;
         assert!(matches!(
@@ -4607,6 +6466,7 @@ mod tests {
         ));
         session.wait_for_index_barrier().unwrap();
 
+        let mut refreshing_row = None;
         let delta = loop {
             let batch = events
                 .recv_timeout(Duration::from_secs(5))
@@ -4619,12 +6479,33 @@ mod tests {
                 }
                 _ => None,
             }) {
-                break delta;
+                if let Some(row) = delta.refreshing.first() {
+                    refreshing_row = Some(row.clone());
+                }
+                if !delta.removed.is_empty() {
+                    break delta;
+                }
             }
         };
+        let refreshing_row = refreshing_row.expect("refreshing query row before final delta");
+        assert_eq!(refreshing_row.entity_id, "Record.md");
+        assert_eq!(
+            refreshing_row.formulas["fixture_computed"].value,
+            crate::formula::FormulaValue::Null
+        );
+        assert!(
+            refreshing_row.formulas["fixture_computed"]
+                .diagnostics
+                .iter()
+                .any(|diagnostic| {
+                    diagnostic.code == "index_building"
+                        && diagnostic.severity == crate::formula::FormulaSeverity::Info
+                })
+        );
         assert_eq!(delta.removed, ["Record.md"]);
         assert!(delta.added.is_empty());
         assert!(delta.changed.is_empty());
+        assert_eq!(delta.refreshed, ["Record.md"]);
         assert!(session.query_unsubscribe(&subscription.subscription_id));
         assert!(!session.query_unsubscribe(&subscription.subscription_id));
     }

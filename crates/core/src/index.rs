@@ -18,8 +18,9 @@
 //! deleting the index. `Index::rebuild` clears every table in place and re-syncs from the
 //! vault, so readers keep a valid connection throughout.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs;
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -36,7 +37,7 @@ use crate::formula::{
 };
 use crate::markdown::{Analysis, AnchorStatus, LinkKind, analyze, link_name};
 use crate::metadata::{
-    EffectiveProperty, ExtractedProperty, FieldSchema, PropertyOrigin, PropertyType,
+    EffectiveProperty, ExtractedProperty, FieldSchema, Metadata, PropertyOrigin, PropertyType,
     ResolvedSchema, SchemaRegistry, block_fingerprints, extract_properties,
     resolve_effective_properties,
 };
@@ -151,6 +152,8 @@ pub struct PropertyKey {
 const SCHEMA_VERSION: i64 = 16;
 /// Notes read and parsed in parallel per step, so only this many bodies are in memory.
 const CHUNK: usize = 16;
+const STATEMENT_CACHE_CAPACITY: usize = 128;
+const INDEX_CACHE_PAGES: i64 = 32_768;
 /// How long either side waits on a lock before giving up with a retryable error.
 const BUSY_TIMEOUT: Duration = Duration::from_millis(2000);
 /// Keep a large WAL from lingering after an idle checkpoint.
@@ -171,7 +174,7 @@ fn check_sqlite_version(version: i32, label: &str) -> Result<()> {
     }
 }
 
-pub(crate) fn ensure_supported_sqlite_version() -> Result<()> {
+pub fn ensure_supported_sqlite_version() -> Result<()> {
     check_sqlite_version(rusqlite::version_number(), rusqlite::version())
 }
 
@@ -361,6 +364,8 @@ CREATE TABLE relation_edge_sources(
 );
 CREATE INDEX relation_edge_sources_by_predicate
   ON relation_edge_sources(predicate,source_path,target_path);
+CREATE INDEX relation_edge_sources_by_target
+  ON relation_edge_sources(predicate,target_path,source_path);
 CREATE VIEW promoted_edges AS
   SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end
     FROM relation_edge_sources WHERE origin='promoted';
@@ -652,6 +657,8 @@ struct DerivationContext<'a> {
     registry: &'a crate::derivations::DerivationRegistry,
     request: &'a QueryRequest,
     metrics: &'a QueryMetrics,
+    nearest_stack: &'a mut HashSet<(String, String)>,
+    exclude_shape_diagnostics: bool,
 }
 
 /// How much of the vault a sync re-reads.
@@ -894,18 +901,166 @@ fn effective_property_values_for_block(
     Ok(values)
 }
 
+fn relation_neighborhood(
+    tx: &Transaction<'_>,
+    predicate: &str,
+    seeds: &HashSet<String>,
+    max_depth: usize,
+) -> Result<HashSet<String>> {
+    let mut depths = HashMap::<String, usize>::new();
+    let mut queue = VecDeque::new();
+    for seed in seeds {
+        depths.insert(seed.clone(), 0);
+        queue.push_back(seed.clone());
+    }
+    let mut stmt = tx.prepare_cached(
+        "SELECT target_path FROM relation_edges
+           WHERE predicate=?1 AND source_path=?2 AND target_path IS NOT NULL
+         UNION
+         SELECT source_path FROM relation_edges
+           WHERE predicate=?1 AND target_path=?2",
+    )?;
+    while let Some(path) = queue.pop_front() {
+        let depth = depths[&path];
+        if depth >= max_depth {
+            continue;
+        }
+        let neighbors = stmt
+            .query_map(params![predicate, path], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for neighbor in neighbors {
+            if depths.get(&neighbor).is_some_and(|seen| *seen <= depth + 1) {
+                continue;
+            }
+            depths.insert(neighbor.clone(), depth + 1);
+            queue.push_back(neighbor);
+        }
+    }
+    Ok(depths.into_keys().collect())
+}
+
+fn relation_affected_nodes(
+    tx: &Transaction<'_>,
+    seeds: &HashSet<String>,
+) -> Result<HashSet<String>> {
+    let predicates = {
+        let mut stmt = tx.prepare_cached("SELECT name,max_depth FROM predicate_rules")?;
+        stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as usize))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let mut affected = seeds.clone();
+    for (predicate, max_depth) in predicates {
+        affected.extend(relation_neighborhood(tx, &predicate, seeds, max_depth)?);
+    }
+    Ok(affected)
+}
+
+fn relation_closure_from_source(
+    tx: &Transaction<'_>,
+    predicate: &str,
+    source: &str,
+    max_depth: usize,
+) -> Result<Vec<(String, usize)>> {
+    let mut depths = HashMap::<String, usize>::new();
+    let mut queue = VecDeque::new();
+    queue.push_back(source.to_string());
+    let mut stmt = tx.prepare_cached(
+        "SELECT target_path FROM relation_edges
+           WHERE predicate=?1 AND source_path=?2 AND target_path IS NOT NULL",
+    )?;
+    while let Some(path) = queue.pop_front() {
+        let depth = depths.get(&path).copied().unwrap_or(0);
+        if depth >= max_depth {
+            continue;
+        }
+        let targets = stmt
+            .query_map(params![predicate, path], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for target in targets {
+            let next_depth = depth + 1;
+            if depths.get(&target).is_some_and(|seen| *seen <= next_depth) {
+                continue;
+            }
+            depths.insert(target.clone(), next_depth);
+            queue.push_back(target);
+        }
+    }
+    Ok(depths
+        .into_iter()
+        .filter(|(target, _)| target != source)
+        .collect())
+}
+
 fn refresh_relation_caches(
     tx: &Transaction<'_>,
     vault: &Vault,
     declared: &crate::predicates::PredicateRegistry,
+    dirty_paths: Option<&HashSet<String>>,
 ) -> Result<()> {
-    tx.execute_batch(
-        "DELETE FROM relation_edges_cache;
-         DELETE FROM relation_closure_cache;
-         DELETE FROM promoted_edges_cache;
-         DELETE FROM relation_edge_sources;
-         DELETE FROM predicate_rules;",
-    )?;
+    let full_rebuild = dirty_paths.is_none();
+    if !full_rebuild && dirty_paths.is_some_and(HashSet::is_empty) {
+        return Ok(());
+    }
+    if declared.definitions.is_empty() {
+        let has_schema_relations: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM field_rules
+                            WHERE mirror IS NOT NULL OR relation=1)",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_schema_relations {
+            if full_rebuild {
+                tx.execute_batch(
+                    "DELETE FROM relation_edges_cache;
+                     DELETE FROM relation_closure_cache;
+                     DELETE FROM promoted_edges_cache;
+                     DELETE FROM relation_edge_sources;
+                     DELETE FROM predicate_rules;",
+                )?;
+            }
+            return Ok(());
+        }
+    }
+    let note_count: i64 = tx.query_row("SELECT COUNT(*) FROM files", [], |row| row.get(0))?;
+    let all_notes_dirty =
+        dirty_paths.is_some_and(|paths| !paths.is_empty() && paths.len() as i64 >= note_count);
+    let old_affected = if let Some(paths) = dirty_paths {
+        if all_notes_dirty {
+            paths.clone()
+        } else {
+            relation_affected_nodes(tx, paths)?
+        }
+    } else {
+        HashSet::new()
+    };
+    if full_rebuild {
+        tx.execute_batch(
+            "DELETE FROM relation_edges_cache;
+             DELETE FROM relation_closure_cache;
+             DELETE FROM promoted_edges_cache;
+             DELETE FROM relation_edge_sources;
+             DELETE FROM predicate_rules;",
+        )?;
+    } else {
+        tx.execute_batch(
+            "CREATE TEMP TABLE IF NOT EXISTS relation_dirty_paths(
+               path TEXT PRIMARY KEY
+             ) WITHOUT ROWID;
+             DELETE FROM relation_dirty_paths;",
+        )?;
+        let mut insert =
+            tx.prepare_cached("INSERT OR IGNORE INTO relation_dirty_paths(path) VALUES(?1)")?;
+        for path in dirty_paths.expect("incremental refresh has dirty paths") {
+            insert.execute([path])?;
+        }
+        tx.execute(
+            "DELETE FROM relation_edge_sources
+              WHERE source_path IN (SELECT path FROM relation_dirty_paths)",
+            [],
+        )?;
+    }
     let mut predicates = declared.clone();
     let mirrors = {
         let mut stmt = tx.prepare_cached(
@@ -919,7 +1074,7 @@ fn refresh_relation_caches(
     for (field, inverse) in mirrors {
         predicates.add_schema_mirror(&field, &inverse);
     }
-    {
+    if full_rebuild {
         let mut stmt = tx.prepare_cached(
             "INSERT INTO predicate_rules(name,inverse,symmetric,transitive,max_depth)
              VALUES(?1,?2,?3,?4,?5)",
@@ -936,13 +1091,19 @@ fn refresh_relation_caches(
     }
 
     {
-        let mut stmt = tx.prepare_cached(
+        let source_filter = if full_rebuild {
+            String::new()
+        } else {
+            "AND f.path IN (SELECT path FROM relation_dirty_paths)".to_string()
+        };
+        let query = format!(
             "SELECT f.path,p.key,p.block_id,p.value_type,p.value_text,p.value_json,
                     p.span_start,p.span_end
              FROM properties p JOIN files f ON f.id=p.file_id
-             WHERE p.conflict=0 AND p.value_type IN ('link','list')
-             ORDER BY f.path,p.key,p.block_id,p.property_id",
-        )?;
+             WHERE p.conflict=0 AND p.value_type IN ('link','list') {source_filter}
+             ORDER BY f.path,p.key,p.block_id,p.property_id"
+        );
+        let mut stmt = tx.prepare_cached(&query)?;
         let rows = stmt
             .query_map([], |row| {
                 Ok((
@@ -1001,9 +1162,13 @@ fn refresh_relation_caches(
                predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end)
              VALUES(?1,?1,?2,?3,?4,'promoted',?5,?6,?7)",
         )?;
-        let link_rows = {
-            let mut stmt = tx.prepare_cached(
-                "SELECT f.path,f.id,l.target,l.block_id,l.span_start,l.span_end,
+        let source_filter = if full_rebuild {
+            String::new()
+        } else {
+            "AND f.path IN (SELECT path FROM relation_dirty_paths)".to_string()
+        };
+        let query = format!(
+            "SELECT f.path,f.id,l.target,l.block_id,l.span_start,l.span_end,
                         (SELECT h.heading_path FROM block_ancestry a
                            JOIN blocks h ON h.block_id=a.ancestor_id
                           WHERE a.block_id=l.block_id AND h.kind='heading'
@@ -1011,9 +1176,11 @@ fn refresh_relation_caches(
                           ORDER BY a.depth LIMIT 1)
                    FROM links l JOIN files f ON f.id=l.file_id
                   WHERE l.wiki=1 AND l.kind='wikilink' AND l.block_id IS NOT NULL
-                    AND l.span_start IS NOT NULL AND l.span_end IS NOT NULL
-                  ORDER BY f.path,l.ordinal",
-            )?;
+                    AND l.span_start IS NOT NULL AND l.span_end IS NOT NULL {source_filter}
+                  ORDER BY f.path,l.ordinal"
+        );
+        let link_rows = {
+            let mut stmt = tx.prepare_cached(&query)?;
             stmt.query_map([], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
@@ -1093,7 +1260,8 @@ fn refresh_relation_caches(
         }
     }
 
-    tx.execute_batch(
+    if full_rebuild {
+        tx.execute_batch(
         "INSERT INTO relation_edges_cache(
            predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end)
            SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end
@@ -1104,7 +1272,94 @@ fn refresh_relation_caches(
              FROM promoted_edges;
          INSERT INTO relation_closure_cache(predicate,source_path,target_path,depth)
            SELECT predicate,source_path,target_path,depth FROM relation_closure;",
-    )?;
+        )?;
+    } else {
+        let mut affected = old_affected;
+        let paths = dirty_paths.expect("incremental refresh has dirty paths");
+        if !all_notes_dirty {
+            affected.extend(relation_affected_nodes(tx, paths)?);
+        }
+        tx.execute_batch(
+            "CREATE TEMP TABLE IF NOT EXISTS relation_affected_paths(
+               path TEXT PRIMARY KEY
+             ) WITHOUT ROWID;
+             DELETE FROM relation_affected_paths;",
+        )?;
+        let mut insert =
+            tx.prepare_cached("INSERT OR IGNORE INTO relation_affected_paths(path) VALUES(?1)")?;
+        for path in &affected {
+            insert.execute([path])?;
+        }
+        tx.execute(
+            "DELETE FROM relation_edges_cache
+              WHERE source_path IN (SELECT path FROM relation_affected_paths)",
+            [],
+        )?;
+        tx.execute(
+            "INSERT INTO relation_edges_cache(
+               predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end)
+             SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end
+               FROM relation_edges
+              WHERE source_path IN (SELECT path FROM relation_affected_paths)",
+            [],
+        )?;
+        tx.execute(
+            "DELETE FROM promoted_edges_cache
+              WHERE source_path IN (SELECT path FROM relation_dirty_paths)",
+            [],
+        )?;
+        tx.execute(
+            "INSERT INTO promoted_edges_cache(
+               predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end)
+             SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end
+               FROM promoted_edges
+              WHERE source_path IN (SELECT path FROM relation_dirty_paths)",
+            [],
+        )?;
+        tx.execute(
+            "DELETE FROM relation_closure_cache
+              WHERE source_path IN (SELECT path FROM relation_affected_paths)",
+            [],
+        )?;
+        let predicates = {
+            let mut stmt = tx.prepare_cached("SELECT name,max_depth FROM predicate_rules")?;
+            stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as usize))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let affected_note_count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM files f
+              WHERE f.path IN (SELECT path FROM relation_affected_paths)",
+            [],
+            |row| row.get(0),
+        )?;
+        if affected_note_count == note_count {
+            // A bulk change can make every source eligible for refresh. The Appendix A
+            // closure view evaluates that case set-wise and avoids one recursive query
+            // per source while preserving the same transaction and oracle definition.
+            tx.execute("DELETE FROM relation_closure_cache", [])?;
+            tx.execute(
+                "INSERT INTO relation_closure_cache(predicate,source_path,target_path,depth)
+                 SELECT predicate,source_path,target_path,depth FROM relation_closure",
+                [],
+            )?;
+        } else {
+            let mut insert = tx.prepare_cached(
+                "INSERT INTO relation_closure_cache(predicate,source_path,target_path,depth)
+                 VALUES(?1,?2,?3,?4)",
+            )?;
+            for (predicate, max_depth) in predicates {
+                for source in &affected {
+                    for (target, depth) in
+                        relation_closure_from_source(tx, &predicate, source, max_depth)?
+                    {
+                        insert.execute(params![predicate, source, target, depth as i64])?;
+                    }
+                }
+            }
+        }
+    }
     Ok(())
 }
 
@@ -1354,6 +1609,130 @@ fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> Result<()> {
     Ok(())
 }
 
+fn refresh_shape_condition_diagnostics(
+    tx: &Transaction<'_>,
+    vault: &Vault,
+    schemas: &SchemaRegistry,
+) -> Result<()> {
+    let shape_schema_ids = schemas
+        .requires_if_schema_ids()
+        .into_iter()
+        .collect::<HashSet<_>>();
+    if shape_schema_ids.is_empty() {
+        tx.execute(
+            "DELETE FROM metadata_diagnostics WHERE code='shape_requires_if'",
+            [],
+        )?;
+        return Ok(());
+    }
+    let reader = IndexReader::borrowed(tx);
+    let notes = {
+        let mut stmt = tx.prepare_cached(
+            "SELECT DISTINCT f.id,f.path,m.schema_id FROM schema_matches m
+             JOIN files f ON f.id=m.file_id ORDER BY f.path,m.schema_id",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        let mut matched = BTreeMap::<i64, String>::new();
+        for row in rows {
+            let (file_id, path, schema_id) = row?;
+            if shape_schema_ids.contains(&schema_id) {
+                matched.entry(file_id).or_insert(path);
+            }
+        }
+        matched.into_iter().collect::<Vec<_>>()
+    };
+    if notes.is_empty() {
+        return Ok(());
+    }
+    let metrics = QueryMetrics {
+        backlinks: reader.backlink_metrics(vault)?,
+        relations: reader.relation_metrics(vault)?,
+    };
+    let derivations = crate::derivations::DerivationRegistry::load(vault.root());
+    let request = QueryRequest {
+        scope: QueryScope::Notes,
+        filters: Vec::new(),
+        formula_ids: Vec::new(),
+        cursor: None,
+        page_size: 1,
+        today: local_today(),
+    };
+    let mut insert = tx.prepare_cached(
+        "INSERT INTO metadata_diagnostics(file_id,code,severity,message,schema_id,key,span_start,span_end)
+         VALUES(?1,'shape_requires_if','warning',?2,?3,?4,?5,?6)",
+    )?;
+    for (file_id, path) in notes {
+        tx.execute(
+            "DELETE FROM metadata_diagnostics WHERE file_id=?1 AND code='shape_requires_if'",
+            [file_id],
+        )?;
+        let metadata = reader.note_metadata(file_id)?;
+        let resolved = schemas.resolve_with_tags(
+            &path,
+            &metadata.properties,
+            &reader.note_body_tags(file_id)?,
+        );
+        let mut properties = reader.note_properties(file_id)?;
+        reader.add_virtual_relation_properties(&path, &metrics.relations, &mut properties);
+        reader.add_relation_diagnostics(&path, &metrics.relations, &mut properties);
+        let mut nearest_stack = HashSet::new();
+        reader.add_derived_properties(
+            vault,
+            file_id,
+            &path,
+            None,
+            &mut properties,
+            DerivationContext {
+                registry: &derivations,
+                request: &request,
+                metrics: &metrics,
+                nearest_stack: &mut nearest_stack,
+                exclude_shape_diagnostics: true,
+            },
+        )?;
+        let mut context = DerivationContext {
+            registry: &derivations,
+            request: &request,
+            metrics: &metrics,
+            nearest_stack: &mut nearest_stack,
+            exclude_shape_diagnostics: true,
+        };
+        let mut data =
+            reader.formula_data(vault, file_id, &path, None, &properties, &mut context)?;
+        let nearest_references = resolved
+            .shapes
+            .iter()
+            .filter_map(|(_, shape)| {
+                let (kind, body) = crate::metadata::shape_constraint(shape)?;
+                (kind == "requires_if")
+                    .then(|| body.get("when").and_then(Value::as_str))
+                    .flatten()
+            })
+            .filter_map(|source| crate::formula::FormulaProgram::compile(source).ok())
+            .flat_map(|program| program.relation_references().nearest_properties)
+            .collect::<BTreeSet<_>>();
+        reader.populate_nearest(vault, &path, &nearest_references, &mut data, &mut context)?;
+
+        for diagnostic in schemas.validate_requires_if_with_data(&resolved, &metadata, &data) {
+            insert.execute(params![
+                file_id,
+                diagnostic.message,
+                diagnostic.schema_id,
+                diagnostic.key,
+                diagnostic.span.as_ref().map(|span| span.start),
+                diagnostic.span.as_ref().map(|span| span.end),
+            ])?;
+        }
+    }
+    Ok(())
+}
+
 enum OpenFailure {
     Rebuild(String),
     Fatal(rusqlite::Error),
@@ -1391,6 +1770,7 @@ fn memory_flags() -> OpenFlags {
 
 fn try_open(path: &Path) -> std::result::Result<Connection, OpenFailure> {
     let conn = Connection::open(path).map_err(OpenFailure::from_sql)?;
+    conn.set_prepared_statement_cache_capacity(STATEMENT_CACHE_CAPACITY);
     let setup = || -> rusqlite::Result<i64> {
         // The index can always be rebuilt, so durability is traded for speed.
         conn.busy_timeout(BUSY_TIMEOUT)?;
@@ -1398,6 +1778,7 @@ fn try_open(path: &Path) -> std::result::Result<Connection, OpenFailure> {
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.pragma_update(None, "journal_size_limit", JOURNAL_SIZE_LIMIT_BYTES)?;
+        conn.pragma_update(None, "cache_size", INDEX_CACHE_PAGES)?;
         conn.pragma_query_value(None, "user_version", |r| r.get(0))
     };
     match setup().map_err(OpenFailure::from_sql)? {
@@ -1470,6 +1851,9 @@ impl DiagnosticKind {
             DiagnosticKind::InvalidTaskStatuses => "invalid_task_statuses",
             DiagnosticKind::UndeclaredTaskStatus => "undeclared_task_status",
             DiagnosticKind::DeferredInheritanceAxis => "deferred_inheritance_axis",
+            DiagnosticKind::RuleCompileError => "rule_compile_error",
+            DiagnosticKind::OrphanedNoteProperties => "orphaned_note_properties",
+            DiagnosticKind::PropertyMoveInterrupted => "property_move_interrupted",
         }
     }
 
@@ -1497,6 +1881,9 @@ impl DiagnosticKind {
             DiagnosticKind::InvalidTaskStatuses,
             DiagnosticKind::UndeclaredTaskStatus,
             DiagnosticKind::DeferredInheritanceAxis,
+            DiagnosticKind::RuleCompileError,
+            DiagnosticKind::OrphanedNoteProperties,
+            DiagnosticKind::PropertyMoveInterrupted,
         ]
         .into_iter()
         .find(|k| k.as_str() == s)
@@ -1575,6 +1962,7 @@ struct NoteWriteOptions<'a> {
     app_properties: &'a HashMap<String, Vec<AppPropertyEntry>>,
     schemas: &'a SchemaRegistry,
     task_statuses: &'a crate::metadata::TaskStatusMap,
+    refresh_query_caches: bool,
     lossy: bool,
 }
 
@@ -1893,7 +2281,29 @@ fn write_note(
             ])?;
         }
         drop(rule_stmt);
-        let validation_diagnostics = options.schemas.validate(&resolved, &metadata);
+        let preliminary_validation = options
+            .schemas
+            .validate_with_diagnostic_count(&resolved, &metadata, 0);
+        let warning_count = |code: &str| !code.ends_with("_info");
+        let non_shape_schema_count = preliminary_validation
+            .iter()
+            .filter(|diagnostic| warning_count(&diagnostic.code))
+            .filter(|diagnostic| !diagnostic.code.starts_with("shape_"))
+            .count();
+        let existing_diagnostic_count = metadata.diagnostics.len()
+            + analysis.diagnostics.len()
+            + usize::from(options.lossy)
+            + resolved
+                .diagnostics
+                .iter()
+                .filter(|diagnostic| warning_count(&diagnostic.code))
+                .count()
+            + non_shape_schema_count;
+        let validation_diagnostics = options.schemas.validate_with_diagnostic_count(
+            &resolved,
+            &metadata,
+            existing_diagnostic_count,
+        );
         let schema_diagnostics = resolved
             .diagnostics
             .iter()
@@ -2024,8 +2434,54 @@ fn write_note(
     for (kind, message) in &analysis.diagnostics {
         stmt.execute(params![id, kind.as_str(), message])?;
     }
-    refresh_note_query_caches(tx, id, analysis, options.block_ids)?;
+    if options.refresh_query_caches {
+        refresh_note_query_caches(tx, id, analysis, options.block_ids)?;
+    }
     Ok(id)
+}
+
+fn refresh_all_note_query_caches(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute_batch(
+        "DELETE FROM block_ancestry_cache;
+         DELETE FROM effective_properties_cache;
+         INSERT INTO block_ancestry_cache(block_id,ancestor_id,depth)
+           SELECT block_id,ancestor_id,depth FROM block_ancestry;
+         CREATE INDEX block_ancestry_cache_by_ancestor
+           ON block_ancestry_cache(ancestor_id,block_id);
+         WITH property_candidates AS (
+           SELECT a.block_id AS target_id,p.property_id,p.key,p.value_type,p.value_text,
+                  p.value_num,p.value_json,p.block_id AS source_block_id,p.origin,
+                  p.conflict,a.depth
+             FROM block_ancestry_cache a
+             JOIN properties p ON p.block_id=a.ancestor_id
+           UNION ALL
+           SELECT b.block_id AS target_id,p.property_id,p.key,p.value_type,p.value_text,
+                  p.value_num,p.value_json,p.block_id AS source_block_id,p.origin,
+                  p.conflict,1+COALESCE((
+                    SELECT MAX(a.depth) FROM block_ancestry_cache a
+                     WHERE a.block_id=b.block_id
+                  ),0) AS depth
+             FROM blocks b
+             JOIN properties p ON p.file_id=b.file_id AND p.block_id IS NULL
+         ), ranked AS (
+           SELECT *,ROW_NUMBER() OVER(
+             PARTITION BY target_id,key ORDER BY depth,conflict DESC,property_id
+           ) AS rn
+             FROM property_candidates
+         )
+         INSERT INTO effective_properties_cache(
+           target_id,key,value_type,value_text,value_num,value_json,source_block_id,
+           origin,inheritance_depth,has_conflict
+         )
+           SELECT target_id,key,value_type,
+                  CASE WHEN conflict=1 THEN NULL ELSE value_text END,
+                  CASE WHEN conflict=1 THEN NULL ELSE value_num END,
+                  CASE WHEN conflict=1 THEN NULL ELSE value_json END,
+                  source_block_id,origin,depth,conflict
+             FROM ranked WHERE rn=1;
+         CREATE INDEX effective_properties_cache_by_key
+           ON effective_properties_cache(key,target_id);",
+    )
 }
 
 fn renamed_file_by_identity(
@@ -2292,6 +2748,7 @@ impl Index {
             uuid::Uuid::new_v4().simple()
         );
         let conn = Connection::open_with_flags(&uri, memory_flags())?;
+        conn.set_prepared_statement_cache_capacity(STATEMENT_CACHE_CAPACITY);
         conn.busy_timeout(BUSY_TIMEOUT)?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.execute_batch(SCHEMA)?;
@@ -2314,7 +2771,9 @@ impl Index {
             conn.busy_timeout(BUSY_TIMEOUT)?;
             conn.pragma_update(None, "foreign_keys", "ON")?;
             conn.pragma_update(None, "query_only", "ON")?;
-            return Ok(IndexReader { conn });
+            return Ok(IndexReader {
+                conn: OwnedConnection(conn),
+            });
         }
         let conn = Connection::open_with_flags(
             &self.path,
@@ -2331,7 +2790,9 @@ impl Index {
                 format!("expected WAL journal mode, got {journal_mode}"),
             )));
         }
-        Ok(IndexReader { conn })
+        Ok(IndexReader {
+            conn: OwnedConnection(conn),
+        })
     }
 
     /// Truncates the WAL after an idle writer batch. A busy reader can defer the work;
@@ -2647,6 +3108,19 @@ impl Index {
             .collect();
         gone.sort_by(|a, b| a.0.cmp(&b.0));
         let bulk_rebuild_note_caches = !pending.is_empty() && pending.len() == vault_note_count;
+        let relation_dirty_paths = pending
+            .iter()
+            .map(|(entry, _)| entry.path.clone())
+            .chain(gone.iter().map(|(path, _)| path.clone()))
+            .collect::<HashSet<_>>();
+        let relation_full_rebuild = clear
+            || schemas_changed
+            || predicates_changed
+            || app_properties_changed
+            || identities_changed
+            || task_statuses_changed
+            || !gone.is_empty()
+            || pending.iter().any(|(_, row)| row.is_none());
 
         let mut identity_paths = pending
             .iter()
@@ -2837,6 +3311,7 @@ impl Index {
                                 app_properties: &app_properties,
                                 schemas: &schemas,
                                 task_statuses: &task_statuses,
+                                refresh_query_caches: !bulk_rebuild_note_caches,
                                 lossy,
                             },
                         )?;
@@ -2855,6 +3330,7 @@ impl Index {
                                 app_properties: &app_properties,
                                 schemas: &schemas,
                                 task_statuses: &task_statuses,
+                                refresh_query_caches: !bulk_rebuild_note_caches,
                                 lossy,
                             },
                         )?;
@@ -2881,6 +3357,7 @@ impl Index {
                                     app_properties: &app_properties,
                                     schemas: &schemas,
                                     task_statuses: &task_statuses,
+                                    refresh_query_caches: !bulk_rebuild_note_caches,
                                     lossy,
                                 },
                             )?;
@@ -2898,6 +3375,7 @@ impl Index {
                                     app_properties: &app_properties,
                                     schemas: &schemas,
                                     task_statuses: &task_statuses,
+                                    refresh_query_caches: !bulk_rebuild_note_caches,
                                     lossy,
                                 },
                             )?;
@@ -2965,15 +3443,20 @@ impl Index {
             }
         }
         if bulk_rebuild_note_caches {
-            tx.execute_batch(
-                "CREATE INDEX block_ancestry_cache_by_ancestor
-                   ON block_ancestry_cache(ancestor_id,block_id);
-                 CREATE INDEX effective_properties_cache_by_key
-                   ON effective_properties_cache(key,target_id);",
-            )?;
+            refresh_all_note_query_caches(&tx)?;
         }
-        refresh_relation_caches(&tx, vault, &predicates)?;
+        refresh_relation_caches(
+            &tx,
+            vault,
+            &predicates,
+            if relation_full_rebuild {
+                None
+            } else {
+                Some(&relation_dirty_paths)
+            },
+        )?;
         refresh_link_diagnostics(&tx, vault)?;
+        refresh_shape_condition_diagnostics(&tx, vault, &schemas)?;
         tx.execute("INSERT INTO metadata_state(key,value) VALUES('schema_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[schemas.content_hash])?;
         tx.execute("INSERT INTO metadata_state(key,value) VALUES('predicate_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[predicates.content_hash])?;
         tx.execute("INSERT INTO metadata_state(key,value) VALUES('app_property_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[app_property_hash])?;
@@ -3005,8 +3488,37 @@ impl PendingSync<'_> {
 }
 
 /// Read-only queries. Paths in, facts out; the frontend never sends SQL.
-pub struct IndexReader {
-    conn: Connection,
+#[doc(hidden)]
+pub struct OwnedConnection(Connection);
+
+impl Deref for OwnedConnection {
+    type Target = Connection;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+struct BorrowedConnection<'a>(&'a Connection);
+
+impl Deref for BorrowedConnection<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Self::Target {
+        self.0
+    }
+}
+
+pub struct IndexReader<C = OwnedConnection> {
+    conn: C,
+}
+
+impl IndexReader<OwnedConnection> {
+    fn borrowed<'a>(conn: &'a Connection) -> IndexReader<BorrowedConnection<'a>> {
+        IndexReader {
+            conn: BorrowedConnection(conn),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3017,7 +3529,10 @@ pub struct BlockLocation {
     pub revision_hash: String,
 }
 
-impl IndexReader {
+impl<C> IndexReader<C>
+where
+    C: Deref<Target = Connection>,
+{
     /// Returns indexed notes with links to an authored block anchor. The rows carry the
     /// indexed file revision so callers can reject a watcher/index lag before writing.
     pub(crate) fn block_referrers(
@@ -3246,6 +3761,7 @@ impl IndexReader {
                     request,
                     &row,
                     &metrics,
+                    &derivations,
                     &page_request,
                     source_expression.as_ref(),
                     tag_paths.as_ref(),
@@ -3367,11 +3883,12 @@ impl IndexReader {
     #[allow(clippy::too_many_arguments)]
     fn saved_view_source_matches(
         &self,
-        _vault: &Vault,
+        vault: &Vault,
         view: &crate::views::SavedViewSpec,
         request: &crate::views::SavedViewRequest,
         row: &QueryRow,
         metrics: &QueryMetrics,
+        derivations: &crate::derivations::DerivationRegistry,
         query_request: &QueryRequest,
         source_expression: Option<&FormulaEngine>,
         tag_paths: Option<&HashSet<String>>,
@@ -3428,13 +3945,21 @@ impl IndexReader {
             [&row.note],
             |record| record.get(0),
         )?;
+        let mut nearest_stack = HashSet::new();
+        let mut context = DerivationContext {
+            registry: derivations,
+            request: query_request,
+            metrics,
+            nearest_stack: &mut nearest_stack,
+            exclude_shape_diagnostics: false,
+        };
         let mut data = self.formula_data(
+            vault,
             file_id,
             &row.note,
             row.block_id.as_deref(),
             &row.properties,
-            query_request,
-            metrics,
+            &mut context,
         )?;
         for (key, value) in &row.formulas {
             if !value
@@ -3452,7 +3977,7 @@ impl IndexReader {
 
     fn query_with_context(
         &self,
-        _vault: &Vault,
+        vault: &Vault,
         request: &QueryRequest,
         metrics: &QueryMetrics,
         derivations: &crate::derivations::DerivationRegistry,
@@ -3475,7 +4000,9 @@ impl IndexReader {
                         &mut properties,
                     );
                     self.add_relation_diagnostics(&path, &metrics.relations, &mut properties);
+                    let mut nearest_stack = HashSet::new();
                     self.add_derived_properties(
+                        vault,
                         file_id,
                         &path,
                         None,
@@ -3484,6 +4011,8 @@ impl IndexReader {
                             registry: derivations,
                             request,
                             metrics,
+                            nearest_stack: &mut nearest_stack,
+                            exclude_shape_diagnostics: false,
                         },
                     )?;
                     if !query_filters_match(&request.filters, &properties) {
@@ -3510,7 +4039,9 @@ impl IndexReader {
                     let kind: String = row.get(3)?;
                     let mut properties = self.effective_properties(&block_id)?;
                     self.add_relation_diagnostics(&path, &metrics.relations, &mut properties);
+                    let mut nearest_stack = HashSet::new();
                     self.add_derived_properties(
+                        vault,
                         file_id,
                         &path,
                         Some(&block_id),
@@ -3519,6 +4050,8 @@ impl IndexReader {
                             registry: derivations,
                             request,
                             metrics,
+                            nearest_stack: &mut nearest_stack,
+                            exclude_shape_diagnostics: false,
                         },
                     )?;
                     if !query_filters_match(&request.filters, &properties) {
@@ -3539,13 +4072,21 @@ impl IndexReader {
             let formulas = if request.formula_ids.is_empty() {
                 BTreeMap::new()
             } else {
+                let mut nearest_stack = HashSet::new();
+                let mut context = DerivationContext {
+                    registry: derivations,
+                    request,
+                    metrics,
+                    nearest_stack: &mut nearest_stack,
+                    exclude_shape_diagnostics: false,
+                };
                 let data = self.formula_data(
+                    vault,
                     file_id,
                     &note,
                     block_id.as_deref(),
                     &properties,
-                    request,
-                    metrics,
+                    &mut context,
                 )?;
                 self.evaluate_formulas(file_id, &request.formula_ids, &data)?
             };
@@ -3711,6 +4252,79 @@ impl IndexReader {
             &properties,
             &schema,
         ))
+    }
+
+    fn note_metadata(&self, file_id: i64) -> Result<Metadata> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT key,origin,value_type,value_text,value_num,value_json,conflict,
+                    span_start,span_end
+             FROM properties WHERE file_id=?1 AND block_id IS NULL ORDER BY property_id",
+        )?;
+        let rows = stmt.query_map([file_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<f64>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, bool>(6)?,
+                row.get::<_, Option<u32>>(7)?,
+                row.get::<_, Option<u32>>(8)?,
+            ))
+        })?;
+        let mut metadata = Metadata::default();
+        for row in rows {
+            let (key, origin, kind, text, number, json, conflicted, start, end) = row?;
+            let value_type = PropertyType::parse(&kind)
+                .ok_or_else(|| Error::Formula(format!("unknown property type {kind}")))?;
+            let origin = match origin.as_str() {
+                "frontmatter" => PropertyOrigin::Frontmatter,
+                "line" => PropertyOrigin::Line,
+                "span" => PropertyOrigin::Span,
+                "catalog" => PropertyOrigin::Catalog,
+                "virtual" => PropertyOrigin::Virtual,
+                _ => continue,
+            };
+            let value = match value_type {
+                PropertyType::Number => number
+                    .and_then(serde_json::Number::from_f64)
+                    .map(Value::Number),
+                PropertyType::Boolean => text
+                    .as_deref()
+                    .and_then(|value| value.parse::<bool>().ok())
+                    .map(Value::Bool),
+                PropertyType::List | PropertyType::Link => json
+                    .as_deref()
+                    .and_then(|value| serde_json::from_str(value).ok()),
+                _ => text.map(Value::String),
+            }
+            .unwrap_or(Value::Null);
+            let span = start
+                .zip(end)
+                .map(|(start, end)| crate::metadata::ByteSpan { start, end });
+            metadata.properties.push(ExtractedProperty {
+                block_id: None,
+                block_ordinal: None,
+                key,
+                origin,
+                value_type,
+                value,
+                value_span: span.clone(),
+                remove_span: span.unwrap_or(crate::metadata::ByteSpan { start: 0, end: 0 }),
+                conflicted,
+            });
+        }
+        Ok(metadata)
+    }
+
+    fn note_body_tags(&self, file_id: i64) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT tag FROM tags WHERE file_id=?1 AND line IS NOT NULL ORDER BY key,tag",
+        )?;
+        Ok(stmt
+            .query_map([file_id], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     fn backlink_metrics(&self, vault: &Vault) -> Result<HashMap<String, usize>> {
@@ -4064,6 +4678,17 @@ impl IndexReader {
                 .iter_mut()
                 .find(|property| property.key.eq_ignore_ascii_case(key))
             {
+                if existing.origin == PropertyOrigin::Default {
+                    values.sort_by_key(Value::to_string);
+                    values.dedup();
+                    existing.value_type = PropertyType::List;
+                    existing.value = Some(Value::Array(values));
+                    existing.source = Some(format!("predicate:{key}"));
+                    existing.origin = PropertyOrigin::Virtual;
+                    existing.conflicted = false;
+                    existing.diagnostics.clear();
+                    continue;
+                }
                 if let Some(value) = existing.value.take() {
                     match value {
                         Value::Array(previous) => values.extend(previous),
@@ -4110,6 +4735,8 @@ impl IndexReader {
                             message: diagnostic.message.clone(),
                             block_id: diagnostic.block_id.clone(),
                             span: diagnostic.span.clone(),
+                            source: None,
+                            severity: None,
                         });
                 }
             }
@@ -4118,12 +4745,12 @@ impl IndexReader {
 
     fn formula_data(
         &self,
+        vault: &Vault,
         file_id: i64,
         note: &str,
         block_id: Option<&str>,
         properties: &[EffectiveProperty],
-        request: &QueryRequest,
-        metrics: &QueryMetrics,
+        context: &mut DerivationContext<'_>,
     ) -> Result<FormulaData> {
         let property_values = properties
             .iter()
@@ -4141,17 +4768,23 @@ impl IndexReader {
         let mut data = FormulaData {
             entity_id: block_id.unwrap_or(note).to_string(),
             properties: property_values,
-            today: request.today.clone(),
+            today: context.request.today.clone(),
             ..FormulaData::default()
         };
         data.metrics.insert(
             "backlink_count".into(),
-            FormulaValue::Number(metrics.backlinks.get(note).copied().unwrap_or(0) as f64),
+            FormulaValue::Number(context.metrics.backlinks.get(note).copied().unwrap_or(0) as f64),
         );
         data.metrics.insert(
             "in_degree".into(),
             FormulaValue::Number(
-                metrics.relations.in_degree.get(note).copied().unwrap_or(0) as f64,
+                context
+                    .metrics
+                    .relations
+                    .in_degree
+                    .get(note)
+                    .copied()
+                    .unwrap_or(0) as f64,
             ),
         );
         let diagnostic_count: i64 = self.conn.query_row(
@@ -4167,8 +4800,20 @@ impl IndexReader {
             [file_id],
             |row| row.get(0),
         )?;
-        let diagnostic_count = diagnostic_count
-            + metrics
+        let excluded_shape_count = if context.exclude_shape_diagnostics {
+            self.conn.query_row(
+                "SELECT COUNT(*) FROM metadata_diagnostics
+                 WHERE file_id=?1 AND severity IN ('warning','error')
+                   AND code LIKE 'shape_%'",
+                [file_id],
+                |row| row.get::<_, i64>(0),
+            )?
+        } else {
+            0
+        };
+        let diagnostic_count = diagnostic_count.saturating_sub(excluded_shape_count)
+            + context
+                .metrics
                 .relations
                 .diagnostics
                 .get(note)
@@ -4201,15 +4846,17 @@ impl IndexReader {
             FormulaValue::Number(data.collections.structural_children.len() as f64),
         );
 
-        for predicate in &metrics.relations.declared_predicates {
-            let incoming = metrics
+        for predicate in &context.metrics.relations.declared_predicates {
+            let incoming = context
+                .metrics
                 .relations
                 .edges
                 .iter()
                 .filter(|edge| edge.predicate == *predicate && edge.target == note)
                 .map(|edge| edge.source.clone())
                 .collect::<BTreeSet<_>>();
-            let outgoing = metrics
+            let outgoing = context
+                .metrics
                 .relations
                 .edges
                 .iter()
@@ -4279,20 +4926,23 @@ impl IndexReader {
                 FormulaValue::Number(completed as f64 / data.collections.tasks.len() as f64),
             );
         }
-        for predicate in &metrics.relations.declared_predicates {
-            let ancestors = metrics
+        for predicate in &context.metrics.relations.declared_predicates {
+            let ancestors = context
+                .metrics
                 .relations
                 .ancestors
                 .get(&(predicate.clone(), note.to_string()))
                 .cloned()
                 .unwrap_or_default();
-            let descendants = metrics
+            let descendants = context
+                .metrics
                 .relations
                 .descendants
                 .get(&(predicate.clone(), note.to_string()))
                 .cloned()
                 .unwrap_or_default();
-            let related = metrics
+            let related = context
+                .metrics
                 .relations
                 .related
                 .get(&(predicate.clone(), note.to_string()))
@@ -4324,30 +4974,46 @@ impl IndexReader {
                 nearest_references.extend(program.relation_references().nearest_properties);
             }
         }
-        self.populate_nearest(note, metrics, &nearest_references, &mut data)?;
+        self.populate_nearest(vault, note, &nearest_references, &mut data, context)?;
         Ok(data)
     }
 
     fn populate_nearest(
         &self,
+        vault: &Vault,
         note: &str,
-        metrics: &QueryMetrics,
         references: &BTreeSet<(String, String)>,
         data: &mut FormulaData,
+        context: &mut DerivationContext<'_>,
     ) -> Result<()> {
         for (predicate, key) in references {
-            if !metrics.relations.declared_predicates.contains(predicate) {
+            if !context
+                .metrics
+                .relations
+                .declared_predicates
+                .contains(predicate)
+            {
                 continue;
             }
-            let candidates = metrics
+            let visit = (note.to_string(), key.to_lowercase());
+            let candidates = context
+                .metrics
                 .relations
                 .ancestor_depths
                 .get(&(predicate.clone(), note.to_string()))
                 .cloned()
                 .unwrap_or_default();
             let mut result = crate::formula::FormulaNearest::default();
+            if !context.nearest_stack.insert(visit.clone()) {
+                result.cycle = true;
+                data.collections
+                    .nearest
+                    .insert((predicate.clone(), key.clone()), result);
+                continue;
+            }
             if candidates.len() > 10_000 {
                 result.scan_limited = true;
+                context.nearest_stack.remove(&visit);
                 data.collections
                     .nearest
                     .insert((predicate.clone(), key.clone()), result);
@@ -4397,6 +5063,7 @@ impl IndexReader {
                                     request: context.request,
                                     metrics: context.metrics,
                                     nearest_stack: &mut *context.nearest_stack,
+                                    exclude_shape_diagnostics: context.exclude_shape_diagnostics,
                                 },
                             )?;
                             let (formula_value, formula_cycle) = self.formula_property_value(
@@ -4454,24 +5121,71 @@ impl IndexReader {
             data.collections
                 .nearest
                 .insert((predicate.clone(), key.clone()), result);
+            context.nearest_stack.remove(&visit);
         }
         Ok(())
     }
 
+    fn formula_property_value(
+        &self,
+        vault: &Vault,
+        file_id: i64,
+        note: &str,
+        key: &str,
+        properties: &[EffectiveProperty],
+        context: &mut DerivationContext<'_>,
+    ) -> Result<(Option<EffectiveProperty>, bool)> {
+        let declared: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM field_rules WHERE file_id=?1
+                           AND formula IS NOT NULL AND lower(key)=lower(?2))",
+            params![file_id, key],
+            |row| row.get(0),
+        )?;
+        if !declared {
+            return Ok((None, false));
+        }
+        let data = self.formula_data(vault, file_id, note, None, properties, context)?;
+        let result = self.evaluate_formulas(file_id, &[key.to_string()], &data)?;
+        let formula_result = result.get(key);
+        let cycle = formula_result.is_some_and(|result| {
+            result
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "cycle")
+        });
+        let Some(value) = formula_result
+            .and_then(|result| formula_value_as_json(&result.value))
+            .filter(|value| !value.is_null())
+        else {
+            return Ok((None, cycle));
+        };
+        Ok((
+            Some(EffectiveProperty {
+                key: key.to_string(),
+                value_type: crate::metadata::property_type(&value),
+                value: Some(value),
+                source: Some(format!("formula:{key}")),
+                source_block_id: None,
+                origin: PropertyOrigin::Virtual,
+                axis: None,
+                inheritance_depth: 0,
+                conflicted: false,
+                diagnostics: Vec::new(),
+            }),
+            cycle,
+        ))
+    }
+
     fn add_derived_properties(
         &self,
+        vault: &Vault,
         file_id: i64,
         note: &str,
         block_id: Option<&str>,
         properties: &mut Vec<EffectiveProperty>,
         context: DerivationContext<'_>,
     ) -> Result<()> {
-        let DerivationContext {
-            registry,
-            request,
-            metrics,
-        } = context;
-        if registry.evaluation_order.is_empty() {
+        if context.registry.evaluation_order.is_empty() {
             return Ok(());
         }
         let mut engine = FormulaEngine::default();
@@ -4487,16 +5201,19 @@ impl IndexReader {
         }
         drop(stmt);
 
-        let mut data = self.formula_data(file_id, note, block_id, properties, request, metrics)?;
-        let nearest_references = registry
+        let mut context = context;
+        let mut data =
+            self.formula_data(vault, file_id, note, block_id, properties, &mut context)?;
+        let nearest_references = context
+            .registry
             .rules
             .iter()
             .filter_map(|rule| crate::formula::FormulaProgram::compile(&rule.when).ok())
             .flat_map(|program| program.relation_references().nearest_properties)
             .collect::<BTreeSet<_>>();
-        self.populate_nearest(note, metrics, &nearest_references, &mut data)?;
-        for index in &registry.evaluation_order {
-            let rule = &registry.rules[*index];
+        self.populate_nearest(vault, note, &nearest_references, &mut data, &mut context)?;
+        for index in &context.registry.evaluation_order {
+            let rule = &context.registry.rules[*index];
             let condition_id = format!("__derive_when_{}", rule.id);
             if engine.insert(condition_id.clone(), &rule.when).is_err() {
                 continue;
@@ -4528,6 +5245,8 @@ impl IndexReader {
                                     ),
                                     block_id: existing.source_block_id.clone(),
                                     span: None,
+                                    source: Some(format!("rule:{}", rule.id)),
+                                    severity: Some(crate::metadata::DiagnosticSeverity::Info),
                                 });
                             } else if existing.value.as_ref() != Some(value) {
                                 existing.value = None;
@@ -4539,6 +5258,8 @@ impl IndexReader {
                                     ),
                                     block_id: existing.source_block_id.clone(),
                                     span: None,
+                                    source: existing.source.clone(),
+                                    severity: Some(crate::metadata::DiagnosticSeverity::Error),
                                 });
                             }
                         } else {
@@ -4581,6 +5302,10 @@ impl IndexReader {
                                         ),
                                         block_id: existing.source_block_id.clone(),
                                         span: None,
+                                        source: Some(format!("rule:{}", rule.id)),
+                                        severity: Some(
+                                            crate::metadata::DiagnosticSeverity::Warning,
+                                        ),
                                     }
                                 }));
                         } else {
@@ -4605,6 +5330,10 @@ impl IndexReader {
                                         ),
                                         block_id: None,
                                         span: None,
+                                        source: Some(format!("rule:{}", rule.id)),
+                                        severity: Some(
+                                            crate::metadata::DiagnosticSeverity::Warning,
+                                        ),
                                     })
                                     .collect(),
                             });
@@ -5115,6 +5844,9 @@ impl IndexReader {
                     row.get::<_, String>(5)?,
                     row.get::<_, Option<String>>(6)?,
                     row.get::<_, Option<String>>(7)?,
+                    row.get::<_, bool>(8)?,
+                    row.get::<_, bool>(9)?,
+                    row.get::<_, bool>(10)?,
                 ))
             })?
             .map(|row| {
@@ -5195,6 +5927,7 @@ impl IndexReader {
             properties,
             diagnostics,
             task_statuses,
+            transitions: Vec::new(),
         })
     }
 
@@ -5243,7 +5976,9 @@ impl IndexReader {
             page_size: 1,
             today: today.to_string(),
         };
+        let mut nearest_stack = HashSet::new();
         self.add_derived_properties(
+            vault,
             file_id,
             path,
             match &inspector.target {
@@ -5255,19 +5990,136 @@ impl IndexReader {
                 registry: &derivations,
                 request: &request,
                 metrics: &metrics,
+                nearest_stack: &mut nearest_stack,
+                exclude_shape_diagnostics: false,
             },
         )?;
-        inspector
-            .diagnostics
-            .extend(derivations.diagnostics.into_iter().map(|diagnostic| {
-                crate::metadata::SchemaDiagnostic {
-                    code: diagnostic.code,
-                    message: diagnostic.message,
-                    schema_id: diagnostic.rule_id,
-                    key: diagnostic.property,
-                    span: None,
+        let matched_schema_ids = {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT schema_id FROM schema_matches WHERE file_id=?1 ORDER BY ordinal",
+            )?;
+            stmt.query_map([file_id], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let transition_declarations = crate::metadata::SchemaRegistry::load(vault.root())
+            .map(|registry| registry.transitions_for_matches(&matched_schema_ids))?;
+        if !transition_declarations.is_empty() {
+            let mut root_properties = self.note_properties(file_id)?;
+            self.add_virtual_relation_properties(path, &metrics.relations, &mut root_properties);
+            self.add_relation_diagnostics(path, &metrics.relations, &mut root_properties);
+            let mut transition_nearest_stack = HashSet::new();
+            self.add_derived_properties(
+                vault,
+                file_id,
+                path,
+                None,
+                &mut root_properties,
+                DerivationContext {
+                    registry: &derivations,
+                    request: &request,
+                    metrics: &metrics,
+                    nearest_stack: &mut transition_nearest_stack,
+                    exclude_shape_diagnostics: false,
+                },
+            )?;
+            let mut transition_context = DerivationContext {
+                registry: &derivations,
+                request: &request,
+                metrics: &metrics,
+                nearest_stack: &mut transition_nearest_stack,
+                exclude_shape_diagnostics: false,
+            };
+            let mut transition_data = self.formula_data(
+                vault,
+                file_id,
+                path,
+                None,
+                &root_properties,
+                &mut transition_context,
+            )?;
+            let nearest_references = transition_declarations
+                .iter()
+                .flat_map(|(_, transition)| {
+                    transition
+                        .get("edges")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|edge| edge.get("guard").and_then(Value::as_str))
+                        .filter_map(|guard| crate::formula::FormulaProgram::compile(guard).ok())
+                        .flat_map(|program| program.relation_references().nearest_properties)
+                })
+                .collect::<BTreeSet<_>>();
+            self.populate_nearest(
+                vault,
+                path,
+                &nearest_references,
+                &mut transition_data,
+                &mut transition_context,
+            )?;
+            let mut guard_engine = FormulaEngine::default();
+            for (schema_id, transition) in transition_declarations {
+                let Some(field) = transition.get("field").and_then(Value::as_str) else {
+                    continue;
+                };
+                let Some(edges) = transition.get("edges").and_then(Value::as_array) else {
+                    continue;
+                };
+                for (ordinal, edge) in edges.iter().enumerate() {
+                    let (Some(from), Some(to)) = (edge.get("from"), edge.get("to")) else {
+                        continue;
+                    };
+                    let guard = edge
+                        .get("guard")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    let (enabled, disabled_reason) = if let Some(guard) = guard.as_deref() {
+                        let formula_id = format!("__transition_guard_{ordinal}");
+                        match guard_engine.insert(formula_id.clone(), guard) {
+                            Err(error) => (false, Some(error.to_string())),
+                            Ok(()) => match guard_engine.evaluate(&formula_id, &transition_data) {
+                                Ok(result) if result.value == FormulaValue::Bool(true) => {
+                                    (true, None)
+                                }
+                                Ok(result) if result.value == FormulaValue::Bool(false) => {
+                                    (false, Some(format!("Condition is not met: {guard}")))
+                                }
+                                Ok(_) => (
+                                    false,
+                                    Some(
+                                        "Condition cannot be evaluated from the current index."
+                                            .into(),
+                                    ),
+                                ),
+                                Err(error) => (false, Some(error.to_string())),
+                            },
+                        }
+                    } else {
+                        (true, None)
+                    };
+                    let require_input = edge
+                        .get("require_input")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect();
+                    inspector
+                        .transitions
+                        .push(crate::metadata::InspectorTransition {
+                            schema_id: schema_id.clone(),
+                            field: field.to_string(),
+                            from: from.clone(),
+                            to: to.clone(),
+                            enabled,
+                            guard,
+                            disabled_reason,
+                            require_input,
+                        });
                 }
-            }));
+            }
+        }
         Ok(inspector)
     }
 
@@ -5300,7 +6152,9 @@ impl IndexReader {
             today: today.to_string(),
         };
         let derivations = crate::derivations::DerivationRegistry::load(vault.root());
+        let mut nearest_stack = HashSet::new();
         self.add_derived_properties(
+            vault,
             file_id,
             &location.path,
             Some(block_id),
@@ -5309,6 +6163,8 @@ impl IndexReader {
                 registry: &derivations,
                 request: &request,
                 metrics: &metrics,
+                nearest_stack: &mut nearest_stack,
+                exclude_shape_diagnostics: false,
             },
         )?;
         Ok(properties)
@@ -5328,17 +6184,43 @@ impl IndexReader {
             .optional()?)
     }
 
+    pub(crate) fn field_placement(&self, path: &str, key: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT r.placement FROM field_rules r JOIN files f ON f.id=r.file_id
+                 WHERE f.path=?1 AND lower(r.key)=lower(?2)",
+                params![path, key],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
     pub(crate) fn direct_property_value(
         &self,
         path: &str,
         target: &crate::metadata::PropertyTarget,
         key: &str,
     ) -> Result<Option<Value>> {
+        self.direct_property_value_with_storage(path, target, key, None)
+    }
+
+    pub(crate) fn direct_property_value_with_storage(
+        &self,
+        path: &str,
+        target: &crate::metadata::PropertyTarget,
+        key: &str,
+        storage: Option<crate::metadata::PropertyStorage>,
+    ) -> Result<Option<Value>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT p.value_type,p.value_text,p.value_num,p.value_json,p.conflict
              FROM properties p JOIN files f ON f.id=p.file_id
              WHERE f.path=?1 AND lower(p.key)=lower(?2)
                AND ((?3 IS NULL AND p.block_id IS NULL) OR p.block_id=?3)
+               AND (?4 IS NULL OR
+                    (?4=1 AND p.origin='catalog') OR
+                    (?4=0 AND p.origin!='catalog'))
              ORDER BY p.property_id",
         )?;
         let block_id = match target {
@@ -5346,17 +6228,26 @@ impl IndexReader {
             crate::metadata::PropertyTarget::Block(block_id) => Some(block_id.as_str()),
         };
         let rows = stmt
-            .query_map(params![path, key, block_id], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, Option<f64>>(2)?,
-                    row.get::<_, Option<String>>(3)?,
-                    row.get::<_, bool>(4)?,
-                ))
-            })?
+            .query_map(
+                params![
+                    path,
+                    key,
+                    block_id,
+                    storage
+                        .map(|storage| i64::from(storage == crate::metadata::PropertyStorage::App))
+                ],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<f64>>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                        row.get::<_, bool>(4)?,
+                    ))
+                },
+            )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        if rows.len() > 1 || rows.first().is_some_and(|row| row.4) {
+        if rows.len() > 1 || (storage.is_none() && rows.first().is_some_and(|row| row.4)) {
             return Err(Error::UnsafePatch(format!(
                 "property '{key}' has duplicate values in this scope"
             )));
@@ -5487,6 +6378,80 @@ impl IndexReader {
             }
         }
         Ok(out)
+    }
+
+    /// Counts notes with runtime derivation warnings. This is computed on request so
+    /// failures stay attached to their note without being copied into the durable index.
+    pub fn rule_failure_summaries(
+        &self,
+        vault: &Vault,
+        today: &str,
+    ) -> Result<Vec<crate::derivations::RuleFailureSummary>> {
+        let registry = crate::derivations::DerivationRegistry::load(vault.root());
+        if registry.rules.is_empty() {
+            return Ok(Vec::new());
+        }
+        let locations = registry
+            .rules
+            .iter()
+            .map(|rule| (rule.id.clone(), (rule.path.clone(), rule.line)))
+            .collect::<BTreeMap<_, _>>();
+        let metrics = QueryMetrics {
+            backlinks: self.backlink_metrics(vault)?,
+            relations: self.relation_metrics(vault)?,
+        };
+        let mut failures = BTreeMap::<String, BTreeSet<String>>::new();
+        let mut cursor = None;
+        loop {
+            let request = QueryRequest {
+                scope: QueryScope::Notes,
+                filters: Vec::new(),
+                formula_ids: Vec::new(),
+                cursor: cursor.clone(),
+                page_size: 1000,
+                today: today.to_string(),
+            };
+            let page = self.query_with_context(vault, &request, &metrics, &registry)?;
+            for row in page.rows {
+                let note_rules = row
+                    .properties
+                    .iter()
+                    .flat_map(|property| &property.diagnostics)
+                    .filter(|diagnostic| {
+                        diagnostic.severity == Some(crate::metadata::DiagnosticSeverity::Warning)
+                    })
+                    .filter_map(|diagnostic| diagnostic.source.as_deref())
+                    .filter_map(|source| source.strip_prefix("rule:"))
+                    .collect::<BTreeSet<_>>();
+                for rule_id in note_rules {
+                    failures
+                        .entry(rule_id.to_string())
+                        .or_default()
+                        .insert(row.note.clone());
+                }
+            }
+            let Some(next) = page.next_cursor else {
+                break;
+            };
+            if next.is_empty() || cursor.as_deref() == Some(next.as_str()) {
+                return Err(Error::InvalidQuery(
+                    "derivation summary query did not advance its cursor".into(),
+                ));
+            }
+            cursor = Some(next);
+        }
+        Ok(failures
+            .into_iter()
+            .filter_map(|(rule_id, notes)| {
+                let (path, line) = locations.get(&rule_id)?;
+                Some(crate::derivations::RuleFailureSummary {
+                    rule_id,
+                    path: path.clone(),
+                    line: *line,
+                    failed_notes: notes.len().min(u32::MAX as usize) as u32,
+                })
+            })
+            .collect())
     }
 
     /// Every tag in the vault with the number of notes carrying it, by name. Spellings
@@ -6137,7 +7102,50 @@ mod tests {
             assert_eq!(journal_size_limit, JOURNAL_SIZE_LIMIT_BYTES);
         };
         check(&idx.conn);
+        let cache_size: i64 = idx
+            .conn
+            .pragma_query_value(None, "cache_size", |row| row.get(0))
+            .unwrap();
+        assert_eq!(cache_size, INDEX_CACHE_PAGES);
         check(&idx.reader().unwrap().conn);
+    }
+
+    #[test]
+    fn a_schema_version_mismatch_drops_the_derived_index_and_rebuilds() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("index.sqlite");
+        {
+            let old = Connection::open(&path).unwrap();
+            old.execute_batch(&format!(
+                "CREATE TABLE old_layout(value TEXT); \
+                 INSERT INTO old_layout VALUES ('value'); \
+                 PRAGMA user_version={};",
+                SCHEMA_VERSION - 1
+            ))
+            .unwrap();
+        }
+
+        let (index, rebuilt) = Index::open(&path).unwrap();
+        let expected = format!(
+            "schema version {}, expected {}",
+            SCHEMA_VERSION - 1,
+            SCHEMA_VERSION
+        );
+        assert_eq!(rebuilt, Some(expected));
+        let old_table_count: i64 = index
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='old_layout'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(old_table_count, 0);
+        let version: i64 = index
+            .conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
     }
 
     #[test]
@@ -6216,6 +7224,53 @@ mod tests {
                 && property.value.as_ref().and_then(Value::as_f64) == Some(2.0)
                 && property.source_block_id.as_deref() == Some(heading.block.block_id.as_str())
         }));
+    }
+
+    #[test]
+    fn property_inspector_exposes_transition_guards_and_required_inputs() {
+        let dir = tempfile::tempdir().unwrap();
+        let schemas = dir.path().join(".notes-app/schemas");
+        fs::create_dir_all(&schemas).unwrap();
+        fs::write(
+            schemas.join("Alpha.schema.json"),
+            r#"{
+              "$id":"Alpha",
+              "x-notes":{
+                "match":[{"property":"fixture_class","equals":"value_item"}],
+                "transitions":{
+                  "field":"field_status",
+                  "edges":[
+                    {"from":"value_draft","to":"value_ready","guard":"property(\"field_owner\") != null","require_input":["field_source"]},
+                    {"from":"value_ready","to":"value_archived","guard":"backlink_count > 0"}
+                  ]
+                }
+              },
+              "properties":{"field_status":{"type":"string"}}
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("item.md"),
+            "---\nfixture_class: value_item\nfield_status: value_draft\n---\nItem.\n",
+        )
+        .unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+
+        let inspector = index
+            .reader()
+            .unwrap()
+            .property_inspector_with_context(&vault, "item.md", None, None, "2026-12-08")
+            .unwrap();
+        assert_eq!(inspector.transitions.len(), 2);
+        let first = &inspector.transitions[0];
+        assert_eq!(first.schema_id, "Alpha");
+        assert_eq!(first.field, "field_status");
+        assert!(!first.enabled);
+        assert!(first.disabled_reason.is_some());
+        assert_eq!(first.require_input, ["field_source"]);
+        assert!(!inspector.transitions[1].enabled);
     }
 
     #[test]
@@ -6913,7 +7968,14 @@ mod tests {
                 "outgoing_values":{"type":"number","x-notes":{"formula":"count(outgoing(\"relation_a\") where property(\"fixture_value\") == \"left\" or property(\"fixture_value\") == \"right\")"}},
                 "children_total":{"type":"number","x-notes":{"formula":"relational_child_count"}},
                 "children_yes":{"type":"number","x-notes":{"formula":"count(relational_children where property(\"fixture_value\") == \"yes\")"}},
-                "nearest_value":{"type":"string","x-notes":{"formula":"nearest(\"relation_a\", \"fixture_value\")"}}
+                "nearest_value":{"type":"string","x-notes":{"formula":"nearest(\"relation_a\", \"fixture_value\")"}},
+                "nearest_default":{"type":"string","x-notes":{"formula":"nearest(\"relation_a\", \"field_default\")"}},
+                "nearest_derived":{"type":"string","x-notes":{"formula":"nearest(\"relation_a\", \"field_derived\")"}},
+                "nearest_virtual":{"type":"array","items":{"type":"string"},"x-notes":{"formula":"nearest(\"relation_a\", \"inverse_a\")"}},
+                "nearest_app":{"type":"string","x-notes":{"formula":"nearest(\"relation_a\", \"field_app\")"}},
+                "field_default":{"type":"string","default":"value_seed"},
+                "field_app":{"type":"string","x-notes":{"storage":"app"}},
+                "relation_a":{"type":"array","items":{"type":"string","x-notes":{"kind":"link"}},"x-notes":{"mirror":"inverse_a"}}
               }
             }"#,
         )
@@ -6922,6 +7984,12 @@ mod tests {
         fs::write(
             dir.path().join(".notes-app/predicates.json"),
             r#"{"relation_a":{"transitive":true,"max_depth":3}}"#,
+        )
+        .unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/rules")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/rules/derive.toml"),
+            "[[derive]]\nid = 'derive_value'\nwhen = 'property(\"fixture_value\") == \"target\"'\nset = { field_derived = 'value_derived' }\n",
         )
         .unwrap();
         fs::write(
@@ -6941,7 +8009,7 @@ mod tests {
         .unwrap();
         fs::write(
             dir.path().join("Left.md"),
-            "---\nfixture_value: left\n---\n",
+            "---\nfixture_value: left\nfield_default: value_asserted\n---\n",
         )
         .unwrap();
         fs::write(
@@ -6951,8 +8019,19 @@ mod tests {
         .unwrap();
 
         let vault = Vault::open(dir.path()).unwrap();
+        let catalog_state = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(dir.path(), &catalog_state.path().join("device.json")).unwrap();
+        let note_id = catalog.ensure_note_identity("Target.md").unwrap();
+        catalog
+            .set_app_property(
+                &note_id,
+                "field_app",
+                Value::String("value_app".into()),
+                &[],
+            )
+            .unwrap();
         let (_index_dir, mut index) = index_for(&dir);
-        index.sync(&vault).unwrap();
+        index.sync_with_catalog(&vault, &catalog).unwrap();
         let page = index
             .reader()
             .unwrap()
@@ -6969,6 +8048,10 @@ mod tests {
                         "children_total".into(),
                         "children_yes".into(),
                         "nearest_value".into(),
+                        "nearest_default".into(),
+                        "nearest_derived".into(),
+                        "nearest_virtual".into(),
+                        "nearest_app".into(),
                     ],
                     cursor: None,
                     page_size: 20,
@@ -7184,19 +8267,8 @@ mod tests {
         .unwrap();
 
         let vault = Vault::open(dir.path()).unwrap();
-        let catalog_state = tempfile::tempdir().unwrap();
-        let catalog = Catalog::open(dir.path(), &catalog_state.path().join("device.json")).unwrap();
-        let note_id = catalog.ensure_note_identity("Target.md").unwrap();
-        catalog
-            .set_app_property(
-                &note_id,
-                "field_app",
-                Value::String("value_app".into()),
-                &[],
-            )
-            .unwrap();
         let (_index_dir, mut index) = index_for(&dir);
-        index.sync_with_catalog(&vault, &catalog).unwrap();
+        index.sync(&vault).unwrap();
         let page = index
             .reader()
             .unwrap()
@@ -7347,6 +8419,159 @@ mod tests {
             )
             .unwrap();
         assert_eq!(formula_diagnostics, 1);
+    }
+
+    #[test]
+    fn shape_conditions_exclude_shape_diagnostics_but_formula_counts_include_them() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/fixture.schema.json"),
+            r#"{
+              "$id":"fixture_schema",
+              "x-notes":{"match":[{"folder":"**"}],"shapes":[
+                {"requires_if":{"when":"diagnostic_count == 1","require":["field_owner"]}},
+                {"requires_if":{"when":"property(\"field_derived\") == \"value_ready\"","require":["field_source"]}},
+                {"exactly_one_of":["field_choice_a","field_choice_b"]}
+              ]},
+              "properties":{
+                "field_status":{"type":"number"},
+                "diagnostic_total":{"type":"number","x-notes":{"formula":"diagnostic_count"}}
+              }
+            }"#,
+        )
+        .unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/rules")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/rules/derive.toml"),
+            "[[derive]]\nid = 'shape_count'\nwhen = 'diagnostic_count == 1'\nset = { field_derived = 'value_ready' }\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("item.md"),
+            "---\nfield_status: value_ready\n---\nA note.\n",
+        )
+        .unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+
+        let reader = index.reader().unwrap();
+        let page = reader
+            .query(
+                &vault,
+                &QueryRequest {
+                    scope: QueryScope::Notes,
+                    filters: Vec::new(),
+                    formula_ids: vec!["diagnostic_total".into()],
+                    cursor: None,
+                    page_size: 10,
+                    today: "2026-12-07".into(),
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            page.rows[0].formulas["diagnostic_total"].value,
+            FormulaValue::Number(4.0)
+        );
+        let shape_keys = reader
+            .conn
+            .prepare(
+                "SELECT code,key FROM metadata_diagnostics
+                 WHERE code LIKE 'shape_%' ORDER BY code,key",
+            )
+            .unwrap()
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert!(shape_keys.iter().any(|(code, key)| {
+            code == "shape_requires_if" && key.as_deref() == Some("field_owner")
+        }));
+        assert!(shape_keys.iter().any(|(code, key)| {
+            code == "shape_requires_if" && key.as_deref() == Some("field_source")
+        }));
+        assert!(
+            shape_keys
+                .iter()
+                .any(|(code, _)| code == "shape_exactly_one_of")
+        );
+    }
+
+    #[test]
+    fn requires_if_shapes_read_relation_collections_and_nearest() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/fixture.schema.json"),
+            r#"{
+              "$id":"fixture_schema",
+              "x-notes":{"match":[{"folder":"**"}],"shapes":[
+                {"requires_if":{"when":"incoming_count(\"group\") > 0","require":["owner"]}},
+                {"requires_if":{"when":"count(incoming(\"group\") where property(\"status\") == \"ready\") > 0","require":["source"]}},
+                {"requires_if":{"when":"nearest(\"group\", \"status\") == \"ready\"","require":["entry"]}}
+              ]},
+              "properties":{
+                "group":{"type":"array","items":{"type":"string","x-notes":{"kind":"link"}}},
+                "status":{"type":"string"},
+                "owner":{"type":"string"},
+                "source":{"type":"string"},
+                "entry":{"type":"string"}
+              }
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            r#"{"group":{"transitive":true,"max_depth":4}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Alpha.md"),
+            "---\nstatus: ready\n---\nEntry.\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Bravo.md"),
+            "---\ngroup: \"[[Alpha]]\"\nstatus: ready\n---\nEntry.\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("item.md"),
+            "---\ngroup: \"[[Bravo]]\"\n---\nEntry.\n",
+        )
+        .unwrap();
+
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+        let reader = index.reader().unwrap();
+        let diagnostics = reader
+            .conn
+            .prepare(
+                "SELECT f.path,d.key FROM metadata_diagnostics d
+                 JOIN files f ON f.id=d.file_id
+                 WHERE d.code='shape_requires_if' ORDER BY f.path,d.key",
+            )
+            .unwrap()
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(
+            diagnostics,
+            [
+                ("Alpha.md".into(), "owner".into()),
+                ("Alpha.md".into(), "source".into()),
+                ("Bravo.md".into(), "entry".into()),
+                ("Bravo.md".into(), "owner".into()),
+                ("item.md".into(), "entry".into()),
+            ]
+        );
     }
 
     #[test]
@@ -7600,6 +8825,37 @@ mod tests {
     }
 
     #[test]
+    fn full_relation_refresh_clears_stale_rows_when_no_predicates_are_declared() {
+        let dir = sample();
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+        index
+            .conn
+            .execute(
+                "INSERT INTO relation_edges_cache(
+                   predicate,origin_key,source_path,target_path,target_text,origin,
+                   block_id,span_start,span_end
+                 ) VALUES('predicate','field','item.md','entry.md','[[entry]]','authored',NULL,NULL,NULL)",
+                [],
+            )
+            .unwrap();
+
+        let predicates = crate::predicates::PredicateRegistry::load(vault.root()).unwrap();
+        let tx = index.conn.transaction().unwrap();
+        refresh_relation_caches(&tx, &vault, &predicates, None).unwrap();
+        tx.commit().unwrap();
+
+        let cached: i64 = index
+            .conn
+            .query_row("SELECT COUNT(*) FROM relation_edges_cache", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(cached, 0);
+    }
+
+    #[test]
     fn ancestry_and_effective_property_caches_match_views_after_full_and_incremental_sync() {
         let vault_dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(vault_dir.path().join(".notes-app")).unwrap();
@@ -7619,9 +8875,53 @@ mod tests {
         .unwrap();
         fs::write(vault_dir.path().join("B.md"), "# Another\n\nbody:: two\n").unwrap();
         fs::write(vault_dir.path().join("C.md"), "# Target\n").unwrap();
+        fs::write(
+            vault_dir.path().join("D.md"),
+            "---\nedge: \"[[E]]\"\n---\nEntry.\n",
+        )
+        .unwrap();
+        fs::write(
+            vault_dir.path().join("E.md"),
+            "---\nedge: \"[[F]]\"\n---\nEntry.\n",
+        )
+        .unwrap();
+        fs::write(vault_dir.path().join("F.md"), "Entry.\n").unwrap();
         let (_index_dir, mut index) = index_for(&vault_dir);
         index.sync(&Vault::open(vault_dir.path()).unwrap()).unwrap();
         assert_query_caches_match_oracles(&index);
+        let untouched_source_edge: i64 = index
+            .conn
+            .query_row(
+                "SELECT edge_id FROM relation_edge_sources
+                  WHERE predicate='edge' AND source_path='D.md'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let untouched_cached_edge: i64 = index
+            .conn
+            .query_row(
+                "SELECT cache_id FROM relation_edges_cache
+                  WHERE predicate='edge' AND source_path='D.md'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let untouched_closure = {
+            let mut stmt = index
+                .conn
+                .prepare(
+                    "SELECT target_path,depth FROM relation_closure_cache
+                  WHERE predicate='edge' AND source_path='D.md' ORDER BY target_path",
+                )
+                .unwrap();
+            stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+        };
 
         fs::write(
             vault_dir.path().join("A.md"),
@@ -7630,6 +8930,48 @@ mod tests {
         .unwrap();
         index.sync(&Vault::open(vault_dir.path()).unwrap()).unwrap();
         assert_query_caches_match_oracles(&index);
+        assert_eq!(
+            index
+                .conn
+                .query_row(
+                    "SELECT edge_id FROM relation_edge_sources
+                      WHERE predicate='edge' AND source_path='D.md'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            untouched_source_edge,
+            "an unrelated source edge should not be rewritten"
+        );
+        assert_eq!(
+            index
+                .conn
+                .query_row(
+                    "SELECT cache_id FROM relation_edges_cache
+                      WHERE predicate='edge' AND source_path='D.md'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            untouched_cached_edge,
+            "an unrelated edge cache row should not be rewritten"
+        );
+        let current_untouched_closure = {
+            let mut stmt = index
+                .conn
+                .prepare(
+                    "SELECT target_path,depth FROM relation_closure_cache
+                  WHERE predicate='edge' AND source_path='D.md' ORDER BY target_path",
+                )
+                .unwrap();
+            stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+        };
+        assert_eq!(current_untouched_closure, untouched_closure);
 
         fs::remove_file(vault_dir.path().join("A.md")).unwrap();
         index.sync(&Vault::open(vault_dir.path()).unwrap()).unwrap();
@@ -8008,6 +9350,67 @@ mod tests {
             property.key == "field_derived" && property.source.as_deref() == Some("rule:rule_a")
         }));
         assert_eq!(fs::read_to_string(dir.path().join("A.md")).unwrap(), source);
+    }
+
+    #[test]
+    fn derivation_failures_are_note_warnings_and_summarized_once_per_note() {
+        let dir = tempfile::tempdir().unwrap();
+        let rules_dir = dir.path().join(".notes-app/rules");
+        fs::create_dir_all(&rules_dir).unwrap();
+        fs::write(
+            rules_dir.join("derive.toml"),
+            "[[derive]]\nid = 'measure_rule'\nwhen = 'property(\"field_measure\") + 1 > 2'\nset = { field_computed = 'ready', field_computed_two = 'ready' }\n",
+        )
+        .unwrap();
+        for name in ["Alpha.md", "Bravo.md"] {
+            fs::write(
+                dir.path().join(name),
+                "---\nfield_measure: text\n---\nEntry.\n",
+            )
+            .unwrap();
+        }
+        fs::write(
+            dir.path().join("item.md"),
+            "---\nfield_measure: 5\n---\nItem.\n",
+        )
+        .unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+        let reader = index.reader().unwrap();
+        let page = reader
+            .query(
+                &vault,
+                &QueryRequest {
+                    scope: QueryScope::Notes,
+                    filters: Vec::new(),
+                    formula_ids: Vec::new(),
+                    cursor: None,
+                    page_size: 10,
+                    today: "2026-12-07".into(),
+                },
+            )
+            .unwrap();
+        for path in ["Alpha.md", "Bravo.md"] {
+            let row = page.rows.iter().find(|row| row.note == path).unwrap();
+            let failed = row
+                .properties
+                .iter()
+                .find(|property| property.key == "field_computed")
+                .unwrap();
+            assert!(failed.value.is_none());
+            assert!(failed.diagnostics.iter().any(|diagnostic| {
+                diagnostic.source.as_deref() == Some("rule:measure_rule")
+                    && diagnostic.severity == Some(crate::metadata::DiagnosticSeverity::Warning)
+                    && diagnostic.message.contains("could not be evaluated")
+            }));
+        }
+        let summaries = reader.rule_failure_summaries(&vault, "2026-12-07").unwrap();
+        assert_eq!(summaries.len(), 1);
+        assert_eq!(summaries[0].rule_id, "measure_rule");
+        assert_eq!(summaries[0].path, ".notes-app/rules/derive.toml");
+        assert_eq!(summaries[0].line, 1);
+        assert_eq!(summaries[0].failed_notes, 2);
     }
 
     #[test]

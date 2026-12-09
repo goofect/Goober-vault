@@ -103,6 +103,37 @@ describe("PropertyInspector", () => {
     expect(inherited.open).toBe(false);
     expect(inherited.querySelectorAll(".property-inspector-row")).toHaveLength(6);
   });
+
+  it("shows a computed rule warning with its source and reason", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      properties: [...snapshot.properties, {
+        key: "field_computed",
+        value_type: "text",
+        value: null,
+        source: "rule:measure_rule",
+        source_block_id: null,
+        origin: "virtual",
+        inheritance_depth: 0,
+        conflicted: false,
+        diagnostics: [{
+          code: "derive_type_error",
+          message: "Rule 'measure_rule' could not be evaluated: this value is not numeric.",
+          block_id: null,
+          span: null,
+          source: "rule:measure_rule",
+          severity: "warning",
+        }],
+      }],
+    });
+    await mount();
+    const warnings = root.querySelector('[aria-label="Computed rule warnings"]')!;
+    expect(warnings.textContent).toContain("field_computed");
+    expect(warnings.textContent).toContain("rule:measure_rule");
+    expect(warnings.textContent).toContain("Warning");
+    expect(warnings.textContent).toContain("this value is not numeric");
+  });
+
   it("adds a declared field through the revision-checked patcher", async () => {
     await mount();
     const add = root.querySelector<HTMLSelectElement>('[aria-label="Add property"]')!;

@@ -14,8 +14,8 @@ use std::time::Instant;
 use notes_core::catalog::{AppPropertyState, CatalogDeviceState, CatalogSyncState};
 use notes_core::identity::DuplicateChoice;
 use notes_core::metadata::{
-    EffectiveProperty, PortableEdit, PropertyInspector, PropertyPatch, PropertyTarget,
-    SchemaOutcome, SchemaStatus,
+    EffectiveProperty, PortableEdit, PropertyInspector, PropertyMoveOutcome, PropertyMoveRequest,
+    PropertyPatch, PropertyTarget, SchemaOutcome, SchemaStatus,
 };
 use notes_core::source_offset::{SourceEdit, apply_editor_batches};
 use notes_core::storage::SyncSettings;
@@ -23,9 +23,9 @@ use notes_core::transfer::{BackupOptions, BackupReport, ImportReport};
 use notes_core::{
     Backlink, BlockMoveDestination, BlockMovePlan, BlockMovePlanSummary, BlockMoveReport, BlockRef,
     Diagnostic, EmbedSlice, EntryKind, IncompleteBlockMove, LinkSuggestion, LinkTarget,
-    NoteAnchors, NoteBlocks, NoteSource, NoteState, PropertyKey, QueryPage, QueryRequest,
-    QuerySubscription, RenameReport, RenderedNote, Revision, SaveOutcome, SessionStorage, TagCount,
-    TreeEntry, VaultEvent, VaultInfo, VaultSession,
+    NoteAnchors, NoteBlocks, NoteIdentityReview, NoteSource, NoteState, PropertyKey, QueryPage,
+    QueryRequest, QuerySubscription, RenameReport, RenderedNote, Revision, SaveOutcome,
+    SessionStorage, TagCount, TreeEntry, VaultEvent, VaultInfo, VaultSession,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -578,10 +578,27 @@ async fn vault_diagnostics(state: State<'_, AppState>) -> HostResult<Vec<Diagnos
     let session = state.session()?;
     Ok(spawn_blocking(move || session.diagnostics()).await?)
 }
+
+#[tauri::command]
+async fn note_identity_reviews(state: State<'_, AppState>) -> HostResult<Vec<NoteIdentityReview>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.note_identity_reviews()).await??)
+}
+
 #[tauri::command]
 async fn note_identity_id(path: String, state: State<'_, AppState>) -> HostResult<Option<String>> {
     let session = state.session()?;
     Ok(spawn_blocking(move || session.note_identity_id(&path)).await??)
+}
+
+#[tauri::command]
+async fn note_identity_relink(
+    from_path: String,
+    to_path: String,
+    state: State<'_, AppState>,
+) -> HostResult<String> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.relink_note_identity(&from_path, &to_path)).await??)
 }
 
 #[tauri::command]
@@ -696,6 +713,15 @@ async fn property_inspector(
 }
 
 #[tauri::command]
+async fn rule_failure_summaries(
+    today: String,
+    state: State<'_, AppState>,
+) -> HostResult<Vec<notes_core::derivations::RuleFailureSummary>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.rule_failure_summaries(&today)).await??)
+}
+
+#[tauri::command]
 async fn typed_query(request: QueryRequest, state: State<'_, AppState>) -> HostResult<QueryPage> {
     let session = state.session()?;
     Ok(spawn_blocking(move || session.query(&request)).await??)
@@ -788,7 +814,7 @@ async fn saved_view_run(
 async fn saved_view_write_back(
     request: notes_core::views::SavedViewWriteBack,
     state: State<'_, AppState>,
-) -> HostResult<notes_core::SaveOutcome> {
+) -> HostResult<notes_core::views::SavedViewWriteBackOutcome> {
     let session = state.session()?;
     Ok(spawn_blocking(move || session.saved_view_write_back(request)).await??)
 }
@@ -897,6 +923,15 @@ async fn property_demote(
         })
         .await??,
     )
+}
+
+#[tauri::command]
+async fn property_move(
+    request: PropertyMoveRequest,
+    state: State<'_, AppState>,
+) -> HostResult<PropertyMoveOutcome> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.move_property_value(request)).await??)
 }
 
 #[tauri::command]
@@ -1672,12 +1707,14 @@ pub fn run(started: Instant) {
         })
         .invoke_handler(tauri::generate_handler![
             vault_open,
-            note_identity_id,
             vault_snapshot,
             embed_load,
             tree_list,
             vault_info,
             vault_diagnostics,
+            note_identity_reviews,
+            note_identity_id,
+            note_identity_relink,
             note_render,
             note_read,
             live_open,
@@ -1689,6 +1726,7 @@ pub fn run(started: Instant) {
             note_apply_edits,
             property_effective,
             property_inspector,
+            rule_failure_summaries,
             typed_query,
             query_subscribe,
             query_unsubscribe,
@@ -1707,6 +1745,7 @@ pub fn run(started: Instant) {
             property_patch_preview,
             property_promote,
             property_demote,
+            property_move,
             task_toggle,
             block_identity_reviews,
             block_identity_relink,

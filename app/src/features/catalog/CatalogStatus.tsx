@@ -1,5 +1,12 @@
 import { createSignal, For, Show } from "solid-js";
-import { catalog, dismiss, loadDevices, relink, retireDevice, showTransfer } from "./catalog";
+import {
+  catalog,
+  dismiss,
+  loadDevices,
+  relink,
+  retireDevice,
+  showTransfer,
+} from "./catalog";
 import type { IdentityReview } from "../../host";
 
 const short = (id: string) => id.slice(0, 8);

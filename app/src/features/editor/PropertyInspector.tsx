@@ -110,6 +110,13 @@ export function PropertyInspector(props: Props) {
     if (!snapshot) return [];
     return snapshot.properties.filter((property) => !directAt(property, snapshot.target));
   };
+  const ruleFailures = () => {
+    const snapshot = data();
+    if (!snapshot) return [];
+    return snapshot.properties.flatMap((property) => property.diagnostics
+      .filter((diagnostic) => diagnostic.source?.startsWith("rule:") && diagnostic.severity === "warning")
+      .map((diagnostic) => ({ key: property.key, diagnostic })));
+  };
   const addableFields = () => {
     const snapshot = data();
     if (!snapshot) return [];
@@ -463,6 +470,22 @@ export function PropertyInspector(props: Props) {
                 <option value="">Add property</option>
                 <For each={addableFields()}>{(field) => <option value={field.key}>{field.key}</option>}</For>
               </select>
+            </Show>
+
+            <Show when={ruleFailures().length > 0}>
+              <details class="property-inspector-inherited property-inspector-computed-failures">
+                <summary>Computed rule warnings ({ruleFailures().length})</summary>
+                <ul aria-label="Computed rule warnings">
+                  <For each={ruleFailures()}>{({ key, diagnostic }) => (
+                    <li data-severity="warning">
+                      <span class="property-inspector-key">{key}</span>
+                      <span class="property-inspector-source">{diagnostic.source}</span>
+                      <span class="property-inspector-severity">Warning</span>
+                      <span>{diagnostic.message}</span>
+                    </li>
+                  )}</For>
+                </ul>
+              </details>
             </Show>
 
             <Show when={snapshot().diagnostics.length > 0}>

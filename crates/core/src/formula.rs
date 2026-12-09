@@ -761,6 +761,53 @@ impl FormulaProgram {
         collect_relation_references(&self.ast, &mut references);
         references
     }
+
+    /// Maximum number of nested relation traversals in one formula path. A `nearest`
+    /// call is one traversal whose own closure remains bounded by its predicate.
+    pub fn relation_hop_depth(&self) -> usize {
+        fn depth(expression: &Expr, current: usize) -> usize {
+            match expression {
+                Expr::Unary { rhs, .. } => depth(rhs, current),
+                Expr::Binary { lhs, rhs, .. } => depth(lhs, current).max(depth(rhs, current)),
+                Expr::Call { name, args } => {
+                    let next = if matches!(
+                        name.as_str(),
+                        "incoming_count" | "outgoing_count" | "nearest"
+                    ) {
+                        current + 1
+                    } else {
+                        current
+                    };
+                    args.iter()
+                        .map(|argument| depth(argument, next))
+                        .max()
+                        .unwrap_or(next)
+                }
+                Expr::Quantifier {
+                    collection,
+                    predicate,
+                    ..
+                } => {
+                    let next = if matches!(
+                        collection,
+                        Collection::RelationalChildren
+                            | Collection::Incoming(_)
+                            | Collection::Outgoing(_)
+                            | Collection::Ancestors(_)
+                            | Collection::Descendants(_)
+                            | Collection::Related(_)
+                    ) {
+                        current + 1
+                    } else {
+                        current
+                    };
+                    depth(predicate, next)
+                }
+                Expr::Literal(_) | Expr::Property(_) | Expr::Name(_) => current,
+            }
+        }
+        depth(&self.ast, 0)
+    }
 }
 
 /// Returns the unavailable metric name when compilation failed because a formula

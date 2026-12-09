@@ -2,4 +2,12 @@
 import type { PropertyTarget } from "./PropertyTarget";
 import type { Revision } from "./Revision";
 
-export type SavedViewWriteBack = { "action": "drop", view_id: string, note_path: string, base: Revision, target: PropertyTarget, value: unknown, } | { "action": "connect", view_id: string, source_path: string, target_path: string, base: Revision, target: PropertyTarget, predicate: string, };
+export type SavedViewWriteBack = { "action": "drop", view_id: string, note_path: string, base: Revision, target: PropertyTarget, value: unknown, } | { "action": "connect", view_id: string, source_path: string, target_path: string, base: Revision, target: PropertyTarget, predicate: string,
+/**
+ * The one-value relation the caller saw and confirmed replacing (D63).
+ */
+replace_of: unknown | null,
+/**
+ * Catalog heads returned with `confirmation_required` for app storage.
+ */
+replace_app_revision: Array<string> | null, };
