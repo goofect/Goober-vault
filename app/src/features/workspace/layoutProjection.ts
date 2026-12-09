@@ -1,0 +1,296 @@
+import { Orientation, type SerializedDockview, type SerializedGridObject } from "dockview";
+import type { LayoutChild, LayoutDiagnostic, LayoutDocument, LayoutNode, LayoutPanelEntry } from "../../host";
+import { normalizeWeights } from "./splitWeights";
+
+type GroupState = { id: string; views: string[]; activeView?: string };
+type ProjectedChild = { node: LayoutNode; weight: number; path: string };
+
+export type LayoutProjection =
+  | { ok: true; layout: SerializedDockview; diagnostics: LayoutDiagnostic[] }
+  | { ok: false; diagnostic: LayoutDiagnostic };
+
+type ProjectionContext = {
+  layoutId: string;
+  width: number;
+  height: number;
+  activeTabs: Readonly<Record<string, string>>;
+  panels: SerializedDockview["panels"];
+  panelIds: Set<string>;
+  reservedPanelIds: Set<string>;
+  groupIds: Set<string>;
+  diagnostics: LayoutDiagnostic[];
+  nextPlaceholderId: number;
+};
+
+const panelKinds = new Set(["note", "record", "list", "table", "view", "canvas"]);
+
+function diagnostic(path: string, code: string, message: string): LayoutDiagnostic {
+  return { path, code, message };
+}
+
+function isDiagnostic(value: SerializedGridObject<GroupState> | LayoutDiagnostic): value is LayoutDiagnostic {
+  return "code" in value && "path" in value;
+}
+
+function weightsFor(children: LayoutChild[], path: string):
+  | { ok: true; weights: number[] }
+  | { ok: false; diagnostic: LayoutDiagnostic } {
+  if (children.length === 0) {
+    return { ok: false, diagnostic: diagnostic(path, "layout_split_empty", "A split without children cannot be displayed.") };
+  }
+  if (children.length === 1) return { ok: true, weights: [1] };
+
+  const missing = children.filter((child) => child.weight === null).length;
+  if (missing === children.length) {
+    return { ok: true, weights: children.map(() => 1 / children.length) };
+  }
+  if (missing > 0) {
+    return {
+      ok: false,
+      diagnostic: diagnostic(
+        path,
+        "layout_weight_decision_required",
+        "This split mixes valid and invalid weights; the app needs a weight rule before it can restore the layout.",
+      ),
+    };
+  }
+
+  const values = children.map((child) => child.weight);
+  if (values.some((weight) => typeof weight !== "number" || !Number.isFinite(weight) || weight <= 0)) {
+    return {
+      ok: false,
+      diagnostic: diagnostic(path, "layout_weight_invalid", "Split weights must be positive finite numbers."),
+    };
+  }
+  return { ok: true, weights: normalizeWeights(values as number[]) };
+}
+
+function flattenedChildren(
+  direction: "row" | "column",
+  children: { weight: number | null; node: LayoutNode }[],
+  path: string,
+): { ok: true; children: ProjectedChild[] } | { ok: false; diagnostic: LayoutDiagnostic } {
+  const normalized = weightsFor(children, `${path}/children`);
+  if (!normalized.ok) return normalized;
+
+  const result: ProjectedChild[] = [];
+  for (const [index, child] of children.entries()) {
+    const childPath = `${path}/children/${index}`;
+    const weight = normalized.weights[index];
+    if (child.node.node_type === "split" && child.node.direction === direction) {
+      const nested = flattenedChildren(direction, child.node.children, childPath);
+      if (!nested.ok) return nested;
+      for (const grandchild of nested.children) {
+        result.push({ ...grandchild, weight: weight * grandchild.weight });
+      }
+    } else {
+      result.push({ node: child.node, weight, path: childPath });
+    }
+  }
+  return { ok: true, children: result };
+}
+
+function uniqueId(context: ProjectionContext, requested: string, groups: boolean): string {
+  const used = groups ? context.groupIds : context.panelIds;
+  let result = requested;
+  let suffix = 1;
+  while (used.has(result)) {
+    result = `${requested}_${suffix}`;
+    suffix += 1;
+  }
+  used.add(result);
+  return result;
+}
+
+function collectPanelIds(node: LayoutNode, ids: Set<string>) {
+  if (node.node_type === "tabs") {
+    for (const panel of node.panels) {
+      if (panel.entry_type === "panel") ids.add(panel.id);
+    }
+  } else if (node.node_type === "split") {
+    for (const child of node.children) collectPanelIds(child.node, ids);
+  }
+}
+
+function placeholderPanel(
+  context: ProjectionContext,
+  path: string,
+  title: string,
+  message: string,
+  raw: unknown,
+  code: string,
+): string {
+  let id = `layout_placeholder_${context.nextPlaceholderId++}`;
+  while (context.panelIds.has(id) || context.reservedPanelIds.has(id)) {
+    id = `layout_placeholder_${context.nextPlaceholderId++}`;
+  }
+  context.panelIds.add(id);
+  context.panels[id] = {
+    id,
+    contentComponent: "layout-placeholder",
+    title,
+    params: { layoutId: context.layoutId, message, raw },
+  };
+  context.diagnostics.push(diagnostic(path, code, message));
+  return id;
+}
+
+function panelId(context: ProjectionContext, panel: LayoutPanelEntry, path: string): string {
+  if (panel.entry_type === "placeholder") {
+    return placeholderPanel(
+      context,
+      path,
+      panel.name ?? panel.id ?? "Unavailable panel",
+      panel.message,
+      panel.raw,
+      "layout_panel_placeholder",
+    );
+  }
+
+  if (context.panelIds.has(panel.id)) {
+    return placeholderPanel(
+      context,
+      path,
+      panel.name,
+      "This panel ID appears more than once in the layout.",
+      panel.raw,
+      "layout_panel_id_duplicate",
+    );
+  }
+  if (!panelKinds.has(panel.kind)) {
+    return placeholderPanel(
+      context,
+      path,
+      panel.name,
+      `Panel kind '${panel.kind}' is not supported by this app version.`,
+      panel.raw,
+      "layout_panel_kind_unknown",
+    );
+  }
+
+  context.panelIds.add(panel.id);
+  context.panels[panel.id] = {
+    id: panel.id,
+    contentComponent: panel.kind,
+    title: panel.name,
+    params: {
+      layoutId: context.layoutId,
+      panelId: panel.id,
+      source: panel.source,
+      scope: panel.scope,
+    },
+  };
+  return panel.id;
+}
+
+function groupLeaf(
+  context: ProjectionContext,
+  nodeId: string | null,
+  entries: LayoutPanelEntry[],
+  path: string,
+  size: number,
+): SerializedGridObject<GroupState> {
+  const requestedId = nodeId ?? `layout_placeholder_group_${context.nextPlaceholderId++}`;
+  const id = uniqueId(context, requestedId, true);
+  const views = entries.map((entry, index) => panelId(context, entry, `${path}/panels/${index}`));
+  const preferredActive = context.activeTabs[requestedId];
+  const activeView = preferredActive && views.includes(preferredActive) ? preferredActive : views[0];
+  return {
+    type: "leaf",
+    size,
+    data: { id, views, ...(activeView ? { activeView } : {}) },
+  };
+}
+
+function projectedNode(
+  context: ProjectionContext,
+  node: LayoutNode,
+  path: string,
+  size: number,
+): SerializedGridObject<GroupState> | LayoutDiagnostic {
+  if (node.node_type === "tabs") return groupLeaf(context, node.id, node.panels, path, size);
+  if (node.node_type === "placeholder") {
+    const id = placeholderPanel(
+      context,
+      path,
+      node.type_name ?? "Unavailable layout node",
+      node.message,
+      node.raw,
+      "layout_node_placeholder",
+    );
+    return {
+      type: "leaf",
+      size,
+      data: { id: uniqueId(context, `layout_placeholder_group_${context.nextPlaceholderId++}`, true), views: [id], activeView: id },
+    };
+  }
+
+  const children = flattenedChildren(node.direction, node.children, path);
+  if (!children.ok) return children.diagnostic;
+  const axisSize = node.direction === "row" ? context.width : context.height;
+  const projected = children.children.map((child) => {
+    const childSize = axisSize * child.weight;
+    return projectedNode(context, child.node, child.path, childSize);
+  });
+  const failed = projected.find(isDiagnostic);
+  if (failed) return failed;
+  return { type: "branch", size, data: projected as SerializedGridObject<GroupState>[] };
+}
+
+/** Converts a parsed D81 layout tree to Dockview's pixel-sized runtime tree. */
+export function projectLayoutToDockview(
+  document: LayoutDocument,
+  width: number,
+  height: number,
+  activeTabs: Readonly<Record<string, string>> = {},
+): LayoutProjection {
+  if (!Number.isFinite(width) || width < 0 || !Number.isFinite(height) || height < 0) {
+    return {
+      ok: false,
+      diagnostic: diagnostic("/root", "layout_size_invalid", "Workspace dimensions must be finite and non-negative."),
+    };
+  }
+
+  const context: ProjectionContext = {
+    layoutId: document.spec.id,
+    width,
+    height,
+    activeTabs,
+    panels: {},
+    panelIds: new Set(),
+    reservedPanelIds: new Set(),
+    groupIds: new Set(),
+    diagnostics: [...document.diagnostics],
+    nextPlaceholderId: 1,
+  };
+  const rootNode = document.spec.root;
+  collectPanelIds(rootNode, context.reservedPanelIds);
+  let orientation = Orientation.HORIZONTAL;
+  let root: SerializedGridObject<GroupState>;
+
+  if (rootNode.node_type === "split") {
+    orientation = rootNode.direction === "row" ? Orientation.HORIZONTAL : Orientation.VERTICAL;
+    const children = flattenedChildren(rootNode.direction, rootNode.children, "/root");
+    if (!children.ok) return { ok: false, diagnostic: children.diagnostic };
+    const axisSize = rootNode.direction === "row" ? width : height;
+    const crossSize = rootNode.direction === "row" ? height : width;
+    const projected = children.children.map((child) =>
+      projectedNode(context, child.node, child.path, axisSize * child.weight));
+    const failed = projected.find(isDiagnostic);
+    if (failed) return { ok: false, diagnostic: failed };
+    root = { type: "branch", size: crossSize, data: projected as SerializedGridObject<GroupState>[] };
+  } else {
+    const projectedRoot = projectedNode(context, rootNode, "/root", width);
+    if (isDiagnostic(projectedRoot)) return { ok: false, diagnostic: projectedRoot };
+    root = projectedRoot;
+  }
+
+  return {
+    ok: true,
+    layout: {
+      grid: { root, width, height, orientation },
+      panels: context.panels,
+    },
+    diagnostics: context.diagnostics,
+  };
+}
