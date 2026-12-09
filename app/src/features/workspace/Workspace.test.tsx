@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { LayoutDocument } from "../../host";
 
 const hostMock = vi.hoisted(() => ({ workspaceStateRead: vi.fn(), workspaceStateWrite: vi.fn() }));
 const dock = vi.hoisted(() => ({ createDockview: vi.fn(), resizeCallback: undefined as ResizeObserverCallback | undefined, api: undefined as any, componentFactory: undefined as unknown, containerSize: { width: 0, height: 0 }, workspaceElement: undefined as HTMLElement | undefined }));
 
-vi.mock("dockview", () => ({ createDockview: (...args: unknown[]) => dock.createDockview(...args) }));
+vi.mock("dockview", () => ({
+  createDockview: (...args: unknown[]) => dock.createDockview(...args),
+  Orientation: { HORIZONTAL: "HORIZONTAL", VERTICAL: "VERTICAL" },
+}));
 vi.mock("../../host", () => ({
   host: hostMock,
   errorText: (error: unknown) => String((error as { message?: unknown })?.message ?? error),
@@ -44,6 +48,16 @@ function makeDock() {
   };
   const group = { api: groupApi, get width() { return fileWidth; } };
   const api = {
+    fromJSON: vi.fn(),
+    toJSON: vi.fn(() => ({
+      grid: {
+        root: { type: "leaf", size: 600, data: { id: "fallback-group", views: [] } },
+        width: 1000,
+        height: 600,
+        orientation: "HORIZONTAL",
+      },
+      panels: {},
+    })),
     addPanel: vi.fn((options: { id: string; component: string }) => {
       const panel = { ...options, group };
       panels.set(options.id, panel);
@@ -76,11 +90,38 @@ function mount(width: number, height: number) {
   dispose = render(() => <Workspace />, root);
 }
 
+function declaredLayout(name: string): LayoutDocument {
+  return {
+    spec: {
+      format: 1,
+      id: "alpha",
+      name,
+      root: {
+        node_type: "tabs",
+        id: "root",
+        panels: [{
+          entry_type: "panel",
+          id: "panel-note",
+          name,
+          kind: "note",
+          source: "focus",
+          scope: "follows_focus",
+          raw: {},
+        }],
+      },
+    },
+    hash: `${name}-hash`,
+    read_only: false,
+    diagnostics: [],
+    raw: {},
+  };
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
   restoreSidebarState(280, false);
-  setState({ info: null, vaultKey: null, readOnly: false, error: null });
+  setState({ info: null, vaultKey: null, readOnly: false, error: null, layoutRegistry: null, activeLayoutId: null });
   hostMock.workspaceStateRead.mockResolvedValue({ format_version: 1, sidebar_width: 280, sidebar_hidden: false });
   hostMock.workspaceStateWrite.mockResolvedValue({ format_version: 1, sidebar_width: 280, sidebar_hidden: false });
   dock.resizeCallback = undefined;
@@ -259,5 +300,32 @@ describe("fallback workspace", () => {
     toggleSidebar();
     await new Promise((resolve) => setTimeout(resolve, 250));
     expect(hostMock.workspaceStateWrite).not.toHaveBeenCalled();
+  });
+
+  it("projects the selected registry layout, reloads a refreshed document, and returns to fallback", async () => {
+    const first = declaredLayout("Alpha");
+    setState({
+      vaultKey: "Alpha",
+      readOnly: false,
+      activeLayoutId: first.spec.id,
+      layoutRegistry: { layouts: [first], diagnostics: [] },
+    });
+    mount(1000, 600);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(dock.api.fromJSON).toHaveBeenCalledTimes(1);
+    expect(dock.api.fromJSON.mock.calls[0][0].panels["panel-note"].title).toBe("Alpha");
+    expect(dock.api.fromJSON.mock.calls[0][0].panels["panel-note"].contentComponent).toBe("note");
+
+    const edited = declaredLayout("Bravo");
+    setState("layoutRegistry", { layouts: [edited], diagnostics: [] });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(dock.api.fromJSON).toHaveBeenCalledTimes(2);
+    expect(dock.api.fromJSON.mock.calls[1][0].panels["panel-note"].title).toBe("Bravo");
+
+    setState("activeLayoutId", null);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(dock.api.fromJSON).toHaveBeenCalledTimes(3);
+    expect(dock.api.fromJSON.mock.calls[2][0].panels).toEqual({});
   });
 });

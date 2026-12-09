@@ -34,6 +34,8 @@ interface State {
   indexVersion: number;
   /** Current declared layout files, refreshed after watcher events. */
   layoutRegistry: LayoutRegistry | null;
+  /** Layout selected for this running workspace; empty selects the code fallback. */
+  activeLayoutId: string | null;
   /** What the sidebar lists when no search is typed. */
   sidebarView: "files" | "tags";
   /** The vault is open read-only: no local folder can hold its stores (D66). */
@@ -57,6 +59,7 @@ export const [state, setState] = createStore<State>({
   metrics: null,
   indexVersion: 0,
   layoutRegistry: null,
+  activeLayoutId: null,
   sidebarView: "files",
   readOnly: false,
 });
@@ -186,7 +189,7 @@ export async function openFolder(path: string) {
     const opened = await openAnswering(path);
     if (!opened) return;
     const { info, vaultKey, readOnly } = opened;
-    setState({ vaultKey, readOnly, layoutRegistry: null });
+    setState({ vaultKey, readOnly, layoutRegistry: null, activeLayoutId: null });
     await refreshVaultSnapshot();
     await refreshLayouts();
     void vaultLifecycle().opened(info.root).catch(showError);
