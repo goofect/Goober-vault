@@ -147,6 +147,32 @@ export async function chooseDataFolder() {
   }
 }
 
+/** Recovers an invalid synced identity only after an explicit confirmation (D77). */
+export async function backupAndRecreateVaultIdentity() {
+  const root = state.info?.root;
+  const identityIssue = state.diagnostics.find((issue) => issue.kind === "invalid_vault_identity");
+  if (!root || !state.readOnly || !identityIssue) return;
+  const confirmed = await host.askYesNo(
+    "This will preserve any current vault.json as a backup and write a new vault ID. Drafts and other per-vault state under the old ID will not reattach. Continue?",
+    "Back up and recreate vault identity",
+  );
+  if (!confirmed) return;
+  try {
+    const backup = await host.vaultIdentityRecreate();
+    await openFolder(root);
+    if (!state.error) {
+      setState(
+        "notice",
+        backup
+          ? `Vault identity recreated. The previous file is backed up at ${backup}.`
+          : "Vault identity recreated. The previous ID's per-vault state will not reattach.",
+      );
+    }
+  } catch (e) {
+    setState("error", errorText(e));
+  }
+}
+
 export async function openFolder(path: string) {
   setState({ opening: true, error: null, notice: null });
   try {

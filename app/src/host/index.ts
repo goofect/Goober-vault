@@ -68,6 +68,8 @@ export const host = {
   /** Remembers a local folder for this device's stores; refused inside `vault` (D66). */
   /** Rescans the open vault's files; Refresh in a read-only vault (D69). */
   vaultRefresh: () => invoke<void>("vault_refresh"),
+  /** Explicitly backs up a bad vault.json and assigns a new ID (D77). */
+  vaultIdentityRecreate: () => invoke<string | null>("vault_identity_recreate", { generation }),
   indexLocationSet: (path: string, vault?: string) =>
     invoke<void>("index_location_set", { path, vault: vault ?? null }),
   /** Opens a vault. `readOnly` opens it with an in-memory index and nothing written, for

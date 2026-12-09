@@ -34,10 +34,10 @@ pub(crate) struct Identity {
     pub key: String,
 }
 
-/// A temporary key for an in-memory D66 index when a read-only vault has no usable ID.
-pub(crate) fn path_key(root: &Path) -> String {
-    let hash = blake3::hash(root.to_string_lossy().as_bytes()).to_hex();
-    hash[..16].to_string()
+/// A session-only vault ID for a read-only open when `vault.json` has no usable ID.
+/// It is random, is never persisted, and is never used to name device-local stores.
+pub(crate) fn in_memory_vault_id() -> String {
+    new_id()
 }
 
 fn identity_path(root: &Path) -> PathBuf {
@@ -54,6 +54,77 @@ fn valid_id(id: &str) -> bool {
 
 fn new_id() -> String {
     uuid::Uuid::new_v4().simple().to_string()
+}
+
+/// Backs up an invalid identity file, then creates a fresh vault ID after explicit user
+/// approval. A valid ID that appeared after the read-only session opened is never replaced.
+/// Returns the new ID and the backup path, if a bad file existed.
+pub(crate) fn backup_and_recreate(root: &Path) -> Result<(String, Option<PathBuf>)> {
+    let path = identity_path(root);
+    let original = match std::fs::read(&path) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(source) => return Err(Error::Io { path, source }),
+    };
+    if original.as_ref().is_some_and(|bytes| {
+        serde_json::from_slice::<serde_json::Value>(bytes)
+            .ok()
+            .and_then(|value| {
+                value
+                    .get("vault_id")
+                    .and_then(|id| id.as_str())
+                    .map(str::to_string)
+            })
+            .is_some_and(|id| valid_id(&id))
+    }) {
+        return Err(Error::InvalidVaultIdentity(
+            "a valid vault ID now exists; reopen the vault to use it".into(),
+        ));
+    }
+
+    let backup = if let Some(original) = original {
+        let backup = path.with_file_name(format!(
+            "{VAULT_FILE}.invalid.{}.bak",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::rename(&path, &backup).map_err(|source| Error::Io {
+            path: path.clone(),
+            source,
+        })?;
+        let moved = std::fs::read(&backup).map_err(|source| Error::Io {
+            path: backup.clone(),
+            source,
+        })?;
+        if moved != original
+            || serde_json::from_slice::<serde_json::Value>(&moved)
+                .ok()
+                .and_then(|value| {
+                    value
+                        .get("vault_id")
+                        .and_then(|id| id.as_str())
+                        .map(str::to_string)
+                })
+                .is_some_and(|id| valid_id(&id))
+        {
+            // Restore only if the destination is still empty; never replace a concurrent edit.
+            if !path.exists() {
+                let _ = std::fs::rename(&backup, &path);
+            }
+            return Err(Error::InvalidVaultIdentity(
+                "the vault identity changed during recovery; reopen the vault and review it".into(),
+            ));
+        }
+        Some(backup)
+    } else {
+        None
+    };
+
+    let id = new_id();
+    write_file(&path, &document(&id), false).map_err(|source| Error::Io {
+        path: path.clone(),
+        source,
+    })?;
+    Ok((id, backup))
 }
 
 fn document(id: &str) -> Vec<u8> {
@@ -87,6 +158,17 @@ pub(crate) fn read_vault_id(root: &Path) -> Result<Option<String>> {
             "{} must hold {{ \"vault_id\": \"<letters, digits, - or _>\" }}",
             path.display()
         ))),
+    }
+}
+
+/// Whether a writable open must stop and fall back to the D66 read-only session because
+/// the synced identity could not be read or created. Other I/O failures keep their usual
+/// error path, and duplicate IDs still require the person's answer.
+pub(crate) fn should_open_read_only(error: &Error, root: &Path) -> bool {
+    match error {
+        Error::InvalidVaultIdentity(_) => true,
+        Error::Io { path, .. } => path == &identity_path(root),
+        _ => false,
     }
 }
 
@@ -263,6 +345,38 @@ mod tests {
             std::fs::read_to_string(&file).unwrap(),
             r#"{ "vault_id": "../escape" }"#
         );
+    }
+
+    #[test]
+    fn in_memory_vault_ids_are_fresh_and_valid() {
+        let first = in_memory_vault_id();
+        let second = in_memory_vault_id();
+        assert!(valid_id(&first));
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn backup_and_recreate_preserves_the_invalid_file_before_writing_a_new_id() {
+        let vault = tempfile::tempdir().unwrap();
+        let file = identity_path(vault.path());
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let contents = b"{ invalid identity";
+        std::fs::write(&file, contents).unwrap();
+
+        let (id, backup) = backup_and_recreate(vault.path()).unwrap();
+        let backup = backup.expect("invalid identity gets a backup");
+        assert_eq!(std::fs::read(backup).unwrap(), contents);
+        assert_eq!(read_vault_id(vault.path()).unwrap(), Some(id));
+    }
+
+    #[test]
+    fn backup_and_recreate_refuses_to_replace_a_valid_identity() {
+        let vault = tempfile::tempdir().unwrap();
+        let current = read_or_mint(vault.path()).unwrap().key;
+        let before = std::fs::read(identity_path(vault.path())).unwrap();
+        assert!(backup_and_recreate(vault.path()).is_err());
+        assert_eq!(read_vault_id(vault.path()).unwrap(), Some(current));
+        assert_eq!(std::fs::read(identity_path(vault.path())).unwrap(), before);
     }
 
     #[test]
