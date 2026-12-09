@@ -1,0 +1,119 @@
+// @vitest-environment jsdom
+import { render } from "solid-js/web";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { QueryRow, SavedViewEdge, SavedViewSpec } from "../../host";
+import { QueryTree } from "./QueryTree";
+
+const view: Pick<SavedViewSpec, "name" | "fields" | "tree"> & {
+  tree: NonNullable<SavedViewSpec["tree"]>;
+} = {
+  name: "Declared tree",
+  fields: ["status"],
+  tree: { predicate: "owner", direction: "down", depth: 4 },
+};
+
+const row = (note: string): QueryRow => ({
+  entity_id: note,
+  note,
+  block_id: null,
+  kind: null,
+  properties: [],
+  formulas: {},
+});
+
+const edge = (source: string, target: string): SavedViewEdge => ({
+  predicate: "owner",
+  source,
+  target,
+  origins: ["authored"],
+});
+
+let root: HTMLDivElement;
+let dispose: (() => void) | undefined;
+const originalRect = HTMLElement.prototype.getBoundingClientRect;
+const clientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+const clientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+
+beforeEach(() => {
+  const rect = {
+    x: 0, y: 0, top: 0, left: 0, right: 720, bottom: 240, width: 720, height: 240,
+    toJSON() {},
+  };
+  HTMLElement.prototype.getBoundingClientRect = () => rect as DOMRect;
+  Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 240 });
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 720 });
+  root = document.createElement("div");
+  document.body.append(root);
+});
+
+afterEach(() => {
+  dispose?.();
+  dispose = undefined;
+  root.remove();
+  HTMLElement.prototype.getBoundingClientRect = originalRect;
+  if (clientHeight) Object.defineProperty(HTMLElement.prototype, "clientHeight", clientHeight);
+  else Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
+  if (clientWidth) Object.defineProperty(HTMLElement.prototype, "clientWidth", clientWidth);
+  else Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
+});
+
+describe("QueryTree", () => {
+  it("renders the focused root and reachable rows with levels and cycle protection", async () => {
+    const rows = [row("entry.md"), row("item.md"), row("group.md")];
+    const edges = [edge("entry.md", "item.md"), edge("item.md", "group.md"), edge("group.md", "entry.md")];
+    dispose = render(() => <QueryTree view={view} rows={rows} edges={edges} focusedNote="entry.md" />, root);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const tree = root.querySelector<HTMLElement>("[role='tree']")!;
+    const nodes = [...root.querySelectorAll<HTMLElement>("[role='treeitem']")];
+    expect(tree.getAttribute("aria-label")).toBe("Declared tree");
+    expect(nodes.map((node) => node.getAttribute("aria-level"))).toEqual(["1", "2", "3"]);
+    expect(nodes.map((node) => node.textContent?.includes(".md"))).toEqual([true, true, true]);
+    expect(nodes[0].getAttribute("aria-setsize")).toBe("1");
+    expect(nodes[1].getAttribute("aria-setsize")).toBe("1");
+    expect(nodes[0].getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("reverses declared up edges and navigates and collapses with the keyboard", async () => {
+    const upView = { ...view, tree: { ...view.tree, direction: "up" } };
+    const rows = [row("entry.md"), row("item.md"), row("group.md")];
+    const edges = [edge("item.md", "entry.md"), edge("group.md", "item.md")];
+    const open = vi.fn();
+    dispose = render(() => (
+      <QueryTree view={upView} rows={rows} edges={edges} focusedNote="entry.md" onOpenEntry={open} />
+    ), root);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const tree = root.querySelector<HTMLElement>("[role='tree']")!;
+    const key = (name: string) => tree.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true }));
+    const active = () => document.getElementById(tree.getAttribute("aria-activedescendant") ?? "");
+    key("ArrowDown");
+    expect(active()?.getAttribute("aria-label")).toContain("item.md");
+    key("Enter");
+    expect(open).toHaveBeenCalledWith(rows[1]);
+    key("ArrowLeft");
+    expect(active()?.getAttribute("aria-expanded")).toBe("false");
+    key("ArrowLeft");
+    expect(active()?.getAttribute("aria-label")).toContain("entry.md");
+    key("ArrowLeft");
+    expect(active()?.getAttribute("aria-expanded")).toBe("false");
+    expect(root.querySelectorAll("[role='treeitem']")).toHaveLength(1);
+  });
+
+  it("keeps DOM items bounded for a large set of direct children", async () => {
+    const largeView = { ...view, tree: { ...view.tree, depth: 1 } };
+    const rows = Array.from({ length: 10_001 }, (_, index) => row(index === 0 ? "entry.md" : `item-${index}.md`));
+    const edges = rows.slice(1).map((child) => edge("entry.md", child.note));
+    dispose = render(() => <QueryTree view={largeView} rows={rows} edges={edges} focusedNote="entry.md" />, root);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const canvas = root.querySelector<HTMLElement>(".query-tree-canvas")!;
+    expect(parseFloat(canvas.style.height)).toBeGreaterThan(10_001 * 40);
+    expect(root.querySelectorAll("[role='treeitem']").length).toBeLessThan(100);
+  });
+
+  it("announces when the focused note is missing from the view result", () => {
+    dispose = render(() => <QueryTree view={view} rows={[]} edges={[]} focusedNote="entry.md" />, root);
+    expect(root.querySelector("[role='status']")?.textContent).toBe("The focused note is not in this view.");
+  });
+});
