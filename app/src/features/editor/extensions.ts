@@ -13,6 +13,9 @@ import { type EmbedContent, type ImageSource, livePreview, previewHooks, reveali
 import { obsidianMarkdown } from "./markdownSyntax";
 import type { SourceEdit } from "../../host/types";
 import { fromSession } from "./session";
+import { linkSpanAt } from "./linkTarget";
+import { linkHoverPreview } from "./linkHoverPreview";
+export { linkAt } from "./linkTarget";
 
 /** Marks transactions that load text from disk, so they are not counted as edits. */
 export const fromDisk = Annotation.define<boolean>();
@@ -63,9 +66,6 @@ export interface EditorHooks {
   /** The Rust HTML sanitiser; without it, note HTML shows as text. */
   sanitize?: Sanitize;
 }
-
-const WIKILINK = /!?\[\[([^\[\]|]+)(?:\|[^\[\]]*)?\]\]/g;
-const MD_LINK = /!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g;
 
 /** CodeMirror owns its component selectors; semantic values arrive through root tokens. */
 const semanticEditorTheme = EditorView.theme({
@@ -149,22 +149,6 @@ const semanticEditorTheme = EditorView.theme({
   ".cm-completionMatchedText": { textDecoration: "none", fontWeight: "600" },
 });
 
-/** The link whose source covers `offset` in one line of text, if any. */
-export function linkAt(line: string, offset: number): string | null {
-  return linkSpanAt(line, offset)?.target ?? null;
-}
-
-/** The link covering `offset`, with its start and end offsets in the line. */
-function linkSpanAt(line: string, offset: number): { target: string; from: number; to: number } | null {
-  for (const re of [WIKILINK, MD_LINK]) {
-    for (const m of line.matchAll(re)) {
-      const to = m.index + m[0].length;
-      if (offset >= m.index && offset <= to) return { target: m[1].trim(), from: m.index, to };
-    }
-  }
-  return null;
-}
-
 const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.platform);
 
 /** Follows the link at `pos`, if there is one. Unless `always`, a link whose syntax is
@@ -219,6 +203,7 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
       sanitize: hooks.sanitize,
     }),
     livePreview(),
+    linkHoverPreview,
     blockPreview(),
     hooks.suggest ? suggestions(hooks.suggest) : [],
     search({ top: true }),

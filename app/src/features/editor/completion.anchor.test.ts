@@ -67,4 +67,36 @@ describe("completion popover positioning", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("uses the fallback if the shared anchor scope list is unsupported", async () => {
+    const supports = vi.fn((feature: string) => !feature.includes("anchor-scope:"));
+    vi.stubGlobal("CSS", { supports });
+    const parent = document.createElement("div");
+    document.body.append(parent);
+    const view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: "[[it",
+        selection: { anchor: 4 },
+        extensions: [suggestions({
+          notes: async () => [{ path: "item.md", title: "item", alias: null }],
+          anchors: async () => ({ headings: [], blocks: [] }),
+          tags: async () => [],
+        })],
+      }),
+    });
+
+    try {
+      expect(startCompletion(view)).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      const popover = parent.querySelector(".cm-tooltip-autocomplete");
+      expect(popover?.classList.contains("cm-completion-rect-fallback")).toBe(true);
+      expect(supports).toHaveBeenCalledWith("anchor-scope: --completion-caret, --link-preview-target");
+    } finally {
+      view.destroy();
+      parent.remove();
+      vi.unstubAllGlobals();
+    }
+  });
 });
