@@ -101,6 +101,24 @@
 .property-inspector-control,
 .property-inspector-add { @apply min-w-0 px-2 bg-bg-raised border border-line rounded-md text-fg font-ui; min-height: var(--button-height); }
 .property-inspector-control[type="checkbox"] { @apply justify-self-start; accent-color: var(--accent); }
+.property-inspector-list-editor { @apply grid gap-1; min-width: 0; }
+.property-inspector-list-editor > .property-inspector-control,
+.property-inspector-list-editor > .property-inspector-link-picker { width: 100%; }
+.property-inspector-list-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.25rem; min-width: 0; }
+.property-inspector-list-item > .property-inspector-link-picker { min-width: 0; }
+.property-inspector-remove-item { @apply px-2 bg-transparent border border-line rounded-md text-label text-fg-muted cursor-pointer; min-height: calc(var(--button-height) - 4px); }
+.property-inspector-remove-item:disabled { @apply opacity-50 cursor-not-allowed; }
+.property-inspector-add-item { @apply justify-self-start px-2 bg-transparent border border-line rounded-md text-label text-fg-muted cursor-pointer; min-height: calc(var(--button-height) - 4px); }
+.property-inspector-add-item:disabled { @apply opacity-50 cursor-not-allowed; }
+.property-inspector-list-readonly { @apply grid gap-1 min-w-0 text-label text-fg-muted; }
+.property-inspector-list-readonly ul { @apply m-0 pl-5; }
+.property-inspector-list-readonly li { @apply break-all; }
+.property-inspector-link-picker { position: relative; min-width: 0; }
+.property-inspector-link-picker > .property-inspector-control { width: 100%; }
+.property-inspector-link-options { position: absolute; z-index: 20; inset-inline: 0; top: calc(100% + 2px); max-height: 14rem; overflow: auto; margin: 0; padding: 0.25rem; list-style: none; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); box-shadow: var(--shadow); }
+.property-inspector-link-options button { display: flex; width: 100%; min-height: var(--button-height); align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.25rem 0.5rem; border: 0; border-radius: var(--radius-small); background: transparent; color: var(--fg); text-align: left; cursor: pointer; }
+.property-inspector-link-options button:hover,
+.property-inspector-link-options button:focus-visible { background: var(--selection); outline: var(--focus-ring); outline-offset: -2px; }
 .property-inspector-rating { @apply flex items-center gap-2; min-width: 0; }
 .property-inspector-rating > input { flex: 1; }
 .property-inspector-rating > output { @apply min-w-8 text-right text-label text-fg-muted; }
