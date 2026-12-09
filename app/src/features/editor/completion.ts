@@ -2,8 +2,9 @@
 // `[[Note#`, block IDs after `[[Note#^`, and tags after `#`. The data comes from the
 // index through hooks, so this file knows nothing about the host.
 
-import { autocompletion, type Completion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
+import { autocompletion, closeCompletion, type Completion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import { ChangeSet, type Extension } from "@codemirror/state";
+import { getTooltip, showTooltip, ViewPlugin, type Rect } from "@codemirror/view";
 
 export interface Suggestions {
   notes(query: string): Promise<{ path: string; title: string; alias: string | null }[]>;
@@ -17,6 +18,119 @@ export interface Suggestions {
   makePortable?(path: string, blockId: string): Promise<{ anchor: string; sourceAfter: string } | null>;
   tags(): Promise<{ name: string; notes: number }[]>;
 }
+
+function supportsCompletionAnchors(): boolean {
+  if (typeof CSS === "undefined" || typeof CSS.supports !== "function") return false;
+  return CSS.supports("anchor-name: --completion-caret")
+    && CSS.supports("anchor-scope: --completion-caret")
+    && CSS.supports("position-anchor: --completion-caret")
+    && CSS.supports("position-area: block-end span-right")
+    && CSS.supports("position-try-fallbacks: flip-block");
+}
+
+/** The editor popup is also a native light-dismiss popover when the WebView supports it.
+ *  Without CSS anchor positioning, capture its text position once per open so the tooltip
+ *  manager can place and flip it without repeatedly measuring the cursor. */
+const completionPopover = ViewPlugin.fromClass(class {
+  private activeDom: HTMLElement | null = null;
+  private activePosition: number | null = null;
+  private popoverDom: HTMLElement | null = null;
+  private resizeObserver: ResizeObserver | null = null;
+
+  constructor(private view: import("@codemirror/view").EditorView) {
+    const win = view.dom.ownerDocument.defaultView;
+    view.scrollDOM.addEventListener("scroll", this.closeOnGeometryChange, { passive: true });
+    win?.addEventListener("resize", this.closeOnGeometryChange);
+    win?.addEventListener("scroll", this.closeOnGeometryChange, true);
+    if (typeof ResizeObserver !== "undefined") {
+      this.resizeObserver = new ResizeObserver(this.closeOnGeometryChange);
+      this.resizeObserver.observe(view.dom);
+    }
+  }
+
+  update() {
+    const active = this.view.state.facet(showTooltip).flatMap((tooltip) => {
+      if (!tooltip) return [];
+      const rendered = getTooltip(this.view, tooltip);
+      return rendered?.dom.classList.contains("cm-tooltip-autocomplete") ? [{ tooltip, rendered }] : [];
+    })[0];
+
+    if (!active) {
+      this.releasePopover();
+      this.activeDom = null;
+      this.activePosition = null;
+      return;
+    }
+
+    const { tooltip, rendered } = active;
+    const dom = rendered.dom;
+    if (dom !== this.activeDom) {
+      this.releasePopover();
+      this.activeDom = dom;
+      this.activePosition = null;
+      this.openPopover(dom);
+    }
+
+    if (!dom.classList.contains("cm-completion-rect-fallback")) return;
+    if (tooltip.pos === this.activePosition) return;
+    let captured: Rect | null | undefined;
+    rendered.getCoords = (position) => {
+      if (captured === undefined) {
+        const rect = this.view.coordsAtPos(position);
+        captured = rect ? { ...rect } : null;
+      }
+      return captured ?? { left: -10000, right: -10000, top: -10000, bottom: -10000 };
+    };
+    this.activePosition = tooltip.pos;
+  }
+
+  private closeOnGeometryChange = () => {
+    if (this.activeDom) closeCompletion(this.view);
+  };
+
+  private onPopoverToggle = (event: Event) => {
+    if ((event as ToggleEvent).newState !== "closed") return;
+    const dom = event.currentTarget;
+    const stillActive = this.view.state.facet(showTooltip).some((tooltip) =>
+      tooltip != null && getTooltip(this.view, tooltip)?.dom === dom,
+    );
+    if (stillActive) closeCompletion(this.view);
+  };
+
+  private openPopover(dom: HTMLElement) {
+    const popover = dom as HTMLElement & { showPopover?: () => void };
+    if (typeof popover.showPopover !== "function") return;
+    dom.setAttribute("popover", "auto");
+    dom.addEventListener("toggle", this.onPopoverToggle);
+    try {
+      popover.showPopover();
+      this.popoverDom = dom;
+    } catch {
+      dom.removeEventListener("toggle", this.onPopoverToggle);
+      dom.removeAttribute("popover");
+    }
+  }
+
+  private releasePopover() {
+    const dom = this.popoverDom;
+    if (!dom) return;
+    dom.removeEventListener("toggle", this.onPopoverToggle);
+    const popover = dom as HTMLElement & { hidePopover?: () => void };
+    if (dom.isConnected && typeof popover.hidePopover === "function") {
+      try { popover.hidePopover(); } catch { /* The tooltip manager may already have removed it. */ }
+    }
+    this.popoverDom = null;
+  }
+
+  destroy() {
+    this.releasePopover();
+    this.view.scrollDOM.removeEventListener("scroll", this.closeOnGeometryChange);
+    const win = this.view.dom.ownerDocument.defaultView;
+    win?.removeEventListener("resize", this.closeOnGeometryChange);
+    win?.removeEventListener("scroll", this.closeOnGeometryChange, true);
+    this.resizeObserver?.disconnect();
+  }
+});
 
 /** Text the link should hold for a note: its name, or its path when that name is shared. */
 function linkName(path: string, title: string, sameTitle: number): string {
@@ -133,10 +247,15 @@ export function tagSource(s: Suggestions) {
 }
 
 export function suggestions(s: Suggestions): Extension {
-  return autocompletion({
-    override: [linkSource(s), tagSource(s)],
-    icons: false,
-    activateOnTypingDelay: 50,
-    tooltipClass: () => "cm-completion-anchor",
-  });
+  return [
+    autocompletion({
+      override: [linkSource(s), tagSource(s)],
+      icons: false,
+      activateOnTypingDelay: 50,
+      tooltipClass: () => supportsCompletionAnchors()
+        ? "cm-completion-anchor"
+        : "cm-completion-anchor cm-completion-rect-fallback",
+    }),
+    completionPopover,
+  ];
 }

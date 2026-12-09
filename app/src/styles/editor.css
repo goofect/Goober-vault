@@ -18,11 +18,12 @@
 
 @supports (anchor-name: --completion-caret) and
   (anchor-scope: --completion-caret) and
+  (position-anchor: --completion-caret) and
   (position-area: block-end span-right) and
   (position-try-fallbacks: flip-block) {
   .cm-editor { anchor-scope: --completion-caret; }
   .cm-cursor-primary { anchor-name: --completion-caret; }
-  .cm-tooltip-autocomplete.cm-completion-anchor {
+  .cm-tooltip-autocomplete.cm-completion-anchor:not(.cm-completion-rect-fallback) {
     position: fixed !important;
     position-anchor: --completion-caret;
     position-area: block-end span-right;
@@ -31,6 +32,7 @@
     margin-block-start: var(--space);
   }
 }
+.cm-completion-anchor[popover] { margin: 0; }
 
 .property-inspector-shell { @apply px-6 border-b border-line font-ui; }
 .property-inspector-shell > summary { @apply py-2 text-fg-muted cursor-pointer; }
