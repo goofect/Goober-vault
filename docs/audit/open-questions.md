@@ -14,6 +14,20 @@ a passing result.
   describe a small panel tree and a bound limits memory use for malformed or
   untrusted files. The current registry reader applies A and has an oversized
   file test; that behavior remains decision-needed until accepted.
+- **D81 invalid weight normalization:** an invalid child weight “takes an equal
+  share,” but the roadmap does not say how that interacts with valid ratios in
+  the same split. Options: (A) substitute weight 1 for each invalid child,
+  then normalize all weights; (B) give invalid children equal fractions and
+  scale valid ratios into the remaining space; (C) use equal shares for all
+  children if any weight is invalid. Recommendation: A, which preserves valid
+  ratios and gives each malformed child one neutral unit.
+- **D31 initial active layout:** active layout selection is device-local, but
+  the roadmap does not say what to show when the local selection is empty or
+  points to a missing file, especially when several layouts are declared.
+  Options: (A) keep the in-code fallback until the person selects a layout;
+  (B) choose the first layout by ID; (C) add a declared default-layout setting.
+  Recommendation: A, which avoids silently selecting an arbitrary user layout
+  and adds no built-in layout name.
 
 ## Resolved decisions
 

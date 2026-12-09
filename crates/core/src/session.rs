@@ -274,6 +274,52 @@ fn saved_view_directory(root: &Path, create: bool) -> Result<PathBuf> {
     Ok(canonical)
 }
 
+fn write_new_layout(path: &Path, directory: &Path, id: &str, bytes: &[u8]) -> Result<()> {
+    let temporary = directory.join(format!(
+        ".{id}.{}.{}.tmp",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    let result = (|| -> Result<()> {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+            .map_err(|source| Error::Io {
+                path: temporary.clone(),
+                source,
+            })?;
+        file.write_all(bytes).map_err(|source| Error::Io {
+            path: temporary.clone(),
+            source,
+        })?;
+        file.sync_all().map_err(|source| Error::Io {
+            path: temporary.clone(),
+            source,
+        })?;
+        fs::hard_link(&temporary, path).map_err(|source| {
+            if source.kind() == std::io::ErrorKind::AlreadyExists {
+                Error::StalePlan(format!("layout '{id}' was created by another writer"))
+            } else {
+                Error::Io {
+                    path: path.to_path_buf(),
+                    source,
+                }
+            }
+        })?;
+        #[cfg(unix)]
+        fs::File::open(directory)
+            .and_then(|directory| directory.sync_all())
+            .map_err(|source| Error::Io {
+                path: directory.to_path_buf(),
+                source,
+            })?;
+        Ok(())
+    })();
+    let _ = fs::remove_file(&temporary);
+    result
+}
+
 fn saved_view_hash(bytes: &[u8]) -> String {
     blake3::hash(bytes).to_hex().to_string()
 }
@@ -2579,6 +2625,76 @@ impl VaultSession {
     /// a read-only session; the registry reports invalid entries without writing.
     pub fn layouts(&self) -> crate::layouts::LayoutRegistry {
         crate::layouts::LayoutRegistry::load(&self.shared.root)
+    }
+
+    /// Saves one declared layout without merging a concurrent or external edit.
+    pub fn save_layout(
+        &self,
+        request: crate::layouts::LayoutSaveRequest,
+    ) -> Result<crate::layouts::LayoutDocument> {
+        self.writable()?;
+        let _save = self.shared.save_lock.lock().unwrap();
+        let (document, bytes) = crate::layouts::encode_layout_for_save(&request.id, &request.raw)
+            .map_err(Error::InvalidQuery)?;
+        let directory = crate::layouts::ensure_layout_directory(&self.shared.root)?;
+        let path = directory.join(format!("{}.json", request.id));
+
+        match request.expected_hash.as_deref() {
+            None => {
+                match fs::symlink_metadata(&path) {
+                    Ok(_) => {
+                        return Err(Error::StalePlan(format!(
+                            "layout '{}' already exists",
+                            request.id
+                        )));
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(source) => return Err(Error::Io { path, source }),
+                }
+                write_new_layout(&path, &directory, &request.id, &bytes)?;
+            }
+            Some(expected_hash) => {
+                let current = match crate::layouts::read_layout(&self.shared.root, &request.id) {
+                    Ok(current) => current,
+                    Err(message) if message == "layout file is missing" => {
+                        return Err(Error::StalePlan(format!(
+                            "layout '{}' was removed since it was read",
+                            request.id
+                        )));
+                    }
+                    Err(message) => return Err(Error::UnsafePatch(message)),
+                };
+                if current.hash != expected_hash {
+                    return Err(Error::StalePlan(format!(
+                        "layout '{}' changed since it was read",
+                        request.id
+                    )));
+                }
+                if current.read_only {
+                    return Err(Error::UnsafePatch(format!(
+                        "layout '{}' has a newer format and cannot be rewritten",
+                        request.id
+                    )));
+                }
+                if crate::note::write_atomic(&path, &bytes, expected_hash)
+                    .map_err(|source| Error::Io {
+                        path: path.clone(),
+                        source,
+                    })?
+                    .is_some()
+                {
+                    return Err(Error::StalePlan(format!(
+                        "layout '{}' changed while it was being saved",
+                        request.id
+                    )));
+                }
+            }
+        }
+
+        let saved = crate::layouts::read_layout(&self.shared.root, &request.id)
+            .map_err(Error::InvalidQuery)?;
+        debug_assert_eq!(saved.hash, document.hash);
+        Ok(saved)
     }
 
     pub fn read_saved_view(&self, id: &str) -> Result<crate::views::SavedViewDocument> {
@@ -5075,6 +5191,106 @@ mod tests {
         drop(read_only);
         assert_eq!(tree_snapshot(dir.path()), before);
         assert!(tree_snapshot(data.path()).is_empty());
+    }
+
+    #[test]
+    fn layout_saves_preserve_unknown_members_and_reject_stale_revisions() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "item\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let raw = serde_json::json!({
+            "format": 1,
+            "id": "Alpha",
+            "root": { "id": "root", "type": "tabs", "panels": [
+                { "id": "item", "name": "item", "kind": "list", "source": "focus", "scope": "follows_focus" }
+            ] },
+            "future_member": { "keep": true }
+        });
+        let created = session
+            .save_layout(crate::layouts::LayoutSaveRequest {
+                id: "Alpha".into(),
+                raw: raw.clone(),
+                expected_hash: None,
+            })
+            .unwrap();
+        assert_eq!(created.raw["future_member"]["keep"], true);
+
+        let mut changed = raw;
+        changed["name"] = serde_json::json!("Bravo");
+        let updated = session
+            .save_layout(crate::layouts::LayoutSaveRequest {
+                id: "Alpha".into(),
+                raw: changed,
+                expected_hash: Some(created.hash.clone()),
+            })
+            .unwrap();
+        assert_eq!(updated.raw["name"], "Bravo");
+        assert_eq!(updated.raw["future_member"]["keep"], true);
+
+        let path = dir.path().join(".notes-app/layouts/Alpha.json");
+        let bytes_before_stale_write = fs::read(&path).unwrap();
+        let stale = session.save_layout(crate::layouts::LayoutSaveRequest {
+            id: "Alpha".into(),
+            raw: created.raw,
+            expected_hash: Some(created.hash),
+        });
+        assert!(matches!(stale, Err(Error::StalePlan(_))));
+        assert_eq!(fs::read(path).unwrap(), bytes_before_stale_write);
+    }
+
+    #[test]
+    fn layout_save_is_refused_in_read_only_sessions_and_for_newer_formats() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/layouts")).unwrap();
+        let raw = serde_json::json!({
+            "format": 1,
+            "id": "Alpha",
+            "root": { "id": "root", "type": "tabs", "panels": [
+                { "id": "item", "name": "item", "kind": "list", "source": "focus", "scope": "follows_focus" }
+            ] }
+        });
+        let path = dir.path().join(".notes-app/layouts/Alpha.json");
+        fs::write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({
+                "format": 2,
+                "id": "Alpha",
+                "root": raw["root"].clone()
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let original = fs::read(&path).unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let storage = SessionStorage {
+            data_dir: data.path().to_path_buf(),
+            read_only: true,
+            ..SessionStorage::default()
+        };
+        let session = VaultSession::open_with(dir.path(), &storage, |_| {}).unwrap();
+        let current = session.layouts().get("Alpha").unwrap().clone();
+        assert!(matches!(
+            session.save_layout(crate::layouts::LayoutSaveRequest {
+                id: "Alpha".into(),
+                raw,
+                expected_hash: Some(current.hash),
+            }),
+            Err(Error::ReadOnly)
+        ));
+        assert_eq!(fs::read(&path).unwrap(), original);
+        drop(session);
+
+        let (_index_dir, writable, _events) = open(&dir);
+        let current = writable.layouts().get("Alpha").unwrap().clone();
+        assert!(matches!(
+            writable.save_layout(crate::layouts::LayoutSaveRequest {
+                id: "Alpha".into(),
+                raw: current.raw.clone(),
+                expected_hash: Some(current.hash),
+            }),
+            Err(Error::InvalidQuery(_)) | Err(Error::UnsafePatch(_))
+        ));
+        assert_eq!(fs::read(path).unwrap(), original);
     }
 
     #[test]

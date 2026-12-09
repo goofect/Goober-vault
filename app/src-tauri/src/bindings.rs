@@ -8,7 +8,7 @@ use notes_core::formula::{FormulaDiagnostic, FormulaResult, FormulaSeverity, For
 use notes_core::index::{IdentityCandidate, IdentityMatch, IdentityReview};
 use notes_core::layouts::{
     LayoutChild, LayoutDiagnostic, LayoutDirection, LayoutDocument, LayoutNode, LayoutPanelEntry,
-    LayoutRegistry, LayoutSpec,
+    LayoutRegistry, LayoutSaveRequest, LayoutSpec,
 };
 use notes_core::live::{LiveBlock, LiveParse};
 use notes_core::metadata::{
@@ -110,6 +110,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         LayoutNode,
         LayoutPanelEntry,
         LayoutRegistry,
+        LayoutSaveRequest,
         LayoutSpec,
         Metrics,
         NoteAnchors,

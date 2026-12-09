@@ -47,6 +47,7 @@ export type * from "./LayoutDocument";
 export type * from "./LayoutNode";
 export type * from "./LayoutPanelEntry";
 export type * from "./LayoutRegistry";
+export type * from "./LayoutSaveRequest";
 export type * from "./LayoutSpec";
 export type * from "./LinkSuggestion";
 export type * from "./LinkTarget";
