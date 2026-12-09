@@ -126,6 +126,12 @@ pub enum DiagnosticKind {
     UndeclaredTaskStatus,
     /// A declaration of the proposed second inheritance axis was loaded and ignored.
     DeferredInheritanceAxis,
+    /// A declared derivation rule could not compile or is disabled by a dependency cycle.
+    RuleCompileError,
+    /// App-only values belong to a note identity whose path is no longer present.
+    OrphanedNoteProperties,
+    /// A journal records a value move whose destination or source step is unfinished.
+    PropertyMoveInterrupted,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]

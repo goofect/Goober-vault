@@ -6,7 +6,13 @@
 import { batch } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { errorText, host } from "../../host";
-import type { CatalogDeviceState, CatalogSyncState, IdentityReview, TransferItem, VaultEvent } from "../../host";
+import type {
+  CatalogDeviceState,
+  CatalogSyncState,
+  IdentityReview,
+  TransferItem,
+  VaultEvent,
+} from "../../host";
 import { setState as setApp } from "../../state/vault";
 
 /** The outcome of an import, export or backup, kept so the person can read the report. */

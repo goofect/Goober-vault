@@ -172,6 +172,32 @@ pub enum SavedViewWriteBack {
         base: crate::note::Revision,
         target: crate::metadata::PropertyTarget,
         predicate: String,
+        /// The one-value relation the caller saw and confirmed replacing (D63).
+        #[serde(default)]
+        #[ts(type = "unknown | null")]
+        replace_of: Option<Value>,
+        /// Catalog heads returned with `confirmation_required` for app storage.
+        #[serde(default)]
+        replace_app_revision: Option<Vec<String>>,
+    },
+}
+
+/// A view writeback result. Cardinality-one connections ask for confirmation in a
+/// separate round trip, so the core never holds a pending prompt (D63).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum SavedViewWriteBackOutcome {
+    Saved {
+        revision: crate::note::Revision,
+    },
+    Conflict {
+        disk: Option<crate::note::Revision>,
+        reason: Option<String>,
+    },
+    ConfirmationRequired {
+        #[ts(type = "unknown")]
+        existing: Value,
+        app_revision: Option<Vec<String>>,
     },
 }
 

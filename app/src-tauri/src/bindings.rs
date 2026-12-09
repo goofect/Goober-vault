@@ -3,12 +3,14 @@
 use std::path::Path;
 
 use notes_core::catalog::{AppPropertyState, CatalogDeviceState, CatalogSyncState};
+use notes_core::derivations::RuleFailureSummary;
 use notes_core::formula::{FormulaDiagnostic, FormulaResult, FormulaSeverity, FormulaValue};
 use notes_core::index::{IdentityCandidate, IdentityMatch, IdentityReview};
 use notes_core::live::{LiveBlock, LiveParse};
 use notes_core::metadata::{
-    EffectiveProperty, InspectorField, MetadataDiagnostic, PropertyInspector, PropertyOrigin,
-    PropertyPatch, PropertyScope, PropertyTarget, PropertyType, SchemaDiagnostic,
+    DiagnosticSeverity, EffectiveProperty, InspectorField, MetadataDiagnostic, PropertyInspector,
+    PropertyMoveOutcome, PropertyMoveRequest, PropertyOrigin, PropertyPatch, PropertyScope,
+    PropertyStorage, PropertyTarget, PropertyType, SchemaDiagnostic,
 };
 use notes_core::query::{
     QueryDelta, QueryFilter, QueryOperator, QueryPage, QueryRequest, QueryRow, QueryScope,
@@ -23,15 +25,16 @@ use notes_core::views::{
     SavedViewGroup, SavedViewKind, SavedViewRegistry, SavedViewRequest, SavedViewResult,
     SavedViewSaveRequest, SavedViewSelector, SavedViewSort, SavedViewSortDirection,
     SavedViewSource, SavedViewSpec, SavedViewTree, SavedViewValidation, SavedViewWriteBack,
+    SavedViewWriteBackOutcome,
 };
 use notes_core::{
     Backlink, BlockAnchor, BlockMoveDestination, BlockMovePlanSummary, BlockMovePosition,
     BlockMoveReferrer, BlockMoveReport, BlockMoveState, BlockRef, Diagnostic, DiagnosticKind,
     EntryKind, HeadingAnchor, Hit, HitKind, IncompleteBlockMove, IndexedBlock, LinkSuggestion,
-    LinkTarget, NoteAnchors, NoteBlocks, NoteSource, NoteState, PortableEdit, PropertyKey,
-    RenameReport, RenderedNote, Revision, SaveOutcome, SchemaOutcome, SchemaResolution,
-    SchemaSeverity, SchemaState, SchemaStatus, SchemaStatusDiagnostic, SkippedBlockReferrer,
-    TagCount, TreeEntry, VaultEvent, VaultInfo,
+    LinkTarget, NoteAnchors, NoteBlocks, NoteIdentityReview, NoteSource, NoteState, PortableEdit,
+    PropertyKey, RenameReport, RenderedNote, Revision, SaveOutcome, SchemaOutcome,
+    SchemaResolution, SchemaSeverity, SchemaState, SchemaStatus, SchemaStatusDiagnostic,
+    SkippedBlockReferrer, TagCount, TreeEntry, VaultEvent, VaultInfo,
 };
 use ts_rs::{Config, TS};
 
@@ -70,6 +73,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         CloseRequestKind,
         Diagnostic,
         DiagnosticKind,
+        DiagnosticSeverity,
         EmbedLoad,
         EffectiveProperty,
         InspectorField,
@@ -100,6 +104,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         NoteBlocks,
         OpenedVault,
         NoteSource,
+        NoteIdentityReview,
         NoteState,
         PortableEdit,
         MetadataDiagnostic,
@@ -107,6 +112,9 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         PropertyKey,
         PropertyOrigin,
         PropertyPatch,
+        PropertyMoveOutcome,
+        PropertyMoveRequest,
+        PropertyStorage,
         PropertyInspector,
         PropertyScope,
         PropertyTarget,
@@ -121,6 +129,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         QuerySubscription,
         RenameReport,
         Revision,
+        RuleFailureSummary,
         SaveOutcome,
         SavedViewConnect,
         SavedViewDiagnostic,
@@ -141,6 +150,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         SavedViewTree,
         SavedViewValidation,
         SavedViewWriteBack,
+        SavedViewWriteBackOutcome,
         SchemaOutcome,
         SchemaResolution,
         SchemaSeverity,

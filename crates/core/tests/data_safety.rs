@@ -1,6 +1,5 @@
-//! Opening a vault and using it read-only never changes it: not a byte, not a
-//! modification time, not a permission, and no file appears or disappears. Only saves,
-//! creates, renames and trash write, and only when asked.
+//! Opening a vault may initialize declared app data, but never rewrites note content.
+//! Once initialized, a read-only pass leaves both the vault and app data unchanged.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -50,7 +49,7 @@ fn write(root: &Path, path: &str, bytes: &[u8]) {
 }
 
 #[test]
-fn reading_a_vault_changes_nothing_in_it() {
+fn opening_a_vault_only_initializes_app_data_and_never_rewrites_notes() {
     let vault = tempfile::tempdir().unwrap();
     let root = vault.path();
     write(root, "Home.md", b"---\ntags: [start]\naliases: [Index]\n---\n# Home\n\nSee [[Entry]], [[Entry#Section]], ![[pic.png]] and #tag. ^home\n");
@@ -108,28 +107,53 @@ fn reading_a_vault_changes_nothing_in_it() {
     let again = VaultSession::open(root, index_dir.path(), |_| {}).unwrap();
     drop(again);
 
-    let mut after = snapshot(root);
-    // The one write a first open makes is the vault identity, in app data (D67). It is
-    // minted once and not touched again.
-    let identity = after
-        .remove(".notes-app/vault.json")
-        .expect("the first open mints the vault identity");
-    assert!(after.remove(".notes-app/").is_some());
+    let after = snapshot(root);
+    let app_data = |snapshot: &Snapshot| {
+        snapshot
+            .iter()
+            .filter(|(path, _)| path.as_str() == ".notes-app/" || path.starts_with(".notes-app/"))
+            .map(|(path, value)| (path.clone(), value.clone()))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let initialized_app_data = app_data(&after);
+    assert!(initialized_app_data.contains_key(".notes-app/vault.json"));
+    assert!(initialized_app_data.contains_key(".notes-app/catalog/"));
+    assert!(
+        initialized_app_data
+            .keys()
+            .any(|path| path.starts_with(".notes-app/catalog/") && path.ends_with(".json"))
+    );
+
+    // The first open may create the vault identity and catalog IDs, but every
+    // pre-existing non-app path must retain its bytes, modification time, and mode.
+    let before_content_paths = before
+        .keys()
+        .filter(|path| !path.starts_with(".notes-app/"))
+        .cloned()
+        .collect::<Vec<_>>();
+    let after_content_paths = after
+        .keys()
+        .filter(|path| !path.starts_with(".notes-app/"))
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(
+        before_content_paths, after_content_paths,
+        "non-app paths appeared or disappeared"
+    );
+    for (path, value) in before
+        .iter()
+        .filter(|(path, _)| !path.starts_with(".notes-app/"))
+    {
+        assert_eq!(after.get(path), Some(value), "{path} changed");
+    }
+
     let reopened = VaultSession::open(root, index_dir.path(), |_| {}).unwrap();
     drop(reopened);
     assert_eq!(
-        snapshot(root).get(".notes-app/vault.json"),
-        Some(&identity),
-        "the vault identity is minted once"
+        app_data(&snapshot(root)),
+        initialized_app_data,
+        "a later read-only open does not change app data"
     );
-    assert_eq!(
-        before.keys().collect::<Vec<_>>(),
-        after.keys().collect::<Vec<_>>(),
-        "files appeared or disappeared"
-    );
-    for (path, b) in &before {
-        assert_eq!(b, &after[path], "{path} changed");
-    }
 
     let mut perms = fs::metadata(&ro).unwrap().permissions();
     #[allow(clippy::permissions_set_readonly_false)]

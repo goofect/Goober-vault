@@ -52,6 +52,8 @@ pub use query::{
     QuerySubscription,
 };
 pub use search::{Hit, HitKind};
-pub use session::{LinkTarget, NoteState, SessionStorage, VaultEvent, VaultSession};
+pub use session::{
+    LinkTarget, NoteIdentityReview, NoteState, SessionStorage, VaultEvent, VaultSession,
+};
 pub use source_offset::{LineTerminator, OffsetMapError, SourceEdit, SourceOffsetMap};
 pub use vault::{Diagnostic, DiagnosticKind, EntryKind, TreeEntry, Vault, VaultInfo};

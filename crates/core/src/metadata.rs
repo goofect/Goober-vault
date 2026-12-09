@@ -11,6 +11,7 @@ use unicode_normalization::UnicodeNormalization;
 use yaml_rust2::{Yaml, YamlLoader};
 
 use crate::catalog::{BlockFingerprint, Catalog};
+use crate::formula::{FormulaData, FormulaEngine, FormulaValue};
 use crate::markdown::{Analysis, AnchorStatus, Block, analyze};
 use crate::note::{Revision, SaveOutcome};
 use crate::source_offset::{LineTerminator, SourceEdit, SourceOffsetMap};
@@ -68,6 +69,16 @@ pub struct MetadataDiagnostic {
     pub message: String,
     pub block_id: Option<String>,
     pub span: Option<ByteSpan>,
+    pub source: Option<String>,
+    pub severity: Option<DiagnosticSeverity>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum DiagnosticSeverity {
+    Error,
+    Warning,
+    Info,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -125,6 +136,21 @@ pub struct PropertyInspector {
     pub properties: Vec<EffectiveProperty>,
     pub diagnostics: Vec<SchemaDiagnostic>,
     pub task_statuses: Vec<TaskStatusDefinition>,
+    pub transitions: Vec<InspectorTransition>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct InspectorTransition {
+    pub schema_id: String,
+    pub field: String,
+    #[ts(type = "unknown")]
+    pub from: Value,
+    #[ts(type = "unknown")]
+    pub to: Value,
+    pub enabled: bool,
+    pub guard: Option<String>,
+    pub disabled_reason: Option<String>,
+    pub require_input: Vec<String>,
 }
 
 impl PropertyType {
@@ -578,6 +604,8 @@ fn mark_duplicates(
                 span: indices
                     .first()
                     .and_then(|i| metadata.properties[*i].value_span.clone()),
+                source: None,
+                severity: None,
             });
         }
     }
@@ -626,6 +654,17 @@ pub struct SchemaDiagnostic {
     pub schema_id: Option<String>,
     pub key: Option<String>,
     pub span: Option<ByteSpan>,
+}
+
+fn is_schema_level_expression_diagnostic(diagnostic: &SchemaDiagnostic) -> bool {
+    matches!(
+        diagnostic.code.as_str(),
+        "formula_unavailable_name"
+            | "shape_condition_compile"
+            | "shape_condition_unavailable_name"
+            | "transition_guard_compile"
+            | "transition_guard_unavailable_name"
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -795,7 +834,7 @@ pub struct ResolvedSchema {
     pub required: HashSet<String>,
     pub matched: Vec<String>,
     pub children_predicate: Option<String>,
-    shapes: Vec<(String, Value)>,
+    pub(crate) shapes: Vec<(String, Value)>,
     transitions: Vec<(String, Value)>,
     pub diagnostics: Vec<SchemaDiagnostic>,
 }
@@ -936,11 +975,24 @@ impl SchemaRegistry {
         }
         registry.content_hash = hasher.finalize().to_hex().to_string();
         registry.documents.sort_by(|a, b| a.id.cmp(&b.id));
+        registry.validate_formula_relation_names(&crate::predicates::PredicateRegistry::default());
         registry
     }
 
     pub fn resolve(&self, path: &str, properties: &[ExtractedProperty]) -> ResolvedSchema {
         self.resolve_with_tags(path, properties, &[])
+    }
+
+    pub(crate) fn requires_if_schema_ids(&self) -> Vec<String> {
+        self.documents
+            .iter()
+            .filter(|document| {
+                document.shapes.iter().any(|shape| {
+                    shape_constraint(shape).is_some_and(|(kind, _)| kind == "requires_if")
+                })
+            })
+            .map(|document| document.id.clone())
+            .collect()
     }
 
     pub fn resolve_with_tags(
@@ -1096,10 +1148,33 @@ impl SchemaRegistry {
         resolved.diagnostics.extend(
             self.diagnostics
                 .iter()
-                .filter(|diagnostic| diagnostic.code != "formula_unavailable_name")
+                .filter(|diagnostic| !is_schema_level_expression_diagnostic(diagnostic))
                 .cloned(),
         );
         resolved
+    }
+
+    pub(crate) fn transitions_for_matches(&self, matched_ids: &[String]) -> Vec<(String, Value)> {
+        let mut transitions = Vec::new();
+        let mut seen = HashSet::new();
+        for id in matched_ids {
+            let Some(document) = self.documents.iter().find(|document| document.id == *id) else {
+                continue;
+            };
+            let mut composed = ResolvedSchema::default();
+            self.compose_document(
+                document,
+                &mut Vec::new(),
+                &mut HashSet::new(),
+                &mut composed,
+            );
+            for (schema_id, transition) in composed.transitions {
+                if seen.insert((schema_id.clone(), transition.to_string())) {
+                    transitions.push((schema_id, transition));
+                }
+            }
+        }
+        transitions
     }
 
     fn validate_formula_relation_names(
@@ -1165,6 +1240,101 @@ impl SchemaRegistry {
                                 "Formula for '{key}' refers to unavailable name '{name}'."
                             ),
                             schema_id: Some(source_schema.clone()),
+                            key: Some(key.clone()),
+                            span: None,
+                        });
+                    }
+                }
+            }
+            let mut control_expressions = Vec::<(&str, String, &str)>::new();
+            for shape in &document.shapes {
+                if let Some(("requires_if", body)) = shape_constraint(shape)
+                    && let Some(source) = body.get("when").and_then(Value::as_str)
+                {
+                    let key = body
+                        .get("require")
+                        .or_else(|| body.get("fields"))
+                        .and_then(Value::as_array)
+                        .and_then(|fields| fields.first())
+                        .and_then(Value::as_str)
+                        .unwrap_or("shape")
+                        .to_string();
+                    control_expressions.push(("shape_condition", key, source));
+                }
+            }
+            for transition in &document.transitions {
+                let key = transition
+                    .get("field")
+                    .and_then(Value::as_str)
+                    .unwrap_or("transition")
+                    .to_string();
+                for edge in transition
+                    .get("edges")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    if let Some(source) = edge.get("guard").and_then(Value::as_str) {
+                        control_expressions.push(("transition_guard", key.clone(), source));
+                    }
+                }
+            }
+            for (kind, key, source) in control_expressions {
+                let mut unavailable = Vec::new();
+                match crate::formula::FormulaProgram::compile(source) {
+                    Ok(program) => {
+                        let references = program.relation_references();
+                        unavailable.extend(
+                            references
+                                .predicates
+                                .iter()
+                                .filter(|predicate| {
+                                    !predicates.definitions.contains_key(*predicate)
+                                })
+                                .cloned(),
+                        );
+                        if references.relational_children {
+                            match resolved.children_predicate.as_deref() {
+                                Some(predicate)
+                                    if predicates.definitions.contains_key(predicate) => {}
+                                Some(predicate) => unavailable.push(predicate.to_string()),
+                                None => unavailable.push(
+                                    "relational_children has no x-notes.children binding".into(),
+                                ),
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        if let Some(metric) = crate::formula::unknown_metric_name(&error) {
+                            unavailable.push(format!("unknown metric {metric}"));
+                        } else {
+                            let code = format!("{kind}_compile");
+                            let detail = error.to_string();
+                            if seen.insert((document.id.clone(), key.clone(), detail.clone())) {
+                                reports.push(SchemaDiagnostic {
+                                    code,
+                                    message: format!(
+                                        "Expression for '{key}' could not compile: {detail}."
+                                    ),
+                                    schema_id: Some(document.id.clone()),
+                                    key: Some(key.clone()),
+                                    span: None,
+                                });
+                            }
+                            continue;
+                        }
+                    }
+                }
+                unavailable.sort();
+                unavailable.dedup();
+                for name in unavailable {
+                    if seen.insert((document.id.clone(), key.clone(), name.clone())) {
+                        reports.push(SchemaDiagnostic {
+                            code: format!("{kind}_unavailable_name"),
+                            message: format!(
+                                "Expression for '{key}' refers to unavailable name '{name}'."
+                            ),
+                            schema_id: Some(document.id.clone()),
                             key: Some(key.clone()),
                             span: None,
                         });
@@ -1268,7 +1438,46 @@ impl SchemaRegistry {
         resolved: &ResolvedSchema,
         metadata: &Metadata,
     ) -> Vec<SchemaDiagnostic> {
+        self.validate_with_diagnostic_count(resolved, metadata, 0)
+    }
+
+    pub(crate) fn validate_with_diagnostic_count(
+        &self,
+        resolved: &ResolvedSchema,
+        metadata: &Metadata,
+        diagnostic_count: usize,
+    ) -> Vec<SchemaDiagnostic> {
         let mut out = Vec::new();
+        let mut formula_data = FormulaData {
+            today: chrono::Local::now().date_naive().to_string(),
+            ..FormulaData::default()
+        };
+        for property in metadata
+            .properties
+            .iter()
+            .filter(|property| property.block_id.is_none())
+        {
+            formula_data.properties.insert(
+                property.key.clone(),
+                if property.conflicted || is_unset_value(&property.value) {
+                    FormulaValue::Null
+                } else {
+                    FormulaValue::from_json(&property.value)
+                },
+            );
+        }
+        for (key, field) in &resolved.fields {
+            if let Some(default) = &field.default {
+                formula_data
+                    .properties
+                    .entry(key.clone())
+                    .or_insert_with(|| FormulaValue::from_json(default));
+            }
+        }
+        formula_data.metrics.insert(
+            "diagnostic_count".into(),
+            FormulaValue::Number(diagnostic_count as f64),
+        );
         for required in &resolved.required {
             let asserted = metadata.properties.iter().any(|property| {
                 property.block_id.is_none()
@@ -1307,6 +1516,22 @@ impl SchemaRegistry {
                 }
                 continue;
             };
+            if field.storage != "app"
+                && let Some(placement) = field.placement.as_deref()
+                && ((property.block_id.is_some() && placement == "frontmatter")
+                    || (property.block_id.is_none() && placement == "inline"))
+            {
+                out.push(SchemaDiagnostic {
+                    code: "placement_scope".into(),
+                    message: format!(
+                        "Property '{}' uses an unrepresentable Markdown placement for this scope.",
+                        property.key
+                    ),
+                    schema_id: resolved.field_sources.get(&property.key).cloned(),
+                    key: Some(property.key.clone()),
+                    span: property.value_span.clone(),
+                });
+            }
             if (field.storage == "app" && property.origin != PropertyOrigin::Catalog)
                 || (field.storage != "app" && property.origin == PropertyOrigin::Catalog)
             {
@@ -1431,8 +1656,6 @@ impl SchemaRegistry {
                         }
                     }
                 }
-                // The expression grammar is a Stage 3 dependency. Its requirements are
-                // loaded here, but evaluation is added with the grammar in that stage.
                 "requires_if" => {}
                 _ => {}
             }
@@ -1463,6 +1686,63 @@ impl SchemaRegistry {
                     schema_id: Some(schema_id.clone()),
                     key: Some(field.to_string()),
                     span: current.value_span.clone(),
+                });
+            }
+        }
+        out.extend(self.validate_requires_if_with_data(resolved, metadata, &formula_data));
+        out
+    }
+
+    pub(crate) fn validate_requires_if_with_data(
+        &self,
+        resolved: &ResolvedSchema,
+        metadata: &Metadata,
+        formula_data: &FormulaData,
+    ) -> Vec<SchemaDiagnostic> {
+        let mut out = Vec::new();
+        let mut engine = FormulaEngine::default();
+        for (schema_id, shape) in &resolved.shapes {
+            let Some(("requires_if", body)) = shape_constraint(shape) else {
+                continue;
+            };
+            let Some(when) = body.get("when").and_then(Value::as_str) else {
+                continue;
+            };
+            if engine.insert("__shape_when", when).is_err()
+                || !engine
+                    .evaluate("__shape_when", formula_data)
+                    .is_ok_and(|result| result.value == FormulaValue::Bool(true))
+            {
+                continue;
+            }
+            let fields = body
+                .get("require")
+                .or_else(|| body.get("fields"))
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect::<Vec<_>>();
+            for key in fields {
+                if schema_field_is_asserted(&key, resolved, metadata) {
+                    continue;
+                }
+                let span = metadata
+                    .properties
+                    .iter()
+                    .find(|property| {
+                        property.block_id.is_none() && property.key.eq_ignore_ascii_case(&key)
+                    })
+                    .and_then(|property| property.value_span.clone());
+                out.push(SchemaDiagnostic {
+                    code: "shape_requires_if".into(),
+                    message: format!(
+                        "Property '{key}' is required when the declared condition is true."
+                    ),
+                    schema_id: Some(schema_id.clone()),
+                    key: Some(key),
+                    span,
                 });
             }
         }
@@ -1641,7 +1921,7 @@ fn schema_field_is_asserted(key: &str, resolved: &ResolvedSchema, metadata: &Met
         .is_some_and(|(_, schema)| schema.default.is_some())
 }
 
-fn shape_constraint(shape: &Value) -> Option<(&str, &Value)> {
+pub(crate) fn shape_constraint(shape: &Value) -> Option<(&str, &Value)> {
     let object = shape.as_object()?;
     if let Some(kind) = object
         .get("kind")
@@ -1785,6 +2065,8 @@ pub fn resolve_effective_properties(
                     message,
                     block_id: None,
                     span: None,
+                    source: None,
+                    severity: None,
                 }],
             });
             continue;
@@ -1914,6 +2196,8 @@ pub fn resolve_effective_properties(
                 },
                 block_id: property.block_id.clone(),
                 span: property.value_span.clone(),
+                source: None,
+                severity: None,
             }]
         } else {
             Vec::new()
@@ -2064,8 +2348,11 @@ fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<SchemaDocument
         .unwrap_or_default();
     let transitions = notes
         .and_then(|notes| notes.get("transitions"))
-        .and_then(Value::as_array)
-        .cloned()
+        .map(|transitions| match transitions {
+            Value::Array(items) => items.clone(),
+            Value::Object(_) => vec![transitions.clone()],
+            _ => Vec::new(),
+        })
         .unwrap_or_default();
     let mut fields = BTreeMap::new();
     let mut field_order = Vec::new();
@@ -2318,6 +2605,63 @@ pub enum PropertyPatch {
     Set(#[ts(type = "unknown")] Value),
     Add(#[ts(type = "unknown")] Value),
     Remove,
+}
+
+pub(crate) fn validate_property_placement(
+    storage: &str,
+    placement: Option<&str>,
+    target: &PropertyTarget,
+) -> Result<()> {
+    if storage == "app" {
+        return Ok(());
+    }
+    let unrepresentable = matches!(
+        (target, placement),
+        (PropertyTarget::Block(_), Some("frontmatter")) | (PropertyTarget::File, Some("inline"))
+    );
+    if unrepresentable {
+        return Err(Error::UnsafePatch(
+            "the declared Markdown placement cannot represent this property scope".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum PropertyStorage {
+    Markdown,
+    App,
+}
+
+/// A value move across scope, storage, or both. Both note revisions are checked before
+/// the move starts; app locations also carry their current catalog heads.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct PropertyMoveRequest {
+    pub source_path: String,
+    pub source_revision: Revision,
+    pub source_target: PropertyTarget,
+    pub source_storage: PropertyStorage,
+    pub source_app_revision: Option<Vec<String>>,
+    pub destination_path: String,
+    pub destination_revision: Revision,
+    pub destination_target: PropertyTarget,
+    pub destination_storage: PropertyStorage,
+    pub destination_app_revision: Option<Vec<String>>,
+    pub key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum PropertyMoveOutcome {
+    Saved {
+        source_revision: Revision,
+        destination_revision: Revision,
+    },
+    Conflict {
+        path: String,
+        disk: Revision,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -3363,7 +3707,8 @@ pub fn patch_property(
         .text()
         .ok_or_else(|| Error::InvalidEncoding(path.to_string()))?;
     catalog.refresh()?;
-    let prepared = prepare_property_patch_source(catalog, path, source, &target, key, &patch)?;
+    let prepared =
+        prepare_property_patch_source(vault.root(), catalog, path, source, &target, key, &patch)?;
     let outcome = vault.save_note(path, &prepared.text, base)?;
     let mut identity_error = None;
     if let (SaveOutcome::Saved { .. }, Some((block_id, ordinal, old))) =
@@ -3401,10 +3746,36 @@ pub fn preview_property_patch(
         return Ok(None);
     }
     catalog.refresh()?;
-    let prepared = prepare_property_patch_source(catalog, path, source, &target, key, &patch)?;
+    let prepared =
+        prepare_property_patch_source(vault.root(), catalog, path, source, &target, key, &patch)?;
     Ok(Some(
         single_editor_edit(source, &prepared.text).map_or_else(Vec::new, |edit| vec![edit]),
     ))
+}
+
+/// Exact post-patch text for a revision-checked internal transaction. The caller can
+/// journal its expected hash before the write, so a retry distinguishes the app's own
+/// destination write from a later external edit.
+pub(crate) fn preview_property_patch_text(
+    vault: &Vault,
+    catalog: &Catalog,
+    path: &str,
+    base: &Revision,
+    target: PropertyTarget,
+    key: &str,
+    patch: PropertyPatch,
+) -> Result<Option<String>> {
+    let file = vault.read_note(path)?;
+    if file.revision.hash != base.hash {
+        return Ok(None);
+    }
+    let source = file
+        .text()
+        .ok_or_else(|| Error::InvalidEncoding(path.to_string()))?;
+    catalog.refresh()?;
+    let prepared =
+        prepare_property_patch_source(vault.root(), catalog, path, source, &target, key, &patch)?;
+    Ok(Some(prepared.text))
 }
 
 struct PreparedPropertyPatch {
@@ -3413,6 +3784,7 @@ struct PreparedPropertyPatch {
 }
 
 fn prepare_property_patch_source(
+    vault_root: &Path,
     catalog: &Catalog,
     path: &str,
     source: &str,
@@ -3441,11 +3813,29 @@ fn prepare_property_patch_source(
             )
         }
     };
+    let validation_metadata = extract_properties(source, &analysis, &raw_ids);
+    let body_tags = analysis
+        .tags
+        .iter()
+        .map(|tag| tag.name.clone())
+        .collect::<Vec<_>>();
+    let schemas = SchemaRegistry::load(vault_root)?;
+    let resolved = schemas.resolve_with_tags(path, &validation_metadata.properties, &body_tags);
+    if let Some(field) = resolved
+        .fields
+        .iter()
+        .find_map(|(field_key, field)| field_key.eq_ignore_ascii_case(key).then_some(field))
+    {
+        validate_property_placement(&field.storage, field.placement.as_deref(), target)?;
+    }
     // An edit aimed at one block is the moment that block needs a durable identity.
     if let Some(ordinal) = target_ordinal
         && raw_ids[ordinal].starts_with(crate::catalog::PROVISIONAL_PREFIX)
     {
-        raw_ids[ordinal] = catalog.mint_identity(&fingerprints[ordinal])?;
+        let provisional = raw_ids[ordinal].clone();
+        let canonical = catalog.mint_identity(&fingerprints[ordinal])?;
+        catalog.add_alias(&provisional, &canonical)?;
+        raw_ids[ordinal] = canonical;
     }
     let block_ids = raw_ids
         .iter()
@@ -3937,6 +4327,227 @@ mod tests {
                 .iter()
                 .any(|d| d.code == "property_range")
         );
+    }
+
+    #[test]
+    fn schema_validation_reports_markdown_placements_that_do_not_fit_the_scope() {
+        let registry = SchemaRegistry::from_json_documents([(
+            "Alpha".into(),
+            serde_json::json!({
+                "$id":"Alpha",
+                "x-notes":{"match":[{"folder":"**"}]},
+                "properties":{
+                    "field_frontmatter":{"type":"string","x-notes":{"placement":"frontmatter"}},
+                    "field_inline":{"type":"string","x-notes":{"placement":"inline"}}
+                }
+            }),
+        )]);
+        let metadata = Metadata {
+            properties: vec![
+                ExtractedProperty {
+                    block_id: Some("block".into()),
+                    block_ordinal: Some(0),
+                    key: "field_frontmatter".into(),
+                    origin: PropertyOrigin::Line,
+                    value_type: PropertyType::Text,
+                    value: Value::String("value_a".into()),
+                    value_span: None,
+                    remove_span: ByteSpan { start: 0, end: 0 },
+                    conflicted: false,
+                },
+                ExtractedProperty {
+                    block_id: None,
+                    block_ordinal: None,
+                    key: "field_inline".into(),
+                    origin: PropertyOrigin::Frontmatter,
+                    value_type: PropertyType::Text,
+                    value: Value::String("value_b".into()),
+                    value_span: None,
+                    remove_span: ByteSpan { start: 0, end: 0 },
+                    conflicted: false,
+                },
+            ],
+            diagnostics: Vec::new(),
+        };
+        let resolved = registry.resolve("item.md", &metadata.properties);
+        let diagnostics = registry.validate(&resolved, &metadata);
+        let invalid = diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "placement_scope")
+            .filter_map(|diagnostic| diagnostic.key.as_deref())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            invalid,
+            BTreeSet::from(["field_frontmatter", "field_inline"])
+        );
+    }
+
+    #[test]
+    fn requires_if_shapes_evaluate_conditions_and_transitions_accept_object_form() {
+        let registry = SchemaRegistry::from_json_documents([
+            (
+                "Alpha".into(),
+                serde_json::json!({
+                    "$id":"Alpha",
+                    "x-notes":{
+                        "match":[{"property":"fixture_class","equals":"value_item"}],
+                        "shapes":[{
+                            "requires_if":{
+                                "when":"property(\"field_status\") == \"value_ready\"",
+                                "require":["field_owner","field_source"]
+                            }
+                        },{
+                            "exactly_one_of":["field_choice_a","field_choice_b"]
+                        },{
+                            "mutually_exclusive":["field_code_a","field_code_b"]
+                        }],
+                        "transitions":{
+                            "field":"field_status",
+                            "edges":[{
+                                "from":"value_draft",
+                                "to":"value_ready",
+                                "guard":"property(\"field_owner\") != null",
+                                "require_input":["field_source"]
+                            }]
+                        }
+                    },
+                    "properties":{"field_status":{"type":"string"}}
+                }),
+            ),
+            (
+                "Bravo".into(),
+                serde_json::json!({
+                    "$id":"Bravo",
+                    "x-notes":{
+                        "match":[{"property":"fixture_class","equals":"value_item"}],
+                        "shapes":[{"disjoint_with":["Alpha"]}]
+                    }
+                }),
+            ),
+        ]);
+        let mut metadata = Metadata::default();
+        metadata.properties.extend([
+            ExtractedProperty {
+                block_id: None,
+                block_ordinal: None,
+                key: "fixture_class".into(),
+                origin: PropertyOrigin::Frontmatter,
+                value_type: PropertyType::Text,
+                value: Value::String("value_item".into()),
+                value_span: None,
+                remove_span: ByteSpan { start: 0, end: 0 },
+                conflicted: false,
+            },
+            ExtractedProperty {
+                block_id: None,
+                block_ordinal: None,
+                key: "field_status".into(),
+                origin: PropertyOrigin::Frontmatter,
+                value_type: PropertyType::Text,
+                value: Value::String("value_ready".into()),
+                value_span: Some(ByteSpan { start: 12, end: 23 }),
+                remove_span: ByteSpan { start: 0, end: 0 },
+                conflicted: false,
+            },
+            ExtractedProperty {
+                block_id: None,
+                block_ordinal: None,
+                key: "field_code_a".into(),
+                origin: PropertyOrigin::Frontmatter,
+                value_type: PropertyType::Text,
+                value: Value::String("value_a".into()),
+                value_span: None,
+                remove_span: ByteSpan { start: 0, end: 0 },
+                conflicted: false,
+            },
+            ExtractedProperty {
+                block_id: None,
+                block_ordinal: None,
+                key: "field_code_b".into(),
+                origin: PropertyOrigin::Frontmatter,
+                value_type: PropertyType::Text,
+                value: Value::String("value_b".into()),
+                value_span: None,
+                remove_span: ByteSpan { start: 0, end: 0 },
+                conflicted: false,
+            },
+        ]);
+
+        let resolved = registry.resolve("item.md", &metadata.properties);
+        assert_eq!(resolved.matched, ["Alpha", "Bravo"]);
+        assert_eq!(resolved.transitions.len(), 1);
+        let diagnostics = registry.validate(&resolved, &metadata);
+        let missing = diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "shape_requires_if")
+            .collect::<Vec<_>>();
+        assert_eq!(missing.len(), 2);
+        assert_eq!(
+            missing
+                .iter()
+                .filter_map(|diagnostic| diagnostic.key.as_deref())
+                .collect::<BTreeSet<_>>(),
+            BTreeSet::from(["field_owner", "field_source"])
+        );
+        assert!(diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "shape_exactly_one_of"
+                && diagnostic.key.as_deref() == Some("field_choice_a")
+        }));
+        assert_eq!(
+            diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.code == "shape_mutually_exclusive")
+                .count(),
+            2
+        );
+        assert!(diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "shape_disjoint_with"
+                && diagnostic.schema_id.as_deref() == Some("Bravo")
+        }));
+        assert!(
+            diagnostics
+                .iter()
+                .all(|diagnostic| diagnostic.code != "transition_state")
+        );
+    }
+
+    #[test]
+    fn shape_and_transition_expression_errors_are_reported_once_on_the_schema() {
+        let registry = SchemaRegistry::from_json_documents([(
+            "Alpha".into(),
+            serde_json::json!({
+                "$id":"Alpha",
+                "x-notes":{
+                    "shapes":[{
+                        "requires_if":{
+                            "when":"missing_metric == 1",
+                            "require":["field_owner"]
+                        }
+                    }],
+                    "transitions":{
+                        "field":"field_status",
+                        "edges":[{
+                            "from":"value_draft",
+                            "to":"value_ready",
+                            "guard":"unknown_count > 0"
+                        }]
+                    }
+                }
+            }),
+        )]);
+        assert!(registry.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "shape_condition_unavailable_name"
+                && diagnostic.schema_id.as_deref() == Some("Alpha")
+        }));
+        assert!(registry.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "transition_guard_unavailable_name"
+                && diagnostic.schema_id.as_deref() == Some("Alpha")
+        }));
+        let resolved = registry.resolve("item.md", &[]);
+        assert!(resolved.diagnostics.iter().all(|diagnostic| {
+            diagnostic.code != "shape_condition_unavailable_name"
+                && diagnostic.code != "transition_guard_unavailable_name"
+        }));
     }
 
     #[test]
@@ -4754,6 +5365,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(minted(&catalog), 1, "only the targeted block is minted");
+        assert!(
+            catalog
+                .resolve_identity(&ids[second])
+                .unwrap()
+                .contains(':')
+        );
+        assert!(
+            !catalog
+                .resolve_identity(&ids[second])
+                .unwrap()
+                .starts_with(crate::catalog::PROVISIONAL_PREFIX)
+        );
     }
 
     fn fingerprints_of(path: &str, source: &str) -> Vec<BlockFingerprint> {

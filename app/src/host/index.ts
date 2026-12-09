@@ -4,8 +4,8 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ask, message, open } from "@tauri-apps/plugin-dialog";
-import type { AppPropertyState, Backlink, BackupOptions, BackupReport, BlockMoveDestination, BlockMovePlanSummary, BlockMoveReport, BlockRef, CatalogDeviceState, DraftRestoreOutcome, CatalogSyncState, CloseRequest, Diagnostic, EffectiveProperty, EmbedLoad, Hit, HostError, IdentityReview, ImportReport, IncompleteBlockMove, LinkSuggestion, LinkTarget, LiveParse, Metrics, NoteAnchors, NoteBlocks, NoteSource, OpenedVault, NoteState, PortableEdit, PropertyInspector, PropertyKey, PropertyPatch, PropertyTarget, QueryPage, QueryRequest, QuerySubscription, RenameReport, Rendered, Revision, SaveOutcome, SchemaOutcome, SchemaStatus, SourceEdit, TagCount, TreeEntry, VaultEnvelope, VaultEvent, VaultInfo, VaultSnapshot } from "./types";
-import type { SavedViewDocument, SavedViewRegistry, SavedViewRequest, SavedViewResult, SavedViewSaveRequest, SavedViewSpec, SavedViewValidation, SavedViewWriteBack } from "./types";
+import type { AppPropertyState, Backlink, BackupOptions, BackupReport, BlockMoveDestination, BlockMovePlanSummary, BlockMoveReport, BlockRef, CatalogDeviceState, DraftRestoreOutcome, CatalogSyncState, CloseRequest, Diagnostic, EffectiveProperty, EmbedLoad, Hit, HostError, IdentityReview, ImportReport, IncompleteBlockMove, LinkSuggestion, LinkTarget, LiveParse, Metrics, NoteAnchors, NoteBlocks, NoteIdentityReview, NoteSource, OpenedVault, NoteState, PortableEdit, PropertyInspector, PropertyKey, PropertyMoveOutcome, PropertyMoveRequest, PropertyPatch, PropertyTarget, QueryPage, QueryRequest, QuerySubscription, RenameReport, Rendered, Revision, RuleFailureSummary, SaveOutcome, SchemaOutcome, SchemaStatus, SourceEdit, TagCount, TreeEntry, VaultEnvelope, VaultEvent, VaultInfo, VaultSnapshot } from "./types";
+import type { SavedViewDocument, SavedViewRegistry, SavedViewRequest, SavedViewResult, SavedViewSaveRequest, SavedViewSpec, SavedViewValidation, SavedViewWriteBack, SavedViewWriteBackOutcome } from "./types";
 
 export type * from "./types";
 
@@ -91,7 +91,10 @@ export const host = {
   treeList: () => read<TreeEntry[]>("tree_list"),
   vaultInfo: () => read<VaultInfo>("vault_info"),
   diagnostics: () => read<Diagnostic[]>("vault_diagnostics"),
+  noteIdentityReviews: () => read<NoteIdentityReview[]>("note_identity_reviews"),
   noteIdentityId: (path: string) => read<string | null>("note_identity_id", { path }),
+  noteIdentityRelink: (fromPath: string, toPath: string) =>
+    invoke<string>("note_identity_relink", { fromPath, toPath }),
   noteRender: (path: string) => read<Rendered>("note_render", { path }),
   noteRead: (path: string) => read<NoteSource>("note_read", { path }),
   noteCheck: (path: string, base: Revision) => read<NoteState>("note_check", { path, base }),
@@ -114,6 +117,7 @@ export const host = {
   effectiveProperties: (blockId: string) => read<EffectiveProperty[]>("property_effective", { blockId, today: localToday() }),
   propertyInspector: (path: string, line?: number, target?: PropertyTarget) =>
     read<PropertyInspector>("property_inspector", { path, line: line ?? null, target: target ?? null, today: localToday() }),
+  ruleFailureSummaries: () => read<RuleFailureSummary[]>("rule_failure_summaries", { today: localToday() }),
   /** Typed property filters and schema formula IDs. The local date supplies today(). */
   typedQuery: (request: Omit<QueryRequest, "today">) => read<QueryPage>("typed_query", {
     request: { ...request, today: localToday() },
@@ -139,7 +143,7 @@ export const host = {
     { request: { ...request, today: localToday() } },
   ),
   savedViewWriteBack: (request: SavedViewWriteBack) =>
-    invoke<SaveOutcome>("saved_view_write_back", { request }),
+    invoke<SavedViewWriteBackOutcome>("saved_view_write_back", { request }),
   appProperty: (entity: string, key: string) => read<AppPropertyState>("property_app", { entity, key }),
   setAppProperty: (entity: string, key: string, value: unknown, expectedHeads: string[]) =>
     invoke<AppPropertyState>("property_app_set", { entity, key, value, expectedHeads }),
@@ -155,6 +159,8 @@ export const host = {
     invoke<SaveOutcome>("property_promote", { path, base, target, key, expectedHeads }),
   propertyDemote: (path: string, base: Revision, target: PropertyTarget, key: string, expectedHeads: string[]) =>
     invoke<SaveOutcome>("property_demote", { path, base, target, key, expectedHeads }),
+  propertyMove: (request: PropertyMoveRequest) =>
+    invoke<PropertyMoveOutcome>("property_move", { request }),
   taskToggle: (path: string, base: Revision, blockId: string) =>
     invoke<SaveOutcome>("task_toggle", { path, base, blockId }),
   blockIdentityReviews: () => read<IdentityReview[]>("block_identity_reviews"),
