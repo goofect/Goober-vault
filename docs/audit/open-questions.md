@@ -65,3 +65,15 @@ assumed. See the relevant ledger for each result.
   Recommendation: keep the W1 row partial and verify this in a real browser;
   the JSDOM coverage currently verifies bounded rows and keyboard navigation
   among visible rows only.
+
+## W1 implementation question
+
+- **Array item controls in §5.3:** the inspector response carries a collection
+  value type but omits array item type and item enum details; schema parsing
+  records relation presence without distinguishing a scalar link from a
+  link-valued list. Options: (A) treat every list item as text, which can
+  change non-text values; (B) expose the declared `items` schema and render
+  type-aware list controls, including fuzzy note selection for link items; or
+  (C) expose a raw JSON editor. Recommendation: B, because it follows the
+  declared schema and preserves item types. Keep list/link controls partial
+  until that contract is available.
