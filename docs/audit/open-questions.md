@@ -37,8 +37,9 @@ a passing result.
   patch or an atomic catalog event batch, and leave mixed-storage batches
   disabled. Recommendation: C, because it preserves one storage authority per
   edit and avoids inventing recovery behavior for a partial cross-store write.
-  Current UI batches Markdown inputs and keeps mixed/app input batches disabled;
-  atomic app-field batches remain unimplemented pending this decision.
+  Current UI batches typed Markdown scalar and list inputs and keeps app-input
+  and mixed-store batches disabled; atomic catalog batches remain unimplemented
+  pending this decision.
 
 ## Resolved decisions
 

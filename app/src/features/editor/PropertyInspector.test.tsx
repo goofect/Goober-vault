@@ -341,9 +341,78 @@ describe("PropertyInspector", () => {
       {
         kind: "batch",
         value: [
-          { key: "status", add: false, value: "Bravo" },
-          { key: "owner", add: true, value: "Alpha" },
-          { key: "group", add: true, value: "Alpha" },
+          { key: "status", operation: { kind: "set", value: "Bravo" } },
+          { key: "owner", operation: { kind: "add", value: "Alpha" } },
+          { key: "group", operation: { kind: "add", value: "Alpha" } },
+        ],
+      },
+      revision,
+    );
+  });
+
+  it("uses declared list item controls and preserves untouched item positions in a transition batch", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...transitionSnapshot,
+      fields: [...transitionSnapshot.fields, {
+        key: "entries",
+        value_type: "list",
+        items: { type: "string" },
+        enum_values: [],
+        minimum: null,
+        maximum: null,
+        storage: "markdown",
+        placement: "frontmatter",
+        widget: null,
+        computed: false,
+      }],
+      properties: [...transitionSnapshot.properties, {
+        key: "entries",
+        value_type: "list",
+        value: ["first", "untouched", "removed"],
+        source_block_id: null,
+        origin: "line",
+        inheritance_depth: 0,
+        conflicted: false,
+        diagnostics: [],
+      }],
+      transitions: [{ ...transitionSnapshot.transitions[0], require_input: ["entries"] }],
+    });
+    await mount();
+
+    const first = root.querySelector<HTMLInputElement>('[aria-label="entries transition input item 1"]')!;
+    first.value = "changed";
+    first.dispatchEvent(new Event("input", { bubbles: true }));
+    first.dispatchEvent(new Event("blur"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const getList = () => root.querySelector('[aria-label="entries transition list items"]')!;
+    getList().querySelector<HTMLButtonElement>('[aria-label="Remove entries transition input item 3"]')!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    getList().querySelector<HTMLButtonElement>(".property-inspector-add-item")!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const added = getList().querySelector<HTMLInputElement>('[aria-label="entries transition input item 3"]')!;
+    added.value = "added";
+    added.dispatchEvent(new Event("input", { bubbles: true }));
+    added.dispatchEvent(new Event("blur"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(getList().querySelectorAll(".property-inspector-list-item")).toHaveLength(3);
+
+    const action = root.querySelector<HTMLButtonElement>('[aria-label="Set status to Bravo"]')!;
+    expect(action.disabled).toBe(false);
+    action.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(applyMarkdownPatch).toHaveBeenCalledWith(
+      fileTarget,
+      "status",
+      {
+        kind: "batch",
+        value: [
+          { key: "status", operation: { kind: "set", value: "Bravo" } },
+          { key: "entries", operation: { kind: "set_list_item", value: { index: 0, value: "changed" } } },
+          { key: "entries", operation: { kind: "set_list_item", value: { index: 1, value: "untouched" } } },
+          { key: "entries", operation: { kind: "set_list_item", value: { index: 3, value: "added" } } },
+          { key: "entries", operation: { kind: "remove_list_item", value: 2 } },
         ],
       },
       revision,
