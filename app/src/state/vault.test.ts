@@ -119,6 +119,27 @@ describe("layout registry refresh", () => {
     expect(host.layoutsList).toHaveBeenCalledTimes(2);
     expect(state.layoutRegistry).toEqual(second);
   });
+
+  it("ignores a delayed layout read from a vault that is no longer open", async () => {
+    const first = { layouts: [], diagnostics: [{ path: "Alpha.json", code: "first", message: "first" }] };
+    const second = { layouts: [], diagnostics: [{ path: "Bravo.json", code: "second", message: "second" }] };
+    const bravo = { ...opened, info: { ...info, root: "/vaults/Bravo", name: "Bravo" }, vaultKey: "vault-b" };
+    let resolveStale!: (value: typeof first) => void;
+    const stale = new Promise<typeof first>((resolve) => { resolveStale = resolve; });
+    host.vaultOpen.mockResolvedValueOnce(opened).mockResolvedValueOnce(bravo);
+    host.layoutsList.mockResolvedValueOnce(first).mockReturnValueOnce(stale).mockResolvedValueOnce(second);
+    const { handleVaultEvent, openFolder, state } = await load();
+
+    await openFolder("/vaults/Alpha");
+    const staleRefresh = handleVaultEvent({ type: "layouts_changed" });
+    await openFolder("/vaults/Bravo");
+    expect(state.layoutRegistry).toEqual(second);
+
+    resolveStale({ layouts: [], diagnostics: [{ path: "old.json", code: "old", message: "old" }] });
+    await staleRefresh;
+    expect(state.vaultKey).toBe("vault-b");
+    expect(state.layoutRegistry).toEqual(second);
+  });
 });
 
 describe("vault identity recovery", () => {
