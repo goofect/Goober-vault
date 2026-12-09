@@ -25,7 +25,7 @@ use serde_json::Value;
 use ts_rs::TS;
 
 use crate::block_ops::{BlockMoveDestination, BlockMovePlan, BlockMoveReport, IncompleteBlockMove};
-use crate::catalog::{Catalog, CatalogDeviceState, CatalogSyncState};
+use crate::catalog::{AppPropertyWrite, Catalog, CatalogDeviceState, CatalogSyncState};
 use crate::index::{
     Backlink, IdentityReview, Index, IndexReader, LinkSuggestion, NoteAnchors, PropertyKey,
     SyncReport, SyncScope, TagCount,
@@ -4369,18 +4369,32 @@ impl VaultSession {
         value: serde_json::Value,
         expected_heads: &[String],
     ) -> Result<crate::catalog::AppPropertyState> {
+        self.set_app_properties(
+            entity,
+            &[AppPropertyWrite {
+                key: key.to_string(),
+                value,
+                expected_heads: expected_heads.to_vec(),
+            }],
+        )?
+        .into_iter()
+        .next()
+        .ok_or_else(|| Error::Catalog("app-property write produced no state".into()))
+    }
+
+    pub fn set_app_properties(
+        &self,
+        entity: &str,
+        writes: &[AppPropertyWrite],
+    ) -> Result<Vec<crate::catalog::AppPropertyState>> {
         self.writable()?;
         let _move = self.shared.move_gate.lock().unwrap();
         let resolved = self.app_property_entity(entity, true)?.ok_or_else(|| {
             Error::Catalog("note identity is missing for app-property write".into())
         })?;
-        let expected = expected_heads.to_vec();
-        let state = self
-            .shared
-            .catalog
-            .set_app_property(&resolved, key, value, &expected)?;
+        let states = self.shared.catalog.set_app_properties(&resolved, writes)?;
         self.enqueue(Job::Reconcile);
-        Ok(state)
+        Ok(states)
     }
 
     pub fn resolve_app_property(

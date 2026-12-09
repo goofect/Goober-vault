@@ -11,7 +11,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
-use notes_core::catalog::{AppPropertyState, CatalogDeviceState, CatalogSyncState};
+use notes_core::catalog::{
+    AppPropertyState, AppPropertyWrite, CatalogDeviceState, CatalogSyncState,
+};
 use notes_core::identity::DuplicateChoice;
 use notes_core::metadata::{
     EffectiveProperty, PortableEdit, PropertyInspector, PropertyMoveOutcome, PropertyMoveRequest,
@@ -870,6 +872,16 @@ async fn property_app_set(
         spawn_blocking(move || session.set_app_property(&entity, &key, value, &expected_heads))
             .await??,
     )
+}
+
+#[tauri::command]
+async fn property_app_set_batch(
+    entity: String,
+    writes: Vec<AppPropertyWrite>,
+    state: State<'_, AppState>,
+) -> HostResult<Vec<AppPropertyState>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.set_app_properties(&entity, &writes)).await??)
 }
 
 #[tauri::command]
@@ -1770,6 +1782,7 @@ pub fn run(started: Instant) {
             saved_view_write_back,
             property_app,
             property_app_set,
+            property_app_set_batch,
             property_app_resolve,
             property_patch,
             property_patch_preview,

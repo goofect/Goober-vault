@@ -7,72 +7,10 @@ a passing result.
 
 ## Decision needed
 
-- **D31 panel source and scope encodings:** D31 names the source and scope
-  categories, but does not define their JSON values. The examples mix the
-  string `focus` with objects such as `{ "folder": "/" }` and
-  `{ "links_to": "focus" }`; the pinned target has no representation. Options:
-  (A) tagged objects for every source and scope, (B) retain the example's
-  string-or-selector-object sources and string scopes, with a pinned scope
-  object carrying a note catalog entity ID, or (C) reuse `SavedViewSource` for
-  all panel sources. Recommendation: B, because it follows the existing layout
-  examples and keeps the saved-view ID as an explicit selector without adding a
-  second query language. A catalog entity ID lets a pinned target survive an
-  in-app rename. The current renderer only handles a `view` source ID and
-  `follows_focus` or `whole_vault` scopes; in-memory list/table sources are
-  deferred until the values can be validated without guessing.
-- **D31 tree views with multiple parents:** tree views follow a declared
-  predicate and direction from the focused note, but the roadmap does not say
-  how to display a note reachable through more than one parent, or how to show
-  non-tree edges in a cyclic relation set. Options: (A) render each note once
-  under its first parent in deterministic query order and stop revisiting it;
-  (B) render one item per parent path and stop only cyclic paths, which can
-  duplicate notes and grow the visible tree; or (C) report ambiguous structure
-  and leave multiply-parent notes out of the tree. Recommendation: A, because
-  it keeps one stable focus target per note and bounds the hierarchy to the
-  query result. The current renderer uses A provisionally and has a cycle test;
-  whether extra parent edges need a separate visible cue remains undecided.
-- **D31 tree root and panel scope:** the saved-view runner requires a focused
-  note for tree views, while D31 also permits `pinned` and `whole_vault` panel
-  scopes. The roadmap does not say which note roots a tree outside a
-  follows-focus panel. Options: (A) allow tree views only in follows-focus
-  panels; (B) use the active editor note as the root while keeping the panel's
-  broader data scope; or (C) add an explicit root note ID to the panel
-  declaration. Recommendation: A until a fixed-root representation is
-  specified; it avoids treating the current editor focus as a hidden panel
-  setting. The current renderer follows A and reports unsupported scopes.
-- **D81 layout file size limit:** the roadmap requires layout files to load and
-  unreadable nodes to degrade safely, but it does not set a maximum file size.
-  Options: (A) cap layout JSON at 1 MiB and report oversized files, (B) choose a
-  larger fixed cap, or (C) impose no cap. Recommendation: A, because layouts
-  describe a small panel tree and a bound limits memory use for malformed or
-  untrusted files. The current registry reader applies A and has an oversized
-  file test; that behavior remains decision-needed until accepted.
-- **D81 invalid weight normalization:** an invalid child weight “takes an equal
-  share,” but the roadmap does not say how that interacts with valid ratios in
-  the same split. Options: (A) substitute weight 1 for each invalid child,
-  then normalize all weights; (B) give invalid children equal fractions and
-  scale valid ratios into the remaining space; (C) use equal shares for all
-  children if any weight is invalid. Recommendation: A, which preserves valid
-  ratios and gives each malformed child one neutral unit.
-- **D31 initial active layout:** active layout selection is device-local, but
-  the roadmap does not say what to show when the local selection is empty or
-  points to a missing file, especially when several layouts are declared.
-  Options: (A) keep the in-code fallback until the person selects a layout;
-  (B) choose the first layout by ID; (C) add a declared default-layout setting.
-  Recommendation: A, which avoids silently selecting an arbitrary user layout
-  and adds no built-in layout name.
-- **D33 transition batches across storage:** transitions require one
-  revision-checked patch, while Markdown values use note revisions and app values
-  use catalog heads. The roadmap does not define atomicity for batches that touch
-  both stores. Options: (A) allow transition batches only for Markdown fields;
-  (B) build a cross-store journaled transaction; (C) allow a batch only when all
-  participating fields share one storage, with a revision-checked Markdown
-  patch or an atomic catalog event batch, and leave mixed-storage batches
-  disabled. Recommendation: C, because it preserves one storage authority per
-  edit and avoids inventing recovery behavior for a partial cross-store write.
-  Current UI batches typed Markdown scalar and list inputs and keeps app-input
-  and mixed-store batches disabled; atomic catalog batches remain unimplemented
-  pending this decision.
+No roadmap decisions remain open. D88–D95 and the earlier recorded decisions
+settle the implementation questions tracked here. Provider, platform, and
+performance measurements remain separate; an unmeasured row is not a passing
+result.
 
 ## Resolved decisions
 
@@ -108,12 +46,25 @@ a passing result.
   carry weights, and tabs contain identified panels. Unknown members survive
   rewrites, unknown node types become placeholders, and active tabs remain
   device-local.
-- **D81 — panel `source` and `scope` (user chose option A):** both members are
-  required; no kind-specific defaults are inferred. Incomplete panel entries
-  become placeholders with diagnostics. The current Appendix B example still
-  omits `scope` on three panels and `source` on one, despite D81 saying the
-  example was updated. The implementation follows D81 and preserves those
-  entries as placeholders until the roadmap example is corrected.
+- **D88/D89 — panel source and scope:** every panel requires a source and a
+  scope. Sources are `focus` or selector objects for `folder`, `tag`, `view`,
+  `links_to`, or `links_from`; scopes are `follows_focus`, `whole_vault`, or a
+  pinned note entity ID. The scope supplies the reference note; sources contain
+  no expressions.
+- **D90/D91 — tree views:** render each note once at its shallowest depth under
+  its first deterministic parent, omit repeated and cyclic edges, and expose
+  other parents with an “also under” marker and inspector list. The panel
+  reference note roots the tree; whole-vault tree panels are invalid.
+- **D92/D93 — layout limits and weights:** files over 1 MiB or over 32 nested
+  levels are unreadable without truncation. An invalid weight uses the mean of
+  valid sibling weights; if none are valid, children share equally.
+- **D94 — initial layout:** use the fallback by default, select a sole declared
+  layout automatically, and keep the fallback with a prompt when several are
+  present.
+- **D95 — transition batches:** write all app keys for one entity in one
+  `property.set` event checked against each key's heads. Markdown remains one
+  revision-checked patch; mixed-storage transitions stay disabled and name the
+  differing fields.
 - **D82 — list item controls:** inspector data exposes the declared item schema
   and scalar-versus-list relation cardinality. Supported items use their typed
   controls, untouched items retain their source text, and unsupported item
@@ -133,9 +84,8 @@ assumed. See the relevant ledger for each result.
 
 ## Tooling
 
-- The repository updater `sh tools/graph-refresh.sh` completed with zero model
-  tokens and refreshed `graphify-out/graph.json`. Two attempts to reload the
-  Graphify MCP process with that graph returned no JSON-RPC response frames;
-  both checks ended with `StopIteration` while looking for the initialize,
-  tools/list, and query responses. The project CLI is available for graph
-  queries; the MCP connection was not confirmed in this session.
+- The Graphify MCP connection is answering queries. After code changes,
+  `sh tools/graph-refresh.sh` refreshed the local graph (5,338 nodes, 13,603
+  edges, zero model tokens). Queries found the new `AppPropertyWrite` binding
+  and the transition code paths. Graph results were treated as hints and
+  confirmed against source and focused tests.

@@ -554,22 +554,27 @@ export function PropertyInspector(props: Props) {
     if (!transition.enabled) return transition.disabled_reason ?? "This transition is disabled.";
     const transitionField = snapshot.fields.find((field) => field.key === transition.field);
     if (!transitionField || transitionField.computed) return "The transition field is unavailable for editing.";
-    if (transitionField.placement === "inline") return "The transition field cannot be written at file scope with its declared placement.";
-    if (transition.require_input.length === 0) return undefined;
-    if (transitionField.storage !== "markdown") {
-      return "Required inputs and the transition field need the same storage for one revision-checked edit.";
-    }
     if (new Set(transition.require_input).size !== transition.require_input.length
       || transition.require_input.includes(transition.field)) {
       return "The transition schema repeats a field in its required inputs.";
     }
+    const inputFields = transition.require_input.map((key) => snapshot.fields.find((field) => field.key === key));
+    if (inputFields.some((field) => !field || field.computed)) {
+      const missing = transition.require_input.find((_, index) => !inputFields[index] || inputFields[index]?.computed);
+      return `The declared input ${missing ?? "field"} is unavailable for editing.`;
+    }
+    const participants = [transitionField, ...inputFields.filter((field): field is NonNullable<typeof field> => field !== undefined)];
+    if (participants.some((field) => field.storage !== transitionField.storage)) {
+      return `This transition spans different storage for: ${participants.map((field) => field.key).join(", ")}.`;
+    }
+    if (transitionField.storage === "markdown" && transitionField.placement === "inline") {
+      return "The transition field cannot be written at file scope with its declared placement.";
+    }
+    if (transition.require_input.length === 0) return undefined;
     for (const key of transition.require_input) {
       const field = snapshot.fields.find((item) => item.key === key);
-      if (!field || field.computed) return `The declared input ${key} is unavailable for editing.`;
-      if (field.storage !== "markdown") {
-        return "Required inputs and the transition field need the same storage for one revision-checked edit.";
-      }
-      if (field.placement === "inline") return `${key} cannot be written at file scope with its declared placement.`;
+      if (!field) return `The declared input ${key} is unavailable for editing.`;
+      if (field.storage === "markdown" && field.placement === "inline") return `${key} cannot be written at file scope with its declared placement.`;
       const property = snapshot.properties.find((item) => item.key === key);
       if (property?.conflicted) return `Resolve the conflict on ${key} before applying this transition.`;
       if (field.value_type === "list") {
@@ -680,13 +685,51 @@ export function PropertyInspector(props: Props) {
       setBusy(true);
       setMessage("");
       try {
-        const applied = await props.applyMarkdownPatch(
-          snapshot.target,
-          field.key,
-          { kind: "batch", value: entries },
-          snapshot.revision,
-        );
-        if (!applied) setMessage("The note or its draft changed while this transition was prepared. Try it again.");
+        if (field.storage === "markdown") {
+          const applied = await props.applyMarkdownPatch(
+            snapshot.target,
+            field.key,
+            { kind: "batch", value: entries },
+            snapshot.revision,
+          );
+          if (!applied) setMessage("The note or its draft changed while this transition was prepared. Try it again.");
+        } else {
+          const entity = targetId(snapshot.target) ?? props.path;
+          const keys = [field.key, ...transition.require_input];
+          const states = await Promise.all(keys.map((key) => host.appProperty(entity, key)));
+          const stateByKey = new Map(keys.map((key, index) => [key, states[index]]));
+          for (const key of keys) {
+            if (stateByKey.get(key)?.conflicted) {
+              throw new Error(`Resolve the competing app values for ${key} before applying this transition.`);
+            }
+          }
+          const primary = stateByKey.get(field.key);
+          if (!primary || JSON.stringify(primary.value ?? null) !== JSON.stringify(transition.from)) {
+            setMessage("The app value changed while this transition was open. Review it and try again.");
+            return;
+          }
+          const writes = [{ key: field.key, value: transition.to, expected_heads: primary.heads }];
+          for (const key of transition.require_input) {
+            const input = snapshot.fields.find((item) => item.key === key);
+            const state = stateByKey.get(key);
+            if (!input || !state) return;
+            if (input.value_type === "list") {
+              const original = snapshot.properties.find((property) => property.key === key);
+              const originalValue = original?.origin === "catalog" ? original.value ?? null : null;
+              if (JSON.stringify(state.value ?? null) !== JSON.stringify(originalValue)) {
+                setMessage(`The app value for ${key} changed while this transition was open. Review it and try again.`);
+                return;
+              }
+              const draft = transitionListDraft(transition, input, snapshot);
+              writes.push({ key, value: draft.items.map((item) => item.value), expected_heads: state.heads });
+              continue;
+            }
+            const value = transitionInputValue(transition, input);
+            if (value === undefined) return;
+            writes.push({ key, value, expected_heads: state.heads });
+          }
+          await host.setAppProperties(entity, writes);
+        }
       } catch (error) {
         setMessage(errorText(error));
       } finally {
