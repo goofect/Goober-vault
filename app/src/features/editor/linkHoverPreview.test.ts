@@ -81,6 +81,13 @@ describe("internal link hover previews", () => {
       expect(popup.style.top).toBe("128px");
       expect(view.state.doc.toString()).toBe(source);
 
+      window.dispatchEvent(new Event("resize"));
+      expect(popup.hidden).toBe(true);
+
+      link.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: 110, clientY: 110 }));
+      await vi.advanceTimersByTimeAsync(300);
+      expect(popup.hidden).toBe(false);
+
       document.dispatchEvent(new Event("scroll", { bubbles: true }));
       expect(popup.hidden).toBe(true);
     } finally {
