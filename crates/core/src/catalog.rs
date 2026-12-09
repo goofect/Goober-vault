@@ -151,6 +151,13 @@ pub struct AppPropertyEntry {
     pub state: AppPropertyState,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteIdentity {
+    pub id: String,
+    pub path: String,
+    pub content_hash: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
 pub struct CatalogSyncState {
     pub incomplete_devices: Vec<String>,
@@ -315,6 +322,96 @@ fn alias_map_from_events(events: &[CatalogEvent]) -> HashMap<String, String> {
         }
     }
     aliases
+}
+
+fn note_identity_records_from_events(events: &[CatalogEvent]) -> BTreeMap<String, NoteIdentity> {
+    let mut records = BTreeMap::<String, NoteIdentity>::new();
+    for event in events {
+        match event.kind.as_str() {
+            "note.identity.mint" => {
+                if let Some(id) = event.payload.get("note_id").and_then(Value::as_str) {
+                    records.insert(
+                        id.to_string(),
+                        NoteIdentity {
+                            id: id.to_string(),
+                            path: event.entity.clone(),
+                            content_hash: event
+                                .payload
+                                .get("content_hash")
+                                .and_then(Value::as_str)
+                                .map(str::to_string),
+                        },
+                    );
+                }
+            }
+            "note.identity.mint_batch" => {
+                if let Some(notes) = event.payload.get("notes").and_then(Value::as_array) {
+                    for note in notes {
+                        if let (Some(id), Some(path)) = (
+                            note.get("note_id").and_then(Value::as_str),
+                            note.get("path").and_then(Value::as_str),
+                        ) {
+                            records.insert(
+                                id.to_string(),
+                                NoteIdentity {
+                                    id: id.to_string(),
+                                    path: path.to_string(),
+                                    content_hash: note
+                                        .get("content_hash")
+                                        .and_then(Value::as_str)
+                                        .map(str::to_string),
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+            "note.identity.hash" => {
+                if let (Some(id), Some(hash)) = (
+                    event.payload.get("note_id").and_then(Value::as_str),
+                    event.payload.get("content_hash").and_then(Value::as_str),
+                ) && let Some(record) = records.get_mut(id)
+                {
+                    record.content_hash = Some(hash.to_string());
+                }
+            }
+            "note.identity.hash_batch" => {
+                if let Some(hashes) = event.payload.get("hashes").and_then(Value::as_array) {
+                    for hash in hashes {
+                        if let (Some(id), Some(content_hash)) = (
+                            hash.get("note_id").and_then(Value::as_str),
+                            hash.get("content_hash").and_then(Value::as_str),
+                        ) && let Some(record) = records.get_mut(id)
+                        {
+                            record.content_hash = Some(content_hash.to_string());
+                        }
+                    }
+                }
+            }
+            "note.identity.transition" | "note.identity.relink" => {
+                let Some(id) = event.payload.get("note_id").and_then(Value::as_str) else {
+                    continue;
+                };
+                if let Some(displaced) = event
+                    .payload
+                    .get("displaced_note_id")
+                    .and_then(Value::as_str)
+                {
+                    records.remove(displaced);
+                }
+                if let Some(record) = records.get_mut(id) {
+                    if let Some(path) = event.payload.get("to").and_then(Value::as_str) {
+                        record.path = path.to_string();
+                    }
+                    if let Some(hash) = event.payload.get("content_hash").and_then(Value::as_str) {
+                        record.content_hash = Some(hash.to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    records
 }
 
 fn canonical_alias(aliases: &HashMap<String, String>, id: &str) -> String {
@@ -939,13 +1036,20 @@ fn last_local_counter(events: &[CatalogEvent], device_id: &str) -> u64 {
     events
         .iter()
         .filter(|e| {
-            (e.device_id == device_id && e.kind == "identity.mint")
+            (e.device_id == device_id
+                && matches!(
+                    e.kind.as_str(),
+                    "identity.mint" | "note.identity.mint" | "note.identity.mint_batch"
+                ))
                 || e.kind == "checkpoint.identities"
         })
         .flat_map(|e| {
             let mut counters = Vec::new();
             if let Some(counter) = e.payload.get("counter").and_then(Value::as_u64) {
                 counters.push(counter);
+            }
+            if let Some(counter_end) = e.payload.get("counter_end").and_then(Value::as_u64) {
+                counters.push(counter_end);
             }
             if let Some(items) = e.payload.get("identities").and_then(Value::as_array) {
                 counters.extend(items.iter().filter_map(|v| {
@@ -1138,6 +1242,263 @@ impl Catalog {
 
     pub fn device_id(&self) -> String {
         self.state.lock().unwrap().device_id.clone()
+    }
+
+    /// Stable catalog identity for a note's current vault-relative path.
+    pub fn note_identity_for_path(&self, path: &str) -> Option<NoteIdentity> {
+        self.note_identity_records()
+            .into_iter()
+            .find(|identity| identity.path == path)
+    }
+
+    pub fn note_identity_records(&self) -> Vec<NoteIdentity> {
+        let events = self.events.lock().unwrap().clone();
+        note_identity_records_from_events(&events)
+            .into_values()
+            .collect()
+    }
+
+    /// Returns an existing identity or mints one for this vault-relative path.
+    pub fn ensure_note_identity(&self, path: &str) -> Result<String> {
+        let id = {
+            let _operation = self.operation.lock().unwrap();
+            self.refresh_locked()?;
+            let events = self.events.lock().unwrap().clone();
+            if let Some(identity) = note_identity_records_from_events(&events)
+                .into_values()
+                .find(|identity| identity.path == path)
+            {
+                identity.id
+            } else {
+                let (device_id, counter) = {
+                    let state = self.state.lock().unwrap();
+                    let counter = state
+                        .local_counter
+                        .checked_add(1)
+                        .ok_or_else(|| Error::Catalog("identity counter exhausted".into()))?;
+                    (state.device_id.clone(), counter)
+                };
+                let id = format!("{device_id}:{counter}");
+                self.append(
+                    "note.identity.mint",
+                    path,
+                    serde_json::json!({"note_id":id,"counter":counter}),
+                )?;
+                id
+            }
+        };
+        Ok(id)
+    }
+
+    /// Ensures stable IDs for a group of note paths with one catalog refresh and at most
+    /// one mint event. Indexing commonly visits many paths at once; recording an event per
+    /// note would repeatedly rescan the complete synced catalog.
+    pub fn ensure_note_identities(&self, paths: &[String]) -> Result<HashMap<String, String>> {
+        let identities_by_path = {
+            let _operation = self.operation.lock().unwrap();
+            self.refresh_locked()?;
+            let events = self.events.lock().unwrap().clone();
+            let mut identities_by_path = BTreeMap::<String, String>::new();
+            for identity in note_identity_records_from_events(&events).into_values() {
+                identities_by_path
+                    .entry(identity.path)
+                    .or_insert(identity.id);
+            }
+
+            let mut missing = BTreeSet::new();
+            for path in paths {
+                if !identities_by_path.contains_key(path) {
+                    missing.insert(path.clone());
+                }
+            }
+            if !missing.is_empty() {
+                let (device_id, first_counter, counter_end) = {
+                    let mut state = self.state.lock().unwrap();
+                    let count = u64::try_from(missing.len())
+                        .map_err(|_| Error::Catalog("note identity counter exhausted".into()))?;
+                    let first_counter = state
+                        .local_counter
+                        .checked_add(1)
+                        .ok_or_else(|| Error::Catalog("note identity counter exhausted".into()))?;
+                    let counter_end = state
+                        .local_counter
+                        .checked_add(count)
+                        .ok_or_else(|| Error::Catalog("note identity counter exhausted".into()))?;
+                    state.local_counter = counter_end;
+                    (state.device_id.clone(), first_counter, counter_end)
+                };
+                let notes = missing
+                    .into_iter()
+                    .enumerate()
+                    .map(|(offset, path)| {
+                        let counter = first_counter + offset as u64;
+                        let id = format!("{device_id}:{counter}");
+                        identities_by_path.insert(path.clone(), id.clone());
+                        serde_json::json!({"path":path,"note_id":id})
+                    })
+                    .collect::<Vec<_>>();
+                self.append(
+                    "note.identity.mint_batch",
+                    &device_id,
+                    serde_json::json!({
+                        "notes":notes,
+                        "counter_start":first_counter,
+                        "counter_end":counter_end
+                    }),
+                )?;
+            }
+
+            let requested = paths.iter().collect::<HashSet<_>>();
+            identities_by_path
+                .into_iter()
+                .filter(|(path, _)| requested.contains(path))
+                .collect::<HashMap<_, _>>()
+        };
+
+        Ok(identities_by_path)
+    }
+
+    /// Persists the latest content hash for external-move review. Repeated scans with the
+    /// same hash add no catalog event.
+    pub fn update_note_identity_hash(&self, path: &str, content_hash: &str) -> Result<()> {
+        let _operation = self.operation.lock().unwrap();
+        self.refresh_locked()?;
+        let identity = note_identity_records_from_events(&self.events.lock().unwrap().clone())
+            .into_values()
+            .find(|identity| identity.path == path)
+            .ok_or_else(|| Error::Catalog(format!("note identity is missing for {path}")))?;
+        if identity.content_hash.as_deref() == Some(content_hash) {
+            return Ok(());
+        }
+        self.append(
+            "note.identity.hash",
+            &identity.id,
+            serde_json::json!({"note_id":identity.id,"content_hash":content_hash}),
+        )?;
+        Ok(())
+    }
+
+    /// Persists several scanned content hashes in one catalog event. Indexing every note
+    /// separately would rewrite device state and rescan the growing catalog each time.
+    pub fn update_note_identity_hashes(&self, hashes: &[(String, String)]) -> Result<()> {
+        if hashes.is_empty() {
+            return Ok(());
+        }
+        let _operation = self.operation.lock().unwrap();
+        self.refresh_locked()?;
+        let records = note_identity_records_from_events(&self.events.lock().unwrap().clone());
+        let identities_by_path = records
+            .values()
+            .map(|identity| (identity.path.as_str(), identity))
+            .collect::<HashMap<_, _>>();
+        let mut changed = BTreeMap::<String, String>::new();
+        for (path, content_hash) in hashes {
+            let identity = identities_by_path
+                .get(path.as_str())
+                .ok_or_else(|| Error::Catalog(format!("note identity is missing for {path}")))?;
+            if identity.content_hash.as_deref() != Some(content_hash.as_str()) {
+                changed.insert(identity.id.clone(), content_hash.clone());
+            }
+        }
+        if changed.is_empty() {
+            return Ok(());
+        }
+        let values = changed
+            .into_iter()
+            .map(|(note_id, content_hash)| {
+                serde_json::json!({"note_id":note_id,"content_hash":content_hash})
+            })
+            .collect::<Vec<_>>();
+        self.append(
+            "note.identity.hash_batch",
+            "notes",
+            serde_json::json!({"hashes":values}),
+        )?;
+        Ok(())
+    }
+
+    /// Moves a stable note ID to a path changed by an in-app rename.
+    pub fn transition_note_identity(&self, from: &str, to: &str) -> Result<String> {
+        let _operation = self.operation.lock().unwrap();
+        self.refresh_locked()?;
+        let events = self.events.lock().unwrap().clone();
+        let records = note_identity_records_from_events(&events);
+        let identity = records
+            .values()
+            .find(|identity| identity.path == from)
+            .cloned()
+            .ok_or_else(|| Error::Catalog(format!("note identity is missing for {from}")))?;
+        if records
+            .values()
+            .any(|other| other.path == to && other.id != identity.id)
+        {
+            return Err(Error::Catalog(format!(
+                "note identity already exists at {to}"
+            )));
+        }
+        self.append(
+            "note.identity.transition",
+            &identity.id,
+            serde_json::json!({
+                "note_id":identity.id,
+                "from":from,
+                "to":to,
+                "content_hash":identity.content_hash
+            }),
+        )?;
+        Ok(identity.id)
+    }
+
+    /// Relinks an orphaned note identity after the caller confirms a unique content match.
+    /// A candidate's newly minted ID must not already own app values.
+    pub fn relink_note_identity(&self, from: &str, to: &str) -> Result<String> {
+        let _operation = self.operation.lock().unwrap();
+        self.refresh_locked()?;
+        let events = self.events.lock().unwrap().clone();
+        let records = note_identity_records_from_events(&events);
+        let source = records
+            .values()
+            .find(|identity| identity.path == from)
+            .cloned()
+            .ok_or_else(|| {
+                Error::Catalog(format!("orphaned note identity is missing for {from}"))
+            })?;
+        let displaced = records
+            .values()
+            .find(|identity| identity.path == to)
+            .cloned()
+            .ok_or_else(|| {
+                Error::Catalog(format!("candidate note identity is missing for {to}"))
+            })?;
+        if source.id == displaced.id {
+            return Ok(source.id);
+        }
+        if self.all_app_properties().iter().any(|entry| {
+            entry.entity == displaced.id && (entry.state.conflicted || entry.state.value.is_some())
+        }) {
+            return Err(Error::Catalog(
+                "the candidate note already has app properties".into(),
+            ));
+        }
+        self.append(
+            "note.identity.relink",
+            &source.id,
+            serde_json::json!({
+                "note_id":source.id,
+                "from":from,
+                "to":to,
+                "displaced_note_id":displaced.id,
+                "content_hash":source.content_hash
+            }),
+        )?;
+        Ok(source.id)
+    }
+
+    /// Resolves a note path to its catalog ID; blocks and other opaque entity IDs pass
+    /// through unchanged.
+    pub fn resolve_note_entity(&self, entity: &str) -> String {
+        self.note_identity_for_path(entity)
+            .map_or_else(|| entity.to_string(), |identity| identity.id)
     }
 
     pub fn sync_state(&self) -> CatalogSyncState {
@@ -1595,7 +1956,10 @@ impl Catalog {
             write_new(&path, &bytes).map_err(|e| io_error(&path, e))?;
         }
         state.last_sequence = sequence;
-        if kind == "identity.mint" {
+        if matches!(
+            kind,
+            "identity.mint" | "note.identity.mint" | "note.identity.mint_batch"
+        ) {
             state.local_counter = state.local_counter.max(local_counter);
         }
         if !self.read_only {
@@ -2910,6 +3274,63 @@ mod tests {
             catalog.app_property("note-a", "field_number").heads.len(),
             1
         );
+    }
+
+    #[test]
+    fn batched_note_identities_and_hashes_survive_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = open(&dir);
+        let paths = vec!["Alpha.md".into(), "entry.md".into(), "item.md".into()];
+        let identities = catalog.ensure_note_identities(&paths).unwrap();
+        assert_eq!(identities.len(), paths.len());
+        assert_eq!(
+            identities.values().collect::<HashSet<_>>().len(),
+            paths.len()
+        );
+        assert_eq!(catalog.ensure_note_identities(&paths).unwrap(), identities);
+        assert_eq!(
+            catalog
+                .events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|event| event.kind == "note.identity.mint_batch")
+                .count(),
+            1
+        );
+
+        let hashes = paths
+            .iter()
+            .map(|path| (path.clone(), format!("hash-{path}")))
+            .collect::<Vec<_>>();
+        catalog.update_note_identity_hashes(&hashes).unwrap();
+        catalog.update_note_identity_hashes(&hashes).unwrap();
+        assert_eq!(
+            catalog
+                .events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|event| event.kind == "note.identity.hash_batch")
+                .count(),
+            1
+        );
+        drop(catalog);
+
+        let reopened = open(&dir);
+        let records = reopened
+            .note_identity_records()
+            .into_iter()
+            .map(|identity| (identity.path.clone(), identity))
+            .collect::<HashMap<_, _>>();
+        for (path, id) in identities {
+            let identity = records.get(&path).unwrap();
+            assert_eq!(identity.id, id);
+            assert_eq!(
+                identity.content_hash.as_deref(),
+                Some(format!("hash-{path}").as_str())
+            );
+        }
     }
 
     #[test]
