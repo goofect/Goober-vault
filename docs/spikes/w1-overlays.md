@@ -13,8 +13,8 @@ platform or engine not run remains unmeasured.
 | Fallback popup layout and Popover API | pass: visible popup, `showPopover()` open | pass: visible popup, `showPopover()` open | not run | not run |
 | Fallback dismissal on scroll | pass | pass | not run | not run |
 | Native CSS anchor placement | unmeasured because the required `position-area` value is unsupported | unmeasured for the same reason | not run | not run |
-| Internal-link hover preview fallback positioning and dismissal | not run | not run | not run | not run |
-| Internal-link hover preview native anchor placement | unmeasured | unmeasured | not run | not run |
+| Internal-link hover preview fallback positioning and dismissal | not run | pass in headless Chrome: one target rectangle read, expected position, popup visible in viewport, Popover open, excerpt rendered, scroll dismissal | not run | not run |
+| Internal-link hover preview native anchor placement | unmeasured | unmeasured: `position-area: block-end span-right` unsupported | not run | not run |
 
 ## Run details
 
@@ -35,7 +35,19 @@ platform or engine not run remains unmeasured.
   committed.
 - The internal-link hover preview added on 2026-12-09 is covered by a JSDOM
   fallback test that verifies one target-rectangle read, excerpt text, and
-  dismissal on scroll. It has not been run in WKWebView, Chrome, WebView2, or
-  WebKitGTK. Native anchor placement is unmeasured; the earlier completion
-  popup measurements do not establish this popup's behavior. The JSDOM test
-  passes but is not an engine result.
+  dismissal on scroll. The current Chrome measurement below covers only the
+  rectangle fallback. It has not been run in WKWebView, WebView2, or WebKitGTK.
+  Native anchor placement is unmeasured; the earlier completion popup
+  measurements do not establish this popup's behavior. The JSDOM test passes
+  but is not an engine result.
+- On 2026-12-09 UTC, `app/spikes/w1-overlays/harness.ts` passed in headless
+  Chrome 157.0.8103.52 on macOS 27.0.1/arm64. Background networking was
+  disabled; the preview content came from the local harness hook. The browser
+  reported `anchor-name`, `anchor-scope`, `position-anchor`, and
+  `position-try-fallbacks: flip-block` supported, while
+  `position-area: block-end span-right` was unsupported. The rectangle path
+  read the target once and placed the 352 × 53.8 CSS-pixel popup at (89.16,
+  152.75), matching the fallback calculation and staying within the viewport.
+  The Popover API opened, the expected excerpt rendered, and a scroll dismissed
+  the popup. This does not measure the native anchor path or WKWebView behavior
+  for the internal-link preview; those remain unmeasured.
