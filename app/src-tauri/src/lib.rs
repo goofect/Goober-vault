@@ -555,6 +555,11 @@ async fn vault_diagnostics(state: State<'_, AppState>) -> HostResult<Vec<Diagnos
     let session = state.session()?;
     Ok(spawn_blocking(move || session.diagnostics()).await?)
 }
+#[tauri::command]
+async fn note_identity_id(path: String, state: State<'_, AppState>) -> HostResult<Option<String>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.note_identity_id(&path)).await??)
+}
 
 #[tauri::command]
 async fn note_render(path: String, state: State<'_, AppState>) -> HostResult<RenderedNote> {
@@ -1621,6 +1626,7 @@ pub fn run(started: Instant) {
         })
         .invoke_handler(tauri::generate_handler![
             vault_open,
+            note_identity_id,
             vault_snapshot,
             embed_load,
             tree_list,

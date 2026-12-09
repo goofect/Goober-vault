@@ -301,6 +301,8 @@ pub struct NoteSource {
     pub path: String,
     pub text: String,
     pub revision: Revision,
+    /// Stable catalog identity for this note, when it has been indexed (D52).
+    pub note_entity_id: Option<String>,
     /// True when replacement characters were needed; such a note must stay read-only.
     pub lossy: bool,
     /// True when the whole vault is open read-only (D66); the note cannot be edited.
@@ -526,6 +528,7 @@ impl Vault {
             path: rel.to_string(),
             text: file.text_lossy().into_owned(),
             revision: file.revision,
+            note_entity_id: None,
             lossy,
             vault_read_only: false,
         })

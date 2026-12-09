@@ -6,7 +6,7 @@
 import { createSignal } from "solid-js";
 import type { SourceEdit, VaultEvent } from "../../host/types";
 import { type DraftStore, hostDrafts } from "./contract";
-import type { EditorSession } from "./session";
+import { editorSessionKey, type EditorSession } from "./session";
 
 interface Entry {
   session: EditorSession;
@@ -20,37 +20,59 @@ const closing = new Set<Promise<unknown>>();
 /** Sessions whose last view went away and whose final save (or draft) is still settling,
  *  by session key. A session reopened meanwhile waits for it before reading the disk. */
 const closingByKey = new Map<string, Promise<unknown>>();
+/** Path alias used while an indexed ID is not yet available and while a close settles. */
+const closingByPath = new Map<string, Promise<unknown>>();
 let drafts: DraftStore = hostDrafts;
 
 /** Parked notes by vault root and path; the text, or null while it is only in the store. */
 const [parked, setParked] = createSignal<ReadonlyMap<string, string | null>>(new Map());
 const key = (scope: string, path: string) => `${scope}\u0000${path}`;
-const sessionKey = (vaultKey: string, path: string) => JSON.stringify([vaultKey, path]);
+const pathKey = (vaultKey: string, path: string) => JSON.stringify([vaultKey, path]);
+
+function activeAtPath(vaultKey: string, path: string): Entry | undefined {
+  return [...sessions.values()].find((entry) =>
+    entry.session.vaultKey === vaultKey && entry.session.path() === path,
+  );
+}
 
 /** Replaces the host's draft store; for tests. */
 export function useDraftStore(store: DraftStore): void {
   drafts = store;
 }
 
-/** Acquires the one canonical session for this vault and note path. */
+/** Acquires the one canonical session for this vault and note entity. */
 export function acquireSession(
   vaultKey: string,
   path: string,
   create: () => EditorSession,
   onLastRelease: (session: EditorSession) => Promise<void> | void,
 ): { session: EditorSession; created: boolean; ready: Promise<void>; release: () => void } {
-  const k = sessionKey(vaultKey, path);
-  let entry = sessions.get(k);
+  let entry = activeAtPath(vaultKey, path);
   const created = !entry;
+  const k = entry?.session.registryKey ?? editorSessionKey(vaultKey, path);
   // A new session must not load before the previous one for this note has saved, or it
   // would read the old text (and miss a draft parked by that close).
-  const previous = created ? closingByKey.get(k) : undefined;
+  const previous = created
+    ? closingByKey.get(k) ?? closingByPath.get(pathKey(vaultKey, path))
+    : undefined;
   const ready = previous ? previous.then(() => {}, () => {}) : Promise.resolve();
   if (!entry) {
     const session = create();
     entry = { session, refs: 0, onLastRelease };
-    sessions.set(k, entry);
+    sessions.set(session.registryKey, entry);
     live.add(session);
+    const registeredEntry = entry;
+    session.setNoteIdentityRegistrar((id) => {
+      const before = session.registryKey;
+      const after = editorSessionKey(session.vaultKey, session.path(), id);
+      const occupied = sessions.get(after);
+      if (occupied && occupied !== registeredEntry) return false;
+      if (sessions.get(before) === registeredEntry) {
+        sessions.delete(before);
+        sessions.set(after, registeredEntry);
+      }
+      return true;
+    });
   }
   entry.refs++;
   let released = false;
@@ -66,12 +88,15 @@ export function acquireSession(
       entry!.refs--;
       if (entry!.refs > 0) return;
       const closedKey = entry!.session.registryKey;
+      const closedPathKey = pathKey(entry!.session.vaultKey, entry!.session.path());
       sessions.delete(closedKey);
       live.delete(entry!.session);
       const closed = Promise.resolve().then(() => entry!.onLastRelease(entry!.session));
       closingByKey.set(closedKey, closed);
+      closingByPath.set(closedPathKey, closed);
       void closed.finally(() => {
         if (closingByKey.get(closedKey) === closed) closingByKey.delete(closedKey);
+        if (closingByPath.get(closedPathKey) === closed) closingByPath.delete(closedPathKey);
       }).catch(() => {});
       trackClosing(closed);
     },
@@ -106,7 +131,7 @@ export function dispatchToEditors(e: VaultEvent): void {
 /** Entry point for a connected CLI Host request. The session performs the clean-state
  *  check and revision-checked write; no open session means there is no view to update. */
 export function applyCliPatch(vaultKey: string, path: string, batches: SourceEdit[][]): Promise<void> {
-  const entry = sessions.get(sessionKey(vaultKey, path));
+  const entry = activeAtPath(vaultKey, path);
   if (!entry) return Promise.reject(new Error("The note has no open editor session."));
   return entry.session.applyCliPatch(batches);
 }
