@@ -46,6 +46,9 @@
 .property-inspector-control,
 .property-inspector-add { @apply min-w-0 px-2 bg-bg-raised border border-line rounded-md text-fg font-ui; min-height: var(--button-height); }
 .property-inspector-control[type="checkbox"] { @apply justify-self-start; accent-color: var(--accent); }
+.property-inspector-rating { @apply flex items-center gap-2; min-width: 0; }
+.property-inspector-rating > input { flex: 1; }
+.property-inspector-rating > output { @apply min-w-8 text-right text-label text-fg-muted; }
 .property-inspector-source { @apply px-2 py-1 rounded-full bg-selection text-label text-fg-muted; }
 .property-inspector-transfer { @apply px-2 bg-transparent border border-line rounded-md text-label text-fg-muted cursor-pointer; min-height: calc(var(--button-height) - 4px); }
 .property-inspector-transfer:disabled { @apply opacity-50 cursor-not-allowed; }
