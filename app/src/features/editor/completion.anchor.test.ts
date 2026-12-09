@@ -1,0 +1,37 @@
+// @vitest-environment jsdom
+import { startCompletion } from "@codemirror/autocomplete";
+import { EditorState } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { describe, expect, it } from "vitest";
+import { suggestions } from "./completion";
+
+describe("completion popover positioning", () => {
+  it("marks the autocomplete popover for scoped anchor positioning", async () => {
+    const parent = document.createElement("div");
+    document.body.append(parent);
+    const view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: "[[it",
+        selection: { anchor: 4 },
+        extensions: [suggestions({
+          notes: async () => [{ path: "item.md", title: "item", alias: null }],
+          anchors: async () => ({ headings: [], blocks: [] }),
+          tags: async () => [],
+        })],
+      }),
+    });
+
+    try {
+      expect(startCompletion(view)).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      const popover = parent.querySelector(".cm-tooltip-autocomplete");
+      expect(popover).not.toBeNull();
+      expect(popover?.classList.contains("cm-completion-anchor")).toBe(true);
+    } finally {
+      view.destroy();
+      parent.remove();
+    }
+  });
+});

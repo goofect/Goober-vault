@@ -133,5 +133,10 @@ export function tagSource(s: Suggestions) {
 }
 
 export function suggestions(s: Suggestions): Extension {
-  return autocompletion({ override: [linkSource(s), tagSource(s)], icons: false, activateOnTypingDelay: 50 });
+  return autocompletion({
+    override: [linkSource(s), tagSource(s)],
+    icons: false,
+    activateOnTypingDelay: 50,
+    tooltipClass: () => "cm-completion-anchor",
+  });
 }
