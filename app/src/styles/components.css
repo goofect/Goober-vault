@@ -147,6 +147,17 @@
     height: var(--row-height);
     padding-left: calc(var(--depth) * var(--indent) + 2 * var(--space));
   }
+  .tree-active-proxy {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
   .tree-row .lucide { @apply text-fg-muted; }
   .tree-name { @apply flex-1 min-w-0 truncate; }
   .tree-row[data-kind="folder"] { @apply text-fg-muted; }

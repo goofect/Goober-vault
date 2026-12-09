@@ -111,8 +111,27 @@ export function FileTree() {
     estimateSize: rowHeight,
     overscan: 12,
   });
+  const virtualItems = createMemo(() => virtual.getVirtualItems());
+  const siblingPositions = createMemo(() => {
+    const positions = new Map<string, number>();
+    const counts = new Map<number | null, number>();
+    for (const entry of state.entries) {
+      const position = (counts.get(entry.parent) ?? 0) + 1;
+      counts.set(entry.parent, position);
+      positions.set(entry.path, position);
+    }
+    return new Map(state.entries.map((entry) => [entry.path, {
+      position: positions.get(entry.path)!,
+      setSize: counts.get(entry.parent)!,
+    }]));
+  });
 
   const cursorIndex = createMemo(() => rows().findIndex((r) => r.path === state.cursor));
+  const cursorEntry = createMemo(() => rows()[cursorIndex()] ?? null);
+  const cursorOutsideVirtualRows = createMemo(() => {
+    const index = cursorIndex();
+    return index >= 0 && !virtualItems().some((item) => item.index === index);
+  });
 
   // Keep the keyboard row in view when it changes (also when a note opens from search).
   createEffect(() => {
@@ -189,9 +208,10 @@ export function FileTree() {
       }}
     >
       <div class="tree-canvas" style={{ height: `${virtual.getTotalSize()}px` }}>
-        <For each={virtual.getVirtualItems()}>
+        <For each={virtualItems()}>
           {(item) => {
             const e = () => rows()[item.index];
+            const siblings = () => siblingPositions().get(e().path);
             return (
               <div
                 id={rowId(e().path)}
@@ -202,6 +222,8 @@ export function FileTree() {
                 aria-expanded={e().kind === "folder" ? !!state.expanded[e().path] : undefined}
                 aria-selected={state.cursor === e().path}
                 aria-current={state.current === e().path ? "page" : undefined}
+                aria-posinset={siblings()?.position}
+                aria-setsize={siblings()?.setSize}
                 style={{ transform: `translateY(${item.start}px)`, "--depth": String(e().depth) }}
                 data-drop={dropTarget() === e().path ? "" : undefined}
                 onClick={() => activate(e())}
@@ -245,6 +267,27 @@ export function FileTree() {
             );
           }}
         </For>
+        <Show when={cursorOutsideVirtualRows() && cursorEntry()}>
+          {(entry) => {
+            const siblings = () => siblingPositions().get(entry().path);
+            return (
+              <div
+                id={rowId(entry().path)}
+                class="tree-active-proxy"
+                role="treeitem"
+                data-kind={entry().kind}
+                aria-level={entry().depth + 1}
+                aria-expanded={entry().kind === "folder" ? !!state.expanded[entry().path] : undefined}
+                aria-selected="true"
+                aria-current={state.current === entry().path ? "page" : undefined}
+                aria-posinset={siblings()?.position}
+                aria-setsize={siblings()?.setSize}
+              >
+                <span class="tree-name">{entry().name}</span>
+              </div>
+            );
+          }}
+        </Show>
       </div>
     </div>
   );
