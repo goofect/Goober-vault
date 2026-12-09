@@ -1,21 +1,86 @@
-import { createResource, For, Show } from "solid-js";
+import { createMemo, createResource, createSignal, createEffect, For, Show } from "solid-js";
+import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtual";
 import { host, type Backlink } from "../../host";
 import { openNote, state } from "../../state/vault";
 
+let nextTreeId = 0;
+
 /** Notes that link here, under the note's text. Read again whenever the index changes. */
 export function Backlinks(props: { path: string }) {
+  let scroller!: HTMLDivElement;
+  const treeId = `backlink-tree-${++nextTreeId}`;
+  const rowId = (path: string) => `${treeId}-row-${encodeURIComponent(path)}`;
+  const [focusedSource, setFocusedSource] = createSignal<string | null>(null);
   const [links] = createResource(
     () => [props.path, state.indexVersion] as const,
     ([path]) => host.linkBacklinks(path).catch(() => [] as Backlink[]),
   );
-  const bySource = () => {
+  const bySource = createMemo(() => {
     const groups = new Map<string, Backlink[]>();
-    for (const l of links() ?? []) {
-      if (l.source_path === props.path) continue; // links to itself are not backlinks
-      groups.set(l.source_path, [...(groups.get(l.source_path) ?? []), l]);
+    for (const link of links() ?? []) {
+      if (link.source_path === props.path) continue;
+      const list = groups.get(link.source_path);
+      if (list) list.push(link);
+      else groups.set(link.source_path, [link]);
     }
     return [...groups.entries()];
-  };
+  });
+  const focusedIndex = createMemo(() => bySource().findIndex(([source]) => source === focusedSource()));
+  const rowHeight = () =>
+    parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row-height")) || 28;
+  const virtual = createVirtualizer({
+    get count() {
+      return bySource().length;
+    },
+    getScrollElement: () => scroller,
+    estimateSize: rowHeight,
+    overscan: 12,
+    getItemKey: (index) => bySource()[index]?.[0] ?? index,
+    rangeExtractor: (range) => {
+      const indexes = defaultRangeExtractor(range);
+      const active = focusedIndex();
+      if (active < 0 || indexes.includes(active)) return indexes;
+      return [...indexes, active].sort((left, right) => left - right);
+    },
+  });
+
+  createEffect(() => {
+    const groups = bySource();
+    const index = groups.findIndex(([source]) => source === focusedSource());
+    if (!groups.length) {
+      if (focusedSource() !== null) setFocusedSource(null);
+      return;
+    }
+    if (index < 0) setFocusedSource(groups[0][0]);
+    virtual.scrollToIndex(index < 0 ? 0 : index, { align: "auto" });
+  });
+
+  function openAt(index: number) {
+    const group = bySource()[index];
+    if (!group) return;
+    setFocusedSource(group[0]);
+    scroller.focus();
+    void openNote(group[0], group[1][0].line);
+  }
+
+  function onKeyDown(event: KeyboardEvent) {
+    const groups = bySource();
+    if (!groups.length) return;
+    const index = Math.max(0, focusedIndex());
+    let next = index;
+    switch (event.key) {
+      case "ArrowDown": next = Math.min(groups.length - 1, index + 1); break;
+      case "ArrowUp": next = Math.max(0, index - 1); break;
+      case "Home": next = 0; break;
+      case "End": next = groups.length - 1; break;
+      case "Enter":
+      case " ": openAt(index); break;
+      default: return;
+    }
+    if (event.key !== "Enter" && event.key !== " ") setFocusedSource(groups[next][0]);
+    event.preventDefault();
+  }
+
   return (
     <section class="backlinks" aria-label="Linked from">
       <h2 class="backlinks-title">
@@ -23,16 +88,47 @@ export function Backlinks(props: { path: string }) {
           Linked from {bySource().length} {bySource().length === 1 ? "note" : "notes"}
         </Show>
       </h2>
-      <For each={bySource()}>
-        {([source, list]) => (
-          <button class="backlink" onClick={() => void openNote(source, list[0].line)}>
-            <span class="backlink-path">{source.replace(/\.md$/i, "")}</span>
-            <span class="backlink-lines">
-              {list.length === 1 ? `line ${list[0].line}` : `lines ${list.map((l) => l.line).join(", ")}`}
-            </span>
-          </button>
-        )}
-      </For>
+      <div
+        class="backlinks-scroll"
+        ref={scroller}
+        role="tree"
+        aria-label="Backlink sources"
+        aria-activedescendant={focusedIndex() >= 0 ? rowId(focusedSource()!) : undefined}
+        tabIndex={0}
+        onKeyDown={onKeyDown}
+      >
+        <div class="backlinks-canvas" style={{ height: `${virtual.getTotalSize()}px` }}>
+          <For each={virtual.getVirtualItems()}>
+            {(item) => {
+              const group = () => bySource()[item.index];
+              const source = () => group()?.[0] ?? "";
+              const refs = () => group()?.[1] ?? [];
+              const lines = () => {
+                const values = refs().map((link) => link.line);
+                if (values.length === 1) return `line ${values[0]}`;
+                if (values.length > 4) return `lines ${values.slice(0, 3).join(", ")}… (${values.length})`;
+                return `lines ${values.join(", ")}`;
+              };
+              return (
+                <div
+                  id={rowId(source())}
+                  class="backlink"
+                  role="treeitem"
+                  aria-level={1}
+                  aria-posinset={item.index + 1}
+                  aria-setsize={bySource().length}
+                  aria-selected={focusedSource() === source()}
+                  style={{ transform: `translateY(${item.start}px)` }}
+                  onClick={() => openAt(item.index)}
+                >
+                  <span class="backlink-path">{source().replace(/\.md$/i, "")}</span>
+                  <span class="backlink-lines">{lines()}</span>
+                </div>
+              );
+            }}
+          </For>
+        </div>
+      </div>
     </section>
   );
 }
