@@ -2575,6 +2575,12 @@ impl VaultSession {
         Ok(crate::views::SavedViewRegistry::load(&self.shared.root))
     }
 
+    /// Reads declared workspace layouts from the vault. This is also available in
+    /// a read-only session; the registry reports invalid entries without writing.
+    pub fn layouts(&self) -> crate::layouts::LayoutRegistry {
+        crate::layouts::LayoutRegistry::load(&self.shared.root)
+    }
+
     pub fn read_saved_view(&self, id: &str) -> Result<crate::views::SavedViewDocument> {
         let path = crate::views::SavedViewSpec::path_in(&self.shared.root, id)
             .map_err(Error::InvalidQuery)?;
@@ -5040,6 +5046,35 @@ mod tests {
             }),
             Err(Error::StalePlan(_))
         ));
+    }
+
+    #[test]
+    fn declared_layouts_are_readable_in_writable_and_read_only_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/layouts")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/layouts/Alpha.json"),
+            r#"{"format":1,"id":"Alpha","root":{"id":"root","type":"tabs","panels":[{"id":"item","name":"item","kind":"list","source":"focus","scope":"follows_focus"}]}}"#,
+        )
+        .unwrap();
+
+        let (_index_dir, writable, _events) = open(&dir);
+        assert!(writable.layouts().get("Alpha").is_some());
+        drop(writable);
+
+        let data = tempfile::tempdir().unwrap();
+        let storage = SessionStorage {
+            data_dir: data.path().to_path_buf(),
+            read_only: true,
+            ..SessionStorage::default()
+        };
+        let before = tree_snapshot(dir.path());
+        let read_only = VaultSession::open_with(dir.path(), &storage, |_| {}).unwrap();
+        assert!(read_only.read_only());
+        assert!(read_only.layouts().get("Alpha").is_some());
+        drop(read_only);
+        assert_eq!(tree_snapshot(dir.path()), before);
+        assert!(tree_snapshot(data.path()).is_empty());
     }
 
     #[test]

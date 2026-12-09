@@ -776,6 +776,14 @@ async fn saved_views_list(
 }
 
 #[tauri::command]
+async fn layouts_list(
+    state: State<'_, AppState>,
+) -> HostResult<notes_core::layouts::LayoutRegistry> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.layouts()).await?)
+}
+
+#[tauri::command]
 async fn saved_view_read(
     id: String,
     state: State<'_, AppState>,
@@ -1732,6 +1740,7 @@ pub fn run(started: Instant) {
             query_unsubscribe,
             workspace_state_read,
             workspace_state_write,
+            layouts_list,
             saved_views_list,
             saved_view_read,
             saved_view_validate,

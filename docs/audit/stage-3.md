@@ -36,7 +36,7 @@ The in-repo Rust cache/view oracle, `index::tests::ancestry_and_effective_proper
 ## Check results
 
 - On 2026-12-09, `cargo fmt --all -- --check` and
-  `node tools/work.mjs check --budget` passed: 313 Rust tests, relation-cache
+  `node tools/work.mjs check --budget` passed: 314 Rust tests, relation-cache
   and schema-condition tests, the Stage 3 relation-cache benchmark integration,
   clippy, frontend typecheck, native and runtime WASM tests, 223 UI tests, and
   the bundle budget. The Appendix A oracle passed.

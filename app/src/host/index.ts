@@ -6,6 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { ask, message, open } from "@tauri-apps/plugin-dialog";
 import type { AppPropertyState, Backlink, BackupOptions, BackupReport, BlockMoveDestination, BlockMovePlanSummary, BlockMoveReport, BlockRef, CatalogDeviceState, DraftRestoreOutcome, CatalogSyncState, CloseRequest, Diagnostic, EffectiveProperty, EmbedLoad, Hit, HostError, IdentityReview, ImportReport, IncompleteBlockMove, LinkSuggestion, LinkTarget, LiveParse, Metrics, NoteAnchors, NoteBlocks, NoteIdentityReview, NoteSource, OpenedVault, NoteState, PortableEdit, PropertyInspector, PropertyKey, PropertyMoveOutcome, PropertyMoveRequest, PropertyPatch, PropertyTarget, QueryPage, QueryRequest, QuerySubscription, RenameReport, Rendered, Revision, RuleFailureSummary, SaveOutcome, SchemaOutcome, SchemaStatus, SourceEdit, TagCount, TreeEntry, VaultEnvelope, VaultEvent, VaultInfo, VaultSnapshot } from "./types";
 import type { SavedViewDocument, SavedViewRegistry, SavedViewRequest, SavedViewResult, SavedViewSaveRequest, SavedViewSpec, SavedViewValidation, SavedViewWriteBack, SavedViewWriteBackOutcome } from "./types";
+import type { LayoutRegistry } from "./types";
 
 export type * from "./types";
 
@@ -132,6 +133,7 @@ export const host = {
   workspaceStateRead: () => read<import("./types").WorkspaceState>("workspace_state_read"),
   workspaceStateWrite: (vaultKey: string, value: import("./types").WorkspaceState) =>
     invoke<import("./types").WorkspaceState>("workspace_state_write", { vaultKey, generation, value }),
+  layoutsList: () => read<LayoutRegistry>("layouts_list"),
   savedViewsList: () => read<SavedViewRegistry>("saved_views_list"),
   savedViewRead: (id: string) => read<SavedViewDocument>("saved_view_read", { id }),
   savedViewValidate: (view: SavedViewSpec) =>
