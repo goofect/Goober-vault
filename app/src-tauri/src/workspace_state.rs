@@ -6,24 +6,56 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use ts_rs::TS;
 
 use crate::{HostError, HostResult};
 
-const FORMAT_VERSION: u32 = 1;
+const FORMAT_VERSION: u32 = 2;
 const MAX_BYTES: u64 = 64 * 1024;
 const FILE_NAME: &str = "workspace-state.json";
 const MIN_SIDEBAR_WIDTH: u16 = 180;
 const MAX_SIDEBAR_WIDTH: u16 = 640;
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct WorkspaceState {
     pub format_version: u32,
     pub sidebar_width: u16,
     pub sidebar_hidden: bool,
+    pub active_layout_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkspaceStateWire {
+    format_version: u32,
+    sidebar_width: u16,
+    sidebar_hidden: bool,
+    #[serde(deserialize_with = "deserialize_present_option")]
+    active_layout_id: Option<String>,
+}
+
+fn deserialize_present_option<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer)
+}
+
+impl<'de> Deserialize<'de> for WorkspaceState {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = WorkspaceStateWire::deserialize(deserializer)?;
+        Ok(Self {
+            format_version: value.format_version,
+            sidebar_width: value.sidebar_width,
+            sidebar_hidden: value.sidebar_hidden,
+            active_layout_id: value.active_layout_id,
+        })
+    }
 }
 
 impl Default for WorkspaceState {
@@ -32,6 +64,7 @@ impl Default for WorkspaceState {
             format_version: FORMAT_VERSION,
             sidebar_width: 280,
             sidebar_hidden: false,
+            active_layout_id: None,
         }
     }
 }
@@ -250,6 +283,7 @@ mod tests {
         let value = WorkspaceState {
             sidebar_width: 360,
             sidebar_hidden: true,
+            active_layout_id: Some("Alpha".into()),
             ..WorkspaceState::default()
         };
 
@@ -268,6 +302,7 @@ mod tests {
         let value = WorkspaceState {
             sidebar_width: 420,
             sidebar_hidden: true,
+            active_layout_id: Some("Alpha".into()),
             ..WorkspaceState::default()
         };
 
@@ -279,7 +314,7 @@ mod tests {
     fn newer_or_invalid_state_is_preserved() {
         let root = tempdir().unwrap();
         let path = root.path().join(FILE_NAME);
-        let bytes = br#"{"format_version":2,"sidebar_width":360,"sidebar_hidden":false}"#;
+        let bytes = br#"{"format_version":3,"sidebar_width":360,"sidebar_hidden":false,"active_layout_id":null}"#;
         fs::write(&path, bytes).unwrap();
 
         let error = WorkspaceStateStore::new(Some(path.clone()))
@@ -302,6 +337,34 @@ mod tests {
             store.write(WorkspaceState::default()).unwrap_err().code,
             "workspace_state_invalid"
         );
+        assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn refuses_workspace_state_without_the_active_layout_field_without_rewriting_it() {
+        let root = tempdir().unwrap();
+        let path = root.path().join(FILE_NAME);
+        let bytes = br#"{"format_version":2,"sidebar_width":360,"sidebar_hidden":false}"#;
+        fs::write(&path, bytes).unwrap();
+
+        let error = WorkspaceStateStore::new(Some(path.clone()))
+            .read()
+            .unwrap_err();
+        assert_eq!(error.code, "workspace_state_invalid");
+        assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn refuses_an_older_workspace_state_version_without_rewriting_it() {
+        let root = tempdir().unwrap();
+        let path = root.path().join(FILE_NAME);
+        let bytes = br#"{"format_version":1,"sidebar_width":360,"sidebar_hidden":false,"active_layout_id":null}"#;
+        fs::write(&path, bytes).unwrap();
+
+        let error = WorkspaceStateStore::new(Some(path.clone()))
+            .read()
+            .unwrap_err();
+        assert_eq!(error.code, "invalid_workspace_state");
         assert_eq!(fs::read(path).unwrap(), bytes);
     }
 

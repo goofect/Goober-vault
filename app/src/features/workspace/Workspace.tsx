@@ -204,6 +204,7 @@ export function Workspace() {
     const sequence = ++loadSequence;
     lastSavedSignature = null;
     setPreferencesLoaded(null);
+    setState("workspaceStateLoadedFor", null);
     restoreSidebarState(280, false);
     if (!vaultKey) return;
 
@@ -211,12 +212,15 @@ export function Workspace() {
       if (sequence !== loadSequence || state.vaultKey !== vaultKey) return;
       batch(() => {
         restoreSidebarState(value.sidebar_width, value.sidebar_hidden);
-        lastSavedSignature = `${value.sidebar_width}:${value.sidebar_hidden ? 1 : 0}`;
+        setState("activeLayoutId", value.active_layout_id);
+        lastSavedSignature = `${value.sidebar_width}:${value.sidebar_hidden ? 1 : 0}:${value.active_layout_id ?? ""}`;
         setPreferencesLoaded(vaultKey);
+        setState("workspaceStateLoadedFor", vaultKey);
       });
     }).catch((error: unknown) => {
       if (sequence !== loadSequence || state.vaultKey !== vaultKey) return;
       setPreferencesLoaded(vaultKey);
+      setState("workspaceStateLoadedFor", vaultKey);
       setState("error", `Workspace state could not be read: ${errorText(error)}`);
     });
   });
@@ -225,11 +229,17 @@ export function Workspace() {
     const vaultKey = state.vaultKey;
     const width = sidebarWidth();
     const hidden = sidebarHidden();
+    const activeLayoutId = state.activeLayoutId;
     if (!vaultKey || preferencesLoaded() !== vaultKey || state.readOnly || lastSavedSignature === null) return;
-    const signature = `${width}:${hidden ? 1 : 0}`;
+    const signature = `${width}:${hidden ? 1 : 0}:${activeLayoutId ?? ""}`;
     if (signature === lastSavedSignature) return;
 
-    const value = { format_version: 1, sidebar_width: width, sidebar_hidden: hidden };
+    const value = {
+      format_version: 2,
+      sidebar_width: width,
+      sidebar_hidden: hidden,
+      active_layout_id: activeLayoutId,
+    };
     const timer = setTimeout(() => {
       if (state.vaultKey !== vaultKey || preferencesLoaded() !== vaultKey || state.readOnly) return;
       saveQueue = saveQueue.catch(() => undefined).then(async () => {
