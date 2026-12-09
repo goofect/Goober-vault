@@ -2422,12 +2422,28 @@ impl Index {
                 message.clone(),
             );
         }
+        let note_paths_by_id = if let Some(catalog) = catalog {
+            let note_paths = vault
+                .notes()
+                .map(|note| note.path.clone())
+                .collect::<Vec<_>>();
+            catalog
+                .ensure_note_identities(&note_paths)?
+                .into_iter()
+                .map(|(path, id)| (id, path))
+                .collect()
+        } else {
+            HashMap::new()
+        };
         let app_property_entries = if let Some(catalog) = catalog {
             catalog
                 .all_app_properties()
                 .into_iter()
                 .map(|mut entry| {
                     entry.entity = catalog.resolve_identity(&entry.entity)?;
+                    if let Some(path) = note_paths_by_id.get(&entry.entity) {
+                        entry.entity = path.clone();
+                    }
                     Ok(entry)
                 })
                 .collect::<Result<Vec<_>>>()?
@@ -2681,6 +2697,7 @@ impl Index {
             .map(|n| n.get())
             .unwrap_or(4)
             .min(crate::note::INDEX_READ_THREADS_MAX);
+        let mut note_identity_hash_updates = Vec::new();
         for chunk in pending.chunks(CHUNK) {
             let per = chunk.len().div_ceil(threads).max(1);
             let read: Vec<_> = std::thread::scope(|s| {
@@ -2775,6 +2792,10 @@ impl Index {
                         continue;
                     }
                 };
+                if catalog.is_some() {
+                    note_identity_hash_updates
+                        .push((entry.path.clone(), file.revision.hash.clone()));
+                }
                 match row {
                     Some(r) if r.hash == file.revision.hash && !derived_metadata_changed => {
                         tx.execute(
@@ -2869,6 +2890,9 @@ impl Index {
                     }
                 }
             }
+        }
+        if let Some(catalog) = catalog {
+            catalog.update_note_identity_hashes(&note_identity_hash_updates)?;
         }
         for (path, row) in gone {
             tx.execute("DELETE FROM fts WHERE rowid=?1", [row.id])?;
@@ -6099,8 +6123,9 @@ mod tests {
         let catalog = Catalog::open(dir.path(), &device_dir.path().join("device.json")).unwrap();
         let vault = Vault::open(dir.path()).unwrap();
         index.sync_with_catalog(&vault, &catalog).unwrap();
+        let note_id = catalog.ensure_note_identity("A.md").unwrap();
         catalog
-            .set_app_property("A.md", "app_field", Value::from("stored"), &[])
+            .set_app_property(&note_id, "app_field", Value::from("stored"), &[])
             .unwrap();
         index.sync_with_catalog(&vault, &catalog).unwrap();
         let reader = index.reader().unwrap();
@@ -7115,8 +7140,19 @@ mod tests {
         .unwrap();
 
         let vault = Vault::open(dir.path()).unwrap();
+        let catalog_state = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(dir.path(), &catalog_state.path().join("device.json")).unwrap();
+        let note_id = catalog.ensure_note_identity("Target.md").unwrap();
+        catalog
+            .set_app_property(
+                &note_id,
+                "field_app",
+                Value::String("value_app".into()),
+                &[],
+            )
+            .unwrap();
         let (_index_dir, mut index) = index_for(&dir);
-        index.sync(&vault).unwrap();
+        index.sync_with_catalog(&vault, &catalog).unwrap();
         let page = index
             .reader()
             .unwrap()
