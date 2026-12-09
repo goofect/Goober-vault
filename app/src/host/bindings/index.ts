@@ -1,4 +1,5 @@
 export type * from "./AppPropertyState";
+export type * from "./AppPropertyWrite";
 export type * from "./Backlink";
 export type * from "./BackupOptions";
 export type * from "./BackupReport";

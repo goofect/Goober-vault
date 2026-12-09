@@ -1017,7 +1017,7 @@ mod tests {
     }
 
     #[test]
-    fn appendix_b_layout_tree_loads_and_incomplete_panels_are_reported() {
+    fn appendix_b_layout_tree_loads_with_required_panel_members() {
         let roadmap = include_str!("../../../docs/implementation-roadmap.md");
         let marker = "`.notes-app/layouts/main.json`";
         let start = roadmap.find(marker).expect("Appendix B layout example") + marker.len();
@@ -1033,7 +1033,7 @@ mod tests {
                 .iter()
                 .filter(|item| item.code == "layout_panel_member_missing")
                 .count(),
-            4
+            0
         );
     }
 

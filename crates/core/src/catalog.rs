@@ -144,6 +144,14 @@ pub struct AppPropertyState {
     pub conflicted: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct AppPropertyWrite {
+    pub key: String,
+    #[ts(type = "unknown")]
+    pub value: Value,
+    pub expected_heads: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AppPropertyEntry {
     pub entity: String,
@@ -637,7 +645,7 @@ fn compact_checkpoint_state(events: &[CatalogEvent]) -> Result<Vec<CatalogEvent>
             "property.set" | "property.resolve" | "property.retire"
         )
     }) {
-        if let Some(key) = event.payload.get("key").and_then(Value::as_str) {
+        for key in property_keys_in_event(event) {
             property_keys.insert((event.entity.clone(), key.to_string()));
         }
     }
@@ -990,6 +998,41 @@ fn retirement_cutoffs(events: &[CatalogEvent]) -> HashMap<String, u64> {
     cutoffs
 }
 
+fn property_payload_for<'a>(event: &'a CatalogEvent, key: &str) -> Option<&'a Value> {
+    if event.kind == "property.set" {
+        event
+            .payload
+            .get("properties")?
+            .as_array()?
+            .iter()
+            .find(|property| property.get("key").and_then(Value::as_str) == Some(key))
+    } else if event.payload.get("key").and_then(Value::as_str) == Some(key) {
+        Some(&event.payload)
+    } else {
+        None
+    }
+}
+
+fn property_keys_in_event(event: &CatalogEvent) -> Vec<&str> {
+    if event.kind == "property.set" {
+        event
+            .payload
+            .get("properties")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|property| property.get("key").and_then(Value::as_str))
+            .collect()
+    } else {
+        event
+            .payload
+            .get("key")
+            .and_then(Value::as_str)
+            .into_iter()
+            .collect()
+    }
+}
+
 fn property_heads_from_events(
     events: &[CatalogEvent],
     entity: &str,
@@ -999,7 +1042,6 @@ fn property_heads_from_events(
     let mut superseded = BTreeSet::<String>::new();
     for event in events {
         if event.entity != entity
-            || event.payload.get("key").and_then(Value::as_str) != Some(key)
             || !matches!(
                 event.kind.as_str(),
                 "property.set" | "property.resolve" | "property.retire"
@@ -1007,11 +1049,13 @@ fn property_heads_from_events(
         {
             continue;
         }
+        let Some(property) = property_payload_for(event, key) else {
+            continue;
+        };
         let id = format!("{}:{}", event.device_id, event.sequence);
-        if let Some(parents) = event
-            .payload
+        if let Some(parents) = property
             .get("parents")
-            .or_else(|| event.payload.get("resolves"))
+            .or_else(|| property.get("resolves"))
             .and_then(Value::as_array)
         {
             superseded.extend(parents.iter().filter_map(Value::as_str).map(str::to_string));
@@ -2324,35 +2368,8 @@ impl Catalog {
     }
 
     fn property_heads(&self, entity: &str, key: &str) -> Vec<CatalogEvent> {
-        let mut events = BTreeMap::<String, CatalogEvent>::new();
-        let mut superseded = BTreeSet::<String>::new();
-        for event in self.events.lock().unwrap().iter() {
-            if event.entity != entity
-                || event.payload.get("key").and_then(Value::as_str) != Some(key)
-            {
-                continue;
-            }
-            if !matches!(
-                event.kind.as_str(),
-                "property.set" | "property.resolve" | "property.retire"
-            ) {
-                continue;
-            }
-            let id = format!("{}:{}", event.device_id, event.sequence);
-            let parents = event
-                .payload
-                .get("parents")
-                .or_else(|| event.payload.get("resolves"))
-                .and_then(Value::as_array);
-            if let Some(parents) = parents {
-                superseded.extend(parents.iter().filter_map(Value::as_str).map(str::to_string));
-            }
-            events.insert(id, event.clone());
-        }
-        events
-            .into_iter()
-            .filter_map(|(id, event)| (!superseded.contains(&id)).then_some(event))
-            .collect()
+        let events = self.events.lock().unwrap();
+        property_heads_from_events(&events, entity, key)
     }
 
     pub fn app_property(&self, entity: &str, key: &str) -> AppPropertyState {
@@ -2362,7 +2379,11 @@ impl Catalog {
                 .cmp(&b.lamport)
                 .then_with(|| a.device_id.cmp(&b.device_id))
         });
-        let value = heads.last().and_then(|e| e.payload.get("value")).cloned();
+        let value = heads
+            .last()
+            .and_then(|event| property_payload_for(event, key))
+            .and_then(|property| property.get("value"))
+            .cloned();
         let ids = heads
             .iter()
             .map(|e| format!("{}:{}", e.device_id, e.sequence))
@@ -2388,11 +2409,9 @@ impl Catalog {
                     "property.set" | "property.resolve" | "property.retire"
                 )
             })
-            .filter_map(|event| {
-                event
-                    .payload
-                    .get("key")
-                    .and_then(Value::as_str)
+            .flat_map(|event| {
+                property_keys_in_event(event)
+                    .into_iter()
                     .map(|key| (event.entity.clone(), key.to_string()))
             })
             .collect();
@@ -2412,22 +2431,66 @@ impl Catalog {
         value: Value,
         expected_heads: &[String],
     ) -> Result<AppPropertyState> {
+        self.set_app_properties(
+            entity,
+            &[AppPropertyWrite {
+                key: key.to_string(),
+                value,
+                expected_heads: expected_heads.to_vec(),
+            }],
+        )?
+        .into_iter()
+        .next()
+        .ok_or_else(|| Error::Catalog("app-property write produced no state".into()))
+    }
+
+    /// Writes several app properties for one note in one event, after checking each
+    /// property's observed heads while holding the catalog writer lock.
+    pub fn set_app_properties(
+        &self,
+        entity: &str,
+        writes: &[AppPropertyWrite],
+    ) -> Result<Vec<AppPropertyState>> {
+        if writes.is_empty() {
+            return Err(Error::Catalog("app-property batch is empty".into()));
+        }
         let _operation = self.operation.lock().unwrap();
         self.refresh_locked()?;
-        let current = self.app_property(entity, key);
-        let mut expected = expected_heads.to_vec();
-        let mut actual = current.heads.clone();
-        expected.sort();
-        actual.sort();
-        if expected != actual {
-            return Err(Error::Catalog("app-property revision conflict".into()));
+        let mut seen = BTreeSet::new();
+        let mut properties = Vec::with_capacity(writes.len());
+        for write in writes {
+            if !seen.insert(write.key.as_str()) {
+                return Err(Error::Catalog(format!(
+                    "app-property batch repeats key {}",
+                    write.key
+                )));
+            }
+            let current = self.app_property(entity, &write.key);
+            let mut expected = write.expected_heads.clone();
+            let mut actual = current.heads;
+            expected.sort();
+            actual.sort();
+            if expected != actual {
+                return Err(Error::Catalog(format!(
+                    "app-property revision conflict for {}",
+                    write.key
+                )));
+            }
+            properties.push(serde_json::json!({
+                "key":write.key,
+                "value":write.value,
+                "parents":expected
+            }));
         }
         self.append(
             "property.set",
             entity,
-            serde_json::json!({"key":key,"value":value,"parents":expected}),
+            serde_json::json!({"properties":properties}),
         )?;
-        Ok(self.app_property(entity, key))
+        Ok(writes
+            .iter()
+            .map(|write| self.app_property(entity, &write.key))
+            .collect())
     }
 
     pub fn resolve_app_property(
@@ -2842,7 +2905,13 @@ mod tests {
             lamport: sequence,
             kind: "property.set".into(),
             entity: format!("entity-{sequence}"),
-            payload: serde_json::json!({"key": format!("key-{sequence}"), "value": sequence}),
+            payload: serde_json::json!({
+                "properties":[{
+                    "key":format!("key-{sequence}"),
+                    "value":sequence,
+                    "parents":[]
+                }]
+            }),
         }
     }
 
@@ -3277,6 +3346,115 @@ mod tests {
     }
 
     #[test]
+    fn app_property_batch_is_one_event_and_survives_checkpoint_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = open(&dir);
+        let states = catalog
+            .set_app_properties(
+                "item",
+                &[
+                    AppPropertyWrite {
+                        key: "owner".into(),
+                        value: Value::String("Alpha".into()),
+                        expected_heads: vec![],
+                    },
+                    AppPropertyWrite {
+                        key: "group".into(),
+                        value: Value::String("Bravo".into()),
+                        expected_heads: vec![],
+                    },
+                ],
+            )
+            .unwrap();
+
+        assert_eq!(states.len(), 2);
+        assert!(states.iter().all(|state| !state.conflicted));
+        let property_events = catalog
+            .events()
+            .into_iter()
+            .filter(|event| event.kind == "property.set")
+            .collect::<Vec<_>>();
+        assert_eq!(property_events.len(), 1);
+        assert_eq!(
+            property_events[0].payload["properties"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        let entries = catalog.all_app_properties();
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| entry.key.as_str())
+                .collect::<Vec<_>>(),
+            ["group", "owner"]
+        );
+        assert_eq!(
+            catalog.app_property("item", "owner").heads,
+            catalog.app_property("item", "group").heads,
+            "all keys in one atomic write share its event revision"
+        );
+
+        catalog.checkpoint_now().unwrap();
+        drop(catalog);
+        let reopened = open(&dir);
+        assert_eq!(
+            reopened.app_property("item", "owner").value,
+            Some(Value::String("Alpha".into()))
+        );
+        assert_eq!(
+            reopened.app_property("item", "group").value,
+            Some(Value::String("Bravo".into()))
+        );
+    }
+
+    #[test]
+    fn stale_head_on_one_app_batch_key_rejects_the_whole_event() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = open(&dir);
+        let owner = catalog
+            .set_app_property("item", "owner", Value::String("Alpha".into()), &[])
+            .unwrap();
+        let group = catalog
+            .set_app_property("item", "group", Value::String("Alpha".into()), &[])
+            .unwrap();
+        let current_event_count = catalog.events().len();
+        catalog
+            .set_app_property("item", "group", Value::String("Bravo".into()), &group.heads)
+            .unwrap();
+        let event_count_after_race = catalog.events().len();
+
+        let result = catalog.set_app_properties(
+            "item",
+            &[
+                AppPropertyWrite {
+                    key: "owner".into(),
+                    value: Value::String("Bravo".into()),
+                    expected_heads: owner.heads,
+                },
+                AppPropertyWrite {
+                    key: "group".into(),
+                    value: Value::String("Alpha".into()),
+                    expected_heads: group.heads,
+                },
+            ],
+        );
+
+        assert!(result.is_err());
+        assert_eq!(
+            catalog.app_property("item", "owner").value,
+            Some(Value::String("Alpha".into()))
+        );
+        assert_eq!(
+            catalog.app_property("item", "group").value,
+            Some(Value::String("Bravo".into()))
+        );
+        assert_eq!(catalog.events().len(), event_count_after_race);
+        assert!(event_count_after_race > current_event_count);
+    }
+
+    #[test]
     fn batched_note_identities_and_hashes_survive_reopen() {
         let dir = tempfile::tempdir().unwrap();
         let catalog = open(&dir);
@@ -3635,7 +3813,7 @@ mod tests {
         assert_eq!(reports.len(), 1);
         assert_eq!(reports[0].len(), 1);
         assert_eq!(reports[0][0].device_id, b_id);
-        assert_eq!(reports[0][0].payload["key"], "two");
+        assert_eq!(reports[0][0].payload["properties"][0]["key"], "two");
     }
 
     #[test]

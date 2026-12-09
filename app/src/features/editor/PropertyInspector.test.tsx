@@ -8,6 +8,7 @@ const host = vi.hoisted(() => ({
   propertyDemote: vi.fn(),
   appProperty: vi.fn(),
   setAppProperty: vi.fn(),
+  setAppProperties: vi.fn(),
 }));
 vi.mock("../../host", () => ({
   host,
@@ -109,6 +110,7 @@ async function mount(disabled = false) {
 beforeEach(() => {
   vi.clearAllMocks();
   host.propertyInspector.mockResolvedValue(snapshot);
+  host.setAppProperties.mockResolvedValue([]);
   applyMarkdownPatch.mockResolvedValue(true);
 });
 afterEach(() => {
@@ -348,6 +350,58 @@ describe("PropertyInspector", () => {
       },
       revision,
     );
+  });
+
+  it("collects app transition inputs into one catalog batch with a head for each key", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...transitionSnapshot,
+      fields: transitionSnapshot.fields.map((field) => ({ ...field, storage: "app" })),
+      properties: [{ ...transitionSnapshot.properties[0], origin: "catalog" }],
+      transitions: [{ ...transitionSnapshot.transitions[0], require_input: ["owner", "group"] }],
+    });
+    const states = {
+      status: { value: "Alpha", heads: ["status-head"], conflicted: false },
+      owner: { value: null, heads: [], conflicted: false },
+      group: { value: null, heads: [], conflicted: false },
+    };
+    host.appProperty.mockImplementation(async (_entity: string, key: keyof typeof states) => states[key]);
+    await mount();
+
+    const owner = root.querySelector<HTMLInputElement>('[aria-label="owner transition input"]')!;
+    owner.value = "Alpha";
+    owner.dispatchEvent(new Event("input", { bubbles: true }));
+    const group = root.querySelector<HTMLSelectElement>('[aria-label="group transition input"]')!;
+    group.value = "0";
+    group.dispatchEvent(new Event("change", { bubbles: true }));
+
+    root.querySelector<HTMLButtonElement>('[aria-label="Set status to Bravo"]')!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(host.appProperty).toHaveBeenCalledTimes(3);
+    expect(host.setAppProperties).toHaveBeenCalledTimes(1);
+    expect(host.setAppProperties).toHaveBeenCalledWith("A.md", [
+      { key: "status", value: "Bravo", expected_heads: ["status-head"] },
+      { key: "owner", value: "Alpha", expected_heads: [] },
+      { key: "group", value: "Alpha", expected_heads: [] },
+    ]);
+    expect(host.setAppProperty).not.toHaveBeenCalled();
+    expect(applyMarkdownPatch).not.toHaveBeenCalled();
+  });
+
+  it("names every field when a transition crosses storage", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...transitionSnapshot,
+      fields: [transitionSnapshot.fields[0], { ...transitionSnapshot.fields[1], storage: "app" }],
+      transitions: [{ ...transitionSnapshot.transitions[0], require_input: ["owner"] }],
+    });
+    await mount();
+
+    const action = root.querySelector<HTMLButtonElement>('[aria-label="Set status to Bravo"]')!;
+    expect(action.disabled).toBe(true);
+    expect(root.textContent).toContain("This transition spans different storage for: status, owner.");
+    action.click();
+    expect(host.setAppProperties).not.toHaveBeenCalled();
+    expect(applyMarkdownPatch).not.toHaveBeenCalled();
   });
 
   it("uses declared list item controls and preserves untouched item positions in a transition batch", async () => {
