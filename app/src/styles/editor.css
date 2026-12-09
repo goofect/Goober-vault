@@ -15,6 +15,14 @@
 .editor-status[data-state="saving"] { @apply text-fg; }
 .editor-status[data-state="conflict"],
 .editor-status[data-state="error"] { @apply text-danger; }
+.editor-diagnostic { @apply px-2 border border-line rounded-full text-label font-semibold whitespace-nowrap; }
+.editor-diagnostic[data-severity="warning"] {
+  border-style: dotted;
+  text-decoration-line: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 2px;
+}
+.editor-diagnostic[data-severity="error"] { @apply text-danger; }
 
 @supports (anchor-name: --completion-caret) and
   (anchor-scope: --completion-caret) and
@@ -63,6 +71,10 @@
 .property-inspector-diagnostics { @apply m-0 text-fg-muted; }
 .property-inspector-message { @apply text-danger; }
 .property-inspector-diagnostics { @apply pl-5; }
+.property-inspector-diagnostics li { @apply flex flex-wrap items-baseline gap-2 py-1; }
+.property-inspector-severity { @apply text-label font-semibold; }
+.property-inspector-diagnostics [data-severity="warning"] .property-inspector-severity { text-decoration-line: underline; text-decoration-style: dotted; }
+.property-inspector-diagnostics [data-severity="error"] .property-inspector-severity { @apply text-danger; }
 
 .editor-banner {
   @apply flex flex-wrap items-center px-6 bg-danger-bg border-b border-line;
