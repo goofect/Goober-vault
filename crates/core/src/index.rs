@@ -3829,7 +3829,10 @@ where
             matches.retain(|row| reachable.contains(&row.note));
         }
 
-        let tree_root = request.focused_note.as_deref().filter(|_| view.tree.is_some());
+        let tree_root = request
+            .focused_note
+            .as_deref()
+            .filter(|_| view.tree.is_some());
         matches.sort_by(|left, right| {
             if let Some(root) = tree_root {
                 let left_is_root = left.note == root;
