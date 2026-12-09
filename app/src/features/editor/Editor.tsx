@@ -14,6 +14,7 @@ import { host } from "../../host";
 import { PropertyInspector } from "./PropertyInspector";
 import { mountLiveMirror } from "./mirror";
 import { ThreeWayCompare } from "./ThreeWayCompare";
+import { paneDiagnosticCounts, type PaneDiagnostic } from "./paneDiagnostics";
 
 export interface EditorProps {
   path: string;
@@ -90,6 +91,7 @@ export function Editor(props: EditorProps) {
   let surface!: HTMLDivElement;
   let view: EditorView | undefined;
   const [session, setSession] = createSignal<EditorSession | null>(null);
+  const [paneDiagnostics, setPaneDiagnostics] = createSignal<PaneDiagnostic[]>([]);
   let buffer!: EditorBuffer;
 
   const extensions = noteEditorExtensions({
@@ -260,6 +262,8 @@ export function Editor(props: EditorProps) {
     ),
   );
 
+  createEffect(on(() => props.path, () => setPaneDiagnostics([]), { defer: true }));
+
   // A new file can open before its first index pass gives it a catalog ID. Promote the
   // temporary vault+path session key when that pass publishes a revision.
   let identityLookup = 0;
@@ -345,6 +349,16 @@ export function Editor(props: EditorProps) {
           </For>
           <span class="editor-crumb-current">{fileName(session()?.path() ?? props.path)}</span>
         </nav>
+        <For each={paneDiagnosticCounts(paneDiagnostics())}>{(issue) => (
+          <span
+            class="editor-diagnostic"
+            data-severity={issue.severity}
+            role="status"
+            aria-label={`${issue.label} diagnostics: ${issue.count}, current scope`}
+          >
+            {issue.label} {issue.count}
+          </span>
+        )}</For>
         <Show when={session()}>
           {(s) => (
             <span class="editor-status" data-state={s().status().kind} aria-live="polite">
@@ -360,6 +374,7 @@ export function Editor(props: EditorProps) {
           path={session()?.path() ?? props.path}
           line={cursorPosition()?.line ?? null}
           indexVersion={props.indexVersion ?? 0}
+          onDiagnostics={(diagnostics) => setPaneDiagnostics(diagnostics)}
           disabled={() => {
             const kind = session()?.status().kind;
             return kind === undefined || kind === "loading" || kind === "saving" || kind === "read_only" || kind === "conflict" || kind === "error";

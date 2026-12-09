@@ -1,11 +1,13 @@
 import { createEffect, createResource, createSignal, For, on, Show } from "solid-js";
 import { errorText, host, type EffectiveProperty, type PropertyInspector as PropertyInspectorData, type PropertyPatch, type PropertyTarget } from "../../host";
+import { collectPaneDiagnostics, diagnosticSeverityLabel, type PaneDiagnostic } from "./paneDiagnostics";
 
 interface Props {
   path: string;
   line: number | null;
   indexVersion: number;
   disabled: () => boolean;
+  onDiagnostics?: (diagnostics: PaneDiagnostic[]) => void;
   applyMarkdownPatch: (
     target: PropertyTarget,
     key: string,
@@ -56,6 +58,16 @@ export function PropertyInspector(props: Props) {
         return null;
       }),
   );
+
+  createEffect(() => props.onDiagnostics?.(collectPaneDiagnostics(data()?.properties ?? [])));
+
+  const propertyDiagnostics = () => {
+    const snapshot = data();
+    if (!snapshot) return [];
+    return collectPaneDiagnostics(snapshot.properties).filter(({ diagnostic }) =>
+      !(diagnostic.source?.startsWith("rule:") && diagnostic.severity === "warning"),
+    );
+  };
 
   const directRows = () => {
     const snapshot = data();
@@ -273,6 +285,18 @@ export function PropertyInspector(props: Props) {
                 </div>
               )}</For>
             </div>
+
+            <Show when={propertyDiagnostics().length > 0}>
+              <ul class="property-inspector-diagnostics" aria-label="Property value diagnostics">
+                <For each={propertyDiagnostics()}>{({ key, diagnostic }) => (
+                  <li data-severity={diagnostic.severity ?? "unknown"}>
+                    <span class="property-inspector-severity">{diagnosticSeverityLabel(diagnostic.severity)}</span>
+                    <span class="property-inspector-key">{key}</span>
+                    <span>{diagnostic.message}</span>
+                  </li>
+                )}</For>
+              </ul>
+            </Show>
 
             <Show when={indirectRows().length > 0}>
               <details class="property-inspector-inherited" open={indirectRows().length <= 5}>
