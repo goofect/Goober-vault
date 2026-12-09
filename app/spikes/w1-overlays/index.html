@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>W1 link preview probe</title>
+    <title>W1 interaction probe</title>
     <style>
       body { margin: 24px; font: 14px system-ui, sans-serif; }
       #stage { width: min(640px, calc(100vw - 48px)); min-height: 180px; border: 1px solid #888; padding: 16px; }
@@ -11,8 +11,8 @@
     </style>
   </head>
   <body>
-    <h1>W1 internal-link preview probe</h1>
-    <p>The result appears below after the real browser layout check finishes.</p>
+    <h1>W1 interaction probe</h1>
+    <p>The result reports command-palette open latency and internal-link preview placement.</p>
     <div id="stage"></div>
     <pre id="result">running</pre>
     <script type="module" src="./harness.ts"></script>
