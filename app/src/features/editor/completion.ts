@@ -22,7 +22,7 @@ export interface Suggestions {
 function supportsCompletionAnchors(): boolean {
   if (typeof CSS === "undefined" || typeof CSS.supports !== "function") return false;
   return CSS.supports("anchor-name: --completion-caret")
-    && CSS.supports("anchor-scope: --completion-caret")
+    && CSS.supports("anchor-scope: --completion-caret, --link-preview-target")
     && CSS.supports("position-anchor: --completion-caret")
     && CSS.supports("position-area: block-end span-right")
     && CSS.supports("position-try-fallbacks: flip-block");

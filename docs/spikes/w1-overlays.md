@@ -13,6 +13,8 @@ platform or engine not run remains unmeasured.
 | Fallback popup layout and Popover API | pass: visible popup, `showPopover()` open | pass: visible popup, `showPopover()` open | not run | not run |
 | Fallback dismissal on scroll | pass | pass | not run | not run |
 | Native CSS anchor placement | unmeasured because the required `position-area` value is unsupported | unmeasured for the same reason | not run | not run |
+| Internal-link hover preview fallback positioning and dismissal | not run | not run | not run | not run |
+| Internal-link hover preview native anchor placement | unmeasured | unmeasured | not run | not run |
 
 ## Run details
 
@@ -31,3 +33,9 @@ platform or engine not run remains unmeasured.
 - Raw runner output is in ignored `app/spikes/stage-4/results/tauri-webview.json`
   and `app/spikes/stage-4/results/chrome.json`; it is generated data and is not
   committed.
+- The internal-link hover preview added on 2026-12-09 is covered by a JSDOM
+  fallback test that verifies one target-rectangle read, excerpt text, and
+  dismissal on scroll. It has not been run in WKWebView, Chrome, WebView2, or
+  WebKitGTK. Native anchor placement is unmeasured; the earlier completion
+  popup measurements do not establish this popup's behavior. The JSDOM test
+  passes but is not an engine result.

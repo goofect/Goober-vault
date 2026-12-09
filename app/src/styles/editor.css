@@ -29,8 +29,9 @@
   (position-anchor: --completion-caret) and
   (position-area: block-end span-right) and
   (position-try-fallbacks: flip-block) {
-  .cm-editor { anchor-scope: --completion-caret; }
+  .cm-editor { anchor-scope: --completion-caret, --link-preview-target; }
   .cm-cursor-primary { anchor-name: --completion-caret; }
+  .cm-lp-link-preview-anchor { anchor-name: --link-preview-target; }
   .cm-tooltip-autocomplete.cm-completion-anchor:not(.cm-completion-rect-fallback) {
     position: fixed !important;
     position-anchor: --completion-caret;
@@ -39,8 +40,50 @@
     inset: auto !important;
     margin-block-start: var(--space);
   }
+  .cm-link-hover-preview.cm-link-preview-anchor {
+    position: fixed;
+    position-anchor: --link-preview-target;
+    position-area: block-end span-right;
+    position-try-fallbacks: flip-block, flip-inline;
+    inset: auto;
+    margin-block-start: var(--space);
+  }
 }
 .cm-completion-anchor[popover] { margin: 0; }
+.cm-link-hover-preview[popover] { margin: 0; }
+
+.cm-link-hover-preview {
+  z-index: 1000;
+  box-sizing: border-box;
+  width: min(22rem, calc(100vw - 1rem));
+  max-height: min(12rem, 30vh);
+  overflow: auto;
+  padding: calc(2 * var(--space));
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  box-shadow: var(--shadow);
+  font-family: var(--font-ui);
+  pointer-events: none;
+}
+.cm-link-hover-preview[hidden],
+.cm-link-hover-preview[popover]:not(:popover-open) { display: none !important; }
+.cm-link-hover-preview.cm-link-preview-rect-fallback { position: fixed; inset: auto; }
+.cm-link-hover-preview strong {
+  display: block;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: var(--label-size);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cm-link-hover-preview p {
+  margin: var(--space) 0 0;
+  color: var(--text-secondary);
+  font-size: var(--label-size);
+  line-height: 1.4;
+}
 
 .property-inspector-shell { @apply px-6 border-b border-line font-ui; }
 .property-inspector-shell > summary { @apply py-2 text-fg-muted cursor-pointer; }
