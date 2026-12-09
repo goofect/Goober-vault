@@ -25,6 +25,7 @@ describe("FileTree", () => {
     await new Promise((r) => setTimeout(r, 50));
     const rows = host.querySelectorAll(".tree-row").length;
     const canvas = host.querySelector<HTMLElement>(".tree-canvas");
+    console.info("W1_VIRTUAL_ROWS=" + JSON.stringify({ surface: "file_tree", total: 10_000, rendered: rows }));
     dispose();
     host.remove();
     // 600 px of 28 px rows is about 22, plus the overscan on each side.

@@ -54,6 +54,7 @@ describe("Backlinks", () => {
 
     const rows = root.querySelectorAll("[role='treeitem']");
     const canvas = root.querySelector<HTMLElement>(".backlinks-canvas");
+    console.info("W1_VIRTUAL_ROWS=" + JSON.stringify({ surface: "backlinks", total: 10_000, rendered: rows.length }));
     expect(rows.length).toBeGreaterThan(8);
     expect(rows.length).toBeLessThan(100);
     expect(parseFloat(canvas!.style.height)).toBeGreaterThan(10_000 * 20);
