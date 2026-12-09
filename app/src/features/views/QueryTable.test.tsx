@@ -1,0 +1,132 @@
+// @vitest-environment jsdom
+import { render } from "solid-js/web";
+import { createSignal } from "solid-js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { QueryRow, SavedViewSpec } from "../../host";
+import { QueryTable } from "./QueryTable";
+
+const view: Pick<SavedViewSpec, "name" | "fields"> = { name: "Declared view", fields: ["status"] };
+const row = (index: number): QueryRow => ({
+  entity_id: `entry-${index}`,
+  note: `entry-${index}.md`,
+  block_id: null,
+  kind: null,
+  properties: [{
+    key: "status",
+    value_type: "text",
+    value: index % 2 === 0 ? "Alpha" : "Bravo",
+    source: null,
+    source_block_id: null,
+    origin: "frontmatter",
+    axis: null,
+    inheritance_depth: 0,
+    conflicted: false,
+    diagnostics: [],
+  }],
+  formulas: {},
+});
+
+let root: HTMLDivElement;
+let dispose: (() => void) | undefined;
+const originalRect = HTMLElement.prototype.getBoundingClientRect;
+const clientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+const clientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+
+beforeEach(() => {
+  const rect = {
+    x: 0, y: 0, top: 0, left: 0, right: 720, bottom: 240, width: 720, height: 240,
+    toJSON() {},
+  };
+  HTMLElement.prototype.getBoundingClientRect = () => rect as DOMRect;
+  Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 240 });
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 720 });
+  root = document.createElement("div");
+  document.body.append(root);
+});
+
+afterEach(() => {
+  dispose?.();
+  dispose = undefined;
+  root.remove();
+  HTMLElement.prototype.getBoundingClientRect = originalRect;
+  if (clientHeight) Object.defineProperty(HTMLElement.prototype, "clientHeight", clientHeight);
+  else Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
+  if (clientWidth) Object.defineProperty(HTMLElement.prototype, "clientWidth", clientWidth);
+  else Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
+});
+
+describe("QueryTable", () => {
+  it("keeps the DOM bounded for a large result and retains grid semantics", async () => {
+    const rows = Array.from({ length: 10_000 }, (_, index) => row(index));
+    dispose = render(() => <QueryTable view={view} rows={rows} />, root);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const grid = root.querySelector<HTMLElement>("[role='grid']")!;
+    const renderedRows = root.querySelectorAll("[role='row']");
+    const canvas = root.querySelector<HTMLElement>(".query-table-canvas")!;
+    expect(renderedRows.length).toBeGreaterThan(8);
+    expect(renderedRows.length).toBeLessThan(100);
+    expect(parseFloat(canvas.style.height)).toBeGreaterThan(10_000 * 20);
+    expect(grid.getAttribute("aria-rowcount")).toBe("10001");
+    expect(grid.getAttribute("aria-colcount")).toBe("2");
+    expect(root.querySelector(".query-table-header-cell.query-table-pinned")?.textContent).toBe("Item");
+  });
+
+  it("keeps a far active cell announced without unbounding the rendered rows", async () => {
+    const rows = Array.from({ length: 10_000 }, (_, index) => row(index));
+    dispose = render(() => <QueryTable view={view} rows={rows} />, root);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const grid = root.querySelector<HTMLElement>("[role='grid']")!;
+    grid.focus();
+    grid.dispatchEvent(new KeyboardEvent("keydown", { key: "End", ctrlKey: true, bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const activeId = grid.getAttribute("aria-activedescendant");
+    const active = activeId ? document.getElementById(activeId) : null;
+    expect(active).not.toBeNull();
+    expect(active?.getAttribute("aria-colindex")).toBe("2");
+    expect(active?.closest("[role='row']")?.getAttribute("aria-rowindex")).toBe("10001");
+    expect(root.querySelectorAll("[role='row']").length).toBeLessThan(100);
+  });
+
+  it("keeps logical row focus through sorting and edits only on Enter", async () => {
+    const edit = vi.fn();
+    const open = vi.fn();
+    const first = row(0);
+    const second = row(1);
+    const [rows, setRows] = createSignal([first, second]);
+    dispose = render(() => <QueryTable view={view} rows={rows()} onEditCell={edit} onOpenEntry={open} />, root);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const grid = root.querySelector<HTMLElement>("[role='grid']")!;
+    grid.focus();
+    grid.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    let activeId = grid.getAttribute("aria-activedescendant");
+    expect(document.getElementById(activeId!)?.closest("[role='row']")?.getAttribute("aria-rowindex")).toBe("3");
+    expect(edit).not.toHaveBeenCalled();
+
+    setRows([second, first]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(document.getElementById(activeId!)?.closest("[role='row']")?.getAttribute("aria-rowindex")).toBe("2");
+    grid.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    grid.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    activeId = grid.getAttribute("aria-activedescendant");
+    expect(edit).toHaveBeenCalledWith(second, "status");
+    expect(open).not.toHaveBeenCalled();
+    expect(document.getElementById(activeId!)).not.toBeNull();
+  });
+
+  it("opens the focused entry only on Enter and keeps an empty view explicit", async () => {
+    const open = vi.fn();
+    dispose = render(() => <QueryTable view={view} rows={[row(0)]} onOpenEntry={open} />, root);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const grid = root.querySelector<HTMLElement>("[role='grid']")!;
+    grid.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(open).toHaveBeenCalledWith(row(0));
+
+    dispose();
+    dispose = render(() => <QueryTable view={view} rows={[]} />, root);
+    expect(root.querySelector("[role='status']")?.textContent).toBe("No entries.");
+  });
+});

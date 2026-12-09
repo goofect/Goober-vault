@@ -261,3 +261,43 @@
   .review-actions { @apply flex flex-wrap gap-3 pt-1; }
   .diagnostic-list strong { @apply block truncate font-normal text-fg; }
   .diagnostic-list span { @apply block text-fg-muted; }
+
+  /* Declared query tables keep their first identity column pinned while virtual rows recycle. */
+  .query-table-shell { @apply flex h-full min-h-0 min-w-0 flex-col overflow-hidden; }
+  .query-table-scroll { @apply relative min-h-0 min-w-0 flex-1 overflow-auto bg-bg; }
+  .query-table-header {
+    @apply sticky top-0 z-[3] grid min-w-full w-max border-b border-line bg-bg-raised;
+  }
+  .query-table-header-cell {
+    @apply flex min-w-0 items-center px-3 font-semibold text-fg;
+    height: calc(var(--row-height) + 8px);
+    border-right: 1px solid var(--border-subtle);
+    white-space: nowrap;
+  }
+  .query-table-canvas { @apply relative min-w-full w-max; }
+  .query-table-row {
+    @apply absolute left-0 top-0 grid min-w-full w-max;
+    height: var(--row-height);
+  }
+  .query-table-cell {
+    @apply flex min-w-0 items-center overflow-hidden text-ellipsis whitespace-nowrap px-3 text-fg;
+    height: var(--row-height);
+    border-bottom: 1px solid var(--border-subtle);
+    border-right: 1px solid var(--border-subtle);
+  }
+  .query-table-pinned {
+    @apply sticky left-0;
+    background: var(--surface-base);
+    box-shadow: 1px 0 var(--border-subtle);
+  }
+  .query-table-header-cell.query-table-pinned { z-index: 4; background: var(--surface-elevated); }
+  .query-table-cell[aria-selected="true"] { box-shadow: inset 0 0 0 1px var(--accent); }
+  .query-table-active-proxy {
+    position: fixed;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .query-table-empty { @apply m-3 text-fg-muted; }
