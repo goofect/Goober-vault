@@ -888,7 +888,10 @@ export function PropertyInspector(props: Props) {
                   <div class="property-inspector-row" data-origin={property.origin}>
                     <span class="property-inspector-key">{property.key}</span>
                     <span class="property-inspector-value">{textValue(property.value)}</span>
-                    <span class="property-inspector-source">{sourceLabel(property, snapshot())}</span>
+                    <span class="property-inspector-source">
+                      {sourceLabel(property, snapshot())}
+                      {property.inheritance_depth > 0 && ` · depth ${property.inheritance_depth}`}
+                    </span>
                     <Show when={overrideField(property)}>
                       {(field) => (
                         <button
