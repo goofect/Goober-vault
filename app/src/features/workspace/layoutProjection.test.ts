@@ -3,6 +3,7 @@ import { createDockview, Orientation, type SerializedDockview, type SerializedGr
 import { describe, expect, it } from "vitest";
 import type { LayoutDocument, LayoutNode, LayoutPanelEntry } from "../../host";
 import { projectLayoutToDockview } from "./layoutProjection";
+import { captureLayoutWeights } from "./layoutWeights";
 
 function panel(id: string, kind = "note"): LayoutPanelEntry {
   return {
@@ -22,7 +23,20 @@ function layoutDocument(root: LayoutNode, diagnostics: LayoutDocument["diagnosti
     hash: "hash",
     read_only: false,
     diagnostics,
-    raw: {},
+    raw: { format: 1, id: "main", root: rawNode(root) },
+  };
+}
+
+function rawNode(node: LayoutNode): unknown {
+  if (node.node_type === "placeholder") return node.raw;
+  if (node.node_type === "tabs") {
+    return { id: node.id, type: "tabs", panels: node.panels.map((entry) => entry.raw) };
+  }
+  return {
+    id: node.id,
+    type: "split",
+    direction: node.direction,
+    children: node.children.map((child) => ({ weight: child.weight, node: rawNode(child.node) })),
   };
 }
 
@@ -228,6 +242,94 @@ describe("declared layout projection", () => {
       reopenedApi.dispose();
       root.remove();
       reopenedRoot.remove();
+      if (oldResizeObserver === undefined) delete (globalThis as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver;
+      else globalThis.ResizeObserver = oldResizeObserver;
+    }
+  });
+
+  it("captures changed split ratios while preserving the retained JSON members", () => {
+    const doc = nestedLayout();
+    const raw = doc.raw as { future_root?: unknown; root: Record<string, unknown> };
+    raw.future_root = "keep";
+    raw.root.future_node = "keep";
+    const rootChildren = raw.root.children as Record<string, unknown>[];
+    rootChildren[0].future_child = "keep";
+    rootChildren[1].future_child = "keep";
+    const innerNode = rootChildren[1].node as Record<string, unknown>;
+    innerNode.future_nested = "keep";
+
+    const projection = projectLayoutToDockview(doc, 1000, 600);
+    expect(projection.ok).toBe(true);
+    if (!projection.ok) return;
+
+    const oldResizeObserver = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+    const root = document.createElement("div");
+    document.body.append(root);
+    Object.defineProperties(root, {
+      clientWidth: { configurable: true, value: 1000 },
+      clientHeight: { configurable: true, value: 600 },
+    });
+    const api = createDockview(root, {
+      proportionalLayout: true,
+      createComponent: () => ({ element: document.createElement("div"), init() {}, dispose() {} }),
+    });
+
+    try {
+      api.fromJSON(projection.layout, { reuseExistingPanels: false });
+      api.layout(1000, 600);
+      const unchanged = captureLayoutWeights(doc, projection.layout, api.toJSON() as SerializedDockview);
+      expect(unchanged).toEqual({ ok: true, changed: false, raw: doc.raw });
+
+      api.getPanel("item")!.group.api.setSize({ width: 600 });
+      const captured = captureLayoutWeights(doc, projection.layout, api.toJSON() as SerializedDockview);
+      expect(captured.ok).toBe(true);
+      if (!captured.ok) return;
+      expect(captured.changed).toBe(true);
+      type SavedNode = {
+        future_node?: string;
+        future_nested?: string;
+        children?: Array<{ weight: number; future_child?: string; node: SavedNode }>;
+      };
+      const saved = captured.raw as { future_root: string; root: SavedNode & { children: NonNullable<SavedNode["children"]> } };
+      expect(saved.future_root).toBe("keep");
+      expect(saved.root.future_node).toBe("keep");
+      expect(saved.root.children[0].weight).toBeCloseTo(0.6, 10);
+      expect(saved.root.children[0].future_child).toBe("keep");
+      expect(saved.root.children[1].weight).toBeCloseTo(0.4, 10);
+      expect(saved.root.children[1].future_child).toBe("keep");
+      expect(saved.root.children[1].node.future_nested).toBe("keep");
+      expect(saved.root.children[1].node.children?.[0].weight).toBeCloseTo(0.3125, 10);
+      expect(saved.root.children[1].node.children?.[1].weight).toBeCloseTo(0.6875, 10);
+      expect(saved.root.children[1].node.children?.[1].node.children?.map((child) => child.weight)).toEqual([3, 1]);
+      expect((doc.raw as { root: { children: Array<{ weight: number }> } }).root.children.map((child) => child.weight)).toEqual([2, 2]);
+
+      const changedStructure = api.toJSON() as SerializedDockview;
+      (changedStructure.grid.root as unknown as { data: Array<{ data: { id: string } }> }).data[0].data.id = "moved-group";
+      expect(captureLayoutWeights(doc, projection.layout, changedStructure)).toMatchObject({
+        ok: false,
+        diagnostic: { code: "layout_snapshot_mismatch" },
+      });
+
+      const snapshot = api.toJSON() as SerializedDockview;
+      const snapshotRoot = snapshot.grid.root as unknown as { data: Array<{ data?: Array<{ size: number }> }> };
+      snapshotRoot.data[2].data![1].size = 0;
+      expect(captureLayoutWeights(doc, projection.layout, snapshot)).toMatchObject({
+        ok: false,
+        diagnostic: { code: "layout_snapshot_size_invalid" },
+      });
+      expect((doc.raw as { root: { children: Array<{ weight: number }> } }).root.children.map((child) => child.weight)).toEqual([2, 2]);
+      expect(captureLayoutWeights({ ...doc, read_only: true }, projection.layout, api.toJSON() as SerializedDockview)).toMatchObject({
+        ok: false,
+        diagnostic: { code: "layout_read_only" },
+      });
+    } finally {
+      api.dispose();
+      root.remove();
       if (oldResizeObserver === undefined) delete (globalThis as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver;
       else globalThis.ResizeObserver = oldResizeObserver;
     }
