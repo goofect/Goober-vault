@@ -85,4 +85,19 @@ describe("command palette", () => {
     expect(itemRun).not.toHaveBeenCalled();
     expect(dialog.open).toBe(false);
   });
+
+  it("returns focus to the element that opened the palette", () => {
+    const opener = document.createElement("button");
+    opener.textContent = "Open";
+    root.append(opener);
+    dispose = render(() => <CommandPalette commands={[]} />, root);
+    opener.focus();
+
+    registeredCommands.find((command) => command.id === "palette.open")!.run();
+
+    const dialog = root.querySelector("dialog")!;
+    expect(document.activeElement).toBe(root.querySelector("input"));
+    dialog.close();
+    expect(document.activeElement).toBe(opener);
+  });
 });
