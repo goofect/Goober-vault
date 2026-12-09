@@ -36,7 +36,7 @@ behavior or placeholder detection is claimed as measured.
 ## Check results
 
 - On 2026-12-09, `cargo fmt --all -- --check` and
-  `node tools/work.mjs check --budget` passed: 316 Rust tests, workspace
+  `node tools/work.mjs check --budget` passed: 317 Rust tests, workspace
   integration tests, Host bindings, doc tests, clippy, frontend typecheck,
   native and runtime WASM tests, 223 UI tests, and the bundle budget. The
   Appendix A cache/view oracle passed.

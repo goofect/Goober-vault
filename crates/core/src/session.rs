@@ -371,6 +371,8 @@ pub enum VaultEvent {
         /// editor sessions and keep their drafts at the old path.
         in_app: bool,
     },
+    /// A declared workspace layout changed outside this session and should be re-read.
+    LayoutsChanged,
     /// This app's own save, now indexed.
     NoteSaved {
         path: String,
@@ -720,6 +722,10 @@ fn relative(root: &Path, path: &Path) -> Option<String> {
     let rel = path.strip_prefix(root).ok()?;
     let parts: Option<Vec<&str>> = rel.components().map(|c| c.as_os_str().to_str()).collect();
     Some(parts?.join("/"))
+}
+
+fn is_layout_path(path: &str) -> bool {
+    path == ".notes-app/layouts" || path.starts_with(".notes-app/layouts/")
 }
 
 fn note_identity_snapshots(
@@ -2121,6 +2127,9 @@ impl VaultSession {
                             .filter(|p| !is_hidden_below(&handler_root, p))
                             .filter_map(|p| relative(&handler_root, p))
                             .collect();
+                        if visible.iter().any(|path| is_layout_path(path)) {
+                            (shared.sink)(vec![VaultEvent::LayoutsChanged]);
+                        }
                         if !visible.is_empty() {
                             shared.touched.lock().unwrap().extend(visible);
                             enqueue(&jobs, &shared, Job::Changed);
@@ -5862,6 +5871,48 @@ mod tests {
             root.path(),
             &root.path().join(".notes-app/views/.a.123.tmp")
         ));
+    }
+
+    #[test]
+    fn an_external_layout_edit_notifies_the_open_session_for_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let layouts = dir.path().join(".notes-app/layouts");
+        fs::create_dir_all(&layouts).unwrap();
+        let path = layouts.join("Alpha.json");
+        let write = |name: &str| {
+            fs::write(
+                &path,
+                format!(
+                    r#"{{"format":1,"id":"Alpha","name":"{name}","root":{{"id":"root","type":"tabs","panels":[{{"id":"item","name":"item","kind":"list","source":"focus","scope":"follows_focus"}}]}}}}"#
+                ),
+            )
+            .unwrap();
+        };
+        write("Alpha");
+        let (_index_dir, session, events) = open(&dir);
+        session.watch().unwrap();
+        write("Bravo");
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut notified = false;
+        while Instant::now() < deadline {
+            if let Ok(batch) = events.recv_timeout(Duration::from_millis(100))
+                && batch
+                    .iter()
+                    .any(|event| matches!(event, VaultEvent::LayoutsChanged))
+            {
+                notified = true;
+                break;
+            }
+        }
+        assert!(
+            notified,
+            "the changed layout should request a registry reload"
+        );
+        assert_eq!(
+            session.layouts().get("Alpha").unwrap().spec.name.as_deref(),
+            Some("Bravo")
+        );
     }
 
     #[test]
