@@ -5,7 +5,7 @@ roadmap and the user's decisions do not settle it. Provider and platform
 measurements are tracked separately in `docs/spikes/`; an unmeasured row is not
 a passing result.
 
-## Resolved by D67 and D70–D76, plus the Q4 withdrawal
+## Resolved decisions
 
 - **D70 — placement across scopes:** block `frontmatter` and file `inline` are
   unrepresentable. Show a non-blocking declaration diagnostic, refuse
@@ -34,6 +34,15 @@ a passing result.
   open uses a fresh random vault ID in memory only; it is never path-derived
   or persisted. The read-only banner names the cause and offers explicit
   backup/recreation. The invalid file is preserved until that action.
+- **D81 — serialized layout shape:** layouts use `format`, `id`, optional
+  `name`, and `root`; recursive nodes have `id` and `type`, split children
+  carry weights, and tabs contain identified panels. Unknown members survive
+  rewrites, unknown node types become placeholders, and active tabs remain
+  device-local.
+- **D82 — list item controls:** inspector data exposes the declared item schema
+  and scalar-versus-list relation cardinality. Supported items use their typed
+  controls, untouched items retain their source text, and unsupported item
+  schemas stay read-only with an “Edit in source” action.
 
 ## Remaining external measurements
 
@@ -58,23 +67,11 @@ assumed. See the relevant ledger for each result.
 
 ## W1 implementation question
 
-- **Serialized recursive layout shape in §8:** the roadmap requires split nodes
-  with direction and relative child weights, tab nodes holding panels, and
-  panels with kind, source, and scope, but does not define the JSON member names
-  or split-child representation. The Workbench names are proposals under D73.
-  Options: (A) add a minimal format using `type`, `children`, `weight`, and
-  `panels`; (B) use `split`/`tabs` as node keys with panel arrays; (C) defer
-  serialization and layout restore until the persisted shape is decided.
-  Recommendation: A, since it maps the roadmap terms directly and can be
-  versioned before any data ships. Keep recursive layout loading and saving
-  unimplemented until this format is approved.
-
-- **Array item controls in §5.3:** the inspector response carries a collection
-  value type but omits array item type and item enum details; schema parsing
-  records relation presence without distinguishing a scalar link from a
-  link-valued list. Options: (A) treat every list item as text, which can
-  change non-text values; (B) expose the declared `items` schema and render
-  type-aware list controls, including fuzzy note selection for link items; or
-  (C) expose a raw JSON editor. Recommendation: B, because it follows the
-  declared schema and preserves item types. Keep list/link controls partial
-  until that contract is available.
+- **Panel `source` and `scope` in Appendix B:** D81 says each panel has both
+  members, but the current Appendix B example omits `scope` on some panels and
+  `source` on another. Options: (A) require both exactly as D81 states and treat
+  those example rows as incomplete; (B) allow omissions with implicit defaults,
+  which the roadmap does not define; or (C) leave those panels as placeholders
+  until the example is corrected. Recommendation: A; it follows D81 and avoids
+  adding kind-specific defaults. This question concerns the example's
+  conformance; the implementation must not synthesize missing values.

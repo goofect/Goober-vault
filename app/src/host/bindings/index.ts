@@ -72,6 +72,7 @@ export type * from "./QueryRequest";
 export type * from "./QueryRow";
 export type * from "./QueryScope";
 export type * from "./QuerySubscription";
+export type * from "./RelationCardinality";
 export type * from "./RenameReport";
 export type * from "./Rendered";
 export type * from "./Revision";
