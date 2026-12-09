@@ -63,4 +63,33 @@ describe("ActiveLayoutSelect", () => {
     select.dispatchEvent(new Event("change", { bubbles: true }));
     expect(onChange).toHaveBeenCalledWith(null);
   });
+
+  it("offers the layout choice without blocking the fallback", () => {
+    const root = document.createElement("div");
+    document.body.append(root);
+    dispose = render(() => (
+      <ActiveLayoutSelect
+        layouts={[layout("alpha", "Alpha"), layout("bravo", "Bravo")]}
+        activeId={null}
+        onChange={vi.fn()}
+      />
+    ), root);
+
+    expect(root.querySelector('[role="status"]')?.textContent).toBe("Choose a layout");
+    expect(root.querySelector<HTMLSelectElement>("select")?.value).toBe("");
+  });
+
+  it("does not prompt when the active layout is selected", () => {
+    const root = document.createElement("div");
+    document.body.append(root);
+    dispose = render(() => (
+      <ActiveLayoutSelect
+        layouts={[layout("alpha", "Alpha"), layout("bravo", "Bravo")]}
+        activeId="alpha"
+        onChange={vi.fn()}
+      />
+    ), root);
+
+    expect(root.querySelector('[role="status"]')).toBeNull();
+  });
 });

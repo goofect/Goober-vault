@@ -98,11 +98,11 @@ function mount(width: number, height: number) {
   dispose = render(() => <Workspace />, root);
 }
 
-function declaredLayout(name: string): LayoutDocument {
+function declaredLayout(name: string, id = "alpha"): LayoutDocument {
   return {
     spec: {
       format: 1,
-      id: "alpha",
+      id,
       name,
       root: {
         node_type: "tabs",
@@ -400,6 +400,10 @@ describe("fallback workspace", () => {
     setState({ vaultKey: "Alpha", readOnly: true });
     mount(1000, 600);
     await new Promise((resolve) => setTimeout(resolve, 0));
+    const document = declaredLayout("Alpha");
+    setState("layoutRegistry", { layouts: [document], diagnostics: [] });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(state.activeLayoutId).toBe(document.spec.id);
     toggleSidebar();
     await new Promise((resolve) => setTimeout(resolve, 250));
     expect(hostMock.workspaceStateWrite).not.toHaveBeenCalled();
@@ -407,7 +411,7 @@ describe("fallback workspace", () => {
     dispose?.();
     root.remove();
     hostMock.workspaceStateRead.mockRejectedValue(new Error("state is unreadable"));
-    setState({ vaultKey: "Bravo", readOnly: false });
+    setState({ vaultKey: "Bravo", readOnly: false, layoutRegistry: null, activeLayoutId: null });
     mount(1000, 600);
     await new Promise((resolve) => setTimeout(resolve, 0));
     toggleSidebar();
@@ -589,6 +593,63 @@ describe("fallback workspace", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(dock.api.fromJSON).toHaveBeenCalledTimes(1);
     expect(dock.api.fromJSON.mock.calls[0][0].panels["panel-note"].title).toBe("Alpha");
+  });
+
+  it("selects the sole declared layout when there is no stored choice", async () => {
+    const document = declaredLayout("Alpha");
+    setState({ vaultKey: "Alpha", readOnly: false, layoutRegistry: null, activeLayoutId: null });
+    mount(1000, 600);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(state.activeLayoutId).toBeNull();
+    setState("layoutRegistry", { layouts: [document], diagnostics: [] });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(state.activeLayoutId).toBe(document.spec.id);
+    expect(dock.api.fromJSON.mock.calls.at(-1)?.[0].panels["panel-note"].title).toBe("Alpha");
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(hostMock.workspaceStateWrite).toHaveBeenCalledWith("Alpha", expect.objectContaining({
+      active_layout_id: document.spec.id,
+    }));
+  });
+
+  it("keeps the fallback when several layouts have no stored choice", async () => {
+    const layouts = [declaredLayout("Alpha"), declaredLayout("Bravo", "bravo")];
+    setState({
+      vaultKey: "Alpha",
+      readOnly: false,
+      layoutRegistry: { layouts, diagnostics: [] },
+      activeLayoutId: null,
+    });
+    mount(1000, 600);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(state.activeLayoutId).toBeNull();
+    expect(dock.api.addPanel).toHaveBeenCalledWith(expect.objectContaining({ id: "fallback-file-tree" }));
+    expect(hostMock.workspaceStateWrite).not.toHaveBeenCalled();
+  });
+
+  it("returns to fallback when a stored layout is gone and several remain", async () => {
+    const layouts = [declaredLayout("Alpha"), declaredLayout("Bravo", "bravo")];
+    hostMock.workspaceStateRead.mockResolvedValue({
+      format_version: 3,
+      sidebar_width: 280,
+      sidebar_hidden: false,
+      active_layout_id: "removed-layout",
+      active_tabs: {},
+    });
+    setState({
+      vaultKey: "Alpha",
+      readOnly: false,
+      layoutRegistry: { layouts, diagnostics: [] },
+      activeLayoutId: null,
+    });
+    mount(1000, 600);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(state.activeLayoutId).toBeNull();
+    expect(state.workspaceStateLoadedFor).toBe("Alpha");
+    expect(dock.api.addPanel).toHaveBeenCalledWith(expect.objectContaining({ id: "fallback-file-tree" }));
   });
 
   it("persists layout selection with the per-vault workspace preferences", async () => {

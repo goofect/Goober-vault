@@ -8,18 +8,23 @@ export function ActiveLayoutSelect(props: {
   onChange: (id: string | null) => void;
 }) {
   return (
-    <label class="status-layout-select">
-      <span>Layout</span>
-      <select
-        aria-label="Workspace layout"
-        value={props.activeId ?? ""}
-        onChange={(event) => props.onChange(event.currentTarget.value || null)}
-      >
-        <option value="">Fallback</option>
-        <For each={props.layouts}>
-          {(layout) => <option value={layout.spec.id}>{layout.spec.name || layout.spec.id}</option>}
-        </For>
-      </select>
-    </label>
+    <>
+      <label class="status-layout-select">
+        <span>Layout</span>
+        <select
+          aria-label="Workspace layout"
+          value={props.activeId ?? ""}
+          onChange={(event) => props.onChange(event.currentTarget.value || null)}
+        >
+          <option value="">Fallback</option>
+          <For each={props.layouts}>
+            {(layout) => <option value={layout.spec.id}>{layout.spec.name || layout.spec.id}</option>}
+          </For>
+        </select>
+      </label>
+      {props.layouts.length > 1 && props.activeId === null && (
+        <span class="status-layout-prompt" role="status">Choose a layout</span>
+      )}
+    </>
   );
 }
