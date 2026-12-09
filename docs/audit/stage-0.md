@@ -22,7 +22,7 @@ as unmeasured when this checkout cannot produce them.
 
 - On 2026-12-09, `cargo fmt --all -- --check` and
   `node tools/work.mjs check --budget` passed: 320 Rust tests, clippy, frontend
-  typecheck, native and runtime WASM tests, 233 UI tests, and the bundle budget.
+  typecheck, native and runtime WASM tests, 234 UI tests, and the bundle budget.
   The Appendix A cache/view oracle passed. Two release-only benchmark tests
   remain ignored by the default suite.
 - `npm run build`: passed with a Vite warning that the main JavaScript chunk is

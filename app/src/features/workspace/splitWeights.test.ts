@@ -7,6 +7,12 @@ describe("workspace split weights", () => {
     expect(normalizeWeights([2, 0, 2])).toEqual([0.5, 0, 0.5]);
   });
 
+  it("keeps ratios for finite weights whose sum would overflow", () => {
+    const weights = [Number.MAX_VALUE, Number.MAX_VALUE];
+    expect(normalizeWeights(weights)).toEqual([0.5, 0.5]);
+    expect(splitSizes(weights, 100)).toEqual([50, 50]);
+  });
+
   it("scales weights to the available size and assigns the remainder to the last child", () => {
     const sizes = splitSizes([3, 1], 100);
     expect(sizes[0]).toBeCloseTo(75);

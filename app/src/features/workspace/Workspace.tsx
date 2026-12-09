@@ -59,7 +59,7 @@ function sashAttributes(root: HTMLElement, width: number) {
 function preferredWidth(availableWidth: number): number {
   const stored = sidebarWidth();
   const preferred = Number.isFinite(stored) ? stored : 280;
-  const requested = splitSizes([preferred, Math.max(0, availableWidth - preferred)], availableWidth)[0];
+  const requested = Math.round(splitSizes([preferred, Math.max(0, availableWidth - preferred)], availableWidth)[0]);
   return clampWidth(requested, availableWidth);
 }
 
