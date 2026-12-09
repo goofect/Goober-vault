@@ -1,14 +1,15 @@
-/* Dark token values (Claude Design). Applied when the system is dark (unless the person
-   chose light), or when they chose dark. */
+/* Dark semantic tokens. System dark applies unless the person chose light. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #161616;
-    --bg-raised: #1e1e1e;
-    --fg: #e8e8e6;
-    --fg-muted: #a0a09b;
-    --line: #2e2e2e;
+    --surface-base: #161616;
+    --surface-elevated: #1e1e1e;
+    --surface-overlay: #242424;
+    --border-subtle: #2e2e2e;
+    --text-primary: #e8e8e6;
+    --text-secondary: #a0a09b;
     --accent: #8fadf5;
+    --accent-contrast: #161616;
     --accent-strong: #b3c8f8;
     --danger: #ff8a80;
     --danger-bg: #3a1d1b;
@@ -20,12 +21,14 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #161616;
-  --bg-raised: #1e1e1e;
-  --fg: #e8e8e6;
-  --fg-muted: #a0a09b;
-  --line: #2e2e2e;
+  --surface-base: #161616;
+  --surface-elevated: #1e1e1e;
+  --surface-overlay: #242424;
+  --border-subtle: #2e2e2e;
+  --text-primary: #e8e8e6;
+  --text-secondary: #a0a09b;
   --accent: #8fadf5;
+  --accent-contrast: #161616;
   --accent-strong: #b3c8f8;
   --danger: #ff8a80;
   --danger-bg: #3a1d1b;
