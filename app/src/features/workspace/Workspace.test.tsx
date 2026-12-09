@@ -5,7 +5,7 @@ import type { SerializedDockview } from "dockview";
 import type { LayoutDocument, LayoutSaveRequest } from "../../host";
 
 const hostMock = vi.hoisted(() => ({ workspaceStateRead: vi.fn(), workspaceStateWrite: vi.fn(), layoutSave: vi.fn() }));
-const dock = vi.hoisted(() => ({ createDockview: vi.fn(), resizeCallback: undefined as ResizeObserverCallback | undefined, layoutCallback: undefined as ((event: { reasons: ReadonlySet<string> }) => void) | undefined, api: undefined as any, componentFactory: undefined as unknown, containerSize: { width: 0, height: 0 }, workspaceElement: undefined as HTMLElement | undefined }));
+const dock = vi.hoisted(() => ({ createDockview: vi.fn(), resizeCallback: undefined as ResizeObserverCallback | undefined, layoutCallback: undefined as ((event: { reasons: ReadonlySet<string> }) => void) | undefined, activePanelCallback: undefined as ((event: { panel: { id: string; group: { id: string } } | undefined; origin: "user" | "api" }) => void) | undefined, api: undefined as any, componentFactory: undefined as unknown, containerSize: { width: 0, height: 0 }, workspaceElement: undefined as HTMLElement | undefined }));
 
 vi.mock("dockview", () => ({
   createDockview: (...args: unknown[]) => dock.createDockview(...args),
@@ -70,6 +70,10 @@ function makeDock() {
       dock.layoutCallback = callback;
       return { dispose: vi.fn() };
     }),
+    onDidActivePanelChange: vi.fn((callback: (event: { panel: { id: string; group: { id: string } } | undefined; origin: "user" | "api" }) => void) => {
+      dock.activePanelCallback = callback;
+      return { dispose: vi.fn() };
+    }),
     dispose: vi.fn(),
   };
   dock.api = api;
@@ -118,6 +122,30 @@ function declaredLayout(name: string): LayoutDocument {
     read_only: false,
     diagnostics: [],
     raw: {},
+  };
+}
+
+function tabbedLayout(name: string): LayoutDocument {
+  const document = declaredLayout(name);
+  const rootNode = document.spec.root;
+  if (rootNode.node_type !== "tabs") throw new Error("test layout must have tabs at its root");
+  return {
+    ...document,
+    spec: {
+      ...document.spec,
+      root: {
+        ...rootNode,
+        panels: [...rootNode.panels, {
+          entry_type: "panel",
+          id: "panel-record",
+          name: "entry",
+          kind: "record",
+          source: "focus",
+          scope: "follows_focus",
+          raw: {},
+        }],
+      },
+    },
   };
 }
 
@@ -199,10 +227,11 @@ beforeEach(() => {
   localStorage.clear();
   restoreSidebarState(280, false);
   setState({ info: null, vaultKey: null, readOnly: false, error: null, layoutRegistry: null, activeLayoutId: null, workspaceStateLoadedFor: null });
-  hostMock.workspaceStateRead.mockResolvedValue({ format_version: 2, sidebar_width: 280, sidebar_hidden: false, active_layout_id: null });
-  hostMock.workspaceStateWrite.mockResolvedValue({ format_version: 2, sidebar_width: 280, sidebar_hidden: false, active_layout_id: null });
+  hostMock.workspaceStateRead.mockResolvedValue({ format_version: 3, sidebar_width: 280, sidebar_hidden: false, active_layout_id: null, active_tabs: {} });
+  hostMock.workspaceStateWrite.mockResolvedValue({ format_version: 3, sidebar_width: 280, sidebar_hidden: false, active_layout_id: null, active_tabs: {} });
   dock.resizeCallback = undefined;
   dock.layoutCallback = undefined;
+  dock.activePanelCallback = undefined;
   vi.stubGlobal("ResizeObserver", class {
     constructor(callback: ResizeObserverCallback) { dock.resizeCallback = callback; }
     observe() {}
@@ -312,7 +341,7 @@ describe("fallback workspace", () => {
   });
 
   it("loads and saves sidebar preferences for the active vault", async () => {
-    hostMock.workspaceStateRead.mockResolvedValue({ format_version: 2, sidebar_width: 360, sidebar_hidden: true, active_layout_id: null });
+    hostMock.workspaceStateRead.mockResolvedValue({ format_version: 3, sidebar_width: 360, sidebar_hidden: true, active_layout_id: null, active_tabs: {} });
     setState({ vaultKey: "Alpha", readOnly: false });
     mount(1000, 600);
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -325,10 +354,11 @@ describe("fallback workspace", () => {
     toggleSidebar();
     await new Promise((resolve) => setTimeout(resolve, 250));
     expect(hostMock.workspaceStateWrite).toHaveBeenCalledWith("Alpha", {
-      format_version: 2,
+      format_version: 3,
       sidebar_width: 360,
       sidebar_hidden: false,
       active_layout_id: null,
+      active_tabs: {},
     });
   });
 
@@ -340,10 +370,11 @@ describe("fallback workspace", () => {
     let finishFirst!: () => void;
     const firstWrite = new Promise<void>((resolve) => { finishFirst = resolve; });
     hostMock.workspaceStateWrite.mockImplementationOnce(() => firstWrite).mockResolvedValue({
-      format_version: 2,
+      format_version: 3,
       sidebar_width: 320,
       sidebar_hidden: false,
       active_layout_id: null,
+      active_tabs: {},
     });
 
     storeSidebarWidth(300);
@@ -357,10 +388,11 @@ describe("fallback workspace", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(hostMock.workspaceStateWrite).toHaveBeenCalledTimes(2);
     expect(hostMock.workspaceStateWrite).toHaveBeenNthCalledWith(2, "Alpha", {
-      format_version: 2,
+      format_version: 3,
       sidebar_width: 320,
       sidebar_hidden: false,
       active_layout_id: null,
+      active_tabs: {},
     });
   });
 
@@ -385,7 +417,7 @@ describe("fallback workspace", () => {
 
   it("projects the selected registry layout, reloads a refreshed document, and returns to fallback", async () => {
     const first = declaredLayout("Alpha");
-    hostMock.workspaceStateRead.mockResolvedValue({ format_version: 2, sidebar_width: 280, sidebar_hidden: false, active_layout_id: first.spec.id });
+    hostMock.workspaceStateRead.mockResolvedValue({ format_version: 3, sidebar_width: 280, sidebar_hidden: false, active_layout_id: first.spec.id, active_tabs: {} });
     setState({
       vaultKey: "Alpha",
       readOnly: false,
@@ -413,7 +445,7 @@ describe("fallback workspace", () => {
 
   it("debounces split resizing and saves normalized weights against the loaded revision", async () => {
     const document = resizableLayout();
-    hostMock.workspaceStateRead.mockResolvedValue({ format_version: 2, sidebar_width: 280, sidebar_hidden: false, active_layout_id: document.spec.id });
+    hostMock.workspaceStateRead.mockResolvedValue({ format_version: 3, sidebar_width: 280, sidebar_hidden: false, active_layout_id: document.spec.id, active_tabs: {} });
     hostMock.layoutSave.mockImplementation(async (request: LayoutSaveRequest) =>
       layoutAfterSave(document, request, "saved-hash"));
     setState({
@@ -459,7 +491,7 @@ describe("fallback workspace", () => {
 
   it("reports a stale layout revision without replacing the loaded declaration", async () => {
     const document = resizableLayout();
-    hostMock.workspaceStateRead.mockResolvedValue({ format_version: 2, sidebar_width: 280, sidebar_hidden: false, active_layout_id: document.spec.id });
+    hostMock.workspaceStateRead.mockResolvedValue({ format_version: 3, sidebar_width: 280, sidebar_hidden: false, active_layout_id: document.spec.id, active_tabs: {} });
     hostMock.layoutSave.mockRejectedValue(new Error("layout_revision_conflict"));
     setState({
       vaultKey: "Alpha",
@@ -485,7 +517,7 @@ describe("fallback workspace", () => {
 
   it("keeps read-only layout resizing in memory", async () => {
     const document = resizableLayout();
-    hostMock.workspaceStateRead.mockResolvedValue({ format_version: 2, sidebar_width: 280, sidebar_hidden: false, active_layout_id: document.spec.id });
+    hostMock.workspaceStateRead.mockResolvedValue({ format_version: 3, sidebar_width: 280, sidebar_hidden: false, active_layout_id: document.spec.id, active_tabs: {} });
     setState({
       vaultKey: "Alpha",
       readOnly: true,
@@ -508,7 +540,7 @@ describe("fallback workspace", () => {
 
   it("restores a device-local layout after the registry arrives", async () => {
     const document = declaredLayout("Alpha");
-    hostMock.workspaceStateRead.mockResolvedValue({ format_version: 2, sidebar_width: 280, sidebar_hidden: false, active_layout_id: document.spec.id });
+    hostMock.workspaceStateRead.mockResolvedValue({ format_version: 3, sidebar_width: 280, sidebar_hidden: false, active_layout_id: document.spec.id, active_tabs: {} });
     setState({ vaultKey: "Alpha", readOnly: false, layoutRegistry: null, activeLayoutId: null });
     mount(1000, 600);
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -538,6 +570,36 @@ describe("fallback workspace", () => {
 
     expect(hostMock.workspaceStateWrite).toHaveBeenCalledWith("Alpha", expect.objectContaining({
       active_layout_id: document.spec.id,
+    }));
+  });
+
+  it("restores and persists the active panel for each declared tab group", async () => {
+    const document = tabbedLayout("Alpha");
+    const activeTabs = { [document.spec.id]: { root: "panel-record" } };
+    hostMock.workspaceStateRead.mockResolvedValue({
+      format_version: 3,
+      sidebar_width: 280,
+      sidebar_hidden: false,
+      active_layout_id: document.spec.id,
+      active_tabs: activeTabs,
+    });
+    setState({
+      vaultKey: "Alpha",
+      readOnly: false,
+      layoutRegistry: { layouts: [document], diagnostics: [] },
+    });
+    mount(1000, 600);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(dock.api.fromJSON.mock.calls[0][0].grid.root.data.activeView).toBe("panel-record");
+    dock.activePanelCallback?.({ panel: { id: "panel-note", group: { id: "root" } }, origin: "api" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(hostMock.workspaceStateWrite).not.toHaveBeenCalled();
+
+    dock.activePanelCallback?.({ panel: { id: "panel-note", group: { id: "root" } }, origin: "user" });
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(hostMock.workspaceStateWrite).toHaveBeenCalledWith("Alpha", expect.objectContaining({
+      active_tabs: { [document.spec.id]: { root: "panel-note" } },
     }));
   });
 });

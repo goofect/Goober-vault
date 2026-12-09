@@ -1,8 +1,9 @@
 import { createDockview, type DockviewApi, type DockviewTheme, type SerializedDockview } from "dockview";
-import { batch, createEffect, createSignal, onCleanup, onMount } from "solid-js";
+import { batch, createEffect, createSignal, onCleanup, onMount, untrack } from "solid-js";
 import { render } from "solid-js/web";
 import "../../styles/workspace-vendor.css";
 import { errorText, host } from "../../host";
+import type { LayoutNode } from "../../host";
 import { setState, state } from "../../state/vault";
 import { restoreSidebarState, Sidebar, sidebarHidden, sidebarWidth, storeSidebarWidth, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from "../sidebar/Sidebar";
 import { NoteView } from "../note-view/NoteView";
@@ -19,6 +20,14 @@ const RECORD_PANEL = "fallback-record";
 const FILE_TREE_COMPONENT = "file-tree";
 const NOTE_COMPONENT = "note";
 const RECORD_COMPONENT = "record";
+
+function hasDeclaredTabPanel(node: LayoutNode, groupId: string, panelId: string): boolean {
+  if (node.node_type === "tabs") {
+    return node.id === groupId && node.panels.some((panel) => panel.entry_type === "panel" && panel.id === panelId);
+  }
+  return node.node_type === "split" && node.children.some((child) =>
+    hasDeclaredTabPanel(child.node, groupId, panelId));
+}
 
 const theme: DockviewTheme = {
   name: "workspace",
@@ -135,6 +144,7 @@ export function Workspace() {
   let root!: HTMLDivElement;
   const [api, setApi] = createSignal<DockviewApi>();
   const [preferencesLoaded, setPreferencesLoaded] = createSignal<string | null>(null);
+  const [activeTabsByLayout, setActiveTabsByLayout] = createSignal<Record<string, Record<string, string>>>({});
   const [workspaceSized, setWorkspaceSized] = createSignal(false);
   let loadSequence = 0;
   let lastSavedSignature: string | null = null;
@@ -204,6 +214,7 @@ export function Workspace() {
     const sequence = ++loadSequence;
     lastSavedSignature = null;
     setPreferencesLoaded(null);
+    setActiveTabsByLayout({});
     setState("workspaceStateLoadedFor", null);
     restoreSidebarState(280, false);
     if (!vaultKey) return;
@@ -212,8 +223,9 @@ export function Workspace() {
       if (sequence !== loadSequence || state.vaultKey !== vaultKey) return;
       batch(() => {
         restoreSidebarState(value.sidebar_width, value.sidebar_hidden);
+        setActiveTabsByLayout(value.active_tabs);
         setState("activeLayoutId", value.active_layout_id);
-        lastSavedSignature = `${value.sidebar_width}:${value.sidebar_hidden ? 1 : 0}:${value.active_layout_id ?? ""}`;
+        lastSavedSignature = `${value.sidebar_width}:${value.sidebar_hidden ? 1 : 0}:${value.active_layout_id ?? ""}:${JSON.stringify(value.active_tabs)}`;
         setPreferencesLoaded(vaultKey);
         setState("workspaceStateLoadedFor", vaultKey);
       });
@@ -230,15 +242,18 @@ export function Workspace() {
     const width = sidebarWidth();
     const hidden = sidebarHidden();
     const activeLayoutId = state.activeLayoutId;
+    const activeTabs = activeTabsByLayout();
     if (!vaultKey || preferencesLoaded() !== vaultKey || state.readOnly || lastSavedSignature === null) return;
-    const signature = `${width}:${hidden ? 1 : 0}:${activeLayoutId ?? ""}`;
+    const serializedActiveTabs = JSON.stringify(activeTabs);
+    const signature = `${width}:${hidden ? 1 : 0}:${activeLayoutId ?? ""}:${serializedActiveTabs}`;
     if (signature === lastSavedSignature) return;
 
     const value = {
-      format_version: 2,
+      format_version: 3,
       sidebar_width: width,
       sidebar_hidden: hidden,
       active_layout_id: activeLayoutId,
+      active_tabs: activeTabs,
     };
     const timer = setTimeout(() => {
       if (state.vaultKey !== vaultKey || preferencesLoaded() !== vaultKey || state.readOnly) return;
@@ -300,7 +315,12 @@ export function Workspace() {
 
     cancelLayoutWrite();
     activeLayoutProjection = null;
-    const projection = projectLayoutToDockview(document, root.clientWidth, root.clientHeight);
+    const projection = projectLayoutToDockview(
+      document,
+      root.clientWidth,
+      root.clientHeight,
+      untrack(activeTabsByLayout)[selectedId] ?? {},
+    );
     if (!projection.ok) {
       setState("notice", projection.diagnostic.message);
       setState("activeLayoutId", null);
@@ -384,6 +404,19 @@ export function Workspace() {
       fallbackLayout = dock.toJSON();
     };
     const layoutListener = dock.onDidLayoutChange(updateWidth);
+    const activePanelListener = dock.onDidActivePanelChange(({ panel, origin }) => {
+      const layoutId = state.activeLayoutId;
+      const vaultKey = state.vaultKey;
+      if (!panel || origin !== "user" || !layoutId || !vaultKey || state.readOnly || lastSavedSignature === null) return;
+      const document = state.layoutRegistry?.layouts.find((layout) => layout.spec.id === layoutId);
+      const groupId = panel.group.id;
+      if (!document || !hasDeclaredTabPanel(document.spec.root, groupId, panel.id)) return;
+      setActiveTabsByLayout((current) => {
+        const layoutTabs = current[layoutId] ?? {};
+        if (layoutTabs[groupId] === panel.id) return current;
+        return { ...current, [layoutId]: { ...layoutTabs, [groupId]: panel.id } };
+      });
+    });
     const onSashKeyDown = (event: KeyboardEvent) => {
       const sash = (event.target as Element | null)?.closest(".dv-sash");
       if (state.activeLayoutId !== null || !sash || sidebarHidden() || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
@@ -408,6 +441,7 @@ export function Workspace() {
       root.removeEventListener("keydown", onSashKeyDown);
       resizeObserver.disconnect();
       layoutListener.dispose();
+      activePanelListener.dispose();
       dock.dispose();
     });
   });

@@ -1,5 +1,6 @@
 //! Device-local workspace preferences stored beside the per-vault app data.
 
+use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -11,7 +12,7 @@ use ts_rs::TS;
 
 use crate::{HostError, HostResult};
 
-const FORMAT_VERSION: u32 = 2;
+const FORMAT_VERSION: u32 = 3;
 const MAX_BYTES: u64 = 64 * 1024;
 const FILE_NAME: &str = "workspace-state.json";
 const MIN_SIDEBAR_WIDTH: u16 = 180;
@@ -24,6 +25,7 @@ pub struct WorkspaceState {
     pub sidebar_width: u16,
     pub sidebar_hidden: bool,
     pub active_layout_id: Option<String>,
+    pub active_tabs: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 #[derive(Deserialize)]
@@ -34,6 +36,7 @@ struct WorkspaceStateWire {
     sidebar_hidden: bool,
     #[serde(deserialize_with = "deserialize_present_option")]
     active_layout_id: Option<String>,
+    active_tabs: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 fn deserialize_present_option<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
@@ -54,6 +57,7 @@ impl<'de> Deserialize<'de> for WorkspaceState {
             sidebar_width: value.sidebar_width,
             sidebar_hidden: value.sidebar_hidden,
             active_layout_id: value.active_layout_id,
+            active_tabs: value.active_tabs,
         })
     }
 }
@@ -65,6 +69,7 @@ impl Default for WorkspaceState {
             sidebar_width: 280,
             sidebar_hidden: false,
             active_layout_id: None,
+            active_tabs: BTreeMap::new(),
         }
     }
 }
@@ -90,6 +95,16 @@ impl WorkspaceState {
             return Err(workspace_error(
                 "invalid_workspace_state",
                 "Workspace state has an invalid sidebar width.".into(),
+            ));
+        }
+        let size = serde_json::to_vec(self)
+            .map_err(|error| workspace_error("invalid_workspace_state", error.to_string()))?
+            .len() as u64;
+        if size > MAX_BYTES {
+            return Err(workspace_error(
+                "workspace_state_too_large",
+                "Workspace state exceeds the supported size; the existing file was left untouched."
+                    .into(),
             ));
         }
         Ok(())
@@ -284,6 +299,10 @@ mod tests {
             sidebar_width: 360,
             sidebar_hidden: true,
             active_layout_id: Some("Alpha".into()),
+            active_tabs: BTreeMap::from([(
+                "Alpha".into(),
+                BTreeMap::from([("root".into(), "panel-record".into())]),
+            )]),
             ..WorkspaceState::default()
         };
 
@@ -303,6 +322,10 @@ mod tests {
             sidebar_width: 420,
             sidebar_hidden: true,
             active_layout_id: Some("Alpha".into()),
+            active_tabs: BTreeMap::from([(
+                "Alpha".into(),
+                BTreeMap::from([("root".into(), "panel-record".into())]),
+            )]),
             ..WorkspaceState::default()
         };
 
@@ -314,7 +337,7 @@ mod tests {
     fn newer_or_invalid_state_is_preserved() {
         let root = tempdir().unwrap();
         let path = root.path().join(FILE_NAME);
-        let bytes = br#"{"format_version":3,"sidebar_width":360,"sidebar_hidden":false,"active_layout_id":null}"#;
+        let bytes = br#"{"format_version":4,"sidebar_width":360,"sidebar_hidden":false,"active_layout_id":null,"active_tabs":{}}"#;
         fs::write(&path, bytes).unwrap();
 
         let error = WorkspaceStateStore::new(Some(path.clone()))
@@ -341,10 +364,10 @@ mod tests {
     }
 
     #[test]
-    fn refuses_workspace_state_without_the_active_layout_field_without_rewriting_it() {
+    fn refuses_workspace_state_without_the_active_tabs_field_without_rewriting_it() {
         let root = tempdir().unwrap();
         let path = root.path().join(FILE_NAME);
-        let bytes = br#"{"format_version":2,"sidebar_width":360,"sidebar_hidden":false}"#;
+        let bytes = br#"{"format_version":3,"sidebar_width":360,"sidebar_hidden":false,"active_layout_id":null}"#;
         fs::write(&path, bytes).unwrap();
 
         let error = WorkspaceStateStore::new(Some(path.clone()))
@@ -358,7 +381,7 @@ mod tests {
     fn refuses_an_older_workspace_state_version_without_rewriting_it() {
         let root = tempdir().unwrap();
         let path = root.path().join(FILE_NAME);
-        let bytes = br#"{"format_version":1,"sidebar_width":360,"sidebar_hidden":false,"active_layout_id":null}"#;
+        let bytes = br#"{"format_version":2,"sidebar_width":360,"sidebar_hidden":false,"active_layout_id":null,"active_tabs":{}}"#;
         fs::write(&path, bytes).unwrap();
 
         let error = WorkspaceStateStore::new(Some(path.clone()))
@@ -366,6 +389,26 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.code, "invalid_workspace_state");
         assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn refuses_oversized_active_tab_state_without_rewriting_it() {
+        let root = tempdir().unwrap();
+        let path = root.path().join(FILE_NAME);
+        let store = WorkspaceStateStore::new(Some(path.clone()));
+        store.write(WorkspaceState::default()).unwrap();
+        let original = fs::read(&path).unwrap();
+        let mut value = WorkspaceState::default();
+        value.active_tabs.insert(
+            "Alpha".into(),
+            BTreeMap::from([("root".into(), "panel-".repeat(12_000))]),
+        );
+
+        assert_eq!(
+            store.write(value).unwrap_err().code,
+            "workspace_state_too_large"
+        );
+        assert_eq!(fs::read(path).unwrap(), original);
     }
 
     #[cfg(unix)]
