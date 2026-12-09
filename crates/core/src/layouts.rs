@@ -1,0 +1,771 @@
+//! Declared workspace layout files from `.notes-app/layouts/*.json`.
+
+use std::collections::HashSet;
+
+use serde::de::{MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Map, Number, Value};
+use ts_rs::TS;
+
+pub const CURRENT_LAYOUT_FORMAT: u64 = 1;
+
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct LayoutDocument {
+    pub spec: LayoutSpec,
+    pub hash: String,
+    pub read_only: bool,
+    pub diagnostics: Vec<LayoutDiagnostic>,
+    /// Retains every member, including ones this version does not understand.
+    #[ts(type = "unknown")]
+    pub raw: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct LayoutSpec {
+    pub format: u64,
+    pub id: String,
+    pub name: Option<String>,
+    pub root: LayoutNode,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(tag = "node_type", rename_all = "snake_case")]
+pub enum LayoutNode {
+    Split {
+        id: String,
+        direction: LayoutDirection,
+        children: Vec<LayoutChild>,
+    },
+    Tabs {
+        id: String,
+        panels: Vec<LayoutPanelEntry>,
+    },
+    Placeholder {
+        id: Option<String>,
+        type_name: Option<String>,
+        message: String,
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum LayoutDirection {
+    Row,
+    Column,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct LayoutChild {
+    /// The declared ratio when it is a positive finite number. Invalid or missing
+    /// weights stay `None` here; the workspace adapter applies the equal-share fallback.
+    pub weight: Option<f64>,
+    pub node: LayoutNode,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(tag = "entry_type", rename_all = "snake_case")]
+pub enum LayoutPanelEntry {
+    Panel {
+        id: String,
+        name: String,
+        kind: String,
+        #[ts(type = "unknown")]
+        source: Value,
+        #[ts(type = "unknown")]
+        scope: Value,
+        /// Retains additional fields on this panel for a later layout rewrite.
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
+    Placeholder {
+        id: Option<String>,
+        name: Option<String>,
+        message: String,
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct LayoutDiagnostic {
+    pub path: String,
+    pub code: String,
+    pub message: String,
+}
+
+/// Parses a layout while retaining its raw JSON for lossless unknown-member handling.
+/// `expected_id` is the layout file name without its `.json` extension.
+pub fn parse_layout(bytes: &[u8], expected_id: &str) -> Result<LayoutDocument, String> {
+    if !safe_layout_id(expected_id) {
+        return Err("layout ID must be a simple file name".into());
+    }
+
+    let raw = serde_json::from_slice::<UniqueJsonValue>(bytes)
+        .map_err(|error| format!("layout JSON is invalid: {error}"))?
+        .0;
+    let object = raw
+        .as_object()
+        .ok_or_else(|| "layout must be a JSON object".to_string())?;
+
+    let format = object
+        .get("format")
+        .and_then(Value::as_u64)
+        .filter(|format| *format > 0)
+        .ok_or_else(|| "layout format must be a positive integer".to_string())?;
+    let id = object
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "layout ID must be a string".to_string())?
+        .to_string();
+    if !safe_layout_id(&id) || id != expected_id {
+        return Err("layout ID must match its file name".into());
+    }
+    let name = match object.get("name") {
+        Some(Value::String(name)) => Some(name.clone()),
+        None => None,
+        Some(_) => return Err("layout name must be a string when present".into()),
+    };
+    let root_value = object
+        .get("root")
+        .ok_or_else(|| "layout root is missing".to_string())?;
+
+    let mut diagnostics = Vec::new();
+    let read_only = format > CURRENT_LAYOUT_FORMAT;
+    if read_only {
+        diagnostics.push(LayoutDiagnostic {
+            path: "/format".into(),
+            code: "layout_newer_format".into(),
+            message: format!(
+                "Layout format {format} is newer than this app supports; it is read-only."
+            ),
+        });
+    }
+
+    let mut node_ids = HashSet::new();
+    let root = parse_node(root_value, "/root", &mut node_ids, &mut diagnostics);
+    Ok(LayoutDocument {
+        spec: LayoutSpec {
+            format,
+            id,
+            name,
+            root,
+        },
+        hash: blake3::hash(bytes).to_hex().to_string(),
+        read_only,
+        diagnostics,
+        raw,
+    })
+}
+
+pub fn safe_layout_id(id: &str) -> bool {
+    !id.is_empty()
+        && id != "."
+        && id != ".."
+        && !id.chars().any(|character| {
+            character.is_control()
+                || matches!(
+                    character,
+                    '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*'
+                )
+        })
+}
+
+fn parse_node(
+    raw: &Value,
+    path: &str,
+    node_ids: &mut HashSet<String>,
+    diagnostics: &mut Vec<LayoutDiagnostic>,
+) -> LayoutNode {
+    let Some(object) = raw.as_object() else {
+        return node_placeholder(None, None, raw, path, "layout_node_invalid", diagnostics);
+    };
+    let id = object
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string);
+    let Some(id) = id else {
+        return node_placeholder(
+            None,
+            object.get("type").and_then(Value::as_str),
+            raw,
+            path,
+            "layout_node_id_invalid",
+            diagnostics,
+        );
+    };
+    if !node_ids.insert(id.clone()) {
+        return node_placeholder(
+            Some(id),
+            object.get("type").and_then(Value::as_str),
+            raw,
+            path,
+            "layout_node_id_duplicate",
+            diagnostics,
+        );
+    }
+
+    let Some(type_name) = object.get("type").and_then(Value::as_str) else {
+        return node_placeholder(
+            Some(id),
+            None,
+            raw,
+            path,
+            "layout_node_type_missing",
+            diagnostics,
+        );
+    };
+    match type_name {
+        "split" => {
+            let direction = match object.get("direction").and_then(Value::as_str) {
+                Some("row") => LayoutDirection::Row,
+                Some("column") => LayoutDirection::Column,
+                _ => {
+                    return node_placeholder(
+                        Some(id),
+                        Some(type_name),
+                        raw,
+                        path,
+                        "layout_split_direction_invalid",
+                        diagnostics,
+                    );
+                }
+            };
+            let Some(children) = object.get("children").and_then(Value::as_array) else {
+                return node_placeholder(
+                    Some(id),
+                    Some(type_name),
+                    raw,
+                    path,
+                    "layout_split_children_invalid",
+                    diagnostics,
+                );
+            };
+            if children.is_empty() {
+                return node_placeholder(
+                    Some(id),
+                    Some(type_name),
+                    raw,
+                    path,
+                    "layout_split_empty",
+                    diagnostics,
+                );
+            }
+            let children = children
+                .iter()
+                .enumerate()
+                .map(|(index, child)| {
+                    let child_path = format!("{path}/children/{index}");
+                    let weight = parse_weight(child, &child_path, diagnostics);
+                    let node = parse_node(child, &child_path, node_ids, diagnostics);
+                    LayoutChild { weight, node }
+                })
+                .collect();
+            LayoutNode::Split {
+                id,
+                direction,
+                children,
+            }
+        }
+        "tabs" => {
+            let Some(panels) = object.get("panels").and_then(Value::as_array) else {
+                return node_placeholder(
+                    Some(id),
+                    Some(type_name),
+                    raw,
+                    path,
+                    "layout_tabs_panels_invalid",
+                    diagnostics,
+                );
+            };
+            if panels.is_empty() {
+                return node_placeholder(
+                    Some(id),
+                    Some(type_name),
+                    raw,
+                    path,
+                    "layout_tabs_empty",
+                    diagnostics,
+                );
+            }
+            let panels = panels
+                .iter()
+                .enumerate()
+                .map(|(index, panel)| {
+                    parse_panel(panel, &format!("{path}/panels/{index}"), diagnostics)
+                })
+                .collect();
+            LayoutNode::Tabs { id, panels }
+        }
+        _ => node_placeholder(
+            Some(id),
+            Some(type_name),
+            raw,
+            path,
+            "layout_node_type_unknown",
+            diagnostics,
+        ),
+    }
+}
+
+fn parse_weight(node: &Value, path: &str, diagnostics: &mut Vec<LayoutDiagnostic>) -> Option<f64> {
+    let weight = node
+        .as_object()
+        .and_then(|object| object.get("weight"))
+        .and_then(Value::as_f64)
+        .filter(|weight| weight.is_finite() && *weight > 0.0);
+    if weight.is_none() {
+        diagnostics.push(LayoutDiagnostic {
+            path: format!("{path}/weight"),
+            code: "layout_weight_invalid".into(),
+            message:
+                "A missing, non-numeric, zero, or negative weight needs an equal-share fallback."
+                    .into(),
+        });
+    }
+    weight
+}
+
+fn parse_panel(
+    raw: &Value,
+    path: &str,
+    diagnostics: &mut Vec<LayoutDiagnostic>,
+) -> LayoutPanelEntry {
+    let Some(object) = raw.as_object() else {
+        return panel_placeholder(None, None, raw, path, "layout_panel_invalid", diagnostics);
+    };
+    let id = object
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string);
+    let name = object
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|name| !name.trim().is_empty())
+        .map(str::to_string);
+    let kind = object.get("kind").and_then(Value::as_str);
+    let missing = [
+        ("id", id.is_none()),
+        ("name", name.is_none()),
+        ("kind", kind.is_none()),
+        ("source", !object.contains_key("source")),
+        ("scope", !object.contains_key("scope")),
+    ]
+    .into_iter()
+    .filter_map(|(field, missing)| missing.then_some(field))
+    .collect::<Vec<_>>();
+    if !missing.is_empty() {
+        let message = format!(
+            "This panel is missing required members: {}.",
+            missing.join(", ")
+        );
+        diagnostics.push(LayoutDiagnostic {
+            path: path.into(),
+            code: "layout_panel_member_missing".into(),
+            message: message.clone(),
+        });
+        return LayoutPanelEntry::Placeholder {
+            id,
+            name,
+            message,
+            raw: raw.clone(),
+        };
+    }
+    let kind = kind.expect("checked above");
+    if !["note", "record", "list", "table", "view", "canvas"].contains(&kind) {
+        return panel_placeholder(
+            id,
+            name,
+            raw,
+            path,
+            "layout_panel_kind_unknown",
+            diagnostics,
+        );
+    }
+    LayoutPanelEntry::Panel {
+        id: id.expect("checked above"),
+        name: name.expect("checked above"),
+        kind: kind.into(),
+        source: object.get("source").expect("checked above").clone(),
+        scope: object.get("scope").expect("checked above").clone(),
+        raw: raw.clone(),
+    }
+}
+
+fn node_placeholder(
+    id: Option<String>,
+    type_name: Option<&str>,
+    raw: &Value,
+    path: &str,
+    code: &str,
+    diagnostics: &mut Vec<LayoutDiagnostic>,
+) -> LayoutNode {
+    let message = diagnostic_message(code);
+    diagnostics.push(LayoutDiagnostic {
+        path: path.into(),
+        code: code.into(),
+        message: message.clone(),
+    });
+    LayoutNode::Placeholder {
+        id,
+        type_name: type_name.map(str::to_string),
+        message,
+        raw: raw.clone(),
+    }
+}
+
+fn panel_placeholder(
+    id: Option<String>,
+    name: Option<String>,
+    raw: &Value,
+    path: &str,
+    code: &str,
+    diagnostics: &mut Vec<LayoutDiagnostic>,
+) -> LayoutPanelEntry {
+    let message = diagnostic_message(code);
+    diagnostics.push(LayoutDiagnostic {
+        path: path.into(),
+        code: code.into(),
+        message: message.clone(),
+    });
+    LayoutPanelEntry::Placeholder {
+        id,
+        name,
+        message,
+        raw: raw.clone(),
+    }
+}
+
+fn diagnostic_message(code: &str) -> String {
+    match code {
+        "layout_node_invalid" => "This layout node is not an object.".into(),
+        "layout_node_id_invalid" => "This layout node needs a non-empty string ID.".into(),
+        "layout_node_id_duplicate" => "This node ID is already used in the layout.".into(),
+        "layout_node_type_missing" => "This layout node has no type.".into(),
+        "layout_split_direction_invalid" => "Split direction must be row or column.".into(),
+        "layout_split_children_invalid" => "Split children must be an array.".into(),
+        "layout_split_empty" => "This split has no children.".into(),
+        "layout_tabs_panels_invalid" => "Tabs panels must be an array.".into(),
+        "layout_tabs_empty" => "This tabs node has no panels.".into(),
+        "layout_node_type_unknown" => "This node type is not supported by this app version.".into(),
+        "layout_panel_invalid" => "This panel is not an object.".into(),
+        "layout_panel_member_missing" => "This panel is missing a required member.".into(),
+        "layout_panel_kind_unknown" => {
+            "This panel kind is not supported by this app version.".into()
+        }
+        _ => "This layout entry is unavailable.".into(),
+    }
+}
+
+struct UniqueJsonValue(Value);
+
+impl<'de> Deserialize<'de> for UniqueJsonValue {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_any(UniqueValueVisitor)
+    }
+}
+
+struct UniqueValueVisitor;
+
+impl<'de> Visitor<'de> for UniqueValueVisitor {
+    type Value = UniqueJsonValue;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a JSON value without duplicate object members")
+    }
+
+    fn visit_bool<E>(self, value: bool) -> Result<Self::Value, E> {
+        Ok(UniqueJsonValue(Value::Bool(value)))
+    }
+
+    fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E> {
+        Ok(UniqueJsonValue(Value::Number(Number::from(value))))
+    }
+
+    fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E> {
+        Ok(UniqueJsonValue(Value::Number(Number::from(value))))
+    }
+
+    fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E>
+    where
+        E: serde::de::Error,
+    {
+        Number::from_f64(value)
+            .map(|number| UniqueJsonValue(Value::Number(number)))
+            .ok_or_else(|| E::custom("JSON number is not finite"))
+    }
+
+    fn visit_str<E>(self, value: &str) -> Result<Self::Value, E> {
+        Ok(UniqueJsonValue(Value::String(value.into())))
+    }
+
+    fn visit_string<E>(self, value: String) -> Result<Self::Value, E> {
+        Ok(UniqueJsonValue(Value::String(value)))
+    }
+
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        Ok(UniqueJsonValue(Value::Null))
+    }
+
+    fn visit_none<E>(self) -> Result<Self::Value, E> {
+        Ok(UniqueJsonValue(Value::Null))
+    }
+
+    fn visit_seq<A>(self, mut sequence: A) -> Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        let mut values = Vec::new();
+        while let Some(value) = sequence.next_element::<UniqueJsonValue>()? {
+            values.push(value.0);
+        }
+        Ok(UniqueJsonValue(Value::Array(values)))
+    }
+
+    fn visit_map<A>(self, mut object: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        let mut values = Map::new();
+        while let Some(key) = object.next_key::<String>()? {
+            if values.contains_key(&key) {
+                return Err(serde::de::Error::custom(format!(
+                    "duplicate JSON member '{key}'"
+                )));
+            }
+            let value = object.next_value::<UniqueJsonValue>()?;
+            values.insert(key, value.0);
+        }
+        Ok(UniqueJsonValue(Value::Object(values)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn parse(value: Value) -> LayoutDocument {
+        parse_layout(&serde_json::to_vec(&value).unwrap(), "main").unwrap()
+    }
+
+    fn panel(id: &str) -> Value {
+        json!({
+            "id": id,
+            "name": "item",
+            "kind": "list",
+            "source": { "folder": "/" },
+            "scope": "whole_vault"
+        })
+    }
+
+    #[test]
+    fn parses_nested_layouts_and_retains_unknown_members() {
+        let raw = json!({
+            "format": 1,
+            "id": "main",
+            "name": "Alpha",
+            "future_layout_member": { "keep": true },
+            "root": {
+                "id": "root",
+                "type": "split",
+                "direction": "row",
+                "future_node_member": "keep",
+                "children": [
+                    {
+                        "id": "group",
+                        "type": "tabs",
+                        "weight": 2,
+                        "panels": [{
+                            "id": "item",
+                            "name": "item",
+                            "kind": "list",
+                            "source": { "folder": "/" },
+                            "scope": "whole_vault",
+                            "future_panel_member": ["keep"]
+                        }]
+                    },
+                    {
+                        "id": "inner",
+                        "type": "split",
+                        "direction": "column",
+                        "weight": 1,
+                        "children": [{
+                            "id": "entry_group",
+                            "type": "tabs",
+                            "weight": 1,
+                            "panels": [{
+                                "id": "entry",
+                                "name": "entry",
+                                "kind": "note",
+                                "source": "focus",
+                                "scope": "follows_focus"
+                            }]
+                        }]
+                    }
+                ]
+            }
+        });
+        let document = parse(raw.clone());
+        let LayoutNode::Split { children, .. } = &document.spec.root else {
+            panic!("root should be a split");
+        };
+        assert_eq!(children.len(), 2);
+        assert_eq!(children[0].weight, Some(2.0));
+        assert!(matches!(children[1].node, LayoutNode::Split { .. }));
+        assert_eq!(document.raw, raw);
+        assert_eq!(
+            document.hash,
+            blake3::hash(&serde_json::to_vec(&raw).unwrap())
+                .to_hex()
+                .to_string()
+        );
+    }
+
+    #[test]
+    fn unknown_node_type_becomes_a_placeholder_and_keeps_its_data() {
+        let raw = json!({
+            "format": 1,
+            "id": "main",
+            "root": {
+                "id": "root",
+                "type": "future",
+                "weight": 2,
+                "future_member": true
+            }
+        });
+        let document = parse(raw);
+        assert!(matches!(document.spec.root, LayoutNode::Placeholder { .. }));
+        assert_eq!(document.diagnostics[0].code, "layout_node_type_unknown");
+        assert_eq!(document.raw["root"]["future_member"], true);
+    }
+
+    #[test]
+    fn newer_layout_format_is_read_only_and_malformed_nodes_are_placeholders() {
+        let mut raw = json!({
+            "format": 2,
+            "id": "main",
+            "root": {
+                "id": "root",
+                "type": "tabs",
+                "panels": [panel("item")]
+            }
+        });
+        let document = parse(raw.clone());
+        assert!(document.read_only);
+        assert!(
+            document
+                .diagnostics
+                .iter()
+                .any(|item| item.code == "layout_newer_format")
+        );
+
+        raw["format"] = json!(1);
+        raw["root"]["panels"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("scope");
+        let document = parse(raw);
+        let LayoutNode::Tabs { panels, .. } = document.spec.root else {
+            panic!("root should remain readable");
+        };
+        assert!(matches!(panels[0], LayoutPanelEntry::Placeholder { .. }));
+        let missing_member = document
+            .diagnostics
+            .iter()
+            .find(|item| item.code == "layout_panel_member_missing")
+            .unwrap();
+        assert!(missing_member.message.contains("scope"));
+    }
+
+    #[test]
+    fn duplicate_node_ids_and_invalid_weights_report_diagnostics() {
+        let raw = json!({
+            "format": 1,
+            "id": "main",
+            "root": {
+                "id": "root",
+                "type": "split",
+                "direction": "row",
+                "children": [
+                    { "id": "group", "type": "tabs", "weight": 0, "panels": [panel("item")] },
+                    { "id": "group", "type": "tabs", "weight": "bad", "panels": [panel("entry")] }
+                ]
+            }
+        });
+        let document = parse(raw);
+        let LayoutNode::Split { children, .. } = document.spec.root else {
+            panic!("root should be a split");
+        };
+        assert_eq!(children[0].weight, None);
+        assert!(matches!(children[1].node, LayoutNode::Placeholder { .. }));
+        assert!(
+            document
+                .diagnostics
+                .iter()
+                .any(|item| item.code == "layout_weight_invalid")
+        );
+        assert!(
+            document
+                .diagnostics
+                .iter()
+                .any(|item| item.code == "layout_node_id_duplicate")
+        );
+    }
+
+    #[test]
+    fn duplicate_json_members_are_rejected_before_a_rewrite_can_drop_them() {
+        let bytes = br#"{"format":1,"id":"main","id":"Alpha","root":{"id":"root","type":"tabs","panels":[]}}"#;
+        assert!(
+            parse_layout(bytes, "main")
+                .unwrap_err()
+                .contains("duplicate JSON member 'id'")
+        );
+    }
+
+    #[test]
+    fn appendix_b_layout_tree_loads_and_incomplete_panels_are_reported() {
+        let roadmap = include_str!("../../../docs/implementation-roadmap.md");
+        let marker = "`.notes-app/layouts/main.json`";
+        let start = roadmap.find(marker).expect("Appendix B layout example") + marker.len();
+        let example = &roadmap[start..];
+        let fence = example.find("```json").expect("JSON fence") + "```json".len();
+        let end = example[fence..].find("```").expect("end JSON fence") + fence;
+        let bytes = example[fence..end].trim().as_bytes();
+        let document = parse_layout(bytes, "main").unwrap();
+        assert!(matches!(document.spec.root, LayoutNode::Split { .. }));
+        assert_eq!(
+            document
+                .diagnostics
+                .iter()
+                .filter(|item| item.code == "layout_panel_member_missing")
+                .count(),
+            4
+        );
+    }
+
+    #[test]
+    fn rejects_unsafe_or_mismatched_layout_ids() {
+        assert!(safe_layout_id("résumé"));
+        assert!(!safe_layout_id("Alpha/../Bravo"));
+        assert!(!safe_layout_id("Alpha\\..\\Bravo"));
+        assert!(!safe_layout_id("Alpha:stream"));
+        assert!(parse_layout(b"{}", "../outside").is_err());
+        let raw = json!({
+            "format": 1,
+            "id": "other",
+            "root": { "id": "root", "type": "tabs", "panels": [panel("item")] }
+        });
+        assert!(
+            parse_layout(&serde_json::to_vec(&raw).unwrap(), "main")
+                .unwrap_err()
+                .contains("match its file name")
+        );
+    }
+}

@@ -11,6 +11,7 @@ pub mod error;
 pub mod formula;
 pub mod identity;
 pub mod index;
+pub mod layouts;
 pub mod live;
 pub mod markdown;
 pub mod metadata;
