@@ -443,6 +443,42 @@ describe("fallback workspace", () => {
     expect(dock.api.fromJSON.mock.calls[2][0].panels).toEqual({});
   });
 
+  it("returns to the code fallback when the selected layout becomes unreadable", async () => {
+    const document = declaredLayout("Alpha");
+    hostMock.workspaceStateRead.mockResolvedValue({
+      format_version: 3,
+      sidebar_width: 280,
+      sidebar_hidden: false,
+      active_layout_id: document.spec.id,
+      active_tabs: {},
+    });
+    setState({
+      vaultKey: "Alpha",
+      readOnly: false,
+      activeLayoutId: document.spec.id,
+      layoutRegistry: { layouts: [document], diagnostics: [] },
+    });
+    mount(1000, 600);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(dock.api.fromJSON).toHaveBeenCalledTimes(1);
+
+    setState("layoutRegistry", {
+      layouts: [],
+      diagnostics: [{
+        path: ".notes-app/layouts/Alpha.json",
+        code: "layout_file_invalid",
+        message: "Layout nesting exceeds the 32-level limit.",
+      }],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(dock.api.fromJSON).toHaveBeenCalledTimes(2);
+    expect(dock.api.fromJSON.mock.calls[1][0].panels).toEqual({});
+    expect(state.activeLayoutId).toBeNull();
+    expect(state.notice).toContain("no longer available");
+    expect(hostMock.layoutSave).not.toHaveBeenCalled();
+  });
+
   it("debounces split resizing and saves normalized weights against the loaded revision", async () => {
     const document = resizableLayout();
     hostMock.workspaceStateRead.mockResolvedValue({ format_version: 3, sidebar_width: 280, sidebar_hidden: false, active_layout_id: document.spec.id, active_tabs: {} });

@@ -8,7 +8,7 @@ tree on 2026-12-07.
 
 | Precondition | State |
 | --- | --- |
-| Stages 2–3 core closeout and D22 property patch path. | The latest full check passes; stage audits retain later W1/W5 UI work and explicitly unmeasured provider/platform checks. D52 note IDs are minted during indexing and now flow from `NoteSource` into the editor registry. D33 guard UI and the task-status picker remain W1/W5 work. |
+| Stages 2–3 core closeout and D22 property patch path. | The latest full check passes; stage audits retain later W1/W5 UI work and explicitly unmeasured provider/platform checks. D52 note IDs are minted during indexing and now flow from `NoteSource` into the editor registry. D33 inspector guard and same-storage batch controls are implemented; the CLI transition path is W5 work, and the task-status picker remains W1 work. |
 | A committed baseline. | Committed; the macOS spike ran on `011d887`. |
 | A WASM toolchain for the D16 measurement (Comrak compiled to WASM). | Installed and used by the spike: `wasm32-unknown-unknown` target and `wasm-bindgen-cli` 0.2.130. A scratch Comrak 1.3.0 build produced a 417 KiB module (not a spike measurement). |
 | A real WebView for frame-budget, scroll and IME measurements. | The harness runs inside the Tauri app; macOS done, Windows and Linux not run. |
