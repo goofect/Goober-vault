@@ -77,3 +77,15 @@ assumed. See the relevant ledger for each result.
   (C) expose a raw JSON editor. Recommendation: B, because it follows the
   declared schema and preserves item types. Keep list/link controls partial
   until that contract is available.
+
+## W1 anchor fallback verification
+
+- **One-open completion rectangle fallback:** the first JSDOM harness could
+  not find a rendered `.cm-cursor-primary`; the second spied on
+  `EditorView.coordsAtPos`, but observed zero calls after the completion popup
+  opened and was repositioned. The attempted fallback hook was removed, and
+  native WebView placement remains unmeasured. Options: (A) verify the tooltip
+  lifecycle in a browser-level harness and then reintroduce the one-read
+  fallback, or (B) keep CodeMirror's measured default and leave the roadmap
+  requirement partial. Recommendation: A, because §8 explicitly requires a
+  one-open rectangle fallback.
