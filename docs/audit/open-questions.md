@@ -7,15 +7,19 @@ a passing result.
 
 ## Decision needed
 
-- **D31 pinned panel scope target:** D31 allows a panel scope of `pinned` but does
-  not define how its note target is represented or retained. Options: (A) encode
-  the target as a catalog entity ID in the scope object, (B) keep `scope` as the
-  literal `pinned` and store the target in device-local panel state, or (C) put
-  the target beside the saved-view ID in `source`. Recommendation: A, because
-  the scope identifies the target directly and a catalog entity ID survives an
-  in-app rename. The current saved-view panel handles `follows_focus` and
-  `whole_vault`; pinned panels show an unavailable-scope message until this is
-  decided.
+- **D31 panel source and scope encodings:** D31 names the source and scope
+  categories, but does not define their JSON values. The examples mix the
+  string `focus` with objects such as `{ "folder": "/" }` and
+  `{ "links_to": "focus" }`; the pinned target has no representation. Options:
+  (A) tagged objects for every source and scope, (B) retain the example's
+  string-or-selector-object sources and string scopes, with a pinned scope
+  object carrying a note catalog entity ID, or (C) reuse `SavedViewSource` for
+  all panel sources. Recommendation: B, because it follows the existing layout
+  examples and keeps the saved-view ID as an explicit selector without adding a
+  second query language. A catalog entity ID lets a pinned target survive an
+  in-app rename. The current renderer only handles a `view` source ID and
+  `follows_focus` or `whole_vault` scopes; in-memory list/table sources are
+  deferred until the values can be validated without guessing.
 - **D81 layout file size limit:** the roadmap requires layout files to load and
   unreadable nodes to degrade safely, but it does not set a maximum file size.
   Options: (A) cap layout JSON at 1 MiB and report oversized files, (B) choose a

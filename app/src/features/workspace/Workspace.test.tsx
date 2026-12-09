@@ -133,17 +133,34 @@ describe("fallback workspace", () => {
     const note = createComponent({ name: "note" });
     const record = createComponent({ name: "record" });
     const view = createComponent({ name: "view" });
+    const declaredNote = createComponent({ name: "note" });
+    const declaredRecord = createComponent({ name: "record" });
+    const unavailableNote = createComponent({ name: "note" });
     const content = document.createElement("div");
     root.append(content);
-    content.append(fileTree.element, note.element, record.element, view.element);
+    content.append(
+      fileTree.element,
+      note.element,
+      record.element,
+      view.element,
+      declaredNote.element,
+      declaredRecord.element,
+      unavailableNote.element,
+    );
 
     fileTree.init();
-    note.init();
-    record.init();
+    note.init({ params: {} });
+    record.init({ params: {} });
     view.init({ params: { source: "Alpha", scope: "whole_vault" } });
+    declaredNote.init({ params: { source: "focus", scope: "follows_focus" } });
+    declaredRecord.init({ params: { source: "focus", scope: "follows_focus" } });
+    unavailableNote.init({ params: { source: "focus", scope: "pinned" } });
     expect(content.querySelector(".sidebar")).not.toBeNull();
     expect(content.querySelector(".note-pane")?.textContent).toBe("Note");
     expect(content.querySelector(".record-panel")?.textContent).toBe("Record");
+    expect(content.querySelectorAll(".note-pane")).toHaveLength(2);
+    expect(content.querySelectorAll(".record-panel")).toHaveLength(2);
+    expect([...content.querySelectorAll("[role='status']")].some((message) => message.textContent === "This note panel source or scope is not available yet.")).toBe(true);
     expect(content.querySelector(".saved-view-test-panel")?.getAttribute("data-source")).toBe("Alpha");
     expect(content.querySelector(".saved-view-test-panel")?.getAttribute("data-scope")).toBe("whole_vault");
 
@@ -151,6 +168,9 @@ describe("fallback workspace", () => {
     note.dispose();
     record.dispose();
     view.dispose();
+    declaredNote.dispose();
+    declaredRecord.dispose();
+    unavailableNote.dispose();
   });
 
   it("waits for a measurable workspace before applying the fallback split", () => {

@@ -25,6 +25,11 @@ const theme: DockviewTheme = {
   dndTabIndicator: "line",
 };
 
+function followsFocusedNote(params: Record<string, unknown> | undefined): boolean {
+  if (!params || (!Object.hasOwn(params, "source") && !Object.hasOwn(params, "scope"))) return true;
+  return params.source === "focus" && params.scope === "follows_focus";
+}
+
 function panelContent(name: string) {
   const element = document.createElement("div");
   element.className = "workspace-panel-content";
@@ -35,8 +40,16 @@ function panelContent(name: string) {
       const params = options?.params;
       dispose = render(() => {
         if (name === FILE_TREE_COMPONENT) return <Sidebar />;
-        if (name === NOTE_COMPONENT) return <NoteView />;
-        if (name === RECORD_COMPONENT) return <RecordPanel />;
+        if (name === NOTE_COMPONENT) {
+          return followsFocusedNote(params)
+            ? <NoteView />
+            : <p role="status">This note panel source or scope is not available yet.</p>;
+        }
+        if (name === RECORD_COMPONENT) {
+          return followsFocusedNote(params)
+            ? <RecordPanel />
+            : <p role="status">This record panel source or scope is not available yet.</p>;
+        }
         if (name === "view") {
           const panel = params && typeof params === "object"
             ? params as { source?: unknown; scope?: unknown }
