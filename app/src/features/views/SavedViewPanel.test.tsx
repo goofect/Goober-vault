@@ -110,6 +110,22 @@ describe("SavedViewPanel", () => {
     expect(hostMock.savedViewWriteBack).not.toHaveBeenCalled();
   });
 
+  it("uses the same typed rows in the declared list renderer", async () => {
+    hostMock.savedViewRead.mockResolvedValueOnce(documentFor("Bravo", "list"));
+    hostMock.savedViewRun.mockResolvedValueOnce(resultFor("Bravo", [row("item.md")]));
+    dispose = render(() => <SavedViewPanel source="Bravo" scope="whole_vault" />, root);
+    await settle();
+
+    expect(root.querySelector("[role='listbox']")?.getAttribute("aria-label")).toBe("View Bravo");
+    expect(root.querySelector("[role='option']")?.getAttribute("aria-label")).toContain("item.md");
+    expect(hostMock.savedViewRun).toHaveBeenCalledWith({
+      id: "Bravo",
+      focused_note: null,
+      cursor: null,
+      page_size: 100,
+    });
+  });
+
   it("uses the focused note for a follows-focus scope and reloads when focus changes", async () => {
     setState("current", "entry.md");
     dispose = render(() => <SavedViewPanel source="Alpha" scope="follows_focus" />, root);

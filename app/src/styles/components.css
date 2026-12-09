@@ -301,6 +301,21 @@
     white-space: nowrap;
   }
   .query-table-empty { @apply m-3 text-fg-muted; }
+  .query-list-shell { @apply flex h-full min-h-0 min-w-0 flex-col overflow-hidden; }
+  .query-list-scroll { @apply relative min-h-0 min-w-0 flex-1 overflow-auto bg-bg; }
+  .query-list-canvas { @apply relative min-w-full; }
+  .query-list-option {
+    @apply absolute left-0 top-0 grid min-w-full items-center gap-3 px-3 py-2 border-b border-line bg-bg text-left;
+    grid-template-columns: minmax(8rem, 0.8fr) minmax(0, 1.2fr);
+    height: 64px;
+  }
+  .query-list-option[aria-selected="true"] { background: var(--selection); box-shadow: inset 3px 0 var(--accent); }
+  .query-list-entry { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-semibold; }
+  .query-list-fields { @apply flex min-w-0 gap-3 overflow-hidden; }
+  .query-list-field { @apply flex min-w-0 items-baseline gap-1 overflow-hidden; }
+  .query-list-field-name { @apply shrink-0 text-label text-fg-muted; }
+  .query-list-field > span:last-child { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap; }
+  .query-list-empty { @apply m-3 text-fg-muted; }
   .saved-view-panel-host { @apply flex h-full min-h-0 min-w-0 flex-col overflow-hidden; }
   .saved-view-panel { @apply flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden; }
   .saved-view-panel-host > p { @apply m-3 text-fg-muted; }
