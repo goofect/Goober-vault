@@ -22,10 +22,12 @@ const closing = new Set<Promise<unknown>>();
 const closingByKey = new Map<string, Promise<unknown>>();
 /** Path alias used while an indexed ID is not yet available and while a close settles. */
 const closingByPath = new Map<string, Promise<unknown>>();
+const focusBySession = new WeakMap<EditorSession, () => void>();
 let drafts: DraftStore = hostDrafts;
 
 /** Parked notes by vault root and path; the text, or null while it is only in the store. */
 const [parked, setParked] = createSignal<ReadonlyMap<string, string | null>>(new Map());
+const [sessionRegistryVersion, setSessionRegistryVersion] = createSignal(0);
 const key = (scope: string, path: string) => `${scope}\u0000${path}`;
 const pathKey = (vaultKey: string, path: string) => JSON.stringify([vaultKey, path]);
 
@@ -33,6 +35,25 @@ function activeAtPath(vaultKey: string, path: string): Entry | undefined {
   return [...sessions.values()].find((entry) =>
     entry.session.vaultKey === vaultKey && entry.session.path() === path,
   );
+}
+
+/** Reactive lookup for the session that backs a visible record panel. */
+export function editorSessionFor(vaultKey: string, path: string): EditorSession | undefined {
+  sessionRegistryVersion();
+  return activeAtPath(vaultKey, path)?.session;
+}
+
+/** Lets a panel return keyboard focus to the editor for the same open note. */
+export function registerEditorFocus(session: EditorSession, focus: () => void): () => void {
+  focusBySession.set(session, focus);
+  return () => {
+    if (focusBySession.get(session) === focus) focusBySession.delete(session);
+  };
+}
+
+export function focusEditorForNote(vaultKey: string, path: string): void {
+  const session = activeAtPath(vaultKey, path)?.session;
+  if (session) focusBySession.get(session)?.();
 }
 
 /** Replaces the host's draft store; for tests. */
@@ -75,6 +96,7 @@ export function acquireSession(
     });
   }
   entry.refs++;
+  setSessionRegistryVersion((version) => version + 1);
   let released = false;
   return {
     session: entry.session,
@@ -86,11 +108,15 @@ export function acquireSession(
       const current = sessions.get(entry!.session.registryKey);
       if (current !== entry) return;
       entry!.refs--;
-      if (entry!.refs > 0) return;
+      if (entry!.refs > 0) {
+        setSessionRegistryVersion((version) => version + 1);
+        return;
+      }
       const closedKey = entry!.session.registryKey;
       const closedPathKey = pathKey(entry!.session.vaultKey, entry!.session.path());
       sessions.delete(closedKey);
       live.delete(entry!.session);
+      setSessionRegistryVersion((version) => version + 1);
       const closed = Promise.resolve().then(() => entry!.onLastRelease(entry!.session));
       closingByKey.set(closedKey, closed);
       closingByPath.set(closedPathKey, closed);
@@ -123,6 +149,7 @@ export function dispatchToEditors(e: VaultEvent): void {
       if (entry?.session === s) {
         sessions.delete(before);
         sessions.set(after, entry);
+        setSessionRegistryVersion((version) => version + 1);
       }
     }
   }

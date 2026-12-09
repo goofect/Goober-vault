@@ -15,7 +15,7 @@ Stage 2 closeout.
 | Apply seed defaults only as effective values, respect `!unset`, and never write defaults during indexing (D34). | done | `crates/core/src/metadata.rs`, `crates/core/src/index.rs` | `metadata::tests::seed_defaults_are_lowest_precedence_and_empty_or_null_are_not_unset`; `index::tests::property_inspector_returns_schema_fields_scopes_and_seed_defaults` |
 | Present typed property controls, inherited/derived tiers, source and scope breadcrumb, and optional fields through a schema-driven inspector (D43). | partial | `crates/core/src/metadata.rs`, `app/src/features/editor/PropertyInspector.tsx` | Core field/value/source data is covered by inspector tests; frontend tests cover declared fields, the add-property picker, and inherited groups opening at five rows and collapsing above five. Specialized rating, typed list-item controls, and link[] selection remain W1 work; override-here actions and full workspace scope navigation are also incomplete. |
 | Expose declared list-item schema and scalar/list link cardinality; edit typed items, preserve untouched source, and keep unsupported schemas read-only (D82). | done | `crates/core/src/metadata.rs` parses the `items` schema and cardinality, patches one item, appends, and removes with source-span edits; `crates/core/src/index.rs` caches and returns the schema; generated Host bindings expose the patch variants; `app/src/features/editor/PropertyInspector.tsx` renders typed controls, fuzzy link selection, and "Edit in source" for unsupported schemas | Rust tests cover scalar/list cardinality, flow/block edit and removal, append, empty lists, comments, CRLF, and anchors. `app/src/features/editor/PropertyInspector.list-items.test.tsx` covers enum, number, boolean, date, text, scalar/list links, app list removal, and unsupported schemas. Full suite passes below. |
-| Mount the inspector as a `record` panel in the three-panel in-code fallback (D83). | missing | The property inspector is still inside the editor's disclosure section; the fallback workspace has no `record` panel renderer | No fallback-layout test yet verifies editing through a `record` panel. |
+| Mount the inspector as a focus-following `record` panel in the three-panel in-code fallback (D83). | done | `app/src/features/record/RecordPanel.tsx` binds the inspector to the active note and its canonical editor session; `app/src/features/workspace/Workspace.tsx` mounts the file tree, note, and record panels; `app/src/features/editor/Editor.tsx` registers focus for each open session | `Workspace.test.tsx` mounts all three fallback panels; `RecordPanel.test.tsx` checks focus-following paths and a revision-checked edit through the normal session patch path; `registry.test.ts` checks session lookup and editor focus. Full check passed with 300 Rust and 222 UI tests. |
 | Apply authored/inherited, derived, and seed-default precedence; conflicts and `!unset` stop fallback (D85). | partial | `crates/core/src/metadata.rs` and `crates/core/src/index.rs` resolve authored and derived values; precedence and hidden-value diagnostics have not yet been checked against D85 | Existing tests cover seed-default precedence and authored values, but no test yet covers inherited authored values shadowing derived values or conflicts/`!unset` stopping derived/default fallback. |
 | Keep one immutable-per-revision UTF-16/UTF-8 map; preserve mixed endings and BOM; reject invalid UTF-8 and unsafe boundaries; only normalize endings on explicit action (D13, D41). | done | `crates/core/src/source_offset.rs`, `crates/core/src/live.rs`, `app/src/features/editor/Editor.tsx` | all offset, BOM, invalid UTF-8, mixed-ending, CRLF-boundary, and later-revision tests in `source_offset.rs`; `live::tests` randomized Unicode/mixed-ending transactions |
 | Patch only target bytes through the Rust patch path; reject stale revisions; preserve YAML formatting and never patch under unsaved editor text (D22, D46). | done | `crates/core/src/metadata.rs`, `crates/core/src/session.rs`, `crates/core/tests/stage2_edits.rs` | `frontmatter_span_patching_preserves_the_d46_lossless_yaml_corpus`; `stage2_edits` task-toggle, heading, and block-move cases; `metadata::tests::patch_changes_only_the_yaml_value_and_rejects_stale_revision`; session save and edit tests |
@@ -40,6 +40,9 @@ Stage 2 closeout.
 - D82's schema transport, scalar/list cardinality, typed item controls, fuzzy
   link selection, unsupported-schema read-only action, and lossless item edits
   pass their Rust and UI tests; D82 is complete for §5.3.
+- D83's fallback has the file tree, note editor, and focus-following record
+  panel. The record inspector sends Markdown edits through the revision-checked
+  preview and active editor session path; the full check passed.
 - The remaining inspector controls and combined transition input patch are UI
   work in W1/W5; no diagnostic blocks a save.
 
@@ -48,7 +51,7 @@ Stage 2 closeout.
 - `cargo fmt --all -- --check`: passed after the latest Rust changes.
 - On 2026-12-09, `cargo fmt --all -- --check` and
   `node tools/work.mjs check --budget` passed: 300 Rust tests, Clippy,
-  typecheck, 219 UI tests, and the bundle budget. The Appendix A full/incremental
+  typecheck, 223 UI tests, and the bundle budget. The Appendix A full/incremental
   cache/view oracle passed in the Rust suite.
 - Workspace clippy with warnings denied, frontend typecheck, native WASM tests,
-  the WASM runtime test, and 219 UI tests across 24 files passed.
+  the WASM runtime test, and all 223 UI tests passed.

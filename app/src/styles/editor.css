@@ -85,8 +85,10 @@
   line-height: 1.4;
 }
 
-.property-inspector-shell { @apply px-6 border-b border-line font-ui; }
-.property-inspector-shell > summary { @apply py-2 text-fg-muted cursor-pointer; }
+.record-panel { @apply flex flex-col min-h-0 min-w-0 h-full overflow-auto px-4 py-3 font-ui; }
+.record-panel-header { @apply flex flex-wrap items-center gap-2 mb-3; }
+.record-panel-header h2 { @apply m-0 flex-1 text-label font-semibold uppercase text-fg-muted; letter-spacing: var(--label-tracking); }
+.record-panel-empty { @apply text-label text-fg-muted; }
 .property-inspector { @apply grid gap-2 pb-3 text-fg; }
 .property-inspector-head { @apply flex flex-wrap items-center justify-between gap-2; }
 .property-inspector-head h2 { @apply m-0 text-label font-semibold uppercase text-fg-muted; letter-spacing: var(--label-tracking); }

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../../host", () => ({ host: {} })); // the registry is tested against a fake store
 
-const { acquireSession, applyCliPatch, dispatchToEditors, flushEditors, loadDrafts, park, parkedPaths, takeParked, trackClosing, useDraftStore } =
+const { acquireSession, applyCliPatch, dispatchToEditors, editorSessionFor, flushEditors, focusEditorForNote, loadDrafts, park, parkedPaths, registerEditorFocus, takeParked, trackClosing, useDraftStore } =
   await import("./registry");
 import type { DraftStore } from "./contract";
 import { editorSessionKey, type EditorSession } from "./session";
@@ -46,6 +46,21 @@ function fakeSession(vaultKey: string, path: string, unsaved: string | null) {
 }
 
 describe("drafts", () => {
+  it("exposes the open note session and returns focus to its editor", () => {
+    const lease = acquireSession("vault-a", "Entry.md", () => fakeSession("vault-a", "Entry.md", null), () => {});
+    const focus = vi.fn();
+    const unregister = registerEditorFocus(lease.session, focus);
+
+    expect(editorSessionFor("vault-a", "Entry.md")).toBe(lease.session);
+    focusEditorForNote("vault-a", "Entry.md");
+    unregister();
+    focusEditorForNote("vault-a", "Entry.md");
+    expect(focus).toHaveBeenCalledOnce();
+
+    lease.release();
+    expect(editorSessionFor("vault-a", "Entry.md")).toBeUndefined();
+  });
+
   it("writes the text of open notes that cannot be saved before the window closes", async () => {
     const store = new FakeDrafts();
     useDraftStore(store);

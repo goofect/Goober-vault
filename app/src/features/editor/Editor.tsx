@@ -7,14 +7,13 @@ import { fromDisk, lineSeparator, readOnly, noteEditorExtensions } from "./exten
 import type { Suggestions } from "./completion";
 import type { Sanitize } from "./sanitize";
 import type { EmbedContent, ImageSource } from "./livePreview";
-import { acquireSession, dropDraft, park, returnParked, takeParked } from "./registry";
+import { acquireSession, dropDraft, park, registerEditorFocus, returnParked, takeParked } from "./registry";
 import { EditorSession, fromSession, sessionChange, type EditorBuffer, type EditorStatus } from "./session";
 import { LiveSync, type LiveBackend } from "./liveSync";
 import { host } from "../../host";
-import { PropertyInspector } from "./PropertyInspector";
 import { mountLiveMirror } from "./mirror";
 import { ThreeWayCompare } from "./ThreeWayCompare";
-import { paneDiagnosticCounts, type PaneDiagnostic } from "./paneDiagnostics";
+import { setCursorPosition } from "./cursor";
 
 export interface EditorProps {
   path: string;
@@ -74,10 +73,6 @@ function statusLabel(s: EditorStatus): string {
   }
 }
 
-const [cursorPosition, setCursorPosition] = createSignal<{ line: number; column: number } | null>(null);
-/** Where the cursor is in the open note (1-based), for the status bar. */
-export { cursorPosition };
-
 function publishCursor(view: EditorView) {
   const head = view.state.selection.main.head;
   const line = view.state.doc.lineAt(head);
@@ -90,10 +85,9 @@ const fileName = (path: string) => path.split("/").pop()!;
 export function Editor(props: EditorProps) {
   let surface!: HTMLDivElement;
   let view: EditorView | undefined;
-  let inspectorShell: HTMLDetailsElement | undefined;
   const [session, setSession] = createSignal<EditorSession | null>(null);
-  const [paneDiagnostics, setPaneDiagnostics] = createSignal<PaneDiagnostic[]>([]);
   let buffer!: EditorBuffer;
+  let unregisterFocus: (() => void) | undefined;
 
   const extensions = noteEditorExtensions({
     onEdit: (edits, selection, userEvent) => session()?.noteEdit(edits, buffer, selection, userEvent),
@@ -188,6 +182,8 @@ export function Editor(props: EditorProps) {
     if (!open) return;
     const { detach, release } = open;
     open = null;
+    unregisterFocus?.();
+    unregisterFocus = undefined;
     detach();
     release();
   }
@@ -245,6 +241,7 @@ export function Editor(props: EditorProps) {
         const entry = { s, detach, release: lease.release };
         open = entry;
         setSession(s);
+        unregisterFocus = registerEditorFocus(s, () => view?.focus());
         const line = props.line;
         if (lease.created) {
           void lease.ready
@@ -262,8 +259,6 @@ export function Editor(props: EditorProps) {
       },
     ),
   );
-
-  createEffect(on(() => props.path, () => setPaneDiagnostics([]), { defer: true }));
 
   // A new file can open before its first index pass gives it a catalog ID. Promote the
   // temporary vault+path session key when that pass publishes a revision.
@@ -350,16 +345,6 @@ export function Editor(props: EditorProps) {
           </For>
           <span class="editor-crumb-current">{fileName(session()?.path() ?? props.path)}</span>
         </nav>
-        <For each={paneDiagnosticCounts(paneDiagnostics())}>{(issue) => (
-          <span
-            class="editor-diagnostic"
-            data-severity={issue.severity}
-            role="status"
-            aria-label={`${issue.label} diagnostics: ${issue.count}, current scope`}
-          >
-            {issue.label} {issue.count}
-          </span>
-        )}</For>
         <Show when={session()}>
           {(s) => (
             <span class="editor-status" data-state={s().status().kind} aria-live="polite">
@@ -368,35 +353,6 @@ export function Editor(props: EditorProps) {
           )}
         </Show>
       </header>
-
-      <details class="property-inspector-shell" ref={inspectorShell}>
-        <summary>Inspect properties</summary>
-        <PropertyInspector
-          path={session()?.path() ?? props.path}
-          line={cursorPosition()?.line ?? null}
-          indexVersion={props.indexVersion ?? 0}
-          onEditInSource={() => {
-            if (inspectorShell) inspectorShell.open = false;
-            view?.focus();
-          }}
-          onDiagnostics={(diagnostics) => setPaneDiagnostics(diagnostics)}
-          disabled={() => {
-            const kind = session()?.status().kind;
-            return kind === undefined || kind === "loading" || kind === "saving" || kind === "read_only" || kind === "conflict" || kind === "error";
-          }}
-          applyMarkdownPatch={async (target, key, patch, expectedRevision) => {
-            const current = session();
-            const base = current?.baseRevision;
-            if (!current || !base) return false;
-            if (base.hash !== expectedRevision.hash) return false;
-            const source = current.text;
-            const generation = current.generation;
-            const edits = await host.propertyPatchPreview(current.path(), base, source, target, key, patch);
-            if (edits === null) return false;
-            return current.applySessionEditsIfCurrent(edits, "inspector", source, generation);
-          }}
-        />
-      </details>
 
       <Show when={conflict()}>
         {(c) => (

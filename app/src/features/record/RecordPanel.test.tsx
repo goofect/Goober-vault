@@ -1,0 +1,133 @@
+// @vitest-environment jsdom
+import { render } from "solid-js/web";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const hostMock = vi.hoisted(() => ({ propertyInspector: vi.fn(), propertyPatchPreview: vi.fn() }));
+const registryMock = vi.hoisted(() => ({ editorSessionFor: vi.fn(), focusEditorForNote: vi.fn() }));
+vi.mock("../../host", () => ({ host: hostMock, errorText: (error: unknown) => String(error) }));
+vi.mock("../editor/registry", () => registryMock);
+
+import { setState } from "../../state/vault";
+import { RecordPanel } from "./RecordPanel";
+
+const revision = { size: 5, mtime_ms: 1, hash: "revision-a" };
+const target = { scope: "file" } as const;
+const edits = [{ from: 0, to: 0, insert: "status::\n" }];
+const inspectorData = {
+  revision,
+  target,
+  breadcrumb: [{ target, label: "entry.md" }],
+  fields: [{
+    key: "status",
+    value_type: "text",
+    enum_values: [],
+    minimum: null,
+    maximum: null,
+    storage: "markdown",
+    placement: "frontmatter",
+    widget: null,
+    required: false,
+    prompt: false,
+    computed: false,
+  }],
+  properties: [],
+  diagnostics: [],
+  task_statuses: [],
+  transitions: [],
+};
+
+let root: HTMLDivElement;
+let dispose: (() => void) | undefined;
+let session: {
+  vaultKey: string;
+  path: () => string;
+  baseRevision: typeof revision;
+  text: string;
+  generation: number;
+  status: () => { kind: string };
+  applySessionEditsIfCurrent: ReturnType<typeof vi.fn>;
+};
+
+async function mount() {
+  root = document.createElement("div");
+  document.body.append(root);
+  dispose = render(() => <RecordPanel />, root);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  session = {
+    vaultKey: "Alpha",
+    path: () => "entry.md",
+    baseRevision: revision,
+    text: "entry",
+    generation: 4,
+    status: () => ({ kind: "clean" }),
+    applySessionEditsIfCurrent: vi.fn(() => true),
+  };
+  registryMock.editorSessionFor.mockImplementation((vault: string, path: string) =>
+    vault === "Alpha" && path === "entry.md" ? session : undefined,
+  );
+  hostMock.propertyInspector.mockResolvedValue(inspectorData);
+  hostMock.propertyPatchPreview.mockResolvedValue(edits);
+  setState({ info: null, vaultKey: "Alpha", current: "entry.md", indexVersion: 1, readOnly: false });
+});
+
+afterEach(() => {
+  dispose?.();
+  root?.remove();
+});
+
+describe("RecordPanel", () => {
+  it("routes inspector edits through the active revision-checked editor session", async () => {
+    await mount();
+
+    const add = root.querySelector<HTMLSelectElement>('[aria-label="Add property"]')!;
+    add.value = "status";
+    add.dispatchEvent(new Event("change", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(hostMock.propertyPatchPreview).toHaveBeenCalledWith(
+      "entry.md", revision, "entry", target, "status", { kind: "add", value: null },
+    );
+    expect(session.applySessionEditsIfCurrent).toHaveBeenCalledWith(edits, "inspector", "entry", 4);
+  });
+
+  it("follows the focused note path", async () => {
+    await mount();
+    const otherSession = {
+      ...session,
+      path: () => "other.md",
+    };
+    registryMock.editorSessionFor.mockImplementation((vault: string, path: string) =>
+      vault === "Alpha" && path === "other.md" ? otherSession : undefined,
+    );
+    setState("current", "other.md");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(hostMock.propertyInspector).toHaveBeenLastCalledWith("other.md", undefined, undefined);
+    expect(root.querySelector(".record-panel")?.textContent).toContain("Record");
+  });
+
+  it("returns source editing focus to the editor for the active note", async () => {
+    hostMock.propertyInspector.mockResolvedValue({
+      ...inspectorData,
+      fields: [{ ...inspectorData.fields[0], key: "group", value_type: "list", items: { oneOf: [{ type: "string" }] } }],
+      properties: [{
+        key: "group",
+        value_type: "list",
+        value: ["Alpha"],
+        source_block_id: null,
+        origin: "frontmatter",
+        inheritance_depth: 0,
+        conflicted: false,
+        diagnostics: [],
+      }],
+    });
+    await mount();
+
+    root.querySelector<HTMLButtonElement>(".property-inspector-list-readonly button")!.click();
+    expect(registryMock.focusEditorForNote).toHaveBeenCalledWith("Alpha", "entry.md");
+  });
+});

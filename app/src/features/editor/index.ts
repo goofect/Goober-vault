@@ -1,4 +1,5 @@
-export { cursorPosition, Editor, type EditorProps } from "./Editor";
+export { cursorPosition } from "./cursor";
+export { Editor, type EditorProps } from "./Editor";
 export { hostBackend, type EditorBackend } from "./contract";
 export { applyCliPatch, dispatchToEditors, flushEditors, loadDrafts, parkedPaths } from "./registry";
 export { EditorSession, type EditorStatus } from "./session";
