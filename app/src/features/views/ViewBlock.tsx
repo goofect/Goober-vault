@@ -1,0 +1,286 @@
+// A fenced `view` block (6.3, D99). The core reads the block's body (from the open
+// session's live document, or from the saved file) and runs it; this component only draws
+// the rows. Live blocks use the view renderers and are interactive; static blocks (a static
+// mirror, a hover preview) show a capped, read-only list and say how many rows are left.
+// The Markdown is never changed. A header sort lasts for the session and is never written.
+
+import { createSignal, For, Match, onCleanup, Show, Switch } from "solid-js";
+import { render } from "solid-js/web";
+import type {
+  QueryRow, SavedViewDocument, SavedViewEdge, SavedViewField, SavedViewSort, SavedViewSpec,
+  ViewBlockDiagnostic, ViewBlockResult,
+} from "../../host";
+import { errorText } from "../../host";
+import { openNote } from "../../state/vault";
+import { QueryList } from "./QueryList";
+import { QueryTable } from "./QueryTable";
+import { QueryTree } from "./QueryTree";
+import { fieldKey, fieldLabel, fieldValue, fileName } from "./viewField";
+
+/** Rows a static block shows when its caller gives no limit. */
+const STATIC_ROW_DEFAULT = 50;
+
+type Ready = {
+  status: "ready";
+  caption: string | null;
+  inline: boolean;
+  view: SavedViewSpec;
+  rows: QueryRow[];
+  edges: SavedViewEdge[];
+  total: number | null;
+  nextCursor: string | null;
+  loadingMore: boolean;
+  diagnostics: ViewBlockDiagnostic[];
+};
+
+type BlockState =
+  | { status: "loading" }
+  | { status: "message"; text: string; alert: boolean }
+  | Ready;
+
+/** Whitespace-insensitive body comparison: the editor's fence text and the core's parse
+ *  can differ in container indentation and line endings, never in content. */
+export function sameViewBody(left: string, right: string): boolean {
+  const squash = (text: string) => text.replace(/\s+/g, " ").trim();
+  return squash(left) === squash(right);
+}
+
+/** Header sorts chosen in view blocks, for this app session only (D99). */
+const sessionSorts = new Map<string, SavedViewSort[]>();
+
+function sortKey(path: string, body: string): string {
+  return `${path}\u0000${body.replace(/\s+/g, " ").trim()}`;
+}
+
+function mergeEdges(current: readonly SavedViewEdge[], added: readonly SavedViewEdge[]): SavedViewEdge[] {
+  const seen = new Set(current.map((edge) => JSON.stringify([edge.predicate, edge.source, edge.target])));
+  return [...current, ...added.filter((edge) => {
+    const key = JSON.stringify([edge.predicate, edge.source, edge.target]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  })];
+}
+
+export interface ViewBlockProps {
+  /** The block body as the caller shows it. */
+  body: string;
+  /** The note holding the block: `"focus"` and a tree's root resolve to it. */
+  path: string;
+  /** `live` draws the interactive renderers; `static` a capped read-only list. */
+  mode: "live" | "static";
+  /** Static blocks show at most this many rows. */
+  rowLimit?: number;
+  /** Runs the block in the core; `cursor` pages and `sort` is the session sort. */
+  load: (cursor: string | null, sort: SavedViewSort[] | null) => Promise<ViewBlockResult>;
+  /** Save as view, for an inline spec in a live block. */
+  save?: (sort: SavedViewSort[] | null) => Promise<SavedViewDocument>;
+  onOpenEntry?: (row: QueryRow) => void;
+  /** Called when the drawn height may have changed. */
+  onChange?: () => void;
+}
+
+export function ViewBlock(props: ViewBlockProps) {
+  const [state, setState] = createSignal<BlockState>({ status: "loading" });
+  const [saveStatus, setSaveStatus] = createSignal<string | null>(null);
+  const key = sortKey(props.path, props.body);
+  let alive = true;
+  let generation = 0;
+  onCleanup(() => {
+    alive = false;
+  });
+  const set = (next: BlockState) => {
+    if (!alive) return;
+    setState(next);
+    queueMicrotask(() => props.onChange?.());
+  };
+  const open = (row: QueryRow) => (props.onOpenEntry ?? ((entry: QueryRow) => void openNote(entry.note)))(row);
+  const sort = () => (props.mode === "live" ? sessionSorts.get(key) ?? null : null);
+
+  function accept(result: ViewBlockResult): Ready | BlockState {
+    if (result.body !== null && !sameViewBody(result.body, props.body)) {
+      return { status: "message", alert: false, text: "This view block does not match the note's current parse. Edit the block to retry." };
+    }
+    if (result.status === "problem") return { status: "message", alert: false, text: result.diagnostic.message };
+    return {
+      status: "ready",
+      caption: result.caption,
+      inline: result.inline,
+      view: { ...result.view, fields: result.result.fields },
+      rows: result.result.page.rows,
+      edges: result.result.edges,
+      total: result.result.total ?? null,
+      nextCursor: result.result.page.next_cursor,
+      loadingMore: false,
+      diagnostics: result.diagnostics,
+    };
+  }
+
+  function load() {
+    const current = ++generation;
+    void props.load(null, sort()).then(
+      (result) => {
+        if (current === generation) set(accept(result));
+      },
+      (error: unknown) => {
+        if (current === generation) set({ status: "message", alert: true, text: `This view could not be loaded: ${errorText(error)}` });
+      },
+    );
+  }
+  load();
+
+  async function loadMore(current: Ready) {
+    if (current.nextCursor === null || current.loadingMore) return;
+    const page = generation;
+    set({ ...current, loadingMore: true });
+    try {
+      const next = accept(await props.load(current.nextCursor, sort()));
+      if (page !== generation) return;
+      if (next.status !== "ready") return set(next);
+      set({
+        ...current,
+        rows: [...current.rows, ...next.rows],
+        edges: mergeEdges(current.edges, next.edges),
+        nextCursor: next.nextCursor,
+        loadingMore: false,
+      });
+    } catch (error: unknown) {
+      set({ status: "message", alert: true, text: `More entries could not be loaded: ${errorText(error)}` });
+    }
+  }
+
+  /** A header click: the same column flips direction, another sorts ascending. */
+  function sortBy(field: SavedViewField) {
+    const primary = (sessionSorts.get(key) ?? (state() as Ready).view?.sort ?? [])[0];
+    const same = primary && fieldKey(primary.field) === fieldKey(field);
+    const dir = same && primary.dir === "asc" ? "desc" : "asc";
+    sessionSorts.set(key, [{ field, dir }, { field: { file: "name" }, dir: "asc" }, { field: { file: "path" }, dir: "asc" }]);
+    load();
+  }
+
+  async function saveAsView() {
+    if (!props.save) return;
+    setSaveStatus("Saving…");
+    try {
+      const saved = await props.save(sort());
+      if (alive) setSaveStatus(`Saved as view “${saved.view.id}”.`);
+    } catch (error: unknown) {
+      if (alive) setSaveStatus(`The view could not be saved: ${errorText(error)}`);
+    }
+  }
+
+  const info = (ready: Ready) => ready.diagnostics.filter((d) => d.severity === "info").map((d) => d.message).join(" ");
+  const shownRows = (ready: Ready) => (props.mode === "static" ? ready.rows.slice(0, props.rowLimit ?? STATIC_ROW_DEFAULT) : ready.rows);
+  const remaining = (ready: Ready) => Math.max(0, (ready.total ?? ready.rows.length) - shownRows(ready).length);
+
+  return (
+    <Switch>
+      <Match when={state().status === "loading"}>
+        <p class="view-block-message" role="status">Loading view…</p>
+      </Match>
+      <Match when={state().status === "message" ? (state() as { text: string; alert: boolean }) : null}>
+        {(message) => <p class="view-block-message" role={message().alert ? "alert" : "status"}>{message().text}</p>}
+      </Match>
+      <Match when={state().status === "ready" ? (state() as Ready) : null}>
+        {(ready) => (
+          <section class="view-block-body" aria-label={ready().caption ?? ready().view.name}>
+            <Show when={ready().caption || info(ready()) || (props.save && ready().inline)}>
+              <div class="view-block-header">
+                <Show when={ready().caption}>
+                  <span class="view-block-caption">{ready().caption}</span>
+                </Show>
+                <Show when={info(ready())}>
+                  {/* Info diagnostics show only on hover or to assistive technology (W1). */}
+                  <span class="view-block-info" role="note" title={info(ready())} aria-label={info(ready())}>ⓘ</span>
+                </Show>
+                <Show when={props.mode === "live" && props.save && ready().inline}>
+                  <button class="view-block-save" type="button" onClick={() => void saveAsView()}>Save as view</button>
+                </Show>
+                <Show when={saveStatus()}>
+                  <span class="view-block-save-status" role="status">{saveStatus()}</span>
+                </Show>
+              </div>
+            </Show>
+            <Show when={props.mode === "live"} fallback={<StaticRows ready={ready()} rows={shownRows(ready())} remaining={remaining(ready())} />}>
+              <Switch fallback={<p class="view-block-message" role="status">The {ready().view.kind} view renderer is not available yet.</p>}>
+                <Match when={ready().view.kind === "table"}>
+                  <QueryTable view={ready().view} rows={ready().rows} onOpenEntry={open} sort={sessionSorts.get(key) ?? ready().view.sort} onSort={sortBy} />
+                </Match>
+                <Match when={ready().view.kind === "list"}>
+                  <QueryList view={ready().view} rows={ready().rows} onOpenEntry={open} />
+                </Match>
+                <Match when={ready().view.kind === "tree" && ready().view.tree ? ready().view.tree : null}>
+                  {(tree) => (
+                    <QueryTree
+                      view={{ ...ready().view, tree: tree() }}
+                      rows={ready().rows}
+                      edges={ready().edges}
+                      focusedNote={props.path}
+                      onOpenEntry={open}
+                    />
+                  )}
+                </Match>
+              </Switch>
+              <Show when={ready().nextCursor !== null}>
+                <button
+                  class="saved-view-load-more"
+                  type="button"
+                  disabled={ready().loadingMore}
+                  onClick={() => void loadMore(ready())}
+                >
+                  {ready().loadingMore ? "Loading…" : "Load more entries"}
+                </button>
+              </Show>
+            </Show>
+          </section>
+        )}
+      </Match>
+    </Switch>
+  );
+}
+
+/** A read-only drawing of the first rows: a table for table views, a list otherwise. */
+function StaticRows(props: { ready: Ready; rows: QueryRow[]; remaining: number }) {
+  const fields = () => props.ready.view.fields.filter((field) => typeof field === "string" || field.file !== "name");
+  return (
+    <>
+      <Show when={props.rows.length > 0} fallback={<p class="view-block-message" role="status">No entries.</p>}>
+        <Show
+          when={props.ready.view.kind === "table"}
+          fallback={
+            <ul class="view-block-static-list">
+              <For each={props.rows}>{(row) => <li>{fileName(row.note)}</li>}</For>
+            </ul>
+          }
+        >
+          <table class="view-block-static-table">
+            <thead>
+              <tr>
+                <th scope="col">Name</th>
+                <For each={fields()}>{(field) => <th scope="col">{fieldLabel(field)}</th>}</For>
+              </tr>
+            </thead>
+            <tbody>
+              <For each={props.rows}>
+                {(row) => (
+                  <tr>
+                    <td>{fileName(row.note)}</td>
+                    <For each={fields()}>{(field) => <td>{fieldValue(row, field)}</td>}</For>
+                  </tr>
+                )}
+              </For>
+            </tbody>
+          </table>
+        </Show>
+      </Show>
+      <Show when={props.remaining > 0}>
+        <p class="view-block-more" role="status">{props.remaining === 1 ? "1 more entry" : `${props.remaining} more entries`}</p>
+      </Show>
+    </>
+  );
+}
+
+/** Mounts a view block into a widget or preview; returns its disposer. */
+export function mountViewBlock(container: HTMLElement, props: ViewBlockProps): () => void {
+  return render(() => <ViewBlock {...props} />, container);
+}

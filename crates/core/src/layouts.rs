@@ -589,16 +589,6 @@ fn parse_node(
                     diagnostics,
                 );
             };
-            if panels.is_empty() {
-                return node_placeholder(
-                    Some(id),
-                    Some(type_name),
-                    raw,
-                    path,
-                    "layout_tabs_empty",
-                    diagnostics,
-                );
-            }
             let panels = panels
                 .iter()
                 .enumerate()
@@ -692,14 +682,77 @@ fn parse_panel(
             diagnostics,
         );
     }
+    let source = object.get("source").expect("checked above");
+    let scope = object.get("scope").expect("checked above");
+    let source_needs_reference = panel_source_needs_reference(source);
+    let scope_has_reference = !matches!(scope, Value::String(name) if name == "whole_vault");
+    let kind_has_supported_source =
+        !matches!(kind, "note" | "record") || (source == "focus" && scope_has_reference);
+    if !valid_panel_source(source)
+        || !valid_panel_scope(scope)
+        || (source_needs_reference && !scope_has_reference)
+        || !kind_has_supported_source
+    {
+        return panel_placeholder(
+            id,
+            name,
+            raw,
+            path,
+            "layout_panel_source_scope_invalid",
+            diagnostics,
+        );
+    }
     LayoutPanelEntry::Panel {
         id: id.expect("checked above"),
         name: name.expect("checked above"),
         kind: kind.into(),
-        source: object.get("source").expect("checked above").clone(),
-        scope: object.get("scope").expect("checked above").clone(),
+        source: source.clone(),
+        scope: scope.clone(),
         raw: raw.clone(),
     }
+}
+
+fn valid_panel_source(source: &Value) -> bool {
+    if source == "focus" {
+        return true;
+    }
+    let Some(object) = source.as_object() else {
+        return false;
+    };
+    if object.len() != 1 {
+        return false;
+    }
+    let Some((key, value)) = object.iter().next() else {
+        return false;
+    };
+    match key.as_str() {
+        "folder" => value.as_str().is_some_and(crate::views::safe_view_folder),
+        "tag" | "view" => value.as_str().is_some_and(|name| !name.trim().is_empty()),
+        "links_to" | "links_from" => value == "focus",
+        _ => false,
+    }
+}
+
+fn valid_panel_scope(scope: &Value) -> bool {
+    if matches!(scope, Value::String(name) if matches!(name.as_str(), "follows_focus" | "whole_vault"))
+    {
+        return true;
+    }
+    let Some(object) = scope.as_object() else {
+        return false;
+    };
+    object.len() == 1
+        && object
+            .get("pinned")
+            .and_then(Value::as_str)
+            .is_some_and(|note_id| !note_id.trim().is_empty())
+}
+
+fn panel_source_needs_reference(source: &Value) -> bool {
+    source == "focus"
+        || source.as_object().is_some_and(|object| {
+            object.contains_key("links_to") || object.contains_key("links_from")
+        })
 }
 
 fn node_placeholder(
@@ -756,12 +809,14 @@ fn diagnostic_message(code: &str) -> String {
         "layout_split_children_invalid" => "Split children must be an array.".into(),
         "layout_split_empty" => "This split has no children.".into(),
         "layout_tabs_panels_invalid" => "Tabs panels must be an array.".into(),
-        "layout_tabs_empty" => "This tabs node has no panels.".into(),
         "layout_node_type_unknown" => "This node type is not supported by this app version.".into(),
         "layout_panel_invalid" => "This panel is not an object.".into(),
         "layout_panel_member_missing" => "This panel is missing a required member.".into(),
         "layout_panel_kind_unknown" => {
             "This panel kind is not supported by this app version.".into()
+        }
+        "layout_panel_source_scope_invalid" => {
+            "This panel's source and scope are not a supported combination.".into()
         }
         _ => "This layout entry is unavailable.".into(),
     }
@@ -971,6 +1026,95 @@ mod tests {
                 .to_hex()
                 .to_string()
         );
+    }
+
+    #[test]
+    fn empty_tabs_nodes_are_retained_without_a_parse_diagnostic() {
+        let raw = json!({
+            "format": 1,
+            "id": "main",
+            "root": {
+                "id": "root",
+                "type": "split",
+                "direction": "row",
+                "children": [
+                    { "id": "empty", "type": "tabs", "weight": 1, "panels": [], "future": "keep" },
+                    { "id": "active", "type": "tabs", "weight": 1, "panels": [panel("item")] }
+                ]
+            }
+        });
+
+        let document = parse(raw.clone());
+        let LayoutNode::Split { children, .. } = &document.spec.root else {
+            panic!("root should remain a split");
+        };
+        let LayoutNode::Tabs { panels, .. } = &children[0].node else {
+            panic!("empty group should remain a tabs node");
+        };
+        assert!(panels.is_empty());
+        assert!(document.diagnostics.is_empty());
+        assert_eq!(document.raw, raw);
+    }
+
+    #[test]
+    fn panel_sources_and_scopes_require_declared_encodings_and_valid_pairs() {
+        let mut raw = json!({
+            "format": 1,
+            "id": "main",
+            "root": {
+                "id": "root",
+                "type": "tabs",
+                "panels": [
+                    panel("item"),
+                    { "id": "entry", "name": "entry", "kind": "list", "source": "focus", "scope": "whole_vault" },
+                    { "id": "owner", "name": "owner", "kind": "list", "source": { "where": "true" }, "scope": "follows_focus" },
+                    { "id": "group", "name": "group", "kind": "record", "source": { "folder": "/" }, "scope": "pinned" },
+                    { "id": "status", "name": "status", "kind": "list", "source": { "links_to": "focus" }, "scope": "whole_vault" }
+                ]
+            }
+        });
+        raw["root"]["panels"][3]["scope"] = json!({"pinned": "note-id"});
+        let document = parse(raw);
+        let LayoutNode::Tabs { panels, .. } = document.spec.root else {
+            panic!("root should be tabs");
+        };
+        assert!(matches!(panels[0], LayoutPanelEntry::Panel { .. }));
+        for panel in &panels[1..] {
+            assert!(matches!(panel, LayoutPanelEntry::Placeholder { .. }));
+        }
+        assert_eq!(
+            document
+                .diagnostics
+                .iter()
+                .filter(|item| item.code == "layout_panel_source_scope_invalid")
+                .count(),
+            4
+        );
+    }
+
+    #[test]
+    fn panel_folder_source_rejects_traversal_and_keeps_root() {
+        let raw = json!({
+            "format": 1,
+            "id": "main",
+            "root": {
+                "id": "root",
+                "type": "tabs",
+                "panels": [
+                    { "id": "item", "name": "item", "kind": "list", "source": { "folder": "../Alpha" }, "scope": "whole_vault" },
+                    { "id": "entry", "name": "entry", "kind": "list", "source": { "folder": "Alpha/../Bravo" }, "scope": "whole_vault" },
+                    { "id": "group", "name": "group", "kind": "list", "source": { "folder": "/" }, "scope": "whole_vault" }
+                ]
+            }
+        });
+        let document = parse(raw);
+        let LayoutNode::Tabs { panels, .. } = document.spec.root else {
+            panic!("root should be tabs");
+        };
+        assert!(matches!(panels[0], LayoutPanelEntry::Placeholder { .. }));
+        assert!(matches!(panels[1], LayoutPanelEntry::Placeholder { .. }));
+        assert!(matches!(panels[2], LayoutPanelEntry::Panel { .. }));
+        assert_eq!(document.diagnostics.len(), 2);
     }
 
     #[test]

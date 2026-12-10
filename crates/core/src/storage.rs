@@ -542,6 +542,7 @@ pub fn usable_index_dir(dir: &Path) -> crate::Result<PathBuf> {
         path: dir.to_path_buf(),
         source,
     };
+    refuse_network_before_creating(dir)?;
     std::fs::create_dir_all(dir).map_err(io)?;
     let dir = dir.canonicalize().map_err(io)?;
     if filesystem_kind(&dir) == FilesystemKind::Network {
@@ -558,6 +559,20 @@ pub fn usable_index_dir(dir: &Path) -> crate::Result<PathBuf> {
         })?;
     let _ = std::fs::remove_file(&probe);
     Ok(dir)
+}
+
+/// Refuses an index or draft folder on a network drive before any folder is created
+/// there, by classifying the nearest folder that already exists (D65).
+pub(crate) fn refuse_network_before_creating(dir: &Path) -> crate::Result<()> {
+    match dir
+        .ancestors()
+        .find_map(|folder| folder.canonicalize().ok())
+    {
+        Some(existing) if filesystem_kind(&existing) == FilesystemKind::Network => {
+            Err(crate::Error::IndexOnNetworkDrive(dir.to_path_buf()))
+        }
+        _ => Ok(()),
+    }
 }
 
 fn sync_root_with(path: &Path, known: &[(PathBuf, &'static str)]) -> Option<SyncRootHit> {

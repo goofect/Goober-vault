@@ -72,22 +72,52 @@ No provider folder or second device has been supplied, so no cell has a result.
 ### Platform detection (D50, D65)
 
 What the storage checks in `crates/core/src/storage.rs` detect, per OS. `unit` means
-only the classifier or parser was tested with constructed input; `real` means it was
-checked against a real mount or provider folder. Nothing here is `real` yet.
+only the classifier or parser was tested with constructed input; `compiled` means the
+platform branch type-checks and passes clippy for that target but has not run there;
+`real` means it was checked against a real mount or provider folder.
 
 | Check | macOS | Linux | Windows |
 | --- | --- | --- | --- |
-| Network filesystem type (`statfs`; `GetDriveType` = remote) | unit (type names) | unit (magic numbers) | not compiled or run |
-| UNC path (`\\server\share`) | n/a | n/a | unit (path parsing, runs on every OS) |
-| Mapped network drive letter | n/a | n/a | not compiled or run |
-| FUSE filesystem | unit (type names) | unit (magic numbers) | n/a |
-| Placeholder attributes on files and parent folders (macOS `SF_DATALESS`; Windows recall, offline, pinned and unpinned) | not run | n/a | not compiled or run |
-| Known sync roots and provider config (`info.json`, `CloudStorage`) | unit (temp home) | unit (temp home) | unit for paths only; not run |
+| Network filesystem type (`statfs`; `GetDriveType` = remote) | real (WebDAV mount: `webdav`, not `MNT_LOCAL`) | unit (magic numbers); compiled | compiled |
+| UNC path (`\\server\share`) | n/a | n/a | unit (path parsing, runs on every OS); compiled |
+| Mapped network drive letter | n/a | n/a | compiled |
+| FUSE filesystem | unit (type names) | unit (magic numbers); compiled | n/a |
+| Placeholder attributes on files and parent folders (macOS `SF_DATALESS`; Windows recall, offline, pinned and unpinned) | not run (no evicted file available) | n/a | compiled |
+| Known sync roots and provider config (`info.json`, `CloudStorage`) | real (iCloud Drive default folder); unit (temp home) | unit (temp home) | unit for paths only; compiled |
 | Marker files (`.stfolder`, `.dropbox`) | unit | unit | unit |
 | Declared roots and conflict patterns in `sync.json` (D61) | unit | unit | unit |
-| Index and draft store refused on a network drive | not run on a real mount | not run on a real mount | not compiled or run |
+| Index and draft store refused on a network drive | real (WebDAV mount; refused before any folder is created) | compiled | compiled |
+| Vault on a network drive opens with a possibly-remote warning | blocked (see below) | compiled | compiled |
 
-The Windows branches were written against the documented API but were not built here:
-this machine has no Windows target or Windows C toolchain for the bundled SQLite. They
-need a Windows build and a run against a mapped drive, a UNC share and a OneDrive folder
-with files online-only before any Windows cell changes.
+Run the real checks with the opt-in probe; each variable enables one check:
+
+```sh
+NOTES_STORAGE_PROBE_NETWORK_DIR="/path/to/disposable/folder/on/a/network/mount" \
+NOTES_STORAGE_PROBE_SYNC_PATH="/existing/path/inside/a/provider/folder" \
+NOTES_STORAGE_PROBE_PLACEHOLDER_FILE="/disposable/evicted/file" \
+cargo test -p notes-core --lib storage_detection_platform_probe -- --nocapture
+```
+
+The network check writes a `storage-probe-*` folder under the given folder; the sync and
+placeholder checks only read metadata. On macOS, `sh tools/storage-probe/run.sh` serves a
+local WebDAV share with `tools/storage-probe/dav.py` (standard library only), mounts it,
+runs the network check, and unmounts. `sh tools/cross-check/run.sh windows|linux` repeats
+the cross-target clippy check below.
+
+macOS results (2026-12-09, macOS 27.0, Apple silicon): a local stdlib WebDAV server was
+mounted with `mount_webdav`. `statfs` reported it as a network filesystem; the chosen
+index folder and the session store were both refused with `index_on_network_drive`, and
+the server received no request, so nothing was created on the mount. Opening a vault
+stored on the mount could not be measured: macOS privacy controls (Network Volumes)
+deny the host app every read and write on the mount, while `statfs` still works. Granting
+that permission and rerunning the probe measures the possibly-remote warning. The iCloud
+Drive default folder was detected as a sync root. No evicted iCloud file was available,
+and making one needs the provider's own controls, so placeholder detection was not run.
+
+Windows and Linux: every workspace crate type-checks and passes clippy with warnings
+denied for `x86_64-pc-windows-gnu`, and `notes-core` and `notes-cli` for
+`x86_64-unknown-linux-gnu`. The Tauri host was not checked for Linux, which needs the GTK
+system libraries. The C dependencies were replaced by an empty-object compiler stub
+(`tools/cross-check/`), which is sound for `cargo check` because nothing is linked. No binary was built or run on
+either OS: a mapped drive, a UNC share and a OneDrive folder with online-only files are
+still needed on Windows, and real NFS/SMB/FUSE mounts on Linux.

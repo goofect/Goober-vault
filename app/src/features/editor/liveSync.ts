@@ -29,7 +29,8 @@ export class LiveSync {
   private broken = false;
 
   constructor(
-    private readonly key: string,
+    /** The core's live document key; other requests about this session name it. */
+    readonly key: string,
     private path: string,
     private readonly backend: LiveBackend,
     private readonly debounceMs = LIVE_DEBOUNCE_MS,

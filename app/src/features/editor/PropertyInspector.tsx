@@ -1,6 +1,7 @@
 import { createEffect, createResource, createSignal, For, on, Show } from "solid-js";
-import { errorText, host, type EffectiveProperty, type LinkSuggestion, type PropertyInspector as PropertyInspectorData, type PropertyPatch, type PropertyPatchEntry, type PropertyTarget } from "../../host";
+import { errorText, host, type AppPropertyState, type EffectiveProperty, type LinkSuggestion, type PropertyInspector as PropertyInspectorData, type PropertyMoveOutcome, type PropertyMoveRequest, type PropertyPatch, type PropertyPatchEntry, type PropertyTarget } from "../../host";
 import { collectPaneDiagnostics, diagnosticSeverityLabel, type PaneDiagnostic } from "./paneDiagnostics";
+import type { AppPart } from "./session";
 
 interface Props {
   path: string;
@@ -15,7 +16,13 @@ interface Props {
     patch: PropertyPatch,
     expectedRevision: PropertyInspectorData["revision"],
   ) => Promise<boolean>;
+  /** Puts an app-value write into the open note's undo history as one step (D98). */
+  recordAppStep?: (part: AppPart) => void;
+  /** Runs a promote or demote through the open note's session, as one undo step (D98). */
+  moveProperty?: (request: PropertyMoveRequest) => Promise<PropertyMoveOutcome>;
 }
+
+type AppWrite = { key: string; before: AppPropertyState; value: unknown; written: AppPropertyState | undefined };
 
 const targetId = (target: PropertyTarget) => target.scope === "block" ? target.block_id : null;
 type DirectInspectorRow = {
@@ -613,6 +620,19 @@ export function PropertyInspector(props: Props) {
     });
   };
 
+  /** One inspector action's app writes become one undo step on the open note (D98). */
+  function recordApp(entity: string, writes: AppWrite[]) {
+    props.recordAppStep?.({
+      entity,
+      keys: writes.map((write) => ({
+        key: write.key,
+        before: { present: write.before.present ?? write.before.value !== null, value: write.before.value ?? null },
+        after: { present: true, value: write.value },
+        heads: write.written?.heads ?? [],
+      })),
+    });
+  }
+
   async function writeField(
     field: PropertyInspectorData["fields"][number],
     current: EffectiveProperty | undefined,
@@ -628,7 +648,8 @@ export function PropertyInspector(props: Props) {
         const entity = targetId(target) ?? props.path;
         const state = await host.appProperty(entity, field.key);
         if (state.conflicted) throw new Error("Resolve the competing app values before editing this field.");
-        await host.setAppProperty(entity, field.key, next, state.heads);
+        const written = await host.setAppProperty(entity, field.key, next, state.heads);
+        recordApp(entity, [{ key: field.key, before: state, value: next, written }]);
         return true;
       } else {
         const patch: PropertyPatch = current && directAt(current, target)
@@ -728,7 +749,13 @@ export function PropertyInspector(props: Props) {
             if (value === undefined) return;
             writes.push({ key, value, expected_heads: state.heads });
           }
-          await host.setAppProperties(entity, writes);
+          const written = await host.setAppProperties(entity, writes);
+          recordApp(entity, writes.map((write, index) => ({
+            key: write.key,
+            before: stateByKey.get(write.key)!,
+            value: write.value,
+            written: written?.[index],
+          })));
         }
       } catch (error) {
         setMessage(errorText(error));
@@ -751,7 +778,8 @@ export function PropertyInspector(props: Props) {
           setMessage("The app value changed while this transition was open. Review it and try again.");
           return;
         }
-        await host.setAppProperty(entity, field.key, transition.to, state.heads);
+        const written = await host.setAppProperty(entity, field.key, transition.to, state.heads);
+        recordApp(entity, [{ key: field.key, before: state, value: transition.to, written }]);
       } catch (error) {
         setMessage(errorText(error));
       } finally {
@@ -788,7 +816,8 @@ export function PropertyInspector(props: Props) {
         const updated = [...state.value];
         if (index === updated.length) updated.push(next);
         else updated[index] = next;
-        await host.setAppProperty(entity, field.key, updated, state.heads);
+        const written = await host.setAppProperty(entity, field.key, updated, state.heads);
+        recordApp(entity, [{ key: field.key, before: state, value: updated, written }]);
         return true;
       }
       const patch: PropertyPatch = { kind: "set_list_item", value: { index, value: next } };
@@ -822,7 +851,8 @@ export function PropertyInspector(props: Props) {
         }
         const updated = [...state.value];
         updated.splice(index, 1);
-        await host.setAppProperty(entity, field.key, updated, state.heads);
+        const written = await host.setAppProperty(entity, field.key, updated, state.heads);
+        recordApp(entity, [{ key: field.key, before: state, value: updated, written }]);
         return true;
       }
       const patch: PropertyPatch = { kind: "remove_list_item", value: index };
@@ -854,9 +884,23 @@ export function PropertyInspector(props: Props) {
     setMessage("");
     try {
       const state = await host.appProperty(entity, field.key);
-      const outcome = field.storage === "app"
-        ? await host.propertyPromote(props.path, snapshot.revision, snapshot.target, field.key, state.heads)
-        : await host.propertyDemote(props.path, snapshot.revision, snapshot.target, field.key, state.heads);
+      const outcome = props.moveProperty
+        ? await props.moveProperty({
+          source_path: props.path,
+          source_revision: snapshot.revision,
+          source_target: snapshot.target,
+          source_storage: field.storage === "app" ? "app" : "markdown",
+          source_app_revision: field.storage === "app" ? state.heads : null,
+          destination_path: props.path,
+          destination_revision: snapshot.revision,
+          destination_target: snapshot.target,
+          destination_storage: field.storage === "app" ? "markdown" : "app",
+          destination_app_revision: field.storage === "app" ? null : state.heads,
+          key: field.key,
+        })
+        : field.storage === "app"
+          ? await host.propertyPromote(props.path, snapshot.revision, snapshot.target, field.key, state.heads)
+          : await host.propertyDemote(props.path, snapshot.revision, snapshot.target, field.key, state.heads);
       if (outcome.outcome === "conflict") setMessage("The note changed on disk. Reload it before moving this property.");
     } catch (error) {
       setMessage(errorText(error));

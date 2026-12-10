@@ -57,6 +57,9 @@ pub struct QueryRow {
     /// Stable within a scope: a note path for notes, the catalog block ID for blocks.
     pub entity_id: String,
     pub note: String,
+    /// Filesystem modified time in UTC milliseconds, or `None` when stat failed.
+    #[ts(type = "number | null")]
+    pub modified: Option<i64>,
     pub block_id: Option<String>,
     pub kind: Option<String>,
     pub properties: Vec<EffectiveProperty>,

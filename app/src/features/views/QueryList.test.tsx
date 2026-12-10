@@ -9,6 +9,7 @@ const view: Pick<SavedViewSpec, "name" | "fields"> = { name: "Declared list", fi
 const row = (index: number): QueryRow => ({
   entity_id: `entry-${index}`,
   note: `entry-${index}.md`,
+  modified: null,
   block_id: null,
   kind: null,
   properties: [{

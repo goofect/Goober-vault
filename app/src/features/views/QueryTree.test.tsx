@@ -2,6 +2,7 @@
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { QueryRow, SavedViewEdge, SavedViewSpec } from "../../host";
+import { setState, state } from "../../state/vault";
 import { QueryTree } from "./QueryTree";
 
 const view: Pick<SavedViewSpec, "name" | "fields" | "tree"> & {
@@ -15,6 +16,7 @@ const view: Pick<SavedViewSpec, "name" | "fields" | "tree"> & {
 const row = (note: string): QueryRow => ({
   entity_id: note,
   note,
+  modified: null,
   block_id: null,
   kind: null,
   properties: [],
@@ -42,6 +44,7 @@ beforeEach(() => {
   HTMLElement.prototype.getBoundingClientRect = () => rect as DOMRect;
   Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 240 });
   Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 720 });
+  setState("treeParents", null);
   root = document.createElement("div");
   document.body.append(root);
 });
@@ -50,6 +53,7 @@ afterEach(() => {
   dispose?.();
   dispose = undefined;
   root.remove();
+  setState("treeParents", null);
   HTMLElement.prototype.getBoundingClientRect = originalRect;
   if (clientHeight) Object.defineProperty(HTMLElement.prototype, "clientHeight", clientHeight);
   else Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
@@ -98,6 +102,71 @@ describe("QueryTree", () => {
     key("ArrowLeft");
     expect(active()?.getAttribute("aria-expanded")).toBe("false");
     expect(root.querySelectorAll("[role='treeitem']")).toHaveLength(1);
+  });
+
+  it("draws a multiply-parented note once at its shallowest depth under the first sorted parent", async () => {
+    const rows = [row("entry.md"), row("Bravo.md"), row("Alpha.md"), row("item.md")];
+    const edges = [
+      edge("entry.md", "Bravo.md"),
+      edge("entry.md", "Alpha.md"),
+      edge("Bravo.md", "item.md"),
+      edge("Alpha.md", "item.md"),
+      edge("item.md", "entry.md"),
+    ];
+    dispose = render(() => <QueryTree view={view} rows={rows} edges={edges} focusedNote="entry.md" />, root);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    const nodes = [...root.querySelectorAll<HTMLElement>("[role='treeitem']")];
+    const itemRows = nodes.filter((node) => node.textContent?.includes("item.md"));
+    expect(itemRows).toHaveLength(1);
+    expect(itemRows[0].getAttribute("aria-level")).toBe("3");
+    expect(itemRows[0].getAttribute("aria-label")).toContain("also under 1: Alpha.md");
+    expect(itemRows[0].querySelector(".query-tree-also-under")?.textContent).toBe("also under 1");
+    expect(itemRows[0].querySelector(".query-tree-also-under")?.getAttribute("title")).toContain("Alpha.md");
+  });
+
+  it("keeps the shallowest owner and reports an alternate parent at the same depth", async () => {
+    const rows = [row("entry.md"), row("item.md"), row("Alpha.md")];
+    const edges = [
+      edge("entry.md", "item.md"),
+      edge("entry.md", "item.md"),
+      edge("entry.md", "Alpha.md"),
+      edge("Alpha.md", "item.md"),
+    ];
+    dispose = render(() => <QueryTree view={view} rows={rows} edges={edges} focusedNote="entry.md" />, root);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    const nodes = [...root.querySelectorAll<HTMLElement>("[role='treeitem']")];
+    const itemRows = nodes.filter((node) => node.getAttribute("aria-label")?.includes("item.md"));
+    expect(itemRows).toHaveLength(1);
+    expect(itemRows[0].getAttribute("aria-level")).toBe("2");
+    expect(itemRows[0].getAttribute("aria-label")).toContain("also under 1: Alpha.md");
+    expect(itemRows[0].getAttribute("aria-setsize")).toBe("2");
+  });
+
+  it("clears only the alternate-parent selection it owns", async () => {
+    const rows = [row("entry.md"), row("Bravo.md"), row("Alpha.md"), row("item.md")];
+    const edges = [
+      edge("entry.md", "Bravo.md"),
+      edge("entry.md", "Alpha.md"),
+      edge("Bravo.md", "item.md"),
+      edge("Alpha.md", "item.md"),
+    ];
+    dispose = render(() => <QueryTree view={view} rows={rows} edges={edges} focusedNote="entry.md" />, root);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const tree = root.querySelector<HTMLElement>("[role='tree']")!;
+    tree.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+    for (let index = 0; index < 2; index += 1) {
+      tree.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    }
+    expect(state.treeParents?.note).toBe("item.md");
+    expect(state.treeParents?.parents).toEqual(["Alpha.md"]);
+
+    const otherSelection = { owner: "other-tree", note: "other.md", parents: ["other-parent.md"] };
+    setState("treeParents", otherSelection);
+    dispose();
+    dispose = undefined;
+    expect(state.treeParents).toEqual(otherSelection);
   });
 
   it("keeps DOM items bounded for a large set of direct children", async () => {

@@ -4,7 +4,7 @@ import { cursorPosition } from "../editor/cursor";
 import { editorSessionFor, focusEditorForNote } from "../editor/registry";
 import { PropertyInspector } from "../editor/PropertyInspector";
 import { paneDiagnosticCounts, type PaneDiagnostic } from "../editor/paneDiagnostics";
-import { state } from "../../state/vault";
+import { openNote, state } from "../../state/vault";
 
 function unavailableForEdit(kind: string | undefined): boolean {
   return kind === undefined || kind === "loading" || kind === "saving" || kind === "read_only"
@@ -39,6 +39,20 @@ export function RecordPanel(props: { path?: string } = {}) {
           </span>
         )}</For>
       </header>
+      <Show when={state.treeParents}>
+        {(treeParents) => (
+          <section class="record-tree-parents" aria-label={`Other parents of ${treeParents().note}`}>
+            <h3>Other parents of {treeParents().note}</h3>
+            <ul>
+              <For each={treeParents().parents}>{(parent) => (
+                <li>
+                  <button type="button" onClick={() => void openNote(parent)}>{parent}</button>
+                </li>
+              )}</For>
+            </ul>
+          </section>
+        )}
+      </Show>
       <Show when={path()} fallback={<p class="record-panel-empty">Open a note to inspect its properties.</p>}>
         {(notePath) => (
           <PropertyInspector

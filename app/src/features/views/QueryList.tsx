@@ -1,33 +1,11 @@
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtual";
-import type { FormulaValue, QueryRow, SavedViewSpec } from "../../host";
+import type { QueryRow, SavedViewField, SavedViewSpec } from "../../host";
+import { fieldLabel, fieldValue, fileName } from "./viewField";
 
 type ReadyView = Pick<SavedViewSpec, "name" | "fields">;
 
 let nextListId = 0;
-
-function displayValue(value: unknown): string {
-  if (value === null || value === undefined) return "—";
-  if (Array.isArray(value)) return value.map(displayValue).join(", ");
-  if (typeof value === "object") return JSON.stringify(value) ?? String(value);
-  return String(value);
-}
-
-function displayFormula(value: FormulaValue): string {
-  switch (value.type) {
-    case "null": return "—";
-    case "list": return value.value.map(displayFormula).join(", ");
-    default: return String(value.value);
-  }
-}
-
-function fieldValue(row: QueryRow, key: string): string {
-  const formula = row.formulas[key];
-  if (formula) return displayFormula(formula.value);
-  const property = row.properties.find((candidate) => candidate.key === key);
-  if (!property) return "—";
-  return property.conflicted ? "Conflict" : displayValue(property.value);
-}
 
 /** A virtualized, keyboard-navigable list renderer for declared views. */
 export function QueryList(props: {
@@ -116,7 +94,16 @@ export function QueryList(props: {
   }
 
   function accessibleName(row: QueryRow): string {
-    return [row.note, ...props.view.fields.map((field) => `${field}: ${fieldValue(row, field)}`)].join(", ");
+    return [
+      fileName(row.note),
+      row.note,
+      ...props.view.fields.map((field) => `${fieldLabel(field)}: ${fieldValue(row, field)}`),
+    ].join(", ");
+  }
+
+  function secondaryFields(fields: readonly SavedViewField[]): SavedViewField[] {
+    return fields.filter((field) =>
+      typeof field === "string" || (field.file !== "name" && field.file !== "path"));
   }
 
   return (
@@ -150,12 +137,15 @@ export function QueryList(props: {
                       scroller.focus();
                     }}
                   >
-                    <span class="query-list-entry">{row().note}</span>
+                    <span class="query-list-entry-cell">
+                      <span class="query-list-entry">{fileName(row().note)}</span>
+                      <span class="query-list-path">{row().note}</span>
+                    </span>
                     <span class="query-list-fields">
-                      <For each={props.view.fields}>
+                      <For each={secondaryFields(props.view.fields)}>
                         {(field) => (
                           <span class="query-list-field">
-                            <span class="query-list-field-name">{field}</span>
+                            <span class="query-list-field-name">{fieldLabel(field)}</span>
                             <span>{fieldValue(row(), field)}</span>
                           </span>
                         )}

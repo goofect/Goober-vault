@@ -3,7 +3,10 @@
 // adapts the Host API client. Requirements still open: docs/editor-host-contract.md.
 
 import { host } from "../../host";
-import type { HostError, NoteSource, NoteState, Revision, SaveOutcome, SourceEdit } from "../../host/types";
+import type {
+  AppPropertyRestore, AppPropertyState, HostError, NoteSource, NoteState, PropertyMoveOutcome, PropertyMoveRequest,
+  Revision, SaveOutcome, SourceEdit,
+} from "../../host/types";
 
 export type { NoteSource, NoteState, Revision, SaveOutcome };
 
@@ -16,6 +19,16 @@ export interface EditorBackend {
   /** Materializes edits against exact source text, used for a parked draft or explicit overwrite. */
   applyEdits(source: string, batches: SourceEdit[][]): Promise<string>;
   check(path: string, base: Revision): Promise<NoteState>;
+  /** App-only values and moves between stores, for undo across stores (D98). */
+  app?: AppValueBackend;
+}
+
+export interface AppValueBackend {
+  read(entity: string, key: string): Promise<AppPropertyState>;
+  /** Head-checked as one batch; keys that had no value are retired. */
+  restore(entity: string, restores: AppPropertyRestore[]): Promise<AppPropertyState[]>;
+  /** The journaled move value path (D52, D62). */
+  move(request: PropertyMoveRequest): Promise<PropertyMoveOutcome>;
 }
 
 export const hostBackend: EditorBackend = {
@@ -24,6 +37,11 @@ export const hostBackend: EditorBackend = {
   saveEdits: (path, batches, base) => host.noteSaveEdits(path, batches, base),
   applyEdits: (source, batches) => host.noteApplyEdits(source, batches),
   check: (path, base) => host.noteCheck(path, base),
+  app: {
+    read: (entity, key) => host.appProperty(entity, key),
+    restore: (entity, restores) => host.restoreAppProperties(entity, restores),
+    move: (request) => host.propertyMove(request),
+  },
 };
 
 /** Text that could not be saved (a conflict), kept outside the vault by the host for the

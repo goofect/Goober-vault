@@ -884,10 +884,71 @@ pub fn syntax_facts(source: &str) -> SyntaxFacts {
     f
 }
 
+/// A fenced code block found by `fenced_code_blocks`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FencedCode {
+    /// 1-based source line of the opening fence, as in the rendered `data-sourcepos`.
+    pub line: u32,
+    /// Byte offset of the opening fence in the source.
+    pub byte_start: u32,
+    /// The body with line breaks as LF.
+    pub body: String,
+}
+
+/// The fenced code blocks whose info string starts with the word `info`, in document
+/// order. Indented code blocks and other info strings are skipped.
+pub fn fenced_code_blocks(source: &str, info: &str) -> Vec<FencedCode> {
+    let line_starts: Vec<usize> = std::iter::once(0)
+        .chain(source.match_indices('\n').map(|(i, _)| i + 1))
+        .collect();
+    let arena = Arena::new();
+    parse(&arena, source)
+        .descendants()
+        .filter_map(|node| {
+            let data = node.data.borrow();
+            match &data.value {
+                NodeValue::CodeBlock(code)
+                    if code.fenced && code.info.split_whitespace().next() == Some(info) =>
+                {
+                    Some(FencedCode {
+                        line: data.sourcepos.start.line as u32,
+                        byte_start: byte_offset(
+                            source,
+                            &line_starts,
+                            data.sourcepos.start.line,
+                            data.sourcepos.start.column,
+                            false,
+                        ),
+                        body: code.literal.replace("\r\n", "\n").replace('\r', "\n"),
+                    })
+                }
+                _ => None,
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn fenced_code_blocks_match_only_the_first_info_word_of_fenced_blocks() {
+        let source = "---\nkey: value\n---\n```view\nalpha\n```\r\n\r\n    ```view\n    indented\n    ```\n\n- item\n\n  ~~~view extra\r\n  {\"id\":\"beta\"}\r\n  ~~~\n\n```viewer\nno\n```\n\n```\nview\n```\n";
+        let blocks = fenced_code_blocks(source, "view");
+        assert_eq!(
+            blocks.iter().map(|b| b.body.as_str()).collect::<Vec<_>>(),
+            ["alpha\n", "{\"id\":\"beta\"}\n"]
+        );
+        assert_eq!((blocks[0].line, blocks[1].line), (4, 14));
+        assert!(source[blocks[0].byte_start as usize..].starts_with("```view"));
+        assert!(source[blocks[1].byte_start as usize..].starts_with("~~~view"));
+        // The rendered HTML carries the same start line, which static views use.
+        let html = render_markdown(source).html;
+        assert!(html.contains("data-sourcepos=\"14:3-"), "{html}");
+        assert!(html.contains("language-view"), "{html}");
+    }
 
     #[test]
     fn sanitizer_keeps_styling() {

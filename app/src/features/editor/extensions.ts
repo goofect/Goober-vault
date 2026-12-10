@@ -65,6 +65,10 @@ export interface EditorHooks {
   suggest?: Suggestions;
   /** The Rust HTML sanitiser; without it, note HTML shows as text. */
   sanitize?: Sanitize;
+  /** Draws a fenced `view` block (6.3); see `PreviewHooks.viewBlock`. */
+  viewBlock?(ordinal: number, body: string, container: HTMLElement, changed: () => void): () => void;
+  /** Draws a fenced `view` block read-only from a saved file; see `PreviewHooks`. */
+  staticViewBlock?(path: string, line: number, body: string, container: HTMLElement, rowLimit: number): () => void;
 }
 
 /** CodeMirror owns its component selectors; semantic values arrive through root tokens. */
@@ -201,6 +205,8 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
       mountMirror: hooks.mountMirror,
       image: hooks.image,
       sanitize: hooks.sanitize,
+      viewBlock: hooks.viewBlock,
+      staticViewBlock: hooks.staticViewBlock,
     }),
     livePreview(),
     linkHoverPreview,

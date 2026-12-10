@@ -12,11 +12,17 @@ use ts_rs::TS;
 
 use crate::{HostError, HostResult};
 
-const FORMAT_VERSION: u32 = 3;
+const FORMAT_VERSION: u32 = 4;
 const MAX_BYTES: u64 = 64 * 1024;
 const FILE_NAME: &str = "workspace-state.json";
 const MIN_SIDEBAR_WIDTH: u16 = 180;
 const MAX_SIDEBAR_WIDTH: u16 = 640;
+/// Page zoom steps, in percent. The host moves between neighbours; 100 is the default.
+pub const ZOOM_STEPS: [u16; 13] = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300];
+const DEFAULT_ZOOM: u16 = 100;
+const MIN_WINDOW_SIDE: u32 = 200;
+const MAX_WINDOW_SIDE: u32 = 32_768;
+const MAX_WINDOW_COORDINATE: i32 = 65_536;
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -26,6 +32,53 @@ pub struct WorkspaceState {
     pub sidebar_hidden: bool,
     pub active_layout_id: Option<String>,
     pub active_tabs: BTreeMap<String, BTreeMap<String, String>>,
+    pub panel_views: BTreeMap<String, BTreeMap<String, PanelViewState>>,
+    /// Host-owned (D31): the window's last normal frame on this device. The renderer
+    /// cannot set it; a renderer write keeps the stored value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub window: Option<WindowGeometry>,
+    /// Host-owned (D31): page zoom in percent, one of `ZOOM_STEPS`. Absent means 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub zoom_percent: Option<u16>,
+}
+
+/// A window frame in physical pixels: the outer position and the inner size, which is
+/// what the window manager reports and accepts back. `maximized` keeps the frame to
+/// restore to when the window is unmaximized.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct WindowGeometry {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub maximized: bool,
+}
+
+/// A monitor's area in the same physical coordinates as `WindowGeometry`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MonitorArea {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ZoomChange {
+    In,
+    Out,
+    Reset,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct PanelViewState {
+    pub panel_hash: String,
+    pub fields: Vec<notes_core::views::SavedViewField>,
+    pub sort: Vec<notes_core::views::SavedViewSort>,
 }
 
 #[derive(Deserialize)]
@@ -37,6 +90,11 @@ struct WorkspaceStateWire {
     #[serde(deserialize_with = "deserialize_present_option")]
     active_layout_id: Option<String>,
     active_tabs: BTreeMap<String, BTreeMap<String, String>>,
+    panel_views: BTreeMap<String, BTreeMap<String, PanelViewState>>,
+    #[serde(default)]
+    window: Option<WindowGeometry>,
+    #[serde(default)]
+    zoom_percent: Option<u16>,
 }
 
 fn deserialize_present_option<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
@@ -58,6 +116,9 @@ impl<'de> Deserialize<'de> for WorkspaceState {
             sidebar_hidden: value.sidebar_hidden,
             active_layout_id: value.active_layout_id,
             active_tabs: value.active_tabs,
+            panel_views: value.panel_views,
+            window: value.window,
+            zoom_percent: value.zoom_percent,
         })
     }
 }
@@ -70,6 +131,9 @@ impl Default for WorkspaceState {
             sidebar_hidden: false,
             active_layout_id: None,
             active_tabs: BTreeMap::new(),
+            panel_views: BTreeMap::new(),
+            window: None,
+            zoom_percent: None,
         }
     }
 }
@@ -97,6 +161,31 @@ impl WorkspaceState {
                 "Workspace state has an invalid sidebar width.".into(),
             ));
         }
+        if self.panel_views.len() > 256
+            || self.panel_views.iter().any(|(layout_id, panels)| {
+                layout_id.is_empty()
+                    || layout_id.len() > 128
+                    || panels.len() > 256
+                    || panels
+                        .iter()
+                        .any(|(panel_id, state)| !valid_panel_view_state(panel_id, state))
+            })
+        {
+            return Err(workspace_error(
+                "invalid_workspace_state",
+                "Workspace state has invalid per-panel view settings.".into(),
+            ));
+        }
+        if self.window.is_some_and(|window| !valid_window(&window))
+            || self
+                .zoom_percent
+                .is_some_and(|zoom| !ZOOM_STEPS.contains(&zoom))
+        {
+            return Err(workspace_error(
+                "invalid_workspace_state",
+                "Workspace state has an invalid window frame or zoom.".into(),
+            ));
+        }
         let size = serde_json::to_vec(self)
             .map_err(|error| workspace_error("invalid_workspace_state", error.to_string()))?
             .len() as u64;
@@ -109,6 +198,75 @@ impl WorkspaceState {
         }
         Ok(())
     }
+}
+
+fn valid_window(window: &WindowGeometry) -> bool {
+    (MIN_WINDOW_SIDE..=MAX_WINDOW_SIDE).contains(&window.width)
+        && (MIN_WINDOW_SIDE..=MAX_WINDOW_SIDE).contains(&window.height)
+        && (-MAX_WINDOW_COORDINATE..=MAX_WINDOW_COORDINATE).contains(&window.x)
+        && (-MAX_WINDOW_COORDINATE..=MAX_WINDOW_COORDINATE).contains(&window.y)
+}
+
+/// The zoom one step from `current` in the direction asked. A value that is not a step
+/// (a hand-edited file is refused before this) moves to the nearest step.
+pub fn next_zoom(current: Option<u16>, change: ZoomChange) -> u16 {
+    let current = current.unwrap_or(DEFAULT_ZOOM);
+    match change {
+        ZoomChange::Reset => DEFAULT_ZOOM,
+        ZoomChange::In => ZOOM_STEPS
+            .iter()
+            .copied()
+            .find(|step| *step > current)
+            .unwrap_or(ZOOM_STEPS[ZOOM_STEPS.len() - 1]),
+        ZoomChange::Out => ZOOM_STEPS
+            .iter()
+            .rev()
+            .copied()
+            .find(|step| *step < current)
+            .unwrap_or(ZOOM_STEPS[0]),
+    }
+}
+
+/// Whether a stored frame can be restored on the current monitors: the strip where the
+/// title bar sits must be on one of them, so the person can always grab the window.
+/// A frame from a monitor that is gone is not restored, and the window stays where the
+/// OS put it.
+pub fn restorable(window: &WindowGeometry, monitors: &[MonitorArea]) -> bool {
+    if !valid_window(window) {
+        return false;
+    }
+    let grab_width = i64::from(window.width.min(240));
+    let left = i64::from(window.x) + (i64::from(window.width) - grab_width) / 2;
+    let right = left + grab_width;
+    let top = i64::from(window.y);
+    let bottom = top + 32;
+    monitors.iter().any(|monitor| {
+        let m_left = i64::from(monitor.x);
+        let m_top = i64::from(monitor.y);
+        let m_right = m_left + i64::from(monitor.width);
+        let m_bottom = m_top + i64::from(monitor.height);
+        left >= m_left && right <= m_right && top >= m_top && bottom <= m_bottom
+    })
+}
+
+fn valid_panel_view_state(panel_id: &str, state: &PanelViewState) -> bool {
+    !panel_id.is_empty()
+        && panel_id.len() <= 128
+        && state.panel_hash.len() == 16
+        && state
+            .panel_hash
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
+        && state.fields.len() <= 64
+        && state.sort.len() <= 16
+        && !state.fields.iter().any(|field| {
+            matches!(field, notes_core::views::SavedViewField::Property(key)
+                if key.is_empty() || key.len() > 256)
+        })
+        && !state.sort.iter().any(|sort| {
+            matches!(&sort.field, notes_core::views::SavedViewField::Property(key)
+                if key.is_empty() || key.len() > 256)
+        })
 }
 
 /// `path` is `None` for D66 read-only sessions. Those sessions can update only this
@@ -142,11 +300,43 @@ impl WorkspaceStateStore {
         Ok(value)
     }
 
-    pub fn write(&self, value: WorkspaceState) -> HostResult<WorkspaceState> {
+    /// A write from the renderer. The window frame and zoom are host-owned (D31), so
+    /// the stored ones are kept whatever the value carries.
+    pub fn write(&self, mut value: WorkspaceState) -> HostResult<WorkspaceState> {
         let _disk = self.disk_lock.lock().unwrap();
+        let existing = self.current_locked()?;
+        value.window = existing.window;
+        value.zoom_percent = existing.zoom_percent;
+        self.store_locked(value)
+    }
+
+    /// A host change to the host-owned fields. The renderer's fields are read from the
+    /// store, so a renderer write in between is never undone. An unreadable file is
+    /// refused and left untouched, as for a renderer write.
+    pub fn update_window(
+        &self,
+        change: impl FnOnce(&mut Option<WindowGeometry>, &mut Option<u16>),
+    ) -> HostResult<WorkspaceState> {
+        let _disk = self.disk_lock.lock().unwrap();
+        let mut value = self.current_locked()?;
+        let before = (value.window, value.zoom_percent);
+        change(&mut value.window, &mut value.zoom_percent);
+        if (value.window, value.zoom_percent) == before {
+            return Ok(value);
+        }
+        self.store_locked(value)
+    }
+
+    fn current_locked(&self) -> HostResult<WorkspaceState> {
+        match &self.path {
+            Some(path) => read_state(path),
+            None => Ok(self.memory.lock().unwrap().clone()),
+        }
+    }
+
+    fn store_locked(&self, value: WorkspaceState) -> HostResult<WorkspaceState> {
         value.validate()?;
         if let Some(path) = &self.path {
-            let _existing = read_state(path)?;
             write_state(path, &value)?;
         }
         *self.memory.lock().unwrap() = value.clone();
@@ -303,6 +493,25 @@ mod tests {
                 "Alpha".into(),
                 BTreeMap::from([("root".into(), "panel-record".into())]),
             )]),
+            panel_views: BTreeMap::from([(
+                "Alpha".into(),
+                BTreeMap::from([(
+                    "panel-table".into(),
+                    PanelViewState {
+                        panel_hash: "0123456789abcdef".into(),
+                        fields: vec![
+                            notes_core::views::SavedViewField::File {
+                                file: notes_core::views::IntrinsicFileField::Name,
+                            },
+                            notes_core::views::SavedViewField::Property("status".into()),
+                        ],
+                        sort: vec![notes_core::views::SavedViewSort {
+                            field: notes_core::views::SavedViewField::Property("status".into()),
+                            dir: notes_core::views::SavedViewSortDirection::Asc,
+                        }],
+                    },
+                )]),
+            )]),
             ..WorkspaceState::default()
         };
 
@@ -337,7 +546,7 @@ mod tests {
     fn newer_or_invalid_state_is_preserved() {
         let root = tempdir().unwrap();
         let path = root.path().join(FILE_NAME);
-        let bytes = br#"{"format_version":4,"sidebar_width":360,"sidebar_hidden":false,"active_layout_id":null,"active_tabs":{}}"#;
+        let bytes = br#"{"format_version":5,"sidebar_width":360,"sidebar_hidden":false,"active_layout_id":null,"active_tabs":{},"panel_views":{}}"#;
         fs::write(&path, bytes).unwrap();
 
         let error = WorkspaceStateStore::new(Some(path.clone()))
@@ -367,7 +576,7 @@ mod tests {
     fn refuses_workspace_state_without_the_active_tabs_field_without_rewriting_it() {
         let root = tempdir().unwrap();
         let path = root.path().join(FILE_NAME);
-        let bytes = br#"{"format_version":3,"sidebar_width":360,"sidebar_hidden":false,"active_layout_id":null}"#;
+        let bytes = br#"{"format_version":4,"sidebar_width":360,"sidebar_hidden":false,"active_layout_id":null,"panel_views":{}}"#;
         fs::write(&path, bytes).unwrap();
 
         let error = WorkspaceStateStore::new(Some(path.clone()))
@@ -381,7 +590,7 @@ mod tests {
     fn refuses_an_older_workspace_state_version_without_rewriting_it() {
         let root = tempdir().unwrap();
         let path = root.path().join(FILE_NAME);
-        let bytes = br#"{"format_version":2,"sidebar_width":360,"sidebar_hidden":false,"active_layout_id":null,"active_tabs":{}}"#;
+        let bytes = br#"{"format_version":3,"sidebar_width":360,"sidebar_hidden":false,"active_layout_id":null,"active_tabs":{},"panel_views":{}}"#;
         fs::write(&path, bytes).unwrap();
 
         let error = WorkspaceStateStore::new(Some(path.clone()))
@@ -411,6 +620,33 @@ mod tests {
         assert_eq!(fs::read(path).unwrap(), original);
     }
 
+    #[test]
+    fn refuses_invalid_panel_hash_without_rewriting_state() {
+        let root = tempdir().unwrap();
+        let path = root.path().join(FILE_NAME);
+        let store = WorkspaceStateStore::new(Some(path.clone()));
+        store.write(WorkspaceState::default()).unwrap();
+        let original = fs::read(&path).unwrap();
+        let mut value = WorkspaceState::default();
+        value.panel_views.insert(
+            "Alpha".into(),
+            BTreeMap::from([(
+                "panel-table".into(),
+                PanelViewState {
+                    panel_hash: "unsafe".into(),
+                    fields: Vec::new(),
+                    sort: Vec::new(),
+                },
+            )]),
+        );
+
+        assert_eq!(
+            store.write(value).unwrap_err().code,
+            "invalid_workspace_state"
+        );
+        assert_eq!(fs::read(path).unwrap(), original);
+    }
+
     #[cfg(unix)]
     #[test]
     fn refuses_to_follow_a_workspace_state_symlink() {
@@ -423,5 +659,136 @@ mod tests {
         let error = WorkspaceStateStore::new(Some(path)).read().unwrap_err();
         assert_eq!(error.code, "workspace_state_unsafe");
         assert_eq!(fs::read(target).unwrap(), b"{}");
+    }
+
+    fn frame(x: i32, y: i32, width: u32, height: u32) -> WindowGeometry {
+        WindowGeometry {
+            x,
+            y,
+            width,
+            height,
+            maximized: false,
+        }
+    }
+
+    #[test]
+    fn the_window_frame_and_zoom_are_host_owned_and_survive_renderer_writes() {
+        let root = tempdir().unwrap();
+        let path = root.path().join("vaults/Alpha").join(FILE_NAME);
+        let store = WorkspaceStateStore::new(Some(path.clone()));
+        let saved = store
+            .update_window(|window, zoom| {
+                *window = Some(frame(40, 60, 1000, 700));
+                *zoom = Some(125);
+            })
+            .unwrap();
+        assert_eq!(saved.window, Some(frame(40, 60, 1000, 700)));
+
+        // The renderer sends its own fields only, or stale host fields; both keep the
+        // stored frame and zoom.
+        let written = store
+            .write(WorkspaceState {
+                sidebar_width: 360,
+                window: Some(frame(0, 0, 300, 300)),
+                zoom_percent: Some(300),
+                ..WorkspaceState::default()
+            })
+            .unwrap();
+        assert_eq!(written.sidebar_width, 360);
+        assert_eq!(written.window, Some(frame(40, 60, 1000, 700)));
+        assert_eq!(written.zoom_percent, Some(125));
+
+        // A host update keeps what the renderer wrote.
+        store.update_window(|_, zoom| *zoom = Some(150)).unwrap();
+        let reopened = WorkspaceStateStore::new(Some(path.clone())).read().unwrap();
+        assert_eq!(reopened.sidebar_width, 360);
+        assert_eq!(reopened.window, Some(frame(40, 60, 1000, 700)));
+        assert_eq!(reopened.zoom_percent, Some(150));
+        assert!(!root.path().join(".notes-app").exists());
+    }
+
+    #[test]
+    fn a_state_file_without_a_window_frame_or_zoom_still_reads() {
+        let root = tempdir().unwrap();
+        let path = root.path().join(FILE_NAME);
+        fs::write(
+            &path,
+            br#"{"format_version":4,"sidebar_width":300,"sidebar_hidden":false,"active_layout_id":null,"active_tabs":{},"panel_views":{}}"#,
+        )
+        .unwrap();
+        let value = WorkspaceStateStore::new(Some(path)).read().unwrap();
+        assert_eq!(value.window, None);
+        assert_eq!(value.zoom_percent, None);
+        let text = serde_json::to_string(&value).unwrap();
+        assert!(!text.contains("window") && !text.contains("zoom"));
+    }
+
+    #[test]
+    fn an_invalid_window_frame_or_zoom_is_refused_and_preserved() {
+        let root = tempdir().unwrap();
+        let path = root.path().join(FILE_NAME);
+        for bytes in [
+            br#"{"format_version":4,"sidebar_width":300,"sidebar_hidden":false,"active_layout_id":null,"active_tabs":{},"panel_views":{},"zoom_percent":133}"#.as_slice(),
+            br#"{"format_version":4,"sidebar_width":300,"sidebar_hidden":false,"active_layout_id":null,"active_tabs":{},"panel_views":{},"window":{"x":0,"y":0,"width":20,"height":700,"maximized":false}}"#.as_slice(),
+        ] {
+            fs::write(&path, bytes).unwrap();
+            let store = WorkspaceStateStore::new(Some(path.clone()));
+            assert_eq!(store.read().unwrap_err().code, "invalid_workspace_state");
+            assert_eq!(
+                store
+                    .update_window(|_, zoom| *zoom = Some(110))
+                    .unwrap_err()
+                    .code,
+                "invalid_workspace_state"
+            );
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+        }
+    }
+
+    #[test]
+    fn read_only_store_keeps_the_window_frame_in_memory() {
+        let store = WorkspaceStateStore::new(None);
+        store
+            .update_window(|window, _| *window = Some(frame(10, 20, 900, 600)))
+            .unwrap();
+        assert_eq!(store.read().unwrap().window, Some(frame(10, 20, 900, 600)));
+    }
+
+    #[test]
+    fn zoom_moves_one_step_and_stops_at_the_ends() {
+        assert_eq!(next_zoom(None, ZoomChange::In), 110);
+        assert_eq!(next_zoom(None, ZoomChange::Out), 90);
+        assert_eq!(next_zoom(Some(67), ZoomChange::Out), 50);
+        assert_eq!(next_zoom(Some(50), ZoomChange::Out), 50);
+        assert_eq!(next_zoom(Some(300), ZoomChange::In), 300);
+        assert_eq!(next_zoom(Some(250), ZoomChange::Reset), 100);
+        assert_eq!(next_zoom(Some(105), ZoomChange::In), 110);
+        assert_eq!(next_zoom(Some(105), ZoomChange::Out), 100);
+    }
+
+    #[test]
+    fn a_frame_is_restored_only_where_its_title_strip_is_on_a_monitor() {
+        let main = MonitorArea {
+            x: 0,
+            y: 0,
+            width: 2560,
+            height: 1440,
+        };
+        let left = MonitorArea {
+            x: -1920,
+            y: 200,
+            width: 1920,
+            height: 1080,
+        };
+        assert!(restorable(&frame(100, 80, 1200, 800), &[main]));
+        assert!(restorable(&frame(-1500, 400, 1200, 800), &[main, left]));
+        // The monitor the frame was on is gone.
+        assert!(!restorable(&frame(-1500, 400, 1200, 800), &[main]));
+        // Hanging off the bottom is fine while the title strip is visible.
+        assert!(restorable(&frame(100, 1300, 1200, 800), &[main]));
+        // Above the top edge, or with no monitors, it is not.
+        assert!(!restorable(&frame(100, -10, 1200, 800), &[main]));
+        assert!(!restorable(&frame(100, 80, 1200, 800), &[]));
+        assert!(!restorable(&frame(100, 80, 50, 800), &[main]));
     }
 }

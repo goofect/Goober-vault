@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
 use notes_core::catalog::{
-    AppPropertyState, AppPropertyWrite, CatalogDeviceState, CatalogSyncState,
+    AppPropertyRestore, AppPropertyState, AppPropertyWrite, CatalogDeviceState, CatalogSyncState,
 };
 use notes_core::identity::DuplicateChoice;
 use notes_core::metadata::{
@@ -40,6 +40,10 @@ use ts_rs::TS;
 use crate::drafts::{DraftRestoreOutcome, DraftStore};
 
 const CLOSE_REQUESTED_EVENT: &str = "host://close-requested";
+/// The window whose frame and zoom are kept in workspace state (D31).
+const MAIN_WINDOW: &str = "main";
+/// How long the window must stay still before its frame is saved.
+const WINDOW_FRAME_QUIET: std::time::Duration = std::time::Duration::from_millis(400);
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -239,6 +243,14 @@ pub struct AppState {
     /// A folder chosen for the stores this session that could not be remembered in
     /// `sync.json`, because the app-data folder holding it is unwritable (D66).
     chosen_data_dir: Mutex<Option<PathBuf>>,
+    /// The page zoom now applied to the main window, in percent.
+    applied_zoom: Mutex<u16>,
+    /// The vault generation whose stored window frame has been applied. Frames are
+    /// saved only for that generation, so a move made before a vault's own frame is
+    /// restored is never written into it.
+    frame_restored_for: AtomicU64,
+    /// Wakes the window-frame saver after a move or resize.
+    frame_changed: std::sync::mpsc::Sender<()>,
 }
 
 impl AppState {
@@ -466,6 +478,7 @@ async fn vault_open(
         *state.move_plan.lock().unwrap() = None;
         *current = Some(active);
     }
+    restore_window(&app, generation).await;
     state.emit(
         generation,
         VaultEvent::Opened {
@@ -660,6 +673,26 @@ async fn live_edit(
 fn live_close(key: String, state: State<'_, AppState>) -> HostResult<()> {
     state.session()?.live_close(&key);
     Ok(())
+}
+
+/// Runs a fenced `view` block from the open session's live document (6.3).
+#[tauri::command]
+async fn view_block_run(
+    request: notes_core::view_block::ViewBlockRequest,
+    state: State<'_, AppState>,
+) -> HostResult<notes_core::view_block::ViewBlockResult> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.run_view_block(&request)).await??)
+}
+
+/// Save as view on an inline view block (D99): a new file with a generated ID.
+#[tauri::command]
+async fn view_block_save(
+    request: notes_core::view_block::ViewBlockSaveRequest,
+    state: State<'_, AppState>,
+) -> HostResult<notes_core::views::SavedViewDocument> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.save_view_block(&request)).await??)
 }
 
 #[tauri::command]
@@ -891,6 +924,17 @@ async fn property_app_set_batch(
 ) -> HostResult<Vec<AppPropertyState>> {
     let session = state.session()?;
     Ok(spawn_blocking(move || session.set_app_properties(&entity, &writes)).await??)
+}
+
+/// Undo or redo of app-only values on an open note (D22).
+#[tauri::command]
+async fn property_app_restore(
+    entity: String,
+    restores: Vec<AppPropertyRestore>,
+    state: State<'_, AppState>,
+) -> HostResult<Vec<AppPropertyState>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.restore_app_properties(&entity, &restores)).await??)
 }
 
 #[tauri::command]
@@ -1646,6 +1690,143 @@ fn core_rss() -> u64 {
     sys.process(pid).map(|p| p.memory()).unwrap_or(0)
 }
 
+/// Applies the opened vault's stored zoom and window frame (D31). A frame whose title
+/// strip is on no current monitor is skipped and the window stays where it is. A state
+/// file that cannot be read is reported by the renderer's own read; here it only means
+/// nothing is restored.
+async fn restore_window(app: &AppHandle, generation: u64) {
+    let state = app.state::<AppState>();
+    let Ok(active) = state.active_vault() else {
+        return;
+    };
+    if active.generation != generation {
+        return;
+    }
+    let store = active.workspace_state;
+    let stored = spawn_blocking(move || store.read())
+        .await
+        .ok()
+        .and_then(Result::ok);
+    let (frame, zoom) = stored
+        .map(|value| (value.window, value.zoom_percent))
+        .unwrap_or((None, None));
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+        let zoom = zoom.unwrap_or(100);
+        if window.set_zoom(f64::from(zoom) / 100.0).is_ok() {
+            *state.applied_zoom.lock().unwrap() = zoom;
+        }
+        if let Some(frame) = frame {
+            let monitors = window
+                .available_monitors()
+                .unwrap_or_default()
+                .iter()
+                .map(|monitor| workspace_state::MonitorArea {
+                    x: monitor.position().x,
+                    y: monitor.position().y,
+                    width: monitor.size().width,
+                    height: monitor.size().height,
+                })
+                .collect::<Vec<_>>();
+            if workspace_state::restorable(&frame, &monitors) {
+                if window.is_maximized().unwrap_or(false) {
+                    let _ = window.unmaximize();
+                }
+                let _ = window.set_size(tauri::PhysicalSize::new(frame.width, frame.height));
+                let _ = window.set_position(tauri::PhysicalPosition::new(frame.x, frame.y));
+                if frame.maximized {
+                    let _ = window.maximize();
+                }
+            }
+        }
+    }
+    state
+        .frame_restored_for
+        .fetch_max(generation, Ordering::SeqCst);
+}
+
+/// Saves the main window's frame into the active vault's workspace state once moves
+/// and resizes have stopped. A maximized, minimized, or full-screen window keeps the
+/// last normal frame, so unmaximizing after a restart returns to it.
+fn run_window_frame_saver(app: AppHandle, changes: std::sync::mpsc::Receiver<()>) {
+    use std::sync::mpsc::RecvTimeoutError;
+    while changes.recv().is_ok() {
+        loop {
+            match changes.recv_timeout(WINDOW_FRAME_QUIET) {
+                Ok(()) => continue,
+                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        }
+        save_window_frame(&app);
+    }
+}
+
+fn save_window_frame(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let Ok(active) = state.active_vault() else {
+        return;
+    };
+    if state.frame_restored_for.load(Ordering::SeqCst) != active.generation {
+        return;
+    }
+    let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
+        return;
+    };
+    if window.is_minimized().unwrap_or(true) || window.is_fullscreen().unwrap_or(true) {
+        return;
+    }
+    let (Ok(maximized), Ok(position), Ok(size)) = (
+        window.is_maximized(),
+        window.outer_position(),
+        window.inner_size(),
+    ) else {
+        return;
+    };
+    let current = workspace_state::WindowGeometry {
+        x: position.x,
+        y: position.y,
+        width: size.width,
+        height: size.height,
+        maximized,
+    };
+    let _ = active.workspace_state.update_window(|frame, _| {
+        *frame = match (*frame, maximized) {
+            (Some(normal), true) => Some(workspace_state::WindowGeometry {
+                maximized: true,
+                ..normal
+            }),
+            _ => Some(current),
+        };
+    });
+}
+
+/// One page-zoom step for the main window, saved in the active vault's workspace
+/// state (D31). With no vault open the zoom applies until a vault is opened.
+#[tauri::command]
+async fn window_zoom(
+    change: workspace_state::ZoomChange,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> HostResult<u16> {
+    let next = workspace_state::next_zoom(Some(*state.applied_zoom.lock().unwrap()), change);
+    let window = app
+        .get_webview_window(MAIN_WINDOW)
+        .ok_or_else(|| HostError {
+            code: "no_window",
+            message: "The main window is not open.".into(),
+        })?;
+    window.set_zoom(f64::from(next) / 100.0)?;
+    *state.applied_zoom.lock().unwrap() = next;
+    if let Ok(active) = state.active_vault() {
+        let store = active.workspace_state;
+        spawn_blocking(move || {
+            store.update_window(|_, zoom| *zoom = (next != 100).then_some(next))
+        })
+        .await??;
+    }
+    Ok(next)
+}
+
 fn publish_close_request(app: &AppHandle, target: CloseTarget) {
     let (request, request_id) = {
         let state = app.state::<AppState>();
@@ -1715,8 +1896,16 @@ fn image_not_found() -> tauri::http::Response<Vec<u8>> {
 }
 
 pub fn run(started: Instant) {
+    let (frame_changed, frame_changes) = std::sync::mpsc::channel();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            std::thread::Builder::new()
+                .name("window-frame".into())
+                .spawn(move || run_window_frame_saver(handle, frame_changes))?;
+            Ok(())
+        })
         .register_asynchronous_uri_scheme_protocol("vault-image", |context, request, responder| {
             let app = context.app_handle().clone();
             let uri_path = request.uri().path().to_owned();
@@ -1725,6 +1914,11 @@ pub fn run(started: Instant) {
             });
         })
         .on_window_event(|window, event| {
+            if matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_))
+                && window.label() == MAIN_WINDOW
+            {
+                let _ = window.state::<AppState>().frame_changed.send(());
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let app = window.app_handle().clone();
                 let state = app.state::<AppState>();
@@ -1753,10 +1947,14 @@ pub fn run(started: Instant) {
             images: Mutex::new(ImageRegistry::default()),
             move_plan: Mutex::new(None),
             chosen_data_dir: Mutex::new(None),
+            applied_zoom: Mutex::new(100),
+            frame_restored_for: AtomicU64::new(0),
+            frame_changed,
         })
         .invoke_handler(tauri::generate_handler![
             vault_open,
             vault_snapshot,
+            window_zoom,
             embed_load,
             tree_list,
             vault_info,
@@ -1770,6 +1968,8 @@ pub fn run(started: Instant) {
             live_open,
             live_edit,
             live_close,
+            view_block_run,
+            view_block_save,
             note_check,
             note_save,
             note_save_edits,
@@ -1793,6 +1993,7 @@ pub fn run(started: Instant) {
             property_app,
             property_app_set,
             property_app_set_batch,
+            property_app_restore,
             property_app_resolve,
             property_patch,
             property_patch_preview,

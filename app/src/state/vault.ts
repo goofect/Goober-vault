@@ -23,6 +23,7 @@ interface State {
   expanded: Record<string, boolean>; // folder path -> open
   cursor: string | null; // path of the tree row with keyboard focus
   current: string | null; // path of the open note; the editor owns its text
+  treeParents: { owner: string; note: string; parents: string[] } | null;
   scrollToLine: number | null;
   query: string;
   hits: SearchRow[];
@@ -54,6 +55,7 @@ export const [state, setState] = createStore<State>({
   expanded: {},
   cursor: null,
   current: null,
+  treeParents: null,
   scrollToLine: null,
   query: "",
   hits: [],
@@ -200,7 +202,7 @@ export async function openFolder(path: string) {
     await refreshLayouts();
     void vaultLifecycle().opened(info.root).catch(showError);
     batch(() => {
-      setState({ expanded: {}, cursor: null, current: null, query: "", hits: [] });
+      setState({ expanded: {}, cursor: null, current: null, treeParents: null, query: "", hits: [] });
     });
     localStorage.setItem(LAST_FOLDER, path);
   } catch (e) {

@@ -1,53 +1,44 @@
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtual";
-import type { FormulaValue, QueryRow, SavedViewSpec } from "../../host";
+import type { QueryRow, SavedViewField, SavedViewSort, SavedViewSpec } from "../../host";
+import { fieldKey, fieldLabel, fieldValue, fileName } from "./viewField";
 
-type Column = { kind: "entry" } | { kind: "field"; key: string };
+type Column = { kind: "entry" } | { kind: "field"; field: SavedViewField };
 type Focus = { entityId: string; column: Column };
 
 let nextGridId = 0;
 
 function sameColumn(left: Column, right: Column): boolean {
-  return left.kind === right.kind && (left.kind === "entry" || (right.kind === "field" && left.key === right.key));
+  return left.kind === right.kind && (left.kind === "entry"
+    || (right.kind === "field" && fieldKey(left.field) === fieldKey(right.field)));
 }
 
-function displayValue(value: unknown): string {
-  if (value === null || value === undefined) return "—";
-  if (Array.isArray(value)) return value.map(displayValue).join(", ");
-  if (typeof value === "object") return JSON.stringify(value) ?? String(value);
-  return String(value);
+/** The field a column sorts by: the entry column is the file name. */
+function columnField(column: Column): SavedViewField {
+  return column.kind === "entry" ? { file: "name" } : column.field;
 }
 
-function displayFormula(value: FormulaValue): string {
-  switch (value.type) {
-    case "null": return "—";
-    case "list": return value.value.map(displayFormula).join(", ");
-    default: return String(value.value);
-  }
-}
-
-function fieldValue(row: QueryRow, key: string): string {
-  const formula = row.formulas[key];
-  if (formula) return displayFormula(formula.value);
-  const property = row.properties.find((candidate) => candidate.key === key);
-  if (!property) return "—";
-  return property.conflicted ? "Conflict" : displayValue(property.value);
-}
-
-/** A bounded, keyboard-navigable renderer for a declared table view. */
+/** A bounded, keyboard-navigable renderer for a declared table view. With `onSort`, the
+ *  header row joins the grid: a click, or Enter or Space on a header cell reached with
+ *  ArrowUp from the first row, asks to sort by that column. */
 export function QueryTable(props: {
   view: Pick<SavedViewSpec, "name" | "fields">;
   rows: readonly QueryRow[];
   onOpenEntry?: (row: QueryRow) => void;
   onEditCell?: (row: QueryRow, field: string) => void;
+  sort?: readonly SavedViewSort[];
+  onSort?: (field: SavedViewField) => void;
 }) {
   let scroller!: HTMLDivElement;
   const gridId = `query-table-${++nextGridId}`;
   const columns = createMemo<Column[]>(() => [
     { kind: "entry" },
-    ...props.view.fields.map((key) => ({ kind: "field" as const, key })),
+    ...props.view.fields
+      .filter((field) => typeof field === "string" || field.file !== "name")
+      .map((field) => ({ kind: "field" as const, field })),
   ]);
   const [focus, setFocus] = createSignal<Focus | null>(null);
+  const [onHeader, setOnHeader] = createSignal(false);
   let lastFocusedIndex = 0;
 
   const focusedRowIndex = createMemo(() => {
@@ -77,7 +68,8 @@ export function QueryTable(props: {
   const virtualItems = createMemo(() => virtual.getVirtualItems());
   const activeCellId = createMemo(() => {
     const active = focus();
-    return active ? `${gridId}-cell-${encodeURIComponent(active.entityId)}-${active.column.kind}-${encodeURIComponent(active.column.kind === "field" ? active.column.key : "")}` : undefined;
+    if (active && onHeader() && props.onSort) return headerCellId(active.column);
+    return active ? `${gridId}-cell-${encodeURIComponent(active.entityId)}-${active.column.kind}-${encodeURIComponent(active.column.kind === "field" ? fieldKey(active.column.field) : "")}` : undefined;
   });
   const focusedOutsideWindow = createMemo(() => {
     const index = focusedRowIndex();
@@ -108,8 +100,18 @@ export function QueryTable(props: {
     virtual.scrollToIndex(rowIndex, { align: "auto" });
   });
 
+  function headerCellId(column: Column): string {
+    return `${gridId}-header-${column.kind}-${encodeURIComponent(column.kind === "field" ? fieldKey(column.field) : "")}`;
+  }
+
+  function sortState(column: Column): "ascending" | "descending" | "none" {
+    const primary = props.sort?.[0];
+    if (!primary || fieldKey(primary.field) !== fieldKey(columnField(column))) return "none";
+    return primary.dir === "asc" ? "ascending" : "descending";
+  }
+
   function cellId(row: QueryRow, column: Column): string {
-    return `${gridId}-cell-${encodeURIComponent(row.entity_id)}-${column.kind}-${encodeURIComponent(column.kind === "field" ? column.key : "")}`;
+    return `${gridId}-cell-${encodeURIComponent(row.entity_id)}-${column.kind}-${encodeURIComponent(column.kind === "field" ? fieldKey(column.field) : "")}`;
   }
 
   function moveFocus(rowIndex: number, columnIndex: number) {
@@ -127,6 +129,21 @@ export function QueryTable(props: {
     const columnIndex = Math.max(0, focusedColumnIndex());
     let nextRow = rowIndex;
     let nextColumn = columnIndex;
+    if (props.onSort && onHeader()) {
+      if (event.key === "ArrowDown") setOnHeader(false);
+      else if (event.key === "Enter" || event.key === " ") {
+        const column = focus()?.column;
+        if (column) props.onSort(columnField(column));
+      } else if (event.key !== "ArrowUp" && !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      if (["ArrowDown", "ArrowUp", "Enter", " "].includes(event.key)) {
+        event.preventDefault();
+        return;
+      }
+    } else if (props.onSort && event.key === "ArrowUp" && rowIndex === 0) {
+      setOnHeader(true);
+      event.preventDefault();
+      return;
+    }
     switch (event.key) {
       case "ArrowDown": nextRow = Math.min(rows.length - 1, rowIndex + 1); break;
       case "ArrowUp": nextRow = Math.max(0, rowIndex - 1); break;
@@ -144,7 +161,9 @@ export function QueryTable(props: {
         const active = focus();
         const row = active && rows.find((candidate) => candidate.entity_id === active.entityId);
         if (row && active.column.kind === "entry") props.onOpenEntry?.(row);
-        else if (row && active?.column.kind === "field") props.onEditCell?.(row, active.column.key);
+        else if (row && active?.column.kind === "field" && typeof active.column.field === "string") {
+          props.onEditCell?.(row, active.column.field);
+        }
         event.preventDefault();
         return;
       }
@@ -155,12 +174,14 @@ export function QueryTable(props: {
   }
 
   function cellText(row: QueryRow, column: Column): string {
-    return column.kind === "entry" ? row.note : fieldValue(row, column.key);
+    return column.kind === "entry" ? fileName(row.note) : fieldValue(row, column.field);
   }
 
   function cellAccessibleName(row: QueryRow | undefined, column: Column | undefined): string | undefined {
     if (!row || !column) return undefined;
-    return column.kind === "field" ? `${row.note}, ${column.key}: ${cellText(row, column)}` : `${row.note}, Item`;
+    return column.kind === "field"
+      ? `${row.note}, ${fieldLabel(column.field)}: ${cellText(row, column)}`
+      : `${row.note}, name: ${fileName(row.note)}`;
   }
 
   return (
@@ -181,16 +202,28 @@ export function QueryTable(props: {
             class="query-table-header"
             role="row"
             aria-rowindex={1}
-            style={{ "grid-template-columns": `minmax(14rem, 22rem) repeat(${props.view.fields.length}, minmax(12rem, 1fr))` }}
+            style={{ "grid-template-columns": `minmax(14rem, 22rem) repeat(${columns().length - 1}, minmax(12rem, 1fr))` }}
           >
             <For each={columns()}>
               {(column, index) => (
                 <div
-                  class={`query-table-header-cell${column.kind === "entry" ? " query-table-pinned" : ""}`}
+                  id={headerCellId(column)}
+                  class={`query-table-header-cell${column.kind === "entry" ? " query-table-pinned" : ""}${props.onSort ? " query-table-sortable" : ""}`}
                   role="columnheader"
                   aria-colindex={index() + 1}
+                  aria-sort={props.onSort ? sortState(column) : undefined}
+                  aria-selected={props.onSort ? onHeader() && sameColumn(focus()?.column ?? { kind: "entry" }, column) : undefined}
+                  onClick={props.onSort ? () => {
+                    setFocus((active) => active ? { ...active, column } : active);
+                    setOnHeader(true);
+                    props.onSort!(columnField(column));
+                    scroller.focus();
+                  } : undefined}
                 >
-                  {column.kind === "entry" ? "Item" : column.key}
+                  {column.kind === "entry" ? "Name" : fieldLabel(column.field)}
+                  <Show when={props.onSort && sortState(column) !== "none"}>
+                    <span class="query-table-sort-mark" aria-hidden="true">{sortState(column) === "ascending" ? " ↑" : " ↓"}</span>
+                  </Show>
                 </div>
               )}
             </For>
@@ -206,7 +239,7 @@ export function QueryTable(props: {
                     aria-rowindex={item.index + 2}
                     style={{
                       transform: `translateY(${item.start}px)`,
-                      "grid-template-columns": `minmax(14rem, 22rem) repeat(${props.view.fields.length}, minmax(12rem, 1fr))`,
+                      "grid-template-columns": `minmax(14rem, 22rem) repeat(${columns().length - 1}, minmax(12rem, 1fr))`,
                     }}
                   >
                     <For each={columns()}>
@@ -217,9 +250,10 @@ export function QueryTable(props: {
                           role="gridcell"
                           aria-colindex={index() + 1}
                           aria-selected={focus()?.entityId === row().entity_id && sameColumn(focus()!.column, column)}
-                          title={cellText(row(), column)}
+                          title={column.kind === "entry" ? row().note : cellText(row(), column)}
                           onClick={() => {
                             setFocus({ entityId: row().entity_id, column });
+                            setOnHeader(false);
                             scroller.focus();
                           }}
                         >
