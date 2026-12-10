@@ -7,10 +7,11 @@ a passing result.
 
 ## Decision needed
 
-No roadmap decisions remain open. D88–D95 and the earlier recorded decisions
-settle the implementation questions tracked here. Provider, platform, and
-performance measurements remain separate; an unmeasured row is not a passing
-result.
+No roadmap decisions remain open. D88–D100 and the earlier recorded decisions
+settle the implementation questions tracked here.
+
+Provider, platform, and performance measurements remain separate; an
+unmeasured row is not a passing result.
 
 ## Resolved decisions
 
@@ -65,6 +66,20 @@ result.
   `property.set` event checked against each key's heads. Markdown remains one
   revision-checked patch; mixed-storage transitions stay disabled and name the
   differing fields.
+- **D96/D97 — intrinsic view fields:** `name`, `path`, and `modified` are the
+  only intrinsic fields. Lists show `name`; tables show the three intrinsic
+  fields plus up to four properties shared by one matching schema, required
+  fields first and excluding object-valued types. Views sort by name then path.
+  `modified` is filesystem mtime in UTC milliseconds, read-only, and not a
+  claim about last content edit; there is no `created` field.
+- **D99 — view blocks:** a `view` fence contains a saved view ID or an inline
+  spec using `kind` and `source`; D96 supplies omitted defaults. Live Preview,
+  mirrors, and hover behavior follow D99 and remain subject to the Stage 4
+  synchronization spike gate where required.
+- **D100 — per-panel local state:** columns and sorting persist in per-vault
+  workspace state keyed by layout ID and panel/node ID, carry a hash of kind,
+  source, and scope, never sync, and are removed by Reset columns. A changed
+  declaration or missing layout/node discards its saved entry.
 - **D82 — list item controls:** inspector data exposes the declared item schema
   and scalar-versus-list relation cardinality. Supported items use their typed
   controls, untouched items retain their source text, and unsupported item

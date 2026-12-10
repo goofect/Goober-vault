@@ -13,9 +13,11 @@
 //   saved (a conflict) is handed back by close() so it can be restored, never dropped.
 
 import { createSignal, type Accessor } from "solid-js";
-import { redo, undo, history } from "@codemirror/commands";
-import { Annotation, ChangeSet, EditorState, Transaction, type EditorSelection, type StateCommand } from "@codemirror/state";
-import type { SourceEdit, VaultEvent } from "../../host/types";
+import { redo, undo, history, invertedEffects, isolateHistory } from "@codemirror/commands";
+import { Annotation, ChangeSet, EditorState, StateEffect, Transaction, type EditorSelection, type StateCommand } from "@codemirror/state";
+import type {
+  AppPropertyRestore, NoteSource, PropertyMoveOutcome, PropertyMoveRequest, PropertyTarget, SourceEdit, VaultEvent,
+} from "../../host/types";
 import { hostErrorCode, NOT_FOUND_CODES, type EditorBackend, type Revision } from "./contract";
 import type { LiveSync } from "./liveSync";
 
@@ -55,6 +57,46 @@ export const fromSession = Annotation.define<boolean>();
 
 export const AUTOSAVE_MS = 1500;
 
+/** An app-only value as a step saw it. `present: false` means the key had no value. */
+export interface AppValue { present: boolean; value: unknown }
+/** The app part of a step (D98): each changed key with its value before and after, and
+ *  the head event IDs the step's write produced. */
+export interface AppPart {
+  entity: string;
+  keys: { key: string; before: AppValue; after: AppValue; heads: string[] }[];
+}
+
+/** Steps whose app part lives outside the text (D98). CodeMirror's history keeps their
+ *  place among the text steps through an effect-only marker; this record keeps the rest. */
+type StepRecord =
+  | { kind: "app"; entity: string; keys: AppPart["keys"]; at: "after" | "before"; discarded: boolean }
+  | {
+    kind: "move";
+    request: PropertyMoveRequest;
+    /** App heads of each side after the latest run, for the next run's revision check. */
+    sourceHeads: string[] | null;
+    destinationHeads: string[] | null;
+    at: "after" | "before";
+    discarded: boolean;
+  };
+
+/** `undo` restores the step's "before" state, `redo` its "after" state. */
+const stepMarker = StateEffect.define<{ id: number; to: "after" | "before" }>();
+const stepHistory = invertedEffects.of((tr) => tr.effects.flatMap((effect) => effect.is(stepMarker)
+  ? [stepMarker.of({ id: effect.value.id, to: effect.value.to === "after" ? "before" : "after" })]
+  : []));
+const sessionExtensions = () => [history(), stepHistory];
+
+/** Host error codes that mean another write got there first, or a move is refused: the
+ *  step is stale and is discarded (D98). Other errors leave it in place. */
+const REFUSED_CODES = new Set(["catalog", "unsafe_patch"]);
+
+type StepRun = { kind: "done" } | { kind: "refused"; notice: string } | { kind: "failed"; notice: string };
+
+function entityOf(path: string, target: PropertyTarget): string {
+  return target.scope === "block" ? target.block_id : path;
+}
+
 /** The stable session key uses the catalog entity ID once indexing has minted it. */
 export function editorSessionKey(vaultKey: string, path: string, noteEntityId: string | null = null): string {
   return noteEntityId === null
@@ -83,12 +125,21 @@ function errorMessage(e: unknown): string {
 
 export class EditorSession {
   /** The canonical state is the only state with a history field. Views own selection and viewport. */
-  private state = EditorState.create({ extensions: [history()] });
+  private state = EditorState.create({ extensions: sessionExtensions() });
+  private steps = new Map<number, StepRecord>();
+  private nextStepId = 1;
+  /** An app or move step is being written; further undo and redo wait for it. */
+  private stepPending = false;
+  /** A move is writing this note; its own disk write is absorbed, not reloaded. */
+  private movePending = false;
   private readonly buffers = new Set<EditorBuffer>();
   readonly path: Accessor<string>;
   readonly status: Accessor<EditorStatus>;
   /** The disk version, while the person is comparing it with theirs. */
   readonly diskText: Accessor<string | null>;
+  /** Why the last undo or redo did nothing, naming the key (D98). */
+  readonly historyNotice: Accessor<string | null>;
+  private setHistoryNotice: (notice: string | null) => void;
   private setPath: (p: string) => void;
   private setStatus: (s: EditorStatus) => void;
   private setDiskText: (t: string | null) => void;
@@ -121,6 +172,7 @@ export class EditorSession {
     [this.path, this.setPath] = createSignal(path);
     [this.status, this.setStatus] = createSignal<EditorStatus>({ kind: "loading" });
     [this.diskText, this.setDiskText] = createSignal<string | null>(null);
+    [this.historyNotice, this.setHistoryNotice] = createSignal<string | null>(null);
   }
 
   get registryKey(): string {
@@ -195,14 +247,17 @@ export class EditorSession {
     selection?: EditorSelection,
     userEvent?: string,
   ): void {
-    if (this.cliPatchPending) return;
+    if (this.cliPatchPending || this.movePending) return;
+    this.setHistoryNotice(null);
     this.editGen++;
     if (edits) this.pendingEdits.push(edits);
     else this.untrackedEditGen = this.editGen;
     if (edits) {
       const changes = ChangeSet.of(edits, this.state.doc.length);
       const origin = userEvent === "task.toggle" ? "task" as const : "editor" as const;
-      const annotations = [sessionChange.of({ source: this.path(), origin })];
+      const annotations: Annotation<unknown>[] = [sessionChange.of({ source: this.path(), origin })];
+      // A task toggle is a step of its own; typing never joins it (D98).
+      if (origin === "task") annotations.push(isolateHistory.of("full"));
       this.state = this.state.update({
         changes,
         selection,
@@ -249,7 +304,7 @@ export class EditorSession {
       return;
     }
     if (!("path" in e) || e.path !== this.path()) return;
-    if (this.cliPatchPending) {
+    if (this.cliPatchPending || this.movePending) {
       this.deferred.push(e);
       return;
     }
@@ -590,13 +645,19 @@ export class EditorSession {
 
   /** Inspector and task transactions enter the same history as typing. */
   applySessionEdits(edits: SourceEdit[], origin: Exclude<SessionTransactionOrigin, "editor" | "external" | "cli">): void {
-    if (edits.length === 0 || this.cliPatchPending) return;
+    if (edits.length === 0 || this.cliPatchPending || this.movePending) return;
+    this.setHistoryNotice(null);
     this.editGen++;
     this.pendingEdits.push(edits);
     const changes = ChangeSet.of(edits, this.state.doc.length);
     this.state = this.state.update({
       changes,
-      annotations: [sessionChange.of({ source: this.path(), origin }), Transaction.userEvent.of(origin)],
+      annotations: [
+        sessionChange.of({ source: this.path(), origin }),
+        Transaction.userEvent.of(origin),
+        // Each inspector, task or transition action is one step (D98).
+        isolateHistory.of("full"),
+      ],
     }).state;
     const change = { source: this.path(), origin };
     for (const buffer of this.buffers) buffer.applyEdits(edits, change);
@@ -614,31 +675,229 @@ export class EditorSession {
     expectedText: string,
     expectedGeneration: number,
   ): boolean {
-    if (this.cliPatchPending || this.text !== expectedText || this.editGen !== expectedGeneration || this.status().kind === "conflict") return false;
+    if (this.cliPatchPending || this.movePending || this.text !== expectedText || this.editGen !== expectedGeneration || this.status().kind === "conflict") return false;
     this.applySessionEdits(edits, origin);
     return true;
   }
 
-  undo(): boolean { return !this.cliPatchPending && this.runHistory(undo); }
-  redo(): boolean { return !this.cliPatchPending && this.runHistory(redo); }
+  undo(): boolean { return !this.cliPatchPending && !this.movePending && this.runHistory(undo); }
+  redo(): boolean { return !this.cliPatchPending && !this.movePending && this.runHistory(redo); }
+
+  /** Records an app part the inspector has already written as one step (D98). */
+  recordAppStep(part: AppPart): void {
+    if (this.cliPatchPending || this.movePending || part.keys.length === 0) return;
+    this.pushStep({ kind: "app", entity: part.entity, keys: part.keys, at: "after", discarded: false });
+  }
+
+  /** A move value, promote or demote within this note, as one step (D52, D62, D98). The
+   *  draft is saved first; the move's own write to the file is absorbed without a reload,
+   *  so the history below it stays. */
+  async moveProperty(request: PropertyMoveRequest): Promise<PropertyMoveOutcome> {
+    const app = this.backend.app;
+    if (!app) throw new Error("This editor cannot move property values.");
+    if (request.source_path !== this.path() || request.destination_path !== this.path()) {
+      throw new Error("Only a move within this note can be undone from its editor.");
+    }
+    const base = await this.settledBase();
+    if (!base) throw new SessionDirtyError();
+    const forward = { ...request, source_revision: base, destination_revision: base };
+    const outcome = await this.runMove(forward);
+    if (outcome.outcome === "saved") {
+      const heads = await this.moveHeads(forward);
+      this.pushStep({ kind: "move", request: forward, ...heads, at: "after", discarded: false });
+    }
+    return outcome;
+  }
+
+  private pushStep(step: StepRecord): void {
+    const id = this.nextStepId++;
+    this.steps.set(id, step);
+    this.setHistoryNotice(null);
+    this.state = this.state.update({
+      effects: stepMarker.of({ id, to: "after" }),
+      annotations: [isolateHistory.of("full"), Transaction.userEvent.of("inspector")],
+    }).state;
+  }
 
   private runHistory(command: StateCommand): boolean {
-    let ran = false;
-    command({
-      state: this.state,
-      dispatch: (tr) => {
-        if (!tr.docChanged) return;
-        ran = true;
-        this.state = tr.state;
-        const edits: SourceEdit[] = [];
-        tr.changes.iterChanges((from, to, _fromB, _toB, insert) => {
-          edits.push({ from, to, insert: insert.toString() });
-        });
-        for (const buffer of this.buffers) buffer.applyEdits(edits, { source: this.path(), origin: "editor" });
-        this.recordHistoryEdit(edits);
-      },
-    });
-    return ran;
+    if (this.stepPending) return true;
+    this.setHistoryNotice(null);
+    // Discarded steps, and steps already in the wanted state, are passed over (D98).
+    for (;;) {
+      let next: Transaction | null = null;
+      command({ state: this.state, dispatch: (tr) => { next = tr; } });
+      const tr = next as Transaction | null;
+      if (!tr) return false;
+      const marker = tr.effects.find((effect) => effect.is(stepMarker))?.value as
+        { id: number; to: "after" | "before" } | undefined;
+      if (marker) {
+        const step = this.steps.get(marker.id);
+        if (!step || step.discarded || step.at === marker.to) {
+          this.state = tr.state;
+          continue;
+        }
+        this.stepPending = true;
+        void this.runStep(tr, step, marker.to).finally(() => { this.stepPending = false; });
+        return true;
+      }
+      if (!tr.docChanged) return false;
+      this.state = tr.state;
+      const edits: SourceEdit[] = [];
+      tr.changes.iterChanges((from, to, _fromB, _toB, insert) => {
+        edits.push({ from, to, insert: insert.toString() });
+      });
+      for (const buffer of this.buffers) buffer.applyEdits(edits, { source: this.path(), origin: "editor" });
+      this.recordHistoryEdit(edits);
+      return true;
+    }
+  }
+
+  /** Writes a step's app part, or its reverse move, before the history moves; the text
+   *  of a move arrives from the file only if the write succeeded. */
+  private async runStep(tr: Transaction, step: StepRecord, to: "after" | "before"): Promise<void> {
+    const run = step.kind === "app" ? await this.runAppStep(step, to) : await this.runMoveStep(step, to);
+    if (run.kind === "failed") {
+      this.setHistoryNotice(run.notice);
+      return;
+    }
+    if (run.kind === "refused") {
+      step.discarded = true;
+      this.setHistoryNotice(run.notice);
+    } else {
+      step.at = to;
+    }
+    // If the person acted meanwhile, the step's state is tracked by `at` instead.
+    if (this.state === tr.startState) this.state = tr.state;
+  }
+
+  private async runAppStep(step: Extract<StepRecord, { kind: "app" }>, to: "after" | "before"): Promise<StepRun> {
+    const app = this.backend.app;
+    if (!app) return { kind: "failed", notice: "App values cannot be changed from this editor." };
+    const restores: AppPropertyRestore[] = step.keys.map((key) => ({
+      key: key.key,
+      value: key[to].present ? key[to].value ?? null : null,
+      retire: !key[to].present,
+      expected_heads: key.heads,
+    }));
+    try {
+      const states = await app.restore(step.entity, restores);
+      step.keys.forEach((key, index) => { key.heads = states[index]?.heads ?? key.heads; });
+      return { kind: "done" };
+    } catch (error) {
+      return this.stepError(error, step.keys.map((key) => key.key), to);
+    }
+  }
+
+  private async runMoveStep(step: Extract<StepRecord, { kind: "move" }>, to: "after" | "before"): Promise<StepRun> {
+    const base = await this.settledBase();
+    const key = step.request.key;
+    if (!base) return { kind: "failed", notice: `Save or resolve this note before ${to === "before" ? "undoing" : "redoing"} the move of ${key}.` };
+    const forward = step.request;
+    const request: PropertyMoveRequest = to === "after"
+      ? {
+        ...forward,
+        source_revision: base,
+        destination_revision: base,
+        source_app_revision: forward.source_storage === "app" ? step.sourceHeads : null,
+        destination_app_revision: forward.destination_storage === "app" ? step.destinationHeads : null,
+      }
+      : {
+        source_path: forward.destination_path,
+        source_revision: base,
+        source_target: forward.destination_target,
+        source_storage: forward.destination_storage,
+        source_app_revision: forward.destination_storage === "app" ? step.destinationHeads : null,
+        destination_path: forward.source_path,
+        destination_revision: base,
+        destination_target: forward.source_target,
+        destination_storage: forward.source_storage,
+        destination_app_revision: forward.source_storage === "app" ? step.sourceHeads : null,
+        key,
+      };
+    try {
+      const outcome = await this.runMove(request);
+      if (outcome.outcome === "conflict") {
+        return { kind: "refused", notice: `${verb(to)} skipped: the note changed on disk since ${key} was moved.` };
+      }
+      Object.assign(step, await this.moveHeads(forward));
+      return { kind: "done" };
+    } catch (error) {
+      return this.stepError(error, [key], to);
+    }
+  }
+
+  private stepError(error: unknown, keys: string[], to: "after" | "before"): StepRun {
+    const names = keys.join(", ");
+    if (REFUSED_CODES.has(hostErrorCode(error) ?? "")) {
+      return { kind: "refused", notice: `${verb(to)} skipped: ${names} changed since this step, so the step was discarded.` };
+    }
+    return { kind: "failed", notice: `${verb(to)} of ${names} failed: ${errorMessage(error)}` };
+  }
+
+  /** Flushes the draft; returns the disk revision when the session is clean on it. */
+  private async settledBase(): Promise<Revision | null> {
+    if (this.dirty) await this.save();
+    while (this.inFlight) await this.inFlight;
+    return !this.dirty && this.status().kind === "clean" ? this.base : null;
+  }
+
+  /** Runs one move with the buffers read-only, then takes the resulting file text as a
+   *  change outside history, so the steps around it keep their positions. */
+  private async runMove(request: PropertyMoveRequest): Promise<PropertyMoveOutcome> {
+    const app = this.backend.app;
+    if (!app) throw new Error("This editor cannot move property values.");
+    this.movePending = true;
+    clearTimeout(this.timer);
+    for (const buffer of this.buffers) buffer.setReadOnly(true);
+    let settle: () => void = () => {};
+    this.inFlight = new Promise<void>((resolve) => { settle = resolve; });
+    try {
+      const outcome = await app.move(request);
+      if (outcome.outcome === "saved") this.absorbOwnWrite(await this.backend.read(this.path()));
+      return outcome;
+    } finally {
+      this.movePending = false;
+      for (const buffer of this.buffers) buffer.setReadOnly(this.status().kind === "read_only");
+      this.inFlight = null;
+      settle();
+      for (const event of this.deferred.splice(0)) await this.handleEvent(event);
+      if (this.saveAgain) {
+        this.saveAgain = false;
+        await this.save();
+      }
+    }
+  }
+
+  private absorbOwnWrite(doc: NoteSource): void {
+    const edit = oneEditorEdit(this.text, editorTextOf(doc.text));
+    if (edit) {
+      this.state = this.state.update({
+        changes: ChangeSet.of([edit], this.state.doc.length),
+        annotations: [
+          Transaction.addToHistory.of(false),
+          sessionChange.of({ source: this.path(), origin: "inspector" }),
+        ],
+      }).state;
+      for (const buffer of this.buffers) buffer.applyEdits([edit], { source: this.path(), origin: "inspector" });
+    }
+    this.base = doc.revision;
+    this.baseSource = doc.text;
+    this.pendingEdits = [];
+    this.untrackedEditGen = 0;
+    this.sourceLineSeparator = lineSeparatorOf(doc.text);
+    this.savedGen = this.editGen;
+    this.setStatus({ kind: "clean" });
+    void this.live?.reset(doc.text);
+  }
+
+  private async moveHeads(request: PropertyMoveRequest): Promise<{ sourceHeads: string[] | null; destinationHeads: string[] | null }> {
+    const app = this.backend.app;
+    const read = async (storage: PropertyMoveRequest["source_storage"], path: string, target: PropertyTarget) =>
+      storage === "app" && app ? (await app.read(entityOf(path, target), request.key)).heads : null;
+    return {
+      sourceHeads: await read(request.source_storage, request.source_path, request.source_target),
+      destinationHeads: await read(request.destination_storage, request.destination_path, request.destination_target),
+    };
   }
 
   private recordHistoryEdit(edits: SourceEdit[]): void {
@@ -653,7 +912,8 @@ export class EditorSession {
   }
 
   private resetState(source: string): void {
-    this.state = EditorState.create({ doc: editorTextOf(source), extensions: [history()] });
+    this.state = EditorState.create({ doc: editorTextOf(source), extensions: sessionExtensions() });
+    this.steps.clear();
   }
 
   private broadcastText(origin: "cli" | "external" = "external"): void {
@@ -679,6 +939,10 @@ function oneEditorEdit(before: string, after: string): SourceEdit | null {
     to,
     insert: right.slice(prefix, right.length - suffix).join(""),
   };
+}
+
+function verb(to: "after" | "before"): string {
+  return to === "before" ? "Undo" : "Redo";
 }
 
 function lineSeparatorOf(source: string): string {

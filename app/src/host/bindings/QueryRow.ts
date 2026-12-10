@@ -6,4 +6,8 @@ export type QueryRow = {
 /**
  * Stable within a scope: a note path for notes, the catalog block ID for blocks.
  */
-entity_id: string, note: string, block_id: string | null, kind: string | null, properties: Array<EffectiveProperty>, formulas: { [key in string]: FormulaResult }, };
+entity_id: string, note: string,
+/**
+ * Filesystem modified time in UTC milliseconds, or `None` when stat failed.
+ */
+modified: number | null, block_id: string | null, kind: string | null, properties: Array<EffectiveProperty>, formulas: { [key in string]: FormulaResult }, };

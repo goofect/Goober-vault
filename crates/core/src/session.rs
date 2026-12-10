@@ -624,6 +624,7 @@ fn checked_index_dir(index_dir: &Path, vault_root: &Path) -> Result<PathBuf> {
     {
         return Err(Error::IndexInsideVault(index_dir.to_path_buf()));
     }
+    crate::storage::refuse_network_before_creating(index_dir)?;
     std::fs::create_dir_all(index_dir).map_err(|source| Error::Io {
         path: index_dir.to_path_buf(),
         source,
@@ -2427,6 +2428,209 @@ impl VaultSession {
 
     pub fn live_close(&self, key: &str) {
         self.live.lock().unwrap().remove(key);
+    }
+
+    /// The body of the fenced `view` block a request names, from the session's live
+    /// document or from the saved file (D99). `None` when no such block exists.
+    fn view_block_body(
+        &self,
+        path: &str,
+        target: &crate::view_block::ViewBlockTarget,
+    ) -> Result<Option<String>> {
+        use crate::view_block::{VIEW_FENCE_INFO, ViewBlockTarget};
+        match target {
+            ViewBlockTarget::Live { key, from, ordinal } => {
+                let docs = self.live.lock().unwrap();
+                let doc = docs
+                    .get(key)
+                    .ok_or_else(|| Error::Live(format!("no live document is open for {key}")))?;
+                Ok(
+                    crate::markdown::fenced_code_blocks(doc.source(), VIEW_FENCE_INFO)
+                        .into_iter()
+                        .filter(|block| doc.editor_offset(block.byte_start as usize) >= *from)
+                        .nth(*ordinal as usize)
+                        .map(|block| block.body),
+                )
+            }
+            ViewBlockTarget::Saved { line } => {
+                let note = self.read_note_source(path)?;
+                if note.lossy {
+                    return Err(Error::InvalidEncoding(path.to_string()));
+                }
+                Ok(
+                    crate::markdown::fenced_code_blocks(&note.text, VIEW_FENCE_INFO)
+                        .into_iter()
+                        .find(|block| block.line == *line)
+                        .map(|block| block.body),
+                )
+            }
+        }
+    }
+
+    /// Resolves a block body to the spec it draws: an inline spec completed with the
+    /// in-memory defaults, or a saved view by ID (D99).
+    fn view_block_spec(
+        &self,
+        body: &str,
+    ) -> Result<
+        std::result::Result<
+            crate::view_block::ResolvedViewBlock,
+            crate::view_block::ViewBlockDiagnostic,
+        >,
+    > {
+        use crate::view_block::{
+            ResolvedViewBlock, ViewBlockBody, ViewBlockDiagnostic, ViewBlockSeverity,
+        };
+        Ok(match crate::view_block::parse_view_block(body) {
+            Err(diagnostic) => Err(diagnostic),
+            Ok(ViewBlockBody::Inline {
+                spec,
+                caption,
+                diagnostics,
+            }) => Ok(ResolvedViewBlock {
+                view: *spec,
+                inline: true,
+                caption,
+                diagnostics,
+            }),
+            Ok(ViewBlockBody::Saved(id)) => match self.saved_views()?.get(&id) {
+                Some(view) => Ok(ResolvedViewBlock {
+                    view: view.clone(),
+                    inline: false,
+                    caption: Some(view.name.clone()),
+                    diagnostics: Vec::new(),
+                }),
+                None => Err(ViewBlockDiagnostic {
+                    severity: ViewBlockSeverity::Warning,
+                    code: "view_block_unknown_view".into(),
+                    message: format!(
+                        "No saved view called \u{201c}{id}\u{201d}, or its file is invalid."
+                    ),
+                }),
+            },
+        })
+    }
+
+    /// Runs a fenced `view` block (6.3, D99). The body comes from the session's live
+    /// document or the saved file, so the renderer never supplies a spec or formula text.
+    /// The note holding the block is the reference note. A session sort applies to this
+    /// run only. Nothing is written.
+    pub fn run_view_block(
+        &self,
+        request: &crate::view_block::ViewBlockRequest,
+    ) -> Result<crate::view_block::ViewBlockResult> {
+        use crate::view_block::{ViewBlockDiagnostic, ViewBlockResult, ViewBlockSeverity};
+
+        let Some(body) = self.view_block_body(&request.path, &request.target)? else {
+            return Ok(ViewBlockResult::Problem {
+                body: None,
+                diagnostic: ViewBlockDiagnostic {
+                    severity: ViewBlockSeverity::Warning,
+                    code: "view_block_missing".into(),
+                    message: "This view block is not in the note's current parse.".into(),
+                },
+            });
+        };
+        let crate::view_block::ResolvedViewBlock {
+            mut view,
+            inline,
+            caption,
+            diagnostics,
+        } = match self.view_block_spec(&body)? {
+            Ok(resolved) => resolved,
+            Err(diagnostic) => {
+                return Ok(ViewBlockResult::Problem {
+                    body: Some(body),
+                    diagnostic,
+                });
+            }
+        };
+        let sorted = request.sort.as_ref().is_some_and(|sort| !sort.is_empty());
+        if let Some(sort) = request.sort.clone().filter(|sort| !sort.is_empty()) {
+            view.sort = sort;
+        }
+        let run = crate::views::SavedViewRequest {
+            id: view.id.clone(),
+            focused_note: Some(request.path.clone()),
+            cursor: request.cursor.clone(),
+            page_size: request.page_size,
+            today: request.today.clone(),
+            view: (inline || sorted).then(|| view.clone()),
+        };
+        match self.run_saved_view(&run) {
+            Ok(result) => Ok(ViewBlockResult::Ready {
+                body,
+                caption,
+                inline,
+                view: Box::new(view),
+                result: Box::new(result),
+                diagnostics,
+            }),
+            Err(Error::InvalidQuery(message)) => Ok(ViewBlockResult::Problem {
+                body: Some(body),
+                diagnostic: ViewBlockDiagnostic {
+                    severity: ViewBlockSeverity::Warning,
+                    code: "view_block_query".into(),
+                    message,
+                },
+            }),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Save as view on an inline view block (D99): writes `.notes-app/views/<id>.json`
+    /// with a generated ID, the columns as drawn now as an explicit `fields` list (D96),
+    /// and the session sort when there is one. The block is left as it is, and no existing
+    /// view file is replaced.
+    pub fn save_view_block(
+        &self,
+        request: &crate::view_block::ViewBlockSaveRequest,
+    ) -> Result<crate::views::SavedViewDocument> {
+        self.writable()?;
+        let body = self
+            .view_block_body(&request.path, &request.target)?
+            .ok_or_else(|| {
+                Error::InvalidQuery("this view block is not in the note's current parse".into())
+            })?;
+        let crate::view_block::ResolvedViewBlock {
+            mut view,
+            inline,
+            caption,
+            ..
+        } = self
+            .view_block_spec(&body)?
+            .map_err(|diagnostic| Error::InvalidQuery(diagnostic.message))?;
+        if !inline {
+            return Err(Error::InvalidQuery(
+                "this view block already draws a saved view".into(),
+            ));
+        }
+        if let Some(sort) = request.sort.clone().filter(|sort| !sort.is_empty()) {
+            view.sort = sort;
+        }
+        let drawn = self.run_saved_view(&crate::views::SavedViewRequest {
+            id: view.id.clone(),
+            focused_note: Some(request.path.clone()),
+            cursor: None,
+            page_size: 1,
+            today: request.today.clone(),
+            view: Some(view.clone()),
+        })?;
+        view.fields = drawn.fields;
+        view.name = caption.clone().unwrap_or_else(|| "View".into());
+        for id in crate::view_block::generated_view_ids(caption.as_deref()) {
+            view.id = id;
+            match self.save_saved_view(crate::views::SavedViewSaveRequest {
+                view: view.clone(),
+                expected_hash: None,
+            }) {
+                Err(Error::StalePlan(_)) => continue,
+                result => return result,
+            }
+        }
+        Err(Error::StalePlan(
+            "every generated ID for this view is taken; give the block a different name".into(),
+        ))
     }
 
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<Hit>> {
@@ -4234,6 +4438,7 @@ impl VaultSession {
                 value: None,
                 heads: Vec::new(),
                 conflicted: false,
+                present: false,
             });
         };
         Ok(self.shared.catalog.app_property(&resolved, key))
@@ -4414,6 +4619,26 @@ impl VaultSession {
             Error::Catalog("note identity is missing for app-property write".into())
         })?;
         let states = self.shared.catalog.set_app_properties(&resolved, writes)?;
+        self.enqueue(Job::Reconcile);
+        Ok(states)
+    }
+
+    /// Undo or redo of app-only values on an open note (D22): all keys are head-checked
+    /// before anything is written; keys that had no value are retired.
+    pub fn restore_app_properties(
+        &self,
+        entity: &str,
+        restores: &[crate::catalog::AppPropertyRestore],
+    ) -> Result<Vec<crate::catalog::AppPropertyState>> {
+        self.writable()?;
+        let _move = self.shared.move_gate.lock().unwrap();
+        let resolved = self.app_property_entity(entity, true)?.ok_or_else(|| {
+            Error::Catalog("note identity is missing for app-property restore".into())
+        })?;
+        let states = self
+            .shared
+            .catalog
+            .restore_app_properties(&resolved, restores)?;
         self.enqueue(Job::Reconcile);
         Ok(states)
     }
@@ -4617,6 +4842,62 @@ mod tests {
         assert_eq!(rule_errors[0].path, ".notes-app/rules/derive.toml");
         assert!(rule_errors[0].message.contains("Line 1"));
         assert!(rule_errors[0].message.contains("absent"));
+    }
+
+    #[test]
+    fn undoing_an_app_value_appends_a_restore_and_a_later_write_makes_it_stale() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "Entry.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let before = session.app_property("Alpha.md", "status").unwrap();
+        assert!(!before.present);
+        let step = session
+            .set_app_property("Alpha.md", "status", Value::Null, &before.heads)
+            .unwrap();
+        assert!(step.present, "an explicit empty value is a value");
+
+        let undo = |heads: &[String]| {
+            [crate::catalog::AppPropertyRestore {
+                key: "status".into(),
+                value: Value::Null,
+                retire: true,
+                expected_heads: heads.to_vec(),
+            }]
+        };
+        let undone = session
+            .restore_app_properties("Alpha.md", &undo(&step.heads))
+            .unwrap();
+        assert!(!undone[0].present);
+        assert_ne!(undone[0].heads, step.heads, "undo appends, never removes");
+
+        // Another writer lands after the step: its undo is refused with the catalog code.
+        let redone = session
+            .restore_app_properties(
+                "Alpha.md",
+                &[crate::catalog::AppPropertyRestore {
+                    key: "status".into(),
+                    value: Value::String("ready".into()),
+                    retire: false,
+                    expected_heads: undone[0].heads.clone(),
+                }],
+            )
+            .unwrap();
+        session
+            .set_app_property(
+                "Alpha.md",
+                "status",
+                Value::String("other".into()),
+                &redone[0].heads,
+            )
+            .unwrap();
+        let stale = session
+            .restore_app_properties("Alpha.md", &undo(&redone[0].heads))
+            .unwrap_err();
+        assert_eq!(stale.code(), "catalog");
+        assert_eq!(
+            session.app_property("Alpha.md", "status").unwrap().value,
+            Some(Value::String("other".into()))
+        );
     }
 
     #[test]
@@ -7056,6 +7337,235 @@ mod tests {
     }
 
     #[test]
+    fn fenced_view_blocks_run_from_the_live_document_or_the_saved_file() {
+        use crate::view_block::{ViewBlockRequest, ViewBlockResult, ViewBlockTarget};
+        use crate::views::{IntrinsicFileField as File, SavedViewField as Field};
+
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/views")).unwrap();
+        fs::create_dir_all(dir.path().join("Alpha")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/views/entries.json"),
+            r#"{"id":"entries","name":"Entries","kind":"list","source":{"folder":"Alpha"}}"#,
+        )
+        .unwrap();
+        fs::write(dir.path().join("Alpha/One.md"), "Links to [[Host]].\n").unwrap();
+        fs::write(dir.path().join("Alpha/Two.md"), "No links.\n").unwrap();
+        let host = [
+            "# Host",
+            "",
+            "```view",
+            "entries",
+            "```",
+            "",
+            "~~~view",
+            r#"{"id":"ignored","name":"Linked","kind":"list","source":{"links_to":"focus"}}"#,
+            "~~~",
+            "",
+            "```view",
+            r#"{"kind":"table","source":{"folder":"Alpha"}}"#,
+            "```",
+            "",
+            "```view",
+            "missing-view",
+            "```",
+            "",
+            "```view",
+            r#"{"kind":"board","source":"notes"}"#,
+            "```",
+            "",
+        ]
+        .join("\r\n");
+        fs::write(dir.path().join("Host.md"), &host).unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let session = VaultSession::open(dir.path(), data.path(), |_| {}).unwrap();
+        session
+            .live_open("vault:Host.md", "Host.md", None, 1)
+            .unwrap();
+        let request = |target, sort| ViewBlockRequest {
+            path: "Host.md".into(),
+            target,
+            sort,
+            cursor: None,
+            page_size: 10,
+            today: "2026-12-09".into(),
+        };
+        let live = |from, ordinal| ViewBlockTarget::Live {
+            key: "vault:Host.md".into(),
+            from,
+            ordinal,
+        };
+        let run = |target| session.run_view_block(&request(target, None)).unwrap();
+        let ready = |result: ViewBlockResult| match result {
+            ViewBlockResult::Ready {
+                body,
+                caption,
+                inline,
+                result,
+                diagnostics,
+                ..
+            } => (body, caption, inline, *result, diagnostics),
+            ViewBlockResult::Problem { diagnostic, .. } => panic!("{}", diagnostic.message),
+        };
+        let notes = |result: &crate::views::SavedViewResult| {
+            result
+                .page
+                .rows
+                .iter()
+                .map(|row| row.note.clone())
+                .collect::<Vec<_>>()
+        };
+
+        let (body, caption, inline, result, _) = ready(run(live(0, 0)));
+        assert_eq!(
+            (body.as_str(), caption.as_deref(), inline),
+            ("entries\n", Some("Entries"), false)
+        );
+        assert_eq!(notes(&result), ["Alpha/One.md", "Alpha/Two.md"]);
+
+        // An inline spec: its name is the caption, its id is ignored with an info note,
+        // and "focus" is the note that holds the block.
+        let (_, caption, inline, result, diagnostics) = ready(run(live(0, 1)));
+        assert_eq!((caption.as_deref(), inline), (Some("Linked"), true));
+        assert_eq!(notes(&result), ["Alpha/One.md"]);
+        assert_eq!(diagnostics[0].code, "view_block_inline_id_ignored");
+
+        // Only kind and source: the D96 table defaults and the name-then-path sort.
+        let (_, caption, _, result, _) = ready(run(live(0, 2)));
+        assert_eq!(caption, None);
+        assert_eq!(
+            result.fields[..3],
+            [
+                Field::File { file: File::Name },
+                Field::File { file: File::Path },
+                Field::File {
+                    file: File::Modified
+                },
+            ]
+        );
+        assert_eq!(result.total, Some(2));
+
+        for (ordinal, code) in [
+            (3, "view_block_unknown_view"),
+            (4, "view_block_member_missing"),
+        ] {
+            let ViewBlockResult::Problem { body, diagnostic } = run(live(0, ordinal)) else {
+                panic!("block {ordinal} should draw a placeholder");
+            };
+            assert!(body.is_some());
+            assert_eq!(diagnostic.code, code);
+        }
+        assert!(diagnostic_message(run(live(0, 4))).contains("`column_field`"));
+        assert!(matches!(
+            run(live(0, 5)),
+            ViewBlockResult::Problem { body: None, .. }
+        ));
+
+        // A mirror counts from its slice start: the fence on line 11 starts at offset 89
+        // of the LF-normalized editor text.
+        let editor = host.replace("\r\n", "\n");
+        let third = editor.match_indices("```view").nth(1).unwrap().0 as u32;
+        let (body, ..) = ready(run(live(third, 0)));
+        assert!(body.contains("\"table\""), "{body}");
+
+        // A session sort applies to this run only.
+        let sorted = session
+            .run_view_block(&request(
+                live(0, 0),
+                Some(vec![crate::views::SavedViewSort {
+                    field: Field::File { file: File::Name },
+                    dir: crate::views::SavedViewSortDirection::Desc,
+                }]),
+            ))
+            .unwrap();
+        assert_eq!(notes(&ready(sorted).3), ["Alpha/Two.md", "Alpha/One.md"]);
+
+        // Unsaved editor text is what a live block runs; the saved file is what a static
+        // block (by source line) runs.
+        session
+            .live_edit(
+                "vault:Host.md",
+                2,
+                &[vec![crate::source_offset::SourceEdit {
+                    from: 16,
+                    to: 23,
+                    insert: "missing-view".into(),
+                }]],
+            )
+            .unwrap();
+        assert!(matches!(run(live(0, 0)), ViewBlockResult::Problem { .. }));
+        let (body, ..) = ready(run(ViewBlockTarget::Saved { line: 3 }));
+        assert_eq!(body, "entries\n");
+        assert!(matches!(
+            run(ViewBlockTarget::Saved { line: 4 }),
+            ViewBlockResult::Problem { body: None, .. }
+        ));
+        assert_eq!(
+            session
+                .run_view_block(&request(
+                    ViewBlockTarget::Live {
+                        key: "vault:Other.md".into(),
+                        from: 0,
+                        ordinal: 0,
+                    },
+                    None,
+                ))
+                .unwrap_err()
+                .code(),
+            "live"
+        );
+
+        // Save as view writes a new file with a generated ID and explicit fields, and
+        // leaves the block and the note as they are.
+        let save = |ordinal| {
+            session.save_view_block(&crate::view_block::ViewBlockSaveRequest {
+                path: "Host.md".into(),
+                target: live(0, ordinal),
+                sort: None,
+                today: "2026-12-09".into(),
+            })
+        };
+        let first = save(1).unwrap();
+        assert_eq!(
+            (first.view.id.as_str(), first.view.name.as_str()),
+            ("linked", "Linked")
+        );
+        assert!(!first.view.fields.is_empty());
+        assert_eq!(first.view.sort, crate::view_block::default_view_sort());
+        assert_eq!(save(1).unwrap().view.id, "linked-2");
+        let unnamed = save(2).unwrap();
+        assert_eq!(unnamed.view.id, "view");
+        assert_eq!(unnamed.view.fields.len(), 3);
+        assert!(
+            save(0).is_err(),
+            "a block naming a saved view is already saved"
+        );
+        let rerun = session
+            .run_saved_view(&crate::views::SavedViewRequest {
+                id: "linked".into(),
+                focused_note: Some("Host.md".into()),
+                cursor: None,
+                page_size: 10,
+                today: "2026-12-09".into(),
+                view: None,
+            })
+            .unwrap();
+        assert_eq!(notes(&rerun), ["Alpha/One.md"]);
+        drop(session);
+        assert_eq!(
+            fs::read_to_string(dir.path().join("Host.md")).unwrap(),
+            host
+        );
+    }
+
+    fn diagnostic_message(result: crate::view_block::ViewBlockResult) -> String {
+        match result {
+            crate::view_block::ViewBlockResult::Problem { diagnostic, .. } => diagnostic.message,
+            crate::view_block::ViewBlockResult::Ready { .. } => String::new(),
+        }
+    }
+
+    #[test]
     fn a_read_only_vault_stays_current_and_refresh_rescans() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("Alpha.md"), "# Alpha\n").unwrap();
@@ -7248,5 +7758,86 @@ mod tests {
         assert_ne!(second.vault_key(), first_key);
         assert!(tree_snapshot(data.path()).is_empty());
         assert!(dir.path().join(".notes-app/vault.json").is_dir());
+    }
+
+    /// D50/D65 detection against real mounts and provider folders, run by hand and
+    /// recorded in `docs/spikes/catalog-sync.md`. Each check runs only when its variable
+    /// is set: `NOTES_STORAGE_PROBE_NETWORK_DIR` is a disposable folder on a network
+    /// mount (written to); `NOTES_STORAGE_PROBE_SYNC_PATH` is an existing path inside a
+    /// provider folder and `NOTES_STORAGE_PROBE_PLACEHOLDER_FILE` an evicted file, both
+    /// only inspected through metadata.
+    #[test]
+    fn storage_detection_platform_probe() {
+        use crate::storage::{FilesystemKind, filesystem_kind, has_cloud_attributes_above};
+        let mut ran = false;
+        if let Some(dir) = std::env::var_os("NOTES_STORAGE_PROBE_NETWORK_DIR") {
+            ran = true;
+            let dir = PathBuf::from(dir).canonicalize().unwrap();
+            assert_eq!(filesystem_kind(&dir), FilesystemKind::Network, "{dir:?}");
+            let hit = crate::storage::sync_root_for(&dir, &[]).expect("a network mount warns");
+            eprintln!("network: {dir:?} -> {}", hit.reason);
+
+            let run = format!("storage-probe-{}", uuid::Uuid::new_v4());
+            let refused = crate::storage::usable_index_dir(&dir.join(&run).join("chosen"));
+            assert!(
+                matches!(refused, Err(Error::IndexOnNetworkDrive(_))),
+                "{refused:?}"
+            );
+
+            let local = tempfile::tempdir().unwrap();
+            let vault = local.path().join("vault");
+            fs::create_dir_all(&vault).unwrap();
+            fs::write(vault.join("entry.md"), "# Entry\n").unwrap();
+            let storage = SessionStorage {
+                data_dir: dir.join(&run).join("data"),
+                settings_dir: Some(local.path().join("settings")),
+                ..SessionStorage::default()
+            };
+            let refused = VaultSession::open_with(&vault, &storage, |_| {});
+            assert!(
+                matches!(refused, Err(Error::IndexOnNetworkDrive(_))),
+                "index and drafts on a network mount: {:?}",
+                refused.err()
+            );
+            assert!(
+                !dir.join(&run).exists(),
+                "refused before anything is created"
+            );
+            eprintln!("network: chosen folder and session store refused, nothing created");
+
+            let remote_vault = dir.join(&run).join("vault");
+            fs::create_dir_all(&remote_vault).unwrap();
+            fs::write(remote_vault.join("entry.md"), "# Entry\n").unwrap();
+            let storage = SessionStorage {
+                data_dir: local.path().join("data"),
+                settings_dir: Some(local.path().join("settings")),
+                ..SessionStorage::default()
+            };
+            let session = VaultSession::open_with(&remote_vault, &storage, |_| {}).unwrap();
+            assert!(
+                session
+                    .diagnostics()
+                    .iter()
+                    .any(|diagnostic| diagnostic.kind
+                        == crate::vault::DiagnosticKind::PossiblyRemote),
+                "a vault on a network mount opens with a warning"
+            );
+            eprintln!("network: index refused, vault opened with a possibly-remote warning");
+        }
+        if let Some(path) = std::env::var_os("NOTES_STORAGE_PROBE_SYNC_PATH") {
+            ran = true;
+            let path = PathBuf::from(path);
+            let hit = crate::storage::sync_root_for(&path, &[]).expect("a provider folder warns");
+            eprintln!("sync: {path:?} -> {:?} ({})", hit.root, hit.reason);
+        }
+        if let Some(file) = std::env::var_os("NOTES_STORAGE_PROBE_PLACEHOLDER_FILE") {
+            ran = true;
+            let file = PathBuf::from(file);
+            assert!(has_cloud_attributes_above(&file), "{file:?}");
+            eprintln!("placeholder: {file:?} carries cloud attributes");
+        }
+        if !ran {
+            eprintln!("storage probe skipped: no NOTES_STORAGE_PROBE_* variable is set");
+        }
     }
 }

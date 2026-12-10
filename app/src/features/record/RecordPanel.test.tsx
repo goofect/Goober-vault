@@ -71,7 +71,14 @@ beforeEach(() => {
   );
   hostMock.propertyInspector.mockResolvedValue(inspectorData);
   hostMock.propertyPatchPreview.mockResolvedValue(edits);
-  setState({ info: null, vaultKey: "Alpha", current: "entry.md", indexVersion: 1, readOnly: false });
+  setState({
+    info: null,
+    vaultKey: "Alpha",
+    current: "entry.md",
+    indexVersion: 1,
+    readOnly: false,
+    treeParents: null,
+  });
 });
 
 afterEach(() => {
@@ -141,4 +148,13 @@ describe("RecordPanel", () => {
     expect(hostMock.propertyPatchPreview).not.toHaveBeenCalled();
   });
 
+  it("lists other parents for the selected tree note", async () => {
+    setState("treeParents", { owner: "query-tree", note: "item.md", parents: ["Alpha.md", "Bravo.md"] });
+    await mount();
+
+    const parents = root.querySelector<HTMLElement>(".record-tree-parents")!;
+    expect(parents.getAttribute("aria-label")).toBe("Other parents of item.md");
+    expect(parents.textContent).toContain("Alpha.md");
+    expect(parents.textContent).toContain("Bravo.md");
+  });
 });

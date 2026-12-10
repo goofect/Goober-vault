@@ -5,6 +5,7 @@ import { backupWorkspace, exportObsidian, importVault, restoreDrafts } from "./f
 import { toggleSidebar } from "./features/sidebar/Sidebar";
 import { openCommandPalette } from "./features/commands/paletteState";
 import { pickAndOpenFolder, setState, state } from "./state/vault";
+import { errorText, host, type ZoomChange } from "./host";
 
 export interface Command {
   id: string;
@@ -28,6 +29,12 @@ function toggleTheme() {
   root.dataset.theme = dark ? "light" : "dark";
 }
 
+function zoom(change: ZoomChange) {
+  host.windowZoom(change).catch((error: unknown) => {
+    setState("error", `Zoom could not be saved: ${errorText(error)}`);
+  });
+}
+
 export const commands: Command[] = [
   { id: "palette.open", title: "Open command palette", keys: "Mod+P", run: openCommandPalette },
   { id: "open-folder", title: "Open folder", keys: "Mod+O", run: () => void pickAndOpenFolder() },
@@ -37,6 +44,9 @@ export const commands: Command[] = [
   { id: "toggle-sidebar", title: "Show or hide the sidebar", keys: "Mod+\\", run: toggleSidebar },
   { id: "show-tags", title: "Show tags", run: () => setState({ sidebarView: "tags", query: "", hits: [] }) },
   { id: "toggle-theme", title: "Switch light and dark", keys: "Mod+Shift+L", run: toggleTheme },
+  { id: "zoom-in", title: "Zoom in", keys: "Mod+=", run: () => zoom("in") },
+  { id: "zoom-out", title: "Zoom out", keys: "Mod+-", run: () => zoom("out") },
+  { id: "zoom-reset", title: "Reset zoom", keys: "Mod+0", run: () => zoom("reset") },
   { id: "new-note", title: "New note", keys: "Mod+N", run: () => { if (state.info) void newNote(); } },
   { id: "new-folder", title: "New folder", keys: "Mod+Shift+D", run: () => { if (state.info) void newFolder(); } },
   {
