@@ -11,7 +11,7 @@ export type LayoutProjection =
 
 export type DockAreaProjection = { dock: LayoutDock; layout: SerializedDockview };
 export type LayoutAreasProjection =
-  | { ok: true; main: SerializedDockview; docks: DockAreaProjection[]; diagnostics: LayoutDiagnostic[] }
+  | { ok: true; main: SerializedDockview | null; docks: DockAreaProjection[]; diagnostics: LayoutDiagnostic[] }
   | { ok: false; diagnostic: LayoutDiagnostic };
 
 function stableJson(value: unknown): string {
@@ -82,6 +82,31 @@ function weightsFor(children: LayoutChild[], path: string):
     return { ok: false, diagnostic: diagnostic(path, "layout_split_empty", "A split without children cannot be displayed.") };
   }
   return { ok: true, weights: resolveSplitWeights(children.map((child) => child.weight)) };
+}
+
+function isStructurallyValidLayoutNode(value: unknown): value is LayoutNode {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const node = value as Record<string, unknown>;
+  if (node.node_type === "placeholder") {
+    return (node.id === null || typeof node.id === "string") && typeof node.message === "string";
+  }
+  if (node.node_type === "tabs") {
+    return typeof node.id === "string" && node.id.length > 0 && Array.isArray(node.panels);
+  }
+  if (
+    node.node_type !== "split" ||
+    typeof node.id !== "string" ||
+    node.id.length === 0 ||
+    (node.direction !== "row" && node.direction !== "column") ||
+    !Array.isArray(node.children) ||
+    node.children.length === 0
+  ) {
+    return false;
+  }
+  return node.children.every((child) => {
+    if (child === null || typeof child !== "object" || Array.isArray(child)) return false;
+    return isStructurallyValidLayoutNode((child as Record<string, unknown>).node);
+  });
 }
 
 function hasVisiblePanel(node: LayoutNode): boolean {
@@ -368,8 +393,23 @@ export function projectLayoutAreas(
     };
   }
 
+  const rootValue = (document as unknown as { spec?: { root?: unknown } }).spec?.root;
+  if (!isStructurallyValidLayoutNode(rootValue)) {
+    return {
+      ok: false,
+      diagnostic: diagnostic("/root", "layout_root_invalid", "The selected layout root is missing or structurally invalid; the code fallback remains active."),
+    };
+  }
+  const rootNode = rootValue;
   const visibleDocks = document.spec.docks.filter((dock) => hasVisiblePanel(dock.root));
   const emptyDocks = document.spec.docks.filter((dock) => !hasVisiblePanel(dock.root));
+  if (!hasVisiblePanel(rootNode) && visibleDocks.length === 0) {
+    return {
+      ok: false,
+      diagnostic: diagnostic("/root", "layout_root_empty", "The selected layout has no visible panels; the code fallback remains active."),
+    };
+  }
+
   const bySide = new Map(visibleDocks.map((dock) => [dock.side, dock]));
   const left = bySide.get("left");
   const right = bySide.get("right");
@@ -378,20 +418,16 @@ export function projectLayoutAreas(
   const centerWidth = Math.max(0, width - width * (left?.size ?? 0) - width * (right?.size ?? 0));
   const centerHeight = Math.max(0, height - height * (top?.size ?? 0) - height * (bottom?.size ?? 0));
   const reservedPanelIds = allPanelIds(document);
-  const main = projectLayoutToDockview(
-    document,
-    centerWidth,
-    centerHeight,
-    activeTabs,
-    new Set(),
-    reservedPanelIds,
-  );
-  if (!main.ok) return main;
+  const mainProjection = hasVisiblePanel(rootNode)
+    ? projectLayoutToDockview(document, centerWidth, centerHeight, activeTabs, new Set(), reservedPanelIds)
+    : null;
+  if (mainProjection && !mainProjection.ok) return mainProjection;
+  const main = mainProjection?.layout ?? null;
 
-  const usedPanelIds = new Set(Object.keys(main.layout.panels));
+  const usedPanelIds = new Set(main ? Object.keys(main.panels) : []);
   const projectedDocks: DockAreaProjection[] = [];
   const diagnostics = [
-    ...main.diagnostics,
+    ...(mainProjection?.diagnostics ?? []),
     ...emptyDocks.map((dock) => ({
       path: `/docks/${dock.id}`,
       code: "layout_dock_empty",
@@ -430,5 +466,11 @@ export function projectLayoutAreas(
     diagnostics.push(...projection.diagnostics);
     projectedDocks.push({ dock, layout: projection.layout });
   }
-  return { ok: true, main: main.layout, docks: projectedDocks, diagnostics };
+  if (!main && projectedDocks.length === 0) {
+    return {
+      ok: false,
+      diagnostic: diagnostic("/root", "layout_root_empty", "The selected layout has no visible panels; the code fallback remains active."),
+    };
+  }
+  return { ok: true, main, docks: projectedDocks, diagnostics };
 }
