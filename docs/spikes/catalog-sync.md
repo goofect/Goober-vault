@@ -72,22 +72,22 @@ No provider folder or second device has been supplied, so no cell has a result.
 ### Platform detection (D50, D65)
 
 What the storage checks in `crates/core/src/storage.rs` detect, per OS. `unit` means
-only the classifier or parser was tested with constructed input; `compiled` means the
-platform branch type-checks and passes clippy for that target but has not run there;
-`real` means it was checked against a real mount or provider folder.
+only the classifier, parser, marker, or attribute predicate was tested with constructed
+input; `not run` means the host syscall/provider condition was not exercised; `real`
+means it was checked against a real mount or provider folder.
 
 | Check | macOS | Linux | Windows |
 | --- | --- | --- | --- |
-| Network filesystem type (`statfs`; `GetDriveType` = remote) | real (WebDAV mount: `webdav`, not `MNT_LOCAL`) | unit (magic numbers); compiled | compiled |
-| UNC path (`\\server\share`) | n/a | n/a | unit (path parsing, runs on every OS); compiled |
-| Mapped network drive letter | n/a | n/a | compiled |
-| FUSE filesystem | unit (type names) | unit (magic numbers); compiled | n/a |
-| Placeholder attributes on files and parent folders (macOS `SF_DATALESS`; Windows recall, offline, pinned and unpinned) | not run (no evicted file available) | n/a | compiled |
-| Known sync roots and provider config (`info.json`, `CloudStorage`) | real (iCloud Drive default folder); unit (temp home) | unit (temp home) | unit for paths only; compiled |
+| Network filesystem type (`statfs`; `GetDriveType` = remote) | real (WebDAV mount: `webdav`, not `MNT_LOCAL`) | unit (magic numbers); Linux syscall not run | unit (GetDriveType on temp path); remote drive not run |
+| UNC path (`\\server\share`) | n/a | n/a | unit (path parser); live UNC share not run |
+| Mapped network drive letter | n/a | n/a | not run (no mapped drive) |
+| FUSE filesystem | unit (type names); real mount not run | unit (magic numbers); real mount not run | n/a |
+| Placeholder attributes on files and parent folders (macOS `SF_DATALESS`; Windows recall, offline, pinned and unpinned) | not run (no evicted file available) | n/a | unit (temp-file metadata/attribute check); cloud placeholder not run |
+| Known sync roots and provider config (`info.json`, `CloudStorage`) | real (iCloud Drive default folder); unit (temp home) | unit (temp home); provider root not run | unit (markers/settings); provider root/config not run |
 | Marker files (`.stfolder`, `.dropbox`) | unit | unit | unit |
 | Declared roots and conflict patterns in `sync.json` (D61) | unit | unit | unit |
-| Index and draft store refused on a network drive | real (WebDAV mount; refused before any folder is created) | compiled | compiled |
-| Vault on a network drive opens with a possibly-remote warning | blocked (see below) | compiled | compiled |
+| Index and draft store refused on a network drive | real (WebDAV mount; refused before any folder is created) | not run (no network mount) | not run (no network drive) |
+| Vault on a network drive opens with a possibly-remote warning | blocked (see below) | not run (no network mount) | not run (no remote vault) |
 
 Run the real checks with the opt-in probe; each variable enables one check:
 
@@ -114,10 +114,12 @@ that permission and rerunning the probe measures the possibly-remote warning. Th
 Drive default folder was detected as a sync root. No evicted iCloud file was available,
 and making one needs the provider's own controls, so placeholder detection was not run.
 
-Windows and Linux: every workspace crate type-checks and passes clippy with warnings
-denied for `x86_64-pc-windows-gnu`, and `notes-core` and `notes-cli` for
-`x86_64-unknown-linux-gnu`. The Tauri host was not checked for Linux, which needs the GTK
-system libraries. The C dependencies were replaced by an empty-object compiler stub
-(`tools/cross-check/`), which is sound for `cargo check` because nothing is linked. No binary was built or run on
-either OS: a mapped drive, a UNC share and a OneDrive folder with online-only files are
-still needed on Windows, and real NFS/SMB/FUSE mounts on Linux.
+Windows (2026-12-10): `cargo test --workspace` ran on the Windows host. Unit tests
+called `GetDriveType` on a temporary path and read ordinary-file cloud attributes; they
+also covered UNC parsing, markers/settings, and cloud-attribute bit predicates. No remote
+drive, mapped drive, live UNC share, or cloud placeholder was supplied, so those provider
+conditions remain `not run`.
+
+Linux: the cross-check uses an empty-object C compiler stub and runs `cargo check`/Clippy
+only; no Linux binary or Tauri host was executed. Real NFS/SMB/FUSE mounts remain
+`not run`. These OS/provider cells are left for the Stage 1 provider spike (D51, D107).
