@@ -2861,6 +2861,11 @@ impl VaultSession {
         crate::layouts::LayoutRegistry::load(&self.shared.root)
     }
 
+    /// Reads the synced keymap overlay in writable and read-only sessions.
+    pub fn keymap(&self) -> crate::keymap::KeymapFile {
+        crate::keymap::KeymapFile::load(&self.shared.root)
+    }
+
     /// Saves one declared layout without merging a concurrent or external edit.
     pub fn save_layout(
         &self,
