@@ -2088,3 +2088,40 @@ mod layout_generation_tests {
         assert_eq!(error.code, "vault_changed");
     }
 }
+
+#[cfg(test)]
+mod storage_location_tests {
+    use super::data_dir;
+    use notes_core::storage::{SyncSettings, remember_index_location};
+    use std::fs;
+
+    #[test]
+    fn index_folder_fallback_order_is_session_choice_then_sync_json_then_app_data() {
+        let root = tempfile::tempdir().unwrap();
+        let app_data = root.path().join("local-app-data");
+        fs::create_dir_all(&app_data).unwrap();
+
+        // With no remembered or in-session selection, use the OS app-local folder.
+        assert_eq!(
+            data_dir(&app_data, None).unwrap(),
+            app_data.canonicalize().unwrap()
+        );
+
+        // A previously chosen location is the next fallback.
+        let saved = root.path().join("saved-location");
+        remember_index_location(&app_data, &saved).unwrap();
+        assert_eq!(
+            data_dir(&app_data, None).unwrap(),
+            saved.canonicalize().unwrap()
+        );
+
+        // A picker choice for this session takes precedence but is not silently saved
+        // over the device-wide setting by path resolution alone.
+        let picked = root.path().join("session-location");
+        assert_eq!(
+            data_dir(&app_data, Some(picked.clone())).unwrap(),
+            picked.canonicalize().unwrap()
+        );
+        assert_eq!(SyncSettings::load(&app_data).index_location, Some(saved));
+    }
+}

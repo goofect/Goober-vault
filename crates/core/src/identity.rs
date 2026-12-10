@@ -209,12 +209,17 @@ pub(crate) fn read_or_mint(root: &Path) -> Result<Identity> {
     let id = new_id();
     match write_file(&identity_path(root), &document(&id), false) {
         Ok(()) => Ok(Identity { key: id }),
-        // Another writer (or a sync) put one there first: use it.
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            let id = read_vault_id(root)?.ok_or_else(|| {
-                Error::InvalidVaultIdentity("the vault identity disappeared while opening".into())
-            })?;
-            Ok(Identity { key: id })
+        // Another writer (or a sync) put one there first: use it. If the path is blocked
+        // by something that is not a vault identity (for example `.notes-app` is a file),
+        // preserve the original I/O failure instead of reporting a disappearing ID.
+        Err(source) if source.kind() == std::io::ErrorKind::AlreadyExists => {
+            match read_vault_id(root)? {
+                Some(id) => Ok(Identity { key: id }),
+                None => Err(Error::Io {
+                    path: identity_path(root),
+                    source,
+                }),
+            }
         }
         Err(source) => Err(Error::Io {
             path: identity_path(root),
