@@ -1,6 +1,7 @@
-import type { SerializedDockview } from "dockview";
+import { Orientation, type SerializedDockview } from "dockview";
 import { describe, expect, it } from "vitest";
 import type { LayoutDocument, LayoutNode, LayoutPanelEntry } from "../../host";
+import { projectLayoutToDockview } from "./layoutProjection";
 import { captureLayoutPanelMoves, layoutMoveTargets } from "./layoutMovement";
 
 function panel(id: string): LayoutPanelEntry {
@@ -65,6 +66,12 @@ function document(): LayoutDocument {
   };
 }
 
+function projected(source: LayoutDocument): SerializedDockview {
+  const result = projectLayoutToDockview(source, 1000, 600);
+  if (!result.ok) throw new Error(result.diagnostic.message);
+  return result.layout;
+}
+
 function snapshot(groups: { id: string; views: string[] }[]): SerializedDockview {
   return {
     grid: {
@@ -79,7 +86,7 @@ function snapshot(groups: { id: string; views: string[] }[]): SerializedDockview
       },
       width: 1000,
       height: 600,
-      orientation: "HORIZONTAL" as SerializedDockview["grid"]["orientation"],
+      orientation: Orientation.HORIZONTAL,
     },
     panels: {},
   };
@@ -88,7 +95,7 @@ function snapshot(groups: { id: string; views: string[] }[]): SerializedDockview
 describe("layout panel movement capture", () => {
   it("writes panel moves and tab order while preserving unknown members", () => {
     const source = document();
-    const captured = captureLayoutPanelMoves(source, snapshot([
+    const captured = captureLayoutPanelMoves(source, projected(source), snapshot([
       { id: "left", views: ["entry"] },
       { id: "right", views: ["owner", "item", "status"] },
     ]));
@@ -107,7 +114,7 @@ describe("layout panel movement capture", () => {
 
   it("keeps an emptied tabs declaration with no panel entries", () => {
     const source = document();
-    const captured = captureLayoutPanelMoves(source, snapshot([
+    const captured = captureLayoutPanelMoves(source, projected(source), snapshot([
       { id: "left", views: [] },
       { id: "right", views: ["item", "entry", "owner", "status"] },
     ]));
@@ -119,16 +126,34 @@ describe("layout panel movement capture", () => {
     expect(raw.root.children[1].panels).toHaveLength(4);
   });
 
-  it("refuses an unrecognized new group without changing the retained document", () => {
+  it("captures a new tab group created by an edge move", () => {
     const source = document();
     const before = JSON.stringify(source.raw);
-    const captured = captureLayoutPanelMoves(source, snapshot([
+    const captured = captureLayoutPanelMoves(source, projected(source), snapshot([
       { id: "left", views: ["entry"] },
       { id: "right", views: ["owner", "status"] },
       { id: "new-group", views: ["item"] },
     ]));
 
-    expect(captured).toMatchObject({ ok: false, diagnostic: { code: "layout_move_new_group" } });
+    expect(captured.ok).toBe(true);
+    if (!captured.ok) return;
+    expect(captured.changed).toBe(true);
+    const root = (captured.raw as { root: { children: Array<{ id: string; panels: Array<{ id: string }> }> } }).root;
+    expect(root.children.map((child) => child.id)).toEqual(["left", "right", "new-group"]);
+    expect(root.children[2].panels.map((entry) => entry.id)).toEqual(["item"]);
+    expect(JSON.stringify(source.raw)).toBe(before);
+  });
+
+  it("rejects an undeclared panel in the runtime snapshot without changing the layout", () => {
+    const source = document();
+    const before = JSON.stringify(source.raw);
+    const captured = captureLayoutPanelMoves(source, projected(source), snapshot([
+      { id: "left", views: ["entry"] },
+      { id: "right", views: ["owner", "status"] },
+      { id: "new-group", views: ["item", "unknown"] },
+    ]));
+
+    expect(captured).toMatchObject({ ok: false, diagnostic: { code: "layout_move_snapshot_invalid" } });
     expect(JSON.stringify(source.raw)).toBe(before);
   });
 

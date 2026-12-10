@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SerializedDockview } from "dockview";
+import { Orientation, type SerializedDockview } from "dockview";
 import type { LayoutDocument, LayoutPanelEntry, LayoutSaveRequest, PanelViewState } from "../../host";
 import { panelStateHash } from "./layoutProjection";
 
@@ -60,7 +60,7 @@ function makeDock() {
         root: { type: "leaf", size: 600, data: { id: "fallback-group", views: [] } },
         width: 1000,
         height: 600,
-        orientation: "HORIZONTAL",
+        orientation: Orientation.HORIZONTAL,
       },
       panels: {},
     })),
@@ -661,7 +661,7 @@ describe("fallback workspace", () => {
           root: { type: "leaf", size: 1000, data: { id: "right", views: ["panel-right", "panel-left"] } },
           width: 1000,
           height: 600,
-          orientation: "HORIZONTAL",
+          orientation: Orientation.HORIZONTAL,
         },
         panels: projected.panels,
       } satisfies SerializedDockview);
