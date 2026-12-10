@@ -1,17 +1,18 @@
 import { createDockview, type DockviewApi, type DockviewTheme, type SerializedDockview } from "dockview";
-import { batch, createEffect, createSignal, onCleanup, onMount, Show, untrack } from "solid-js";
+import { batch, createEffect, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
 import { render } from "solid-js/web";
 import "../../styles/workspace-vendor.css";
 import { errorText, host } from "../../host";
-import type { LayoutNode } from "../../host";
+import type { LayoutNode, PanelViewState, WorkspaceState } from "../../host";
 import { setState, state } from "../../state/vault";
 import { restoreSidebarState, Sidebar, sidebarHidden, sidebarWidth, storeSidebarWidth, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from "../sidebar/Sidebar";
 import { NoteView } from "../note-view/NoteView";
 import { RecordPanel } from "../record/RecordPanel";
 import { SavedViewPanel } from "../views/SavedViewPanel";
 import { splitSizes } from "./splitWeights";
-import { projectLayoutToDockview } from "./layoutProjection";
+import { panelStateHashes, projectLayoutToDockview } from "./layoutProjection";
 import { captureLayoutWeights } from "./layoutWeights";
+import { captureLayoutPanelMoves, layoutMoveTargets } from "./layoutMovement";
 import { attachWorkspaceTransitionRoot } from "./workspaceTransition";
 
 const FILE_TREE_PANEL = "fallback-file-tree";
@@ -100,7 +101,17 @@ function PinnedNotePanel(props: { scope: unknown; kind: "note" | "record" }) {
   );
 }
 
-function panelContent(name: string) {
+type PanelPreferences = Pick<PanelViewState, "fields" | "sort">;
+type PanelPreferenceReader = (params: Record<string, unknown> | undefined) => PanelViewState | null;
+type PanelPreferenceWriter = (params: Record<string, unknown> | undefined, value: PanelPreferences | null) => void;
+
+function panelContent(
+  panelId: string,
+  name: string,
+  readPanelPreferences: PanelPreferenceReader,
+  writePanelPreferences: PanelPreferenceWriter,
+  onMovePanel: (panelId: string, targetGroupId: string) => void,
+) {
   const element = document.createElement("div");
   element.className = "workspace-panel-content";
   let dispose: (() => void) | undefined;
@@ -108,7 +119,13 @@ function panelContent(name: string) {
     element,
     init(options?: { params?: Record<string, unknown> }) {
       const params = options?.params;
-      dispose = render(() => {
+      const panelName = typeof params?.panelName === "string" ? params.panelName : name;
+      const moveTargets = () => {
+        const layoutId = state.activeLayoutId;
+        const document = state.layoutRegistry?.layouts.find((layout) => layout.spec.id === layoutId);
+        return document && !document.read_only ? layoutMoveTargets(document, panelId) : [];
+      };
+      const content = () => {
         if (name === FILE_TREE_COMPONENT) return <Sidebar />;
         if (name === NOTE_COMPONENT) {
           if (followsFocusedNote(params)) return <NoteView />;
@@ -133,19 +150,80 @@ function panelContent(name: string) {
             </section>
           );
         }
-        if (name === "view") {
+        if (name === "view" || name === "list" || name === "table") {
           const panel = params && typeof params === "object"
-            ? params as { source?: unknown; scope?: unknown }
+            ? params as { source?: unknown; scope?: unknown; panelName?: unknown }
             : {};
-          return <SavedViewPanel source={panel.source} scope={panel.scope} />;
+          return (
+            <SavedViewPanel
+              source={panel.source}
+              scope={panel.scope}
+              kind={name}
+              name={typeof panel.panelName === "string" ? panel.panelName : name}
+              getPanelPreferences={() => {
+                const preferences = readPanelPreferences(params);
+                return preferences ? { fields: preferences.fields, sort: preferences.sort } : null;
+              }}
+              onPanelPreferencesChange={(value) => writePanelPreferences(params, value)}
+            />
+          );
         }
         return <p role="status">This panel is unavailable.</p>;
-      }, element);
+      };
+      dispose = render(() => (
+        <div class="workspace-panel-shell">
+          <Show when={moveTargets().length > 0}>
+            <details class="workspace-panel-move">
+              <summary>Move to</summary>
+              <div role="group" aria-label={`Move ${panelName} to`}>
+                <For each={moveTargets()}>{(target) => (
+                  <button type="button" onClick={() => onMovePanel(panelId, target.groupId)}>{target.label}</button>
+                )}</For>
+              </div>
+            </details>
+          </Show>
+          <div class="workspace-panel-body">{content()}</div>
+        </div>
+      ), element);
     },
     dispose() {
       dispose?.();
     },
   };
+}
+
+function panelPreferenceKey(params: Record<string, unknown> | undefined) {
+  const layoutId = params?.layoutId;
+  const panelId = params?.panelId;
+  const panelHash = params?.panelHash;
+  return typeof layoutId === "string" && typeof panelId === "string" && typeof panelHash === "string"
+    ? { layoutId, panelId, panelHash }
+    : null;
+}
+
+function prunePanelPreferences(
+  current: WorkspaceState["panel_views"],
+  registry: NonNullable<typeof state.layoutRegistry>,
+): WorkspaceState["panel_views"] {
+  let changed = false;
+  const next: WorkspaceState["panel_views"] = {};
+  const layouts = new Map(registry.layouts.map((layout) => [layout.spec.id, layout]));
+  for (const [layoutId, panels] of Object.entries(current)) {
+    const layout = layouts.get(layoutId);
+    if (!layout) {
+      changed = true;
+      continue;
+    }
+    const hashes = panelStateHashes(layout);
+    const retained: Record<string, PanelViewState> = {};
+    for (const [panelId, preferences] of Object.entries(panels)) {
+      if (hashes[panelId] === preferences.panel_hash) retained[panelId] = preferences;
+      else changed = true;
+    }
+    if (Object.keys(retained).length) next[layoutId] = retained;
+    else if (Object.keys(panels).length) changed = true;
+  }
+  return changed ? next : current;
 }
 
 function sashAttributes(root: HTMLElement, width: number) {
@@ -206,6 +284,7 @@ export function Workspace() {
   const [api, setApi] = createSignal<DockviewApi>();
   const [preferencesLoaded, setPreferencesLoaded] = createSignal<string | null>(null);
   const [activeTabsByLayout, setActiveTabsByLayout] = createSignal<Record<string, Record<string, string>>>({});
+  const [panelViewsByLayout, setPanelViewsByLayout] = createSignal<WorkspaceState["panel_views"]>({});
   const [workspaceSized, setWorkspaceSized] = createSignal(false);
   let loadSequence = 0;
   let initialLayoutChoiceResolvedFor: string | null = null;
@@ -216,21 +295,69 @@ export function Workspace() {
   let appliedLayoutHash: string | null = null;
   let activeLayoutProjection: SerializedDockview | null = null;
   let layoutWriteTimer: ReturnType<typeof setTimeout> | undefined;
+  let layoutWriteCause: "resize" | "move" = "resize";
   let layoutWriteQueue: Promise<void> = Promise.resolve();
+
+  const readPanelPreferences: PanelPreferenceReader = (params) => {
+    const key = panelPreferenceKey(params);
+    if (!key) return null;
+    const preferences = panelViewsByLayout()[key.layoutId]?.[key.panelId] ?? null;
+    return preferences?.panel_hash === key.panelHash ? preferences : null;
+  };
+
+  const writePanelPreferences: PanelPreferenceWriter = (params, value) => {
+    const key = panelPreferenceKey(params);
+    if (!key) return;
+    setPanelViewsByLayout((current) => {
+      const layoutPreferences = current[key.layoutId] ?? {};
+      const previous = layoutPreferences[key.panelId];
+      if (value === null) {
+        if (!previous) return current;
+        const nextPanels = { ...layoutPreferences };
+        delete nextPanels[key.panelId];
+        const next = { ...current };
+        if (Object.keys(nextPanels).length) next[key.layoutId] = nextPanels;
+        else delete next[key.layoutId];
+        return next;
+      }
+      const nextValue: PanelViewState = {
+        panel_hash: key.panelHash,
+        fields: [...value.fields],
+        sort: [...value.sort],
+      };
+      if (previous && JSON.stringify(previous) === JSON.stringify(nextValue)) return current;
+      return { ...current, [key.layoutId]: { ...layoutPreferences, [key.panelId]: nextValue } };
+    });
+  };
+
+  const movePanelTo = (panelId: string, targetGroupId: string) => {
+    const dock = api();
+    const panel = dock?.getPanel(panelId);
+    const group = dock?.getGroup(targetGroupId);
+    if (!panel || !group || panel.group.id === targetGroupId) return;
+    panel.api.moveTo({ group, position: "center" });
+  };
 
   const cancelLayoutWrite = () => {
     if (layoutWriteTimer !== undefined) clearTimeout(layoutWriteTimer);
     layoutWriteTimer = undefined;
+    layoutWriteCause = "resize";
   };
 
-  const scheduleLayoutWrite = (dock: DockviewApi) => {
-    cancelLayoutWrite();
+  const scheduleLayoutWrite = (dock: DockviewApi, cause: "resize" | "move" = "resize") => {
+    if (layoutWriteTimer !== undefined) clearTimeout(layoutWriteTimer);
+    if (cause === "move") layoutWriteCause = "move";
     const layoutId = state.activeLayoutId;
     const vaultKey = state.vaultKey;
-    if (!layoutId || !vaultKey || state.readOnly) return;
+    if (!layoutId || !vaultKey || state.readOnly) {
+      layoutWriteCause = "resize";
+      return;
+    }
 
     layoutWriteTimer = setTimeout(() => {
       layoutWriteTimer = undefined;
+      const writeCause = layoutWriteCause;
+      layoutWriteCause = "resize";
       layoutWriteQueue = layoutWriteQueue.catch(() => undefined).then(async () => {
         if (state.vaultKey !== vaultKey || state.activeLayoutId !== layoutId || state.readOnly) return;
         const document = state.layoutRegistry?.layouts.find((layout) => layout.spec.id === layoutId);
@@ -240,9 +367,24 @@ export function Workspace() {
           appliedLayoutKey !== `layout:${layoutId}` || document.hash !== appliedLayoutHash
         ) return;
 
-        const capture = captureLayoutWeights(document, expected, dock.toJSON());
+        const snapshot = dock.toJSON();
+        const capture = writeCause === "move"
+          ? captureLayoutPanelMoves(document, expected, snapshot)
+          : captureLayoutWeights(document, expected, snapshot);
         if (!capture.ok) {
           setState("notice", capture.diagnostic.message);
+          if (writeCause === "move") {
+            const restored = projectLayoutToDockview(
+              document,
+              root.clientWidth,
+              root.clientHeight,
+              untrack(activeTabsByLayout)[layoutId] ?? {},
+            );
+            if (restored.ok) {
+              dock.fromJSON(restored.layout, { reuseExistingPanels: false });
+              activeLayoutProjection = restored.layout;
+            }
+          }
           return;
         }
         if (!capture.changed) return;
@@ -258,13 +400,15 @@ export function Workspace() {
           const currentDocument = current?.layouts.find((layout) => layout.spec.id === layoutId);
           if (!current || !currentDocument || currentDocument.hash !== document.hash) return;
           appliedLayoutHash = saved.hash;
+          activeLayoutProjection = snapshot;
           setState("layoutRegistry", {
             ...current,
             layouts: current.layouts.map((layout) => layout.spec.id === layoutId ? saved : layout),
           });
         } catch (error: unknown) {
           if (state.vaultKey === vaultKey && state.activeLayoutId === layoutId) {
-            setState("notice", `The layout changed before its resized weights could be saved: ${errorText(error)}`);
+            const action = writeCause === "move" ? "move" : "resized weights";
+            setState("notice", `The layout changed before its ${action} could be saved: ${errorText(error)}`);
           }
         }
       });
@@ -277,6 +421,7 @@ export function Workspace() {
     lastSavedSignature = null;
     setPreferencesLoaded(null);
     setActiveTabsByLayout({});
+    setPanelViewsByLayout({});
     setState("workspaceStateLoadedFor", null);
     restoreSidebarState(280, false);
     if (!vaultKey) return;
@@ -286,8 +431,9 @@ export function Workspace() {
       batch(() => {
         restoreSidebarState(value.sidebar_width, value.sidebar_hidden);
         setActiveTabsByLayout(value.active_tabs);
+        setPanelViewsByLayout(value.panel_views);
         setState("activeLayoutId", value.active_layout_id);
-        lastSavedSignature = `${value.sidebar_width}:${value.sidebar_hidden ? 1 : 0}:${value.active_layout_id ?? ""}:${JSON.stringify(value.active_tabs)}`;
+        lastSavedSignature = `${value.sidebar_width}:${value.sidebar_hidden ? 1 : 0}:${value.active_layout_id ?? ""}:${JSON.stringify(value.active_tabs)}:${JSON.stringify(value.panel_views)}`;
         setPreferencesLoaded(vaultKey);
         setState("workspaceStateLoadedFor", vaultKey);
       });
@@ -297,6 +443,16 @@ export function Workspace() {
       setState("workspaceStateLoadedFor", vaultKey);
       setState("error", `Workspace state could not be read: ${errorText(error)}`);
     });
+  });
+
+  createEffect(() => {
+    const vaultKey = state.vaultKey;
+    const registry = state.layoutRegistry;
+    const loadedFor = state.workspaceStateLoadedFor;
+    const panelViews = panelViewsByLayout();
+    if (!vaultKey || loadedFor !== vaultKey || registry === null) return;
+    const pruned = prunePanelPreferences(panelViews, registry);
+    if (pruned !== panelViews) setPanelViewsByLayout(pruned);
   });
 
   createEffect(() => {
@@ -326,17 +482,20 @@ export function Workspace() {
     const hidden = sidebarHidden();
     const activeLayoutId = state.activeLayoutId;
     const activeTabs = activeTabsByLayout();
+    const panelViews = panelViewsByLayout();
     if (!vaultKey || preferencesLoaded() !== vaultKey || state.readOnly || lastSavedSignature === null) return;
     const serializedActiveTabs = JSON.stringify(activeTabs);
-    const signature = `${width}:${hidden ? 1 : 0}:${activeLayoutId ?? ""}:${serializedActiveTabs}`;
+    const serializedPanelViews = JSON.stringify(panelViews);
+    const signature = `${width}:${hidden ? 1 : 0}:${activeLayoutId ?? ""}:${serializedActiveTabs}:${serializedPanelViews}`;
     if (signature === lastSavedSignature) return;
 
     const value = {
-      format_version: 3,
+      format_version: 4,
       sidebar_width: width,
       sidebar_hidden: hidden,
       active_layout_id: activeLayoutId,
       active_tabs: activeTabs,
+      panel_views: panelViews,
     };
     const timer = setTimeout(() => {
       if (state.vaultKey !== vaultKey || preferencesLoaded() !== vaultKey || state.readOnly) return;
@@ -430,7 +589,7 @@ export function Workspace() {
     const dock = createDockview(root, {
       proportionalLayout: true,
       theme,
-      createComponent: ({ name }) => panelContent(name),
+      createComponent: ({ id, name }) => panelContent(id, name, readPanelPreferences, writePanelPreferences, movePanelTo),
     });
     const files = dock.addPanel({
       id: FILE_TREE_PANEL,
@@ -487,6 +646,9 @@ export function Workspace() {
       fallbackLayout = dock.toJSON();
     };
     const layoutListener = dock.onDidLayoutChange(updateWidth);
+    const panelMoveListener = dock.onDidMovePanel(() => {
+      if (state.activeLayoutId !== null) scheduleLayoutWrite(dock, "move");
+    });
     const activePanelListener = dock.onDidActivePanelChange(({ panel, origin }) => {
       const layoutId = state.activeLayoutId;
       const vaultKey = state.vaultKey;
@@ -524,6 +686,7 @@ export function Workspace() {
       root.removeEventListener("keydown", onSashKeyDown);
       resizeObserver.disconnect();
       layoutListener.dispose();
+      panelMoveListener.dispose();
       activePanelListener.dispose();
       dock.dispose();
     });
