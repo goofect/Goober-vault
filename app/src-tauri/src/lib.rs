@@ -836,6 +836,12 @@ async fn layouts_list(
 }
 
 #[tauri::command]
+async fn keymap_read(state: State<'_, AppState>) -> HostResult<notes_core::keymap::KeymapFile> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.keymap()).await?)
+}
+
+#[tauri::command]
 async fn layout_save(
     request: notes_core::layouts::LayoutSaveRequest,
     generation: u64,
@@ -1983,6 +1989,7 @@ pub fn run(started: Instant) {
             workspace_state_read,
             workspace_state_write,
             layouts_list,
+            keymap_read,
             layout_save,
             saved_views_list,
             saved_view_read,

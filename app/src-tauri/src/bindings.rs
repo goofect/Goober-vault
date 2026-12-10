@@ -8,6 +8,7 @@ use notes_core::catalog::{
 use notes_core::derivations::RuleFailureSummary;
 use notes_core::formula::{FormulaDiagnostic, FormulaResult, FormulaSeverity, FormulaValue};
 use notes_core::index::{IdentityCandidate, IdentityMatch, IdentityReview};
+use notes_core::keymap::{KeymapBinding, KeymapDiagnostic, KeymapFile};
 use notes_core::layouts::{
     LayoutChild, LayoutDiagnostic, LayoutDirection, LayoutDocument, LayoutNode, LayoutPanelEntry,
     LayoutRegistry, LayoutSaveRequest, LayoutSpec,
@@ -120,6 +121,9 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         LayoutRegistry,
         LayoutSaveRequest,
         LayoutSpec,
+        KeymapBinding,
+        KeymapDiagnostic,
+        KeymapFile,
         Metrics,
         NoteAnchors,
         NoteBlocks,
