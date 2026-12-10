@@ -5,6 +5,7 @@ import { backupWorkspace, exportObsidian, importVault, restoreDrafts } from "./f
 import { toggleSidebar } from "./features/sidebar/Sidebar";
 import { openCommandPalette } from "./features/commands/paletteState";
 import { pickAndOpenFolder, setState, state } from "./state/vault";
+import { notifyAppearanceChanged } from "./state/appearance";
 import { errorText, host, type ZoomChange } from "./host";
 
 export interface Command {
@@ -27,12 +28,14 @@ function toggleTheme() {
     root.dataset.theme === "dark" ||
     (!root.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
   root.dataset.theme = dark ? "light" : "dark";
+  notifyAppearanceChanged();
 }
 
 function toggleDensity() {
   const root = document.documentElement;
   if (root.dataset.density === "compact") delete root.dataset.density;
   else root.dataset.density = "compact";
+  notifyAppearanceChanged();
 }
 
 function zoom(change: ZoomChange) {
