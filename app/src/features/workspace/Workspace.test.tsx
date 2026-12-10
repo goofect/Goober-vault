@@ -55,6 +55,7 @@ function makeDock() {
   const group = { id: "fallback-group", api: groupApi, get width() { return fileWidth; } };
   const api = {
     fromJSON: vi.fn(),
+    clear: vi.fn(),
     toJSON: vi.fn(() => ({
       grid: {
         root: { type: "leaf", size: 600, data: { id: "fallback-group", views: [] } },
@@ -187,6 +188,14 @@ function emptyDockedLayout(id = "alpha"): LayoutDocument {
     ...raw.docks[0],
     root: { id: "dock-tabs", type: "tabs", panels: [] },
   };
+  return document;
+}
+
+function emptyRootDockedLayout(id = "alpha"): LayoutDocument {
+  const document = dockedLayout(id);
+  document.spec.root = { node_type: "tabs", id: "root", panels: [] };
+  const raw = document.raw as { root: Record<string, unknown> };
+  raw.root = { id: "root", type: "tabs", panels: [] };
   return document;
 }
 
@@ -920,6 +929,58 @@ describe("fallback workspace", () => {
     expect(root.querySelector("[data-dock-id]")).toBeNull();
     expect(shell?.style.gridTemplateColumns).toBe("0px minmax(0, 1fr) 0px");
     expect(dock.api.fromJSON.mock.calls.at(-1)?.[0].grid.width).toBe(1000);
+  });
+
+  it("keeps the active layout when its main root is empty but a dock has panels", async () => {
+    const document = emptyRootDockedLayout();
+    hostMock.workspaceStateRead.mockResolvedValue({
+      format_version: 4,
+      sidebar_width: 280,
+      sidebar_hidden: false,
+      active_layout_id: document.spec.id,
+      active_tabs: {},
+      panel_views: {},
+      folded_docks: {},
+    });
+    setState({
+      vaultKey: "Alpha",
+      readOnly: false,
+      activeLayoutId: document.spec.id,
+      layoutRegistry: { layouts: [document], diagnostics: [] },
+    });
+    mount(1000, 600);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(state.activeLayoutId).toBe(document.spec.id);
+    expect(root.querySelector<HTMLElement>(".workspace-main")?.hidden).toBe(true);
+    expect(root.querySelector("[data-dock-id='dock-left']")).not.toBeNull();
+    expect(dock.api.clear).toHaveBeenCalledOnce();
+  });
+
+  it("returns to the code fallback when neither the root nor any dock has visible panels", async () => {
+    const document = emptyRootDockedLayout();
+    document.spec.docks = [];
+    (document.raw as { docks: unknown[] }).docks = [];
+    hostMock.workspaceStateRead.mockResolvedValue({
+      format_version: 4,
+      sidebar_width: 280,
+      sidebar_hidden: false,
+      active_layout_id: document.spec.id,
+      active_tabs: {},
+      panel_views: {},
+      folded_docks: {},
+    });
+    setState({
+      vaultKey: "Alpha",
+      readOnly: false,
+      activeLayoutId: document.spec.id,
+      layoutRegistry: { layouts: [document], diagnostics: [] },
+    });
+    mount(1000, 600);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(state.activeLayoutId).toBeNull();
+    expect(dock.api.addPanel).toHaveBeenCalledWith(expect.objectContaining({ id: "fallback-file-tree" }));
   });
 
   it("persists folded dock state in device-local workspace preferences", async () => {

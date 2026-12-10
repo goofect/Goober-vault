@@ -344,6 +344,7 @@ export function Workspace() {
   const [panelViewsByLayout, setPanelViewsByLayout] = createSignal<WorkspaceState["panel_views"]>({});
   const [workspaceSized, setWorkspaceSized] = createSignal(false);
   const [shellDimensions, setShellDimensions] = createSignal({ width: 0, height: 0 });
+  const [mainAreaVisible, setMainAreaVisible] = createSignal(true);
   const [dockAreas, setDockAreas] = createSignal<DockAreaProjection[]>([]);
   const [areaApis, setAreaApis] = createSignal<Record<string, DockviewApi>>({});
   const [foldedDocksByLayout, setFoldedDocksByLayout] = createSignal<NonNullable<WorkspaceState["folded_docks"]>>({});
@@ -784,6 +785,7 @@ export function Workspace() {
     if (selectedId === null) {
       cancelLayoutWrite();
       activeLayoutProjection = null;
+      setMainAreaVisible(true);
       setDockAreas([]);
       if (appliedLayoutKey !== "fallback" && fallbackLayout) {
         try {
@@ -804,6 +806,7 @@ export function Workspace() {
     if (!document) {
       cancelLayoutWrite();
       activeLayoutProjection = null;
+      setMainAreaVisible(true);
       setDockAreas([]);
       setState("notice", "The selected layout is no longer available. The code fallback is active.");
       setState("activeLayoutId", null);
@@ -820,13 +823,20 @@ export function Workspace() {
       untrack(activeTabsByLayout)[selectedId] ?? {},
     );
     if (!projection.ok) {
+      setMainAreaVisible(true);
       setDockAreas([]);
       setState("notice", projection.diagnostic.message);
       setState("activeLayoutId", null);
       return;
     }
     try {
-      dock.fromJSON(projection.main, { reuseExistingPanels: false });
+      if (projection.main) {
+        setMainAreaVisible(true);
+        dock.fromJSON(projection.main, { reuseExistingPanels: false });
+      } else {
+        dock.clear();
+        setMainAreaVisible(false);
+      }
       appliedLayoutKey = key;
       appliedLayoutHash = document.hash;
       activeLayoutProjection = projection.main;
@@ -837,6 +847,7 @@ export function Workspace() {
       }
     } catch (error: unknown) {
       activeLayoutProjection = null;
+      setMainAreaVisible(true);
       setDockAreas([]);
       setState("notice", `The selected layout could not be restored: ${errorText(error)}`);
       setState("activeLayoutId", null);
@@ -1013,6 +1024,7 @@ export function Workspace() {
       }}</For>
       <div
         class="workspace-main"
+        hidden={!mainAreaVisible()}
         ref={root}
         onDragOver={(event) => {
           const transfer = event.dataTransfer;
