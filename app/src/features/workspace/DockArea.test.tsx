@@ -1,0 +1,177 @@
+// @vitest-environment jsdom
+import { render } from "solid-js/web";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { LayoutDock, LayoutDocument } from "../../host";
+
+const dockMock = vi.hoisted(() => ({ createDockview: vi.fn(), api: undefined as any }));
+const hostMock = vi.hoisted(() => ({ savedViewRead: vi.fn(), savedViewRun: vi.fn() }));
+vi.mock("../../host", () => ({ host: hostMock }));
+vi.mock("dockview", () => ({
+  Orientation: { HORIZONTAL: "HORIZONTAL", VERTICAL: "VERTICAL" },
+  createDockview: (...args: unknown[]) => dockMock.createDockview(...args),
+}));
+
+import { DockArea } from "./DockArea";
+import { projectLayoutAreas } from "./layoutProjection";
+
+let dispose: (() => void) | undefined;
+let root: HTMLDivElement;
+let resizeObserver: typeof ResizeObserver | undefined;
+
+function layout(strip: LayoutDock["strip"] = "folded"): LayoutDocument {
+  return {
+    spec: {
+      format: 1,
+      id: "main",
+      name: null,
+      root: { node_type: "tabs", id: "main-tabs", panels: [{
+        entry_type: "panel", id: "main-panel", name: "item", kind: "list",
+        source: { folder: "/" }, scope: "whole_vault", raw: {},
+      }] },
+      docks: [{
+        id: "dock-left",
+        side: "left",
+        size: 0.2,
+        strip,
+        root: { node_type: "tabs", id: "dock-tabs", panels: [{
+          entry_type: "panel", id: "dock-panel", name: "entry", kind: "list",
+          source: { folder: "/" }, scope: "whole_vault", raw: { icon: "file", badge: { view: "entry-view" } },
+        }] },
+      }],
+    },
+    hash: "hash",
+    read_only: false,
+    diagnostics: [],
+    raw: {},
+  };
+}
+
+function makeApi() {
+  const panel = { id: "dock-panel", group: { id: "dock-tabs" }, api: { setActive: vi.fn() } };
+  return {
+    fromJSON: vi.fn(),
+    layout: vi.fn(),
+    getPanel: vi.fn((id: string) => id === panel.id ? panel : undefined),
+    onDidMovePanel: vi.fn(() => ({ dispose: vi.fn() })),
+    onDidLayoutChange: vi.fn(() => ({ dispose: vi.fn() })),
+    onDidActivePanelChange: vi.fn(() => ({ dispose: vi.fn() })),
+    dispose: vi.fn(),
+    panel,
+  };
+}
+
+function mount(folded: boolean, strip: LayoutDock["strip"] = "folded") {
+  const source = layout(strip);
+  const projection = projectLayoutAreas(source, 1000, 600);
+  if (!projection.ok) throw new Error(projection.diagnostic.message);
+  root = document.createElement("div");
+  document.body.append(root);
+  const api = makeApi();
+  dockMock.api = api;
+  dockMock.createDockview.mockReturnValue(api);
+  const onFoldChange = vi.fn();
+  const onSizeChange = vi.fn();
+  const onActivePanel = vi.fn();
+  const onDropPanel = vi.fn();
+  dispose = render(() => (
+    <DockArea
+      dock={projection.docks[0].dock}
+      layout={projection.docks[0].layout}
+      folded={folded}
+      size={0.2}
+      workspaceWidth={1000}
+      workspaceHeight={600}
+      createComponent={() => ({ element: document.createElement("div"), init() {}, dispose() {} })}
+      onApi={() => undefined}
+      onFoldChange={onFoldChange}
+      onSizeChange={onSizeChange}
+      onActivePanel={onActivePanel}
+      onDropPanel={onDropPanel}
+      onChanged={() => undefined}
+      onDiagnostic={() => undefined}
+    />
+  ), root);
+  return { api, onFoldChange, onSizeChange, onActivePanel, onDropPanel };
+}
+
+beforeEach(() => {
+  hostMock.savedViewRead.mockResolvedValue({ view: {} });
+  hostMock.savedViewRun.mockResolvedValue({ total: 5, page: { rows: [] } });
+  resizeObserver = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+});
+
+afterEach(() => {
+  dispose?.();
+  root?.remove();
+  if (resizeObserver === undefined) delete (globalThis as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver;
+  else globalThis.ResizeObserver = resizeObserver;
+  dockMock.createDockview.mockReset();
+});
+
+describe("D86 dock area", () => {
+  it("shows panel strip entries when folded and activates/unfolds the selected panel", async () => {
+    const { api, onFoldChange, onActivePanel } = mount(true);
+    await Promise.resolve();
+    expect(api.fromJSON).toHaveBeenCalledOnce();
+    const entry = root.querySelector<HTMLButtonElement>('button[aria-label="entry"]');
+    expect(entry).not.toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(entry?.querySelector(".workspace-dock-badge")?.textContent).toBe("5");
+    entry?.click();
+    expect(onFoldChange).toHaveBeenCalledWith("dock-left", false);
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(api.panel.api.setActive).toHaveBeenCalledOnce();
+    expect(onActivePanel).toHaveBeenCalledWith("dock-left", "dock-tabs", "dock-panel");
+  });
+
+  it("keeps an always strip visible while the dock is expanded", () => {
+    mount(false, "always");
+    expect(root.querySelector(".workspace-dock-strip-item")).not.toBeNull();
+  });
+
+  it("accepts a dragged panel and moves it into the first dock group", async () => {
+    const { onDropPanel } = mount(false);
+    const area = root.querySelector<HTMLElement>("[data-dock-id='dock-left']")!;
+    const transfer = {
+      types: ["application/x-notes-panel-id"],
+      dropEffect: "none",
+      getData: () => "main-panel",
+    };
+    const dragOver = new Event("dragover", { bubbles: true, cancelable: true });
+    Object.defineProperty(dragOver, "dataTransfer", { value: transfer });
+    area.dispatchEvent(dragOver);
+    expect(dragOver.defaultPrevented).toBe(true);
+    const drop = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, "dataTransfer", { value: transfer });
+    area.dispatchEvent(drop);
+    expect(onDropPanel).toHaveBeenCalledWith("main-panel", "dock-left", "dock-tabs");
+  });
+
+  it("exposes an ARIA separator and supports pointer and keyboard resizing", () => {
+    const { onSizeChange } = mount(false);
+    const sash = root.querySelector<HTMLElement>('[role="separator"]');
+    expect(sash?.getAttribute("aria-orientation")).toBe("vertical");
+    expect(sash?.getAttribute("aria-valuenow")).toBe("20");
+    if (!(sash instanceof HTMLDivElement)) throw new Error("Dock sash should be a div.");
+    Object.defineProperty(sash, "setPointerCapture", { configurable: true, value: vi.fn() });
+    const pointerDown = new MouseEvent("pointerdown", { bubbles: true, clientX: 100 });
+    Object.defineProperty(pointerDown, "pointerId", { value: 1 });
+    sash.dispatchEvent(pointerDown);
+    sash.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 200 }));
+    expect(onSizeChange).toHaveBeenCalledWith("dock-left", expect.closeTo(0.3, 10));
+    sash.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+
+    onSizeChange.mockClear();
+    document.documentElement.style.setProperty("--dock-resize-step", "16px");
+    sash.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    document.documentElement.style.removeProperty("--dock-resize-step");
+    expect(onSizeChange).toHaveBeenCalledWith("dock-left", expect.closeTo(0.216, 10));
+    sash.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    expect(onSizeChange).toHaveBeenCalledTimes(1);
+  });
+});

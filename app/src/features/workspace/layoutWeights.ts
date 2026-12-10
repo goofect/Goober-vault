@@ -150,6 +150,7 @@ export function captureLayoutWeights(
   document: LayoutDocument,
   expected: SerializedDockview,
   snapshot: SerializedDockview,
+  areaId = "root",
 ): LayoutWeightCapture {
   if (document.read_only) {
     return { ok: false, diagnostic: diagnostic("/", "layout_read_only", "A newer layout format cannot be rewritten.") };
@@ -160,14 +161,16 @@ export function captureLayoutWeights(
       diagnostic: diagnostic("/root", "layout_snapshot_mismatch", "The workspace structure changed while split sizes were being captured."),
     };
   }
-  if (document.spec.root.node_type !== "split") {
+  const node = areaId === "root" ? document.spec.root : document.spec.docks.find((dock) => dock.id === areaId)?.root;
+  const path = areaId === "root" ? "/root" : `/docks/${areaId}/root`;
+  if (!node) return { ok: false, diagnostic: diagnostic(path, "layout_raw_mismatch", "The retained layout area is missing.") };
+  if (node.node_type !== "split") {
     return { ok: true, changed: false, raw: document.raw };
   }
 
-  const raw = record(document.raw);
-  const rawRoot = raw && record(raw.root);
+  const rawRoot = findRawAreaRoot(document.raw, areaId);
   if (!rawRoot) {
-    return { ok: false, diagnostic: diagnostic("/root", "layout_raw_mismatch", "The retained layout root is invalid.") };
+    return { ok: false, diagnostic: diagnostic(path, "layout_raw_mismatch", "The retained layout area is invalid.") };
   }
   let copied: unknown;
   try {
@@ -175,13 +178,22 @@ export function captureLayoutWeights(
   } catch {
     return { ok: false, diagnostic: diagnostic("/", "layout_raw_mismatch", "The retained layout data cannot be copied safely.") };
   }
-  const copiedRoot = record(record(copied)?.root);
+  const copiedRoot = findRawAreaRoot(copied, areaId);
   if (!copiedRoot) {
-    return { ok: false, diagnostic: diagnostic("/root", "layout_raw_mismatch", "The retained layout root is invalid.") };
+    return { ok: false, diagnostic: diagnostic(path, "layout_raw_mismatch", "The retained layout area is invalid.") };
   }
 
   const context = { changed: false };
-  const error = captureSplit(document.spec.root, copiedRoot, snapshot.grid.root, 0, "/root", context);
+  const error = captureSplit(node, copiedRoot, snapshot.grid.root, 0, path, context);
   if (error) return { ok: false, diagnostic: error };
   return { ok: true, changed: context.changed, raw: context.changed ? copied : document.raw };
+}
+
+function findRawAreaRoot(rawValue: unknown, areaId: string): Record<string, unknown> | undefined {
+  const raw = record(rawValue);
+  if (!raw) return undefined;
+  if (areaId === "root") return record(raw.root);
+  if (!Array.isArray(raw.docks)) return undefined;
+  const dock = record(raw.docks.find((entry) => record(entry)?.id === areaId));
+  return dock ? record(dock.root) : undefined;
 }

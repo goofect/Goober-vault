@@ -2,6 +2,8 @@
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { commands as registeredCommands, installKeys, type Command } from "../../commands";
+import type { LayoutDocument } from "../../host";
+import { setState } from "../../state/vault";
 import { CommandPalette } from "./CommandPalette";
 
 const showModalDescriptor = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "showModal");
@@ -84,6 +86,45 @@ describe("command palette", () => {
     expect(entryRun).toHaveBeenCalledOnce();
     expect(itemRun).not.toHaveBeenCalled();
     expect(dialog.open).toBe(false);
+  });
+
+  it("offers a toggle command for each dock in the active declared layout", () => {
+    const document: LayoutDocument = {
+      spec: {
+        format: 1,
+        id: "layout-main",
+        name: null,
+        root: { node_type: "tabs", id: "root", panels: [] },
+        docks: [{
+          id: "dock-left",
+          side: "left",
+          size: 0.2,
+          strip: "folded",
+          root: { node_type: "tabs", id: "dock-tabs", panels: [] },
+        }],
+      },
+      hash: "hash",
+      read_only: false,
+      diagnostics: [],
+      raw: {},
+    };
+    setState("layoutRegistry", { layouts: [document], diagnostics: [] });
+    setState("activeLayoutId", "layout-main");
+    const onToggle = vi.fn();
+    window.addEventListener("workspace:toggle-dock", onToggle);
+    dispose = render(() => <CommandPalette />, root);
+    registeredCommands.find((command) => command.id === "palette.open")!.run();
+    const input = root.querySelector<HTMLInputElement>("input")!;
+    input.value = "Toggle dock";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    const toggle = root.querySelector<HTMLButtonElement>(".command-palette-option")!;
+    expect(toggle.textContent).toContain("Toggle dock: dock-left");
+    toggle.click();
+    expect(onToggle).toHaveBeenCalledOnce();
+    expect((onToggle.mock.calls[0][0] as CustomEvent).detail).toEqual({ layoutId: "layout-main", dockId: "dock-left" });
+    window.removeEventListener("workspace:toggle-dock", onToggle);
+    setState("activeLayoutId", null);
+    setState("layoutRegistry", null);
   });
 
   it("returns focus to the element that opened the palette", () => {

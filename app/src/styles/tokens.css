@@ -45,6 +45,9 @@
   --field-height: calc(32px * var(--density-scale));
   --button-height: calc(30px * var(--density-scale));
   --icon-size: 16px;
+  --dock-strip-size: 36px;
+  --dock-sash-size: 4px;
+  --dock-resize-step: 16px;
   --indent: 16px;             /* per tree level */
   --measure: 700px;           /* note text width (the same for every font in the column) */
   --title-size: 1.85em;

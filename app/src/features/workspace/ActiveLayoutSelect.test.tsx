@@ -11,6 +11,7 @@ function layout(id: string, name: string | null): LayoutDocument {
       id,
       name,
       root: { node_type: "tabs", id: `${id}-root`, panels: [] },
+      docks: [],
     },
     hash: `${id}-hash`,
     read_only: false,

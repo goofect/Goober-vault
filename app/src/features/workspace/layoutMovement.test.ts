@@ -2,7 +2,7 @@ import { Orientation, type SerializedDockview } from "dockview";
 import { describe, expect, it } from "vitest";
 import type { LayoutDocument, LayoutNode, LayoutPanelEntry } from "../../host";
 import { projectLayoutToDockview } from "./layoutProjection";
-import { captureLayoutPanelMoves, layoutMoveTargets } from "./layoutMovement";
+import { captureLayoutPanelMoves, capturePanelMoveAcrossAreas, layoutMoveTargets } from "./layoutMovement";
 
 function panel(id: string): LayoutPanelEntry {
   return {
@@ -27,7 +27,7 @@ function document(): LayoutDocument {
     ],
   };
   return {
-    spec: { format: 1, id: "main", name: null, root },
+    spec: { format: 1, id: "main", name: null, root, docks: [] },
     hash: "hash",
     read_only: false,
     diagnostics: [],
@@ -159,7 +159,47 @@ describe("layout panel movement capture", () => {
 
   it("offers other non-empty tab groups in layout order", () => {
     const source = document();
-    expect(layoutMoveTargets(source, "item")).toEqual([{ groupId: "right", label: "Group 2" }]);
+    expect(layoutMoveTargets(source, "item")).toEqual([{ areaId: "root", groupId: "right", label: "Group 2" }]);
     expect(layoutMoveTargets(source, "unknown")).toEqual([]);
+  });
+
+  it("offers dock tab groups and moves a panel across areas without losing unknown members", () => {
+    const source = document();
+    source.spec.docks = [{
+      id: "dock-right",
+      side: "right",
+      size: 0.2,
+      strip: "folded",
+      root: { node_type: "tabs", id: "dock-tabs", panels: [panel("dock-panel")] },
+    }];
+    const raw = source.raw as { root: { children: Array<{ panels: Array<Record<string, unknown>> }> }; docks: Array<Record<string, unknown>> };
+    const sourcePanel = raw.root.children[0].panels[0];
+    sourcePanel.future_panel = "keep";
+    raw.docks = [{
+      id: "dock-right",
+      side: "right",
+      size: 0.2,
+      root: {
+        id: "dock-tabs",
+        type: "tabs",
+        panels: [{ id: "dock-panel", name: "dock-panel", kind: "list", source: { folder: "/" }, scope: "whole_vault" }],
+      },
+      future_dock: "keep",
+    }];
+
+    expect(layoutMoveTargets(source, "item")).toContainEqual({
+      areaId: "dock-right",
+      groupId: "dock-tabs",
+      label: "dock-right · Group 1",
+    });
+    const moved = capturePanelMoveAcrossAreas(source, "item", "root", "dock-right", "dock-tabs");
+    expect(moved.ok).toBe(true);
+    if (!moved.ok) return;
+    const result = moved.raw as typeof raw;
+    expect(result.root.children[0].panels).toHaveLength(1);
+    expect(result.docks[0].future_dock).toBe("keep");
+    expect((result.docks[0].root as { panels: Array<Record<string, unknown>> }).panels.map((entry) => entry.id))
+      .toEqual(["dock-panel", "item"]);
+    expect((result.docks[0].root as { panels: Array<Record<string, unknown>> }).panels[1].future_panel).toBe("keep");
   });
 });
