@@ -4,7 +4,7 @@
 import { batch } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { errorText, host } from "../host";
-import type { Diagnostic, Hit, LayoutRegistry, Metrics, TreeEntry, VaultEvent, VaultInfo } from "../host";
+import type { Diagnostic, Hit, KeymapFile, LayoutRegistry, Metrics, TreeEntry, VaultEvent, VaultInfo } from "../host";
 import { vaultLifecycle } from "./lifecycle";
 
 const LAST_FOLDER = "notes.lastFolder"; // a preference only; the vault holds all content
@@ -37,6 +37,8 @@ interface State {
   noteIdentityVersion: number;
   /** Current declared layout files, refreshed after watcher events. */
   layoutRegistry: LayoutRegistry | null;
+  /** Key bindings declared by the vault, overlaid on the code fallback. */
+  keymapFile: KeymapFile | null;
   /** Layout selected for this running workspace; empty selects the code fallback. */
   activeLayoutId: string | null;
   /** Vault key after device-local workspace state has loaded for the status controls. */
@@ -66,6 +68,7 @@ export const [state, setState] = createStore<State>({
   indexVersion: 0,
   noteIdentityVersion: 0,
   layoutRegistry: null,
+  keymapFile: null,
   activeLayoutId: null,
   workspaceStateLoadedFor: null,
   sidebarView: "files",
@@ -84,6 +87,7 @@ let idByPath = new Map<string, number>();
 let treeTimer: ReturnType<typeof setTimeout> | undefined;
 let refreshSeq = 0;
 let layoutRefreshSeq = 0;
+let keymapRefreshSeq = 0;
 
 export async function pickAndOpenFolder() {
   const path = await host.pickFolder();
@@ -197,9 +201,10 @@ export async function openFolder(path: string) {
     const opened = await openAnswering(path);
     if (!opened) return;
     const { info, vaultKey, readOnly } = opened;
-    setState({ vaultKey, readOnly, layoutRegistry: null, activeLayoutId: null, workspaceStateLoadedFor: null });
+    setState({ vaultKey, readOnly, layoutRegistry: null, keymapFile: null, activeLayoutId: null, workspaceStateLoadedFor: null });
     await refreshVaultSnapshot();
     await refreshLayouts();
+    await refreshKeymap();
     void vaultLifecycle().opened(info.root).catch(showError);
     batch(() => {
       setState({ expanded: {}, cursor: null, current: null, treeParents: null, query: "", hits: [] });
@@ -222,6 +227,29 @@ async function refreshLayouts() {
     setState("layoutRegistry", registry);
   } catch (e) {
     if (seq === layoutRefreshSeq && state.vaultKey === vaultKey) showError(e);
+  }
+}
+
+async function refreshKeymap() {
+  const vaultKey = state.vaultKey;
+  if (!vaultKey) return;
+  const seq = ++keymapRefreshSeq;
+  try {
+    const keymapFile = await host.keymapRead();
+    if (seq !== keymapRefreshSeq || state.vaultKey !== vaultKey) return;
+    const unsupportedWhen = keymapFile.bindings
+      .filter((binding) => binding.when !== null && binding.when !== "editor")
+      .map(() => ({
+        path: ".notes-app/keymap.json",
+        code: "keymap_when_unsupported",
+        message: "This keymap condition is retained but not supported by the current workspace.",
+      }));
+    setState("keymapFile", {
+      ...keymapFile,
+      diagnostics: [...keymapFile.diagnostics, ...unsupportedWhen],
+    });
+  } catch (e) {
+    if (seq === keymapRefreshSeq && state.vaultKey === vaultKey) showError(e);
   }
 }
 
@@ -259,6 +287,10 @@ export async function handleVaultEvent(event: VaultEvent) {
   }
   if (event.type === "layouts_changed") {
     await refreshLayouts();
+    return;
+  }
+  if (event.type === "keymap_changed") {
+    await refreshKeymap();
     return;
   }
   // Tree state is keyed by path: follow renames so the cursor and open folders stay.

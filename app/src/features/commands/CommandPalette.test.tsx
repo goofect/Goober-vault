@@ -38,6 +38,9 @@ afterEach(() => {
   else Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
   if (closeDescriptor) Object.defineProperty(HTMLDialogElement.prototype, "close", closeDescriptor);
   else Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
+  setState("keymapFile", null);
+  setState("activeLayoutId", null);
+  setState("layoutRegistry", null);
   vi.restoreAllMocks();
 });
 
@@ -62,6 +65,21 @@ describe("command palette", () => {
     input.value = "missing";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(root.querySelector("[role='status']")?.textContent).toBe("No matching commands.");
+  });
+
+  it("shows the effective keymap overlay for registered commands", () => {
+    setState("keymapFile", {
+      bindings: [{ chord: "mod+k", command: "zoom-in", when: null }],
+      diagnostics: [],
+    });
+    dispose = render(() => <CommandPalette />, root);
+    registeredCommands.find((command) => command.id === "palette.open")!.run();
+
+    const input = root.querySelector<HTMLInputElement>("input")!;
+    input.value = "Zoom in";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+
+    expect(root.querySelector(".command-palette-option kbd")?.textContent).toContain("Mod+K");
   });
 
   it("filters and runs the keyboard-selected neutral command", () => {

@@ -4,7 +4,7 @@ import { CatalogStatus } from "../catalog";
 import { UndoIcon } from "../icons";
 import { lastRename, undoRename } from "../file-tree/actions";
 import { backupAndRecreateVaultIdentity, chooseDataFolder, openUnsaved, refreshMetrics, refreshReadOnly, setState, state } from "../../state/vault";
-import type { Diagnostic } from "../../host";
+import type { Diagnostic, KeymapDiagnostic } from "../../host";
 import { ActiveLayoutSelect } from "../workspace/ActiveLayoutSelect";
 
 const ms = (n: number) => `${n < 10 ? n.toFixed(1) : Math.round(n)} ms`;
@@ -28,6 +28,10 @@ export function diagnosticsSummary(diagnostics: readonly Diagnostic[]): string {
   if (downloading > 0) parts.push(`${downloading} downloading`);
   if (problems > 0) parts.push(`${problems} ${problems === 1 ? "problem" : "problems"} in the vault`);
   return parts.join(" · ");
+}
+
+export function keymapDiagnosticsSummary(diagnostics: readonly KeymapDiagnostic[]): string {
+  return `${diagnostics.length} keymap ${diagnostics.length === 1 ? "diagnostic" : "diagnostics"}`;
 }
 
 export function identityRecoveryIssue(readOnly: boolean, diagnostics: readonly Diagnostic[]): Diagnostic | null {
@@ -76,6 +80,21 @@ export function StatusBar() {
       </Show>
       <Show when={state.error}>{(e) => <span class="status-error">{e()}</span>}</Show>
       <Show when={!state.error && state.notice}>{(n) => <span>{n()}</span>}</Show>
+      <Show when={(state.keymapFile?.diagnostics.length ?? 0) > 0}>
+        <details class="status-diagnostics">
+          <summary>{keymapDiagnosticsSummary(state.keymapFile!.diagnostics)}</summary>
+          <ul class="diagnostic-list">
+            <For each={state.keymapFile!.diagnostics}>
+              {(issue) => (
+                <li>
+                  <strong>{issue.path || "Keymap"}</strong>
+                  <span>{issue.message}</span>
+                </li>
+              )}
+            </For>
+          </ul>
+        </details>
+      </Show>
       <Show when={lastRename()}>
         <button class="link-button" onClick={() => void undoRename()}>
           <UndoIcon aria-hidden="true" />
