@@ -658,6 +658,26 @@ mod tests {
         assert_eq!(drive_letter(r"\\server\share"), None);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_temp_path_exercises_drive_type_and_cloud_file_attributes() {
+        use std::os::windows::fs::MetadataExt;
+
+        const PINNED: u32 = 0x0008_0000;
+        const UNPINNED: u32 = 0x0010_0000;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("entry.md");
+        std::fs::write(&path, "entry").unwrap();
+
+        let kind = filesystem_kind(dir.path());
+        assert_ne!(kind, FilesystemKind::Unknown);
+        let metadata = std::fs::symlink_metadata(&path).unwrap();
+        let attributes = metadata.file_attributes();
+        let expected = crate::note::windows_content_unavailable(attributes)
+            || attributes & (PINNED | UNPINNED) != 0;
+        assert_eq!(has_cloud_attributes(&metadata), expected);
+    }
+
     #[test]
     fn sync_settings_declare_roots_and_add_or_remove_conflict_patterns() {
         let declared_root = std::env::temp_dir().join("declared-root");

@@ -9,7 +9,7 @@ as unmeasured when this checkout cannot produce them.
 | --- | --- | --- | --- |
 | Characterize one SQLite writer, parallel parsing, read-only readers, and bounded file-tree rendering. | done | `crates/core/src/session.rs`, `crates/core/src/index.rs`, `app/src/features/file-tree/FileTree.tsx` | `baseline::one_writer_takes_saves_from_many_threads_while_readers_search` records `IndexUpdated` callback thread IDs and verifies the single `index-writer`; the parallel test compares 200 notes' blocks, links, and tag membership with sequential `analyze`; `index::tests::reader_connection_cannot_write`; `FileTree.test.tsx::keeps_the_rows_in_the_page_bounded_not_one_per_note` |
 | Record the shipped editor and keep Milestone 1 on it (D22). | done | `app/src/features/editor/Editor.tsx`, `app/package.json` | CodeMirror 6 dependencies; no editor substitution in Stages 0–3 |
-| Enforce the bundled SQLite floor, accept supported versions, reject the full 3.52 line, and assert the linked version (D45, D50). | done | `crates/core/src/index.rs`, `Cargo.lock`, `app/src-tauri/src/drafts.rs` | `index::tests::sqlite_version_policy_uses_major_minor_patch_and_rejects_the_withdrawn_line` covers 3.51.2, .3, .4, 3.52.0, .1, 3.53.0, later 3.x, and a future three-digit minor; `index::tests::linked_bundled_sqlite_meets_the_wal_reset_floor`; `drafts::tests::draft_store_uses_the_supported_sqlite_floor_and_safe_profile` |
+| Enforce the bundled SQLite floor, accept supported versions, reject the full 3.52 line, and assert the linked version (D45, D50). | done | `crates/core/src/index.rs`, `Cargo.lock`, `app/src-tauri/src/drafts.rs` | `index::tests::sqlite_version_policy_uses_major_minor_patch_and_rejects_the_withdrawn_line` covers 3.51.2, .3, .4, 3.52.0, .1, 3.53.0, later 3.x, a future three-digit minor, and 4.0.0; `index::tests::linked_bundled_sqlite_meets_the_wal_reset_floor`; `drafts::tests::draft_store_uses_the_supported_sqlite_floor_and_safe_profile` |
 | Apply the safe WAL, synchronous, foreign-key, busy-timeout, and journal-limit profile; truncate the WAL after idle batches (D45). | done | `crates/core/src/index.rs`, `crates/core/src/session.rs`, `app/src-tauri/src/drafts.rs` | `index::tests::index_and_reader_connections_use_the_safe_sqlite_profile` checks the connection pragmas and the benchmark-selected 16,384-page writer cache while keeping the reader untuned; `index::tests::idle_wal_checkpoint_truncates_the_sidecar`; `session::tests::writer_truncates_wal_after_an_idle_index_batch` |
 | Set any extra SQLite tuning only from a Stage 2 benchmark (D45). | done | `crates/core/src/index.rs` | `docs/spikes/index-cache-benchmark.md` records measured writer cache-size trials and the selected 16,384-page value; release `budgets::synthetic_vault_budgets` covers the startup and query limits |
 | Keep every durable app database outside the vault; use `FULL` for durable drafts, never remove drafts during index rebuild, and include drafts only through the optional verified backup (D50, D61). | done | `crates/core/src/session.rs`, `app/src-tauri/src/drafts.rs`, `crates/core/src/transfer.rs` | `session::tests::the_index_must_not_live_inside_the_vault`; `session::tests::writable_index_and_draft_paths_are_derived_outside_the_vault`; `drafts::tests::draft_store_uses_the_supported_sqlite_floor_and_safe_profile`; `transfer::tests::draft_snapshot_is_off_by_default_listed_with_the_vault_and_verified` |
@@ -48,19 +48,17 @@ The roadmap was not edited during this pass.
 
 ## Remaining platform measurements and questions
 
-Windows filesystem classification compiled and its unit tests ran in this
-checkout. Live mapped/network-drive and cloud-placeholder checks were not run.
-Linux network/FUSE mounts, macOS FUSE mounts and `SF_DATALESS` placeholders,
-and provider folders other than iCloud Drive remain unmeasured; the macOS
-network-vault probe was previously blocked by Network Volumes privacy. See
-`docs/spikes/catalog-sync.md`.
+Platform-dependent network/provider checks are outside the Stage 0 exit criteria.
+The provider-by-OS cells remain `not run` until the Stage 1 provider spike; unit
+coverage for path refusal, markers, `sync.json`, UNC parsing, and attribute masks
+remains in place. A Windows host test also exercises `GetDriveType` on a temporary
+path and reads ordinary-file cloud attributes; no remote/provider condition was
+supplied. See `docs/spikes/catalog-sync.md`.
 
-The build-playbook slice 0.5 says not to set cache tuning yet, while roadmap §3
-and D45 allow it after Stage 2 benchmark results. The existing benchmark
-(`docs/spikes/index-cache-benchmark.md`) selected 16,384 pages, so the measured
-writer cache setting is retained; the read-only reader stays at SQLite's
-default. The roadmap/playbook wording should be reconciled by the project owner.
-The current lock resolves `libsqlite3-sys` with bundled SQLite 3.54.1 and the linked
-version test passes, but `Cargo.lock` pins that patch. D45 does not specify
-whether newer patch adoption is a scheduled lockfile update or an automated,
-floating build input.
+Per D101, the roadmap overrides the playbook. The measured 16,384-page writer
+cache stays enabled and is referenced from `docs/spikes/index-cache-benchmark.md`;
+Stage 2 only needs to benchmark `mmap_size`, `temp_store`, and `page_size`, then
+validate the draft-store profile. D45 keeps builds deterministic against
+`Cargo.lock`; newer supported SQLite patches are adopted through an explicit
+`cargo update -p libsqlite3-sys` (or `rusqlite`) change and verified by CI, not
+fetched dynamically during a build.

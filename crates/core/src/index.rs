@@ -154,7 +154,8 @@ const SCHEMA_VERSION: i64 = 18;
 /// Notes read and parsed in parallel per step, so only this many bodies are in memory.
 const CHUNK: usize = 16;
 const STATEMENT_CACHE_CAPACITY: usize = 128;
-/// Stage 2's release benchmark selected 64 MiB (16,384 4 KiB pages) for the index writer.
+/// Stage 2's release benchmark selected 64 MiB (16,384 4 KiB pages) for the index writer;
+/// see `docs/spikes/index-cache-benchmark.md` (D45).
 const INDEX_CACHE_PAGES: i64 = 16_384;
 /// How long either side waits on a lock before giving up with a retryable error.
 const BUSY_TIMEOUT: Duration = Duration::from_millis(2000);
@@ -179,12 +180,12 @@ fn sqlite_version_is_supported(version: i32) -> bool {
     // SQLite encodes its version as major * 1_000_000 + minor * 1_000 + patch.
     // Compare the components so the 3.52 line is rejected as a whole, while later
     // 3.x releases (including a future three-digit minor) remain accepted.
-    let parts = (
+    let (major, minor, patch) = (
         version / 1_000_000,
         (version / 1_000) % 1_000,
         version % 1_000,
     );
-    parts >= (3, 53, 0) || (parts.0 == 3 && parts.1 == 51 && parts.2 >= 3)
+    (major == 3 && minor == 51 && patch >= 3) || (major == 3 && minor >= 53) || major > 3
 }
 
 fn check_sqlite_version(version: i32, label: &str) -> Result<()> {
@@ -7389,6 +7390,7 @@ mod tests {
             (3_053_000, true),  // 3.53.0
             (3_054_001, true),  // later 3.x
             (3_100_000, true),  // future three-digit 3.x minor
+            (4_000_000, true),  // future major release
         ] {
             assert_eq!(sqlite_version_is_supported(version), expected, "{version}");
         }
