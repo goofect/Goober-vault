@@ -36,7 +36,6 @@
     .workspace-panel-content { view-transition-scope: all; }
   }
   .workspace-theme {
-    color-scheme: light dark;
     --dv-tabs-and-actions-container-height: var(--row-height);
     --dv-tabs-and-actions-container-font-size: var(--label-size);
     --dv-group-view-background-color: var(--surface-base);
@@ -71,7 +70,7 @@
     color: var(--text-primary);
     box-shadow: var(--shadow);
   }
-  .command-palette::backdrop { background: rgb(0 0 0 / 45%); }
+  .command-palette::backdrop { background: var(--backdrop-scrim); }
   .command-palette h2 { margin: 0 0 calc(3 * var(--space)); font-size: var(--h3-size); }
   .command-palette label { display: block; margin-bottom: var(--space); color: var(--text-secondary); }
   .command-palette input {

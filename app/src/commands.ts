@@ -29,6 +29,12 @@ function toggleTheme() {
   root.dataset.theme = dark ? "light" : "dark";
 }
 
+function toggleDensity() {
+  const root = document.documentElement;
+  if (root.dataset.density === "compact") delete root.dataset.density;
+  else root.dataset.density = "compact";
+}
+
 function zoom(change: ZoomChange) {
   host.windowZoom(change).catch((error: unknown) => {
     setState("error", `Zoom could not be saved: ${errorText(error)}`);
@@ -44,6 +50,7 @@ export const commands: Command[] = [
   { id: "toggle-sidebar", title: "Show or hide the sidebar", keys: "Mod+\\", run: toggleSidebar },
   { id: "show-tags", title: "Show tags", run: () => setState({ sidebarView: "tags", query: "", hits: [] }) },
   { id: "toggle-theme", title: "Switch light and dark", keys: "Mod+Shift+L", run: toggleTheme },
+  { id: "toggle-density", title: "Toggle compact density", run: toggleDensity },
   { id: "zoom-in", title: "Zoom in", keys: "Mod+=", run: () => zoom("in") },
   { id: "zoom-out", title: "Zoom out", keys: "Mod+-", run: () => zoom("out") },
   { id: "zoom-reset", title: "Reset zoom", keys: "Mod+0", run: () => zoom("reset") },

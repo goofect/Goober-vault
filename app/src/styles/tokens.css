@@ -12,6 +12,7 @@
   --accent: #2f5fd0;
   --accent-contrast: #ffffff;
   --focus-ring: 2px solid var(--accent);
+  --backdrop-scrim: rgb(0 0 0 / 45%);
   --density-scale: 1;
 
   /* Active utility aliases; components and editor themes resolve through semantics. */
@@ -37,12 +38,12 @@
   --line-height: 1.6;
   --label-tracking: 0.04em;
 
-  --space: 4px;               /* every gap is a multiple of this */
+  --space: calc(4px * var(--density-scale)); /* every gap is a multiple of this */
   --radius: 6px;
   --radius-small: 4px;
-  --row-height: 28px;         /* tree and list rows; the virtual list reads this */
-  --field-height: 32px;
-  --button-height: 30px;
+  --row-height: calc(28px * var(--density-scale)); /* tree/list rows and virtual lists */
+  --field-height: calc(32px * var(--density-scale));
+  --button-height: calc(30px * var(--density-scale));
   --icon-size: 16px;
   --indent: 16px;             /* per tree level */
   --measure: 700px;           /* note text width (the same for every font in the column) */
@@ -58,8 +59,4 @@
 /* Density changes are one root attribute update. No control needs inline styles. */
 :root[data-density="compact"] {
   --density-scale: 0.875;
-  --space: 3.5px;
-  --row-height: 24.5px;
-  --field-height: 28px;
-  --button-height: 26px;
 }

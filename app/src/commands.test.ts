@@ -11,15 +11,18 @@ import { commands, installKeys } from "./commands";
 import { setState, state } from "./state/vault";
 
 const toggleTheme = commands.find((command) => command.id === "toggle-theme")!.run;
+const toggleDensity = commands.find((command) => command.id === "toggle-density")!.run;
 
-describe("root theme switching", () => {
+describe("root appearance switching", () => {
   beforeEach(() => {
     delete document.documentElement.dataset.theme;
+    delete document.documentElement.dataset.density;
     vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false })));
   });
 
   afterEach(() => {
     delete document.documentElement.dataset.theme;
+    delete document.documentElement.dataset.density;
     vi.unstubAllGlobals();
   });
 
@@ -34,6 +37,13 @@ describe("root theme switching", () => {
     vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true })));
     toggleTheme();
     expect(document.documentElement.dataset.theme).toBe("light");
+  });
+
+  it("switches density by setting and removing one root attribute", () => {
+    toggleDensity();
+    expect(document.documentElement.dataset.density).toBe("compact");
+    toggleDensity();
+    expect(document.documentElement.hasAttribute("data-density")).toBe(false);
   });
 });
 
