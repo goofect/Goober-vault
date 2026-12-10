@@ -1,5 +1,5 @@
 import { Orientation, type SerializedDockview, type SerializedGridObject } from "dockview";
-import type { LayoutChild, LayoutDiagnostic, LayoutDocument, LayoutNode, LayoutPanelEntry } from "../../host";
+import type { LayoutChild, LayoutDiagnostic, LayoutDock, LayoutDocument, LayoutNode, LayoutPanelEntry } from "../../host";
 import { resolveSplitWeights } from "./splitWeights";
 
 type GroupState = { id: string; views: string[]; activeView?: string };
@@ -7,6 +7,11 @@ type ProjectedChild = { node: LayoutNode; weight: number; path: string };
 
 export type LayoutProjection =
   | { ok: true; layout: SerializedDockview; diagnostics: LayoutDiagnostic[] }
+  | { ok: false; diagnostic: LayoutDiagnostic };
+
+export type DockAreaProjection = { dock: LayoutDock; layout: SerializedDockview };
+export type LayoutAreasProjection =
+  | { ok: true; main: SerializedDockview; docks: DockAreaProjection[]; diagnostics: LayoutDiagnostic[] }
   | { ok: false; diagnostic: LayoutDiagnostic };
 
 function stableJson(value: unknown): string {
@@ -36,13 +41,14 @@ export function panelStateHashes(document: LayoutDocument): Record<string, strin
       node.children.forEach((child) => visit(child.node));
     } else if (node.node_type === "tabs") {
       for (const panel of node.panels) {
-        if (panel.entry_type === "panel") {
+        if (panel.entry_type === "panel" && !Object.hasOwn(hashes, panel.id)) {
           hashes[panel.id] = panelStateHash(panel.kind, panel.source, panel.scope);
         }
       }
     }
   };
   visit(document.spec.root);
+  document.spec.docks.forEach((dock) => visit(dock.root));
   return hashes;
 }
 
@@ -131,6 +137,13 @@ function collectPanelIds(node: LayoutNode, ids: Set<string>) {
   } else if (node.node_type === "split") {
     for (const child of node.children) collectPanelIds(child.node, ids);
   }
+}
+
+function allPanelIds(document: LayoutDocument): Set<string> {
+  const ids = new Set<string>();
+  collectPanelIds(document.spec.root, ids);
+  document.spec.docks.forEach((dock) => collectPanelIds(dock.root, ids));
+  return ids;
 }
 
 function placeholderPanel(
@@ -274,6 +287,8 @@ export function projectLayoutToDockview(
   width: number,
   height: number,
   activeTabs: Readonly<Record<string, string>> = {},
+  duplicatePanelIds: ReadonlySet<string> = new Set(),
+  reservedPanelIds: ReadonlySet<string> = new Set(),
 ): LayoutProjection {
   if (!Number.isFinite(width) || width < 0 || !Number.isFinite(height) || height < 0) {
     return {
@@ -288,14 +303,15 @@ export function projectLayoutToDockview(
     height,
     activeTabs,
     panels: {},
-    panelIds: new Set(),
-    reservedPanelIds: new Set(),
+    panelIds: new Set(duplicatePanelIds),
+    reservedPanelIds: new Set(reservedPanelIds),
     groupIds: new Set(),
     diagnostics: [...document.diagnostics],
     nextPlaceholderId: 1,
   };
   const rootNode = document.spec.root;
   collectPanelIds(rootNode, context.reservedPanelIds);
+  reservedPanelIds.forEach((id) => context.reservedPanelIds.add(id));
   let orientation = Orientation.HORIZONTAL;
   let root: SerializedGridObject<GroupState>;
 
@@ -336,4 +352,83 @@ export function projectLayoutToDockview(
     },
     diagnostics: context.diagnostics,
   };
+}
+
+/** Projects the main work area and each declared D86 dock into independent Dockview roots. */
+export function projectLayoutAreas(
+  document: LayoutDocument,
+  width: number,
+  height: number,
+  activeTabs: Readonly<Record<string, string>> = {},
+): LayoutAreasProjection {
+  if (!Number.isFinite(width) || width < 0 || !Number.isFinite(height) || height < 0) {
+    return {
+      ok: false,
+      diagnostic: diagnostic("/root", "layout_size_invalid", "Workspace dimensions must be finite and non-negative."),
+    };
+  }
+
+  const visibleDocks = document.spec.docks.filter((dock) => hasVisiblePanel(dock.root));
+  const emptyDocks = document.spec.docks.filter((dock) => !hasVisiblePanel(dock.root));
+  const bySide = new Map(visibleDocks.map((dock) => [dock.side, dock]));
+  const left = bySide.get("left");
+  const right = bySide.get("right");
+  const top = bySide.get("top");
+  const bottom = bySide.get("bottom");
+  const centerWidth = Math.max(0, width - width * (left?.size ?? 0) - width * (right?.size ?? 0));
+  const centerHeight = Math.max(0, height - height * (top?.size ?? 0) - height * (bottom?.size ?? 0));
+  const reservedPanelIds = allPanelIds(document);
+  const main = projectLayoutToDockview(
+    document,
+    centerWidth,
+    centerHeight,
+    activeTabs,
+    new Set(),
+    reservedPanelIds,
+  );
+  if (!main.ok) return main;
+
+  const usedPanelIds = new Set(Object.keys(main.layout.panels));
+  const projectedDocks: DockAreaProjection[] = [];
+  const diagnostics = [
+    ...main.diagnostics,
+    ...emptyDocks.map((dock) => ({
+      path: `/docks/${dock.id}`,
+      code: "layout_dock_empty",
+      message: `Dock '${dock.id}' has no visible panels and is hidden.`,
+    })),
+  ];
+  for (const dock of visibleDocks) {
+    const dockWidth = dock.side === "left" || dock.side === "right"
+      ? width * dock.size
+      : centerWidth;
+    const dockHeight = dock.side === "top" || dock.side === "bottom"
+      ? height * dock.size
+      : height;
+    const scopedDocument: LayoutDocument = {
+      ...document,
+      spec: { ...document.spec, root: dock.root, docks: [] },
+      diagnostics: [],
+    };
+    const projection = projectLayoutToDockview(
+      scopedDocument,
+      dockWidth,
+      dockHeight,
+      activeTabs,
+      usedPanelIds,
+      reservedPanelIds,
+    );
+    if (!projection.ok) {
+      diagnostics.push({
+        path: `/docks/${dock.id}`,
+        code: "layout_dock_empty",
+        message: `Dock '${dock.id}' has no visible panels and is hidden.`,
+      });
+      continue;
+    }
+    Object.keys(projection.layout.panels).forEach((panelId) => usedPanelIds.add(panelId));
+    diagnostics.push(...projection.diagnostics);
+    projectedDocks.push({ dock, layout: projection.layout });
+  }
+  return { ok: true, main: main.layout, docks: projectedDocks, diagnostics };
 }

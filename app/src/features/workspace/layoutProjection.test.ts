@@ -20,7 +20,7 @@ function panel(id: string, kind = "note"): LayoutPanelEntry {
 
 function layoutDocument(root: LayoutNode, diagnostics: LayoutDocument["diagnostics"] = []): LayoutDocument {
   return {
-    spec: { format: 1, id: "main", name: null, root },
+    spec: { format: 1, id: "main", name: null, root, docks: [] },
     hash: "hash",
     read_only: false,
     diagnostics,
@@ -105,6 +105,37 @@ describe("declared layout projection", () => {
       layoutId: "main",
       panelId: "item",
       panelHash: panelStateHash("table", "focus", "follows_focus"),
+    });
+  });
+
+  it("includes dock panels in device-local panel preference hashes", () => {
+    const document = layoutDocument({ node_type: "tabs", id: "root", panels: [panel("main-panel", "list")] });
+    document.spec.docks.push({
+      id: "dock-left",
+      side: "left",
+      size: 0.2,
+      strip: "folded",
+      root: { node_type: "tabs", id: "dock-tabs", panels: [panel("dock-panel", "table")] },
+    });
+
+    expect(panelStateHashes(document)).toEqual({
+      "main-panel": panelStateHash("list", "focus", "follows_focus"),
+      "dock-panel": panelStateHash("table", "focus", "follows_focus"),
+    });
+  });
+
+  it("keeps the first panel hash when a dock repeats a panel ID", () => {
+    const document = layoutDocument({ node_type: "tabs", id: "root", panels: [panel("shared", "list")] });
+    document.spec.docks.push({
+      id: "dock-left",
+      side: "left",
+      size: 0.2,
+      strip: "folded",
+      root: { node_type: "tabs", id: "dock-tabs", panels: [panel("shared", "table")] },
+    });
+
+    expect(panelStateHashes(document)).toEqual({
+      shared: panelStateHash("list", "focus", "follows_focus"),
     });
   });
 

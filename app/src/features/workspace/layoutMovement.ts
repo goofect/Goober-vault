@@ -31,7 +31,7 @@ export type LayoutMovementCapture =
   | { ok: true; changed: boolean; raw: unknown }
   | { ok: false; diagnostic: LayoutDiagnostic };
 
-export type LayoutMoveTarget = { groupId: string; label: string };
+export type LayoutMoveTarget = { areaId: string; groupId: string; label: string };
 
 function diagnostic(path: string, code: string, message: string): LayoutDiagnostic {
   return { path, code, message };
@@ -347,6 +347,7 @@ export function captureLayoutPanelMoves(
   document: LayoutDocument,
   expected: SerializedDockview,
   snapshot: SerializedDockview,
+  areaId = "root",
 ): LayoutMovementCapture {
   if (document.read_only) {
     return { ok: false, diagnostic: diagnostic("/", "layout_read_only", "A newer layout format cannot be rewritten.") };
@@ -369,11 +370,14 @@ export function captureLayoutPanelMoves(
   } catch {
     return { ok: false, diagnostic: diagnostic("/", "layout_move_raw_invalid", "The retained layout data cannot be copied safely.") };
   }
-  const root = record(copied)?.root;
-  if (!root) return { ok: false, diagnostic: diagnostic("/root", "layout_move_raw_invalid", "The retained layout root is invalid.") };
+  const parsedRoot = areaId === "root" ? document.spec.root : document.spec.docks.find((dock) => dock.id === areaId)?.root;
+  const rawRoot = findAreaRoot(copied, areaId);
+  const root = record(rawRoot);
+  const areaPath = areaId === "root" ? "/root" : `/docks/${areaId}/root`;
+  if (!parsedRoot || !root) return { ok: false, diagnostic: diagnostic(areaPath, "layout_move_raw_invalid", "The retained layout area is missing.") };
 
   const index: ExistingLayout = { tabs: new Map(), panels: new Map(), splits: [], nodeIds: new Set() };
-  const existing = indexExistingNode(document.spec.root, root, index, 0, []);
+  const existing = indexExistingNode(parsedRoot, root, index, 0, []);
   if (existing.diagnostic) return { ok: false, diagnostic: existing.diagnostic };
   if (index.panels.size !== runtimePanelIds.length || runtimePanelIds.some((panelId) => !index.panels.has(panelId))) {
     return { ok: false, diagnostic: diagnostic("/root", "layout_move_snapshot_invalid", "The current workspace no longer contains each declared panel exactly once.") };
@@ -383,12 +387,12 @@ export function captureLayoutPanelMoves(
   if (!sameVisibleShape(expected, snapshot, availableGroups)) {
     const rebuilt = rebuildRuntimeTree(runtime, index, index.panels, groups, snapshot.grid.orientation);
     if (!rebuilt.ok) return { ok: false, diagnostic: rebuilt.diagnostic };
-    const copiedRecord = record(copied);
-    if (!copiedRecord) return { ok: false, diagnostic: diagnostic("/", "layout_move_raw_invalid", "The retained layout root is invalid.") };
-    copiedRecord.root = rebuilt.value;
+    if (!setAreaRoot(copied, areaId, rebuilt.value)) {
+      return { ok: false, diagnostic: diagnostic(areaPath, "layout_move_raw_invalid", "The retained layout area is invalid.") };
+    }
   } else {
     const declaredGroups = new Set(index.tabs.keys());
-    const rewriteError = rewritePanelLists(document.spec.root, root, groups, index.panels, declaredGroups);
+    const rewriteError = rewritePanelLists(parsedRoot, root, groups, index.panels, declaredGroups);
     if (rewriteError) return { ok: false, diagnostic: rewriteError };
   }
 
@@ -403,21 +407,119 @@ export function captureLayoutPanelMoves(
   return { ok: true, changed: previous !== next, raw: previous === next ? document.raw : copied };
 }
 
-/** Lists existing non-empty tab groups in layout order for the panel move menu. */
+function findAreaRoot(value: unknown, areaId: string): unknown {
+  const root = record(value);
+  if (!root) return undefined;
+  if (areaId === "root") return root.root;
+  if (!Array.isArray(root.docks)) return undefined;
+  return root.docks.find((item) => record(item)?.id === areaId)
+    ? record(root.docks.find((item) => record(item)?.id === areaId))?.root
+    : undefined;
+}
+
+function setAreaRoot(value: unknown, areaId: string, nextRoot: JsonRecord): boolean {
+  const root = record(value);
+  if (!root) return false;
+  if (areaId === "root") {
+    root.root = nextRoot;
+    return true;
+  }
+  if (!Array.isArray(root.docks)) return false;
+  const dock = record(root.docks.find((item) => record(item)?.id === areaId));
+  if (!dock) return false;
+  dock.root = nextRoot;
+  return true;
+}
+
+function collectMoveGroups(node: LayoutNode, areaId: string, groups: Array<{ areaId: string; id: string; panelIds: string[] }>) {
+  if (node.node_type === "split") node.children.forEach((child) => collectMoveGroups(child.node, areaId, groups));
+  else if (node.node_type === "tabs") {
+    groups.push({
+      areaId,
+      id: node.id,
+      panelIds: node.panels.flatMap((panel) => panel.entry_type === "panel" ? [panel.id] : []),
+    });
+  }
+}
+
+/** Lists existing tab groups in the main area and docks for the accessible Move to menu. */
 export function layoutMoveTargets(document: LayoutDocument, panelId: string): LayoutMoveTarget[] {
-  const groups: { id: string; panelIds: string[] }[] = [];
-  const visit = (node: LayoutNode) => {
-    if (node.node_type === "split") node.children.forEach((child) => visit(child.node));
-    else if (node.node_type === "tabs") {
-      groups.push({
-        id: node.id,
-        panelIds: node.panels.flatMap((panel) => panel.entry_type === "panel" ? [panel.id] : []),
-      });
-    }
-  };
-  visit(document.spec.root);
+  const groups: Array<{ areaId: string; id: string; panelIds: string[] }> = [];
+  collectMoveGroups(document.spec.root, "root", groups);
+  for (const dock of document.spec.docks) collectMoveGroups(dock.root, dock.id, groups);
   if (!groups.some((group) => group.panelIds.includes(panelId))) return [];
-  return groups.flatMap((group, index) => group.panelIds.length > 0 && !group.panelIds.includes(panelId)
-    ? [{ groupId: group.id, label: `Group ${index + 1}` }]
-    : []);
+  const ordinals = new Map<string, number>();
+  return groups.map((group) => {
+    const ordinal = (ordinals.get(group.areaId) ?? 0) + 1;
+    ordinals.set(group.areaId, ordinal);
+    return {
+      areaId: group.areaId,
+      groupId: group.id,
+      panelIds: group.panelIds,
+      label: group.areaId === "root" ? `Group ${ordinal}` : `${group.areaId} · Group ${ordinal}`,
+    };
+  }).filter((group) => group.panelIds.length > 0 && !group.panelIds.includes(panelId))
+    .map(({ areaId, groupId, label }) => ({ areaId, groupId, label }));
+}
+
+/** Moves a panel between areas by changing only the two declared tabs lists. */
+export function capturePanelMoveAcrossAreas(
+  document: LayoutDocument,
+  panelId: string,
+  sourceAreaId: string,
+  targetAreaId: string,
+  targetGroupId: string,
+): LayoutMovementCapture {
+  if (document.read_only) {
+    return { ok: false, diagnostic: diagnostic("/", "layout_read_only", "A newer layout format cannot be rewritten.") };
+  }
+  if (sourceAreaId === targetAreaId) {
+    return { ok: false, diagnostic: diagnostic("/", "layout_move_same_area", "Cross-area movement requires two different areas.") };
+  }
+  let copied: unknown;
+  try {
+    copied = JSON.parse(JSON.stringify(document.raw)) as unknown;
+  } catch {
+    return { ok: false, diagnostic: diagnostic("/", "layout_move_raw_invalid", "The retained layout data cannot be copied safely.") };
+  }
+  const source = findAreaRoot(copied, sourceAreaId);
+  const target = findAreaRoot(copied, targetAreaId);
+  const sourceTabs = findRawTabs(source, panelId);
+  const targetTabs = findRawNode(target, targetGroupId, "tabs");
+  if (!sourceTabs || !Array.isArray(sourceTabs.panels) || !targetTabs || !Array.isArray(targetTabs.panels)) {
+    return { ok: false, diagnostic: diagnostic("/docks", "layout_move_raw_invalid", "The source panel or target tab group is no longer present.") };
+  }
+  const panelIndex = sourceTabs.panels.findIndex((entry) => record(entry)?.id === panelId);
+  if (panelIndex < 0 || targetTabs.panels.some((entry) => record(entry)?.id === panelId)) {
+    return { ok: false, diagnostic: diagnostic("/docks", "layout_move_raw_invalid", "The panel is not unique in the declared areas.") };
+  }
+  const [rawPanel] = sourceTabs.panels.splice(panelIndex, 1);
+  targetTabs.panels.push(rawPanel);
+  return { ok: true, changed: true, raw: copied };
+}
+
+function findRawNode(value: unknown, id: string, type: string): JsonRecord | undefined {
+  const node = record(value);
+  if (!node) return undefined;
+  if (node.id === id && node.type === type) return node;
+  if (node.type === "split" && Array.isArray(node.children)) {
+    for (const child of node.children) {
+      const found = findRawNode(child, id, type);
+      if (found) return found;
+    }
+  }
+  return undefined;
+}
+
+function findRawTabs(value: unknown, panelId: string): JsonRecord | undefined {
+  const node = record(value);
+  if (!node) return undefined;
+  if (node.type === "tabs" && Array.isArray(node.panels) && node.panels.some((entry) => record(entry)?.id === panelId)) return node;
+  if (node.type === "split" && Array.isArray(node.children)) {
+    for (const child of node.children) {
+      const found = findRawTabs(child, panelId);
+      if (found) return found;
+    }
+  }
+  return undefined;
 }

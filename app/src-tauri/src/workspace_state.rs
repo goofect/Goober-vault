@@ -33,6 +33,10 @@ pub struct WorkspaceState {
     pub active_layout_id: Option<String>,
     pub active_tabs: BTreeMap<String, BTreeMap<String, String>>,
     pub panel_views: BTreeMap<String, BTreeMap<String, PanelViewState>>,
+    /// Device-local collapsed dock state, keyed by layout ID then dock ID (D86).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub folded_docks: Option<BTreeMap<String, BTreeMap<String, bool>>>,
     /// Host-owned (D31): the window's last normal frame on this device. The renderer
     /// cannot set it; a renderer write keeps the stored value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -92,6 +96,8 @@ struct WorkspaceStateWire {
     active_tabs: BTreeMap<String, BTreeMap<String, String>>,
     panel_views: BTreeMap<String, BTreeMap<String, PanelViewState>>,
     #[serde(default)]
+    folded_docks: Option<BTreeMap<String, BTreeMap<String, bool>>>,
+    #[serde(default)]
     window: Option<WindowGeometry>,
     #[serde(default)]
     zoom_percent: Option<u16>,
@@ -117,6 +123,7 @@ impl<'de> Deserialize<'de> for WorkspaceState {
             active_layout_id: value.active_layout_id,
             active_tabs: value.active_tabs,
             panel_views: value.panel_views,
+            folded_docks: value.folded_docks,
             window: value.window,
             zoom_percent: value.zoom_percent,
         })
@@ -132,6 +139,7 @@ impl Default for WorkspaceState {
             active_layout_id: None,
             active_tabs: BTreeMap::new(),
             panel_views: BTreeMap::new(),
+            folded_docks: None,
             window: None,
             zoom_percent: None,
         }
@@ -169,6 +177,17 @@ impl WorkspaceState {
                     || panels
                         .iter()
                         .any(|(panel_id, state)| !valid_panel_view_state(panel_id, state))
+            })
+            || self.folded_docks.as_ref().is_some_and(|folded| {
+                folded.len() > 256
+                    || folded.iter().any(|(layout_id, docks)| {
+                        layout_id.is_empty()
+                            || layout_id.len() > 128
+                            || docks.len() > 4
+                            || docks
+                                .keys()
+                                .any(|dock_id| dock_id.is_empty() || dock_id.len() > 128)
+                    })
             })
         {
             return Err(workspace_error(
@@ -522,6 +541,35 @@ mod tests {
         );
         assert!(path.is_file());
         assert!(!root.path().join(".notes-app").exists());
+    }
+
+    #[test]
+    fn folded_docks_are_device_local_and_old_state_defaults_them_empty() {
+        let root = tempdir().unwrap();
+        let path = root.path().join(FILE_NAME);
+        let store = WorkspaceStateStore::new(Some(path.clone()));
+        let value = WorkspaceState {
+            folded_docks: Some(BTreeMap::from([(
+                "layout-a".into(),
+                BTreeMap::from([("dock-left".into(), true), ("dock-bottom".into(), false)]),
+            )])),
+            ..WorkspaceState::default()
+        };
+        assert_eq!(store.write(value.clone()).unwrap(), value);
+        assert_eq!(
+            WorkspaceStateStore::new(Some(path.clone())).read().unwrap(),
+            value
+        );
+
+        let legacy = br#"{"format_version":4,"sidebar_width":280,"sidebar_hidden":false,"active_layout_id":null,"active_tabs":{},"panel_views":{}}"#;
+        fs::write(&path, legacy).unwrap();
+        assert!(
+            WorkspaceStateStore::new(Some(path))
+                .read()
+                .unwrap()
+                .folded_docks
+                .is_none()
+        );
     }
 
     #[test]

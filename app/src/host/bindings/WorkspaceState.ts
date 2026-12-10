@@ -4,6 +4,10 @@ import type { WindowGeometry } from "./WindowGeometry";
 
 export type WorkspaceState = { format_version: number, sidebar_width: number, sidebar_hidden: boolean, active_layout_id: string | null, active_tabs: { [key in string]: { [key in string]: string } }, panel_views: { [key in string]: { [key in string]: PanelViewState } },
 /**
+ * Device-local collapsed dock state, keyed by layout ID then dock ID (D86).
+ */
+folded_docks?: { [key in string]: { [key in string]: boolean } },
+/**
  * Host-owned (D31): the window's last normal frame on this device. The renderer
  * cannot set it; a renderer write keeps the stored value.
  */
