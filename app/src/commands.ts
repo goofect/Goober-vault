@@ -90,23 +90,90 @@ export const commands: Command[] = [
   { id: "undo-rename", title: "Undo rename or move", run: () => { if (lastRename()) void undoRename(); } },
 ];
 
-function matches(keys: string, e: KeyboardEvent): boolean {
-  const parts = keys.split("+");
-  const key = parts.pop()!.toLowerCase();
+export function commandsForCurrentWorkspace(): Command[] {
+  const layoutId = state.activeLayoutId;
+  const document = state.layoutRegistry?.layouts.find((layout) => layout.spec.id === layoutId);
+  const dockCommands: Command[] = (layoutId ? document?.spec.docks ?? [] : []).map((dock) => ({
+    id: `dock.toggle.${dock.id}`,
+    title: `Toggle dock: ${dock.id}`,
+    run: () => window.dispatchEvent(new CustomEvent("workspace:toggle-dock", {
+      detail: { layoutId, dockId: dock.id },
+    })),
+  }));
+  return [...commands, ...dockCommands];
+}
+
+type ResolvedKeyBinding = { chord: string; command: Command; when: string | null };
+
+function normalizeChord(chord: string): string {
+  const parts = chord.split("+").map((part) => part.trim().toLowerCase());
+  const key = parts.pop() ?? "";
+  const modifiers = new Set(parts);
+  return [...["mod", "shift", "alt"].filter((modifier) => modifiers.has(modifier)), key].join("+");
+}
+
+function resolvedKeyBindings(registry: readonly Command[]): ResolvedKeyBinding[] {
+  const byId = new Map(registry.map((command) => [command.id, command]));
+  const bindings = new Map<string, ResolvedKeyBinding>();
+  for (const command of registry) {
+    if (!command.keys) continue;
+    const chord = normalizeChord(command.keys);
+    bindings.set(JSON.stringify([chord, null]), { chord, command, when: null });
+  }
+  for (const binding of state.keymapFile?.bindings ?? []) {
+    const command = byId.get(binding.command);
+    if (!command) continue;
+    const chord = normalizeChord(binding.chord);
+    bindings.set(JSON.stringify([chord, binding.when]), { chord, command, when: binding.when });
+  }
+  return [...bindings.values()];
+}
+
+function displayChord(chord: string): string {
+  return chord.split("+").map((part) => {
+    if (part === "mod") return "Mod";
+    if (part === "shift") return "Shift";
+    if (part === "alt") return "Alt";
+    return part.length === 1 ? part.toUpperCase() : `${part[0]?.toUpperCase()}${part.slice(1)}`;
+  }).join("+");
+}
+
+export function keyLabelsForCommand(commandId: string, registry: readonly Command[] = commandsForCurrentWorkspace()): string[] {
+  return [...new Set(resolvedKeyBindings(registry)
+    .filter((binding) => binding.command.id === commandId)
+    .map((binding) => `${displayChord(binding.chord)}${binding.when ? ` (${binding.when})` : ""}`))];
+}
+
+function matches(chord: string, e: KeyboardEvent): boolean {
+  const parts = chord.split("+");
+  const key = parts.pop();
+  if (!key) return false;
   const want = new Set(parts);
   const mod = isMac ? e.metaKey : e.ctrlKey;
   return (
     e.key.toLowerCase() === key &&
-    mod === want.has("Mod") &&
-    e.shiftKey === want.has("Shift") &&
-    e.altKey === want.has("Alt")
+    mod === want.has("mod") &&
+    e.shiftKey === want.has("shift") &&
+    e.altKey === want.has("alt")
   );
+}
+
+function matchesWhen(when: string | null, event: KeyboardEvent): boolean {
+  if (when === null) return true;
+  if (when !== "editor") return false;
+  const target = event.target instanceof Element ? event.target : document.activeElement;
+  return target instanceof Element && target.closest(".cm-editor") !== null;
 }
 
 export function installKeys() {
   const onKeyDown = (e: KeyboardEvent) => {
     const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
-    const cmd = typing ? undefined : commands.find((c) => c.keys && matches(c.keys, e));
+    let cmd: Command | undefined;
+    if (!typing) {
+      for (const binding of resolvedKeyBindings(commandsForCurrentWorkspace())) {
+        if (matches(binding.chord, e) && matchesWhen(binding.when, e)) cmd = binding.command;
+      }
+    }
     if (cmd) {
       e.preventDefault();
       cmd.run();

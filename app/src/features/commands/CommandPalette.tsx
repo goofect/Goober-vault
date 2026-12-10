@@ -1,6 +1,5 @@
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
-import { commands, type Command } from "../../commands";
-import { state } from "../../state/vault";
+import { commandsForCurrentWorkspace, keyLabelsForCommand, type Command } from "../../commands";
 import { registerPaletteOpener } from "./paletteState";
 
 interface CommandPaletteProps {
@@ -15,16 +14,11 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
   const [activeIndex, setActiveIndex] = createSignal(0);
   const availableCommands = createMemo<readonly Command[]>(() => {
     if (props.commands) return props.commands;
-    const layoutId = state.activeLayoutId;
-    const document = state.layoutRegistry?.layouts.find((layout) => layout.spec.id === layoutId);
-    const dockCommands: Command[] = (layoutId ? document?.spec.docks ?? [] : []).map((dock) => ({
-      id: `dock.toggle.${dock.id}`,
-      title: `Toggle dock: ${dock.id}`,
-      run: () => window.dispatchEvent(new CustomEvent("workspace:toggle-dock", {
-        detail: { layoutId, dockId: dock.id },
-      })),
+    const registry = commandsForCurrentWorkspace();
+    return registry.map((command) => ({
+      ...command,
+      keys: keyLabelsForCommand(command.id, registry).join(" · ") || undefined,
     }));
-    return [...commands, ...dockCommands];
   });
   const visibleCommands = createMemo(() => {
     const term = query().trim().toLocaleLowerCase();
