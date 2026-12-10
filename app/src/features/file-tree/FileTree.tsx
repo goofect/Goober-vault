@@ -2,6 +2,7 @@ import { createVirtualizer } from "@tanstack/solid-virtual";
 import { createEffect, createMemo, createSignal, For, Match, onMount, Show, Switch } from "solid-js";
 import type { TreeEntry } from "../../host";
 import { openNote, setExpanded, setState, state } from "../../state/vault";
+import { onAppearanceChange } from "../../state/appearance";
 import { commitRename, moveTo, newFolder, newNote, renaming, setRenaming, trash } from "./actions";
 import { openMenu, type MenuItem } from "./ContextMenu";
 import { FileIcon, FolderIcon, FolderOpenIcon, ImageIcon, NewFolderIcon, NewNoteIcon, NoteIcon, RenameIcon, TrashIcon } from "../icons";
@@ -111,6 +112,7 @@ export function FileTree() {
     estimateSize: rowHeight,
     overscan: 12,
   });
+  onAppearanceChange(() => virtual.measure());
   const virtualItems = createMemo(() => virtual.getVirtualItems());
   const siblingPositions = createMemo(() => {
     const positions = new Map<string, number>();

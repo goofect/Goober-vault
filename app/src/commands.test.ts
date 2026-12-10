@@ -7,7 +7,9 @@ vi.mock("./host", async (importOriginal) => ({
   host: hostMock,
 }));
 
+import { createRoot } from "solid-js";
 import { commands, installKeys } from "./commands";
+import { onAppearanceChange } from "./state/appearance";
 import { setState, state } from "./state/vault";
 
 const toggleTheme = commands.find((command) => command.id === "toggle-theme")!.run;
@@ -44,6 +46,21 @@ describe("root appearance switching", () => {
     expect(document.documentElement.dataset.density).toBe("compact");
     toggleDensity();
     expect(document.documentElement.hasAttribute("data-density")).toBe(false);
+  });
+
+  it("notifies virtualized views after root appearance switches", async () => {
+    let notifications = 0;
+    const dispose = createRoot((dispose) => {
+      onAppearanceChange(() => notifications++);
+      return dispose;
+    });
+    try {
+      toggleDensity();
+      toggleTheme();
+      await vi.waitFor(() => expect(notifications).toBe(2));
+    } finally {
+      dispose();
+    }
   });
 });
 
