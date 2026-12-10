@@ -373,6 +373,8 @@ pub enum VaultEvent {
     },
     /// A declared workspace layout changed outside this session and should be re-read.
     LayoutsChanged,
+    /// The declared keymap changed outside this session and should be re-read.
+    KeymapChanged,
     /// This app's own save, now indexed.
     NoteSaved {
         path: String,
@@ -727,6 +729,10 @@ fn relative(root: &Path, path: &Path) -> Option<String> {
 
 fn is_layout_path(path: &str) -> bool {
     path == ".notes-app/layouts" || path.starts_with(".notes-app/layouts/")
+}
+
+fn is_keymap_path(path: &str) -> bool {
+    path == ".notes-app/keymap.json"
 }
 
 fn note_identity_snapshots(
@@ -2128,8 +2134,15 @@ impl VaultSession {
                             .filter(|p| !is_hidden_below(&handler_root, p))
                             .filter_map(|p| relative(&handler_root, p))
                             .collect();
+                        let mut settings_events = Vec::new();
                         if visible.iter().any(|path| is_layout_path(path)) {
-                            (shared.sink)(vec![VaultEvent::LayoutsChanged]);
+                            settings_events.push(VaultEvent::LayoutsChanged);
+                        }
+                        if visible.iter().any(|path| is_keymap_path(path)) {
+                            settings_events.push(VaultEvent::KeymapChanged);
+                        }
+                        if !settings_events.is_empty() {
+                            (shared.sink)(settings_events);
                         }
                         if !visible.is_empty() {
                             shared.touched.lock().unwrap().extend(visible);
@@ -6292,6 +6305,37 @@ mod tests {
             session.layouts().get("Alpha").unwrap().spec.name.as_deref(),
             Some("Bravo")
         );
+    }
+
+    #[test]
+    fn an_external_keymap_edit_notifies_the_open_session_for_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let app_data = dir.path().join(".notes-app");
+        fs::create_dir_all(&app_data).unwrap();
+        let path = app_data.join("keymap.json");
+        let write = |command: &str| {
+            fs::write(&path, format!(r#"{{"mod+p":"{command}"}}"#)).unwrap();
+        };
+        write("command-a");
+        let (_index_dir, session, events) = open(&dir);
+        assert_eq!(session.keymap().bindings[0].command, "command-a");
+        session.watch().unwrap();
+        write("command-b");
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut notified = false;
+        while Instant::now() < deadline {
+            if let Ok(batch) = events.recv_timeout(Duration::from_millis(100))
+                && batch
+                    .iter()
+                    .any(|event| matches!(event, VaultEvent::KeymapChanged))
+            {
+                notified = true;
+                break;
+            }
+        }
+        assert!(notified, "the changed keymap should request a reload");
+        assert_eq!(session.keymap().bindings[0].command, "command-b");
     }
 
     #[test]
