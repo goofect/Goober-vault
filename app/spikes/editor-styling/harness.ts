@@ -222,14 +222,31 @@ async function run() {
   );
 
   const beforeStates = views.map((view) => view.state);
-  const styleMutations: Array<{ tag: string; className: string; oldStyle: string | null; newStyle: string | null }> = [];
+  const styleMutations: Array<{ tag: string; className: string; oldStyle: string | null; newStyle: string | null; changedProperties: string[]; styleKeys: string[]; insideLine: boolean }> = [];
   const observer = new MutationObserver((records) => {
-    styleMutations.push(...records.map((record) => ({
-      tag: (record.target as HTMLElement).tagName,
-      className: (record.target as HTMLElement).className?.toString() ?? "",
-      oldStyle: record.oldValue,
-      newStyle: (record.target as HTMLElement).getAttribute("style"),
-    })));
+    styleMutations.push(...records.map((record) => {
+      const target = record.target as HTMLElement;
+      const before = new Map((record.oldValue ?? "").split(";").map((item) => item.trim()).filter(Boolean).map((item) => {
+        const index = item.indexOf(":");
+        return [item.slice(0, index).trim().toLowerCase(), item.slice(index + 1).trim()] as const;
+      }));
+      const newStyle = target.getAttribute("style");
+      const after = new Map((newStyle ?? "").split(";").map((item) => item.trim()).filter(Boolean).map((item) => {
+        const index = item.indexOf(":");
+        return [item.slice(0, index).trim().toLowerCase(), item.slice(index + 1).trim()] as const;
+      }));
+      const changedProperties = [...new Set([...before.keys(), ...after.keys()])]
+        .filter((property) => before.get(property) !== after.get(property));
+      return {
+        tag: target.tagName,
+        className: target.className?.toString() ?? "",
+        oldStyle: record.oldValue,
+        newStyle,
+        changedProperties,
+        styleKeys: Array.from({ length: target.style.length }, (_, index) => target.style.item(index)),
+        insideLine: target instanceof Element && target.closest(".cm-line") !== null,
+      };
+    }));
   });
   for (const view of views) {
     observer.observe(view.dom, { subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ["style"] });
@@ -247,13 +264,19 @@ async function run() {
   await wait(50);
   observer.disconnect();
   const stateStable = views.every((view, index) => view.state === beforeStates[index]);
-  const inlineStyleWrites = styleMutations.length;
-  const switchingClean = stateStable && inlineStyleWrites === 0;
+  // Inspect the live CSSStyleDeclaration after delivery; D23 separately permits CM6's transient .cm-content height measurement writes.
+  const allowedContentStyleKeys = new Set(["padding-top", "padding-bottom", "min-height", "tab-size", "height"]);
+  const contentMutations = styleMutations.filter((mutation) => mutation.className.split(/\s+/).includes("cm-content"));
+  const contentKeysAllowed = contentMutations.every((mutation) => mutation.styleKeys.every((property) => allowedContentStyleKeys.has(property)));
+  const cmLineStyleMutations = styleMutations.filter((mutation) => mutation.insideLine);
+  const otherEditorStyleMutations = styleMutations.filter((mutation) => !contentMutations.includes(mutation) && !mutation.insideLine);
+  const switchingClean =
+    stateStable && contentKeysAllowed && cmLineStyleMutations.length === 0 && otherEditorStyleMutations.length === 0;
   results.push({
-    criterion: "3. Switching without writes",
+    criterion: "3. Switching without app writes",
     status: switchingClean ? "pass" : "fail",
-    note: `Root attrs restyled both views; view states unchanged=${stateStable}, observed inline style mutations=${inlineStyleWrites}. UpdateLayoutTree style-recalculation counts are recorded in docs/spikes/editor-styling.md.`,
-    evidence: { timingMs: timing, stateStable, inlineStyleWrites, styleMutations, styleRecalculationCount: "see spike report" },
+    note: `Root attrs restyled both views; state stable=${stateStable}, .cm-content keys allowed=${contentKeysAllowed}, .cm-line descendant style mutations=${cmLineStyleMutations.length}, other editor style mutations=${otherEditorStyleMutations.length}. CDP recalculation counts are in docs/spikes/editor-styling.md.`,
+    evidence: { timingMs: timing, stateStable, allowedContentStyleKeys: [...allowedContentStyleKeys], contentMutations, cmLineStyleMutations, otherEditorStyleMutations, styleRecalculationCount: "see spike report" },
   });
 
   const lineStyles = lineMark ? getComputedStyle(lineMark) : null;
@@ -288,9 +311,9 @@ async function run() {
 
   output.textContent = JSON.stringify({
     userAgent: navigator.userAgent,
-    webview: "browser page; not a Tauri WebView",
+    webview: "__TAURI_INTERNALS__" in window ? "Tauri embedded WebView" : "standalone browser",
     results,
-    note: "CDP UpdateLayoutTree style-recalculation traces are recorded separately in docs/spikes/editor-styling.md.",
+    note: "CodeMirror-owned .cm-content viewport-measurement writes are reported separately from app-originated inline writes; CDP traces are in docs/spikes/editor-styling.md.",
   }, null, 2);
 }
 
