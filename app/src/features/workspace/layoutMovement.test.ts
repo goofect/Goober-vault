@@ -1,0 +1,140 @@
+import type { SerializedDockview } from "dockview";
+import { describe, expect, it } from "vitest";
+import type { LayoutDocument, LayoutNode, LayoutPanelEntry } from "../../host";
+import { captureLayoutPanelMoves, layoutMoveTargets } from "./layoutMovement";
+
+function panel(id: string): LayoutPanelEntry {
+  return {
+    entry_type: "panel",
+    id,
+    name: id,
+    kind: "list",
+    source: { folder: "/" },
+    scope: "whole_vault",
+    raw: { id, name: id, kind: "list", source: { folder: "/" }, scope: "whole_vault" },
+  };
+}
+
+function document(): LayoutDocument {
+  const root: LayoutNode = {
+    node_type: "split",
+    id: "root",
+    direction: "row",
+    children: [
+      { weight: 1, node: { node_type: "tabs", id: "left", panels: [panel("item"), panel("entry")] } },
+      { weight: 2, node: { node_type: "tabs", id: "right", panels: [panel("owner"), panel("status")] } },
+    ],
+  };
+  return {
+    spec: { format: 1, id: "main", name: null, root },
+    hash: "hash",
+    read_only: false,
+    diagnostics: [],
+    raw: {
+      format: 1,
+      id: "main",
+      root: {
+        id: "root",
+        type: "split",
+        direction: "row",
+        future_split: "keep",
+        children: [
+          {
+            id: "left",
+            type: "tabs",
+            weight: 1,
+            future_child: "keep",
+            future_group: "keep",
+            panels: [
+              { id: "item", name: "item", kind: "list", source: { folder: "/" }, scope: "whole_vault", future_panel: "keep" },
+              { id: "entry", name: "entry", kind: "list", source: { folder: "/" }, scope: "whole_vault" },
+            ],
+          },
+          {
+            id: "right",
+            type: "tabs",
+            weight: 2,
+            panels: [
+              { id: "owner", name: "owner", kind: "list", source: { folder: "/" }, scope: "whole_vault" },
+              { id: "status", name: "status", kind: "list", source: { folder: "/" }, scope: "whole_vault" },
+            ],
+          },
+        ],
+      },
+    },
+  };
+}
+
+function snapshot(groups: { id: string; views: string[] }[]): SerializedDockview {
+  return {
+    grid: {
+      root: {
+        type: "branch",
+        size: 600,
+        data: groups.map(({ id, views }, index) => ({
+          type: "leaf" as const,
+          size: index === 0 ? 400 : 600,
+          data: { id, views },
+        })),
+      },
+      width: 1000,
+      height: 600,
+      orientation: "HORIZONTAL" as SerializedDockview["grid"]["orientation"],
+    },
+    panels: {},
+  };
+}
+
+describe("layout panel movement capture", () => {
+  it("writes panel moves and tab order while preserving unknown members", () => {
+    const source = document();
+    const captured = captureLayoutPanelMoves(source, snapshot([
+      { id: "left", views: ["entry"] },
+      { id: "right", views: ["owner", "item", "status"] },
+    ]));
+
+    expect(captured.ok).toBe(true);
+    if (!captured.ok) return;
+    expect(captured.changed).toBe(true);
+    const raw = captured.raw as { root: { future_split: string; children: Array<{ id: string; future_child?: string; future_group?: string; panels: Array<{ id: string; future_panel?: string }> }> } };
+    expect(raw.root.future_split).toBe("keep");
+    expect(raw.root.children[0].future_child).toBe("keep");
+    expect(raw.root.children[0].future_group).toBe("keep");
+    expect(raw.root.children[0].panels.map((entry) => entry.id)).toEqual(["entry"]);
+    expect(raw.root.children[1].panels.map((entry) => entry.id)).toEqual(["owner", "item", "status"]);
+    expect(raw.root.children[1].panels[1].future_panel).toBe("keep");
+  });
+
+  it("keeps an emptied tabs declaration with no panel entries", () => {
+    const source = document();
+    const captured = captureLayoutPanelMoves(source, snapshot([
+      { id: "left", views: [] },
+      { id: "right", views: ["item", "entry", "owner", "status"] },
+    ]));
+
+    expect(captured.ok).toBe(true);
+    if (!captured.ok) return;
+    const raw = captured.raw as { root: { children: Array<{ id: string; future_group?: string; panels: unknown[] }> } };
+    expect(raw.root.children[0]).toMatchObject({ id: "left", future_group: "keep", panels: [] });
+    expect(raw.root.children[1].panels).toHaveLength(4);
+  });
+
+  it("refuses an unrecognized new group without changing the retained document", () => {
+    const source = document();
+    const before = JSON.stringify(source.raw);
+    const captured = captureLayoutPanelMoves(source, snapshot([
+      { id: "left", views: ["entry"] },
+      { id: "right", views: ["owner", "status"] },
+      { id: "new-group", views: ["item"] },
+    ]));
+
+    expect(captured).toMatchObject({ ok: false, diagnostic: { code: "layout_move_new_group" } });
+    expect(JSON.stringify(source.raw)).toBe(before);
+  });
+
+  it("offers other non-empty tab groups in layout order", () => {
+    const source = document();
+    expect(layoutMoveTargets(source, "item")).toEqual([{ groupId: "right", label: "Group 2" }]);
+    expect(layoutMoveTargets(source, "unknown")).toEqual([]);
+  });
+});

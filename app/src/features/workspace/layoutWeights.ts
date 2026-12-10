@@ -47,13 +47,15 @@ function sameTopology(expectedValue: unknown, actualValue: unknown): boolean {
 }
 
 function flattenedCount(node: LayoutNode, direction: "row" | "column"): number {
-  if (node.node_type !== "split" || node.direction !== direction) return 1;
+  if (node.node_type === "tabs") return node.panels.length === 0 ? 0 : 1;
+  if (node.node_type === "placeholder") return 1;
+  if (node.direction !== direction) return node.children.some((child) => flattenedCount(child.node, node.direction) > 0) ? 1 : 0;
   return node.children.reduce((count, child) => count + flattenedCount(child.node, direction), 0);
 }
 
-function declaredWeights(node: Extract<LayoutNode, { node_type: "split" }>): number[] | undefined {
-  if (node.children.length === 0) return undefined;
-  return resolveSplitWeights(node.children.map((child) => child.weight));
+function declaredWeights(weights: Array<number | null>): number[] | undefined {
+  if (weights.length === 0) return undefined;
+  return resolveSplitWeights(weights);
 }
 
 type CaptureContext = { changed: boolean };
@@ -75,15 +77,17 @@ function captureSplit(
     return diagnostic(path, "layout_raw_mismatch", "The retained layout data no longer matches the parsed split.");
   }
 
-  const spans: number[] = [];
+  const visibleChildren: Array<{ index: number; node: LayoutNode; span: number }> = [];
   let totalSpan = 0;
-  for (const child of node.children) {
+  for (const [index, child] of node.children.entries()) {
     const span = flattenedCount(child.node, node.direction);
-    if (span < 1) {
-      return diagnostic(path, "layout_split_empty", "An empty split cannot save resized weights.");
-    }
-    spans.push(span);
+    if (span === 0) continue;
+    if (span < 0) return diagnostic(path, "layout_split_empty", "An empty split cannot save resized weights.");
+    visibleChildren.push({ index, node: child.node, span });
     totalSpan += span;
+  }
+  if (visibleChildren.length === 0) {
+    return diagnostic(path, "layout_split_empty", "An empty split cannot save resized weights.");
   }
   if (startIndex < 0 || startIndex + totalSpan > runtimeBranch.data.length) {
     return diagnostic(path, "layout_snapshot_mismatch", "The resized split no longer matches the declared layout tree.");
@@ -92,7 +96,8 @@ function captureSplit(
   const segments: RuntimeNode[][] = [];
   let offset = startIndex;
   const sizes: number[] = [];
-  for (const span of spans) {
+  for (const child of visibleChildren) {
+    const span = child.span;
     const segment = runtimeBranch.data.slice(offset, offset + span);
     if (segment.length !== span || segment.some((child) => !Number.isFinite(child.size) || (child.size ?? 0) <= 0)) {
       return diagnostic(path, "layout_snapshot_size_invalid", "A split with a zero or invalid size cannot update declared weights.");
@@ -102,7 +107,7 @@ function captureSplit(
     offset += span;
   }
 
-  const currentWeights = declaredWeights(node);
+  const currentWeights = declaredWeights(visibleChildren.map(({ index }) => node.children[index].weight));
   if (!currentWeights) {
     return diagnostic(path, "layout_split_empty", "A split without children cannot save resized weights.");
   }
@@ -112,32 +117,31 @@ function captureSplit(
     const onePixel = 1 / totalSize;
     const wasResized = liveWeights.some((weight, index) => Math.abs(weight - currentWeights[index]) > onePixel + Number.EPSILON);
     if (wasResized) {
-      for (const [index, child] of rawChildren.entries()) {
-        const rawChild = record(child);
-        if (!rawChild) return diagnostic(`${path}/children/${index}`, "layout_raw_mismatch", "The retained layout child is invalid.");
-        rawChild.weight = liveWeights[index];
+      for (const [visibleIndex, child] of visibleChildren.entries()) {
+        const rawChild = record(rawChildren[child.index]);
+        if (!rawChild) return diagnostic(`${path}/children/${child.index}`, "layout_raw_mismatch", "The retained layout child is invalid.");
+        rawChild.weight = liveWeights[visibleIndex];
       }
       context.changed = true;
     }
   }
 
   offset = startIndex;
-  for (const [index, child] of node.children.entries()) {
+  for (const [visibleIndex, child] of visibleChildren.entries()) {
     if (child.node.node_type !== "split") {
-      offset += spans[index];
+      offset += child.span;
       continue;
     }
-    const rawChild = record(rawChildren[index]);
-    const rawNested = rawChild && record(rawChild.node);
-    if (!rawNested) {
-      return diagnostic(`${path}/children/${index}/node`, "layout_raw_mismatch", "The retained nested layout node is invalid.");
+    const rawChild = record(rawChildren[child.index]);
+    if (!rawChild) {
+      return diagnostic(`${path}/children/${child.index}/node`, "layout_raw_mismatch", "The retained nested layout node is invalid.");
     }
-    const nestedPath = `${path}/children/${index}/node`;
-    const nestedRuntime = child.node.direction === node.direction ? runtimeBranch : segments[index][0];
+    const nestedPath = `${path}/children/${child.index}/node`;
+    const nestedRuntime = child.node.direction === node.direction ? runtimeBranch : segments[visibleIndex][0];
     const nestedStart = child.node.direction === node.direction ? offset : 0;
-    const nestedError = captureSplit(child.node, rawNested, nestedRuntime, nestedStart, nestedPath, context);
+    const nestedError = captureSplit(child.node, rawChild, nestedRuntime, nestedStart, nestedPath, context);
     if (nestedError) return nestedError;
-    offset += spans[index];
+    offset += child.span;
   }
 }
 
