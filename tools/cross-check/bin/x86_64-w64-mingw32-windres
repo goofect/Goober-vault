@@ -1,0 +1,12 @@
+#!/bin/sh
+# Check-only stand-in for windres (Tauri's Windows resource compiler): writes an empty
+# output and succeeds. Only valid for cargo check/clippy, which never link.
+out=""
+prev=""
+for a in "$@"; do
+  case "$prev" in -o | --output) out="$a" ;; esac
+  case "$a" in --output=*) out="${a#--output=}" ;; esac
+  prev="$a"
+done
+[ -n "$out" ] && : > "$out"
+exit 0
