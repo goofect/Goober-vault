@@ -7,6 +7,9 @@ type RuntimeGroup = { id: string; views: string[] };
 type RuntimeNode =
   | { type: "leaf"; id: string; views: string[]; size: number }
   | { type: "branch"; children: RuntimeNode[]; size: number };
+type BuiltRuntimeNode =
+  | { ok: true; value: JsonRecord }
+  | { ok: false; diagnostic: LayoutDiagnostic };
 type ExistingTab = { id: string; raw: JsonRecord; panelIds: Set<string>; groupIds: Set<string> };
 type ExistingSplit = {
   id: string;
@@ -47,14 +50,15 @@ function indexExistingNode(
   depth: number,
   ancestors: string[],
 ): { groupIds: Set<string>; panelIds: Set<string>; diagnostic?: LayoutDiagnostic } {
-  const raw = record(rawValue);
-  if (!raw || raw.id !== parsed.id || index.nodeIds.has(parsed.id)) {
-    return { groupIds: new Set(), panelIds: new Set(), diagnostic: diagnostic("/root", "layout_move_raw_invalid", "The retained layout data no longer matches its parsed tree.") };
-  }
-  index.nodeIds.add(parsed.id);
   if (parsed.node_type === "placeholder") {
     return { groupIds: new Set(), panelIds: new Set(), diagnostic: diagnostic("/root", "layout_move_placeholder", "Move panels only after unavailable layout entries have been resolved.") };
   }
+  const nodeId = parsed.id;
+  const raw = record(rawValue);
+  if (!raw || raw.id !== nodeId || index.nodeIds.has(nodeId)) {
+    return { groupIds: new Set(), panelIds: new Set(), diagnostic: diagnostic("/root", "layout_move_raw_invalid", "The retained layout data no longer matches its parsed tree.") };
+  }
+  index.nodeIds.add(nodeId);
   if (parsed.node_type === "tabs") {
     if (raw.type !== "tabs" || !Array.isArray(raw.panels) || raw.panels.length !== parsed.panels.length) {
       return { groupIds: new Set(), panelIds: new Set(), diagnostic: diagnostic(`/root/${parsed.id}`, "layout_move_raw_invalid", "The retained tabs node is invalid.") };
@@ -208,25 +212,25 @@ function rebuildRuntimeTree(
   rawPanels: ReadonlyMap<string, unknown>,
   groups: ReadonlyMap<string, RuntimeGroup>,
   orientation: SerializedDockview["grid"]["orientation"],
-): JsonRecord | LayoutDiagnostic {
+): BuiltRuntimeNode {
   const usedNodeIds = new Set(index.nodeIds);
   const usedTabs = new Set<string>();
   const usedSplits = new Set<string>();
 
-  const build = (node: RuntimeNode, depth: number): JsonRecord | LayoutDiagnostic => {
+  const build = (node: RuntimeNode, depth: number): BuiltRuntimeNode => {
     if (node.type === "leaf") {
       const existing = index.tabs.get(node.id);
       if (existing) {
         existing.raw.panels = node.views.map((panelId) => rawPanels.get(panelId));
         usedTabs.add(node.id);
-        return existing.raw;
+        return { ok: true, value: existing.raw };
       }
       if (usedNodeIds.has(node.id)) {
-        return diagnostic("/root", "layout_move_group_id_collision", "A new workspace group reused an existing layout node ID.");
+        return { ok: false, diagnostic: diagnostic("/root", "layout_move_group_id_collision", "A new workspace group reused an existing layout node ID.") };
       }
       usedNodeIds.add(node.id);
       usedTabs.add(node.id);
-      return { id: node.id, type: "tabs", panels: node.views.map((panelId) => rawPanels.get(panelId)) };
+      return { ok: true, value: { id: node.id, type: "tabs", panels: node.views.map((panelId) => rawPanels.get(panelId)) } };
     }
 
     const ids = runtimeIds(node);
@@ -257,16 +261,16 @@ function rebuildRuntimeTree(
     const children: JsonRecord[] = [];
     for (const [childIndex, child] of node.children.entries()) {
       const built = build(child, depth + 1);
-      if ("code" in built) return built;
-      built.weight = weights[childIndex];
-      children.push(built);
+      if (!built.ok) return built;
+      built.value.weight = weights[childIndex];
+      children.push(built.value);
     }
     split.children = children;
-    return split;
+    return { ok: true, value: split };
   };
 
-  const root = build(runtime, 0);
-  if ("code" in root) return root;
+  const builtRoot = build(runtime, 0);
+  if (!builtRoot.ok) return builtRoot;
 
   const activeGroupIds = new Set([...groups.values()].filter((group) => group.views.length > 0).map((group) => group.id));
   const orphanNodes: JsonRecord[] = [];
@@ -289,7 +293,10 @@ function rebuildRuntimeTree(
     orphanNodes.push(tab.raw);
   }
 
-  return appendOrphans(root, orphanNodes, runtimeDirection(0, orientation), usedNodeIds);
+  return {
+    ok: true,
+    value: appendOrphans(builtRoot.value, orphanNodes, runtimeDirection(0, orientation), usedNodeIds),
+  };
 }
 
 function rewritePanelLists(
@@ -299,12 +306,12 @@ function rewritePanelLists(
   rawPanels: ReadonlyMap<string, unknown>,
   declaredGroups: ReadonlySet<string>,
 ): LayoutDiagnostic | undefined {
+  if (node.node_type === "placeholder") {
+    return diagnostic("/root", "layout_move_placeholder", "Move panels only after unavailable layout entries have been resolved.");
+  }
   const rawNode = record(rawValue);
   if (!rawNode || rawNode.id !== node.id) {
     return diagnostic("/root", "layout_move_raw_invalid", `The retained node ID '${String(rawNode?.id)}' does not match the parsed node ID '${node.id}'.`);
-  }
-  if (node.node_type === "placeholder") {
-    return diagnostic("/root", "layout_move_placeholder", "Move panels only after unavailable layout entries have been resolved.");
   }
   if (node.node_type === "tabs") {
     if (!declaredGroups.has(node.id) || !Array.isArray(rawNode.panels)) {
@@ -375,10 +382,10 @@ export function captureLayoutPanelMoves(
   const availableGroups = new Set([...groups.values()].filter((group) => group.views.length > 0).map((group) => group.id));
   if (!sameVisibleShape(expected, snapshot, availableGroups)) {
     const rebuilt = rebuildRuntimeTree(runtime, index, index.panels, groups, snapshot.grid.orientation);
-    if ("code" in rebuilt) return { ok: false, diagnostic: rebuilt };
+    if (!rebuilt.ok) return { ok: false, diagnostic: rebuilt.diagnostic };
     const copiedRecord = record(copied);
     if (!copiedRecord) return { ok: false, diagnostic: diagnostic("/", "layout_move_raw_invalid", "The retained layout root is invalid.") };
-    copiedRecord.root = rebuilt;
+    copiedRecord.root = rebuilt.value;
   } else {
     const declaredGroups = new Set(index.tabs.keys());
     const rewriteError = rewritePanelLists(document.spec.root, root, groups, index.panels, declaredGroups);

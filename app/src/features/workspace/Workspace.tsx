@@ -335,7 +335,9 @@ export function Workspace() {
     const panel = dock?.getPanel(panelId);
     const group = dock?.getGroup(targetGroupId);
     if (!panel || !group || panel.group.id === targetGroupId) return;
-    panel.api.moveTo({ group, position: "center" });
+    // Dockview types getGroup as IDockviewGroupPanel, but moveTo requires the concrete
+    // DockviewGroupPanel type that panel.api.group exposes at runtime.
+    panel.api.moveTo({ group: group as typeof panel.api.group, position: "center" });
   };
 
   const cancelLayoutWrite = () => {

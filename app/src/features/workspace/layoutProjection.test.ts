@@ -3,6 +3,7 @@ import { createDockview, Orientation, type SerializedDockview, type SerializedGr
 import { describe, expect, it } from "vitest";
 import type { LayoutDocument, LayoutNode, LayoutPanelEntry } from "../../host";
 import { panelStateHash, panelStateHashes, projectLayoutToDockview } from "./layoutProjection";
+import { captureLayoutPanelMoves } from "./layoutMovement";
 import { captureLayoutWeights } from "./layoutWeights";
 
 function panel(id: string, kind = "note"): LayoutPanelEntry {
@@ -201,8 +202,12 @@ describe("declared layout projection", () => {
     try {
       api.fromJSON(projection.layout, { reuseExistingPanels: false });
       api.layout(1000, 600);
-      api.getPanel("item")!.api.moveTo({ group: api.getGroup("middle")!, position: "bottom" });
-      console.log("EDGE_LAYOUT", JSON.stringify((api.toJSON() as SerializedDockview).grid));
+      const sourcePanel = api.getPanel("item");
+      const targetGroup = api.getGroup("middle");
+      if (!sourcePanel || !targetGroup) throw new Error("Dockview did not restore the declared source and target groups.");
+      sourcePanel.api.moveTo({ group: targetGroup as typeof sourcePanel.api.group, position: "bottom" });
+      const capture = captureLayoutPanelMoves(layoutDoc, projection.layout, api.toJSON());
+      expect(capture).toMatchObject({ ok: true, changed: true });
     } finally {
       api.dispose();
       root.remove();
