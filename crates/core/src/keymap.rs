@@ -4,6 +4,8 @@
 //! after the UI combines this file with the in-code fallback keymap.
 
 use std::collections::HashSet;
+use std::fs;
+use std::path::Path;
 
 use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -67,6 +69,46 @@ impl<'de> Visitor<'de> for OrderedBindingsVisitor {
 }
 
 impl KeymapFile {
+    /// Reads the synced keymap overlay. A missing file means no overlay; unsafe or
+    /// unreadable paths return diagnostics and never write into the vault.
+    pub fn load(root: &Path) -> Self {
+        let directory = root.join(".notes-app");
+        match fs::symlink_metadata(&directory) {
+            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+                return file_diagnostic(
+                    "keymap_directory_unsafe",
+                    "The .notes-app path must be a real directory.",
+                );
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Self::default();
+            }
+            Err(error) => {
+                return file_diagnostic("keymap_directory_unreadable", &error.to_string());
+            }
+        }
+
+        let path = directory.join("keymap.json");
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+                return file_diagnostic(
+                    "keymap_file_unsafe",
+                    "The keymap entry must be a regular file.",
+                );
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Self::default();
+            }
+            Err(error) => return file_diagnostic("keymap_file_unreadable", &error.to_string()),
+        }
+        match fs::read(path) {
+            Ok(bytes) => Self::parse(&bytes),
+            Err(error) => file_diagnostic("keymap_file_unreadable", &error.to_string()),
+        }
+    }
+
     /// Parses an ordered keymap object. Invalid entries are diagnostics and do not
     /// prevent valid neighboring bindings from being returned.
     pub fn parse(bytes: &[u8]) -> Self {
@@ -126,6 +168,17 @@ impl KeymapFile {
             });
         }
         result
+    }
+}
+
+fn file_diagnostic(code: &str, message: &str) -> KeymapFile {
+    KeymapFile {
+        bindings: Vec::new(),
+        diagnostics: vec![KeymapDiagnostic {
+            path: ".notes-app/keymap.json".into(),
+            code: code.into(),
+            message: message.into(),
+        }],
     }
 }
 
@@ -266,5 +319,34 @@ mod tests {
         assert!(keymap.bindings.is_empty());
         assert_eq!(keymap.diagnostics.len(), 1);
         assert_eq!(keymap.diagnostics[0].code, "keymap_file_invalid");
+    }
+
+    #[test]
+    fn missing_keymap_file_is_an_empty_overlay_and_a_regular_file_loads() {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(KeymapFile::load(root.path()), KeymapFile::default());
+
+        let app_data = root.path().join(".notes-app");
+        std::fs::create_dir(&app_data).unwrap();
+        std::fs::write(app_data.join("keymap.json"), r#"{"mod+p":"command-a"}"#).unwrap();
+        let loaded = KeymapFile::load(root.path());
+        assert_eq!(loaded.bindings.len(), 1);
+        assert_eq!(loaded.bindings[0].command, "command-a");
+        assert!(loaded.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn rejects_a_non_directory_app_data_path_and_a_non_file_keymap_path() {
+        let bad_app_root = tempfile::tempdir().unwrap();
+        std::fs::write(bad_app_root.path().join(".notes-app"), "not a directory").unwrap();
+        let bad_app = KeymapFile::load(bad_app_root.path());
+        assert_eq!(bad_app.diagnostics[0].code, "keymap_directory_unsafe");
+
+        let bad_file_root = tempfile::tempdir().unwrap();
+        let app_data = bad_file_root.path().join(".notes-app");
+        std::fs::create_dir(&app_data).unwrap();
+        std::fs::create_dir(app_data.join("keymap.json")).unwrap();
+        let bad_file = KeymapFile::load(bad_file_root.path());
+        assert_eq!(bad_file.diagnostics[0].code, "keymap_file_unsafe");
     }
 }
