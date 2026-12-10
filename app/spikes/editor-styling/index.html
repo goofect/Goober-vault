@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>W2a editor styling probe</title>
+  </head>
+  <body>
+    <main>
+      <h1>W2a editor styling probe</h1>
+      <p>Diagnostic harness for D102. Results below are recorded from this webview.</p>
+      <section id="pane-global" class="pane-root">
+        <h2>100 lines</h2>
+        <div id="editor-100" class="probe-editor"></div>
+        <h2>10,000 lines</h2>
+        <div id="editor-10000" class="probe-editor"></div>
+      </section>
+      <section id="pane-local" class="pane-root pane-local">
+        <h2>Pane token scope</h2>
+        <div id="editor-scope" class="probe-editor"></div>
+      </section>
+      <pre id="results" role="status">Running probe…</pre>
+    </main>
+    <script type="module" src="./harness.ts"></script>
+  </body>
+</html>
