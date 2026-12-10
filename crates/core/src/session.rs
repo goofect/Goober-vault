@@ -6369,6 +6369,17 @@ mod tests {
     }
 
     #[test]
+    fn writable_index_and_draft_paths_are_derived_outside_the_vault() {
+        let dir = sample();
+        let (_index_dir, session, _events) = open(&dir);
+        let store_dir = session.store_dir().expect("writable vault has a store");
+
+        assert!(!store_dir.starts_with(dir.path()));
+        assert!(!store_dir.join(INDEX_FILE).starts_with(dir.path()));
+        assert!(!store_dir.join("drafts.sqlite").starts_with(dir.path()));
+    }
+
+    #[test]
     fn schema_adoption_checks_both_hashes_and_replaces_atomically() {
         let dir = tempfile::tempdir().unwrap();
         let path = schema_file(dir.path());

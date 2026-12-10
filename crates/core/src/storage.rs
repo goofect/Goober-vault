@@ -660,16 +660,19 @@ mod tests {
 
     #[test]
     fn sync_settings_declare_roots_and_add_or_remove_conflict_patterns() {
-        let settings = SyncSettings::from_bytes(
-            br#"{
-              "sync_roots": ["/declared/root", "relative"],
-              "conflict_patterns": {
-                "add": [{ "provider": "Example", "suffix": " \\(conflict \\d+\\)" }, { "provider": "Bad", "suffix": "(" }],
+        let declared_root = std::env::temp_dir().join("declared-root");
+        let encoded_root = serde_json::to_string(&declared_root.to_string_lossy()).unwrap();
+        let invalid = format!(
+            r#"{{
+              "sync_roots": [{encoded_root}, "relative"],
+              "conflict_patterns": {{
+                "add": [{{ "provider": "Example", "suffix": " \\(conflict \\d+\\)" }}, {{ "provider": "Bad", "suffix": "(" }}],
                 "remove": ["OneDrive", "Nobody"]
-              },
+              }},
               "extra": true
-            }"#,
+            }}"#
         );
+        let settings = SyncSettings::from_bytes(invalid.as_bytes());
         let providers = settings
             .conflict_patterns
             .iter()
@@ -681,19 +684,22 @@ mod tests {
         assert!(!providers.contains(&"Example"));
         assert_eq!(settings.problems.len(), 4, "{:?}", settings.problems);
 
-        let valid = SyncSettings::from_bytes(
-            br#"{
-              "sync_roots": ["/declared/root"],
-              "conflict_patterns": {
-                "add": [{ "provider": "Example", "suffix": " \\(conflict \\d+\\)" }],
+        let local_index = std::env::temp_dir().join("local-index");
+        let valid = format!(
+            r#"{{
+              "sync_roots": [{encoded_root}],
+              "conflict_patterns": {{
+                "add": [{{ "provider": "Example", "suffix": " \\(conflict \\d+\\)" }}],
                 "remove": ["OneDrive"]
-              },
-              "index_location": "/local/index"
-            }"#,
+              }},
+              "index_location": {}
+            }}"#,
+            serde_json::to_string(&local_index.to_string_lossy()).unwrap()
         );
+        let valid = SyncSettings::from_bytes(valid.as_bytes());
         assert!(valid.problems.is_empty(), "{:?}", valid.problems);
-        assert_eq!(valid.sync_roots, [PathBuf::from("/declared/root")]);
-        assert_eq!(valid.index_location, Some(PathBuf::from("/local/index")));
+        assert_eq!(valid.sync_roots, [declared_root]);
+        assert_eq!(valid.index_location, Some(local_index));
         let providers = valid
             .conflict_patterns
             .iter()
@@ -722,12 +728,15 @@ mod tests {
     fn remembering_the_index_folder_keeps_other_keys_and_never_replaces_a_broken_file() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join(SYNC_SETTINGS_FILE);
-        std::fs::write(&file, r#"{ "sync_roots": ["/declared/root"] }"#).unwrap();
-        remember_index_location(dir.path(), Path::new("/local/index")).unwrap();
+        let declared_root = dir.path().join("declared-root");
+        let index_location = dir.path().join("local-index");
+        let initial = serde_json::json!({ "sync_roots": [declared_root] });
+        std::fs::write(&file, serde_json::to_vec(&initial).unwrap()).unwrap();
+        remember_index_location(dir.path(), &index_location).unwrap();
         let settings = SyncSettings::load(dir.path());
         assert!(settings.problems.is_empty(), "{:?}", settings.problems);
-        assert_eq!(settings.sync_roots, [PathBuf::from("/declared/root")]);
-        assert_eq!(settings.index_location, Some(PathBuf::from("/local/index")));
+        assert_eq!(settings.sync_roots, [declared_root]);
+        assert_eq!(settings.index_location, Some(index_location));
 
         std::fs::write(&file, "{ not json").unwrap();
         assert!(remember_index_location(dir.path(), Path::new("/other")).is_err());

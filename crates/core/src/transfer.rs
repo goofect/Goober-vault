@@ -570,7 +570,10 @@ fn snapshot_drafts(source: &Path, out: &Path) -> Result<()> {
             None::<fn(rusqlite::backup::Progress)>,
         )
         .map_err(storage)?;
-    File::open(out)
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(out)
         .and_then(|file| file.sync_all())
         .map_err(|error| io_error(out, error))
 }

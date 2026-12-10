@@ -154,14 +154,12 @@ const SCHEMA_VERSION: i64 = 18;
 /// Notes read and parsed in parallel per step, so only this many bodies are in memory.
 const CHUNK: usize = 16;
 const STATEMENT_CACHE_CAPACITY: usize = 128;
-const INDEX_CACHE_PAGES: i64 = 32_768;
+/// Stage 2's release benchmark selected 64 MiB (16,384 4 KiB pages) for the index writer.
+const INDEX_CACHE_PAGES: i64 = 16_384;
 /// How long either side waits on a lock before giving up with a retryable error.
 const BUSY_TIMEOUT: Duration = Duration::from_millis(2000);
 /// Keep a large WAL from lingering after an idle checkpoint.
 const JOURNAL_SIZE_LIMIT_BYTES: i64 = 64 * 1024 * 1024;
-const SQLITE_3_51_3: i32 = 3_051_003;
-const SQLITE_3_52_0: i32 = 3_052_000;
-const SQLITE_3_53_0: i32 = 3_053_000;
 
 fn parse_relation_cardinality(
     value: Option<String>,
@@ -178,7 +176,15 @@ fn parse_relation_cardinality(
 }
 
 fn sqlite_version_is_supported(version: i32) -> bool {
-    (SQLITE_3_51_3..SQLITE_3_52_0).contains(&version) || version >= SQLITE_3_53_0
+    // SQLite encodes its version as major * 1_000_000 + minor * 1_000 + patch.
+    // Compare the components so the 3.52 line is rejected as a whole, while later
+    // 3.x releases (including a future three-digit minor) remain accepted.
+    let parts = (
+        version / 1_000_000,
+        (version / 1_000) % 1_000,
+        version % 1_000,
+    );
+    parts >= (3, 53, 0) || (parts.0 == 3 && parts.1 == 51 && parts.2 >= 3)
 }
 
 fn check_sqlite_version(version: i32, label: &str) -> Result<()> {
@@ -7373,12 +7379,19 @@ mod tests {
     }
 
     #[test]
-    fn sqlite_version_policy_rejects_releases_without_the_wal_reset_fix() {
-        assert!(!sqlite_version_is_supported(3_051_002));
-        assert!(sqlite_version_is_supported(3_051_003));
-        assert!(!sqlite_version_is_supported(3_052_000));
-        assert!(sqlite_version_is_supported(3_053_000));
-        assert!(sqlite_version_is_supported(3_054_001));
+    fn sqlite_version_policy_uses_major_minor_patch_and_rejects_the_withdrawn_line() {
+        for (version, expected) in [
+            (3_051_002, false), // 3.51.2
+            (3_051_003, true),  // 3.51.3
+            (3_051_004, true),  // 3.51.4
+            (3_052_000, false), // 3.52.0
+            (3_052_001, false), // 3.52.1
+            (3_053_000, true),  // 3.53.0
+            (3_054_001, true),  // later 3.x
+            (3_100_000, true),  // future three-digit 3.x minor
+        ] {
+            assert_eq!(sqlite_version_is_supported(version), expected, "{version}");
+        }
         assert!(matches!(
             check_sqlite_version(3_052_000, "3.52.0"),
             Err(Error::UnsupportedSqliteVersion(version)) if version == "3.52.0"
@@ -7441,21 +7454,31 @@ mod tests {
             let foreign_keys: i64 = conn
                 .pragma_query_value(None, "foreign_keys", |row| row.get(0))
                 .unwrap();
+            let busy_timeout: i64 = conn
+                .pragma_query_value(None, "busy_timeout", |row| row.get(0))
+                .unwrap();
             let journal_size_limit: i64 = conn
                 .pragma_query_value(None, "journal_size_limit", |row| row.get(0))
                 .unwrap();
             assert_eq!(mode.to_lowercase(), "wal");
             assert_eq!(synchronous, 1, "NORMAL");
             assert_eq!(foreign_keys, 1);
+            assert_eq!(busy_timeout, BUSY_TIMEOUT.as_millis() as i64);
             assert_eq!(journal_size_limit, JOURNAL_SIZE_LIMIT_BYTES);
         };
         check(&idx.conn);
-        let cache_size: i64 = idx
+        let writer_cache_size: i64 = idx
             .conn
             .pragma_query_value(None, "cache_size", |row| row.get(0))
             .unwrap();
-        assert_eq!(cache_size, INDEX_CACHE_PAGES);
-        check(&idx.reader().unwrap().conn);
+        assert_eq!(writer_cache_size, INDEX_CACHE_PAGES);
+        let reader = idx.reader().unwrap();
+        check(&reader.conn);
+        let reader_cache_size: i64 = reader
+            .conn
+            .pragma_query_value(None, "cache_size", |row| row.get(0))
+            .unwrap();
+        assert_ne!(reader_cache_size, INDEX_CACHE_PAGES);
     }
 
     #[test]
@@ -8280,7 +8303,12 @@ mod tests {
 
         let first_modified = table.page.rows[1].modified.unwrap();
         let path = dir.path().join("Alpha/Bravo.md");
-        let file = fs::OpenOptions::new().read(true).open(&path).unwrap();
+        // Windows requires write access on the handle used to update file metadata.
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
         let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
         file.set_times(std::fs::FileTimes::new().set_modified(later))
             .unwrap();
