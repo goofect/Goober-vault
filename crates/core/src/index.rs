@@ -1687,6 +1687,7 @@ fn refresh_shape_condition_diagnostics(
         cursor: None,
         page_size: 1,
         today: local_today(),
+        note: None,
     };
     let mut insert = tx.prepare_cached(
         "INSERT INTO metadata_diagnostics(file_id,code,severity,message,schema_id,key,span_start,span_end)
@@ -3831,6 +3832,7 @@ where
                 cursor: cursor.clone(),
                 page_size: 1000,
                 today: request.today.clone(),
+                note: None,
             };
             let page = self.query_with_context(vault, &page_request, &metrics, &derivations)?;
             let next = page.next_cursor.clone();
@@ -4244,9 +4246,10 @@ where
         match request.scope {
             QueryScope::Notes => {
                 let mut stmt = self.conn.prepare_cached(
-                    "SELECT id,path,modified FROM files WHERE (?1 IS NULL OR path>?1) ORDER BY path",
+                    "SELECT id,path,modified FROM files
+                     WHERE (?1 IS NULL OR path>?1) AND (?2 IS NULL OR path=?2) ORDER BY path",
                 )?;
-                let mut rows = stmt.query([request.cursor.as_deref()])?;
+                let mut rows = stmt.query([request.cursor.as_deref(), request.note.as_deref()])?;
                 while let Some(row) = rows.next()? {
                     let file_id: i64 = row.get(0)?;
                     let path: String = row.get(1)?;
@@ -4287,9 +4290,10 @@ where
                 let mut stmt = self.conn.prepare_cached(
                     "SELECT b.file_id,f.path,b.block_id,b.kind,f.modified
                      FROM blocks b JOIN files f ON f.id=b.file_id
-                     WHERE (?1 IS NULL OR b.block_id>?1) ORDER BY b.block_id",
+                     WHERE (?1 IS NULL OR b.block_id>?1) AND (?2 IS NULL OR f.path=?2)
+                     ORDER BY b.block_id",
                 )?;
-                let mut rows = stmt.query([request.cursor.as_deref()])?;
+                let mut rows = stmt.query([request.cursor.as_deref(), request.note.as_deref()])?;
                 while let Some(row) = rows.next()? {
                     let file_id: i64 = row.get(0)?;
                     let path: String = row.get(1)?;
@@ -6315,6 +6319,7 @@ where
             cursor: None,
             page_size: 1,
             today: today.to_string(),
+            note: None,
         };
         let mut nearest_stack = HashSet::new();
         self.add_derived_properties(
@@ -6490,6 +6495,7 @@ where
             cursor: None,
             page_size: 1,
             today: today.to_string(),
+            note: None,
         };
         let derivations = crate::derivations::DerivationRegistry::load(vault.root());
         let mut nearest_stack = HashSet::new();
@@ -6750,6 +6756,7 @@ where
                 cursor: cursor.clone(),
                 page_size: 1000,
                 today: today.to_string(),
+                note: None,
             };
             let page = self.query_with_context(vault, &request, &metrics, &registry)?;
             for row in page.rows {
@@ -7952,6 +7959,7 @@ mod tests {
             cursor: None,
             page_size: 1,
             today: "2026-12-07".into(),
+            note: None,
         };
         let first = reader.query(&vault, &request).unwrap();
         assert_eq!(first.rows.len(), 1);
@@ -8577,6 +8585,7 @@ mod tests {
                     cursor: None,
                     page_size: 10,
                     today: "2026-12-07".into(),
+                    note: None,
                 },
             )
             .unwrap();
@@ -8720,6 +8729,7 @@ mod tests {
                     cursor: None,
                     page_size: 20,
                     today: "2026-12-07".into(),
+                    note: None,
                 },
             )
             .unwrap();
@@ -8863,6 +8873,7 @@ mod tests {
                     cursor: None,
                     page_size: 10,
                     today: "2026-12-08".into(),
+                    note: None,
                 },
             )
             .unwrap();
@@ -8945,6 +8956,7 @@ mod tests {
                     cursor: None,
                     page_size: 10,
                     today: "2026-12-07".into(),
+                    note: None,
                 },
             )
             .unwrap();
@@ -8999,6 +9011,7 @@ mod tests {
                     cursor: None,
                     page_size: 10,
                     today: "2026-12-07".into(),
+                    note: None,
                 },
             )
             .unwrap();
@@ -9064,6 +9077,7 @@ mod tests {
                     cursor: None,
                     page_size: 10,
                     today: "2026-12-07".into(),
+                    note: None,
                 },
             )
             .unwrap();
@@ -9131,6 +9145,7 @@ mod tests {
                     cursor: None,
                     page_size: 10,
                     today: "2026-12-07".into(),
+                    note: None,
                 },
             )
             .unwrap();
@@ -9274,6 +9289,7 @@ mod tests {
                     cursor: None,
                     page_size: 10,
                     today: "2026-12-07".into(),
+                    note: None,
                 },
             )
             .unwrap();
@@ -9965,6 +9981,7 @@ mod tests {
                     cursor: None,
                     page_size: 10,
                     today: "2026-12-07".into(),
+                    note: None,
                 },
             )
             .unwrap();
@@ -10111,6 +10128,7 @@ mod tests {
                     cursor: None,
                     page_size: 100,
                     today: "2026-12-09".into(),
+                    note: None,
                 },
             )
             .unwrap();
@@ -10177,6 +10195,7 @@ mod tests {
                     cursor: None,
                     page_size: 10,
                     today: "2026-12-07".into(),
+                    note: None,
                 },
             )
             .unwrap();
