@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://goober-vault.invalid/spec/schemas/predicates.schema.json",
+  "title": "Predicates",
+  "description": "The .notes-app/predicates.json file (6.1, D117): predicate name to its definition.",
+  "type": "object",
+  "additionalProperties": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "inverse": {
+        "type": "string",
+        "minLength": 1
+      },
+      "symmetric": {
+        "type": "boolean"
+      },
+      "transitive": {
+        "type": "boolean"
+      },
+      "max_depth": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 32
+      },
+      "acyclic": {
+        "type": "boolean"
+      },
+      "cardinality": {
+        "enum": [
+          "one",
+          "many"
+        ]
+      },
+      "inherits": {
+        "type": "boolean"
+      },
+      "domain": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "range": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "promote": {
+        "type": "array",
+        "items": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": [
+                "where"
+              ],
+              "properties": {
+                "where": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "A Stage 3 formula expression."
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": [
+                "heading"
+              ],
+              "properties": {
+                "heading": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        }
+      }
+    }
+  }
+}

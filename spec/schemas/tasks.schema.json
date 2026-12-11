@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://goober-vault.invalid/spec/schemas/tasks.schema.json",
+  "title": "Task statuses",
+  "description": "The .notes-app/tasks.json file (D15, D53, D117).",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": [
+      "char",
+      "label",
+      "counts"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "char": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1,
+        "pattern": "^(?: |[^\\s\\u0000-\\u001f\\u007f-\\u009f])$",
+        "description": "One printable character; a plain space is allowed."
+      },
+      "label": {
+        "type": "string"
+      },
+      "counts": {
+        "enum": [
+          "open",
+          "complete",
+          "excluded"
+        ]
+      }
+    }
+  }
+}

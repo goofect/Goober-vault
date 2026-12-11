@@ -1,0 +1,463 @@
+//! D117: every declared file format has a JSON Schema in `spec/schemas/`. These tests check
+//! each schema against the JSON Schema meta-schema, validate every Appendix B example and
+//! every fixture in `spec/fixtures/<kind>/` against its schema, and load the Appendix B
+//! examples with the real parsers, so an example, a fixture, a schema, and a parser cannot
+//! drift apart. Rule files are TOML and are checked after conversion to JSON.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+/// The schema kinds D117 names. Each maps to `spec/schemas/<kind>.schema.json`.
+const KINDS: &[&str] = &[
+    "schema-annotations",
+    "predicates",
+    "tasks",
+    "rules",
+    "views",
+    "layouts",
+    "keymap",
+    "migrations",
+    "contexts",
+    "theme-bindings",
+    "vault",
+    "sync",
+];
+
+/// Kinds with no Appendix B example; they are covered by fixtures only.
+const FIXTURE_ONLY: &[&str] = &["vault", "sync"];
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn load_schema(kind: &str) -> Value {
+    let path = repo_root().join(format!("spec/schemas/{kind}.schema.json"));
+    let text = fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path:?}: {error}"));
+    serde_json::from_str(&text).unwrap_or_else(|error| panic!("{path:?}: {error}"))
+}
+
+fn validator(kind: &str) -> jsonschema::Validator {
+    jsonschema::validator_for(&load_schema(kind))
+        .unwrap_or_else(|error| panic!("{kind}.schema.json does not compile: {error}"))
+}
+
+fn errors(kind: &str, document: &Value) -> Vec<String> {
+    validator(kind)
+        .iter_errors(document)
+        .map(|error| format!("{} at {}", error, error.instance_path()))
+        .collect()
+}
+
+/// Which schema a declared path uses, `Some("")` for formats checked elsewhere (theme tokens
+/// use the external DTCG schema), or `None` for a path this test does not know.
+fn kind_for(path: &str) -> Option<&'static str> {
+    let path = path.strip_prefix(".notes-app/")?;
+    let (folder, file) = path.rsplit_once('/').unwrap_or(("", path));
+    Some(match (folder, file) {
+        ("schemas", file) if file.ends_with(".schema.json") => "schema-annotations",
+        ("rules", file) if file.ends_with(".toml") => "rules",
+        ("themes", file) if file.ends_with(".tokens.json") => "",
+        ("themes", "bindings.json") => "theme-bindings",
+        ("views", file) if file.ends_with(".json") => "views",
+        ("layouts", file) if file.ends_with(".json") => "layouts",
+        ("migrations", file) if file.ends_with(".json") => "migrations",
+        ("contexts", file) if file.ends_with(".json") => "contexts",
+        ("", "predicates.json") => "predicates",
+        ("", "keymap.json") => "keymap",
+        ("", "tasks.json") => "tasks",
+        ("", "vault.json") => "vault",
+        _ => return None,
+    })
+}
+
+fn parse(path: &str, text: &str) -> Value {
+    if path.ends_with(".toml") {
+        let value: toml::Value =
+            toml::from_str(text).unwrap_or_else(|error| panic!("{path}: {error}"));
+        serde_json::to_value(value).expect("TOML converts to JSON")
+    } else {
+        serde_json::from_str(text).unwrap_or_else(|error| panic!("{path}: {error}"))
+    }
+}
+
+/// An Appendix B code block and the `.notes-app/` path named just before it.
+struct Example {
+    path: String,
+    text: String,
+}
+
+fn appendix_b_examples() -> Vec<Example> {
+    let roadmap = fs::read_to_string(repo_root().join("docs/implementation-roadmap.md"))
+        .expect("the roadmap is readable");
+    let start = roadmap.find("\n## Appendix B").expect("Appendix B exists");
+    let end = roadmap[start..]
+        .find("\n## Appendix C")
+        .map_or(roadmap.len(), |offset| start + offset);
+    let mut examples = Vec::new();
+    let mut path: Option<String> = None;
+    let mut block: Option<String> = None;
+    for line in roadmap[start..end].lines() {
+        if let Some(text) = block.as_mut() {
+            if line.starts_with("```") {
+                let path = path
+                    .take()
+                    .expect("every Appendix B block names its file first");
+                examples.push(Example {
+                    path,
+                    text: block.take().unwrap_or_default(),
+                });
+            } else {
+                text.push_str(line);
+                text.push('\n');
+            }
+            continue;
+        }
+        if line.starts_with("```") {
+            block = Some(String::new());
+            continue;
+        }
+        // A heading such as "### Visual rules (`.notes-app/rules/10-status.toml`)" or a line
+        // that opens with "`.notes-app/views/board-by-status.json`" names the next block's file.
+        if let Some(found) = line
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .find(|part| part.starts_with(".notes-app/"))
+            && (line.starts_with('#') || line.starts_with('`'))
+        {
+            path = Some(found.to_string());
+        }
+    }
+    examples
+}
+
+fn fixtures(kind: &str) -> Vec<(PathBuf, Value)> {
+    let directory = repo_root().join(format!("spec/fixtures/{kind}"));
+    let Ok(entries) = fs::read_dir(&directory) else {
+        return Vec::new();
+    };
+    let mut paths = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.is_file())
+        .collect::<Vec<_>>();
+    paths.sort();
+    paths
+        .into_iter()
+        .map(|path| {
+            let text = fs::read_to_string(&path).expect("fixture is readable");
+            let value = parse(&path.to_string_lossy(), &text);
+            (path, value)
+        })
+        .collect()
+}
+
+#[test]
+fn every_declared_format_has_a_schema_that_meets_the_meta_schema() {
+    for kind in KINDS {
+        let schema = load_schema(kind);
+        if let Err(error) = jsonschema::meta::validate(&schema) {
+            panic!("{kind}.schema.json is not a valid JSON Schema: {error}");
+        }
+        assert_eq!(
+            schema["$schema"], "https://json-schema.org/draft/2020-12/schema",
+            "{kind}.schema.json uses draft 2020-12"
+        );
+        validator(kind);
+    }
+    let mut on_disk = fs::read_dir(repo_root().join("spec/schemas"))
+        .expect("spec/schemas exists")
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.strip_suffix(".schema.json"))
+                .map(str::to_string)
+        })
+        .collect::<Vec<_>>();
+    on_disk.sort();
+    let mut expected = KINDS
+        .iter()
+        .map(|kind| kind.to_string())
+        .collect::<Vec<_>>();
+    expected.sort();
+    assert_eq!(
+        on_disk, expected,
+        "spec/schemas holds exactly the D117 kinds"
+    );
+}
+
+#[test]
+fn every_appendix_b_example_validates_against_its_schema() {
+    let examples = appendix_b_examples();
+    assert!(
+        examples.len() >= 14,
+        "found {} Appendix B examples",
+        examples.len()
+    );
+    let mut covered = Vec::new();
+    for example in &examples {
+        let kind = kind_for(&example.path).unwrap_or_else(|| {
+            panic!(
+                "Appendix B example {} has no schema kind; add one to spec/schemas (D117)",
+                example.path
+            )
+        });
+        if kind.is_empty() {
+            continue;
+        }
+        let document = parse(&example.path, &example.text);
+        let problems = errors(kind, &document);
+        assert!(
+            problems.is_empty(),
+            "{} does not match {kind}.schema.json:\n{}",
+            example.path,
+            problems.join("\n")
+        );
+        covered.push(kind);
+    }
+    for kind in KINDS {
+        if !FIXTURE_ONLY.contains(kind) {
+            assert!(
+                covered.contains(kind),
+                "no Appendix B example covers {kind}"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_fixture_validates_against_its_schema() {
+    for kind in KINDS {
+        let found = fixtures(kind);
+        if FIXTURE_ONLY.contains(kind) {
+            assert!(
+                !found.is_empty(),
+                "spec/fixtures/{kind} needs at least one fixture"
+            );
+        }
+        for (path, document) in found {
+            let problems = errors(kind, &document);
+            assert!(
+                problems.is_empty(),
+                "{path:?} does not match {kind}.schema.json:\n{}",
+                problems.join("\n")
+            );
+        }
+    }
+}
+
+#[test]
+fn schemas_reject_the_shapes_the_parsers_reject() {
+    let cases: &[(&str, Value)] = &[
+        (
+            "tasks",
+            serde_json::json!([{ "char": "xx", "label": "Two", "counts": "open" }]),
+        ),
+        (
+            "tasks",
+            serde_json::json!([{ "char": "x", "label": "Done", "counts": "finished" }]),
+        ),
+        (
+            "tasks",
+            serde_json::json!([{ "char": "\t", "label": "Tab", "counts": "open" }]),
+        ),
+        (
+            "rules",
+            serde_json::json!({ "rule": [{ "id": "a", "when": "1 == 1", "set": { "class": "x" } }] }),
+        ),
+        (
+            "rules",
+            serde_json::json!({ "rule": [{ "id": "a", "when": "1 == 1", "set": { "data-a--b": "x" } }] }),
+        ),
+        (
+            "rules",
+            serde_json::json!({ "rule": [{ "id": "a", "when": "1 == 1", "set": { "data-a": "x" }, "colour": "red" }] }),
+        ),
+        (
+            "rules",
+            serde_json::json!({ "rule": [{ "id": "a", "when": "1 == 1", "set": { "data-a": "x" }, "targets": ["page"] }] }),
+        ),
+        (
+            "keymap",
+            serde_json::json!([{ "key": "Mod+p", "command": "palette.open" }]),
+        ),
+        (
+            "keymap",
+            serde_json::json!([{ "key": "Mod-p", "command": "" }]),
+        ),
+        (
+            "keymap",
+            serde_json::json!([{ "key": "Mod-p", "command": "palette.open", "when": "sidebar" }]),
+        ),
+        (
+            "predicates",
+            serde_json::json!({ "based_on": { "max_depth": 33 } }),
+        ),
+        (
+            "predicates",
+            serde_json::json!({ "parent": { "cardinality": "two" } }),
+        ),
+        (
+            "views",
+            serde_json::json!({ "id": "t", "name": "T", "kind": "tree", "source": "focus" }),
+        ),
+        (
+            "views",
+            serde_json::json!({ "id": "b", "name": "B", "kind": "board", "source": "notes" }),
+        ),
+        (
+            "views",
+            serde_json::json!({ "id": "l", "name": "L", "kind": "list", "source": { "links_to": "focus", "links_from": "focus" } }),
+        ),
+        ("vault", serde_json::json!({ "vault_id": "has space" })),
+        ("sync", serde_json::json!({ "index_folder": "/tmp" })),
+        (
+            "layouts",
+            serde_json::json!({ "format": 1, "id": "x", "root": { "id": "r", "type": "split", "direction": "diagonal", "children": [] } }),
+        ),
+    ];
+    for (kind, document) in cases {
+        assert!(
+            !errors(kind, document).is_empty(),
+            "{kind}.schema.json accepted {document}"
+        );
+    }
+}
+
+/// Writes every Appendix B example into a vault at its own path and loads it with the parsers
+/// that exist, so an example the schema accepts but a parser rejects is caught here.
+#[test]
+fn the_appendix_b_examples_load_with_the_real_parsers() {
+    let vault = tempfile::tempdir().expect("temp vault");
+    let root = vault.path();
+    for example in appendix_b_examples() {
+        let path = root.join(&example.path);
+        fs::create_dir_all(path.parent().expect("example path has a folder")).unwrap();
+        fs::write(&path, &example.text).unwrap();
+    }
+
+    let tasks = crate::metadata::TaskStatusMap::load(root);
+    assert!(tasks.diagnostics().is_empty(), "{:?}", tasks.diagnostics());
+    assert!(!tasks.counts(' ') || tasks.classify(' ').is_some());
+    assert_eq!(tasks.definitions().len(), 4, "the space status loads");
+
+    let predicates = crate::predicates::PredicateRegistry::load(root).expect("predicates load");
+    // Info diagnostics, such as the deferred inheritance axis on `inherits`, are expected.
+    assert!(
+        predicates
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code.ends_with("_info")),
+        "{:?}",
+        predicates.diagnostics
+    );
+
+    let views = crate::views::SavedViewRegistry::load(root);
+    assert!(views.diagnostics.is_empty(), "{:?}", views.diagnostics);
+    assert_eq!(views.views.len(), 2);
+
+    let layouts = crate::layouts::LayoutRegistry::load(root);
+    assert!(layouts.diagnostics.is_empty(), "{:?}", layouts.diagnostics);
+    assert_eq!(layouts.layouts.len(), 2);
+    for layout in &layouts.layouts {
+        assert!(layout.diagnostics.is_empty(), "{:?}", layout.diagnostics);
+    }
+
+    let keymap = crate::keymap::KeymapFile::load(root);
+    assert!(keymap.diagnostics.is_empty(), "{:?}", keymap.diagnostics);
+    assert_eq!(keymap.bindings.len(), 3);
+
+    let schemas = crate::metadata::SchemaRegistry::load(root).expect("schemas load");
+    assert!(
+        schemas
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "invalid_schema"),
+        "{:?}",
+        schemas.diagnostics
+    );
+    // `extends` sits inside `x-notes` in the entry example (5.2), so entry inherits item.
+    let entry = [crate::metadata::ExtractedProperty {
+        block_id: None,
+        block_ordinal: None,
+        key: "type".into(),
+        origin: crate::metadata::PropertyOrigin::Frontmatter,
+        value_type: crate::metadata::PropertyType::Text,
+        value: Value::String("entry".into()),
+        value_span: None,
+        remove_span: crate::metadata::ByteSpan { start: 0, end: 0 },
+        conflicted: false,
+    }];
+    let resolved = schemas.resolve("Entries/a.md", &entry);
+    assert!(
+        resolved.matched.iter().any(|id| id == "item"),
+        "entry should bring item with it: {:?}",
+        resolved.matched
+    );
+    assert_eq!(resolved.field_sources["rating"], "item");
+
+    let rules = crate::rules::RuleRegistry::load(root);
+    assert_eq!(rules.rules.len(), 4, "{:?}", rules.diagnostics);
+}
+
+/// Loads the fixtures with the parsers that read them, so a fixture both sides accept.
+#[test]
+fn the_fixtures_load_with_the_real_parsers() {
+    for (path, _) in fixtures("sync") {
+        let app_data = tempfile::tempdir().expect("temp app data");
+        fs::copy(&path, app_data.path().join("sync.json")).unwrap();
+        let settings = crate::storage::SyncSettings::load(app_data.path());
+        assert!(
+            settings.problems.is_empty(),
+            "{path:?}: {:?}",
+            settings.problems
+        );
+    }
+    for (path, _) in fixtures("keymap") {
+        let keymap = crate::keymap::KeymapFile::parse(&fs::read(&path).unwrap());
+        assert!(
+            keymap.diagnostics.is_empty(),
+            "{path:?}: {:?}",
+            keymap.diagnostics
+        );
+    }
+    for (path, _) in fixtures("tasks") {
+        let vault = tempfile::tempdir().expect("temp vault");
+        fs::create_dir_all(vault.path().join(".notes-app")).unwrap();
+        fs::copy(&path, vault.path().join(".notes-app/tasks.json")).unwrap();
+        let tasks = crate::metadata::TaskStatusMap::load(vault.path());
+        assert!(
+            tasks.diagnostics().iter().all(|d| d.contains("repeats")),
+            "{path:?}: {:?}",
+            tasks.diagnostics()
+        );
+    }
+    for (path, _) in fixtures("vault") {
+        let vault = tempfile::tempdir().expect("temp vault");
+        fs::create_dir_all(vault.path().join(".notes-app")).unwrap();
+        fs::copy(&path, vault.path().join(".notes-app/vault.json")).unwrap();
+        let id = crate::identity::read_vault_id(vault.path()).expect("vault.json reads");
+        assert!(id.is_some(), "{path:?} has a usable vault ID");
+    }
+    for (path, _) in fixtures("rules") {
+        let vault = tempfile::tempdir().expect("temp vault");
+        fs::create_dir_all(vault.path().join(".notes-app/rules")).unwrap();
+        let name = path.file_name().unwrap();
+        fs::copy(&path, vault.path().join(".notes-app/rules").join(name)).unwrap();
+        let rules = crate::rules::RuleRegistry::load(vault.path());
+        assert!(
+            rules.diagnostics.is_empty(),
+            "{path:?}: {:?}",
+            rules.diagnostics
+        );
+        let derived = crate::derivations::DerivationRegistry::load(vault.path());
+        assert!(
+            derived.diagnostics.is_empty(),
+            "{path:?}: {:?}",
+            derived.diagnostics
+        );
+    }
+}

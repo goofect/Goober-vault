@@ -1,0 +1,306 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://goober-vault.invalid/spec/schemas/views.schema.json",
+  "title": "Saved view",
+  "description": "A .notes-app/views/*.json file (D117). The ID matches the file name.",
+  "type": "object",
+  "required": [
+    "id",
+    "name",
+    "kind",
+    "source"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+      "not": {
+        "enum": [
+          ".",
+          ".."
+        ]
+      }
+    },
+    "name": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "kind": {
+      "enum": [
+        "table",
+        "list",
+        "board",
+        "tree",
+        "graph"
+      ]
+    },
+    "source": {
+      "oneOf": [
+        {
+          "enum": [
+            "focus",
+            "notes",
+            "blocks"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "scope": {
+              "enum": [
+                "notes",
+                "blocks"
+              ]
+            },
+            "schema": {
+              "type": "string"
+            },
+            "folder": {
+              "type": "string"
+            },
+            "tag": {
+              "type": "string"
+            },
+            "links_to": {
+              "const": "focus"
+            },
+            "links_from": {
+              "const": "focus"
+            },
+            "where": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A Stage 3 formula expression."
+            }
+          },
+          "anyOf": [
+            {
+              "required": [
+                "schema"
+              ]
+            },
+            {
+              "required": [
+                "folder"
+              ]
+            },
+            {
+              "required": [
+                "tag"
+              ]
+            },
+            {
+              "required": [
+                "links_to"
+              ]
+            },
+            {
+              "required": [
+                "links_from"
+              ]
+            },
+            {
+              "required": [
+                "where"
+              ]
+            }
+          ],
+          "not": {
+            "required": [
+              "links_to",
+              "links_from"
+            ]
+          }
+        }
+      ]
+    },
+    "fields": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "oneOf": [
+          {
+            "type": "string",
+            "minLength": 1
+          },
+          {
+            "type": "object",
+            "required": [
+              "file"
+            ],
+            "properties": {
+              "file": {
+                "enum": [
+                  "name",
+                  "path",
+                  "modified"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "sort": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "required": [
+          "field",
+          "dir"
+        ],
+        "properties": {
+          "field": {
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "enum": [
+                      "name",
+                      "path",
+                      "modified"
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            ]
+          },
+          "dir": {
+            "enum": [
+              "asc",
+              "desc"
+            ]
+          }
+        }
+      }
+    },
+    "group_by": {
+      "type": "string"
+    },
+    "column_field": {
+      "type": "string"
+    },
+    "tree": {
+      "type": "object",
+      "required": [
+        "predicate",
+        "direction",
+        "depth"
+      ],
+      "properties": {
+        "predicate": {
+          "type": "string",
+          "minLength": 1
+        },
+        "direction": {
+          "enum": [
+            "up",
+            "down",
+            "any"
+          ]
+        },
+        "depth": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32
+        }
+      }
+    },
+    "edge_predicates": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "string"
+      }
+    },
+    "rules": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "string"
+      }
+    },
+    "on_drop": {
+      "type": "object",
+      "required": [
+        "set"
+      ],
+      "properties": {
+        "set": {
+          "type": "string"
+        }
+      }
+    },
+    "on_connect": {
+      "type": "object",
+      "properties": {
+        "predicate": {
+          "type": "string"
+        },
+        "prompt_predicates": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "tree"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "tree"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "tree"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "board"
+          }
+        }
+      },
+      "then": {
+        "anyOf": [
+          {
+            "required": [
+              "group_by"
+            ]
+          },
+          {
+            "required": [
+              "column_field"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
