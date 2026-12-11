@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
-use serde::de::{MapAccess, Visitor};
+use serde::de::{SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
@@ -36,14 +36,14 @@ pub struct KeymapDiagnostic {
 }
 
 #[derive(Debug)]
-struct OrderedBindings(Vec<(String, Value)>);
+struct OrderedBindings(Vec<Value>);
 
 impl<'de> Deserialize<'de> for OrderedBindings {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
     {
-        deserializer.deserialize_map(OrderedBindingsVisitor)
+        deserializer.deserialize_seq(OrderedBindingsVisitor)
     }
 }
 
@@ -53,16 +53,16 @@ impl<'de> Visitor<'de> for OrderedBindingsVisitor {
     type Value = OrderedBindings;
 
     fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("a JSON object mapping key chords to command IDs")
+        formatter.write_str("a JSON array of keymap bindings")
     }
 
-    fn visit_map<A>(self, mut object: A) -> Result<Self::Value, A::Error>
+    fn visit_seq<A>(self, mut array: A) -> Result<Self::Value, A::Error>
     where
-        A: MapAccess<'de>,
+        A: SeqAccess<'de>,
     {
         let mut bindings = Vec::new();
-        while let Some(chord) = object.next_key::<String>()? {
-            bindings.push((chord, object.next_value::<Value>()?));
+        while let Some(binding) = array.next_element::<Value>()? {
+            bindings.push(binding);
         }
         Ok(OrderedBindings(bindings))
     }
@@ -109,7 +109,7 @@ impl KeymapFile {
         }
     }
 
-    /// Parses an ordered keymap object. Invalid entries are diagnostics and do not
+    /// Parses an ordered keymap array. Invalid entries are diagnostics and do not
     /// prevent valid neighboring bindings from being returned.
     pub fn parse(bytes: &[u8]) -> Self {
         let parsed = match serde_json::from_slice::<OrderedBindings>(bytes) {
@@ -128,25 +128,36 @@ impl KeymapFile {
 
         let mut result = Self::default();
         let mut seen = HashSet::new();
-        for (source_chord, value) in parsed.0 {
-            let path = format!("/{}", pointer_escape(&source_chord));
-            let chord = match normalize_chord(&source_chord) {
-                Ok(chord) => chord,
+        for (index, value) in parsed.0.into_iter().enumerate() {
+            let path = format!("/{index}");
+            let (source_key, command, source_when) = match binding_value(value) {
+                Ok(value) => value,
                 Err(message) => {
                     result.diagnostics.push(KeymapDiagnostic {
                         path,
+                        code: "keymap_binding_invalid".into(),
+                        message,
+                    });
+                    continue;
+                }
+            };
+            let chord = match normalize_chord(&source_key) {
+                Ok(chord) => chord,
+                Err(message) => {
+                    result.diagnostics.push(KeymapDiagnostic {
+                        path: format!("{path}/key"),
                         code: "keymap_chord_invalid".into(),
                         message,
                     });
                     continue;
                 }
             };
-            let (command, when) = match binding_value(value) {
-                Ok(value) => value,
+            let when = match normalize_when(source_when.as_deref()) {
+                Ok(when) => when,
                 Err(message) => {
                     result.diagnostics.push(KeymapDiagnostic {
-                        path,
-                        code: "keymap_binding_invalid".into(),
+                        path: format!("{path}/when"),
+                        code: "keymap_when_invalid".into(),
                         message,
                     });
                     continue;
@@ -182,50 +193,51 @@ fn file_diagnostic(code: &str, message: &str) -> KeymapFile {
     }
 }
 
-fn binding_value(value: Value) -> Result<(String, Option<String>), String> {
-    let (command, when) = match value {
-        Value::String(command) => (command, None),
-        Value::Object(object) => {
-            let command = object
-                .get("command")
-                .and_then(Value::as_str)
-                .ok_or_else(|| "A binding object needs a string command ID.".to_string())?;
-            let when = match object.get("when") {
-                None => None,
-                Some(Value::String(when)) if !when.trim().is_empty() => Some(when.clone()),
-                Some(_) => {
-                    return Err("A binding when condition must be a non-empty string.".into());
-                }
-            };
-            (command.to_string(), when)
-        }
-        _ => return Err("A binding must be a command ID or a binding object.".into()),
+fn binding_value(value: Value) -> Result<(String, String, Option<String>), String> {
+    let Value::Object(object) = value else {
+        return Err("A keymap array entry must be an object.".into());
     };
-    if command.trim().is_empty() {
-        return Err("A binding command ID cannot be empty.".into());
-    }
-    Ok((command, when))
+    let key = object
+        .get("key")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "A binding needs a string key chord.".to_string())?;
+    let command = object
+        .get("command")
+        .and_then(Value::as_str)
+        .filter(|command| !command.trim().is_empty())
+        .ok_or_else(|| "A binding needs a non-empty command ID.".to_string())?;
+    let when = match object.get("when") {
+        None => None,
+        Some(Value::String(when)) => Some(when.clone()),
+        Some(_) => return Err("A binding when condition must be a string.".into()),
+    };
+    Ok((key.to_string(), command.to_string(), when))
 }
 
 fn normalize_chord(chord: &str) -> Result<String, String> {
-    let parts: Vec<_> = chord.split('+').map(str::trim).collect();
-    let Some(key) = parts.last() else {
-        return Err("A key chord cannot be empty.".into());
-    };
-    let key = key.to_ascii_lowercase();
-    if key.is_empty() || matches!(key.as_str(), "mod" | "shift" | "alt") {
-        return Err("A key chord needs a non-modifier key.".into());
+    let mut remaining = chord.trim();
+    if remaining.is_empty() || remaining.contains('+') {
+        return Err("Key chords use hyphens between modifiers and the key.".into());
     }
 
     let mut modifiers = HashSet::new();
-    for modifier in &parts[..parts.len() - 1] {
-        let modifier = modifier.to_ascii_lowercase();
+    loop {
+        let Some((prefix, suffix)) = remaining.split_once('-') else {
+            break;
+        };
+        let modifier = prefix.trim().to_ascii_lowercase();
         if !matches!(modifier.as_str(), "mod" | "shift" | "alt") {
-            return Err(format!("Unsupported key chord modifier '{modifier}'."));
+            break;
         }
         if !modifiers.insert(modifier.clone()) {
             return Err(format!("Key chord modifier '{modifier}' is repeated."));
         }
+        remaining = suffix;
+    }
+
+    let key = remaining.trim().to_lowercase();
+    if key.is_empty() || matches!(key.as_str(), "mod" | "shift" | "alt") {
+        return Err("A key chord needs a non-modifier key.".into());
     }
 
     let mut normalized = Vec::new();
@@ -238,8 +250,41 @@ fn normalize_chord(chord: &str) -> Result<String, String> {
     Ok(normalized.join("+"))
 }
 
-fn pointer_escape(value: &str) -> String {
-    value.replace('~', "~0").replace('/', "~1")
+fn normalize_when(when: Option<&str>) -> Result<Option<String>, String> {
+    let Some(when) = when else {
+        return Ok(None);
+    };
+    if when.trim().is_empty() {
+        return Err("A when condition cannot be empty.".into());
+    }
+
+    let mut conditions = Vec::new();
+    for condition in when.split("&&") {
+        let condition = condition.trim();
+        if condition.is_empty() {
+            return Err("A when conjunction cannot contain an empty condition.".into());
+        }
+        if condition == "global" {
+            continue;
+        }
+        if matches!(condition, "editor" | "modal" | "palette") {
+            conditions.push(condition.to_string());
+        } else if let Some(kind) = condition.strip_prefix("panel:") {
+            if kind.is_empty() {
+                return Err("A panel condition needs a non-empty kind.".into());
+            }
+            conditions.push(format!("panel:{kind}"));
+        } else {
+            return Err(format!("Unsupported keymap condition '{condition}'."));
+        }
+    }
+    conditions.sort();
+    conditions.dedup();
+    if conditions.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(conditions.join(" && ")))
+    }
 }
 
 #[cfg(test)]
@@ -249,7 +294,7 @@ mod tests {
     #[test]
     fn parses_bindings_in_source_order_and_keeps_when_contexts() {
         let keymap = KeymapFile::parse(
-            br#"{"mod+p":"command-a","mod+enter":{"command":"command-b","when":"editor"}}"#,
+            br#"[{"key":"Mod-p","command":"command-a"},{"key":"Mod-Enter","command":"command-b","when":"editor"}]"#,
         );
 
         assert_eq!(keymap.diagnostics, []);
@@ -273,7 +318,7 @@ mod tests {
     #[test]
     fn normalizes_modifier_order_and_reports_same_context_chord_conflicts() {
         let keymap = KeymapFile::parse(
-            br#"{"mod+shift+p":"command-a","SHIFT+MOD+P":"command-b","mod+p":{"command":"command-c","when":"editor"}}"#,
+            br#"[{"key":"Mod-Shift-p","command":"command-a"},{"key":"Shift-Mod-P","command":"command-b"},{"key":"Mod-p","command":"command-c","when":"editor"}]"#,
         );
 
         assert_eq!(keymap.bindings.len(), 3);
@@ -291,9 +336,50 @@ mod tests {
     }
 
     #[test]
+    fn parses_panel_kind_conditions_and_conjunctions_without_normalizing_kind_names() {
+        let keymap = KeymapFile::parse(
+            br#"[{"key":"Mod-b","command":"command-a","when":"panel:Item && editor"},{"key":"f","command":"command-b","when":"panel:unregistered"}]"#,
+        );
+
+        assert!(keymap.diagnostics.is_empty());
+        assert_eq!(keymap.bindings[0].chord, "mod+b");
+        assert_eq!(
+            keymap.bindings[0].when.as_deref(),
+            Some("editor && panel:Item")
+        );
+        assert_eq!(
+            keymap.bindings[1].when.as_deref(),
+            Some("panel:unregistered")
+        );
+    }
+
+    #[test]
+    fn normalizes_global_and_accepts_modal_and_palette_contexts() {
+        let keymap = KeymapFile::parse(
+            br#"[{"key":"Mod-a","command":"command-a","when":"global"},{"key":"Mod-b","command":"command-b","when":"modal"},{"key":"Mod-c","command":"command-c","when":"palette"}]"#,
+        );
+
+        assert!(keymap.diagnostics.is_empty());
+        assert_eq!(keymap.bindings[0].when, None);
+        assert_eq!(keymap.bindings[1].when.as_deref(), Some("modal"));
+        assert_eq!(keymap.bindings[2].when.as_deref(), Some("palette"));
+    }
+
+    #[test]
+    fn rejects_an_empty_panel_kind_and_keeps_later_entries() {
+        let keymap = KeymapFile::parse(
+            br#"[{"key":"Mod-b","command":"command-a","when":"panel:"},{"key":"f","command":"command-b"}]"#,
+        );
+
+        assert_eq!(keymap.bindings.len(), 1);
+        assert_eq!(keymap.bindings[0].command, "command-b");
+        assert_eq!(keymap.diagnostics[0].code, "keymap_when_invalid");
+    }
+
+    #[test]
     fn invalid_bindings_are_diagnostics_without_dropping_valid_neighbors() {
         let keymap = KeymapFile::parse(
-            br#"{"mod+":"command-a","alt+x":{"command":"","when":true},"F2":"command-c"}"#,
+            br#"[{"key":"Mod-","command":"command-a"},{"key":"Alt-x","command":"","when":true},{"key":"F2","command":"command-c"}]"#,
         );
 
         assert_eq!(keymap.bindings.len(), 1);
@@ -314,7 +400,7 @@ mod tests {
 
     #[test]
     fn malformed_keymap_json_produces_a_non_blocking_diagnostic() {
-        let keymap = KeymapFile::parse(br#"["mod+p","command-a"]"#);
+        let keymap = KeymapFile::parse(br#"["#);
 
         assert!(keymap.bindings.is_empty());
         assert_eq!(keymap.diagnostics.len(), 1);
@@ -328,7 +414,11 @@ mod tests {
 
         let app_data = root.path().join(".notes-app");
         std::fs::create_dir(&app_data).unwrap();
-        std::fs::write(app_data.join("keymap.json"), r#"{"mod+p":"command-a"}"#).unwrap();
+        std::fs::write(
+            app_data.join("keymap.json"),
+            r#"[{"key":"Mod-p","command":"command-a"}]"#,
+        )
+        .unwrap();
         let loaded = KeymapFile::load(root.path());
         assert_eq!(loaded.bindings.len(), 1);
         assert_eq!(loaded.bindings[0].command, "command-a");
