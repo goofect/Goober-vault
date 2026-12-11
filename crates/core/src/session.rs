@@ -6314,7 +6314,11 @@ mod tests {
         fs::create_dir_all(&app_data).unwrap();
         let path = app_data.join("keymap.json");
         let write = |command: &str| {
-            fs::write(&path, format!(r#"{{"mod+p":"{command}"}}"#)).unwrap();
+            fs::write(
+                &path,
+                format!(r#"[{{"key":"Mod-p","command":"{command}"}}]"#),
+            )
+            .unwrap();
         };
         write("command-a");
         let (_index_dir, session, events) = open(&dir);
