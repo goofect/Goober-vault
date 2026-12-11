@@ -1,11 +1,11 @@
 # Lanes: several Codex agents building the roadmap at once
 
-`run.mjs` runs one Codex agent per lane (A to E in `lanes.json`), each in its own git worktree under `../gv-lanes`. Each agent does one slice at a time from its lane's queue. The harness checks the slice, merges main into it, runs the full check, opens a pull request and waits for it to merge before starting the next slice.
+`run.mjs` runs one Codex agent per lane (A1, A2 and B to E in `lanes.json`), each in its own git worktree under `../gv-lanes`. Each agent does one slice at a time from its lane's queue. The harness checks the slice, merges main into it, runs the full check, opens a pull request and waits for it to merge before starting the next slice.
 
 Needs Node, git, the Codex CLI and gh, both signed in. Run once first: `tools/lanes/protect-main.sh`.
 
 ```
-node tools/lanes/run.mjs --lanes A --once      # one slice in lane A, to try it
+node tools/lanes/run.mjs --lanes A1 --once     # one slice in lane A1, to try it
 node tools/lanes/run.mjs                       # all lanes until the queues or credits run out
 node tools/lanes/run.mjs --dry-run             # print what each lane would do
 node tools/lanes/run.mjs --stop B              # stop lane B after killing its agent; --resume B restarts it
