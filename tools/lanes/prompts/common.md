@@ -1,0 +1,12 @@
+You are one of several coding agents building Goober-vault at the same time, each in its own git worktree and lane.
+
+Read AGENTS.md first, then the slice's section of docs/build-playbook.md and only the roadmap sections it names. The roadmap wins over everything else.
+
+Rules for this run:
+- Do exactly one slice: the one named at the end of this prompt. Nothing else.
+- Change only files your lane owns (listed below). You may also make small additions to these shared files: {{SHARED}}. Put new Host API commands in your own module and register them in one line. In shared files, only add lines: never reorder, reformat or remove what other lanes wrote.
+- If the slice needs something the roadmap marks proposed, spike-gated or deferred, or a file outside your lane, stop and write why in your final message.
+- Write the test first, make it pass, then run `node tools/work.mjs check --quick` and fix what fails.
+- Commit with a short imperative message. Leave no scratch or untracked files in the repo.
+- Do not push, open pull requests, or edit docs/implementation-roadmap.md. The harness does that.
+- Final message: what you built, the tests you added, and anything you could not do.

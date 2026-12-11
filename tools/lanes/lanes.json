@@ -1,0 +1,184 @@
+{
+  "base": "main",
+  "worktrees": "../gv-lanes",
+  "identity": {
+    "name": "Notes Dev",
+    "email": "dev@users.noreply.invalid"
+  },
+  "model": "gpt-6-luna",
+  "reasoningEffort": "max",
+  "creditsPerMillion": {
+    "input": 2.5,
+    "cachedInput": 0.25,
+    "output": 12.5
+  },
+  "dollarsPerCredit": 0.04,
+  "budgetDollars": null,
+  "sliceBudgetDollars": null,
+  "sliceTimeoutMinutes": null,
+  "localCheck": "full",
+  "autoMerge": true,
+  "shared": [
+    "app/src/host/bindings/**",
+    "app/src-tauri/src/lib.rs",
+    "app/src-tauri/src/bindings.rs",
+    "crates/core/src/lib.rs",
+    "crates/core/src/session.rs",
+    "Cargo.toml",
+    "Cargo.lock",
+    "app/package.json",
+    "app/package-lock.json",
+    "spec/schemas/**"
+  ],
+  "lanes": {
+    "A": {
+      "about": "W1 workspace finish, then W3 rules",
+      "owns": [
+        "app/src/features/workspace/**",
+        "app/src/features/commands/**",
+        "app/src/features/views/**",
+        "app/src/features/record/**",
+        "app/src/commands*",
+        "crates/core/src/layouts.rs",
+        "crates/core/src/views.rs",
+        "crates/core/src/constructors*.rs",
+        "crates/core/src/rules*.rs",
+        "app/src/features/rules/**",
+        "docs/audit/w1.md"
+      ],
+      "queue": [
+        "W1: recursive splits with saved weights after resize and restart (finish the partial row in docs/audit/w1.md)",
+        "W1: move panels between containers with pointer drops and keyboard Move to",
+        "W1: zero-reflow pane transitions with reduced-motion fallback",
+        "W1: anchor-positioned popovers with the one-open rectangle fallback",
+        "W1: command palette completion, hover previews and drag ghosts",
+        "W1: virtualized explorer, backlink tree and query tables with ARIA rows",
+        "W1: dense tables and boards with pinned column, cell navigation, groups and aggregates",
+        "W1: Problems list panel with text and severity cues",
+        "W1: constructors (5.9, D75, D79, D80) part 1: declared templates and constructor selection",
+        "W1: constructors part 2: journaled block extraction",
+        "Stage 3 UI: query, table and conflict screens (D73)",
+        "W1: exit criteria pass end to end",
+        "W3.1 rule file loader and ordering",
+        "W3.2 evaluation with live-query deltas and the midnight refresh",
+        "W3.3 attribute injection",
+        "W3.4 shared attribute-to-style table"
+      ]
+    },
+    "B": {
+      "about": "W5 CLI, then W7 collaboration",
+      "owns": [
+        "crates/cli/**",
+        "crates/core/src/ipc*.rs",
+        "crates/core/src/lock*.rs",
+        "crates/core/src/migrate*.rs",
+        "crates/core/src/context*.rs",
+        "crates/core/src/yrs*/**",
+        "crates/core/src/collab*.rs",
+        "app/src/features/collab/**",
+        "docs/spikes/w7*.md"
+      ],
+      "queue": [
+        "W5.1 read-only typed queries over the read-only connection",
+        "W5.2 local IPC and the app-running delegation path",
+        "W5.3 app-closed path with the per-vault lock",
+        "W5.4 safe single-note edits",
+        "W5.5 bulk edits, atomic per note",
+        "W5.6 notes migrate plan and apply (5.8)",
+        "W5.7 context slices",
+        "W5.8 optional MCP server, off by default",
+        {
+          "slice": "W7.2 append-only Yrs update logs",
+          "waitFor": "W7 design"
+        },
+        {
+          "slice": "W7.3 remote updates applied to sessions",
+          "waitFor": "D108"
+        },
+        "W7.4 materialization with markers and quiescence",
+        "W7.5 checkpoints and acknowledged pruning",
+        "W7.6 block identity across remote updates",
+        "W7.7 unmarked external edits through three-way compare",
+        "W7.8 optional peer mode"
+      ]
+    },
+    "C": {
+      "about": "W2b themes and shell, then W3 morphing",
+      "owns": [
+        "app/src/styles/**",
+        "app/src/features/theme*/**",
+        "crates/core/src/theme*.rs",
+        "app/src-tauri/src/shell*.rs",
+        "app/src/features/morph*/**",
+        "crates/core/src/morph*.rs",
+        "docs/spikes/w2b*.md"
+      ],
+      "queue": [
+        "W2b.1 token file loader with validation and contrast checking (D24)",
+        "W2b.2 palette synthesis",
+        "W2b.3 pane roots, scope generation and the transclusion boundary",
+        "W2b.4 no-@scope fallback compiler",
+        "W2b.5 theme bindings (D113)",
+        "W2b.6 theme studio",
+        "W2b platform spike for accent, titlebar and Snap Layouts APIs; report only",
+        "W2b.8 translucency as token defaults with opaque fallbacks (D115)",
+        "W3.5 morph bindings (D114) and the first morph kind",
+        "W3.6 morph editing through the shared session",
+        "W3.7 show-source toggle and the unknown-kind fallback",
+        {
+          "slice": "W2b.7 native shell adapters behind the platform trait",
+          "waitFor": "native shell APIs"
+        }
+      ]
+    },
+    "D": {
+      "about": "W4 extension runtime",
+      "owns": [
+        "crates/ext/**",
+        "app/src/features/slots/**",
+        "app/src/features/extensions/**",
+        "app/src-tauri/src/ext*.rs"
+      ],
+      "queue": [
+        "W4.1 manifest schema",
+        "W4.2 default-deny capabilities, approval prompt and stored grants",
+        "W4.3 engine, module cache, per-plugin store and limits (D49)",
+        "W4.4 host API, one capability per slice, each with a timeout",
+        "W4.5 typed message channel",
+        "W4.6 slot host and the vetted primitives",
+        "W4.7 lifecycle with grants revoked on removal",
+        "W4.8 misbehavior tests for each limit"
+      ]
+    },
+    "E": {
+      "about": "spikes first, then W6 canvas and graph",
+      "owns": [
+        "app/src/features/canvas/**",
+        "app/src/features/graph/**",
+        "app/spikes/w6*/**",
+        "app/spikes/w7*/**",
+        "crates/core/src/graph*.rs",
+        "docs/spikes/w6*.md",
+        "docs/spikes/w7*.md"
+      ],
+      "queue": [
+        "W7.1 spike on recorded edit traces; report only",
+        "W6.1 renderer spike; report only",
+        {
+          "slice": "W6.2 local neighborhood graph with predicate toggles",
+          "waitFor": "renderer choice"
+        },
+        "W6.3 selection and navigation to canonical notes and blocks",
+        "W6.4 level-of-detail thresholds as tokens",
+        "W6.5 W3 attribute styling on nodes (needs W3.4 merged)",
+        "W6.6 floating editor on a session",
+        "W6.7 whiteboard canvas and its storage format",
+        "W6.8 WebGPU with the WebGL fallback"
+      ]
+    }
+  },
+  "heartbeatMinutes": 10,
+  "maxDeletedFiles": 3,
+  "maxRemovedLines": 1500,
+  "restorePoint": "restore/before-lanes-2026-12-11"
+}
