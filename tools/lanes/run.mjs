@@ -125,7 +125,7 @@ function sh(cmd, a, cwd = repo, quiet = false) {
 
 // Glob match for the owns and shared lists: ** = any depth, * = within one folder.
 const toRe = (g) => new RegExp('^' + g.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*/g, '\u0000').replace(/\*/g, '[^/]*').replace(/\u0000/g, '.*') + '$');
-const allowed = (lane) => [...lane.owns, ...cfg.shared].map(toRe);
+const allowed = (lane) => [...lane.owns, ...cfg.shared, ...(cfg.sharedEdit || [])].map(toRe);
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
 const credits = (u) => {
   const cached = u.cached_input_tokens || 0;
@@ -147,7 +147,7 @@ function outOfCredits(id) {
 }
 
 function prompt(id, lane, slice) {
-  const common = fs.readFileSync(path.join(here, 'prompts', 'common.md'), 'utf8').replace('{{SHARED}}', cfg.shared.join(', '));
+  const common = fs.readFileSync(path.join(here, 'prompts', 'common.md'), 'utf8').replace('{{SHARED}}', cfg.shared.join(', ')).replace('{{SHARED_EDIT}}', (cfg.sharedEdit || []).join(', '));
   const laneFile = path.join(here, 'prompts', `${id}.md`);
   const extra = fs.existsSync(laneFile) ? fs.readFileSync(laneFile, 'utf8') : '';
   const retry = state.slices[`${id}:${slice}`]?.lastFailure;
@@ -273,7 +273,7 @@ async function lane(id) {
       fail(`deletes too much (${deleted.length} files, ${removedLines} lines); split it or explain why in the final message`);
       return;
     }
-    const sharedRes = cfg.shared.map(toRe);
+    const sharedRes = [...cfg.shared, ...(cfg.sharedEdit || [])].map(toRe);
     const touchesShared = files.some((f) => sharedRes.some((r) => r.test(f)));
     if (touchesShared) await takeSharedLock(id);
     try {

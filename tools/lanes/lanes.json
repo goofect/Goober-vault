@@ -30,6 +30,24 @@
     "app/package-lock.json",
     "spec/schemas/**"
   ],
+  "sharedEdit": [
+    "app/src/features/editor/**",
+    "app/src/features/note-view/**",
+    "app/src/styles/**",
+    "app/src/state/**",
+    "app/src/App.tsx",
+    "app/src/index.tsx",
+    "app/src-tauri/src/workspace_state.rs",
+    "app/src-tauri/src/drafts.rs",
+    "crates/core/src/index.rs",
+    "crates/core/src/query.rs",
+    "crates/core/src/metadata.rs",
+    "crates/core/src/catalog.rs",
+    "crates/core/src/live.rs",
+    "crates/core/src/predicates.rs",
+    "crates/core/src/formula.rs",
+    "crates/core/src/views.rs"
+  ],
   "lanes": {
     "A": {
       "about": "W1 workspace finish, then W3 rules",
@@ -40,11 +58,18 @@
         "app/src/features/record/**",
         "app/src/commands*",
         "crates/core/src/layouts.rs",
-        "crates/core/src/views.rs",
         "crates/core/src/constructors*.rs",
         "crates/core/src/rules*.rs",
         "app/src/features/rules/**",
-        "docs/audit/w1.md"
+        "docs/audit/w1.md",
+        "app/src/features/file-tree/**",
+        "app/src/features/backlinks/**",
+        "app/src/features/sidebar/**",
+        "app/src/features/search/**",
+        "app/src/features/catalog/**",
+        "app/src/features/metrics/**",
+        "app/src/features/icons/**",
+        "docs/audit/stage-3.md"
       ],
       "queue": [
         "W1: recursive splits with saved weights after resize and restart (finish the partial row in docs/audit/w1.md)",
@@ -58,6 +83,11 @@
         "W1: constructors (5.9, D75, D79, D80) part 1: declared templates and constructor selection",
         "W1: constructors part 2: journaled block extraction",
         "Stage 3 UI: query, table and conflict screens (D73)",
+        "W1: declared layouts and key bindings with device-local selection, placeholder panels and the fallback layout (finish the partial row in docs/audit/w1.md)",
+        "W1: D84 panel kinds, in-memory list and table, saved view and note or record renderers (finish the partial row in docs/audit/w1.md)",
+        "Stage 3: saved-view writebacks through revision-checked patches (D30; finish the partial row in docs/audit/stage-3.md)",
+        "Stage 3: on_connect drag-to-connect from the drag origin with two-step replacement (D56, D63)",
+        "Stage 3: non-blocking schema shapes and transition controls with guard and required-input data (D33, D74, D95)",
         "W1: exit criteria pass end to end",
         "W3.1 rule file loader and ordering",
         "W3.2 evaluation with live-query deltas and the midnight refresh",
@@ -76,7 +106,8 @@
         "crates/core/src/yrs*/**",
         "crates/core/src/collab*.rs",
         "app/src/features/collab/**",
-        "docs/spikes/w7*.md"
+        "docs/spikes/w7*.md",
+        "app/src-tauri/src/ipc*.rs"
       ],
       "queue": [
         "W5.1 read-only typed queries over the read-only connection",
@@ -105,7 +136,6 @@
     "C": {
       "about": "W2b themes and shell, then W3 morphing",
       "owns": [
-        "app/src/styles/**",
         "app/src/features/theme*/**",
         "crates/core/src/theme*.rs",
         "app/src-tauri/src/shell*.rs",
