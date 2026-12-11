@@ -1626,6 +1626,48 @@ fn publish_query_refreshing(shared: &Shared) -> BTreeMap<String, Vec<String>> {
     refreshing
 }
 
+/// Moves live queries that were following the local date from `previous` to `today` and
+/// publishes what changed, so `today()` in formulas and visual rules turns over at local
+/// midnight without an edit (W3.2). A query that asked for another date keeps it.
+fn refresh_query_day(shared: &Shared, previous: &str, today: &str) {
+    let moved = {
+        let mut subscriptions = shared.query_subscriptions.lock().unwrap();
+        let mut moved = false;
+        for subscription in subscriptions.values_mut() {
+            if subscription.request.today == previous {
+                subscription.request.today = today.to_string();
+                moved = true;
+            }
+        }
+        moved
+    };
+    if moved {
+        publish_query_deltas(shared, &BTreeMap::new());
+    }
+}
+
+/// Watches the local date for one session. The thread holds no strong reference, so it
+/// ends at its next look after the session closes.
+fn start_day_clock(shared: &Arc<Shared>) {
+    let weak = Arc::downgrade(shared);
+    let _ = std::thread::Builder::new()
+        .name("query-day-clock".into())
+        .spawn(move || {
+            let mut previous = crate::index::local_today();
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(30));
+                let Some(shared) = weak.upgrade() else {
+                    return;
+                };
+                let today = crate::index::local_today();
+                if today != previous {
+                    refresh_query_day(&shared, &previous, &today);
+                    previous = today;
+                }
+            }
+        });
+}
+
 /// Re-evaluate active subscriptions after a complete index publication. The subscription
 /// mutex is never held while reading SQLite or computing formulas.
 fn publish_query_deltas(shared: &Shared, refreshing: &BTreeMap<String, Vec<String>>) {
@@ -1922,6 +1964,7 @@ impl VaultSession {
             published: RwLock::new(()),
         });
         *shared.diagnostic_count.lock().unwrap() = shared.diagnostics().len();
+        start_day_clock(&shared);
         let worker_shared = shared.clone();
         let worker = std::thread::Builder::new()
             .name("index-writer".into())
@@ -2044,6 +2087,7 @@ impl VaultSession {
             published: RwLock::new(()),
         });
         *shared.diagnostic_count.lock().unwrap() = shared.diagnostics().len();
+        start_day_clock(&shared);
         // The updater owns the in-memory index; the database lives as long as it does.
         let updater_shared = shared.clone();
         let updater = std::thread::Builder::new()
@@ -7304,6 +7348,94 @@ mod tests {
         assert_eq!(delta.refreshed, ["Record.md"]);
         assert!(session.query_unsubscribe(&subscription.subscription_id));
         assert!(!session.query_unsubscribe(&subscription.subscription_id));
+    }
+
+    #[test]
+    fn live_query_rows_carry_rule_attributes_and_turn_over_at_local_midnight() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/rules")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/rules/10-due.toml"),
+            "[[rule]]\nid = \"overdue\"\nwhen = 'property(\"fixture_due\") < today()'\nset = { \"data-overdue\" = \"true\" }\ntargets = [\"card\", \"block\"]\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Record.md"),
+            "---\nfixture_due: 2026-12-11\n---\nA generic note.\n",
+        )
+        .unwrap();
+        let (_index_dir, session, events) = open(&dir);
+        let request = |today: &str| QueryRequest {
+            scope: crate::query::QueryScope::Notes,
+            filters: Vec::new(),
+            formula_ids: Vec::new(),
+            cursor: None,
+            page_size: 20,
+            today: today.into(),
+        };
+        let following = session.query_subscribe(request("2026-12-11")).unwrap();
+        let pinned = session.query_subscribe(request("2026-12-01")).unwrap();
+        let row = &following.initial.rows[0];
+        assert_eq!(row.entity_id, "Record.md");
+        assert!(row.rules.attributes.is_empty(), "{:?}", row.rules);
+        assert!(row.rules.diagnostics.is_empty(), "{:?}", row.rules);
+
+        refresh_query_day(&session.shared, "2026-12-11", "2026-12-12");
+        let delta = loop {
+            let batch = events
+                .recv_timeout(Duration::from_secs(5))
+                .expect("query delta after the date turned over");
+            if let Some(delta) = batch.into_iter().find_map(|event| match event {
+                VaultEvent::QueryUpdated { delta } => Some(delta),
+                _ => None,
+            }) {
+                break delta;
+            }
+        };
+        assert_eq!(delta.subscription_id, following.subscription_id);
+        assert_eq!(delta.changed.len(), 1);
+        let attribute = &delta.changed[0].rules.attributes[0];
+        assert_eq!(
+            (attribute.name.as_str(), attribute.value.as_str()),
+            ("data-overdue", "true")
+        );
+        assert_eq!(attribute.targets, ["block", "card"]);
+        {
+            let subscriptions = session.shared.query_subscriptions.lock().unwrap();
+            assert_eq!(
+                subscriptions[&following.subscription_id].request.today,
+                "2026-12-12"
+            );
+            assert_eq!(
+                subscriptions[&pinned.subscription_id].request.today,
+                "2026-12-01"
+            );
+        }
+
+        // Editing the rules file reaches live rows on the next pass, with no note change.
+        fs::write(
+            dir.path().join(".notes-app/rules/10-due.toml"),
+            "[[rule]]\nid = \"overdue\"\nwhen = 'property(\"fixture_due\") < today()'\nset = { \"data-overdue\" = \"late\" }\n",
+        )
+        .unwrap();
+        session.reconcile();
+        let delta = loop {
+            let batch = events
+                .recv_timeout(Duration::from_secs(5))
+                .expect("query delta after the rules file changed");
+            if let Some(delta) = batch.into_iter().find_map(|event| match event {
+                VaultEvent::QueryUpdated { delta }
+                    if delta.subscription_id == following.subscription_id
+                        && !delta.changed.is_empty() =>
+                {
+                    Some(delta)
+                }
+                _ => None,
+            }) {
+                break delta;
+            }
+        };
+        assert_eq!(delta.changed[0].rules.attributes[0].value, "late");
     }
 
     #[test]

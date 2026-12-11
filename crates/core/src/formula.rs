@@ -762,6 +762,23 @@ impl FormulaProgram {
         references
     }
 
+    /// True when the formula calls the function `name` anywhere, for example `today`, so
+    /// a caller knows the result can change when the local date does.
+    pub fn calls(&self, name: &str) -> bool {
+        fn walk(expression: &Expr, name: &str) -> bool {
+            match expression {
+                Expr::Call { name: called, args } => {
+                    called == name || args.iter().any(|argument| walk(argument, name))
+                }
+                Expr::Unary { rhs, .. } => walk(rhs, name),
+                Expr::Binary { lhs, rhs, .. } => walk(lhs, name) || walk(rhs, name),
+                Expr::Quantifier { predicate, .. } => walk(predicate, name),
+                Expr::Literal(_) | Expr::Property(_) | Expr::Name(_) => false,
+            }
+        }
+        walk(&self.ast, name)
+    }
+
     /// Maximum number of nested relation traversals in one formula path. A `nearest`
     /// call is one traversal whose own closure remains bounded by its predicate.
     pub fn relation_hop_depth(&self) -> usize {
@@ -910,6 +927,12 @@ impl FormulaEngine {
         self.programs
             .insert(formula_id.into(), FormulaProgram::compile(source)?);
         Ok(())
+    }
+
+    /// Adds an already compiled program, so a caller that keeps programs does not parse
+    /// the same source again for every row.
+    pub fn insert_program(&mut self, formula_id: impl Into<String>, program: FormulaProgram) {
+        self.programs.insert(formula_id.into(), program);
     }
 
     pub fn evaluate(&self, formula_id: &str, data: &FormulaData) -> Result<FormulaResult> {
