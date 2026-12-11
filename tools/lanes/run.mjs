@@ -167,13 +167,18 @@ function runCodex(id, dir, text, logBase) {
     const out = fs.createWriteStream(`${logBase}.jsonl`);
     let spent = 0;
     let buf = '';
+    let steps = 0;
+    let last = 'starting up';
     const started = Date.now();
     const mins = () => Math.round((Date.now() - started) / 60e3);
     const timer = cfg.sliceTimeoutMinutes ? setTimeout(() => { log(id, 'slice timed out'); child.kill('SIGTERM'); }, cfg.sliceTimeoutMinutes * 60e3) : null;
     // Every few minutes: how long this slice has run and what it has spent, so a stuck lane is easy to see.
     const beat = setInterval(() => {
       if (stopAsked(id)) { log(id, `stopped by you after ${mins()} min, $${dollars(spent).toFixed(2)}`); child.kill('SIGTERM'); return; }
-      if (Date.now() - started >= (cfg.heartbeatMinutes || 10) * 60e3 && mins() % (cfg.heartbeatMinutes || 10) === 0) log(id, `still working: ${mins()} min, $${dollars(spent).toFixed(2)} on this slice, $${dollars(state.spent).toFixed(2)} in all`);
+      if (Date.now() - started >= (cfg.heartbeatMinutes || 10) * 60e3 && mins() % (cfg.heartbeatMinutes || 10) === 0) {
+        const changed = sh('git', ['status', '--porcelain'], dir, true).out.trim().split('\n').filter(Boolean).length;
+        log(id, `still working: ${mins()} min, ${steps} steps, ${changed} files changed, last: ${last} (cost shows when the slice ends)`);
+      }
     }, 60e3);
     child.stdout.on('data', (d) => {
       out.write(d);
@@ -184,6 +189,14 @@ function runCodex(id, dir, text, logBase) {
         buf = buf.slice(i + 1);
         let ev;
         try { ev = JSON.parse(line); } catch { continue; }
+        if (ev.type === 'item.completed' && ev.item) {
+          steps += 1;
+          const it = ev.item;
+          const what = it.type === 'command_execution' ? `ran ${String(it.command || '').replace(/\s+/g, ' ').slice(0, 60)}`
+            : it.type === 'file_change' ? `edited ${(it.changes || []).map((c) => c.path).filter(Boolean).slice(0, 2).join(', ') || 'files'}`
+            : it.type === 'agent_message' ? 'wrote a note' : it.type === 'reasoning' ? 'thinking' : String(it.type || 'step').replace(/_/g, ' ');
+          last = what;
+        }
         if ((ev.type === 'error' || ev.type === 'turn.failed') && OUT_OF_CREDITS.test(JSON.stringify(ev))) outOfCredits(id);
         const u = ev.usage || ev.turn?.usage;
         if (ev.type === 'turn.completed' && u) {
