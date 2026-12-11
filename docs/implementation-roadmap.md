@@ -2,6 +2,47 @@
 
 This document is self-contained: it holds the staged plan, the decision log, and the full feature list (Live Preview decorations, live mirrors, link healing, themes and native shell, semantic styling, metadata inheritance, typed schemas, declared predicates, views, layouts, shapes, transitions, migrations, and context slices). Terms are defined in Appendix D. Choices made while merging are tagged **(D#)** and collected in section 11 for confirmation.
 
+## 0. How to use this document
+
+This roadmap is a specification. It is complete, and it is dense. Two companion documents turn it into working instructions (D101):
+
+- `docs/how-the-app-works.md` explains the design in plain words, with worked examples. Read it first, once, all the way through.
+- `docs/build-playbook.md` gives the order of slices, recipes for common jobs, and what "done" means for each slice.
+
+**Reading order for an agent that starts work.**
+1. `AGENTS.md` (rules, ownership, commands).
+2. `docs/how-the-app-works.md`.
+3. The next slice in `docs/build-playbook.md`.
+4. Only the roadmap sections that slice names, and the decisions they cite.
+
+**Rules for reading this file.**
+- Do not read it whole; it is about 250 KB. Find a section with `grep -n "^#"` and read a line range. Find a decision with `grep "D<number>"` and read its entry in section 11.
+- A **(D#)** tag marks a decision. Section 11 holds its text. Numbers are never reassigned.
+- Status words decide what you may build. Text that is *decided* (no qualifier) is built. Text marked *proposed*, *spike-gated*, *deferred*, or *optional*, or that says a spike decides, is **not** built until a decision confirms it. A feature this file does not mention is not built either; ask.
+- A result, a pass, or a "done" claim applies to the platform it was measured on (D107). "Done on macOS" is not "done". Where a table has a cell per platform, a cell that was not run is not claimed.
+- "Must", "never", and "only" state rules. "Proposal" and "proposed" do not.
+- Each stage opens with **In plain words**, **Build order**, and **Done when** lines. They summarize and point. They decide nothing, and if one disagrees with the detailed text below it, the detailed text wins and the summary is the thing to report as wrong.
+- This file is read-only for agents. Put questions in the report or an inbox message.
+
+**Where things are.**
+
+| Section | What it holds | Read it when |
+|---|---|---|
+| 1, 2 | Summary and the ten architecture invariants | Always, before the first slice |
+| 3 | Stage 0 baseline | Starting the project or auditing what exists |
+| 4 | Stage 1: app data, identity, transfer | Working on the catalog, IDs, import, export, backup |
+| 5 | Stage 2: metadata and revision-checked editing | Working on properties, schemas, offsets, patching, the inspector, block moves |
+| 6 | Stage 3: queries, formulas, relations | Working on expressions, predicates, views, caches |
+| 7 | Stage 4: sessions, mirrors, Live Preview, undo | Working on the editor |
+| 8 | Workstreams W1 to W7 | Working on layouts, themes, styling, extensions, the CLI, canvas, collaboration |
+| 9 | Interfaces and data flow | Adding or changing a Host API request |
+| 10 | Test plan | Deciding what to test for a slice |
+| 11 | Defaults, decision log, open questions | Looking up a `D#` |
+| Appendix A | Reference `schema.sql` | Working on the index tables and views |
+| Appendix B | Example files | Writing a schema, layout, keymap, theme, or view |
+| Appendix C | Traceability | Finding where a decision is used |
+| Appendix D | Glossary | A word you do not know |
+
 ## 1. Summary
 
 Markdown is the portable source of note content. App-owned durable state lives in `.notes-app/`. SQLite is a rebuildable index kept outside the vault.
@@ -27,13 +68,21 @@ Recommended order (adjustable): Stage 0 → Milestone 1 (Stages 1–2) → Stage
 
 ## 3. Stage 0 — Baseline
 
+- **In plain words.** Before adding anything new, prove that the pieces already in the code work, lock that in with tests, and make the SQLite and file-location rules safe. Users see no new feature.
+- **Build order.** `docs/build-playbook.md`, slices 0.1 to 0.8: audit, writer thread tests, parallel parsing test, virtualized tree test, SQLite floor and settings, index and draft location rules, read-only vault, commit the baseline.
+- **Done when.** Each existing piece has a characterization test; startup refuses SQLite below the floor; the index and drafts refuse a path inside the vault; a vault with no usable local folder opens read-only and stays current; the baseline is committed.
+
 - Audit the uncommitted work and commit a baseline with characterization tests for the writer thread, parallel parsing, the read-only index connection, and the virtualized file tree.
 - Record which editor the app ships today. Milestone 1 stays on it (D22).
-- **SQLite version and settings (D45).** Bundle a SQLite that contains the WAL-reset corruption fix: 3.51.3, or 3.53.0 and later (3.52.0 was withdrawn). This is a floor, not a pin: the startup check accepts any release at or above the floor and refuses everything below it, and 3.52.0 by name. Builds take the newest patch of a supported line at build time. The core asserts the linked version at startup and in CI. Connections use WAL, `synchronous = NORMAL`, `foreign_keys = ON`, a `busy_timeout`, and a `journal_size_limit`, and an idle-time `wal_checkpoint(TRUNCATE)` keeps the WAL file from growing under sustained writes. `mmap_size`, `temp_store`, `cache_size`, and `page_size` are set only from Stage 2 benchmark results, not copied from general tuning guides. The index file, its WAL, and scratch caches never sit inside a vault or any folder a sync client manages; the startup check warns when the resolved index directory is under a known sync root.
+- **SQLite version and settings (D45).** Bundle a SQLite that contains the WAL-reset corruption fix: 3.51.3, or 3.53.0 and later (3.52.0 was withdrawn). This is a rule on version numbers (D45), not a pin and not one threshold: the startup check accepts 3.51.3 and later 3.51 patch releases and every release from 3.53.0 on, and refuses everything else, which includes every 3.52 release (3.52.0 is the only one, and it was withdrawn) and anything below 3.51.3. Builds take the newest patch of a supported line at build time. The core asserts the linked version at startup and in CI. Connections use WAL, `synchronous = NORMAL`, `foreign_keys = ON`, a `busy_timeout`, and a `journal_size_limit`, and an idle-time `wal_checkpoint(TRUNCATE)` keeps the WAL file from growing under sustained writes. `mmap_size`, `temp_store`, `cache_size`, and `page_size` are set only from Stage 2 benchmark results, not copied from general tuning guides. The index file, its WAL, and scratch caches never sit inside a vault or any folder a sync client manages; the startup check warns when the resolved index directory is under a known sync root.
 - **Every app-owned SQLite file (D50).** The version floor and the location rule apply to every SQLite file the app creates, not only the index. A store that cannot be rebuilt from vault files (for example durable unsaved-draft storage) differs in three ways: `synchronous = FULL`, it is never removed by "rebuild index", and it has its own backup option. It follows the same rule of staying outside any vault and any sync-managed folder.
 - **Finding sync roots is best-effort (D50).** No API lists every sync folder, so the check never claims completeness. It combines: known default locations per OS and the provider config files where they are documented; provider marker files inside a tree (for example `.stfolder`, `.dropbox`); platform placeholder and reparse attributes on the path's ancestors; the filesystem type (network, FUSE); and the sync roots the user declares in the device-local `sync.json` (D61). A hit produces a warning. The actual guarantee is that the index defaults to the OS per-user app-data directory, and the app refuses an index or draft path inside the vault. **Fallbacks (D66).** The default is the OS's local, non-roaming data directory (for example `LocalAppData` on Windows), which network home folders do not redirect. If that location is remote or unwritable, the app offers a folder picker, and a chosen folder is remembered in the device-local `sync.json`. The picker is offered once per session, not on every action. A decline is not stored, because the place that would store it is the one that failed, so the next open offers it again. If no usable folder exists, the vault opens **read-only**: the index is built in memory, the writer thread, the draft store, and every catalog write are off, no device ID is minted, and nothing is written into the vault. A banner explains why and offers the picker. **Read-only vaults stay current (D69).** "No writes" means no durable writes: nothing goes to disk and nothing goes into the vault. The in-memory index is still maintained by the same file watcher and incremental parse pipeline as a normal vault, applied to the in-memory database by a single in-process updater (not the persistent writer thread). On watcher overflow or a dropped event the updater does a full in-memory rescan. The status bar shows "read-only" with the reason, and a manual Refresh action forces a rescan. Editing is disabled in this mode, so there are no app-originated changes to reconcile.
 
 ## 4. Milestone 1, Stage 1 — App data, identity, and transfer
+
+- **In plain words.** Give every note and block an identity that survives edits, moves, and syncing between computers. Keep app-only data as an append-only event log that devices write separately and never edit. Make import, export, and backup safe: nothing in the source is changed, and nothing is overwritten.
+- **Build order.** `docs/build-playbook.md`, slices 1.1 to 1.11: vault identity, device state, catalog write and read, device lifecycle, fingerprints and IDs, aliases and reconciliation, app-only values, watching and write tokens, checkpoints, transfer, spike ledger.
+- **Done when.** The test groups "Transfer and safety" and "Identity and catalog" pass. The source vault is unchanged after an import. Restoring a backup never reuses a device ID or a sequence number. The spike ledger exists with every cell `not run`, and D40 stays proposed until it is full.
 
 ### 4.1 Layout
 
@@ -126,14 +175,18 @@ per-user app data (not synced):
 
 ## 5. Milestone 1, Stage 2 — Metadata and revision-checked editing
 
+- **In plain words.** Read properties out of notes together with the exact bytes they occupy, work out inherited values, check notes against the schemas users write, and let the inspector change a value by replacing only that value's bytes, safely. Block moves and "make portable" belong here too.
+- **Build order.** `docs/build-playbook.md`, slices 2.1 to 2.11: extraction, effective values, task statuses, schemas, `SourceOffsetMap` (before any patching), the YAML writer decision, lossless patch, Host API, inspector, storage authority and move value, make portable and block moves. Migrations (5.8) and constructors (5.9) come later in W5 and W1.
+- **Done when.** The test groups "Metadata and schema" and "Offsets and patching" pass. A no-op patch leaves the file byte-identical. A stale revision returns a conflict and writes nothing. The inspector, as the `record` panel, edits Markdown-backed and app-backed values. This ends Milestone 1.
+
 ### 5.1 Extraction and scopes
 
 - **One typed table.** File, heading, block, and inline-span properties normalize into one `properties` table (Appendix A). Each row records its origin: `frontmatter`, `line` (`key:: value`), `span` (`[key:: value]` or `(key:: value)`), or `catalog` (app-only). Value types: text, number, boolean, date, datetime, link, enum, list. Rows carry the UTF-8 byte span of the value.
 - **Scope tree.** The scopes are the file root and the blocks. Headings are blocks that nest by level. Other blocks hang off the nearest heading or parent list item through `parent_id`. YAML belongs to the file root. A property belongs to the block that contains it. A paragraph made only of `key:: value` lines directly after a heading attaches to that heading (D11).
 - **Inline spans are not a scope.** They belong to their containing block and keep their own byte span for patching (D11).
 - **Duplicates.** The same key twice in one scope (duplicate YAML keys, repeated line or span keys in one block) produces a diagnostic, marks the rows as conflicts, and yields no effective value. A conflicted scope blocks inheritance rather than falling through to a parent value (D12). YAML plus an inline value for the same key is inheritance, not a duplicate. Separate blocks are separate scopes.
-- **Inheritance.** Resolve from the block up its `parent_id` chain to the file root; nearest scope wins. Each field's `merge` strategy decides how values combine: `override` (the default, nearest wins), `union` or `intersect` for lists, `min` or `max` for numbers and dates. Example: `group:: [[Alpha]]` on a file or heading reaches every nested task in live queries without cluttering each line.
-- **Clearing and axes.** A child scope can clear an inherited value with the sentinel `key:: !unset`. In YAML the sentinel is the quoted string `"!unset"`, so Obsidian reads it as plain text. An empty or `null` value stays an ordinary empty value, not a clear (D28). A schema may set `inherit_from`, an ordered list drawn from `structural` (the default: block up to file root) and the names of predicates marked `inherits: true`, such as `based_on`. After the structural chain, resolution continues through the notes those predicates reach, nearest first, up to the predicate's `max_depth`. Two supertypes giving different values for one key at the same distance is a conflict with no effective value, as in D12 (D27). Effective-property responses name the axis and the source note.
+- **Inheritance.** Resolve from the block up its `parent_id` chain to the file root; nearest scope wins. Each field's `merge` strategy decides how values combine: `override` (the default, nearest wins), `union` or `intersect` for lists, `min` or `max` for numbers and dates (D103). A scope with a duplicate-key conflict contributes nothing to a combining mode and carries a diagnostic, and a field with no contributing scope has no value. Appendix A defines each mode as a view. Example: `group:: [[Alpha]]` on a file or heading reaches every nested task in live queries without cluttering each line.
+- **Clearing and axes.** A child scope can clear an inherited value with the sentinel `key:: !unset`. In YAML the sentinel is the quoted string `"!unset"`, so Obsidian reads it as plain text. An empty or `null` value stays an ordinary empty value, not a clear (D28). Deferred, not built (D27, D54, and Axes in depth): a schema may set `inherit_from`, an ordered list drawn from `structural` (the default: block up to file root) and the names of predicates marked `inherits: true`, such as `based_on`. After the structural chain, resolution continues through the notes those predicates reach, nearest first, up to the predicate's `max_depth`. Two supertypes giving different values for one key at the same distance is a conflict with no effective value, as in D12 (D27). Effective-property responses name the axis and the source note. Until a decision builds a second axis, `inherit_from` and `inherits` are accepted, ignored, and reported with an info diagnostic, and responses carry `axis: structural` only.
 - **Storage authority.** A schema field declares `storage: markdown` or `storage: app`. If the same field is found in both stores, report a conflict instead of shadowing or merging. A field with no schema is Markdown-backed. App-only storage requires a schema declaration. Markdown-backed fields may set `placement: frontmatter` (the default at file scope) or `placement: inline`, a `key:: value` line (the default at block scope). Promote and demote are named shortcuts for the placement-only case of **move value** (below, D62): promote moves an app value into the note, demote moves a note value into the app, both at the same scope. They share one code path with the general action, so they use its journaled steps (write the destination, verify, retire the source) and its revision checks. A value present in both stores is the conflict above (D32). Two placements have no unambiguous Markdown location and are not representable: block-scope `frontmatter` and file-scope `inline`. A field declared with one gets a non-blocking diagnostic on its declaration, writes to that combination are refused, and existing text is never touched (D70).
 - **Effective-property responses** include value, type, source (block or file), inheritance depth, origin, and diagnostics.
 - **Scope and placement are separate (D52).** Placement says where a value is stored (Markdown or app). Scope says which entity owns it (file root or block). App values are catalog events keyed by `(entity_id, key)`, where the entity is a note or a block ID, so an app value can exist at either scope and takes part in inheritance like a Markdown value, with source `app`. A **move value** action changes scope, placement, or both. It is revision-checked and journaled in two steps: write the destination, verify that the index shows it, then retire the source. It is not atomic across stores. An interrupted run leaves both copies, which is reported as the existing storage-authority conflict, and running it again finishes the move. A move into a scope that already holds the key is rejected. A move value stays inside one note: its source and destination are scopes of the same note, so it belongs to that note's session and history (D98). Moving a value to a scope of another note is not offered in the interface, and a typed request or CLI call for it is rejected with `cross_note_move` and changes nothing. A person who wants the value in two notes sets it on the second note and clears it on the first, which are two edits in two sessions with two histories.
@@ -380,6 +433,10 @@ Built after Milestone 1, in W1 (D75), because their triggers are editor and work
 
 ## 6. Stage 3 — Typed queries, formulas, and relations
 
+- **In plain words.** Let users write small formulas and saved views. The core turns them into safe, parameterized queries over the index. The UI sends typed requests and gets rows back; it never sends SQL or formula text to be run.
+- **Build order.** `docs/build-playbook.md`, slices 3.1 to 3.10: expression parser and checker, compile to SQLite, index caches, predicates, collections and metrics, shapes and guards, derivation rules, saved views and live queries, link disambiguation, benchmarks.
+- **Done when.** The test group "Formulas" passes. Every cache table equals its oracle (the Appendix A view, or the named code oracle, D104) on the sample vault and on random edits, run with at least two predicate keys. Exceeding a limit gives a diagnostic and `null`, never a partial value.
+
 - **Expression language.** Formulas use a bounded expression syntax, never SQL (D3). They compile to parameterized SQLite over the derived views in Appendix A. Schema-provided SQL is never executed. The renderer sends typed filters and formula IDs, never SQL.
 - **Grammar.**
   - Literals, `property("key")`, `backlink_count`, `in_degree`, `diagnostic_count`, arithmetic, comparisons, boolean operators, parentheses.
@@ -392,7 +449,7 @@ Built after Milestone 1, in W1 (D75), because their triggers are editor and work
 - **Null and errors.** Missing values propagate as `null`; filters keep only `true`. Non-numeric arithmetic or `min`/`max` operands, incompatible types, and division by zero return `null` with a diagnostic. **Unavailable names (D55).** A name that cannot resolve (an undeclared predicate ID, `relational_children` with no `x-notes.children`, an unknown metric) is a compile-time error reported once on the schema or view that holds the expression, and every cell that uses it is `null` without a per-cell diagnostic. A declared predicate with no edges yields zero or an empty collection, not an unavailable value. A value that is unavailable only because the index or a cache is still building is `null` with an info diagnostic and refreshes through the live-query delta.
 - **Cycles.** Detect recursive evaluation with an `(entity_id, property_key)` stack, where the entity is a note or a block. A block-level rollup over child blocks of the same key is not a cycle.
 - **Limits.** 4,096-byte expression, 128 AST nodes, depth 16, four nested collection filters. The 10,000-row limit is the maximum number of candidate rows a single filter may scan for one result cell. Exceeding it makes that cell `null` with a diagnostic; it is never a partial value. Queries stream and are not capped by this limit. Whole-query limits are set after profiling (D14).
-- **Index caches (D42).** SQLite cannot push a filter into a recursive CTE or a window-function view, so a table view over a large vault would materialize everything first. The indexer therefore maintains real tables on the single writer thread, in the same transaction as the parse: a `block_ancestry` closure table, an `effective_properties` cache, a relation closure (bounded by each predicate's `max_depth`), and promoted edges (6.1). The Appendix A views stay as the reference definition and as the test oracle: a regression test compares each cache with its view on the sample vault and on a randomized fixture after incremental updates. Text and tag search use an FTS5 table, not the `properties` rows. All of it is derived and rebuildable. Stage 2 benchmarks decide which caches are needed first; none changes a stored format. No public numbers compare closure tables with the property-row layout on large SQLite datasets, or confirm that an outer filter reaches the base tables through a recursive CTE, so the benchmark uses fixtures at 50 thousand, 500 thousand, and multi-million rows and checks `EXPLAIN QUERY PLAN` for the filter placement.
+- **Index caches (D42).** SQLite cannot push a filter into a recursive CTE or a window-function view, so a table view over a large vault would materialize everything first. The indexer therefore maintains real tables on the single writer thread, in the same transaction as the parse: a `block_ancestry` closure table, an `effective_properties` cache, a relation closure (bounded by each predicate's `max_depth`), and promoted edges (6.1). The Appendix A views stay as the reference definition and as the test oracle where one exists, and three caches use a named code oracle instead (D104): a regression test compares each cache with its oracle on the sample vault and on a randomized fixture after incremental updates. Text and tag search use an FTS5 table, not the `properties` rows. All of it is derived and rebuildable. Stage 2 benchmarks decide which caches are needed first; none changes a stored format. No public numbers compare closure tables with the property-row layout on large SQLite datasets, or confirm that an outer filter reaches the base tables through a recursive CTE, so the benchmark uses fixtures at 50 thousand, 500 thousand, and multi-million rows and checks `EXPLAIN QUERY PLAN` for the filter placement.
 - **Cache refresh cost (D58).** On an edge change the writer recomputes only the nodes that can reach, or be reached from, the changed edge within the predicate's `max_depth`, in the same transaction. The Stage 3 benchmark records the full rebuild time, the incremental time per edit at depths 3, 12, and 32, a bulk import and a migration touching 10 thousand edges, and the writer thread's transaction latency during each. The result decides whether a predicate's closure is kept eagerly or computed lazily on read (marked stale, bounded query). No target is set until hardware fixtures exist. The renderer never waits on a refresh: affected rows show a refreshing state.
 - **Relation mirrors.** A schema field can declare `mirror: "children"`. Note A with `parent:: [[Alpha]]` makes `Alpha` expose a virtual `children` property. Formulas reach it as `incoming("parent")`, or as `relational_children` when the schema declares `x-notes.children: "parent"`. `parent` is the example's own property name, not a name the app knows. Writing the reciprocal link into Markdown frontmatter requires an explicit edit.
 - **Rollups and views.** Virtual rollups (`task_progress`, `backlink_count`) and mirrors are SQLite views and compiled formulas (Appendix A). They never touch the `.md` file.
@@ -460,6 +517,10 @@ See also [[Delta]].
 
 ## 7. Stage 4 — CodeMirror sessions, live mirrors, and Live Preview
 
+- **In plain words.** Each open note gets one editing session that every view of it shares: the text, the revision, and the undo history. A spike proves the idea first. After the spike come Live Preview, mirrors of single blocks inside other notes, handling of outside changes, and undo that spans the Markdown and the catalog.
+- **Build order.** `docs/build-playbook.md`, slices 4.0 to 4.6. 4.0 is the spike (7.1). Continue past it only if every criterion there is met.
+- **Done when.** The spike criteria in 7.1 are met, per platform (D107). The test group "Editor and live mirrors" passes. Edits in a mirror save only the note the mirror shows.
+
 ### 7.1 Spike (gate)
 
 Before building the rest of the stage, prototype two views of one note, one block slice, one nested cross-note embed, and the slice-split validation. Continue only when:
@@ -471,7 +532,10 @@ Before building the rest of the stage, prototype two views of one note, one bloc
 - the slice-split check meets its latency target (measure the WASM validator and the IPC alternative; D16);
 - typing in a large note (about 10,000 words) holds the frame budget with debounced `LiveDoc` sync, and, if it does not, with incremental reparse (7.2);
 - a dashboard of 50 mirrored blocks scrolls without layout thrash under static-until-focus mounting, and the handoff from static to live keeps the caret, selection, and IME state (7.3);
+- the decoration and IME behaviors of 7.5 each have their own result (D23, decorations part; the styling part is the W2a probe, D102): block widgets, embeds, math, tables, and folds come from a `StateField` and keep scroll position and measured heights stable; inline replaced markers are in `atomicRanges` and the cursor skips them; the composing line's decorations do not change during IME composition; a mode toggle waits for the composition to commit; a cancelled composition leaves the committed text intact. Each is recorded as `pass`, `fail`, or `not run`, so a partial result names the items still open;
 - the WASM Comrak build's size and parse time are measured on a corpus next to `@lezer/markdown`, since no public numbers were found. Lezer is not a substitute: it emits a flat block sequence without heading sections.
+
+**Results are per platform (D107).** The spike report records each criterion for each platform: macOS (WKWebView), Windows (WebView2), and Linux (WebKitGTK). A cell is `not run`, `pass`, `fail`, or `partial`, and `partial` carries a note saying what was and was not covered. The IME items are `pass` only with a real input method on that platform, and a simulated composition is `partial`. The gate is passed on a platform when every cell for it is `pass`. Until the Windows and Linux cells are run, Stage 4 results are claimed for the platforms that passed, and the others are not claimed.
 
 ### 7.2 Sessions
 
@@ -487,7 +551,7 @@ Before building the rest of the stage, prototype two views of one note, one bloc
 - Any paragraph, task, or section can be embedded in any number of notes. Editing any copy updates the source `.md` file and every other open mirror. Checking off a task in a daily note or project dashboard patches the source file and streams the change to every other open pane that shows that block.
 - **Syntax.** Cross-note embeds are written `![[Note#^block-id]]`. `![[#^block-id]]` is the same-note form, as in Obsidian. Inserting an embed writes or reuses the portable anchor in the target note (D4). Headings embed as sections.
 - **Binding.** Resolve a block embed by block ID through the alias chain, then render its slice against the target note's full-document session. Map child ChangeSet positions into the full document. Keep slice bounds mapped through edits elsewhere and recompute them from the live parse after edits and moves. If the target moves or disappears, resolve it again by ID. Missing or ambiguous targets are read-only and show a message; no edit is applied at stale offsets.
-- **Split rejection.** Reject an edit that would split a single-block slice into several structural blocks. Explain how to open the source note or convert to the containing section embed. Splitting from the source note is allowed. The check parses the post-edit slice text with the same Comrak build compiled to WASM (default; the spike decides, D16). Authoritative ranges still come from the core after the live parse.
+- **Split rejection.** Reject an edit that would split a single-block slice into several structural blocks. Explain how to open the source note or convert to the containing section embed. Splitting from the source note is allowed. The check parses the post-edit slice text with the same Comrak build compiled to WASM (default; the spike decides, D16). Running it in the webview needs `'wasm-unsafe-eval'` in the content security policy (D110). Authoritative ranges still come from the core after the live parse.
 - **Mounting.** Mirrors mount an editor only while in or near the viewport and render static output otherwise (D7). The count of mirrors is not limited.
 - **Static until focus (proposed, spike-validated).** Mounting a full `EditorView` for every mirror near the viewport can cause layout thrash while scrolling a dashboard. The alternative is to render every mirror as static output and mount an editor on pointer-down or focus, flushing and tearing it down on blur. Task checkboxes then dispatch the same revision-checked task patch without any editor. This depends on the static render matching Live Preview exactly, so it uses the same token set and the same decorations pipeline, and the spike (7.1) must show no visible jump or lost selection at the handoff. If it fails, keep viewport-bounded mounting.
 
@@ -501,7 +565,7 @@ Pass a path-scoped `Set<CanonicalNoteId>` down embed rendering. On re-entry (a n
 - Line-level styling (heading size, list indent) applies whether or not the cursor is on the line. Only marker visibility toggles with the cursor, so line heights do not shift when the cursor enters or leaves a line.
 - Decorations never change the stored document; text stays byte-for-byte as written, and copying yields raw Markdown.
 - Decorations rebuild only for changed ranges in the visible viewport. During IME composition, the composing line's decorations do not change.
-- Decorations that span line breaks or change vertical layout (block widgets, embeds, math, tables, folded regions) are provided by a `StateField` through `EditorView.decorations`, never a `ViewPlugin`, because the viewport depends on block heights and plugins run after it is computed. Widgets are immutable: a change creates a new `WidgetType` whose `eq()` lets the view reuse the DOM. Inline replaced markers are also listed in `EditorView.atomicRanges` so the cursor skips them. Mode toggles wait until an IME composition commits, and a cancelled composition leaves the committed text intact. Confirm each in the Stage 4 spike (D23).
+- Decorations that span line breaks or change vertical layout (block widgets, embeds, math, tables, folded regions) are provided by a `StateField` through `EditorView.decorations`, never a `ViewPlugin`, because the viewport depends on block heights and plugins run after it is computed. Widgets are immutable: a change creates a new `WidgetType` whose `eq()` lets the view reuse the DOM. Inline replaced markers are also listed in `EditorView.atomicRanges` so the cursor skips them. Mode toggles wait until an IME composition commits, and a cancelled composition leaves the committed text intact. Confirm each in the Stage 4 spike (D23, decorations part; 7.1 lists them).
 - Block ranges stay Rust-authoritative; Lezer ranges are never used for indexing or patching.
 
 ### 7.6 External changes and undo
@@ -509,7 +573,7 @@ Pass a path-scoped `Set<CanonicalNoteId>` down embed rendering. On re-entry (a n
 - A session is **clean** when it has no edits since its last successful save (pending autosave counts as dirty). Clean sessions reload after an external change. Dirty sessions keep their draft and show a conflict. Nothing is silently merged or overwritten. The app's own writes are recognized by write tokens.
 - **Three-way compare.** When a dirty session conflicts with an external change, the conflict view offers a compare of the session's base revision, the draft, and the file on disk. The user picks per hunk, and nothing is applied until they confirm. It is the same surface when Yrs state conflicts with an unmarked external edit (W7).
 - Inspector and task edits on an open note are session transactions and enter undo history. For values stored in the catalog, and for moves between stores, see the next bullet (D98).
-- **Undo across stores (D98).** Cmd+Z undoes the last thing the person did in a note's session, whichever store it touched, and it never rewrites history: the catalog is append-only, so undoing an app value appends a new event. Until Stage 4 there are no sessions, so inspector edits are not in undo history at all (D22).
+- **Undo across stores (D98).** Cmd+Z undoes the last thing the person did in a note's session, whichever store it touched, and it never rewrites history: the catalog is append-only, so undoing an app value appends a new event. Until Stage 4 there are no sessions, so inspector edits are not in undo history at all (D22). This section is specified for vaults with collaboration off. With collaboration on, see W7 and D108.
   - **A step.** Each inspector, task, or transition action on an open note is one **step**. A step has a text part (a CodeMirror transaction, as now), an app part (for each changed app value: the entity, the key, the value before, the value after, and the head event IDs the action wrote), or both. Typing creates text-only steps. A transition batch (D95) is one step. The session keeps one ordered history, so undo and redo follow the order the person acted in. An implementation may keep CodeMirror's history for the text parts and a parallel list for the app parts if the order is the same.
   - **Undoing an app part.** It appends a `property.set` that restores the value before the step, or the catalog's existing clearing form when there was no value before. It is revision-checked against the head event IDs the step wrote (4.3). If another event for that key has landed since, from another device, the CLI, or a conflict resolution, the undo is refused. Nothing changes, the step is discarded from history with a notice naming the key, and the next Cmd+Z undoes the step before it, so a stale step never blocks the ones under it. Redo does the same in the other direction.
   - **All or nothing.** A step with both parts is undone whole or not at all. The app part is written when the step happened, not at save, so undoing it is a durable catalog write at once. The text part is a buffer change that the normal save writes. Undoing writes the app part first and applies the text part only if that write succeeded.
@@ -527,6 +591,7 @@ Each workstream has its own exit criteria. They start after the stage they depen
 ### W1 — Workspace and interactions
 
 - **Purpose.** Turn the window into the declared workbench: every region is a panel of a declared kind, placed in a tree of splits and tab groups that the user edits, saves, and switches. W1 also owns the interaction layer (command palette, completion popovers, previews, drag and drop, keys) and the dense, virtualized lists and tables. It adds no fixed regions, modes, or property names (D8, D25, D31).
+- **In plain words.** Make the window a set of panels the user arranges and saves, and make the interactions (palette, completion, drag and drop, dense lists) work on top of that.
 - **Depends on.** W2a tokens and layers for styling. Stage 2 for the property data that inspector and table panels show. Stage 3 for query, view, and diagnostics sources. Stage 4 for editor panels backed by sessions. The layout reader, command registry, palette, and virtualized lists can start before Stage 4. Panels that need a session wait for it.
 - **Not in scope.** Named modes (D8). Pixel coordinates in saved layouts. Plugin-defined layout containers (W4 slots are separate). Theme resolution (W2b). Graph and whiteboard rendering (W6). Collaboration (W7).
 - **Build order.** Each step is one reviewable slice with tests, and a later step may start only when the earlier one passes its checks.
@@ -696,15 +761,15 @@ A cancelled drag changes nothing (W1 failure modes). A `tabs` node left with no 
 
 **Behaviours to cover in tests.** The existing layout lines are in the Layouts and panels group of Section 10. The behaviours this section depends on are: round trip of a layout through read, render, edit, and write leaves unknown members and node order intact; a layout restores to the same proportions after resize and restart; local state is keyed by node ID and survives a reload; a broken node yields exactly one placeholder and an unchanged neighbor; `main.json` and `workbench.json` both load and draw the panels listed above; and a hand edit reloads without a restart.
 
+**Settled (D105, D106).** The focused note is the one the most recently focused `note` panel shows, and focus in any other panel kind or a dock does not change it. With several editor groups the most recently focused one supplies it. A drag or resize in a layout is written after about half a second with no further change, and once more when the window closes.
+
 **Left open (not decisions).**
-- What "the focused note" is while focus sits in a panel that is not a `note` panel, such as a list or the inspector. The reference behavior to confirm is that it stays the last note focused in a `note` panel, so clicking a backlink in a list does not make that list's own rows the reference. This needs a decision before step 3 of the build order.
-- Which `note` panel is the source of focus when a layout has more than one editor group. The reference behavior to confirm is the one most recently focused.
-- When a drag or resize is written to the layout file: on every change, after a short quiet period, or only on an explicit Save. D86 says a dock's size is saved on the next layout write, which does not say when that happens. Writing on every drag would churn a synced file, so the proposal is a short quiet period and a flush on quit.
-- Layout switch rules (`when`), the proposal already listed above.
+- Layout switch rules (`when`), the proposal already listed above. Nothing built depends on it.
 
 ### W2 — Themes, tokens, and native shell
 
 - **Purpose.** Make every visual decision data: a layered cascade, semantic tokens, themes as token files, per-pane and per-folder scopes, and a native shell that follows the operating system. The user changes the look by editing tokens, and no component hardcodes a color, density, or font.
+- **In plain words.** Make every color, size, and font a token in a file, so the user changes the look by editing tokens, never code.
 - **Depends on.** W2a is small and early, and lands before Stage 3 UI work. W2b needs W1 panes to exist, because scopes attach to pane roots. The platform spike runs before any native shell promise is made.
 - **Not in scope.** Semantic rules that style by data (W3). Plugin-supplied themes beyond reading a token file. A visual theme as a product default beyond the minimal fallback tokens in code.
 - **Build order.** (1) `@layer` declaration and semantic tokens (W2a). (2) Density and theme switching by one attribute on `:root`. (3) Token file loader with validation and contrast checking. (4) Palette synthesis from seed colors. (5) Pane roots, scope generation, and the transclusion boundary. (6) The no-`@scope` fallback compiler. (7) Folder bindings and the frontmatter `theme` property. (8) Theme studio. (9) Native shell adapters (accent, titlebar, Snap Layouts) behind the platform trait. (10) Material translucency with opaque fallbacks.
@@ -713,7 +778,16 @@ A cancelled drag changes nothing (W1 failure modes). A `tabs` node left with no 
 
 - Declare the cascade once, first: `@layer reset, tokens, shell, editor, plugin, user-override;`. User customizations then override core components predictably without `!important`.
 - Semantic tokens live at `:root`: `--surface-base`, `--surface-elevated`, `--surface-overlay`, `--border-subtle`, `--text-primary`, `--text-secondary`, `--accent`, `--accent-contrast`, `--focus-ring`, `--density-scale`. A theme switch or density change swaps one class or attribute on `:root` and cascades without per-element JavaScript style writes.
-- CodeMirror injects its built-in styles unlayered, so they beat layered rules. Style the editor through custom properties consumed by a CodeMirror theme extension and through our own class names, not by selectors on CodeMirror's built-in classes (D23; confirm in the spike).
+- CodeMirror injects its built-in styles unlayered, so they beat layered rules. Style the editor through custom properties consumed by a CodeMirror theme extension and through our own class names, not by selectors on CodeMirror's built-in classes (D23). The Stage 4 spike does not confirm this; the editor styling probe below does (D102).
+- **Editor styling probe (D102).** A small page with a real CodeMirror `EditorView`, the app's `@layer` declaration, and the semantic tokens above, built in W2a before any editor panel is styled. It records a result for each criterion below in `docs/spikes/editor-styling.md`, a table of criterion by webview, each cell `not run`, `pass`, or `fail` with a one-line note. A webview that was not tried stays `not run`. The criteria:
+  1. **Layer precedence.** A rule in `@layer editor` and a rule in `@layer user-override`, each aimed at a property that CodeMirror's own stylesheet also sets on a built-in class, both lose to CodeMirror's unlayered rule. The same two rules aimed at the app's own editor classes win in layer order, with the later layer winning and no `!important`. The result for the built-in class is recorded as found, whichever way it falls.
+  2. **Reach of custom properties.** A CodeMirror theme extension that reads the semantic tokens (`var(--surface-base)` and the rest) controls each editor part the app styles: background and text color, font family, size and line height, gutters, cursor, selection, active line, and any tooltip or completion popup the app uses. A part the extension cannot control is listed with the class-name route that does.
+  3. **Switching without writes.** Changing the theme or density attribute on `:root` restyles the editor with no `EditorView` reconfiguration, no inline `style` writes (a mutation observer sees none), and no per-element JavaScript. The number of style recalculations for the switch is recorded for a 100-line and a 10,000-line document.
+  4. **Our classes on decorations.** A line decoration and a mark decoration that carry an app class are styled by `@layer editor`. A property that CodeMirror also sets on the element it wraps is listed, with the route that works (theme extension or a more specific app class).
+  5. **Scope.** Tokens set on one `.pane-root` reach the editor inside it. The nested-transclusion case, where the inner editor takes its own pane root's tokens and not the host's (D17), is a W2b test (below) because pane roots do not exist yet.
+  - **If a criterion fails.** The failure is reported with its result, and D23 is reopened. The approach is not changed silently. Stage 3 UI work does not start until the probe has a result for every criterion in at least one target webview.
+
+- **Exit (W2a):** the cascade is declared once and first; theme and density switch by one attribute on `:root`; `docs/spikes/editor-styling.md` has a result for each probe criterion, and none in the webviews tried is `fail`.
 
 **W2b — Themes, scopes, and native shell**
 
@@ -728,12 +802,13 @@ A cancelled drag changes nothing (W1 failure modes). A `tabs` node left with no 
 - **Failure modes (W2b).** A theme file that does not parse, a token that references a missing token, a circular reference, an unknown color space, a contrast pair that cannot be repaired, a binding glob that matches nothing, two bindings that match one folder, and an OS capability that is missing at runtime. Each reports a diagnostic and falls back to the default tokens for that scope. One bad theme never leaves unstyled text.
 - **Resolution and precedence.** Frontmatter `theme` first, then folder binding, then the app default (existing rule). Ties among folder bindings use the most specific glob, and an exact tie reports a diagnostic and uses file order.
 - **Measurements to record.** Time to apply a theme or density switch on a large window; style recalculation count for a switch (it should not scale with the number of rows); per-pane scope generation cost with many panes; native shell behavior on each supported OS. Unmeasured items stay marked unmeasured.
-- **Tests.** Cascade order with a user override and no `!important`; each token resolves in light and dark; contrast adjustment and rejection; scope isolation including a nested transclusion with a different theme; the fallback compiler's output equals the `@scope` result for a fixed fixture; reduced-transparency and reduced-motion handling.
+- **Tests.** Cascade order with a user override and no `!important`; each token resolves in light and dark; contrast adjustment and rejection; scope isolation including a nested transclusion with a different theme, where the editor inside it takes its own pane root's tokens (D17, D23); the fallback compiler's output equals the `@scope` result for a fixed fixture; reduced-transparency and reduced-motion handling.
 - **Exit:** nested panes are styled correctly with and without native `@scope`; theme and density switches need no per-element JavaScript; material fallbacks stay opaque and readable; contrast validation is enforced; OS adaptation is verified on each supported OS.
 
 ### W3 — Semantic styling and view morphing
 
 - **Purpose.** Let data drive appearance: rules turn indexed properties, tags, and link metrics into vetted `data-*` attributes, and a `view::` property changes how a block's children render, with the Markdown unchanged either way. The app ships no rules, no attribute names, and no morph names beyond the small set a person can declare.
+- **In plain words.** Let rules turn property values into styling hooks, and let a note change how its children are drawn, without changing the Markdown.
 - **Depends on.** Stage 3 for the expression grammar and live-query deltas. W1 for panels that draw blocks and cards. W2 for the `user-override` layer that maps attributes to visuals. Stage 4 mirrors (7.3) for morph views. Canvas styling waits for W6.
 - **Not in scope.** SQL in rules. Values taken from note text. Rule actions that write to a note. Anything that changes the Markdown.
 - **Build order.** (1) Rule file loader, validation, and filename ordering. (2) Evaluation against indexed values, with live-query deltas and the local-midnight refresh for `today()`. (3) Attribute injection in rendered blocks and cards. (4) The shared attribute-to-style table for canvas (with W6). (5) `view::` morph registry and the first morph. (6) Morph editing through the shared session. (7) Show-source toggle and the unknown-value fallback.
@@ -750,6 +825,7 @@ A cancelled drag changes nothing (W1 failure modes). A `tabs` node left with no 
 ### W4 — Extension runtime and declarative slots
 
 - **Purpose.** Let people extend the app without giving extensions the app's power. Extensions run in a sandbox, ask for capabilities that the user approves, and draw only through host-owned slots. A failed or hostile extension must never take down the window, the index, or the vault.
+- **In plain words.** Let people add features safely: extensions run in a sandbox, ask for permission, and draw only in places the app provides.
 - **Depends on.** Stage 3 typed queries and events for the Host APIs. W1 slots and modal layer for UI. The runtime and its limits ship before any extension UI, and the limits tests ship with the runtime.
 - **Not in scope.** Raw filesystem, SQL, DOM, or JavaScript heap access for plugins. A marketplace or hosted distribution. Network access, unless a later decision adds it as a capability.
 - **Build order.** (1) Manifest schema and validation. (2) Capability model, default-deny, with the approval prompt and stored grants. (3) Engine, module cache, per-plugin store, and the limits (D49). (4) Host API surface, one capability at a time, each with a timeout. (5) Typed message channel to slots. (6) Slot host and the vetted primitive set. (7) Lifecycle: install, enable, disable, remove, with grants revoked on removal. (8) Misbehavior tests for each limit.
@@ -766,6 +842,7 @@ A cancelled drag changes nothing (W1 failure modes). A `tabs` node left with no 
 ### W5 — CLI and headless tools
 
 - **Purpose.** Make everything scriptable without creating a second writer. The CLI queries and edits through the same Host APIs as the app, never touches SQLite or the Markdown by its own rules, and gives other tools (including local AI tools) bounded, deterministic output.
+- **In plain words.** A command-line tool that does the same things as the app through the same Host APIs, never a second writer.
 - **Depends on.** Stage 3 for typed queries, Stage 2 for revision-checked patching, Stage 1 for the shared index and locks, and 5.8 for migrations, which are built here (D75).
 - **Not in scope.** SQL. A network server. Write tools in the MCP server. Starting a second watcher from a one-shot command.
 - **Build order.** (1) Read-only typed queries over the read-only index connection. (2) Local IPC with typed Host messages and the app-running delegation path. (3) The app-closed path with the per-vault exclusive lock. (4) Safe single-note edits. (5) Bulk edits that are atomic per note. (6) `notes migrate` plan and apply. (7) Context slices. (8) The optional MCP server, off by default.
@@ -788,6 +865,7 @@ A cancelled drag changes nothing (W1 failure modes). A `tabs` node left with no 
 ### W6 — Canvas, graph, and whiteboard
 
 - **Purpose.** Show relationships and spatial thinking without changing the model. The graph and whiteboard are views over the same notes, predicates, and blocks, and anything selected or edited there resolves to the same canonical IDs as the editor.
+- **In plain words.** Draw notes and their links as a graph or a whiteboard, as another view of the same data.
 - **Depends on.** Stage 3 relations and predicate declarations. Stage 4 sessions for the floating editor. W1 for panel hosting. W3 for the attribute-to-style table. The renderer spike runs before the renderer is chosen.
 - **Not in scope.** Whole-vault graphs by default. Layouts that the app computes with hardcoded predicate meanings. A separate data model for the whiteboard that bypasses notes.
 - **Build order.** (1) Renderer spike on plain PixiJS objects with culling and level of detail. (2) Local neighborhood graph with predicate toggles. (3) Selection and navigation to canonical notes and blocks. (4) Level-of-detail thresholds as tokens. (5) W3 attribute styling on nodes. (6) The floating editor on a session. (7) The whiteboard canvas and its storage format. (8) WebGPU with the WebGL fallback.
@@ -804,22 +882,24 @@ A cancelled drag changes nothing (W1 failure modes). A `tabs` node left with no 
 ### W7 — Yrs collaboration and optional peer-to-peer
 
 - **Purpose.** Allow several devices or people to edit the same notes offline and converge, without a hosted service and without making Markdown less portable. Collaboration is opt-in per vault. When it is off, nothing in this workstream is active.
+- **In plain words.** Let several devices edit the same notes offline and converge, only when the user turns it on.
 - **Depends on.** Stage 4 sessions and external-change handling, Stage 1 catalog events and checkpoints, and the three-way compare (7.6). The W7 spike runs before the design is committed.
 - **Not in scope.** A hosted sync service. Real-time presence over a network by default. Collaboration state inside Markdown (D41). Changing how a vault behaves when collaboration is off.
-- **Build order.** (1) The spike on recorded edit traces: tombstone growth, state vectors, diff sizes, garbage collection with an undo manager, and block anchor options. (2) Append-only Yrs update logs under `.notes-app/yrs/`. (3) Applying remote updates to sessions with `addToHistory: false`. (4) Materialization with markers and quiescence. (5) Checkpoints and acknowledged pruning. (6) Block identity across remote updates. (7) Unmarked external edits through three-way compare and explicit import. (8) The optional direct peer mode.
+- **Build order.** (1) The spike on recorded edit traces: tombstone growth, state vectors, diff sizes, garbage collection with an undo manager, block anchor options, and, for each provider in the sync ledger, the delay between a device's last local observation and the last delivery of a sync file (D109). (2) Append-only Yrs update logs under `.notes-app/yrs/`. (3) Applying remote updates to sessions with `addToHistory: false`. This step waits for D108. (4) Materialization with markers and quiescence. (5) Checkpoints and acknowledged pruning. (6) Block identity across remote updates. (7) Unmarked external edits through three-way compare and explicit import. (8) The optional direct peer mode.
 
 - Without collaboration, Markdown is the source of truth. Collaboration uses append-only Yrs update logs in `.notes-app/yrs/` that travel through the user's existing file-sync provider. No hosted sync service by default; direct peer collaboration is opt-in.
 - When collaboration is enabled, Yrs state is authoritative and Markdown is its deterministic projection. In that mode property patches, inspector edits, task toggles, and CLI edits become Yrs transactions instead of Markdown byte patches, and revision checks apply to Yrs state.
-- **Materialization.** Any device may materialize after its local Yrs state and observed incoming sync files have been quiet for five seconds; this is local observed quiescence, not a global lock. Before writing, write a content-hash-addressed marker holding the Yrs state vector and the Markdown hash. Identical hashes are no-ops. Materialization overwrites a Markdown file only when its current hash matches a known marker. Marked stale projections and provider conflict copies are not external edits: wait for Yrs updates and regenerate from the merged state. A file matching no marker is an unmarked external edit; it is preserved and needs an explicit import into Yrs.
+- **Materialization.** Any device may materialize after its local Yrs state and observed incoming sync files have been quiet for five seconds (a starting value that has not been measured, D109); this is local observed quiescence, not a global lock, and it is not what protects a file: the marker hash check below is. Before writing, write a content-hash-addressed marker holding the Yrs state vector and the Markdown hash. Identical hashes are no-ops. Materialization overwrites a Markdown file only when its current hash matches a known marker. After writing the marker and before replacing the file, the device checks again and abandons the write if a new Yrs update or incoming sync file has appeared (D109). Marked stale projections and provider conflict copies are not external edits: wait for Yrs updates and regenerate from the merged state. A file matching no marker is an unmarked external edit; it is preserved and needs an explicit import into Yrs.
 - Yrs logs checkpoint on the same pattern as the catalog: a merged-state checkpoint, pruned only after every active device acknowledges it.
 - **No marker in the note (D41).** Collaboration state is recorded in `.notes-app/yrs/` and the materialization markers, never as a frontmatter key or footer in the Markdown, so a note stays portable and an external tool sees only ordinary text. An unmarked external edit while Yrs is authoritative is preserved and shown through the three-way compare (7.6) with an explicit import.
 - **Open question: block anchors.** Whether a block's identity inside a shared Yrs document should be held as a Yrs relative position instead of being reconciled by fingerprint after merges is undecided. Concurrent edits to one block by two peers can move its fingerprint away from its catalog ID. Yrs provides persistent relative positions (`StickyIndex`) for this, so the option is real. Yrs tombstone growth, state-vector and diff sizes, and garbage-collection behavior with an `UndoManager` after long offline edits are also unmeasured, so the W7 spike tests all of it on recorded edit traces and records the result.
 - Block identity across remote updates: the receiving device reconciles by fingerprint using the external-edit rules; the author's `identity.transition` events arrive through the catalog.
 - Remote updates apply to CodeMirror with `addToHistory: false` and a remote-origin annotation.
+- **Undo in collaboration mode (open, D108).** D98 was specified for vaults where Markdown holds the text. With collaboration on, Yrs holds the text, so a step's text part is a Yrs transaction, and how a step with both a text part and an app part undoes is not decided. Questions: what one step is in the Yrs update log; what happens when a remote edit has touched the range the step changed; and whether the app part's stale check (D98) changes. Proposal, to be tested in the W7 spike and not built until confirmed: the text part undoes through a Yrs undo manager that tracks only local changes; the app part follows D98 unchanged, written first; and the whole step is refused, like a stale step, if a remote edit has touched the text range the step changed, so a step is still all or nothing.
 - **Failure modes.** A log file that is truncated or partly synced; a marker that does not match any Markdown hash; a provider conflict copy of a log or a projection; a device that never acknowledges a checkpoint; a peer that sends an update for a note that does not exist or is unavailable; and a very large offline backlog. Each is reported, never silently resolved, and no Markdown file is overwritten without a matching marker.
 - **Turning it on and off.** Enabling collaboration for a vault is an explicit action that explains what changes (Yrs becomes authoritative, edits become transactions). Turning it off materializes the final Markdown once, keeps the logs until the user removes them, and returns the vault to ordinary Markdown authority. Neither direction changes a note's text on its own.
-- **Measurements to record.** Log growth per hour of editing; time to merge a long offline divergence; memory and state size after garbage collection; materialization frequency and time. Unmeasured items stay marked unmeasured.
-- **Tests.** Convergence under reordered, duplicated, and delayed updates; two devices materializing the same state; unmarked external edits preserved; provider conflict copies not treated as external edits; block identity across a merge that moves a fingerprint; enabling and disabling collaboration round trip.
+- **Measurements to record.** Log growth per hour of editing; time to merge a long offline divergence; memory and state size after garbage collection; materialization frequency and time; the delivery delay per provider (D109). Unmeasured items stay marked unmeasured.
+- **Tests.** Convergence under reordered, duplicated, and delayed updates; two devices materializing the same state; unmarked external edits preserved; provider conflict copies not treated as external edits; block identity across a merge that moves a fingerprint; enabling and disabling collaboration round trip; a materialization that abandons its write when a new update or sync file arrives after the marker (D109). Undo across stores in collaboration mode is not tested until D108 is decided.
 - **Exit:** offline edits converge; multiple devices can safely materialize the same state; external Markdown edits are never overwritten.
 
 ## 9. Interfaces and data flow
@@ -847,6 +927,7 @@ A cancelled drag changes nothing (W1 failure modes). A `tabs` node left with no 
 - Read-only vaults (D66, D69): the in-memory index follows file changes, a dropped watcher event triggers a rescan, and Refresh forces one. An invalid or unwritable `vault.json` (D77) refuses writable open, leaves the file untouched, opens read-only under an in-memory ID, creates no path-keyed store, and "Back up and recreate" copies the old file aside.
 
 **Identity and catalog**
+- Layout equivalence (D40): the same event sequence written as one file per event and as segments, read through one reader, resolves to identical state, conflicts, and "sync incomplete" behavior.
 - ID minting on separate devices; stable fingerprints after unrelated line shifts; matching after content edits with identity-transition events; duplicate fingerprints; transitive aliases; moves; duplicate authored anchors.
 - Concurrent Make portable recovery; anchor collisions; placement per node kind.
 - App-property revision conflicts scoped per `(entity, key)`; deterministic current value; resolution events.
@@ -855,6 +936,7 @@ A cancelled drag changes nothing (W1 failure modes). A `tabs` node left with no 
 - Vault identity: first-open mint, move keeps the index and drafts, copy prompt on a duplicate ID, backup always includes `vault.json`. Fallback locations: remote default triggers the prompt, no location opens the vault read-only with an in-memory index, no device ID, and a banner, and a declined picker is offered again on the next open. `sync.json`: malformed file ignored with a diagnostic, reload on change.
 
 **Metadata and schema**
+- All five merge modes (D103): `override`, `union`, `intersect`, `min`, and `max` over structural scopes, including a conflicted scope contributing nothing, an empty list under `intersect`, a wrong-typed scope ignored, and no value when no scope contributes. `nearest` is rejected as a mode name.
 - YAML and inline values; nested scopes; heading property paragraphs; inheritance precedence; duplicate keys blocking inheritance; list union; storage-authority conflicts.
 - Schema precedence (property selector, tag, folder), glob specificity, same-key diagnostics; selector operators (`equals`, `in`, `contains`, `exists`, `all`); nested-tag matching; a note matching two schemas through different property keys; a schema with no `match`; a vault that uses a different key name than the examples; concurrent schema branches, tie-break, resolution, working-file mismatch.
 - Diagnostics never block saves.
@@ -871,6 +953,7 @@ A cancelled drag changes nothing (W1 failure modes). A `tabs` node left with no 
 - Comrak/Lezer disagreement cases (lazy list continuation, tables, nested lists); parity between native and WASM Comrak builds.
 
 **Formulas**
+- Cache oracles (D104, D76): each cache table equals its Appendix A view, or its named code oracle for promoted edges, the FTS5 table, and the schema-match table, after full and incremental indexing, run with at least two different predicate keys. Closure respects `max_depth` and terminates on a cycle.
 - Scopes for structural children, relational children, and tasks; `coalesce` and `if`; null and type errors; division by zero; `today()` and `days_between`.
 - Cycles, including a block rollup over same-key child blocks; limits and the per-cell scan budget; empty-rollup info severity; self-link exclusion in `backlink_count`; relation mirrors and `children`; live-query deltas; `relational_children` with and without `x-notes.children`; `diagnostic_count` excludes guard and formula diagnostics; unavailable names compile to one error and `null` cells; the building state.
 
@@ -889,11 +972,12 @@ A cancelled drag changes nothing (W1 failure modes). A `tabs` node left with no 
 - Inspector tiers and scope breadcrumb; pinned columns, cell navigation, and sticky aggregates; diagnostics triage with thousands of items; graph local neighborhood, predicate toggles, and level of detail.
 - Property controls (enum, date, number, rating, list, note link) and inherited-value display; focus survives row recycling and sorting in virtualized grids, and screen-reader names stay stable; workspace save/restore; bounded virtualized DOM rows; keyboard popovers; `<dialog>` palette focus handling; drag ghosts.
 - Anchor positioning and view transitions with and without support, including a webview with no element-scoped transitions.
-- Pane themes stopping at transclusions, with and without `@scope`; token redeclaration; theme contrast validation; the CodeMirror unlayered-style behavior.
+- Pane themes stopping at transclusions, with and without `@scope`; token redeclaration; theme contrast validation; the editor styling probe criteria (W2a, D102): layer precedence against CodeMirror's unlayered styles, reach of custom properties, switching without writes, app classes on decorations, and one pane root's scope.
 - Empty slots (D78): required and `prompt` fields show slots only when they have no effective value, Tab follows schema order, and an untouched slot leaves the file byte-identical.
 - List controls (D82): item types survive a round trip, untouched items stay byte-identical, link lists use the note selector, and an unsupported `items` schema is read-only.
 
 **Layouts and panels**
+- Focus and writes (D105, D106): focusing a list or dock leaves the focused note unchanged; the most recently focused editor group supplies focus; before any `note` panel is focused there is no reference note; a burst of drags produces one write, a flush happens on close, and a file changed on disk shows a conflict.
 - Layout files (D81): the Appendix B example loads, unknown members survive a rewrite, an unknown node type becomes a placeholder, and weights normalize.
 - Fallback layout (D83): with every declared file deleted, the app opens with the editor, file tree, and a `record` panel that edits through the normal patch path.
 - Layouts and keymap: hand edit reloads, unknown panel kind becomes a placeholder, duplicate chord diagnostic, a vault with every declared file deleted still opens.
@@ -934,6 +1018,7 @@ A cancelled drag changes nothing (W1 failure modes). A `tabs` node left with no 
 - Extract block to note (D80): anchored and unanchored blocks, referrer, heading-link, and same-note link healing, a crash at each journal step, an open source session, and the heading kept in the source.
 
 **Platform**
+- Content security policy (D110): the built shell configuration has `'wasm-unsafe-eval'` in `script-src`, has no `'unsafe-eval'`, and loads the validator WASM from the app origin only. Spike and stage results carry one cell per platform (D107), and no claim names a platform with a `not run` cell.
 - Windows translucency off by default and opt-in; Snap Layouts and titlebar drag with the declared capabilities; plugin limits: spin, allocate, large copy, blocked host call.
 - WebGPU/WebGL fallback; native-material fallbacks; OS accent and titlebar adaptation; reduced transparency; rejected WASM capabilities; plugin resource limits.
 
@@ -948,12 +1033,12 @@ A cancelled drag changes nothing (W1 failure modes). A `tabs` node left with no 
 
 ## 11. Defaults and decision log
 
-Decision numbers run from D1 to D100. D72 is not used, and numbers are never reassigned, so a reference to any D number stays valid.
+Decision numbers run from D1 to D111. D72 is not used, and numbers are never reassigned, so a reference to any D number stays valid.
 
 ### Defaults
 
 - All supplied capabilities stay in the eventual product. The first functional milestone is reliable transfer, identity, metadata, and revision-checked editing (Stages 1–2).
-- Performance targets stay unset until representative hardware and benchmark fixtures exist.
+- Performance targets stay unset until representative hardware and benchmark fixtures exist. Where a section says to record a measurement and set no target, the exit criterion is the recording, not a pass (D111).
 - Initial collaboration uses the user's existing file-sync provider. Hosted sync is not a default requirement.
 
 ### Decision log (confirm or change)
@@ -997,12 +1082,12 @@ Decision numbers run from D1 to D100. D72 is not used, and numbers are never rea
 - **D37** Constructors only create or insert. They never overwrite, never leave the vault, and run no code.
 - **D38** Context slices are read-only, deterministic, and bounded in characters. The MCP server is optional, local, read-only, and off by default.
 - **D39** Link promotion is declared per predicate and selected by an expression over effective properties or by enclosing heading. It is read-only and never rewrites prose, every edge records where it came from, and the app names no predicate or scope.
-- **D40** Catalog events are appended to per-device NDJSON segments with a per-line hash, replacing one file per event. Proposed; a sync-provider spike gates it, with the old layout as the fallback.
+- **D40** Catalog events are appended to per-device NDJSON segments with a per-line hash, replacing one file per event. Proposed; a sync-provider spike gates it, with the old layout as the fallback. Both layouts are read by one reader and one shared fixture suite, so they cannot drift: a test writes the same event sequence once as one file per event and once as segments, and requires the same resolved state, the same conflicts, and the same "sync incomplete" behavior.
 - **D41** Line endings are never normalized automatically or by nudge, and collaboration state is never written into a note's Markdown. External edits during collaboration go through an explicit three-way compare.
 - **D42** The indexer maintains real cache tables (ancestry closure, effective properties, relation closure, promoted edges) and an FTS5 table. The Appendix A views remain the reference and test oracle.
 - **D43** Inspector, table, graph, and diagnostics presentation follows the tiering and level-of-detail rules in 5.3, W1, and W6. All of it is driven by declarations, with no property or predicate named in code.
 - **D44** `LiveDoc` is debounced and the split check is slice-local. Incremental reparse is allowed only if profiling requires it and a differential test against full parse passes.
-- **D45** The bundled SQLite must contain the WAL-reset fix (3.51.3, or 3.53.0 and later). Version is asserted at startup and in CI. The index and its WAL never live in a synced folder. Tuning pragmas beyond the safe profile come from Stage 2 benchmarks.
+- **D45** The bundled SQLite must contain the WAL-reset fix. The accepted releases are exactly 3.51.x from 3.51.3 on, and 3.53.0 and later. Everything else is refused, including every 3.52 release (3.52.0 is the only one, and it was withdrawn) and anything below 3.51.3. A later 3.52 release is accepted only by a decision. The check compares major, minor, and patch numbers, and a test table covers 3.51.2, 3.51.3, 3.51.4, 3.52.0, 3.52.1, 3.53.0, and a later 3.x release. Version is asserted at startup and in CI. The index and its WAL never live in a synced folder. Tuning pragmas beyond the safe profile come from Stage 2 benchmarks.
 - **D46** The front-matter writer is chosen by a corpus test, never by assumption. `serde_yaml` and `yaml-rust` are not used for writing. `!unset` stays a quoted string, so no YAML tag is needed.
 - **D47** An evicted or placeholder file is unavailable, not empty and not deleted. Scans are metadata-first and hydrate on demand with bounded concurrency. Conflict-copy files are flagged and never resolved automatically.
 - **D48** Windows translucency (Mica, Acrylic, blur) is off by default and opt-in, because of documented resize and drag cost. macOS vibrancy is on by default.
@@ -1032,7 +1117,7 @@ Decision numbers run from D1 to D100. D72 is not used, and numbers are never rea
 - **D73** The Workbench design artifact is a reference for workspace and layout behavior only (W1). Other screens follow the roadmap. Its layout JSON field names and `when` rules are proposals, not a spec, and any frame-level difference is recorded in the final review.
 - **D74** Shape conditions (`requires_if`) evaluate `diagnostic_count` without shape diagnostics, extending D55's exclusion list, so a condition cannot depend on its own result (5.2, 6.1).
 - **D75** Migrations (5.8) are built in W5 and constructors (5.9) in W1. Neither is part of Stage 2 closeout.
-- **D76** The Rust integration test that compares the cache tables with the Appendix A views after full and incremental indexing is the required regression harness. No `work/test_schema.py` is needed.
+- **D76** The Rust integration test that compares the cache tables with their oracles (the Appendix A views, or the named code oracles of D104) after full and incremental indexing is the required regression harness. It runs every comparison with at least two different predicate keys. No `work/test_schema.py` is needed.
 - **D77** `.notes-app/vault.json` is the only source of the vault ID (D67). If it is missing in a writable vault, the app creates it. If it is present but invalid, or it cannot be written, the app refuses a writable open and opens the vault read-only (D66, D69) with a banner naming the cause. There is no path-keyed local store and no fallback ID derived from the path. An invalid file is never overwritten silently. The banner offers "Back up and recreate", which copies the bad file aside, writes a new `vault.json` with a new ID, and warns that drafts and per-vault state stored under the old ID will not reattach. A read-only session uses an in-memory vault ID that is never persisted.
 - **D78** `required` fields and fields with `x-notes.prompt: true` render at once in the inspector as empty, tab-navigable slots when a schema matches and the field has no effective value (5.3). Slots are interface only: nothing is written until a value is entered, a skipped slot never blocks a save, and `prompt` adds no diagnostic. Inherited, derived, and seed-default values count as values.
 - **D79** Clicking an unresolved link that is the value of a typed predicate property, or sits in a promoted scope, passes the predicate's `range` schema list to the constructor as a hint (5.9, 6.1). One constructor schema in the hint is pre-selected, several are listed first, and nothing is created without confirmation or written to the link text.
@@ -1057,22 +1142,34 @@ Decision numbers run from D1 to D100. D72 is not used, and numbers are never rea
 - **D98** Cmd+Z undoes the last step in a note's session whichever store it touched. A step is a text part, an app part, or both, in one ordered history. Undoing an app value appends a restoring event, checked against the heads the edit wrote, and a stale step is refused, discarded with a notice, and does not block earlier steps. A step with both parts is undone whole, app part first. Undoing a move, promote, or demote is the reverse journaled move. A move value stays inside one note and so inside one history, and a move to another note is rejected with `cross_note_move`. A note with no session has no history.
 - **D99** A `view` fenced block holds a saved view's ID or an inline JSON spec that needs only `kind` and `source`, with no `id` and an optional `name` shown as a caption. Omitted members take the in-memory defaults (D96). `"focus"` in a block means the note that holds the block. Blocks draw in Live Preview (interactive), in transclusions (live or static as the mirror is), and in hover previews (static, first 20 rows). They do not draw outside the app, and no rendered-HTML output is planned.
 - **D100** A panel's column and sort changes persist on the device across restarts, in workspace state, keyed by layout `id` and node `id`, and stored with a hash of the panel's `kind`, `source`, and `scope` so a changed panel drops them. They never sync, and Reset columns removes them. Local state in general is keyed the same way and is not shared between layouts. A view block's changes last only for the session.
+- **D101** Two agent-facing companions sit beside this roadmap: `docs/how-the-app-works.md` (the design in plain words, with worked examples) and `docs/build-playbook.md` (slice order, recipes, definition of done). Both are guidance and decide nothing. This roadmap wins any disagreement, and each stage's "In plain words", "Build order", and "Done when" lines are summaries of the text below them. Agents may not edit this file. A slice that the playbook lists but this file does not approve is not built.
+- **D102** D23 has two parts with two owners. The styling mechanism (custom properties, app class names, CodeMirror's unlayered built-ins) is confirmed by the editor styling probe in W2a, which records results in `docs/spikes/editor-styling.md` and must have a result before Stage 3 UI work starts. The decoration and IME behaviors of 7.5 are confirmed in the Stage 4 spike, and 7.1 lists them one by one. Neither part waits for the other. D23 stays decided. A failing probe criterion reopens it, and the approach is never changed without a recorded decision.
+- **D103** The merge modes are `override`, `union`, `intersect`, `min`, and `max`, in 5.1, in the schema `merge` annotation, and in Appendix A's `field_rules.merge_mode`. `nearest` is not a mode name, because it names the formula function (D60). A scope with a duplicate-key conflict contributes nothing to a combining mode and carries a diagnostic. `min` and `max` apply to number, date, and datetime fields. The reference index stores date and datetime values as ISO 8601 text, with datetimes in UTC, so that they compare chronologically as text. Appendix A defines each mode as a view, and its sample-data harness covers all five.
+- **D104** Every cache table has a named oracle. Appendix A holds SQL views for ancestry, effective values in all five merge modes, task rollups, link metrics, relation edges, and relation closure. Three caches have no SQL view and use a named code oracle instead: promoted edges (an evaluator over the fixture that shares no code with the indexer, built in the same slice as the cache), the FTS5 table (a plain scan of note text), and the schema-match table (the Rust selector evaluator run over the fixture). Appendix A has no view with a predicate key written into it: `relational_children(p)` and `incoming(p)` are the edge view with the key as a bound parameter. Stage 3's exit criterion is measured against these oracles.
+- **D105** The focused note is the note shown by the most recently focused `note` panel. Focus in a panel of any other kind, or in a dock, does not change it, so clicking a row in a list leaves the reference note as it was. When a layout has several editor groups, the most recently focused one supplies it. Before any `note` panel has been focused there is no focused note, and panels that follow focus have no reference note until one is.
+- **D106** A change to a layout file made by dragging or resizing is written after about half a second with no further change, and once more when the window closes. It is never written on every pointer move and never held back until an explicit Save. The Save in the layout editor (D87) still writes at once. A write that finds the file changed on disk shows the conflict and does not overwrite (invariant 7). The half second is a starting value, tuned in the W1 audit.
+- **D107** Results and completion claims are per platform. A spike or stage that was run on one operating system is reported as done on that system only. The Stage 4 spike report holds a table of criterion by platform (macOS with WKWebView, Windows with WebView2, Linux with WebKitGTK), each cell `not run`, `pass`, `fail`, or `partial`, and a `partial` cell says what was and was not covered. IME criteria are `pass` only when run with a real input method on that platform, and a simulated composition is `partial`. The 7.1 gate is passed on a platform when every cell for it is `pass`. A statement that Stage 4, or a W2b platform behavior, is done names the platforms whose cells pass, and a platform with a `not run` cell is not claimed.
+- **D108** D98 is specified for vaults with collaboration off. With collaboration on (W7), Yrs holds the text and a step's text part would be a Yrs transaction, and how a step with both parts then undoes is not decided. W7 step 3 does not start until it is, and D98 is not extended to collaboration by implication. The questions and one untested proposal are in W7.
+- **D109** The five-second quiet period before a device materializes Markdown from Yrs state (W7) is a starting value and has not been measured. It is a named constant in code, not a user setting. The W7 spike measures, for each provider in the sync ledger (D51), the delay between a device's last local observation and the last delivery of a sync file, and the constant changes only by a later decision that cites those numbers. Quiet time does not protect a file; the hash check does, because a projection replaces a Markdown file only when the file's current hash matches a known marker. A premature write therefore costs churn and possible provider conflict copies, and cannot replace an unmarked external edit. To keep that cost down, the device checks again after writing the marker and before replacing the file, and abandons the write if a new Yrs update or incoming sync file has appeared.
+- **D110** The Stage 4 spike found that the WASM split check of D16 needs `'wasm-unsafe-eval'` in the `script-src` of the app's content security policy. The policy is set explicitly in the shell configuration, because the default is not assumed to allow it. It lists `'wasm-unsafe-eval'` and does not list `'unsafe-eval'`. The WASM module is the app's own bundled file, loaded from the app's origin and never fetched from elsewhere. This grants nothing to extensions, whose sandbox and capabilities are separate (W4). If a target refuses the directive, D16's IPC alternative is the fallback, and using it is a new decision. A test reads the built configuration and fails if `'wasm-unsafe-eval'` is missing or `'unsafe-eval'` is present.
+- **D111** A section that says to record a measurement and set no target (D14, D58, and the W3 and W6 measurements) has the recording as its exit criterion: a figure in the named file, with the hardware and fixture it was measured on. It does not claim a pass or a fail. A target exists only when a later decision sets one and cites the recorded figures. Until then the stage may be reported as functionally done with performance unmeasured.
 
 ### Open questions
 
-- Appendix A has no relation-edge, closure, or link-promotion views yet, and no cache tables, FTS5 table (D42), or schema-match table (D59). The Stage 3 spike adds them and validates them against the regression harness.
-- Do NDJSON segments survive the target sync providers (D40)? The spike ledger (D51) answers it, and no provider has a result yet.
-- Is the second inheritance axis (D27) still needed after Stage 3, given `nearest` and derivation rules?
-- Should block identity in shared Yrs documents use relative positions (W7)?
-- Which target webviews (WKWebView versions, WebKitGTK) support `@scope`, anchor positioning, and scoped view transitions? Feature detection covers the gap, but support determines how much fallback code is needed. Known so far: element-scoped view transitions exist only in Chromium 147 and later, and `@scope` and anchor positioning are in Safari 26 and later. Nothing was found for WebKitGTK or for WebGPU on Linux, so runtime probes (`@supports` and a WebGPU adapter probe) are required, not optional.
-- Concrete OS APIs for accent color, titlebar button order, and Snap Layouts (W2b platform spike).
-- What counts as the focused note while focus is in a panel that is not a `note` panel, and which editor group supplies focus when a layout has several. The proposal is the last note focused in an editor panel, and the most recently focused group (W1, Layouts in depth).
-- When drags and resizes are written to a layout file: on every change, after a short quiet period, or only on Save. The proposal is a short quiet period and a flush on quit (W1, Layouts in depth).
-- Layout switch rules (`when`) on a layout, drawn from the keymap condition set with an "ask me" default (W1).
+An open question has no recorded answer. Each one says what it blocks, and one that blocks nothing stops no work in progress.
+
+- Do NDJSON segments survive the target sync providers (D40)? The spike ledger (D51) answers it, and no provider has a result yet. **Blocks:** promoting D40 only; Stage 1 does not depend on it. It needs a person with an account on each provider, because an agent cannot run it.
+- Is the second inheritance axis (D27) still needed after Stage 3, given `nearest` and derivation rules? **Blocks:** nothing.
+- Should block identity in shared Yrs documents use relative positions (W7)? **Blocks:** W7 step 6.
+- Which target webviews (WKWebView versions, WebKitGTK) support `@scope`, anchor positioning, and scoped view transitions? Feature detection covers the gap, but support determines how much fallback code is needed. Known so far: element-scoped view transitions exist only in Chromium 147 and later, and `@scope` and anchor positioning are in Safari 26 and later. Nothing was found for WebKitGTK or for WebGPU on Linux, so runtime probes (`@supports` and a WebGPU adapter probe) are required, not optional. **Blocks:** nothing; feature detection covers the gap.
+- Concrete OS APIs for accent color, titlebar button order, and Snap Layouts (W2b platform spike). **Blocks:** W2b native shell, before any native shell promise.
+- Layout switch rules (`when`) on a layout, drawn from the keymap condition set with an "ask me" default (W1). **Blocks:** nothing; a person switches layouts by choosing one.
+- How does a step with both a text part and an app part undo when collaboration is on and Yrs holds the text (D108)? The questions and one proposal are in W7. **Blocks:** W7 step 3.
+- Windows (WebView2) and Linux (WebKitGTK) results for the Stage 4 gate are `not run` (D107). **Blocks:** any claim that Stage 4 is done on those platforms.
 
 ## Appendix A — Reference `schema.sql`
 
-Derived index sketch. The statements below were executed against SQLite 3.53 with sample data covering inheritance depth, duplicate-key conflicts, list union, task rollups, link metrics, relational children, alias resolution after a block move, and the ancestry cycle guard. Predicate push-down into `block_ancestry` is checked during the Stage 2 benchmark; if plans degrade at vault scale, the indexer maintains the same rows in a closure table with the same name and columns. The same applies to `effective_properties` and the relation closure (6, D42), with the views kept as the test oracle.
+Derived index sketch. The statements below were executed against SQLite 3.53 with sample data covering inheritance depth, duplicate-key conflicts, all five merge modes (union and intersect over lists, min and max over numbers and dates, a conflicted scope contributing nothing, an empty list, and a wrong-typed scope that is ignored), task rollups, link metrics, relation edges with inverse and symmetric rows, bounded transitive closure with a cycle, queries over two different predicate keys, alias resolution after a block move, and the ancestry cycle guard. Predicate push-down into `block_ancestry` is checked during the Stage 2 benchmark; if plans degrade at vault scale, the indexer maintains the same rows in a closure table with the same name and columns. The same applies to `effective_properties` and the relation closure (6, D42), with the views kept as the test oracle. Promoted edges, the FTS5 table, and the schema-match table have no view here; each has a named code oracle (D104).
 
 ```sql
 -- Derived, rebuildable index. Never the source of truth.
@@ -1141,7 +1238,7 @@ CREATE TABLE field_rules (
   file_id     INTEGER NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
   key         TEXT NOT NULL,
   value_type  TEXT NOT NULL,
-  merge_mode  TEXT NOT NULL DEFAULT 'nearest' CHECK (merge_mode IN ('nearest','union')),
+  merge_mode  TEXT NOT NULL DEFAULT 'override' CHECK (merge_mode IN ('override','union','intersect','min','max')),  -- the names in 5.1 (D103)
   storage     TEXT NOT NULL DEFAULT 'markdown' CHECK (storage IN ('markdown','app')),
   schema_id   TEXT,
   PRIMARY KEY (file_id, key)
@@ -1181,7 +1278,8 @@ SELECT b.block_id, p.key, p.property_id,
        1 + (SELECT MAX(x.depth) FROM block_ancestry x WHERE x.block_id = b.block_id)
   FROM blocks b JOIN properties p ON p.file_id = b.file_id AND p.block_id IS NULL;
 
--- Nearest scope wins. A scope with a duplicate-key conflict yields NULL and does NOT fall through.
+-- merge_mode 'override' (and any key with no field rule): the nearest scope wins. A scope with a duplicate-key
+-- conflict yields NULL and does NOT fall through. For the four combining modes read the two views below instead.
 CREATE VIEW effective_properties AS
 WITH ranked AS (
   SELECT c.target_id, c.key, c.property_id, c.depth,
@@ -1200,18 +1298,53 @@ SELECT r.target_id, r.key, p.value_type,
   FROM ranked r JOIN properties p ON p.property_id = r.property_id
  WHERE r.rn = 1;
 
--- List fields whose schema says merge: union. Conflicted scopes contribute nothing (diagnostic instead).
+-- The four combining modes (5.1, D103). Only scopes that hold the key contribute, and a scope with a duplicate-key
+-- conflict contributes nothing (a diagnostic is reported instead). A target with no contributing scope has no row.
+-- List results are compared as sets: the order of items is not significant.
+--   union      every item found in any contributing scope
+--   intersect  items found in every contributing scope (a contributing empty list empties the result)
 CREATE VIEW effective_list_properties AS
-SELECT c.target_id, c.key,
-       json_group_array(DISTINCT je.value) AS value_json,
+WITH scopes AS (
+  SELECT c.target_id, c.key, f.merge_mode, COUNT(*) AS n, MIN(c.depth) AS inheritance_depth
+    FROM property_candidates c
+    JOIN properties p  ON p.property_id = c.property_id
+    JOIN blocks b      ON b.block_id = c.target_id
+    JOIN field_rules f ON f.file_id = b.file_id AND f.key = c.key AND f.merge_mode IN ('union','intersect')
+   WHERE p.conflict = 0 AND p.value_type = 'list'
+   GROUP BY c.target_id, c.key
+), items AS (
+  SELECT c.target_id, c.key, p.property_id, je.value AS item
+    FROM property_candidates c
+    JOIN properties p ON p.property_id = c.property_id
+    JOIN scopes s     ON s.target_id = c.target_id AND s.key = c.key
+    CROSS JOIN json_each(p.value_json) AS je
+   WHERE p.conflict = 0 AND p.value_type = 'list'
+), counted AS (
+  SELECT target_id, key, item, COUNT(DISTINCT property_id) AS in_scopes
+    FROM items GROUP BY target_id, key, item
+)
+SELECT s.target_id, s.key, s.merge_mode,
+       COALESCE((SELECT json_group_array(k.item) FROM counted k
+                  WHERE k.target_id = s.target_id AND k.key = s.key
+                    AND (s.merge_mode = 'union' OR k.in_scopes = s.n)), '[]') AS value_json,
+       s.inheritance_depth                       -- nearest contributing scope; a combined value has no single source
+  FROM scopes s;
+
+--   min / max  the smallest or largest value among contributing scopes whose stored type equals the field's declared type
+--              (number, date, or datetime). Dates compare as text, so this reference ASSUMES the extractor stores date and
+--              datetime values as ISO 8601 text with datetimes in UTC, which sorts chronologically (D103).
+CREATE VIEW effective_extreme_properties AS
+SELECT c.target_id, c.key, f.merge_mode, f.value_type,
+       CASE f.merge_mode WHEN 'min' THEN MIN(p.value_num)  ELSE MAX(p.value_num)  END AS value_num,
+       CASE f.merge_mode WHEN 'min' THEN MIN(p.value_text) ELSE MAX(p.value_text) END AS value_text,
        MIN(c.depth) AS inheritance_depth
   FROM property_candidates c
   JOIN properties p  ON p.property_id = c.property_id
   JOIN blocks b      ON b.block_id = c.target_id
-  JOIN field_rules f ON f.file_id = b.file_id AND f.key = c.key AND f.merge_mode = 'union'
-  CROSS JOIN json_each(p.value_json) AS je
- WHERE p.conflict = 0 AND p.value_type = 'list'
- GROUP BY c.target_id, c.key;
+  JOIN field_rules f ON f.file_id = b.file_id AND f.key = c.key
+                    AND f.merge_mode IN ('min','max') AND f.value_type IN ('number','date','datetime')
+ WHERE p.conflict = 0 AND p.value_type = f.value_type
+ GROUP BY c.target_id, c.key, f.merge_mode, f.value_type;
 
 CREATE TABLE tasks (
   block_id     TEXT PRIMARY KEY REFERENCES blocks(block_id) ON DELETE CASCADE,
@@ -1263,11 +1396,51 @@ SELECT f.file_id,
          WHERE l.target_file_id = f.file_id AND l.kind = 'relation') AS in_degree
   FROM files f;
 
--- Sample-vault fixture: inverse of the `parent` relation. Real queries take the predicate ID from the schema's `x-notes.children` or from `incoming(...)`; the key is a parameter, never a constant (D25, D55).
-CREATE VIEW relational_children AS
-SELECT l.target_file_id AS parent_file_id, l.source_file_id AS child_file_id
-  FROM links l
- WHERE l.kind = 'relation' AND l.property_key = 'parent' AND l.target_file_id IS NOT NULL;
+-- Predicate declarations resolved by Rust from predicates.json (6.1). Only what edges and closure need; acyclic, cardinality,
+-- domain, range, and inherits produce diagnostics and are checked elsewhere.
+CREATE TABLE predicates (
+  predicate_key TEXT PRIMARY KEY,
+  inverse_key   TEXT,
+  symmetric     INTEGER NOT NULL DEFAULT 0 CHECK (symmetric IN (0,1)),
+  transitive    INTEGER NOT NULL DEFAULT 0 CHECK (transitive IN (0,1)),
+  max_depth     INTEGER NOT NULL DEFAULT 12 CHECK (max_depth BETWEEN 1 AND 32)
+) WITHOUT ROWID;
+
+-- Resolved relation edges between notes, per predicate: the authored edge, plus the virtual inverse and symmetric rows (6.1).
+-- A link property with no predicate entry is a plain relation and gets its authored edge only. Promoted edges (D39) are NOT in
+-- this view: they join it as one more UNION branch when their oracle exists (D104, playbook 3.4).
+CREATE VIEW relation_edges AS
+SELECT l.source_file_id AS from_file_id, l.target_file_id AS to_file_id, l.property_key AS predicate_key, 'authored' AS origin
+  FROM links l WHERE l.kind = 'relation' AND l.target_file_id IS NOT NULL
+UNION
+SELECT l.target_file_id, l.source_file_id, p.inverse_key, 'inverse'
+  FROM links l JOIN predicates p ON p.predicate_key = l.property_key
+ WHERE l.kind = 'relation' AND l.target_file_id IS NOT NULL AND p.inverse_key IS NOT NULL
+UNION
+SELECT l.target_file_id, l.source_file_id, l.property_key, 'symmetric'
+  FROM links l JOIN predicates p ON p.predicate_key = l.property_key
+ WHERE l.kind = 'relation' AND l.target_file_id IS NOT NULL AND p.symmetric = 1;
+
+-- Transitive closure of each predicate declared transitive, bounded by its max_depth (default 12, cap 32). depth = fewest hops.
+-- A note reachable from itself appears with from_file_id = to_file_id, which is how a cycle shows. If plans degrade at vault
+-- scale, the indexer maintains the same rows in a closure table with the same name and columns (D42).
+CREATE VIEW relation_closure AS
+WITH RECURSIVE walk(predicate_key, from_file_id, to_file_id, depth) AS (
+  SELECT e.predicate_key, e.from_file_id, e.to_file_id, 1
+    FROM relation_edges e JOIN predicates p ON p.predicate_key = e.predicate_key AND p.transitive = 1
+  UNION
+  SELECT w.predicate_key, w.from_file_id, e.to_file_id, w.depth + 1
+    FROM walk w
+    JOIN predicates p     ON p.predicate_key = w.predicate_key
+    JOIN relation_edges e ON e.predicate_key = w.predicate_key AND e.from_file_id = w.to_file_id
+   WHERE w.depth < p.max_depth
+)
+SELECT predicate_key, from_file_id, to_file_id, MIN(depth) AS depth
+  FROM walk GROUP BY predicate_key, from_file_id, to_file_id;
+
+-- relational_children(p) and incoming(p) are this query with the predicate key as a BOUND PARAMETER, never a constant (D25, D55):
+--   SELECT to_file_id AS parent_file_id, from_file_id AS child_file_id FROM relation_edges WHERE predicate_key = :p;
+-- There is no view with a key written into it, so no test can depend on a particular predicate name (D104).
 ```
 
 ## Appendix B — Examples
@@ -1660,7 +1833,7 @@ With this file, `- [ ]` and `- [/]` are open tasks, `- [x]` is complete, and `- 
 | D19 External moves are suggested, not healed | 4.5 |
 | D20 Self-links and `backlink_count` | 6 |
 | D21 Grammar additions (`min`, `today()`, `days_between`) | 6 |
-| D23 CodeMirror styled by custom properties | 7.5, W2 |
+| D23, D102 CodeMirror styled by custom properties; where each part is confirmed | 7.1, 7.5, W2a, W2b |
 | D24 Theme contrast check | W2 |
 
 **Later decisions (D40 onward)**
@@ -1700,6 +1873,15 @@ With this file, `- [ ]` and `- [/]` are open tasks, `- [x]` is complete, and `- 
 | D98 Undo across stores | 7.6, 4.3, 5.5 |
 | D99 View blocks | 6.3, 7.3, 7.5 |
 | D100 Per-panel column and sort state, local state keying | 6.3, W1 |
+| D101 Agent guides: how the app works, build playbook | 0 |
+| D103 Merge modes and their names | 5.1, Appendix A |
+| D104, D76 Cache oracles and the fixture rule | 6, Appendix A |
+| D105, D106 Focused note, layout write timing | W1 |
+| D107 Per-platform results | 0, 7.1 |
+| D108 Undo in collaboration mode | 7.6, W7 |
+| D109 Materialization quiet period | W7 |
+| D110 Content security policy for the WASM split check | 7.3 |
+| D111 Measurements without targets | 11 Defaults |
 | D85 Derived against inherited values | 5.1, 6.2 |
 | D79, D80 Schema hint, extract block to note | 5.9, 5.7 |
 
@@ -1745,3 +1927,5 @@ With this file, `- [ ]` and `- [/]` are open tasks, `- [x]` is complete, and `- 
 - **Constructor:** a declared recipe for creating a note or block for a schema (5.9).
 - **Context slice:** a declared, bounded subgraph compiled into a packet for outside tools (W5).
 - **Promoted link:** a prose wikilink inside a declared scope that counts as an edge of a predicate, virtual and read-only, with its origin recorded (6.1).
+- **Slice:** the smallest change that is useful, testable, and committable on its own. The unit of work in `docs/build-playbook.md` (D101).
+- **Gate:** a point where work stops until stated criteria are met, such as the Stage 4 spike (7.1) or a spike ledger (D51).
