@@ -21,7 +21,9 @@ process.env.PATH = `${path.join(os.homedir(), '.cargo', 'bin')}${path.delimiter}
 const cut = (s, n = 200) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const sh = (cmd, args, opts = {}) => {
   const r = spawnSync(cmd, args, { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28, ...opts });
-  return { ok: r.status === 0, out: `${r.stdout || ''}${r.stderr || ''}${r.error ? r.error.message : ''}` };
+  // Colored output (CI turns it on) would hide the FAIL and error lines from PARSE.
+  const out = `${r.stdout || ''}${r.stderr || ''}${r.error ? r.error.message : ''}`.replace(/\x1b\[[0-9;]*m/g, '');
+  return { ok: r.status === 0, out };
 };
 const git = (...args) => sh('git', args);
 
