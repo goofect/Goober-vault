@@ -51,7 +51,7 @@ The product keeps the full vision but is built in stages. Milestone 1 (Stages 1�
 
 Start from the existing uncommitted work and preserve it: a single SQLite writer thread, parallel note parsing, a separate read-only index connection, and a virtualized file tree. Do not rebuild the stale single-mutex/Electron architecture described in earlier notes. The 100k-note, 10k-node, and 120 fps figures are profiling ideas, not release requirements.
 
-Recommended order (adjustable): Stage 0 → Milestone 1 (Stages 1–2) → Stage 3 in parallel with W2a (tokens and layers) → Stage 4 (spike gate) → W1 → W5 → W4 → W3 → W2b → W6 → W7. W1's layout reader, fallback layout, pane host, docks, command registry, and palette need only W2a and Stage 2, so they may start before Stage 4. Only panels that need an editor session wait for it.
+Recommended order (adjustable): Stage 0 → Milestone 1 (Stages 1–2) → Stage 3 in parallel with W2a (tokens and layers) → Stage 4 (spike gate) → W1 → W5 → W2b → W4 → W3 → W6 → W7 (D116). W1's layout reader, fallback layout, pane host, docks, command registry, and palette need only W2a and Stage 2, so they may start before Stage 4. Only panels that need an editor session wait for it.
 
 ## 2. Architecture invariants
 
@@ -106,7 +106,7 @@ Recommended order (adjustable): Stage 0 → Milestone 1 (Stages 1–2) → Stage
     keymap.json                         key bindings (W1)
     migrations/*.json                   declared bulk refactors (5.8)
     contexts/*.json                     context slice specs (W5)
-    themes/*.tokens.json, bindings.json theme tokens and folder bindings (W2)
+    themes/*.tokens.json, bindings.json theme tokens and theme bindings (W2, D113)
 
 per-user app data (not synced):
   sync.json              device-wide: sync roots, conflict patterns, chosen local folder (D61, D68)
@@ -347,7 +347,7 @@ status:: done
 
 ### 5.3 Property controls
 
-- Typed inspector controls: enum dropdown, date picker, number (with schema ranges, for example `rating: 1..5`), rating, list editor, and a fuzzy note-link selector for `link[]` fields.
+- Typed inspector controls: enum dropdown, date picker, number (with schema ranges, for example a `minimum` of 1 and a `maximum` of 5), rating, list editor, and a fuzzy note-link selector for `link[]` fields.
 - **List and link item controls (D82).** The inspector response carries, for each field, its value type and, for an array, the declared `items` schema subset: `type`, `enum`, `format`, `minimum` and `maximum`, `x-notes.widget`, and `x-notes.kind`. Schema parsing records whether a link field is a scalar (`kind: link` on the field) or a list (`kind: link` on `items`), with cardinality `one` or `many`. The list editor renders one type-aware control per item: an enum dropdown, a number box, a date picker, a toggle for booleans, text for strings, and the fuzzy note selector for link items. Items are written back with their declared type (numbers as numbers, links as `[[...]]`), and items the person did not touch keep their original text (5.5). An `items` schema the editor cannot render (objects, nested arrays, `oneOf`) is shown read-only with an "Edit in source" action. Values are never coerced to text, and there is no raw JSON editor.
 - The inspector shows inherited values with their source and depth, plus an "override here" action that writes at the current scope.
 - **Tiers (D43).** Direct values (set on this scope) come first with full controls. Inherited and derived values follow in a muted, collapsed-by-default group once there are more than five, each with a source pill (the scope or rule it came from) and the override action. Optional schema fields with no value are not rendered as empty inputs; one "Add property" control lists them. The inspector itself names no property.
@@ -359,7 +359,7 @@ status:: done
   - Fields that several schemas define follow the first-match rule (5.2), so one field gives one slot. Computed and formula fields never render as slots.
   - Slots take focus only on explicit request, such as the "Fill in properties" command, so opening a note never moves the cursor out of the editor.
 - **Scope breadcrumb.** The inspector header shows the scope chain (file, heading path, block). Selecting a segment moves the inspector to that scope.
-- Kanban status pills and similar controls use the same patch path.
+- Board status pills and similar controls use the same patch path.
 - **Where the inspector lives in Stage 2 (D83).** The inspector is the `record` panel of D31, not a special case. The in-code fallback layout has three panels: the editor, the file tree, and a `record` panel that follows focus. Stage 2 builds the panel renderer and a minimal fixed host for these three kinds, so the inspector ships with Milestone 1 and needs neither W1 nor a temporary host. W1 adds declared layout files, splits, moves, and the other panel kinds, and it reuses the same `record` renderer.
 
 ### 5.4 SourceOffsetMap
@@ -509,7 +509,7 @@ See also [[Delta]].
 
 ### 6.4 Link disambiguation
 
-- **Policy.** A link-type field may set `disambiguate_by`, a list of property keys such as `["group", "based_on"]`. While completing `[[Real`, candidates whose values for those keys match the current note's values rank first.
+- **Policy.** A link-type field may set `disambiguate_by`, a list of property keys such as `["group", "based_on"]`. While completing `[[Al`, candidates whose values for those keys match the current note's values rank first.
 - **No silent re-pointing (D36).** Bare-name link resolution follows the rules other Markdown tools use, so a vault resolves the same everywhere. `disambiguate_by` changes only completion ranking and the suggestion offered for an ambiguous link. Picking a candidate writes the link form that is unambiguous in other tools (the full note name or path).
 - **Diagnostics.** A bare link that matches several notes is reported as ambiguous, with a fix that offers the candidates. Alias collisions follow the pair rule below. These are note aliases from frontmatter, not block aliases.
 - **Alias links (D57).** A bare `[[X]]` resolves by file name or path, as other Markdown tools resolve it. An alias is not a link target. If `[[X]]` matches no file and exactly one note declares alias X, the link stays unresolved and gets a fix to use `[[Target|X]]`. Completion lists aliases and inserts that piped form, which is also what `canonicalize_aliases` writes. When a file name equals another note's alias, the file name wins and the alias still completes.
@@ -548,7 +548,7 @@ Before building the rest of the stage, prototype two views of one note, one bloc
 
 ### 7.3 Live mirrors and block embeds
 
-- Any paragraph, task, or section can be embedded in any number of notes. Editing any copy updates the source `.md` file and every other open mirror. Checking off a task in a daily note or project dashboard patches the source file and streams the change to every other open pane that shows that block.
+- Any paragraph, task, or section can be embedded in any number of notes. Editing any copy updates the source `.md` file and every other open mirror. Checking off a task in a note that embeds it patches the source file and streams the change to every other open pane that shows that block.
 - **Syntax.** Cross-note embeds are written `![[Note#^block-id]]`. `![[#^block-id]]` is the same-note form, as in Obsidian. Inserting an embed writes or reuses the portable anchor in the target note (D4). Headings embed as sections.
 - **Binding.** Resolve a block embed by block ID through the alias chain, then render its slice against the target note's full-document session. Map child ChangeSet positions into the full document. Keep slice bounds mapped through edits elsewhere and recompute them from the live parse after edits and moves. If the target moves or disappears, resolve it again by ID. Missing or ambiguous targets are read-only and show a message; no edit is applied at stale offsets.
 - **Split rejection.** Reject an edit that would split a single-block slice into several structural blocks. Explain how to open the source note or convert to the containing section embed. Splitting from the source note is allowed. The check parses the post-edit slice text with the same Comrak build compiled to WASM (default; the spike decides, D16). Running it in the webview needs `'wasm-unsafe-eval'` in the content security policy (D110). Authoritative ranges still come from the core after the live parse.
@@ -648,10 +648,11 @@ Each workstream has its own exit criteria. They start after the stage they depen
 
   The **reference note** is the note that `"focus"` in a source, and a tree view's root, resolve against. A source that needs a reference note (`"focus"`, `links_to`, `links_from`) in a `whole_vault` panel is invalid and becomes a placeholder. A `note` or `record` panel needs `follows_focus` or `pinned`. A `list` or `table` panel with a `folder` or `tag` source works in any scope. A pinned note that no longer exists shows a placeholder that offers a relink, and nothing is guessed after an external rename (D52). Sources hold no expressions, because a saved view is how a panel gets one (D30), so there is one query language and not two.
 - **Tree views (D90, D91).** A tree view follows its declared predicate and direction from the panel's reference note, so it works in `follows_focus` and `pinned` panels and is invalid in a `whole_vault` panel (placeholder with a diagnostic). A note reachable by more than one parent is drawn once, at its shallowest depth, under its first parent in a deterministic order: breadth-first, then the view's `sort`, then note path. Edges that would repeat a note, including a cycle, are not drawn. The note shows a small "also under N" marker, and its other parents are listed in the inspector and on hover, so the structure stays visible without duplicating rows.
-- **Declared key bindings.** `.notes-app/keymap.json` maps key chords to command IDs from the registry that the core and plugins publish, with an optional `when` from a small fixed set (editor focused, panel kind). It overlays the defaults held in code, and `mod` means Cmd or Ctrl. Two bindings for one chord in one context produce a diagnostic, and the later entry wins.
+- **Declared key bindings.** `.notes-app/keymap.json` binds key chords to command IDs from the registry that the core and plugins publish, with an optional `when` context, and overlays the defaults held in code. Its format is the keymap file contract below (D112).
 - **Dense tables and boards (D43).** A table or board view supports a pinned first column, keyboard cell navigation that enters edit mode only on Enter, sticky group headers with aggregates (count, and any declared formula) computed in SQLite, and inline value renderers (progress bar, pill, badge) chosen by the view spec and visual rules, never by property name.
 - **Diagnostics triage.** Diagnostics never open a modal. Info items appear only in the inspector or on hover. Warnings get a dotted underline and one indicator in the pane header. Errors get a header pill with a one-click fix when one exists. A vault-wide Problems view is an ordinary `list` panel over the diagnostics source, so it is a declared layout entry and not a special case. An import that yields thousands of diagnostics is summarized by count and kind, not drawn inline.
 - **Layout file contract (D81).** A layout file is a JSON object with `format` (an integer, 1 for now), `id` (the file name without `.json`), an optional `name`, and `root`, one node. Every node has a unique `id` and a `type`. A `split` node has `direction` (`row` places children side by side, `column` stacks them) and `children`, a list of nodes. Each node inside `children` carries a `weight`. A `tabs` node has `panels`, a list of panels, and may also carry a `weight` when it is a child. A panel has `id`, `name`, `kind`, `source`, and `scope`, as in D31, and may have `icon` and `badge` (D86). The file may also have `docks`, a list of docks (D86). The active tab is device-local state, so the file has no `active` member. A node with an unknown `type` becomes a placeholder panel, and members the app does not know are kept when it rewrites the file. Weights are read as ratios and normalized, so only proportions matter. A missing, zero, negative, or non-numeric weight reports a diagnostic and takes the mean of the valid sibling weights, so it gets an average share while the valid ratios stay as written. When no sibling weight is valid, all children share equally (D93). A layout file over 1 MiB, or nested deeper than 32 levels, is not loaded: it is reported as unreadable and never truncated, and the device uses its previous or fallback layout (D92). The file has the format version and unique node IDs above. A file with a newer version than the app understands opens read-only and is not rewritten. Layout files are app-owned synced state: they are written atomically (temporary file, then rename), a hand edit reloads without a restart, and two devices changing one file produce a flagged conflict, not a merge.
+- **Keymap file contract (D112).** `.notes-app/keymap.json` is a JSON array of binding objects, read in order. Each binding has `key` (a chord), `command` (a command ID from the registry, opaque to the core), and an optional `when`. A chord is zero or more of the modifiers `mod`, `shift`, and `alt`, then one key, joined by hyphens and read without regard to case, for example `Mod-Shift-p`. `mod` means Cmd on macOS and Ctrl elsewhere. A chord that contains `+` is invalid. The core normalizes a chord to lowercase with the modifiers in the fixed order `mod`, `shift`, `alt`, joined by `+` (`mod+shift+p`), and matching uses that form. `when` is one condition, or several joined by `&&`, from the closed set `editor`, `modal`, `palette`, `panel:<kind>`, and `global` (which is the same as no `when`); conditions are sorted and duplicates dropped. Two bindings with the same normalized chord and `when` produce a `keymap_chord_conflict` diagnostic, and the later one wins. An entry that is not an object, lacks a string `key` or a non-empty `command`, or has an invalid chord or condition is skipped with a diagnostic naming its array index, and the other entries still load. A file that is not a JSON array loads no bindings and reports one diagnostic. Deleting the file restores the in-code defaults. A change to this format needs a new decision and changes the contract, `spec/schemas/keymap.schema.json` (D117), the Appendix B example, the parser, and every test and fixture that writes the file, in one commit.
 - **What stays local.** The active layout choice, which docks are folded, open tabs, zoom, scroll, window geometry, and per-panel column and sort changes (D100) are device-local workspace state under the per-vault store (D67). They never sync, so restoring one device cannot rearrange another.
 - **Failure modes.** An unknown `kind`, a `source` that no longer exists, a saved view that was deleted, a circular source reference, an empty `tabs` node, duplicate node IDs, and a file edited while a drag is in progress. Each becomes a placeholder panel or a skipped node with a diagnostic, and the rest of the window keeps working. A drag that is cancelled changes nothing.
 - **Keyboard and accessibility.** Every pointer interaction has a keyboard path: moving a view between containers, resizing a split, folding a sidebar, switching tabs, opening the palette, and choosing a completion. Focus returns to the element that opened a popover or dialog. Moves and drops are announced by name. Severity and state are never color alone. Reduced motion turns transitions into instant swaps.
@@ -772,7 +773,7 @@ A cancelled drag changes nothing (W1 failure modes). A `tabs` node left with no 
 - **In plain words.** Make every color, size, and font a token in a file, so the user changes the look by editing tokens, never code.
 - **Depends on.** W2a is small and early, and lands before Stage 3 UI work. W2b needs W1 panes to exist, because scopes attach to pane roots. The platform spike runs before any native shell promise is made.
 - **Not in scope.** Semantic rules that style by data (W3). Plugin-supplied themes beyond reading a token file. A visual theme as a product default beyond the minimal fallback tokens in code.
-- **Build order.** (1) `@layer` declaration and semantic tokens (W2a). (2) Density and theme switching by one attribute on `:root`. (3) Token file loader with validation and contrast checking. (4) Palette synthesis from seed colors. (5) Pane roots, scope generation, and the transclusion boundary. (6) The no-`@scope` fallback compiler. (7) Folder bindings and the frontmatter `theme` property. (8) Theme studio. (9) Native shell adapters (accent, titlebar, Snap Layouts) behind the platform trait. (10) Material translucency with opaque fallbacks.
+- **Build order.** (1) `@layer` declaration and semantic tokens (W2a). (2) Density and theme switching by one attribute on `:root`. (3) Token file loader with validation and contrast checking. (4) Palette synthesis from seed colors. (5) Pane roots, scope generation, and the transclusion boundary. (6) The no-`@scope` fallback compiler. (7) Theme bindings with declared selectors (D113). (8) Theme studio. (9) Native shell adapters (accent, titlebar, Snap Layouts) behind the platform trait. (10) Material translucency with opaque fallbacks.
 
 **W2a — Tokens and layers (early and small; lands before Stage 3 UI work)**
 
@@ -792,34 +793,34 @@ A cancelled drag changes nothing (W1 failure modes). A `tabs` node left with no 
 **W2b — Themes, scopes, and native shell**
 
 - **Token files.** Themes are DTCG JSON (Design Tokens format 2025.10, stable since October 2025) with colors in the `oklch` color space. Light and dark variants use paired token sets or the DTCG resolver module. Palette synthesis generates ramps from a few seed colors in OKLCH, so authors do not hand-write hundreds of hex values. At load, text/surface pairs below WCAG AA contrast (4.5:1 for body text) are auto-adjusted in lightness or rejected with a diagnostic (D24). Variable-font controls expose weight, width, and optical-size axes.
-- **Per-pane and per-folder scopes.** Each Dockview leaf renders a `.pane-root` with `data-theme`. Generated rules look like `@scope (.pane-root[data-theme="terminal-dark"]) to (.nested-transclusion) { … }`, so a warm paper-styled journal pane can sit beside a high-contrast monospace code note in one window. Users choose a theme with a frontmatter property (`theme: editorial-serif`) or a folder glob in `.notes-app/themes/bindings.json`. Resolution order: frontmatter, folder, app default.
+- **Per-pane and per-folder scopes.** Each Dockview leaf renders a `.pane-root` with `data-theme`. Generated rules look like `@scope (.pane-root[data-theme="theme-a"]) to (.nested-transclusion) { … }`, so two panes in one window can use different themes. Which notes get which theme is declared in `.notes-app/themes/bindings.json` (D113): an ordered list of bindings, each a selector in the schema `match` form (D59: `property`, `tag`, `folder`, or `all`) and a theme ID, plus an optional `default`. The person chooses any property key in a selector, so the app recognizes no `theme` property (D25).
 - **Focus emphasis.** An optional token pair dims inactive panes' chrome slightly (contrast of headers, not of note text) so the active cursor stands out. It is a token, off or on per layout, and respects reduced-motion and contrast settings.
 - **Stopping at transclusions.** Custom properties inherit across an `@scope` boundary, so scoping selectors is not enough: every `.pane-root`, including nested transclusion roots, redeclares the full token set from its own resolved theme. A nested embed uses the target note's theme, never the host pane's (D17).
 - **No-`@scope` fallback.** For engines without `@scope` (some WebKitGTK builds), compile rules to explicit per-pane `[data-scope-id="…"]` selectors on semantic components. Each nested embed gets its own scope ID. Themes never depend on unrestricted descendant selectors.
 - **Theme studio.** Live token editing, an OKLCH picker, a contrast report, variable-font sliders, and scope preview. Scoped user overrides are saved into the `user-override` layer.
-- **Selective material translucency.** Use Tauri's window APIs for macOS vibrancy (NSVisualEffectView) and Windows 11 Mica or Acrylic on the outer window. Pair them with semi-transparent OKLCH tokens, for example `oklch(0.18 0.01 255 / 75%)`, for navigation sidebars and titlebars. The active editor surface stays opaque for text sharpness, and translucency is never used behind inspectors, tables, or other text-dense panels. If an effect is unsupported, disabled, or the OS requests reduced transparency, fall back to opaque tokens. Tauri documents poor resize and drag performance with Mica, Acrylic, and blur on Windows 10 1903+ and Windows 11, so on Windows the effect is off by default and enabled by a setting that says why (D48). macOS vibrancy is on by default.
+- **Selective material translucency.** Use Tauri's window APIs for macOS vibrancy (NSVisualEffectView) and Windows 11 Mica or Acrylic on the outer window. Pair them with semi-transparent OKLCH tokens, for example `oklch(0.18 0.01 255 / 75%)`, for navigation sidebars and titlebars. By default the active editor surface stays opaque for text sharpness, and translucency is not used behind inspectors, tables, or other text-dense panels. These are defaults in the token files, not fixed rules: a theme may make any surface translucent, and contrast validation (D24) still applies to text drawn on it (D115). If an effect is unsupported, disabled, or the OS requests reduced transparency, fall back to opaque tokens. Tauri documents poor resize and drag performance with Mica, Acrylic, and blur on Windows 10 1903+ and Windows 11, so on Windows the effect is off by default and enabled by a setting that says why (D48). macOS vibrancy is on by default.
 - **OS accent and window-control syncing.** Query the live OS accent color and native titlebar button order and side. Support Windows 11 Snap Layouts on a custom maximize button and Linux GTK/KDE button layouts. React live to OS appearance changes (light/dark, accent, contrast, reduced transparency). Platform adapters in Rust sit behind one trait and report capabilities; the UI reads them as tokens and attributes. A platform spike confirms the concrete APIs on each OS before work starts. A custom frameless titlebar needs the window-drag and maximize capability permissions granted, and a drag region does not apply to its child buttons. Native Snap Layouts are lost on a frameless window and need custom Win32 handling, which the spike proves before it is promised.
-- **Failure modes (W2b).** A theme file that does not parse, a token that references a missing token, a circular reference, an unknown color space, a contrast pair that cannot be repaired, a binding glob that matches nothing, two bindings that match one folder, and an OS capability that is missing at runtime. Each reports a diagnostic and falls back to the default tokens for that scope. One bad theme never leaves unstyled text.
-- **Resolution and precedence.** Frontmatter `theme` first, then folder binding, then the app default (existing rule). Ties among folder bindings use the most specific glob, and an exact tie reports a diagnostic and uses file order.
+- **Failure modes (W2b).** A theme file that does not parse, a token that references a missing token, a circular reference, an unknown color space, a contrast pair that cannot be repaired, a binding selector that matches nothing, a binding shadowed by an earlier one, and an OS capability that is missing at runtime. Each reports a diagnostic and falls back to the default tokens for that scope. One bad theme never leaves unstyled text.
+- **Resolution and precedence (D113).** Bindings are tried in file order and the first match wins, then the file's `default`, then the fallback tokens in code. When a later binding also matches a note, an info diagnostic names it, so a shadowed binding is visible.
 - **Measurements to record.** Time to apply a theme or density switch on a large window; style recalculation count for a switch (it should not scale with the number of rows); per-pane scope generation cost with many panes; native shell behavior on each supported OS. Unmeasured items stay marked unmeasured.
 - **Tests.** Cascade order with a user override and no `!important`; each token resolves in light and dark; contrast adjustment and rejection; scope isolation including a nested transclusion with a different theme, where the editor inside it takes its own pane root's tokens (D17, D23); the fallback compiler's output equals the `@scope` result for a fixed fixture; reduced-transparency and reduced-motion handling.
 - **Exit:** nested panes are styled correctly with and without native `@scope`; theme and density switches need no per-element JavaScript; material fallbacks stay opaque and readable; contrast validation is enforced; OS adaptation is verified on each supported OS.
 
 ### W3 — Semantic styling and view morphing
 
-- **Purpose.** Let data drive appearance: rules turn indexed properties, tags, and link metrics into vetted `data-*` attributes, and a `view::` property changes how a block's children render, with the Markdown unchanged either way. The app ships no rules, no attribute names, and no morph names beyond the small set a person can declare.
-- **In plain words.** Let rules turn property values into styling hooks, and let a note change how its children are drawn, without changing the Markdown.
+- **Purpose.** Let data drive appearance: rules turn indexed properties, tags, and link metrics into vetted `data-*` attributes, and declared morph bindings (D114) change how a heading's child list renders, with the Markdown unchanged either way. The app ships no rules, no attribute names, and no morph names beyond the small set a person can declare.
+- **In plain words.** Let rules turn property values into styling hooks, and let declared morph rules change how a heading's children are drawn, without changing the Markdown.
 - **Depends on.** Stage 3 for the expression grammar and live-query deltas. W1 for panels that draw blocks and cards. W2 for the `user-override` layer that maps attributes to visuals. Stage 4 mirrors (7.3) for morph views. Canvas styling waits for W6.
 - **Not in scope.** SQL in rules. Values taken from note text. Rule actions that write to a note. Anything that changes the Markdown.
-- **Build order.** (1) Rule file loader, validation, and filename ordering. (2) Evaluation against indexed values, with live-query deltas and the local-midnight refresh for `today()`. (3) Attribute injection in rendered blocks and cards. (4) The shared attribute-to-style table for canvas (with W6). (5) `view::` morph registry and the first morph. (6) Morph editing through the shared session. (7) Show-source toggle and the unknown-value fallback.
+- **Build order.** (1) Rule file loader, validation, and filename ordering. (2) Evaluation against indexed values, with live-query deltas and the local-midnight refresh for `today()`. (3) Attribute injection in rendered blocks and cards. (4) The shared attribute-to-style table for canvas (with W6). (5) Morph bindings (D114) and the first morph kind. (6) Morph editing through the shared session. (7) Show-source toggle and the unknown-value fallback.
 
-- **Rules engine.** Declarative rules live in `.notes-app/rules/*.toml` (Appendix B), loaded in filename order. Conditions use the Stage 3 expression grammar over indexed properties, tags, and link metrics, for example `due_date < today()` or `in_degree > 15`. Never SQL.
-- **Conditional attributes.** A matching rule injects vetted `data-*` attributes (`data-priority="high"`, `data-stale="true"`) onto rendered blocks, Kanban cards, and PixiJS graph nodes. Attribute names must be declared in the rule file and start with `data-`. Values are literals from the rule and are never interpolated from note text. CSS in the `user-override` layer, or the canvas style table, maps attributes to visuals. Updates arrive through live-query row deltas. Rules that use `today()` refresh at local midnight.
-- **Structural block morphing.** A property on a parent heading, `view:: columns`, `view:: timeline`, or `view:: callout-grid`, changes how its child list items render, without changing the Markdown. Approach (D9): the morph renders the child list as a block widget made of editable slice views of the same note's session (reusing 7.3), so text cannot diverge from the source. Moving the cursor into the region, or toggling "show source", reveals the plain list. Unknown `view::` values render as a plain list with an info diagnostic.
-- **Failure modes.** A rule file that does not parse, an unknown property, a type mismatch in a condition, an attribute name that is not declared or does not start with `data-`, two rules writing different values to one attribute, a formula cycle, and a `view::` value with no morph. A rule file error is reported once on the rule file, and each affected note gets a single warning, never one per evaluation (as D64 does for derivation rules). Conflicting attribute values resolve by file order, with a diagnostic.
+- **Rules engine.** Declarative rules live in `.notes-app/rules/*.toml` (Appendix B), loaded in filename order. Conditions use the Stage 3 expression grammar over indexed properties, tags, and link metrics, for example `property("due") < today()` or `in_degree > 15`. Never SQL.
+- **Conditional attributes.** A matching rule injects vetted `data-*` attributes (`data-level="high"`, `data-stale="true"`) onto rendered blocks, board cards, and PixiJS graph nodes. Attribute names must be declared in the rule file and start with `data-`. Values are literals from the rule and are never interpolated from note text. CSS in the `user-override` layer, or the canvas style table, maps attributes to visuals. Updates arrive through live-query row deltas. Rules that use `today()` refresh at local midnight.
+- **Structural block morphing (D114).** A `[[morph]]` entry in `.notes-app/rules/*.toml` changes how the child list items of a matching heading render, without changing the Markdown. It has an `id`, a `when` expression over the heading block's effective properties (the Stage 3 grammar, so the person chooses the property key and value), and a `morph` naming one of the morph kinds the app provides: `columns`, `timeline`, or `callout-grid`. The app reads no property by a fixed name. Two morph entries that match one heading resolve by file order, with an info diagnostic. Approach (D9): the morph renders the child list as a block widget made of editable slice views of the same note's session (reusing 7.3), so text cannot diverge from the source. Moving the cursor into the region, or toggling "show source", reveals the plain list. An unknown morph kind is reported once on the rule file, and matching headings render as a plain list.
+- **Failure modes.** A rule file that does not parse, an unknown property, a type mismatch in a condition, an attribute name that is not declared or does not start with `data-`, two rules writing different values to one attribute, a formula cycle, and a morph entry that names an unknown morph kind. A rule file error is reported once on the rule file, and each affected note gets a single warning, never one per evaluation (as D64 does for derivation rules). Conflicting attribute values resolve by file order, with a diagnostic.
 - **Safety.** Attribute values are literals from the rule and are escaped. They are never built from note text, so a note cannot inject an attribute or a style.
 - **Measurements to record.** Rule evaluation time for a full vault and for one changed note; attribute update latency from a property edit to the DOM; morph render time for a large child list; memory for many mounted morph views.
-- **Tests.** Same data produces the same attributes in DOM and canvas; rule ordering; the midnight refresh; morph text equals source text after edits and after an external change; the Markdown file is byte-identical before and after toggling a morph; unknown `view::` values degrade to a plain list with an info diagnostic.
+- **Tests.** Same data produces the same attributes in DOM and canvas; rule ordering; the midnight refresh; morph text equals source text after edits and after an external change; the Markdown file is byte-identical before and after toggling a morph; an unknown morph kind degrades to a plain list with one diagnostic on the rule file.
 - **Exit:** the same data yields the same attributes in DOM and canvas; morph views edit through the shared session and survive external changes; the underlying Markdown is unchanged in every case.
 
 ### W4 — Extension runtime and declarative slots
@@ -909,6 +910,7 @@ A cancelled drag changes nothing (W1 failure modes). A `tabs` node left with no 
 - Typed schema and property read/save requests. Effective-property responses carry value, type, source, depth, origin, and diagnostics.
 - Session ChangeSets carry source note and origin. Every mounted editor view carries its owning session identity; revision checks and save events are scoped to that note.
 - Live-query subscriptions accept typed filters and formula IDs and return row deltas. They never accept raw SQL.
+- **File format schemas (D117).** Every file a person declares in `.notes-app/` (schema annotations, predicates, task statuses, rules, views, layouts, the keymap, migrations, contexts, theme bindings, and `vault.json`) and the device-local `sync.json` has a JSON Schema in `spec/schemas/<name>.schema.json`. TOML rule files are checked after conversion to JSON. A schema describes shape only; meaning and cross-file checks stay in Rust. A test validates every Appendix B example and every test fixture of that kind against its schema, so an example, a fixture, and the parser cannot drift apart.
 - Typed requests to read, validate, and save predicates, views, layouts, and the keymap. A view's write-back is a property patch request like any other (5.5).
 - Typed requests to plan and apply migrations, run constructors, and compile context slices. The renderer never supplies a file path for a constructor; the core builds and validates it.
 - Typed local IPC messages for the CLI; typed capability-scoped Host APIs for plugins.
@@ -1030,10 +1032,11 @@ A cancelled drag changes nothing (W1 failure modes). A `tabs` node left with no 
 
 **Stage gates**
 - Generated Host bindings are current; Rust formatting, lints, and tests pass; frontend typecheck and tests pass at each stage.
+- Every Appendix B example and every declared-file fixture validates against its schema in `spec/schemas/` (D117).
 
 ## 11. Defaults and decision log
 
-Decision numbers run from D1 to D111. D72 is not used, and numbers are never reassigned, so a reference to any D number stays valid.
+Decision numbers run from D1 to D117. D72 is not used, and numbers are never reassigned, so a reference to any D number stays valid.
 
 ### Defaults
 
@@ -1153,6 +1156,12 @@ Decision numbers run from D1 to D111. D72 is not used, and numbers are never rea
 - **D109** The five-second quiet period before a device materializes Markdown from Yrs state (W7) is a starting value and has not been measured. It is a named constant in code, not a user setting. The W7 spike measures, for each provider in the sync ledger (D51), the delay between a device's last local observation and the last delivery of a sync file, and the constant changes only by a later decision that cites those numbers. Quiet time does not protect a file; the hash check does, because a projection replaces a Markdown file only when the file's current hash matches a known marker. A premature write therefore costs churn and possible provider conflict copies, and cannot replace an unmarked external edit. To keep that cost down, the device checks again after writing the marker and before replacing the file, and abandons the write if a new Yrs update or incoming sync file has appeared.
 - **D110** The Stage 4 spike found that the WASM split check of D16 needs `'wasm-unsafe-eval'` in the `script-src` of the app's content security policy. The policy is set explicitly in the shell configuration, because the default is not assumed to allow it. It lists `'wasm-unsafe-eval'` and does not list `'unsafe-eval'`. The WASM module is the app's own bundled file, loaded from the app's origin and never fetched from elsewhere. This grants nothing to extensions, whose sandbox and capabilities are separate (W4). If a target refuses the directive, D16's IPC alternative is the fallback, and using it is a new decision. A test reads the built configuration and fails if `'wasm-unsafe-eval'` is missing or `'unsafe-eval'` is present.
 - **D111** A section that says to record a measurement and set no target (D14, D58, and the W3 and W6 measurements) has the recording as its exit criterion: a figure in the named file, with the hardware and fixture it was measured on. It does not claim a pass or a fail. A target exists only when a later decision sets one and cites the recorded figures. Until then the stage may be reported as functionally done with performance unmeasured.
+- **D112** The keymap file is an ordered array of `{ key, command, when }` bindings with hyphen-joined chords, as set out in the keymap file contract (W1). The Appendix B example follows it. Any later format change goes through a decision and changes the contract, the schema, the example, the parser, and the tests together.
+- **D113** Theme choice is declared in `.notes-app/themes/bindings.json` as ordered selector bindings in the schema `match` form, first match wins, then `default`. The app recognizes no `theme` property (D25).
+- **D114** Block morphing is declared by `[[morph]]` entries in rule files, matched by a `when` expression over the heading block's effective properties. The app provides the morph kinds and reads no `view` property (D25).
+- **D115** Where translucency is used (behind sidebars and titlebars, not behind the editor or text-dense panels) is a default carried by the token files, not a fixed rule. A theme may change it, and contrast validation (D24) still applies. D48's Windows default is unchanged.
+- **D116** W2b (themes, scopes, and native shell) moves ahead of W4 and W3 in the recommended order, because the look of the app depends on it and nothing in W2b waits for extensions.
+- **D117** Every declared file format has a JSON Schema in `spec/schemas/`, and a test validates the Appendix B examples and the test fixtures against it (section 9).
 
 ### Open questions
 
@@ -1166,6 +1175,7 @@ An open question has no recorded answer. Each one says what it blocks, and one t
 - Layout switch rules (`when`) on a layout, drawn from the keymap condition set with an "ask me" default (W1). **Blocks:** nothing; a person switches layouts by choosing one.
 - How does a step with both a text part and an app part undo when collaboration is on and Yrs holds the text (D108)? The questions and one proposal are in W7. **Blocks:** W7 step 3.
 - Windows (WebView2) and Linux (WebKitGTK) results for the Stage 4 gate are `not run` (D107). **Blocks:** any claim that Stage 4 is done on those platforms.
+- Section 0 and D101 name `docs/how-the-app-works.md`, which is not in the repository yet. **Blocks:** nothing; until it is added, agents start from `AGENTS.md` and the build playbook.
 
 ## Appendix A — Reference `schema.sql`
 
@@ -1486,9 +1496,9 @@ set = { "data-overdue" = "true" }
 targets = ["block", "card", "graph-node"]
 
 [[rule]]
-id = "priority-high"
-when = 'property("priority") == "high"'
-set = { "data-priority" = "high" }
+id = "level-high"
+when = 'property("level") == "high"'
+set = { "data-level" = "high" }
 
 [[rule]]
 id = "hub"
@@ -1500,9 +1510,16 @@ targets = ["graph-node"]
 id = "stale"
 when = 'days_between(property("updated"), today()) > 90'
 set = { "data-stale" = "true" }
+
+[[morph]]
+id = "group-columns"
+when = 'property("layout") == "columns"'
+morph = "columns"
 ```
 
-### Theme tokens (`.notes-app/themes/terminal-dark.tokens.json`, DTCG 2025.10)
+`layout` here is the example's own property key (D114). The app gives no key a meaning, so another vault can match on any property, tag, or expression.
+
+### Theme tokens (`.notes-app/themes/theme-a.tokens.json`, DTCG 2025.10)
 
 ```json
 {
@@ -1533,12 +1550,15 @@ set = { "data-stale" = "true" }
 }
 ```
 
-### Folder bindings (`.notes-app/themes/bindings.json`)
+### Theme bindings (`.notes-app/themes/bindings.json`, D113)
 
 ```json
 {
-  "folders": { "Journal/**": "editorial-serif", "Code/**": "terminal-dark" },
-  "default": "paper-light"
+  "bindings": [
+    { "match": { "folder": "Area A/**" }, "theme": "theme-a" },
+    { "match": { "property": "look", "equals": "dense" }, "theme": "theme-b" }
+  ],
+  "default": "theme-c"
 }
 ```
 
@@ -1646,11 +1666,11 @@ set = { "data-stale" = "true" }
 `.notes-app/keymap.json`
 
 ```json
-{
-  "mod+p": "palette.open",
-  "mod+enter": { "command": "task.toggle", "when": "editor" },
-  "mod+alt+l": "layout.edit"
-}
+[
+  { "key": "Mod-p", "command": "palette.open" },
+  { "key": "Mod-Enter", "command": "task.toggle", "when": "editor" },
+  { "key": "Mod-Alt-l", "command": "layout.edit" }
+]
 ```
 
 `.notes-app/tasks.json` (D15, D53)
@@ -1882,6 +1902,12 @@ With this file, `- [ ]` and `- [/]` are open tasks, `- [x]` is complete, and `- 
 | D109 Materialization quiet period | W7 |
 | D110 Content security policy for the WASM split check | 7.3 |
 | D111 Measurements without targets | 11 Defaults |
+| D112 Keymap file contract | W1, Appendix B |
+| D113 Theme bindings | W2, Appendix B |
+| D114 Morph bindings | W3, Appendix B |
+| D115 Translucency as token defaults | W2 |
+| D116 W2b before W4 and W3 | 1 |
+| D117 Declared file schemas | 9, 10 |
 | D85 Derived against inherited values | 5.1, 6.2 |
 | D79, D80 Schema hint, extract block to note | 5.9, 5.7 |
 
