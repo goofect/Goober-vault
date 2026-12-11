@@ -50,7 +50,7 @@
   ],
   "lanes": {
     "A": {
-      "about": "W1 workspace finish, then W3 rules",
+      "about": "W1 workspace finish and Stage 3 screens (W3 rules are built outside the lanes)",
       "owns": [
         "app/src/features/workspace/**",
         "app/src/features/commands/**",
@@ -59,8 +59,6 @@
         "app/src/commands*",
         "crates/core/src/layouts.rs",
         "crates/core/src/constructors*.rs",
-        "crates/core/src/rules*.rs",
-        "app/src/features/rules/**",
         "docs/audit/w1.md",
         "app/src/features/file-tree/**",
         "app/src/features/backlinks/**",
@@ -88,11 +86,7 @@
         "Stage 3: saved-view writebacks through revision-checked patches (D30; finish the partial row in docs/audit/stage-3.md)",
         "Stage 3: on_connect drag-to-connect from the drag origin with two-step replacement (D56, D63)",
         "Stage 3: non-blocking schema shapes and transition controls with guard and required-input data (D33, D74, D95)",
-        "W1: exit criteria pass end to end",
-        "W3.1 rule file loader and ordering",
-        "W3.2 evaluation with live-query deltas and the midnight refresh",
-        "W3.3 attribute injection",
-        "W3.4 shared attribute-to-style table"
+        "W1: exit criteria pass end to end"
       ]
     },
     "B": {
@@ -152,7 +146,10 @@
         "W2b.6 theme studio",
         "W2b platform spike for accent, titlebar and Snap Layouts APIs; report only",
         "W2b.8 translucency as token defaults with opaque fallbacks (D115)",
-        "W3.5 morph bindings (D114) and the first morph kind",
+        {
+          "slice": "W3.5 morph bindings (D114) and the first morph kind",
+          "waitFor": "W3 rules on main"
+        },
         "W3.6 morph editing through the shared session",
         "W3.7 show-source toggle and the unknown-kind fallback",
         {
@@ -200,7 +197,10 @@
         },
         "W6.3 selection and navigation to canonical notes and blocks",
         "W6.4 level-of-detail thresholds as tokens",
-        "W6.5 W3 attribute styling on nodes (needs W3.4 merged)",
+        {
+          "slice": "W6.5 W3 attribute styling on nodes (needs W3.4 merged)",
+          "waitFor": "W3 rules on main"
+        },
         "W6.6 floating editor on a session",
         "W6.7 whiteboard canvas and its storage format",
         "W6.8 WebGPU with the WebGL fallback"
