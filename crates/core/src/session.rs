@@ -897,6 +897,20 @@ impl Shared {
             };
             rule_issues.entry(path).or_default().push(message);
         }
+        // Visual rules (W3.1) share the files; a file-level error both loaders see is listed once.
+        for issue in crate::rules::RuleRegistry::load(&self.root).diagnostics {
+            let path = issue
+                .path
+                .unwrap_or_else(|| crate::rules::RULES_DIR.to_string());
+            let message = match issue.line {
+                Some(line) => format!("Line {line}: {}", issue.message),
+                None => issue.message,
+            };
+            let messages = rule_issues.entry(path).or_default();
+            if !messages.contains(&message) {
+                messages.push(message);
+            }
+        }
         for (path, messages) in rule_issues {
             out.push(Diagnostic {
                 path,
@@ -4860,6 +4874,48 @@ mod tests {
         assert_eq!(rule_errors[0].path, ".notes-app/rules/derive.toml");
         assert!(rule_errors[0].message.contains("Line 1"));
         assert!(rule_errors[0].message.contains("absent"));
+    }
+
+    #[test]
+    fn visual_rule_errors_join_the_rule_file_diagnostic_and_parse_errors_list_once() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/rules")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/rules/10-visual.toml"),
+            "[[derive]]\nid = 'missing_relation'\nwhen = 'incoming_count(\"absent\") > 0'\nset = { field = 'value' }\n\n[[rule]]\nid = 'unsafe'\nwhen = 'in_degree > 1'\nset = { style = 'color: red' }\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".notes-app/rules/20-broken.toml"),
+            "[[rule]\n",
+        )
+        .unwrap();
+        fs::write(dir.path().join("Alpha.md"), "Alpha.\n").unwrap();
+
+        let (_index_dir, session, _events) = open(&dir);
+        let rule_errors = session
+            .diagnostics()
+            .into_iter()
+            .filter(|diagnostic| diagnostic.kind == crate::vault::DiagnosticKind::RuleCompileError)
+            .collect::<Vec<_>>();
+        assert_eq!(rule_errors.len(), 2);
+        let visual = rule_errors
+            .iter()
+            .find(|d| d.path == ".notes-app/rules/10-visual.toml")
+            .unwrap();
+        assert!(visual.message.contains("absent"));
+        assert!(visual.message.contains("Line 6"));
+        assert!(visual.message.contains("'style'"));
+        let broken = rule_errors
+            .iter()
+            .find(|d| d.path == ".notes-app/rules/20-broken.toml")
+            .unwrap();
+        assert_eq!(
+            broken.message.matches("Could not parse").count(),
+            1,
+            "{}",
+            broken.message
+        );
     }
 
     #[test]
