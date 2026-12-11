@@ -78,4 +78,16 @@ describe("vault generations", () => {
     await expect(saving).resolves.toEqual(result);
     expect(sent.find((call) => call.command === "layout_save")?.args).toEqual({ request, generation: 7 });
   });
+
+  it("reads the keymap through the current vault generation", async () => {
+    const opening = host.vaultOpen("/one");
+    await answer("vault_open", { info, vault_key: "vault-a", generation: 9 });
+    await opening;
+
+    const reading = host.keymapRead();
+    const result = { bindings: [], diagnostics: [] };
+    await answer("keymap_read", result);
+    await expect(reading).resolves.toEqual(result);
+    expect(sent.find((call) => call.command === "keymap_read")?.args).toBeUndefined();
+  });
 });

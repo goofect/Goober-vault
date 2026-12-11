@@ -5,6 +5,7 @@ const host = vi.hoisted(() => ({
   vaultOpen: vi.fn(),
   vaultSnapshot: vi.fn(),
   layoutsList: vi.fn(),
+  keymapRead: vi.fn(),
   pickFolder: vi.fn(),
   indexLocationSet: vi.fn(),
   askCopyOrMove: vi.fn(),
@@ -40,6 +41,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   host.vaultSnapshot.mockResolvedValue({ info, entries: [], diagnostics: [] });
   host.layoutsList.mockResolvedValue({ layouts: [], diagnostics: [] });
+  host.keymapRead.mockResolvedValue({ bindings: [], diagnostics: [] });
 });
 
 describe("opening a vault", () => {
@@ -139,6 +141,59 @@ describe("layout registry refresh", () => {
     await staleRefresh;
     expect(state.vaultKey).toBe("vault-b");
     expect(state.layoutRegistry).toEqual(second);
+  });
+});
+
+describe("keymap refresh", () => {
+  it("loads keybindings on open and refreshes after an external keymap edit", async () => {
+    const first = { bindings: [{ chord: "mod+p", command: "command-a", when: null }], diagnostics: [] };
+    const second = { bindings: [{ chord: "mod+p", command: "command-b", when: null }], diagnostics: [] };
+    host.vaultOpen.mockResolvedValue(opened);
+    host.keymapRead.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+    const { handleVaultEvent, openFolder, state } = await load();
+
+    await openFolder("/vaults/Alpha");
+    expect(state.keymapFile).toEqual(first);
+
+    await handleVaultEvent({ type: "keymap_changed" });
+    expect(host.keymapRead).toHaveBeenCalledTimes(2);
+    expect(state.keymapFile).toEqual(second);
+  });
+
+  it("keeps unsupported keymap contexts as non-blocking diagnostics", async () => {
+    const file = {
+      bindings: [{ chord: "mod+p", command: "command-a", when: "unknown" }],
+      diagnostics: [],
+    };
+    host.vaultOpen.mockResolvedValue(opened);
+    host.keymapRead.mockResolvedValueOnce(file);
+    const { openFolder, state } = await load();
+
+    await openFolder("/vaults/Alpha");
+
+    expect(state.keymapFile?.bindings[0].when).toBe("unknown");
+    expect(state.keymapFile?.diagnostics).toContainEqual(expect.objectContaining({ code: "keymap_when_unsupported" }));
+  });
+
+  it("ignores a delayed keymap read from a vault that is no longer open", async () => {
+    const first = { bindings: [{ chord: "mod+p", command: "command-a", when: null }], diagnostics: [] };
+    const second = { bindings: [{ chord: "mod+p", command: "command-b", when: null }], diagnostics: [] };
+    const bravo = { ...opened, info: { ...info, root: "/vaults/Bravo", name: "Bravo" }, vaultKey: "vault-b" };
+    let resolveStale!: (value: typeof first) => void;
+    const stale = new Promise<typeof first>((resolve) => { resolveStale = resolve; });
+    host.vaultOpen.mockResolvedValueOnce(opened).mockResolvedValueOnce(bravo);
+    host.keymapRead.mockResolvedValueOnce(first).mockReturnValueOnce(stale).mockResolvedValueOnce(second);
+    const { handleVaultEvent, openFolder, state } = await load();
+
+    await openFolder("/vaults/Alpha");
+    const staleRefresh = handleVaultEvent({ type: "keymap_changed" });
+    await openFolder("/vaults/Bravo");
+    expect(state.keymapFile).toEqual(second);
+
+    resolveStale(first);
+    await staleRefresh;
+    expect(state.vaultKey).toBe("vault-b");
+    expect(state.keymapFile).toEqual(second);
   });
 });
 

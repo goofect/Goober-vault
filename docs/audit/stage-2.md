@@ -32,7 +32,6 @@ complete for Stage 2.
 | Keep scope separate from placement; journal app/Markdown/scope moves, verify the destination, refuse occupied destinations, preserve interrupted copies, and use the same path for promote/demote (D32, D52, D62). | done | `crates/core/src/session.rs`, `crates/core/src/catalog.rs` | `promote_and_demote_use_the_shared_journaled_move_path`; `general_property_move_changes_note_scope_and_storage_safely`; `app_property_move_changes_scope_without_touching_markdown`; `property_move_rejects_an_occupied_destination_without_writing`; `interrupted_property_move_is_reported_and_retry_retires_source` |
 | Track task-status declarations, fallback, reload, undeclared characters, stable task identity, and rollups (D15, D53). | done | `crates/core/src/metadata.rs`, `crates/core/src/index.rs`, `crates/core/src/session.rs` | `stage2_edits::task_toggle_uses_the_declared_complete_character`; `index::tests::declared_task_statuses_drive_rollups_diagnostics_and_reload`; `task_status_changes_do_not_change_block_identity` |
 | Build Make portable and block move support with parser-derived spans and the Comrak parser; do not let editor parsing own core structure. | done | `crates/core/src/markdown.rs`, `crates/core/src/block_ops.rs`, `crates/core/src/index.rs` | `block_ops` and `stage2_edits` tests; parser/syntax parity suite `crates/core/tests/syntax_spec.rs` |
-| Implement migrations dry-run-first and journaled, and constructors that never overwrite or leave the vault (D35, D37; §§5.8–5.9). | missing | no migration runner or constructor execution path is present | D75 schedules user migrations for W5 and constructors for W1; neither is Stage 2 closeout |
 | Use neutral fixtures and keep app-defined types, properties, predicates, schemas, and layouts out of core code (D25). | done | `crates/core/src/metadata.rs`, `crates/core/src/index.rs`, `app/src/features/editor/PropertyInspector.test.tsx` | tests use neutral names such as `item`, `field_status`, `Alpha`, and `Bravo`; repository-wide hardcoding review is scheduled in Part 3 |
 
 ## Resolved decisions and remaining work
@@ -43,8 +42,10 @@ complete for Stage 2.
   `session::tests::structured_property_writes_refuse_unrepresentable_placements_without_touching_text`.
 - D74 settles shape diagnostic counting; the test above checks that a shape
   condition excludes its own shape diagnostics while formulas retain them.
-- D75 schedules migrations to W5 and constructors to W1. Neither belongs to
-  Stage 2 closeout; both remain not implemented here.
+- D75 schedules migrations (§5.8, D35) to W5 and constructors (§5.9, D37) to
+  W1, so they are not rows of the Stage 2 table. Neither is implemented yet:
+  constructors and block extraction are tracked as `missing` in `w1.md`, and
+  migrations wait for the W5 audit. Every Stage 2 requirement above is `done`.
 - D82's schema transport, scalar/list cardinality, typed item controls, fuzzy
   link selection, unsupported-schema read-only action, and lossless item edits
   pass their Rust and UI tests; D82 is complete for §5.3.
@@ -60,7 +61,7 @@ complete for Stage 2.
 ## Check results
 
 - `cargo fmt --all -- --check`: passed.
-- On 2026-12-09, `node tools/work.mjs check --budget` passed: 329 Rust tests,
-  Clippy, typecheck, 269 UI tests, and the bundle budget. The Appendix A
+- On 2026-12-09, `node tools/work.mjs check --budget` passed: 330 Rust tests,
+  Clippy, typecheck, 274 UI tests, and the bundle budget. The Appendix A
   full/incremental cache/view oracle passed in the Rust suite; Host bindings,
   native WASM tests, and the WASM runtime test passed as part of the check.

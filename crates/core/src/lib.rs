@@ -11,6 +11,7 @@ pub mod error;
 pub mod formula;
 pub mod identity;
 pub mod index;
+pub mod keymap;
 pub mod layouts;
 pub mod live;
 pub mod markdown;
@@ -25,6 +26,7 @@ pub mod source_offset;
 pub mod storage;
 pub mod transfer;
 pub mod vault;
+pub mod view_block;
 pub mod views;
 mod write_token;
 

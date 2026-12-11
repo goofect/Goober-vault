@@ -2,6 +2,7 @@ import { createMemo, createResource, createSignal, createEffect, For, Show } fro
 import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtual";
 import { host, type Backlink } from "../../host";
 import { openNote, state } from "../../state/vault";
+import { onAppearanceChange } from "../../state/appearance";
 
 let nextTreeId = 0;
 
@@ -43,6 +44,7 @@ export function Backlinks(props: { path: string }) {
       return [...indexes, active].sort((left, right) => left - right);
     },
   });
+  onAppearanceChange(() => virtual.measure());
   const virtualItems = createMemo(() => virtual.getVirtualItems());
   const focusedGroup = createMemo(() => bySource()[focusedIndex()] ?? null);
   const focusedOutsideWindow = createMemo(() => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Diagnostic } from "../../host";
-import { diagnosticsSummary, identityRecoveryIssue } from "./StatusBar";
+import type { Diagnostic, KeymapDiagnostic } from "../../host";
+import { diagnosticsSummary, identityRecoveryIssue, keymapDiagnosticsSummary } from "./StatusBar";
 
 const issue = (kind: Diagnostic["kind"]): Diagnostic => ({ path: "a.md", kind, message: "" });
 
@@ -11,6 +11,14 @@ describe("diagnosticsSummary", () => {
     );
     expect(diagnosticsSummary([issue("downloading")])).toBe("1 downloading");
     expect(diagnosticsSummary([issue("not_utf8"), issue("symlink")])).toBe("2 problems in the vault");
+  });
+});
+
+describe("keymap diagnostics", () => {
+  it("summarizes conflicts and invalid bindings for the status bar", () => {
+    const issue: KeymapDiagnostic = { path: "/mod+p", code: "keymap_chord_conflict", message: "Later binding wins." };
+    expect(keymapDiagnosticsSummary([issue])).toBe("1 keymap diagnostic");
+    expect(keymapDiagnosticsSummary([issue, issue])).toBe("2 keymap diagnostics");
   });
 });
 

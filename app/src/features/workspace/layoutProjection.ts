@@ -1,5 +1,5 @@
 import { Orientation, type SerializedDockview, type SerializedGridObject } from "dockview";
-import type { LayoutChild, LayoutDiagnostic, LayoutDocument, LayoutNode, LayoutPanelEntry } from "../../host";
+import type { LayoutChild, LayoutDiagnostic, LayoutDock, LayoutDocument, LayoutNode, LayoutPanelEntry } from "../../host";
 import { resolveSplitWeights } from "./splitWeights";
 
 type GroupState = { id: string; views: string[]; activeView?: string };
@@ -8,6 +8,49 @@ type ProjectedChild = { node: LayoutNode; weight: number; path: string };
 export type LayoutProjection =
   | { ok: true; layout: SerializedDockview; diagnostics: LayoutDiagnostic[] }
   | { ok: false; diagnostic: LayoutDiagnostic };
+
+export type DockAreaProjection = { dock: LayoutDock; layout: SerializedDockview };
+export type LayoutAreasProjection =
+  | { ok: true; main: SerializedDockview | null; docks: DockAreaProjection[]; diagnostics: LayoutDiagnostic[] }
+  | { ok: false; diagnostic: LayoutDiagnostic };
+
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    const entries = Object.entries(value).sort(([left], [right]) => left.localeCompare(right));
+    return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${stableJson(entry)}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+/** Stable non-cryptographic hash used only to invalidate per-device panel state. */
+export function panelStateHash(kind: string, source: unknown, scope: unknown): string {
+  const serialized = stableJson([kind, source, scope]);
+  let hash = 0xcbf29ce484222325n;
+  for (let index = 0; index < serialized.length; index += 1) {
+    hash ^= BigInt(serialized.charCodeAt(index));
+    hash = BigInt.asUintN(64, hash * 0x100000001b3n);
+  }
+  return hash.toString(16).padStart(16, "0");
+}
+
+export function panelStateHashes(document: LayoutDocument): Record<string, string> {
+  const hashes: Record<string, string> = {};
+  const visit = (node: LayoutNode) => {
+    if (node.node_type === "split") {
+      node.children.forEach((child) => visit(child.node));
+    } else if (node.node_type === "tabs") {
+      for (const panel of node.panels) {
+        if (panel.entry_type === "panel" && !Object.hasOwn(hashes, panel.id)) {
+          hashes[panel.id] = panelStateHash(panel.kind, panel.source, panel.scope);
+        }
+      }
+    }
+  };
+  visit(document.spec.root);
+  document.spec.docks.forEach((dock) => visit(dock.root));
+  return hashes;
+}
 
 type ProjectionContext = {
   layoutId: string;
@@ -41,16 +84,49 @@ function weightsFor(children: LayoutChild[], path: string):
   return { ok: true, weights: resolveSplitWeights(children.map((child) => child.weight)) };
 }
 
+function isStructurallyValidLayoutNode(value: unknown): value is LayoutNode {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const node = value as Record<string, unknown>;
+  if (node.node_type === "placeholder") {
+    return (node.id === null || typeof node.id === "string") && typeof node.message === "string";
+  }
+  if (node.node_type === "tabs") {
+    return typeof node.id === "string" && node.id.length > 0 && Array.isArray(node.panels);
+  }
+  if (
+    node.node_type !== "split" ||
+    typeof node.id !== "string" ||
+    node.id.length === 0 ||
+    (node.direction !== "row" && node.direction !== "column") ||
+    !Array.isArray(node.children) ||
+    node.children.length === 0
+  ) {
+    return false;
+  }
+  return node.children.every((child) => {
+    if (child === null || typeof child !== "object" || Array.isArray(child)) return false;
+    return isStructurallyValidLayoutNode((child as Record<string, unknown>).node);
+  });
+}
+
+function hasVisiblePanel(node: LayoutNode): boolean {
+  if (node.node_type === "tabs") return node.panels.length > 0;
+  if (node.node_type === "split") return node.children.some((child) => hasVisiblePanel(child.node));
+  return true;
+}
+
 function flattenedChildren(
   direction: "row" | "column",
   children: { weight: number | null; node: LayoutNode }[],
   path: string,
 ): { ok: true; children: ProjectedChild[] } | { ok: false; diagnostic: LayoutDiagnostic } {
-  const normalized = weightsFor(children, `${path}/children`);
+  const visibleChildren = children.filter((child) => hasVisiblePanel(child.node));
+  if (visibleChildren.length === 0) return { ok: true, children: [] };
+  const normalized = weightsFor(visibleChildren, `${path}/children`);
   if (!normalized.ok) return normalized;
 
   const result: ProjectedChild[] = [];
-  for (const [index, child] of children.entries()) {
+  for (const [index, child] of visibleChildren.entries()) {
     const childPath = `${path}/children/${index}`;
     const weight = normalized.weights[index];
     if (child.node.node_type === "split" && child.node.direction === direction) {
@@ -86,6 +162,13 @@ function collectPanelIds(node: LayoutNode, ids: Set<string>) {
   } else if (node.node_type === "split") {
     for (const child of node.children) collectPanelIds(child.node, ids);
   }
+}
+
+function allPanelIds(document: LayoutDocument): Set<string> {
+  const ids = new Set<string>();
+  collectPanelIds(document.spec.root, ids);
+  document.spec.docks.forEach((dock) => collectPanelIds(dock.root, ids));
+  return ids;
 }
 
 function placeholderPanel(
@@ -152,6 +235,8 @@ function panelId(context: ProjectionContext, panel: LayoutPanelEntry, path: stri
     params: {
       layoutId: context.layoutId,
       panelId: panel.id,
+      panelHash: panelStateHash(panel.kind, panel.source, panel.scope),
+      panelName: panel.name,
       source: panel.source,
       scope: panel.scope,
     },
@@ -184,7 +269,12 @@ function projectedNode(
   path: string,
   size: number,
 ): SerializedGridObject<GroupState> | LayoutDiagnostic {
-  if (node.node_type === "tabs") return groupLeaf(context, node.id, node.panels, path, size);
+  if (node.node_type === "tabs") {
+    if (node.panels.length === 0) {
+      return diagnostic(path, "layout_tabs_empty", "An empty tabs group is kept in the layout file but is not displayed.");
+    }
+    return groupLeaf(context, node.id, node.panels, path, size);
+  }
   if (node.node_type === "placeholder") {
     const id = placeholderPanel(
       context,
@@ -203,6 +293,9 @@ function projectedNode(
 
   const children = flattenedChildren(node.direction, node.children, path);
   if (!children.ok) return children.diagnostic;
+  if (children.children.length === 0) {
+    return diagnostic(path, "layout_split_empty", "This split has no visible panels.");
+  }
   const axisSize = node.direction === "row" ? context.width : context.height;
   const projected = children.children.map((child) => {
     const childSize = axisSize * child.weight;
@@ -219,6 +312,8 @@ export function projectLayoutToDockview(
   width: number,
   height: number,
   activeTabs: Readonly<Record<string, string>> = {},
+  duplicatePanelIds: ReadonlySet<string> = new Set(),
+  reservedPanelIds: ReadonlySet<string> = new Set(),
 ): LayoutProjection {
   if (!Number.isFinite(width) || width < 0 || !Number.isFinite(height) || height < 0) {
     return {
@@ -233,14 +328,15 @@ export function projectLayoutToDockview(
     height,
     activeTabs,
     panels: {},
-    panelIds: new Set(),
-    reservedPanelIds: new Set(),
+    panelIds: new Set(duplicatePanelIds),
+    reservedPanelIds: new Set(reservedPanelIds),
     groupIds: new Set(),
     diagnostics: [...document.diagnostics],
     nextPlaceholderId: 1,
   };
   const rootNode = document.spec.root;
   collectPanelIds(rootNode, context.reservedPanelIds);
+  reservedPanelIds.forEach((id) => context.reservedPanelIds.add(id));
   let orientation = Orientation.HORIZONTAL;
   let root: SerializedGridObject<GroupState>;
 
@@ -248,6 +344,12 @@ export function projectLayoutToDockview(
     orientation = rootNode.direction === "row" ? Orientation.HORIZONTAL : Orientation.VERTICAL;
     const children = flattenedChildren(rootNode.direction, rootNode.children, "/root");
     if (!children.ok) return { ok: false, diagnostic: children.diagnostic };
+    if (children.children.length === 0) {
+      return {
+        ok: false,
+        diagnostic: diagnostic("/root", "layout_root_empty", "The selected layout has no visible panels; the code fallback remains active."),
+      };
+    }
     const axisSize = rootNode.direction === "row" ? width : height;
     const crossSize = rootNode.direction === "row" ? height : width;
     const projected = children.children.map((child) =>
@@ -256,6 +358,12 @@ export function projectLayoutToDockview(
     if (failed) return { ok: false, diagnostic: failed };
     root = { type: "branch", size: crossSize, data: projected as SerializedGridObject<GroupState>[] };
   } else {
+    if (rootNode.node_type === "tabs" && rootNode.panels.length === 0) {
+      return {
+        ok: false,
+        diagnostic: diagnostic("/root", "layout_root_empty", "The selected layout has no visible panels; the code fallback remains active."),
+      };
+    }
     const projectedRoot = projectedNode(context, rootNode, "/root", width);
     if (isDiagnostic(projectedRoot)) return { ok: false, diagnostic: projectedRoot };
     root = projectedRoot;
@@ -269,4 +377,100 @@ export function projectLayoutToDockview(
     },
     diagnostics: context.diagnostics,
   };
+}
+
+/** Projects the main work area and each declared D86 dock into independent Dockview roots. */
+export function projectLayoutAreas(
+  document: LayoutDocument,
+  width: number,
+  height: number,
+  activeTabs: Readonly<Record<string, string>> = {},
+): LayoutAreasProjection {
+  if (!Number.isFinite(width) || width < 0 || !Number.isFinite(height) || height < 0) {
+    return {
+      ok: false,
+      diagnostic: diagnostic("/root", "layout_size_invalid", "Workspace dimensions must be finite and non-negative."),
+    };
+  }
+
+  const rootValue = (document as unknown as { spec?: { root?: unknown } }).spec?.root;
+  if (!isStructurallyValidLayoutNode(rootValue)) {
+    return {
+      ok: false,
+      diagnostic: diagnostic("/root", "layout_root_invalid", "The selected layout root is missing or structurally invalid; the code fallback remains active."),
+    };
+  }
+  const rootNode = rootValue;
+  const visibleDocks = document.spec.docks.filter((dock) => hasVisiblePanel(dock.root));
+  const emptyDocks = document.spec.docks.filter((dock) => !hasVisiblePanel(dock.root));
+  if (!hasVisiblePanel(rootNode) && visibleDocks.length === 0) {
+    return {
+      ok: false,
+      diagnostic: diagnostic("/root", "layout_root_empty", "The selected layout has no visible panels; the code fallback remains active."),
+    };
+  }
+
+  const bySide = new Map(visibleDocks.map((dock) => [dock.side, dock]));
+  const left = bySide.get("left");
+  const right = bySide.get("right");
+  const top = bySide.get("top");
+  const bottom = bySide.get("bottom");
+  const centerWidth = Math.max(0, width - width * (left?.size ?? 0) - width * (right?.size ?? 0));
+  const centerHeight = Math.max(0, height - height * (top?.size ?? 0) - height * (bottom?.size ?? 0));
+  const reservedPanelIds = allPanelIds(document);
+  const mainProjection = hasVisiblePanel(rootNode)
+    ? projectLayoutToDockview(document, centerWidth, centerHeight, activeTabs, new Set(), reservedPanelIds)
+    : null;
+  if (mainProjection && !mainProjection.ok) return mainProjection;
+  const main = mainProjection?.layout ?? null;
+
+  const usedPanelIds = new Set(main ? Object.keys(main.panels) : []);
+  const projectedDocks: DockAreaProjection[] = [];
+  const diagnostics = [
+    ...(mainProjection?.diagnostics ?? []),
+    ...emptyDocks.map((dock) => ({
+      path: `/docks/${dock.id}`,
+      code: "layout_dock_empty",
+      message: `Dock '${dock.id}' has no visible panels and is hidden.`,
+    })),
+  ];
+  for (const dock of visibleDocks) {
+    const dockWidth = dock.side === "left" || dock.side === "right"
+      ? width * dock.size
+      : centerWidth;
+    const dockHeight = dock.side === "top" || dock.side === "bottom"
+      ? height * dock.size
+      : height;
+    const scopedDocument: LayoutDocument = {
+      ...document,
+      spec: { ...document.spec, root: dock.root, docks: [] },
+      diagnostics: [],
+    };
+    const projection = projectLayoutToDockview(
+      scopedDocument,
+      dockWidth,
+      dockHeight,
+      activeTabs,
+      usedPanelIds,
+      reservedPanelIds,
+    );
+    if (!projection.ok) {
+      diagnostics.push({
+        path: `/docks/${dock.id}`,
+        code: "layout_dock_empty",
+        message: `Dock '${dock.id}' has no visible panels and is hidden.`,
+      });
+      continue;
+    }
+    Object.keys(projection.layout.panels).forEach((panelId) => usedPanelIds.add(panelId));
+    diagnostics.push(...projection.diagnostics);
+    projectedDocks.push({ dock, layout: projection.layout });
+  }
+  if (!main && projectedDocks.length === 0) {
+    return {
+      ok: false,
+      diagnostic: diagnostic("/root", "layout_root_empty", "The selected layout has no visible panels; the code fallback remains active."),
+    };
+  }
+  return { ok: true, main, docks: projectedDocks, diagnostics };
 }

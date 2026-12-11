@@ -36,7 +36,7 @@ tree on 2026-12-07.
 | 7.5 IME: composing line's decorations unchanged; a cancelled composition keeps committed text. | `composingField` freezes block and inline decorations until the composition-end microtask; jsdom tests simulate commit/cancel | ok; no mode toggle exists under D8; real IME remains a manual platform check |
 | 7.6 Clean sessions reload; dirty sessions keep the draft and conflict; write tokens recognize own writes. | `session.ts` (clean reload, dirty conflict), core `write_token.rs` | ok |
 | 7.6 Three-way compare (base, draft, disk), per-hunk choice, nothing applied until confirmed. | `ThreeWayCompare.tsx`, `threeWay.ts`, and `session.ts::conflictSnapshot/applyConflictCompare`; model and stale-revision tests | ok |
-| 7.6, D22 Inspector and task edits on an open note are session transactions in undo history. | Markdown inspector previews through Rust and applies through `EditorSession`; task toggles share the session history | ok for Markdown-backed edits; catalog-only values and cross-store moves remain open (see boundaries) |
+| 7.6, D22 Inspector and task edits on an open note are session transactions in undo history. | Markdown inspector previews through Rust and applies through `EditorSession`; task toggles share the session history | done: D98 puts app-value edits, transition batches, and same-note promote/demote into the same ordered history (see “D98 undo across stores” below) |
 | 7.6 CLI patches to a clean open note apply to all views without history and clear that session's undo. | `EditorSession.applyCliPatch` and `registry.ts::applyCliPatch` with session tests | receiver ok; CLI IPC caller deferred to W5 |
 | 7.6 Remote Yrs updates with `addToHistory: false` and a remote-origin annotation. | W7; out of Stage 4 scope until W7 | deferred |
 
@@ -155,6 +155,10 @@ dated results in `docs/spikes/stage-4-editor.md`.
 
 ## Status
 
+Every Stage 4 build step and §10 case is implemented, including D98. What remains is
+measurement only, plus work the roadmap places elsewhere: the CLI caller of the patch
+receiver (W5) and remote Yrs updates (W7).
+
 The macOS run is recorded in `docs/spikes/stage-4-editor.md`:
 - Every timed row is inside budget.
 - The correctness rows pass in jsdom and in WKWebView.
@@ -178,7 +182,19 @@ Linux WebView runs remain open, so no result is inferred for those environments.
   has no write subcommands or app IPC client. Roadmap W5 owns the OS-user-scoped transport;
   until that work exists, no CLI process can call the receiver. The existing CLI remains
   read-only.
-- D22 says inspector edits on an open note enter session undo. Markdown-backed controls now
-  do. The roadmap does not define undo for catalog-only app values or journaled promote /
-  demote moves across Markdown and catalog storage. Those controls still use their existing
-  catalog and move paths; define an undo model before claiming D22 for those actions.
+- D98 (2026-12-09) settles undo for catalog-only values and moves between stores; it is
+  implemented as described below. A move value between two different notes has no
+  inspector control yet, and `EditorSession.moveProperty` refuses it: D98 says a move is
+  one step but not in which note's history a cross-note move belongs.
+
+## D98 undo across stores
+
+| Requirement (§7.6, §4.3, D98) | Code | Test |
+| --- | --- | --- |
+| One ordered history: text, app, and move steps undo and redo in the order done; each inspector, task, or transition action is its own step. | `session.ts`: CodeMirror history keeps the order; app and move steps are effect-only markers isolated from typing, with their data in a parallel record. Inspector and task transactions are isolated. | `session.undo.test.ts` “undoes typing, a Markdown inspector edit and an app edit in the order done” |
+| Undoing an app part appends a restoring `property.set`, or the clearing form (`property.retire`) when there was no value, checked against the heads the step wrote. | `catalog::restore_app_properties`, `VaultSession::restore_app_properties`, Tauri `property_app_restore`; `AppPropertyState.present` tells an explicit empty value from none | `catalog::tests::restoring_app_properties_checks_every_head_before_writing`; `session::tests::undoing_an_app_value_appends_a_restore_and_a_later_write_makes_it_stale`; “appends a restoring event…”, “restores an explicit empty value…” |
+| A stale step is refused, discarded with a notice naming the key, and does not block the steps below; redo passes over it too. Other errors keep the step. | `runHistory`/`runStep`; refusals are the `catalog` and `unsafe_patch` codes or a move conflict; the notice shows in the editor bar | “refuses a stale undo…”, “keeps a step whose write failed for another reason” |
+| A transition batch is one step. | `PropertyInspector.tsx::recordApp`; one `restore` call per step | “treats a transition batch as one step”; `PropertyInspector.test.tsx` “records an app transition batch as one step…” |
+| A step with both parts is undone whole, app part first; a promote or demote is undone by the reverse journaled move, and its text arrives only if the move succeeded. | `EditorSession.moveProperty`, `runMoveStep`, `runMove` (draft saved first, buffers read-only during the move, its own write absorbed outside history so the steps below keep their positions) | “undoes a promote whole through the reverse move…”, “refuses the reverse move when the destination changed…”; `PropertyInspector.test.tsx` “runs a demote through the open note's session…” |
+| An interrupted reverse move leaves both copies, reported as the existing conflict, and a rerun finishes it. | Same journaled `move_property_value` path | `session::tests::interrupted_property_move_is_reported_and_retry_retires_source`; `promote_and_demote_use_the_shared_journaled_move_path` |
+| Outside catalog events do not clear history; CLI Markdown patches still do. A note with no session has no history. | Staleness is found by the head check at undo time; `resetState` clears steps; the record panel offers the inspector only with a session | “clears history, app steps included, when a CLI patch lands” |

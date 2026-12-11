@@ -4,6 +4,7 @@ export { default as AlertIcon } from "lucide-solid/icons/circle-exclamation-poin
 export { default as FileIcon } from "lucide-solid/icons/file";
 export { default as FilesIcon } from "lucide-solid/icons/files";
 export { default as FolderIcon } from "lucide-solid/icons/folder";
+export { default as GripVerticalIcon } from "lucide-solid/icons/grip-vertical";
 export { default as FolderOpenIcon } from "lucide-solid/icons/folder-open";
 export { default as ImageIcon } from "lucide-solid/icons/image";
 export { default as NewFolderIcon } from "lucide-solid/icons/folder-plus";

@@ -3,11 +3,12 @@
 use std::path::Path;
 
 use notes_core::catalog::{
-    AppPropertyState, AppPropertyWrite, CatalogDeviceState, CatalogSyncState,
+    AppPropertyRestore, AppPropertyState, AppPropertyWrite, CatalogDeviceState, CatalogSyncState,
 };
 use notes_core::derivations::RuleFailureSummary;
 use notes_core::formula::{FormulaDiagnostic, FormulaResult, FormulaSeverity, FormulaValue};
 use notes_core::index::{IdentityCandidate, IdentityMatch, IdentityReview};
+use notes_core::keymap::{KeymapBinding, KeymapDiagnostic, KeymapFile};
 use notes_core::layouts::{
     LayoutChild, LayoutDiagnostic, LayoutDirection, LayoutDocument, LayoutNode, LayoutPanelEntry,
     LayoutRegistry, LayoutSaveRequest, LayoutSpec,
@@ -26,12 +27,16 @@ use notes_core::source_offset::SourceEdit;
 use notes_core::transfer::{
     BackupOptions, BackupReport, ImportReport, ManifestEntry, TransferItem,
 };
+use notes_core::view_block::{
+    ViewBlockDiagnostic, ViewBlockRequest, ViewBlockResult, ViewBlockSaveRequest,
+    ViewBlockSeverity, ViewBlockTarget,
+};
 use notes_core::views::{
-    SavedViewConnect, SavedViewDiagnostic, SavedViewDocument, SavedViewDrop, SavedViewEdge,
-    SavedViewGroup, SavedViewKind, SavedViewRegistry, SavedViewRequest, SavedViewResult,
-    SavedViewSaveRequest, SavedViewSelector, SavedViewSort, SavedViewSortDirection,
-    SavedViewSource, SavedViewSpec, SavedViewTree, SavedViewValidation, SavedViewWriteBack,
-    SavedViewWriteBackOutcome,
+    IntrinsicFileField, SavedViewConnect, SavedViewDiagnostic, SavedViewDocument, SavedViewDrop,
+    SavedViewEdge, SavedViewField, SavedViewGroup, SavedViewKind, SavedViewRegistry,
+    SavedViewRequest, SavedViewResult, SavedViewSaveRequest, SavedViewSelector, SavedViewSort,
+    SavedViewSortDirection, SavedViewSource, SavedViewSpec, SavedViewTree, SavedViewValidation,
+    SavedViewWriteBack, SavedViewWriteBackOutcome,
 };
 use notes_core::{
     Backlink, BlockAnchor, BlockMoveDestination, BlockMovePlanSummary, BlockMovePosition,
@@ -45,7 +50,7 @@ use notes_core::{
 use ts_rs::{Config, TS};
 
 use crate::drafts::DraftRestoreOutcome;
-use crate::workspace_state::WorkspaceState;
+use crate::workspace_state::{PanelViewState, WindowGeometry, WorkspaceState, ZoomChange};
 use crate::{
     CloseRequest, CloseRequestKind, EmbedLoad, HostError, Metrics, OpenedVault, VaultEnvelope,
     VaultSnapshot,
@@ -63,6 +68,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
     }
 
     export_all![
+        AppPropertyRestore,
         AppPropertyState,
         AppPropertyWrite,
         CatalogDeviceState,
@@ -115,6 +121,9 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         LayoutRegistry,
         LayoutSaveRequest,
         LayoutSpec,
+        KeymapBinding,
+        KeymapDiagnostic,
+        KeymapFile,
         Metrics,
         NoteAnchors,
         NoteBlocks,
@@ -152,8 +161,10 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         SavedViewDocument,
         SavedViewDrop,
         SavedViewEdge,
+        IntrinsicFileField,
         SavedViewGroup,
         SavedViewKind,
+        SavedViewField,
         SavedViewRegistry,
         SavedViewRequest,
         SavedViewResult,
@@ -167,6 +178,12 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         SavedViewValidation,
         SavedViewWriteBack,
         SavedViewWriteBackOutcome,
+        ViewBlockDiagnostic,
+        ViewBlockRequest,
+        ViewBlockResult,
+        ViewBlockSaveRequest,
+        ViewBlockSeverity,
+        ViewBlockTarget,
         SchemaOutcome,
         SchemaResolution,
         SchemaSeverity,
@@ -184,7 +201,10 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         VaultEvent,
         VaultInfo,
         VaultSnapshot,
+        PanelViewState,
+        WindowGeometry,
         WorkspaceState,
+        ZoomChange,
     ];
 
     for entry in std::fs::read_dir(out_dir)? {

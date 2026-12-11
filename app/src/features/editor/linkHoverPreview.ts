@@ -5,6 +5,21 @@ import { linkSpanAt } from "./linkTarget";
 const HOVER_DELAY_MS = 300;
 const MAX_HTML_CHARS = 32_768;
 const MAX_EXCERPT_CHARS = 280;
+/** Rows a view block shows in a hover preview (D99). */
+export const HOVER_VIEW_ROWS = 20;
+const VIEW_PRE = /<pre\b[^>]*>\s*<code class="language-view"[^>]*>[\s\S]*?<\/code>\s*<\/pre>/gi;
+
+/** The `view` blocks of a preview's HTML, by source line and body. The HTML is parsed in
+ *  an inert template, so nothing from the note is inserted into the document. */
+export function previewViewBlocks(content: EmbedContent): { line: number; body: string }[] {
+  if (!content.html || !content.html.includes("language-view")) return [];
+  const template = document.createElement("template");
+  template.innerHTML = content.html.slice(0, MAX_HTML_CHARS);
+  return [...template.content.querySelectorAll<HTMLElement>("pre > code.language-view")].flatMap((code) => {
+    const line = parseInt(code.parentElement?.getAttribute("data-sourcepos") ?? "", 10);
+    return Number.isFinite(line) ? [{ line, body: code.textContent ?? "" }] : [];
+  });
+}
 
 function supportsAnchoredPreview(): boolean {
   if (typeof CSS === "undefined" || typeof CSS.supports !== "function") return false;
@@ -27,6 +42,7 @@ export function previewableLinkTarget(target: string): boolean {
 export function linkPreviewExcerpt(content: EmbedContent): string {
   if (!content.html) return "No text preview available.";
   const stripped = content.html.slice(0, MAX_HTML_CHARS)
+    .replace(VIEW_PRE, " ")
     .replace(/<!--[\s\S]*?-->/g, " ")
     .replace(/<(script|style|template|noscript)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")
     .replace(/<br\b[^>]*>|<hr\b[^>]*>|<\/(?:p|div|li|blockquote|h[1-6]|pre)\s*>/gi, " ")
@@ -47,6 +63,7 @@ class LinkHoverPreview {
   private target: string | null = null;
   private popoverOpen = false;
   private destroyed = false;
+  private disposeViews: (() => void)[] = [];
   private readonly window: Window | null;
 
   constructor(private readonly view: EditorView) {
@@ -137,6 +154,7 @@ class LinkHoverPreview {
       this.popoverOpen = false;
     }
     this.popup.hidden = true;
+    this.disposeViews.splice(0).forEach((dispose) => dispose());
     this.popup.replaceChildren();
   };
 
@@ -160,6 +178,15 @@ class LinkHoverPreview {
     const excerpt = this.view.dom.ownerDocument.createElement("p");
     excerpt.textContent = linkPreviewExcerpt(content);
     this.popup.replaceChildren(title, excerpt);
+    const draw = this.view.state.facet(previewHooks).staticViewBlock;
+    if (draw) {
+      for (const block of previewViewBlocks(content)) {
+        const box = this.view.dom.ownerDocument.createElement("div");
+        box.className = "cm-lp-view-block cm-lp-view-block-static";
+        this.popup.append(box);
+        this.disposeViews.push(draw(content.path, block.line, block.body, box, HOVER_VIEW_ROWS));
+      }
+    }
     this.popup.hidden = false;
     if (this.nativePopover) {
       try {

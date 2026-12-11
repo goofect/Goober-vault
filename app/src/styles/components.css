@@ -22,35 +22,6 @@
   .app[aria-busy="true"] { cursor: progress; }
 
   .workspace { @apply min-h-0 min-w-0 overflow-hidden; }
-  .workspace-panel-content { @apply h-full min-h-0 min-w-0 overflow-hidden; }
-  @supports (view-transition-scope: all) {
-    .workspace-panel-content { view-transition-scope: all; }
-  }
-  .workspace-theme {
-    color-scheme: light dark;
-    --dv-tabs-and-actions-container-height: var(--row-height);
-    --dv-tabs-and-actions-container-font-size: var(--label-size);
-    --dv-group-view-background-color: var(--surface-base);
-    --dv-tabs-and-actions-container-background-color: var(--surface-elevated);
-    --dv-activegroup-visiblepanel-tab-background-color: var(--surface-base);
-    --dv-activegroup-hiddenpanel-tab-background-color: var(--surface-elevated);
-    --dv-inactivegroup-visiblepanel-tab-background-color: var(--surface-base);
-    --dv-inactivegroup-hiddenpanel-tab-background-color: var(--surface-elevated);
-    --dv-tab-divider-color: var(--border-subtle);
-    --dv-activegroup-visiblepanel-tab-color: var(--text-primary);
-    --dv-activegroup-hiddenpanel-tab-color: var(--text-secondary);
-    --dv-inactivegroup-visiblepanel-tab-color: var(--text-secondary);
-    --dv-inactivegroup-hiddenpanel-tab-color: var(--text-secondary);
-    --dv-separator-border: var(--border-subtle);
-    --dv-paneview-header-border-color: var(--border-subtle);
-    --dv-sash-color: var(--border-subtle);
-    --dv-active-sash-color: var(--accent);
-    --dv-paneview-active-outline-color: var(--accent);
-    --dv-drag-over-background-color: var(--selection);
-    --dv-drag-over-border-color: var(--accent);
-    --dv-drag-over-border: 2px solid var(--accent);
-  }
-  .workspace-theme .dv-sash[role="separator"]:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 
   .command-palette {
     width: min(40rem, calc(100vw - 2rem));
@@ -62,7 +33,7 @@
     color: var(--text-primary);
     box-shadow: var(--shadow);
   }
-  .command-palette::backdrop { background: rgb(0 0 0 / 45%); }
+  .command-palette::backdrop { background: var(--backdrop-scrim); }
   .command-palette h2 { margin: 0 0 calc(3 * var(--space)); font-size: var(--h3-size); }
   .command-palette label { display: block; margin-bottom: var(--space); color: var(--text-secondary); }
   .command-palette input {
@@ -297,6 +268,8 @@
     box-shadow: 1px 0 var(--border-subtle);
   }
   .query-table-header-cell.query-table-pinned { z-index: 4; background: var(--surface-elevated); }
+  .query-table-header-cell.query-table-sortable { cursor: pointer; }
+  .query-table-header-cell[aria-selected="true"] { outline: var(--focus-ring); outline-offset: -2px; }
   .query-table-cell[aria-selected="true"] { box-shadow: inset 0 0 0 1px var(--accent); }
   .query-table-active-proxy {
     position: fixed;
@@ -316,7 +289,9 @@
     height: 64px;
   }
   .query-list-option[aria-selected="true"] { background: var(--selection); box-shadow: inset 3px 0 var(--accent); }
+  .query-list-entry-cell { @apply flex min-w-0 flex-col overflow-hidden; }
   .query-list-entry { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-semibold; }
+  .query-list-path { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-label text-fg-muted; }
   .query-list-fields { @apply flex min-w-0 gap-3 overflow-hidden; }
   .query-list-field { @apply flex min-w-0 items-baseline gap-1 overflow-hidden; }
   .query-list-field-name { @apply shrink-0 text-label text-fg-muted; }
@@ -332,7 +307,9 @@
   }
   .query-tree-item[aria-selected="true"] { background: var(--selection); box-shadow: inset 3px 0 var(--accent); }
   .query-tree-disclosure { @apply text-center text-fg-muted; }
+  .query-tree-entry-group { @apply flex min-w-0 items-center gap-2 overflow-hidden; }
   .query-tree-entry { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-semibold; }
+  .query-tree-also-under { @apply shrink-0 rounded-md border border-line px-1 text-label text-fg-muted; }
   .query-tree-fields { @apply flex min-w-0 gap-3 overflow-hidden; }
   .query-tree-field { @apply flex min-w-0 items-baseline gap-1 overflow-hidden; }
   .query-tree-field-name { @apply shrink-0 text-label text-fg-muted; }
@@ -343,5 +320,21 @@
   .layout-placeholder p { @apply m-0; }
   .saved-view-panel-host { @apply flex h-full min-h-0 min-w-0 flex-col overflow-hidden; }
   .saved-view-panel { @apply flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden; }
+  .saved-view-toolbar { @apply flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-bg-raised px-2 py-1 text-label; }
+  .saved-view-menu { @apply relative; }
+  .saved-view-menu summary { @apply cursor-pointer rounded-md border border-line px-2 py-1; }
+  .saved-view-menu-content { @apply absolute left-0 top-full z-20 mt-1 flex max-h-72 min-w-52 flex-col gap-2 overflow-auto rounded-md border border-line bg-bg-raised p-2 shadow-lg; }
+  .saved-view-menu-content fieldset { @apply m-0 flex flex-col gap-1 border-0 p-0; }
+  .saved-view-menu-content legend { @apply mb-1 font-semibold text-fg; }
+  .saved-view-menu-content label { @apply flex items-center gap-2 whitespace-nowrap; }
+  .saved-view-column-order { @apply flex items-center gap-1; }
+  .saved-view-column-order span { @apply min-w-24 flex-1; }
+  .saved-view-column-order button,
+  .saved-view-save-button,
+  .saved-view-save-form button { @apply rounded-md border border-line px-2 py-1; }
+  .saved-view-toolbar select,
+  .saved-view-save-form input { @apply rounded-md border border-line bg-bg px-2 py-1 text-fg; }
+  .saved-view-save-form { @apply flex shrink-0 flex-wrap items-end gap-2 border-b border-line bg-bg-raised px-2 py-2; }
+  .saved-view-save-form label { @apply flex flex-col gap-1 text-label text-fg-muted; }
   .saved-view-panel-host > p { @apply m-3 text-fg-muted; }
   .saved-view-load-more { @apply self-center my-2 px-3 py-1 bg-bg-raised border border-line rounded-md; }

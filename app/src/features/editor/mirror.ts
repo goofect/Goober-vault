@@ -10,6 +10,7 @@ import { LiveSync, type LiveBackend } from "./liveSync";
 import { host } from "../../host";
 import type { LiveParse, SourceEdit } from "../../host/types";
 import { singleBlockChangeFilter } from "./splitCheck";
+import { mountLiveViewBlock, mountStaticViewBlock } from "./viewBlocks";
 import type { Sanitize } from "./sanitize";
 
 export interface MirrorOptions {
@@ -287,6 +288,12 @@ export async function mountLiveMirror(options: MirrorOptions): Promise<() => voi
           image: (target) => options.image?.(target) ?? Promise.resolve({ problem: target }),
           sanitize: options.sanitize,
           ancestorPaths: () => new Set(options.ancestors).add(session.path()),
+          // A view block in a live mirror is interactive; its fences count from the
+          // slice start, and "focus" is the embedded note that holds it (D99).
+          viewBlock: (ordinal, body, blockContainer, changed) => session.live
+            ? mountLiveViewBlock(blockContainer, { body, ordinal, path: () => session.path(), live: session.live, from: () => buffer.from, changed })
+            : (blockContainer.textContent = "This view is shown once the note's editor session is ready.", () => {}),
+          staticViewBlock: mountStaticViewBlock,
           mountMirror: (child, childContainer, ancestors) => mountLiveMirror({
             ...options,
             content: child,

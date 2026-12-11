@@ -5,6 +5,7 @@ import { render } from "solid-js/web";
 import { describe, expect, it } from "vitest";
 import type { TreeEntry } from "../../host";
 import { setState } from "../../state/vault";
+import { notifyAppearanceChanged } from "../../state/appearance";
 import { FileTree } from "./FileTree";
 
 function entries(n: number): TreeEntry[] {
@@ -61,5 +62,40 @@ describe("FileTree", () => {
 
     dispose();
     host.remove();
+  });
+
+  it("remeasures virtual rows when root density changes", async () => {
+    const stylesheet = document.createElement("style");
+    stylesheet.textContent = `
+      :root { --row-height: 28px; }
+      :root[data-density="compact"] { --row-height: 24.5px; }
+    `;
+    document.head.append(stylesheet);
+    delete document.documentElement.dataset.density;
+
+    const rect = { x: 0, y: 0, top: 0, left: 0, right: 280, bottom: 600, width: 280, height: 600, toJSON() {} };
+    HTMLElement.prototype.getBoundingClientRect = () => rect as DOMRect;
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 600 });
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 280 });
+    setState("entries", entries(10_000));
+    const host = document.createElement("div");
+    document.body.append(host);
+    const dispose = render(() => <FileTree />, host);
+
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const canvas = host.querySelector<HTMLElement>(".tree-canvas")!;
+      expect(canvas.style.height).toBe("280000px");
+
+      document.documentElement.dataset.density = "compact";
+      notifyAppearanceChanged();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(canvas.style.height).toBe("245000px");
+    } finally {
+      dispose();
+      host.remove();
+      stylesheet.remove();
+      delete document.documentElement.dataset.density;
+    }
   });
 });

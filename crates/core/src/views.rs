@@ -33,6 +33,8 @@ pub struct SavedViewSelector {
     pub schema: Option<String>,
     pub folder: Option<String>,
     pub tag: Option<String>,
+    pub links_to: Option<String>,
+    pub links_from: Option<String>,
     #[serde(rename = "where")]
     pub expression: Option<String>,
 }
@@ -46,8 +48,23 @@ pub enum SavedViewSortDirection {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct SavedViewSort {
-    pub field: String,
+    pub field: SavedViewField,
     pub dir: SavedViewSortDirection,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum IntrinsicFileField {
+    Name,
+    Path,
+    Modified,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(untagged)]
+pub enum SavedViewField {
+    Property(String),
+    File { file: IntrinsicFileField },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -77,7 +94,7 @@ pub struct SavedViewSpec {
     pub kind: SavedViewKind,
     pub source: SavedViewSource,
     #[serde(default)]
-    pub fields: Vec<String>,
+    pub fields: Vec<SavedViewField>,
     #[serde(default)]
     pub sort: Vec<SavedViewSort>,
     #[serde(default)]
@@ -116,6 +133,9 @@ pub struct SavedViewRequest {
     pub cursor: Option<String>,
     pub page_size: u32,
     pub today: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub view: Option<SavedViewSpec>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -128,6 +148,13 @@ pub struct SavedViewGroup {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct SavedViewResult {
     pub view_id: String,
+    pub fields: Vec<SavedViewField>,
+    pub default_fields: Vec<SavedViewField>,
+    pub available_fields: Vec<String>,
+    /// Every matching row, across all pages, so a capped drawing can say how many more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub total: Option<u32>,
     pub page: QueryPage,
     pub groups: Vec<SavedViewGroup>,
     pub edges: Vec<SavedViewEdge>,
@@ -235,6 +262,8 @@ impl SavedViewSpec {
                     && selector.schema.is_none()
                     && selector.folder.is_none()
                     && selector.tag.is_none()
+                    && selector.links_to.is_none()
+                    && selector.links_from.is_none()
                 {
                     return Err(
                         "view selector must name a schema, folder, tag, or expression".into(),
@@ -245,9 +274,23 @@ impl SavedViewSpec {
                         .map_err(|error| format!("view source expression is invalid: {error}"))?;
                 }
                 if selector
+                    .links_to
+                    .as_deref()
+                    .is_some_and(|value| value != "focus")
+                    || selector
+                        .links_from
+                        .as_deref()
+                        .is_some_and(|value| value != "focus")
+                    || (selector.links_to.is_some() && selector.links_from.is_some())
+                {
+                    return Err(
+                        "view link selectors must name only links_to or links_from focus".into(),
+                    );
+                }
+                if selector
                     .folder
                     .as_ref()
-                    .is_some_and(|folder| folder.contains(".."))
+                    .is_some_and(|folder| !safe_view_folder(folder))
                 {
                     return Err("view folder must stay within the vault".into());
                 }
@@ -275,7 +318,8 @@ impl SavedViewSpec {
             return Err("board views need a group or column field".into());
         }
         for selector in &self.sort {
-            if selector.field.trim().is_empty() {
+            if matches!(&selector.field, SavedViewField::Property(field) if field.trim().is_empty())
+            {
                 return Err("sort field must not be empty".into());
             }
         }
@@ -478,6 +522,22 @@ pub fn safe_view_id(id: &str) -> bool {
         })
 }
 
+/// Accepts vault-relative folder selectors while rejecting path traversal and
+/// platform-specific separators. `/` is the explicit whole-vault selector.
+pub fn safe_view_folder(folder: &str) -> bool {
+    if folder == "/" {
+        return true;
+    }
+    if folder.trim().is_empty() || folder.contains('\\') || folder.chars().any(char::is_control) {
+        return false;
+    }
+    let normalized = folder.trim_matches('/');
+    !normalized.is_empty()
+        && !normalized
+            .split('/')
+            .any(|component| component.is_empty() || matches!(component, "." | ".."))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -497,6 +557,25 @@ mod tests {
         assert_eq!(registry.views.len(), 1);
         assert_eq!(registry.views[0].source_scope(), QueryScope::Notes);
         assert_eq!(registry.diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn folder_selectors_reject_traversal_and_platform_separators() {
+        for folder in [
+            "../Alpha",
+            "Alpha/../Bravo",
+            "./Alpha",
+            "Alpha\\Bravo",
+            "//",
+        ] {
+            assert!(
+                !safe_view_folder(folder),
+                "accepted unsafe folder {folder:?}"
+            );
+        }
+        for folder in ["/", "Alpha", "Alpha/Bravo", "/Alpha/Bravo/"] {
+            assert!(safe_view_folder(folder), "rejected safe folder {folder:?}");
+        }
     }
 
     #[test]

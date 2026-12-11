@@ -4,9 +4,11 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ask, message, open } from "@tauri-apps/plugin-dialog";
-import type { AppPropertyState, AppPropertyWrite, Backlink, BackupOptions, BackupReport, BlockMoveDestination, BlockMovePlanSummary, BlockMoveReport, BlockRef, CatalogDeviceState, DraftRestoreOutcome, CatalogSyncState, CloseRequest, Diagnostic, EffectiveProperty, EmbedLoad, Hit, HostError, IdentityReview, ImportReport, IncompleteBlockMove, LinkSuggestion, LinkTarget, LiveParse, Metrics, NoteAnchors, NoteBlocks, NoteIdentityReview, NoteSource, OpenedVault, NoteState, PortableEdit, PropertyInspector, PropertyKey, PropertyMoveOutcome, PropertyMoveRequest, PropertyPatch, PropertyTarget, QueryPage, QueryRequest, QuerySubscription, RenameReport, Rendered, Revision, RuleFailureSummary, SaveOutcome, SchemaOutcome, SchemaStatus, SourceEdit, TagCount, TreeEntry, VaultEnvelope, VaultEvent, VaultInfo, VaultSnapshot } from "./types";
+import type { AppPropertyRestore, AppPropertyState, AppPropertyWrite, Backlink, BackupOptions, BackupReport, BlockMoveDestination, BlockMovePlanSummary, BlockMoveReport, BlockRef, CatalogDeviceState, DraftRestoreOutcome, CatalogSyncState, CloseRequest, Diagnostic, EffectiveProperty, EmbedLoad, Hit, HostError, IdentityReview, ImportReport, IncompleteBlockMove, LinkSuggestion, LinkTarget, LiveParse, Metrics, NoteAnchors, NoteBlocks, NoteIdentityReview, NoteSource, OpenedVault, NoteState, PortableEdit, PropertyInspector, PropertyKey, PropertyMoveOutcome, PropertyMoveRequest, PropertyPatch, PropertyTarget, QueryPage, QueryRequest, QuerySubscription, RenameReport, Rendered, Revision, RuleFailureSummary, SaveOutcome, SchemaOutcome, SchemaStatus, SourceEdit, TagCount, TreeEntry, VaultEnvelope, VaultEvent, VaultInfo, VaultSnapshot } from "./types";
 import type { SavedViewDocument, SavedViewRegistry, SavedViewRequest, SavedViewResult, SavedViewSaveRequest, SavedViewSpec, SavedViewValidation, SavedViewWriteBack, SavedViewWriteBackOutcome } from "./types";
 import type { LayoutRegistry, LayoutSaveRequest, LayoutDocument } from "./types";
+import type { KeymapFile } from "./types";
+import type { ViewBlockRequest, ViewBlockResult, ViewBlockSaveRequest } from "./types";
 
 export type * from "./types";
 
@@ -116,6 +118,17 @@ export const host = {
   liveEdit: (key: string, revision: number, batches: SourceEdit[][]) =>
     read<LiveParse>("live_edit", { key, revision, batches }),
   liveClose: (key: string) => invoke<void>("live_close", { key }),
+  /** Runs a fenced `view` block (6.3, D99). The core reads the block's body itself, from
+   *  the session's live document or the saved file, so only the block's position is sent. */
+  viewBlockRun: (request: Omit<ViewBlockRequest, "today">) => read<ViewBlockResult>(
+    "view_block_run",
+    { request: { ...request, today: localToday() } },
+  ),
+  /** Save as view on an inline view block: a new view file with a generated ID (D99). */
+  viewBlockSave: (request: Omit<ViewBlockSaveRequest, "today">) => invoke<SavedViewDocument>(
+    "view_block_save",
+    { request: { ...request, today: localToday() } },
+  ),
   effectiveProperties: (blockId: string) => read<EffectiveProperty[]>("property_effective", { blockId, today: localToday() }),
   propertyInspector: (path: string, line?: number, target?: PropertyTarget) =>
     read<PropertyInspector>("property_inspector", { path, line: line ?? null, target: target ?? null, today: localToday() }),
@@ -132,9 +145,12 @@ export const host = {
     subscriptionId,
   }),
   workspaceStateRead: () => read<import("./types").WorkspaceState>("workspace_state_read"),
+  /** One zoom step; the host applies it and keeps it in workspace state (D31). */
+  windowZoom: (change: import("./types").ZoomChange) => invoke<number>("window_zoom", { change }),
   workspaceStateWrite: (vaultKey: string, value: import("./types").WorkspaceState) =>
     invoke<import("./types").WorkspaceState>("workspace_state_write", { vaultKey, generation, value }),
   layoutsList: () => read<LayoutRegistry>("layouts_list"),
+  keymapRead: () => read<KeymapFile>("keymap_read"),
   layoutSave: (request: LayoutSaveRequest) =>
     invoke<LayoutDocument>("layout_save", { request, generation }),
   savedViewsList: () => read<SavedViewRegistry>("saved_views_list"),
@@ -154,6 +170,9 @@ export const host = {
     invoke<AppPropertyState>("property_app_set", { entity, key, value, expectedHeads }),
   setAppProperties: (entity: string, writes: AppPropertyWrite[]) =>
     invoke<AppPropertyState[]>("property_app_set_batch", { entity, writes }),
+  /** Undo or redo of app-only values on an open note (D98): head-checked as one batch. */
+  restoreAppProperties: (entity: string, restores: AppPropertyRestore[]) =>
+    invoke<AppPropertyState[]>("property_app_restore", { entity, restores }),
   resolveAppProperty: (entity: string, key: string, value: unknown, competingHeads: string[]) =>
     invoke<AppPropertyState>("property_app_resolve", { entity, key, value, competingHeads }),
   propertyPatch: (path: string, base: Revision, target: PropertyTarget, key: string, patch: PropertyPatch) =>

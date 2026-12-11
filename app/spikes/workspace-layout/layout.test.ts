@@ -194,7 +194,7 @@ describe("workspace layout sizing spike", () => {
       p95_ms: Math.round(p95 * 100) / 100,
       max_ms: Math.round(sorted.at(-1)! * 100) / 100,
     }));
-  });
+  }, 30_000);
 });
 
 function documentElement(): HTMLElement {

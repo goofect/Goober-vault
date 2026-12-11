@@ -1,10 +1,13 @@
-import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
-import type { QueryRow, SavedViewEdge, SavedViewSpec } from "../../host";
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
+import type {
+  PanelViewState, QueryRow, SavedViewEdge, SavedViewField, SavedViewKind, SavedViewSort, SavedViewSpec, SavedViewSource,
+} from "../../host";
 import { errorText, host } from "../../host";
 import { openNote, state } from "../../state/vault";
 import { QueryList } from "./QueryList";
 import { QueryTable } from "./QueryTable";
 import { QueryTree } from "./QueryTree";
+import { fieldKey, fieldLabel } from "./viewField";
 
 type ListOrTableView = Omit<SavedViewSpec, "kind"> & { kind: "list" | "table" };
 type TreeView = Omit<SavedViewSpec, "kind" | "tree"> & {
@@ -18,9 +21,17 @@ type ReadyState = {
   view: RenderableView;
   rows: QueryRow[];
   edges: SavedViewEdge[];
+  availableFields: string[];
+  defaultFields: SavedViewField[];
+  defaultSort: SavedViewSort[];
   focusedNote: string | null;
+  queryId: string;
+  loadKey: string;
+  isInline: boolean;
+  requestView: SavedViewSpec | null;
   nextCursor: string | null;
   loadingMore: boolean;
+  updating: boolean;
 };
 
 type PanelState =
@@ -31,12 +42,87 @@ type PanelState =
 
 const PAGE_SIZE = 100;
 
+type PanelKind = "list" | "table" | "view";
+type PanelPreferences = Pick<PanelViewState, "fields" | "sort">;
+
+function panelViewId(source: unknown): string | null {
+  if (!source || typeof source !== "object" || Array.isArray(source)) return null;
+  const entries = Object.entries(source);
+  return entries.length === 1 && entries[0][0] === "view" && typeof entries[0][1] === "string"
+    ? entries[0][1]
+    : null;
+}
+
+function inlineSource(source: unknown): SavedViewSource | null {
+  if (source === "focus") return "focus";
+  if (!source || typeof source !== "object" || Array.isArray(source)) return null;
+  const entries = Object.entries(source);
+  if (entries.length !== 1) return null;
+  const [key, value] = entries[0];
+  if (typeof value !== "string" || !value.trim()) return null;
+  if (key === "folder") return { scope: "notes", schema: null, folder: value, tag: null, links_to: null, links_from: null, where: null };
+  if (key === "tag") return { scope: "notes", schema: null, folder: null, tag: value, links_to: null, links_from: null, where: null };
+  if (key === "links_to" && value === "focus") return { scope: "notes", schema: null, folder: null, tag: null, links_to: "focus", links_from: null, where: null };
+  if (key === "links_from" && value === "focus") return { scope: "notes", schema: null, folder: null, tag: null, links_to: null, links_from: "focus", where: null };
+  return null;
+}
+
+function isPinnedScope(scope: unknown): scope is { pinned: string } {
+  if (!scope || typeof scope !== "object" || Array.isArray(scope)) return false;
+  const entries = Object.entries(scope);
+  return entries.length === 1 && entries[0][0] === "pinned"
+    && typeof entries[0][1] === "string" && entries[0][1].trim().length > 0;
+}
+
 function isRenderableView(view: SavedViewSpec): view is RenderableView {
   return view.kind === "table" || view.kind === "list" || (view.kind === "tree" && view.tree !== null);
 }
 
 function isTreeView(view: RenderableView): view is TreeView {
   return view.kind === "tree";
+}
+
+function intrinsicName(): SavedViewField {
+  return { file: "name" };
+}
+
+function withIdentityField(fields: readonly SavedViewField[]): SavedViewField[] {
+  return fields.some((field) => typeof field !== "string" && field.file === "name")
+    ? [...fields]
+    : [intrinsicName(), ...fields];
+}
+
+function displayColumns(current: ReadyState): SavedViewField[] {
+  const options: SavedViewField[] = [
+    intrinsicName(),
+    { file: "path" },
+    { file: "modified" },
+    ...current.availableFields,
+    ...current.view.fields,
+  ];
+  const seen = new Set<string>();
+  return options.filter((field) => {
+    const key = fieldKey(field);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function fieldFromKey(fields: readonly SavedViewField[], key: string): SavedViewField | undefined {
+  return fields.find((field) => fieldKey(field) === key);
+}
+
+function defaultPanelSort(): SavedViewSort[] {
+  return [
+    { field: intrinsicName(), dir: "asc" },
+    { field: { file: "path" }, dir: "asc" },
+  ];
+}
+
+function safeViewId(name: string): string {
+  const id = name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 128);
+  return id || "view";
 }
 
 function mergeEdges(current: readonly SavedViewEdge[], added: readonly SavedViewEdge[]): SavedViewEdge[] {
@@ -53,27 +139,52 @@ function mergeEdges(current: readonly SavedViewEdge[], added: readonly SavedView
   return [...merged.values()];
 }
 
-/** Displays a saved view in a declared workspace panel. The panel is read-only. */
-export function SavedViewPanel(props: { source: unknown; scope: unknown }) {
+/** Displays a saved or in-memory view in a declared workspace panel. */
+export function SavedViewPanel(props: {
+  source: unknown;
+  scope: unknown;
+  kind?: PanelKind;
+  name?: string;
+  getPanelPreferences?: () => PanelPreferences | null;
+  onPanelPreferencesChange?: (value: PanelPreferences | null) => void;
+}) {
   const [panelState, setPanelState] = createSignal<PanelState>({ status: "loading" });
+  const [saveFormOpen, setSaveFormOpen] = createSignal(false);
+  const [saveName, setSaveName] = createSignal("");
+  const [saveId, setSaveId] = createSignal("");
+  const [saving, setSaving] = createSignal(false);
+  const [saveStatus, setSaveStatus] = createSignal<string | null>(null);
+  const [controlError, setControlError] = createSignal<string | null>(null);
+  const hasPanelPreferences = createMemo(() => {
+    const preferences = props.getPanelPreferences?.();
+    return preferences !== undefined && preferences !== null;
+  });
   let requestSequence = 0;
 
   createEffect(() => {
     const source = props.source;
     const scope = props.scope;
+    const kind = props.kind ?? "view";
+    const name = props.name ?? "View";
+    const panelPreferences = props.getPanelPreferences?.() ?? null;
     const vaultKey = state.vaultKey;
-    const focusedNote = scope === "follows_focus" ? state.current : null;
+    const followsFocus = scope === "follows_focus";
+    const focusedNote = followsFocus ? state.current : null;
+    const loadKey = JSON.stringify([vaultKey, kind, source, scope, focusedNote]);
+    const existing = untrack(panelState);
+    if (existing.status === "ready" && existing.loadKey === loadKey) {
+      const wantedFields = panelPreferences?.fields ?? existing.defaultFields;
+      const wantedSort = panelPreferences?.sort ?? existing.defaultSort;
+      if (JSON.stringify(existing.view.fields) === JSON.stringify(withIdentityField(wantedFields))
+        && JSON.stringify(existing.view.sort) === JSON.stringify(wantedSort)) return;
+    }
     const sequence = ++requestSequence;
     onCleanup(() => {
       if (sequence === requestSequence) requestSequence += 1;
     });
 
-    if (typeof source !== "string" || !source.trim()) {
-      setPanelState({ status: "message", text: "This panel does not name a saved view." });
-      return;
-    }
-    if (scope !== "follows_focus" && scope !== "whole_vault") {
-      setPanelState({ status: "message", text: "This panel scope is not available yet." });
+    if (scope !== "follows_focus" && scope !== "whole_vault" && !isPinnedScope(scope)) {
+      setPanelState({ status: "message", text: "This panel has an invalid scope." });
       return;
     }
     if (!vaultKey) {
@@ -82,51 +193,131 @@ export function SavedViewPanel(props: { source: unknown; scope: unknown }) {
     }
 
     setPanelState({ status: "loading" });
+    setSaveFormOpen(false);
+    setSaveStatus(null);
+    setControlError(null);
     void (async () => {
       try {
-        const document = await host.savedViewRead(source);
-        if (sequence !== requestSequence) return;
-        const view = document.view;
-        if (view.id !== source) {
-          setPanelState({ status: "error", text: "The saved view response did not match the requested ID." });
+        let referenceNote = focusedNote;
+        if (isPinnedScope(scope)) {
+          referenceNote = await host.noteIdentityPath(scope.pinned);
+          if (sequence !== requestSequence) return;
+          if (!referenceNote) {
+            setPanelState({ status: "message", text: "The pinned note is unavailable. Relink it in the layout." });
+            return;
+          }
+        }
+        const needsReference = source === "focus"
+          || (source && typeof source === "object" && !Array.isArray(source)
+            && (Object.hasOwn(source, "links_to") || Object.hasOwn(source, "links_from")));
+        if (scope === "whole_vault" && needsReference) {
+          setPanelState({ status: "message", text: "This source needs a reference note." });
+          return;
+        }
+        if (needsReference && !referenceNote) {
+          setPanelState({ status: "message", text: "Open a note to show this panel." });
+          return;
+        }
+
+        const savedId = panelViewId(source);
+        let view: SavedViewSpec;
+        let requestView: SavedViewSpec | null = null;
+        const isInline = savedId === null;
+        if (savedId) {
+          const document = await host.savedViewRead(savedId);
+          if (sequence !== requestSequence) return;
+          view = document.view;
+          if (view.id !== savedId) {
+            setPanelState({ status: "error", text: "The saved view response did not match the requested ID." });
+            return;
+          }
+        } else if (kind !== "view") {
+          const viewSource = inlineSource(source);
+          if (!viewSource) {
+            setPanelState({ status: "message", text: "This panel source is invalid." });
+            return;
+          }
+          view = {
+            id: "panel",
+            name,
+            kind: kind as SavedViewKind,
+            source: viewSource,
+            fields: [],
+            sort: [],
+            group_by: null,
+            column_field: null,
+            tree: null,
+            edge_predicates: [],
+            rules: [],
+            on_drop: null,
+            on_connect: null,
+          };
+          requestView = view;
+        } else {
+          setPanelState({ status: "message", text: "This panel does not name a saved view." });
           return;
         }
         if (!isRenderableView(view)) {
           setPanelState({ status: "message", text: `The ${view.kind} view renderer is not available yet.` });
           return;
         }
-        if (view.kind === "tree" && (scope !== "follows_focus" || focusedNote === null)) {
+        if (view.kind === "tree" && (scope === "whole_vault" || referenceNote === null)) {
           setPanelState({
             status: "message",
-            text: "This tree view needs a focused note in a follows-focus panel.",
+            text: "This tree view needs a reference note.",
           });
           return;
         }
-        const queryFocusedNote = focusedNote;
+        const queryFocusedNote = referenceNote;
+        const defaultSort = isInline && (view.kind === "list" || view.kind === "table")
+          ? defaultPanelSort()
+          : [...view.sort];
+        const defaultsForRequest: PanelPreferences = {
+          fields: view.fields.length ? [...view.fields] : [],
+          sort: defaultSort,
+        };
+        const requestedPreferences = panelPreferences ?? defaultsForRequest;
+        if (panelPreferences) {
+          requestView = { ...view, fields: [...panelPreferences.fields], sort: [...panelPreferences.sort] };
+        }
 
         const result = await host.savedViewRun({
-          id: source,
+          id: view.id,
           focused_note: queryFocusedNote,
           cursor: null,
           page_size: PAGE_SIZE,
+          ...(requestView ? { view: requestView } : {}),
         });
         if (sequence !== requestSequence) return;
-        if (result.view_id !== source) {
+        if (result.view_id !== view.id) {
           setPanelState({ status: "error", text: "The saved view result did not match the requested ID." });
           return;
         }
+        const effectiveView = {
+          ...(requestView ?? view),
+          fields: withIdentityField(result.fields),
+          sort: requestedPreferences.sort,
+        } as RenderableView;
         setPanelState({
           status: "ready",
-          view,
+          view: effectiveView,
           rows: result.page.rows,
           edges: result.edges,
+          availableFields: result.available_fields,
+          defaultFields: withIdentityField(result.default_fields),
+          defaultSort,
           focusedNote: queryFocusedNote,
+          queryId: view.id,
+          loadKey,
+          isInline,
+          requestView: isInline || panelPreferences ? effectiveView : null,
           nextCursor: result.page.next_cursor,
           loadingMore: false,
+          updating: false,
         });
       } catch (error: unknown) {
         if (sequence === requestSequence) {
-          setPanelState({ status: "error", text: `Saved view could not be loaded: ${errorText(error)}` });
+          setPanelState({ status: "error", text: `View could not be loaded: ${errorText(error)}` });
         }
       }
     })();
@@ -134,19 +325,19 @@ export function SavedViewPanel(props: { source: unknown; scope: unknown }) {
 
   async function loadMore(current: ReadyState) {
     const sequence = requestSequence;
-    const source = props.source;
     const focusedNote = current.focusedNote;
-    if (typeof source !== "string" || current.nextCursor === null || current.loadingMore) return;
+    if (current.nextCursor === null || current.loadingMore) return;
     setPanelState({ ...current, loadingMore: true });
     try {
       const result = await host.savedViewRun({
-        id: source,
+        id: current.queryId,
         focused_note: focusedNote,
         cursor: current.nextCursor,
         page_size: PAGE_SIZE,
+        ...(current.requestView ? { view: current.requestView } : {}),
       });
       if (sequence !== requestSequence) return;
-      if (result.view_id !== source) {
+      if (result.view_id !== current.queryId) {
         setPanelState({ status: "error", text: "The saved view result did not match the requested ID." });
         return;
       }
@@ -154,6 +345,7 @@ export function SavedViewPanel(props: { source: unknown; scope: unknown }) {
         ...current,
         rows: [...current.rows, ...result.page.rows],
         edges: mergeEdges(current.edges, result.edges),
+        availableFields: [...new Set([...current.availableFields, ...result.available_fields])],
         nextCursor: result.page.next_cursor,
         loadingMore: false,
       });
@@ -162,6 +354,152 @@ export function SavedViewPanel(props: { source: unknown; scope: unknown }) {
         setPanelState({ status: "error", text: `More entries could not be loaded: ${errorText(error)}` });
       }
     }
+  }
+
+  async function updateView(
+    current: ReadyState,
+    update: Partial<Pick<SavedViewSpec, "fields" | "sort">>,
+  ) {
+    if (current.updating) return;
+    const view = { ...current.view, ...update } as RenderableView;
+    const sequence = ++requestSequence;
+    setControlError(null);
+    setPanelState({ ...current, view, requestView: view, updating: true, loadingMore: false });
+    try {
+      const result = await host.savedViewRun({
+        id: current.queryId,
+        focused_note: current.focusedNote,
+        cursor: null,
+        page_size: PAGE_SIZE,
+        view,
+      });
+      if (sequence !== requestSequence) return;
+      if (result.view_id !== current.queryId) {
+        throw new Error("The saved view result did not match the requested ID.");
+      }
+      setPanelState({
+        ...current,
+        view: { ...view, fields: withIdentityField(result.fields) } as RenderableView,
+        rows: result.page.rows,
+        edges: result.edges,
+        availableFields: result.available_fields,
+        requestView: view,
+        nextCursor: result.page.next_cursor,
+        loadingMore: false,
+        updating: false,
+      });
+      props.onPanelPreferencesChange?.({ fields: [...view.fields], sort: [...view.sort] });
+    } catch (error: unknown) {
+      if (sequence === requestSequence) {
+        setPanelState({ ...current, updating: false });
+        setControlError(`View settings could not be applied: ${errorText(error)}`);
+      }
+    }
+  }
+
+  async function saveAsView(current: ReadyState) {
+    const name = saveName().trim();
+    const id = saveId().trim();
+    if (!name || !id || state.readOnly || saving()) return;
+    setSaving(true);
+    setSaveStatus(null);
+    setControlError(null);
+    try {
+      const view = {
+        ...current.view,
+        id,
+        name,
+        fields: withIdentityField(current.view.fields),
+        sort: current.view.sort.length || !current.isInline ? current.view.sort : defaultPanelSort(),
+      };
+      const saved = await host.savedViewSave({ view, expected_hash: null });
+      setSaveStatus(`Saved ${saved.view.id}.json`);
+      setSaveFormOpen(false);
+    } catch (error: unknown) {
+      setControlError(`View could not be saved: ${errorText(error)}`);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function toggleColumn(current: ReadyState, field: SavedViewField, enabled: boolean) {
+    if (typeof field !== "string" && field.file === "name") return;
+    const key = fieldKey(field);
+    const fields = enabled
+      ? [...current.view.fields.filter((candidate) => fieldKey(candidate) !== key), field]
+      : current.view.fields.filter((candidate) => fieldKey(candidate) !== key);
+    void updateView(current, { fields: withIdentityField(fields) });
+  }
+
+  function moveColumn(current: ReadyState, index: number, step: -1 | 1) {
+    const fields = [...current.view.fields];
+    const target = index + step;
+    const identityIndex = fields.findIndex((field) => typeof field !== "string" && field.file === "name");
+    if (index < 0 || target < 0 || target >= fields.length || target === identityIndex) return;
+    if (identityIndex >= 0 && index === identityIndex) return;
+    [fields[index], fields[target]] = [fields[target], fields[index]];
+    void updateView(current, { fields });
+  }
+
+  function updateSort(current: ReadyState, key: string) {
+    const options = displayColumns(current);
+    const field = fieldFromKey(options, key);
+    const direction = current.view.sort[0]?.dir ?? "asc";
+    const sort = field
+      ? [
+          { field, dir: direction },
+          ...(typeof field !== "string" && field.file === "name"
+            ? [{ field: { file: "path" as const }, dir: "asc" as const }]
+            : []),
+        ]
+      : current.isInline ? defaultPanelSort() : [];
+    void updateView(current, { sort });
+  }
+
+  function updateSortDirection(current: ReadyState, direction: "asc" | "desc") {
+    const sort = current.view.sort.length ? [...current.view.sort] : defaultPanelSort();
+    sort[0] = { ...sort[0], dir: direction };
+    void updateView(current, { sort });
+  }
+
+  function resetPanelPreferences(current: ReadyState) {
+    if (current.updating) return;
+    if (JSON.stringify(current.view.fields) === JSON.stringify(withIdentityField(current.defaultFields))
+      && JSON.stringify(current.view.sort) === JSON.stringify(current.defaultSort)) {
+      props.onPanelPreferencesChange?.(null);
+      return;
+    }
+    const view = { ...current.view, fields: [...current.defaultFields], sort: [...current.defaultSort] } as RenderableView;
+    const sequence = ++requestSequence;
+    setControlError(null);
+    setPanelState({ ...current, view, requestView: view, updating: true, loadingMore: false });
+    void host.savedViewRun({
+      id: current.queryId,
+      focused_note: current.focusedNote,
+      cursor: null,
+      page_size: PAGE_SIZE,
+      view,
+    }).then((result) => {
+      if (sequence !== requestSequence) return;
+      if (result.view_id !== current.queryId) throw new Error("The saved view result did not match the requested ID.");
+      setPanelState({
+        ...current,
+        view: { ...view, fields: withIdentityField(result.fields) } as RenderableView,
+        rows: result.page.rows,
+        edges: result.edges,
+        availableFields: result.available_fields,
+        requestView: current.isInline ? view : null,
+        nextCursor: result.page.next_cursor,
+        loadingMore: false,
+        updating: false,
+      });
+      props.onPanelPreferencesChange?.(null);
+    }).catch((error: unknown) => {
+      if (sequence === requestSequence) {
+        setPanelState({ ...current, updating: false });
+        setControlError(`View settings could not be applied: ${errorText(error)}`);
+      }
+    });
   }
 
   const content = createMemo(() => {
@@ -193,6 +531,124 @@ export function SavedViewPanel(props: { source: unknown; scope: unknown }) {
 
     return (
       <section class="saved-view-panel" aria-label={current.view.name}>
+        <Show when={current.view.kind === "list" || current.view.kind === "table"}>
+          <header class="saved-view-toolbar" aria-label="View controls">
+            <details class="saved-view-menu">
+              <summary>Columns</summary>
+              <div class="saved-view-menu-content">
+                <fieldset>
+                  <legend>Visible columns</legend>
+                  <For each={displayColumns(current)}>{(field) => {
+                    const identity = typeof field !== "string" && field.file === "name";
+                    return (
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={identity || current.view.fields.some((selected) => fieldKey(selected) === fieldKey(field))}
+                          disabled={identity || current.updating}
+                          onChange={(event) => toggleColumn(current, field, event.currentTarget.checked)}
+                        />
+                        {fieldLabel(field)}
+                      </label>
+                    );
+                  }}</For>
+                </fieldset>
+                <fieldset>
+                  <legend>Column order</legend>
+                  <For each={current.view.fields}>{(field, index) => {
+                    const identity = typeof field !== "string" && field.file === "name";
+                    return (
+                      <div class="saved-view-column-order">
+                        <span>{fieldLabel(field)}</span>
+                        <button
+                          type="button"
+                          aria-label={`Move ${fieldLabel(field)} earlier`}
+                          disabled={identity || current.updating || index() <= 1}
+                          onClick={() => moveColumn(current, index(), -1)}
+                        >↑</button>
+                        <button
+                          type="button"
+                          aria-label={`Move ${fieldLabel(field)} later`}
+                          disabled={identity || current.updating || index() >= current.view.fields.length - 1}
+                          onClick={() => moveColumn(current, index(), 1)}
+                        >↓</button>
+                      </div>
+                    );
+                  }}</For>
+                </fieldset>
+              </div>
+            </details>
+            <details class="saved-view-menu">
+              <summary>Sort</summary>
+              <div class="saved-view-menu-content">
+                <label>
+                  Sort rows by
+                  <select
+                    aria-label="Sort rows by"
+                    value={current.view.sort[0] ? fieldKey(current.view.sort[0].field) : current.isInline ? "file:name" : ""}
+                    disabled={current.updating}
+                    onChange={(event) => updateSort(current, event.currentTarget.value)}
+                  >
+                    <option value="">Default order</option>
+                    <For each={displayColumns(current)}>{(field) => (
+                      <option value={fieldKey(field)}>{fieldLabel(field)}</option>
+                    )}</For>
+                  </select>
+                </label>
+                <label>
+                  Direction
+                  <select
+                    aria-label="Sort direction"
+                    value={current.view.sort[0]?.dir ?? "asc"}
+                    disabled={current.updating}
+                    onChange={(event) => updateSortDirection(current, event.currentTarget.value as "asc" | "desc")}
+                  >
+                    <option value="asc">Ascending</option>
+                    <option value="desc">Descending</option>
+                  </select>
+                </label>
+              </div>
+            </details>
+            <button
+              type="button"
+              disabled={current.updating
+                || (!hasPanelPreferences()
+                  && JSON.stringify(current.view.fields) === JSON.stringify(withIdentityField(current.defaultFields))
+                  && JSON.stringify(current.view.sort) === JSON.stringify(current.defaultSort))}
+              onClick={() => resetPanelPreferences(current)}
+            >Reset columns</button>
+            <button
+              class="saved-view-save-button"
+              type="button"
+              disabled={state.readOnly || current.updating}
+              onClick={() => {
+                setSaveName(current.view.name);
+                setSaveId(safeViewId(current.view.name));
+                setSaveStatus(null);
+                setControlError(null);
+                setSaveFormOpen(true);
+              }}
+            >Save as view</button>
+            <Show when={saveStatus()}>{(status) => <span role="status">{status()}</span>}</Show>
+            <Show when={controlError()}>{(message) => <span role="alert">{message()}</span>}</Show>
+          </header>
+          <Show when={saveFormOpen()}>
+            <form class="saved-view-save-form" onSubmit={(event) => { event.preventDefault(); void saveAsView(current); }}>
+              <label>
+                View name
+                <input aria-label="View name" value={saveName()} onInput={(event) => setSaveName(event.currentTarget.value)} />
+              </label>
+              <label>
+                View ID
+                <input aria-label="View ID" value={saveId()} onInput={(event) => setSaveId(event.currentTarget.value)} />
+              </label>
+              <button type="submit" disabled={saving() || state.readOnly || !saveName().trim() || !saveId().trim()}>
+                {saving() ? "Saving…" : "Save view"}
+              </button>
+              <button type="button" disabled={saving()} onClick={() => setSaveFormOpen(false)}>Cancel</button>
+            </form>
+          </Show>
+        </Show>
         {renderer}
         <Show when={current.nextCursor !== null}>
           <button

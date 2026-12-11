@@ -8,3 +8,4 @@ app/public/generated/comrak-wasm/
 *.log
 .claude/settings.local.json
 .claude/output-styles/
+__pycache__/

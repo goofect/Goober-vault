@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -142,6 +142,9 @@ pub struct AppPropertyState {
     pub value: Option<Value>,
     pub heads: Vec<String>,
     pub conflicted: bool,
+    /// Whether the key has a value, which may be an explicit `null`. `value` alone cannot
+    /// tell an empty value from none once it crosses into the renderer; undo needs to (D98).
+    pub present: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -149,6 +152,17 @@ pub struct AppPropertyWrite {
     pub key: String,
     #[ts(type = "unknown")]
     pub value: Value,
+    pub expected_heads: Vec<String>,
+}
+
+/// One key of an undo or redo of app-only values (D22): a value to set again or, with
+/// `retire`, the absence the key had before, restored by retiring it (§5.1).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct AppPropertyRestore {
+    pub key: String,
+    #[ts(type = "unknown")]
+    pub value: Value,
+    pub retire: bool,
     pub expected_heads: Vec<String>,
 }
 
@@ -527,7 +541,7 @@ fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
     f.sync_all()?;
     #[cfg(unix)]
     if let Some(parent) = path.parent() {
-        File::open(parent)?.sync_all()?;
+        fs::File::open(parent)?.sync_all()?;
     }
     Ok(())
 }
@@ -551,7 +565,7 @@ fn write_new_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         fs::hard_link(&tmp, path)?;
         fs::remove_file(&tmp)?;
         #[cfg(unix)]
-        File::open(parent)?.sync_all()?;
+        fs::File::open(parent)?.sync_all()?;
         Ok(())
     })();
     if result.is_err() {
@@ -577,7 +591,7 @@ fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
         f.sync_all()?;
         fs::rename(&tmp, path)?;
         #[cfg(unix)]
-        File::open(parent)?.sync_all()?;
+        fs::File::open(parent)?.sync_all()?;
         Ok(())
     })();
     if result.is_err() {
@@ -1771,7 +1785,7 @@ impl Catalog {
                 file.write_all(&bytes).map_err(|e| io_error(&path, e))?;
                 file.sync_all().map_err(|e| io_error(&path, e))?;
                 #[cfg(unix)]
-                File::open(&directory)
+                fs::File::open(&directory)
                     .and_then(|dir| dir.sync_all())
                     .map_err(|e| io_error(&directory, e))?;
             }
@@ -1862,7 +1876,7 @@ impl Catalog {
                 }
                 #[cfg(unix)]
                 if removed {
-                    File::open(&device_dir)
+                    fs::File::open(&device_dir)
                         .and_then(|dir| dir.sync_all())
                         .map_err(|e| io_error(&device_dir, e))?;
                 }
@@ -2389,6 +2403,7 @@ impl Catalog {
             .map(|e| format!("{}:{}", e.device_id, e.sequence))
             .collect::<Vec<_>>();
         AppPropertyState {
+            present: value.is_some(),
             value,
             conflicted: ids.len() > 1,
             heads: ids,
@@ -2542,6 +2557,67 @@ impl Catalog {
             serde_json::json!({"key":key,"parents":expected}),
         )?;
         Ok(self.app_property(entity, key))
+    }
+
+    /// Undo or redo of app-only values (D22). Every key's heads are checked before
+    /// anything is written, so a stale key rejects the whole restore. Keys with a value
+    /// go in one `property.set` event; keys that had no value are retired. A key that
+    /// should be absent and already is needs no event.
+    pub fn restore_app_properties(
+        &self,
+        entity: &str,
+        restores: &[AppPropertyRestore],
+    ) -> Result<Vec<AppPropertyState>> {
+        if restores.is_empty() {
+            return Err(Error::Catalog("app-property restore is empty".into()));
+        }
+        let _operation = self.operation.lock().unwrap();
+        self.refresh_locked()?;
+        let mut seen = BTreeSet::new();
+        let mut properties = Vec::new();
+        let mut retires = Vec::new();
+        for restore in restores {
+            if !seen.insert(restore.key.as_str()) {
+                return Err(Error::Catalog(format!(
+                    "app-property restore repeats key {}",
+                    restore.key
+                )));
+            }
+            let current = self.app_property(entity, &restore.key);
+            let mut expected = restore.expected_heads.clone();
+            let mut actual = current.heads.clone();
+            expected.sort();
+            actual.sort();
+            if expected != actual || current.conflicted {
+                return Err(Error::Catalog(format!(
+                    "app-property revision conflict for {}",
+                    restore.key
+                )));
+            }
+            if !restore.retire {
+                properties.push(serde_json::json!({
+                    "key":restore.key,
+                    "value":restore.value,
+                    "parents":expected
+                }));
+            } else if current.value.is_some() {
+                retires.push(serde_json::json!({"key":restore.key,"parents":expected}));
+            }
+        }
+        if !properties.is_empty() {
+            self.append(
+                "property.set",
+                entity,
+                serde_json::json!({"properties":properties}),
+            )?;
+        }
+        for payload in retires {
+            self.append("property.retire", entity, payload)?;
+        }
+        Ok(restores
+            .iter()
+            .map(|restore| self.app_property(entity, &restore.key))
+            .collect())
     }
 
     /// Stores the immutable blob for these bytes and returns its hash.
@@ -3279,6 +3355,99 @@ mod tests {
             reopened.app_property("note-a", "field_number").value,
             Some(Value::from(5))
         );
+    }
+
+    #[test]
+    fn restoring_app_properties_checks_every_head_before_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = open(&dir);
+        let kept = catalog
+            .set_app_property("note-a", "field_status", Value::from("open"), &[])
+            .unwrap();
+        let written = catalog
+            .set_app_properties(
+                "note-a",
+                &[
+                    AppPropertyWrite {
+                        key: "field_status".into(),
+                        value: Value::from("done"),
+                        expected_heads: kept.heads.clone(),
+                    },
+                    AppPropertyWrite {
+                        key: "field_number".into(),
+                        value: Value::Null,
+                        expected_heads: Vec::new(),
+                    },
+                ],
+            )
+            .unwrap();
+        let undo = |status_heads: &[String], number_heads: &[String]| {
+            vec![
+                AppPropertyRestore {
+                    key: "field_status".into(),
+                    value: Value::from("open"),
+                    retire: false,
+                    expected_heads: status_heads.to_vec(),
+                },
+                AppPropertyRestore {
+                    key: "field_number".into(),
+                    value: Value::Null,
+                    retire: true,
+                    expected_heads: number_heads.to_vec(),
+                },
+            ]
+        };
+
+        // A stale head on one key rejects the whole restore and writes nothing.
+        let before = catalog.events.lock().unwrap().len();
+        assert!(
+            catalog
+                .restore_app_properties("note-a", &undo(&written[0].heads, &kept.heads))
+                .is_err()
+        );
+        assert_eq!(catalog.events.lock().unwrap().len(), before);
+        assert_eq!(
+            catalog.app_property("note-a", "field_status").value,
+            Some(Value::from("done"))
+        );
+
+        // An explicit empty value is retired back to absent, not written as null.
+        let restored = catalog
+            .restore_app_properties("note-a", &undo(&written[0].heads, &written[1].heads))
+            .unwrap();
+        assert_eq!(restored[0].value, Some(Value::from("open")));
+        assert_eq!(restored[1].value, None);
+        assert!(!restored[1].heads.is_empty());
+
+        // Redo sets the value again on top of the retirement.
+        let redone = catalog
+            .restore_app_properties(
+                "note-a",
+                &[AppPropertyRestore {
+                    key: "field_number".into(),
+                    value: Value::Null,
+                    retire: false,
+                    expected_heads: restored[1].heads.clone(),
+                }],
+            )
+            .unwrap();
+        assert_eq!(redone[0].value, Some(Value::Null));
+
+        // A key that should be absent and already is needs no event.
+        let before = catalog.events.lock().unwrap().len();
+        let untouched = catalog
+            .restore_app_properties(
+                "note-a",
+                &[AppPropertyRestore {
+                    key: "field_other".into(),
+                    value: Value::Null,
+                    retire: true,
+                    expected_heads: Vec::new(),
+                }],
+            )
+            .unwrap();
+        assert_eq!(untouched[0].value, None);
+        assert_eq!(catalog.events.lock().unwrap().len(), before);
     }
 
     #[test]

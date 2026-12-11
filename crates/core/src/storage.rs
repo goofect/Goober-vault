@@ -542,6 +542,7 @@ pub fn usable_index_dir(dir: &Path) -> crate::Result<PathBuf> {
         path: dir.to_path_buf(),
         source,
     };
+    refuse_network_before_creating(dir)?;
     std::fs::create_dir_all(dir).map_err(io)?;
     let dir = dir.canonicalize().map_err(io)?;
     if filesystem_kind(&dir) == FilesystemKind::Network {
@@ -558,6 +559,20 @@ pub fn usable_index_dir(dir: &Path) -> crate::Result<PathBuf> {
         })?;
     let _ = std::fs::remove_file(&probe);
     Ok(dir)
+}
+
+/// Refuses an index or draft folder on a network drive before any folder is created
+/// there, by classifying the nearest folder that already exists (D65).
+pub(crate) fn refuse_network_before_creating(dir: &Path) -> crate::Result<()> {
+    match dir
+        .ancestors()
+        .find_map(|folder| folder.canonicalize().ok())
+    {
+        Some(existing) if filesystem_kind(&existing) == FilesystemKind::Network => {
+            Err(crate::Error::IndexOnNetworkDrive(dir.to_path_buf()))
+        }
+        _ => Ok(()),
+    }
 }
 
 fn sync_root_with(path: &Path, known: &[(PathBuf, &'static str)]) -> Option<SyncRootHit> {
@@ -643,18 +658,41 @@ mod tests {
         assert_eq!(drive_letter(r"\\server\share"), None);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_temp_path_exercises_drive_type_and_cloud_file_attributes() {
+        use std::os::windows::fs::MetadataExt;
+
+        const PINNED: u32 = 0x0008_0000;
+        const UNPINNED: u32 = 0x0010_0000;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("entry.md");
+        std::fs::write(&path, "entry").unwrap();
+
+        let kind = filesystem_kind(dir.path());
+        assert_ne!(kind, FilesystemKind::Unknown);
+        let metadata = std::fs::symlink_metadata(&path).unwrap();
+        let attributes = metadata.file_attributes();
+        let expected = crate::note::windows_content_unavailable(attributes)
+            || attributes & (PINNED | UNPINNED) != 0;
+        assert_eq!(has_cloud_attributes(&metadata), expected);
+    }
+
     #[test]
     fn sync_settings_declare_roots_and_add_or_remove_conflict_patterns() {
-        let settings = SyncSettings::from_bytes(
-            br#"{
-              "sync_roots": ["/declared/root", "relative"],
-              "conflict_patterns": {
-                "add": [{ "provider": "Example", "suffix": " \\(conflict \\d+\\)" }, { "provider": "Bad", "suffix": "(" }],
+        let declared_root = std::env::temp_dir().join("declared-root");
+        let encoded_root = serde_json::to_string(&declared_root.to_string_lossy()).unwrap();
+        let invalid = format!(
+            r#"{{
+              "sync_roots": [{encoded_root}, "relative"],
+              "conflict_patterns": {{
+                "add": [{{ "provider": "Example", "suffix": " \\(conflict \\d+\\)" }}, {{ "provider": "Bad", "suffix": "(" }}],
                 "remove": ["OneDrive", "Nobody"]
-              },
+              }},
               "extra": true
-            }"#,
+            }}"#
         );
+        let settings = SyncSettings::from_bytes(invalid.as_bytes());
         let providers = settings
             .conflict_patterns
             .iter()
@@ -666,19 +704,22 @@ mod tests {
         assert!(!providers.contains(&"Example"));
         assert_eq!(settings.problems.len(), 4, "{:?}", settings.problems);
 
-        let valid = SyncSettings::from_bytes(
-            br#"{
-              "sync_roots": ["/declared/root"],
-              "conflict_patterns": {
-                "add": [{ "provider": "Example", "suffix": " \\(conflict \\d+\\)" }],
+        let local_index = std::env::temp_dir().join("local-index");
+        let valid = format!(
+            r#"{{
+              "sync_roots": [{encoded_root}],
+              "conflict_patterns": {{
+                "add": [{{ "provider": "Example", "suffix": " \\(conflict \\d+\\)" }}],
                 "remove": ["OneDrive"]
-              },
-              "index_location": "/local/index"
-            }"#,
+              }},
+              "index_location": {}
+            }}"#,
+            serde_json::to_string(&local_index.to_string_lossy()).unwrap()
         );
+        let valid = SyncSettings::from_bytes(valid.as_bytes());
         assert!(valid.problems.is_empty(), "{:?}", valid.problems);
-        assert_eq!(valid.sync_roots, [PathBuf::from("/declared/root")]);
-        assert_eq!(valid.index_location, Some(PathBuf::from("/local/index")));
+        assert_eq!(valid.sync_roots, [declared_root]);
+        assert_eq!(valid.index_location, Some(local_index));
         let providers = valid
             .conflict_patterns
             .iter()
@@ -707,12 +748,15 @@ mod tests {
     fn remembering_the_index_folder_keeps_other_keys_and_never_replaces_a_broken_file() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join(SYNC_SETTINGS_FILE);
-        std::fs::write(&file, r#"{ "sync_roots": ["/declared/root"] }"#).unwrap();
-        remember_index_location(dir.path(), Path::new("/local/index")).unwrap();
+        let declared_root = dir.path().join("declared-root");
+        let index_location = dir.path().join("local-index");
+        let initial = serde_json::json!({ "sync_roots": [declared_root] });
+        std::fs::write(&file, serde_json::to_vec(&initial).unwrap()).unwrap();
+        remember_index_location(dir.path(), &index_location).unwrap();
         let settings = SyncSettings::load(dir.path());
         assert!(settings.problems.is_empty(), "{:?}", settings.problems);
-        assert_eq!(settings.sync_roots, [PathBuf::from("/declared/root")]);
-        assert_eq!(settings.index_location, Some(PathBuf::from("/local/index")));
+        assert_eq!(settings.sync_roots, [declared_root]);
+        assert_eq!(settings.index_location, Some(index_location));
 
         std::fs::write(&file, "{ not json").unwrap();
         assert!(remember_index_location(dir.path(), Path::new("/other")).is_err());

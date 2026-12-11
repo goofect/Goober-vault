@@ -1,5 +1,5 @@
 // Live preview blocks that replace whole lines: the properties panel (front matter),
-// tables and $$math$$ blocks. They show their Markdown while the cursor is in them
+// tables, $$math$$ blocks and fenced `view` blocks (6.3). They show their Markdown while the cursor is in them
 // (tables and math: in or right against them; properties: on a YAML line, which the
 // panel's "Edit as YAML" gives), and are drawn otherwise.
 //
@@ -17,13 +17,18 @@ import { type FrontMatter, readFrontMatter } from "./properties";
 
 type Block =
   | { kind: "properties"; from: number; to: number; fm: FrontMatter; firstLineEnd: number }
-  | { kind: "table" | "math" | "html"; from: number; to: number };
+  | { kind: "table" | "math" | "html"; from: number; to: number }
+  | { kind: "view"; from: number; to: number; ordinal: number; body: string };
+
+/** The info word that marks a fenced block as a view; the core uses the same rule. */
+const VIEW_FENCE_INFO = "view";
 
 function findBlocks(state: EditorState): Block[] {
   const doc = state.doc;
   const blocks: Block[] = [];
   const fm = readFrontMatter(doc);
   if (fm) blocks.push({ kind: "properties", from: 0, to: fm.end, fm, firstLineEnd: doc.line(1).to });
+  let viewOrdinal = 0;
   syntaxTree(state).iterate({
     enter(n) {
       if (n.name === "Table" || n.name === "MathBlock") {
@@ -34,6 +39,20 @@ function findBlocks(state: EditorState): Block[] {
       }
       if (n.name === "HTMLBlock") {
         if (!fm || n.from > fm.end) blocks.push({ kind: "html", from: doc.lineAt(n.from).from, to: doc.lineAt(n.to).to });
+        return false;
+      }
+      if (n.name === "FencedCode" && (!fm || n.from > fm.end)) {
+        const info = n.node.getChild("CodeInfo");
+        if (info && doc.sliceString(info.from, info.to).trim().split(/\s+/)[0] === VIEW_FENCE_INFO) {
+          const text = n.node.getChild("CodeText");
+          blocks.push({
+            kind: "view",
+            from: doc.lineAt(n.from).from,
+            to: doc.lineAt(n.to).to,
+            ordinal: viewOrdinal++,
+            body: text ? doc.sliceString(text.from, text.to) : "",
+          });
+        }
         return false;
       }
       if (n.name === "FencedCode" || n.name === "CodeBlock") return false;
@@ -66,7 +85,9 @@ function decorate(state: EditorState, blocks: Block[]): DecorationSet {
           ? new TableWidget(source)
           : b.kind === "html"
             ? new HtmlBlockWidget(source)
-            : new MathBlockWidget(source);
+            : b.kind === "view"
+              ? new ViewBlockWidget(b.ordinal, b.body)
+              : new MathBlockWidget(source);
     out.push(Decoration.replace({ widget, block: true }).range(b.from, b.to));
   }
   return Decoration.set(out, true);
@@ -302,5 +323,37 @@ class HtmlBlockWidget extends WidgetType {
     });
     box.addEventListener("submit", (e) => e.preventDefault());
     return box;
+  }
+}
+
+// ---------------------------------------------------------------------------------------
+// View blocks: a fenced block with the info word `view` holds a saved view ID or an
+// inline spec (6.3). The editor's host draws its rows; the Markdown is never changed.
+// Clicking the label shows the source.
+
+/** Each drawn view block's disposer, by its DOM: one widget may be drawn more than once. */
+const viewBlockDisposers = new WeakMap<HTMLElement, () => void>();
+
+class ViewBlockWidget extends WidgetType {
+  constructor(readonly ordinal: number, readonly body: string) { super(); }
+  get text() { return `⟦view: ${this.body.trim()}⟧`; }
+  eq(other: ViewBlockWidget) { return other.ordinal === this.ordinal && other.body === this.body; }
+  ignoreEvent() { return true; }
+  toDOM(view: EditorView) {
+    const box = el("div", "cm-lp-view-block");
+    const label = el("button", "cm-lp-view-block-label", "View");
+    label.type = "button";
+    label.title = "Edit the view block";
+    label.addEventListener("click", () => editAt(view, view.posAtDOM(box)));
+    const body = el("div", "cm-lp-view-block-content");
+    box.append(label, body);
+    const draw = view.state.facet(previewHooks).viewBlock;
+    if (draw) viewBlockDisposers.set(box, draw(this.ordinal, this.body, body, () => view.requestMeasure()));
+    else body.textContent = "Views are shown in an open note's editor.";
+    return box;
+  }
+  destroy(dom: HTMLElement) {
+    viewBlockDisposers.get(dom)?.();
+    viewBlockDisposers.delete(dom);
   }
 }

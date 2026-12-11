@@ -23,7 +23,7 @@ fn snapshot(root: &Path) -> Snapshot {
                 .strip_prefix(root)
                 .unwrap()
                 .to_string_lossy()
-                .into_owned();
+                .replace('\\', "/");
             if meta.is_dir() {
                 out.insert(
                     format!("{rel}/"),
