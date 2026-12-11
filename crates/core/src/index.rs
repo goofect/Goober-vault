@@ -866,7 +866,7 @@ fn refresh_note_query_caches(
     Ok(())
 }
 
-fn local_today() -> String {
+pub(crate) fn local_today() -> String {
     chrono::Local::now().date_naive().to_string()
 }
 
@@ -4332,12 +4332,17 @@ where
             }
         }
 
+        let visual_rules = crate::rules::RuleRegistry::load(vault.root());
+        let rule_nearest = visual_rules
+            .rules
+            .iter()
+            .flat_map(|rule| rule.program.relation_references().nearest_properties)
+            .collect::<BTreeSet<_>>();
         let mut rows = Vec::with_capacity(candidates.len());
         for (file_id, note, modified, block_id, kind, properties) in candidates {
             let entity_id = block_id.clone().unwrap_or_else(|| note.clone());
-            let formulas = if request.formula_ids.is_empty() {
-                BTreeMap::new()
-            } else {
+            let needs_data = !request.formula_ids.is_empty() || !visual_rules.rules.is_empty();
+            let (formulas, rules) = if needs_data {
                 let mut nearest_stack = HashSet::new();
                 let mut context = DerivationContext {
                     registry: derivations,
@@ -4346,7 +4351,7 @@ where
                     nearest_stack: &mut nearest_stack,
                     exclude_shape_diagnostics: false,
                 };
-                let data = self.formula_data(
+                let mut data = self.formula_data(
                     vault,
                     file_id,
                     &note,
@@ -4354,7 +4359,21 @@ where
                     &properties,
                     &mut context,
                 )?;
-                self.evaluate_formulas(file_id, &request.formula_ids, &data)?
+                let formulas = if request.formula_ids.is_empty() {
+                    BTreeMap::new()
+                } else {
+                    self.evaluate_formulas(file_id, &request.formula_ids, &data)?
+                };
+                let rules = if visual_rules.rules.is_empty() {
+                    None
+                } else {
+                    self.populate_nearest(vault, &note, &rule_nearest, &mut data, &mut context)?;
+                    let mut engine = self.schema_formula_engine(file_id)?;
+                    Some(visual_rules.evaluate(&mut engine, &data))
+                };
+                (formulas, rules)
+            } else {
+                (BTreeMap::new(), None)
             };
             rows.push(QueryRow {
                 entity_id,
@@ -4364,6 +4383,7 @@ where
                 kind,
                 properties,
                 formulas,
+                rules,
             });
         }
         let next_cursor = has_more.then(|| {
@@ -5696,6 +5716,23 @@ where
         )?;
         candidate.task_complete = Some(done && counts);
         Ok(candidate)
+    }
+
+    /// The schema formulas of one note, so a rule's `property("x")` reads a formula field.
+    /// A formula that does not compile is left out; its own diagnostic reports it.
+    fn schema_formula_engine(&self, file_id: i64) -> Result<FormulaEngine> {
+        let mut engine = FormulaEngine::default();
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT key,formula FROM field_rules WHERE file_id=?1 AND formula IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([file_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (key, source) = row?;
+            let _ = engine.insert(key, &source);
+        }
+        Ok(engine)
     }
 
     fn evaluate_formulas(

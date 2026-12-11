@@ -98,6 +98,8 @@ export type * from "./RelationCardinality";
 export type * from "./RenameReport";
 export type * from "./Rendered";
 export type * from "./Revision";
+export type * from "./RuleAttribute";
+export type * from "./RuleEvaluation";
 export type * from "./RuleFailureSummary";
 export type * from "./SaveOutcome";
 export type * from "./SavedViewConnect";
