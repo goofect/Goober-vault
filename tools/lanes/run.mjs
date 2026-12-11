@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Runs several Codex agents at once, one per lane, each in its own git worktree.
-// Usage (from the repo root): node tools/lanes/run.mjs [--lanes A,B,C] [--dry-run] [--once]
+// Usage (from the repo root): node tools/lanes/run.mjs [--lanes A1,B,C] [--dry-run] [--once]
 //                            node tools/lanes/run.mjs --decide "D108"
 //                            node tools/lanes/run.mjs --stop A      (stop one lane, others keep going)
 //                            node tools/lanes/run.mjs --resume A    (let a stopped lane run again)
