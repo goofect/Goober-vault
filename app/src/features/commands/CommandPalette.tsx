@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
-import { commands, type Command } from "../../commands";
+import { commandsForCurrentWorkspace, keyLabelsForCommand, type Command } from "../../commands";
 import { registerPaletteOpener } from "./paletteState";
 
 interface CommandPaletteProps {
@@ -12,9 +12,17 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
   let opener: HTMLElement | null = null;
   const [query, setQuery] = createSignal("");
   const [activeIndex, setActiveIndex] = createSignal(0);
+  const availableCommands = createMemo<readonly Command[]>(() => {
+    if (props.commands) return props.commands;
+    const registry = commandsForCurrentWorkspace();
+    return registry.map((command) => ({
+      ...command,
+      keys: keyLabelsForCommand(command.id, registry).join(" · ") || undefined,
+    }));
+  });
   const visibleCommands = createMemo(() => {
     const term = query().trim().toLocaleLowerCase();
-    return (props.commands ?? commands).filter((command) => command.id !== "palette.open")
+    return availableCommands().filter((command) => command.id !== "palette.open")
       .filter((command) => `${command.title} ${command.id}`.toLocaleLowerCase().includes(term));
   });
 

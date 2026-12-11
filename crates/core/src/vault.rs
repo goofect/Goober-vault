@@ -74,6 +74,8 @@ pub(crate) fn content_availability(metadata: &std::fs::Metadata) -> ContentAvail
         }
     }
 
+    // Linux has no placeholder flag in metadata; providers there use FUSE (D47).
+    let _ = metadata;
     ContentAvailability::Available
 }
 

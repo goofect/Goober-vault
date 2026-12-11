@@ -30,6 +30,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::catalog::{AppPropertyEntry, BlockFingerprint, Catalog};
 use crate::formula::{
@@ -149,18 +150,17 @@ pub struct PropertyKey {
 }
 
 /// Bump when the schema changes; an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 17;
+const SCHEMA_VERSION: i64 = 18;
 /// Notes read and parsed in parallel per step, so only this many bodies are in memory.
 const CHUNK: usize = 16;
 const STATEMENT_CACHE_CAPACITY: usize = 128;
-const INDEX_CACHE_PAGES: i64 = 32_768;
+/// Stage 2's release benchmark selected 64 MiB (16,384 4 KiB pages) for the index writer;
+/// see `docs/spikes/index-cache-benchmark.md` (D45).
+const INDEX_CACHE_PAGES: i64 = 16_384;
 /// How long either side waits on a lock before giving up with a retryable error.
 const BUSY_TIMEOUT: Duration = Duration::from_millis(2000);
 /// Keep a large WAL from lingering after an idle checkpoint.
 const JOURNAL_SIZE_LIMIT_BYTES: i64 = 64 * 1024 * 1024;
-const SQLITE_3_51_3: i32 = 3_051_003;
-const SQLITE_3_52_0: i32 = 3_052_000;
-const SQLITE_3_53_0: i32 = 3_053_000;
 
 fn parse_relation_cardinality(
     value: Option<String>,
@@ -177,7 +177,15 @@ fn parse_relation_cardinality(
 }
 
 fn sqlite_version_is_supported(version: i32) -> bool {
-    (SQLITE_3_51_3..SQLITE_3_52_0).contains(&version) || version >= SQLITE_3_53_0
+    // SQLite encodes its version as major * 1_000_000 + minor * 1_000 + patch.
+    // Compare the components so the 3.52 line is rejected as a whole, while later
+    // 3.x releases (including a future three-digit minor) remain accepted.
+    let (major, minor, patch) = (
+        version / 1_000_000,
+        (version / 1_000) % 1_000,
+        version % 1_000,
+    );
+    (major == 3 && minor == 51 && patch >= 3) || (major == 3 && minor >= 53) || major > 3
 }
 
 fn check_sqlite_version(version: i32, label: &str) -> Result<()> {
@@ -197,7 +205,7 @@ CREATE TABLE files(
   id INTEGER PRIMARY KEY,          -- the note's identity; kept across renames
   path TEXT NOT NULL UNIQUE,       -- its current location
   size INTEGER NOT NULL,
-  mtime_ms INTEGER,
+  modified INTEGER,
   hash TEXT NOT NULL,              -- BLAKE3 of the bytes indexed
   title TEXT NOT NULL,
   title_key TEXT NOT NULL,         -- title in lower case, for lookups
@@ -265,6 +273,7 @@ CREATE TABLE field_rules(
   key TEXT NOT NULL,
   value_type TEXT NOT NULL,
   items_json TEXT CHECK(items_json IS NULL OR json_valid(items_json)),
+  object_value INTEGER NOT NULL DEFAULT 0 CHECK(object_value IN (0,1)),
   relation_cardinality TEXT CHECK(relation_cardinality IS NULL OR relation_cardinality IN ('one','many')),
   merge_mode TEXT NOT NULL DEFAULT 'override' CHECK(merge_mode IN ('override','nearest','union','intersect','min','max')),
   storage TEXT NOT NULL DEFAULT 'markdown' CHECK(storage IN ('markdown','app')),
@@ -1998,7 +2007,7 @@ fn write_note(
     let id = match id {
         Some(id) => {
             tx.execute(
-                "UPDATE files SET path=?2, size=?3, mtime_ms=?4, hash=?5, title=?6, lossy=?7,
+                "UPDATE files SET path=?2, size=?3, modified=?4, hash=?5, title=?6, lossy=?7,
                  frontmatter_raw=?8, frontmatter_json=?9, title_key=?10 WHERE id=?1",
                 params![
                     id,
@@ -2028,7 +2037,7 @@ fn write_note(
         }
         None => {
             let mut stmt = tx.prepare_cached(
-                "INSERT INTO files(path, size, mtime_ms, hash, title, lossy, frontmatter_raw, frontmatter_json, title_key)
+                "INSERT INTO files(path, size, modified, hash, title, lossy, frontmatter_raw, frontmatter_json, title_key)
                  VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             )?;
             stmt.execute(params![
@@ -2240,11 +2249,11 @@ fn write_note(
             ])?;
         }
         let mut rule_stmt = tx.prepare_cached(
-            "INSERT INTO field_rules(file_id,key,value_type,items_json,relation_cardinality,merge_mode,storage,schema_id,
+            "INSERT INTO field_rules(file_id,key,value_type,items_json,object_value,relation_cardinality,merge_mode,storage,schema_id,
               default_json,placement,enum_json,minimum,maximum,auto_link,
               canonicalize_aliases,widget,formula,mirror,disambiguate_json,relation,
               display_order,required,prompt)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23)",
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24)",
         )?;
         let mut field_keys = resolved.field_order.clone();
         for key in resolved.fields.keys() {
@@ -2277,6 +2286,7 @@ fn write_note(
                 key,
                 value_type,
                 field.items.as_ref().map(Value::to_string),
+                field.value_type.is_none(),
                 field
                     .relation_cardinality
                     .map(|cardinality| match cardinality {
@@ -3044,7 +3054,7 @@ impl Index {
         let mut known: HashMap<String, Row> = HashMap::new();
         let mut stmt = self
             .conn
-            .prepare("SELECT id, path, hash, size, mtime_ms FROM files")?;
+            .prepare("SELECT id, path, hash, size, modified FROM files")?;
         let rows = stmt.query_map([], |r| {
             Ok((
                 r.get::<_, String>(1)?,
@@ -3194,7 +3204,7 @@ impl Index {
         }
         for (row, revision) in unchanged {
             tx.execute(
-                "UPDATE files SET size=?2, mtime_ms=?3 WHERE id=?1",
+                "UPDATE files SET size=?2, modified=?3 WHERE id=?1",
                 params![
                     row.id,
                     revision.size as i64,
@@ -3312,7 +3322,7 @@ impl Index {
                 match row {
                     Some(r) if r.hash == file.revision.hash && !derived_metadata_changed => {
                         tx.execute(
-                            "UPDATE files SET size=?2, mtime_ms=?3 WHERE id=?1",
+                            "UPDATE files SET size=?2, modified=?3 WHERE id=?1",
                             params![
                                 r.id,
                                 file.revision.size as i64,
@@ -3565,7 +3575,7 @@ where
         anchor: &str,
     ) -> Result<Vec<IndexedBlockReferrer>> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT f.path, f.size, f.mtime_ms, f.hash, l.target, l.kind
+            "SELECT f.path, f.size, f.modified, f.hash, l.target, l.kind
              FROM links l JOIN files f ON f.id = l.file_id
              WHERE l.target LIKE ?1 COLLATE NOCASE OR instr(l.target, '%') > 0",
         )?;
@@ -3619,7 +3629,7 @@ where
         let revision = self
             .conn
             .query_row(
-                "SELECT size,mtime_ms,hash FROM files WHERE path=?1",
+                "SELECT size,modified,hash FROM files WHERE path=?1",
                 [path],
                 |row| {
                     Ok(Revision {
@@ -3708,9 +3718,17 @@ where
             ));
         }
         let registry = crate::views::SavedViewRegistry::load(vault.root());
-        let view = registry.get(&request.id).ok_or_else(|| {
-            Error::InvalidQuery(format!("saved view '{}' is missing or invalid", request.id))
-        })?;
+        let view = match &request.view {
+            Some(view) if view.id == request.id => view.clone(),
+            Some(_) => {
+                return Err(Error::InvalidQuery(
+                    "in-memory view ID does not match the request".into(),
+                ));
+            }
+            None => registry.get(&request.id).cloned().ok_or_else(|| {
+                Error::InvalidQuery(format!("saved view '{}' is missing or invalid", request.id))
+            })?,
+        };
         if view.tree.is_none()
             && matches!(&view.source, crate::views::SavedViewSource::Name(name) if name == "focus")
             && request.focused_note.is_none()
@@ -3724,8 +3742,16 @@ where
             relations: self.relation_metrics(vault)?,
         };
         let derivations = crate::derivations::DerivationRegistry::load(vault.root());
-        let mut formula_ids = view.fields.clone();
-        formula_ids.extend(view.sort.iter().map(|sort| sort.field.clone()));
+        view.validate().map_err(Error::InvalidQuery)?;
+        let mut formula_ids = view
+            .fields
+            .iter()
+            .chain(view.sort.iter().map(|sort| &sort.field))
+            .filter_map(|field| match field {
+                crate::views::SavedViewField::Property(key) => Some(key.clone()),
+                crate::views::SavedViewField::File { .. } => None,
+            })
+            .collect::<Vec<_>>();
         if let Some(group) = view.group_by.as_ref().or(view.column_field.as_ref()) {
             formula_ids.push(group.clone());
         }
@@ -3756,6 +3782,37 @@ where
             _ => None,
         }
         .transpose()?;
+        let link_paths = match &view.source {
+            crate::views::SavedViewSource::Selector(selector) if selector.links_to.is_some() => {
+                let focus = request.focused_note.as_deref().ok_or_else(|| {
+                    Error::InvalidQuery("this link source needs a reference note".into())
+                })?;
+                Some(
+                    self.backlinks(vault, focus)?
+                        .into_iter()
+                        .map(|backlink| backlink.source_path)
+                        .collect::<HashSet<_>>(),
+                )
+            }
+            crate::views::SavedViewSource::Selector(selector) if selector.links_from.is_some() => {
+                let focus = request.focused_note.as_deref().ok_or_else(|| {
+                    Error::InvalidQuery("this link source needs a reference note".into())
+                })?;
+                Some(
+                    self.links()?
+                        .into_iter()
+                        .filter(|(source, _, _, _)| source == focus)
+                        .filter_map(|(_, target, kind, _)| {
+                            vault
+                                .resolve_link(&link_name(&target, kind))
+                                .filter(|entry| entry.kind == EntryKind::Note)
+                                .map(|entry| entry.path.clone())
+                        })
+                        .collect::<HashSet<_>>(),
+                )
+            }
+            _ => None,
+        };
         let schema_id = match &view.source {
             crate::views::SavedViewSource::Selector(selector) => selector.schema.as_deref(),
             _ => None,
@@ -3780,7 +3837,7 @@ where
             for mut row in page.rows {
                 if !self.saved_view_source_matches(
                     vault,
-                    view,
+                    &view,
                     request,
                     &row,
                     &metrics,
@@ -3788,6 +3845,7 @@ where
                     &page_request,
                     source_expression.as_ref(),
                     tag_paths.as_ref(),
+                    link_paths.as_ref(),
                     schema_id,
                     folder_glob,
                 )? {
@@ -3829,6 +3887,46 @@ where
             matches.retain(|row| reachable.contains(&row.note));
         }
 
+        let inline_view = request.view.is_some();
+        let default_fields = if inline_view
+            && matches!(
+                view.kind,
+                crate::views::SavedViewKind::List | crate::views::SavedViewKind::Table
+            ) {
+            self.default_panel_fields(&matches, view.kind)?
+        } else {
+            view.fields.clone()
+        };
+        let fields = if inline_view && view.fields.is_empty() {
+            default_fields.clone()
+        } else {
+            view.fields.clone()
+        };
+        let available_fields = self.declared_fields_for_rows(&matches)?;
+        let default_sort = [
+            crate::views::SavedViewSort {
+                field: crate::views::SavedViewField::File {
+                    file: crate::views::IntrinsicFileField::Name,
+                },
+                dir: crate::views::SavedViewSortDirection::Asc,
+            },
+            crate::views::SavedViewSort {
+                field: crate::views::SavedViewField::File {
+                    file: crate::views::IntrinsicFileField::Path,
+                },
+                dir: crate::views::SavedViewSortDirection::Asc,
+            },
+        ];
+        let sort = if inline_view
+            && view.sort.is_empty()
+            && matches!(
+                view.kind,
+                crate::views::SavedViewKind::List | crate::views::SavedViewKind::Table
+            ) {
+            &default_sort[..]
+        } else {
+            &view.sort
+        };
         let tree_root = request
             .focused_note
             .as_deref()
@@ -3841,12 +3939,13 @@ where
                     return right_is_root.cmp(&left_is_root);
                 }
             }
-            compare_saved_view_rows(left, right, &view.sort)
+            compare_saved_view_rows(left, right, sort)
         });
         let matching_ids = matches
             .iter()
             .map(|row| row.note.as_str())
             .collect::<HashSet<_>>();
+        let total = u32::try_from(matches.len()).unwrap_or(u32::MAX);
         let start = match request.cursor.as_deref() {
             None => 0,
             Some(cursor) => matches
@@ -3918,6 +4017,10 @@ where
 
         Ok(crate::views::SavedViewResult {
             view_id: view.id.clone(),
+            fields,
+            default_fields,
+            available_fields,
+            total: Some(total),
             page: QueryPage {
                 rows: page_rows,
                 next_cursor,
@@ -3925,6 +4028,107 @@ where
             groups,
             edges,
         })
+    }
+
+    fn default_panel_fields(
+        &self,
+        rows: &[QueryRow],
+        kind: crate::views::SavedViewKind,
+    ) -> Result<Vec<crate::views::SavedViewField>> {
+        use crate::views::{IntrinsicFileField as File, SavedViewField as Field};
+
+        let mut fields = vec![Field::File { file: File::Name }];
+        if kind == crate::views::SavedViewKind::List {
+            return Ok(fields);
+        }
+        fields.push(Field::File { file: File::Path });
+        fields.push(Field::File {
+            file: File::Modified,
+        });
+        if rows.is_empty() {
+            return Ok(fields);
+        }
+
+        let mut common = None::<HashSet<String>>;
+        for row in rows {
+            let mut statement = self.conn.prepare_cached(
+                "SELECT m.schema_id FROM schema_matches m JOIN files f ON f.id=m.file_id
+                 WHERE f.path=?1 ORDER BY m.ordinal",
+            )?;
+            let note_schemas = statement
+                .query_map([&row.note], |record| record.get::<_, String>(0))?
+                .collect::<rusqlite::Result<HashSet<_>>>()?;
+            common = Some(match common {
+                None => note_schemas,
+                Some(previous) => previous.intersection(&note_schemas).cloned().collect(),
+            });
+            if common.as_ref().is_some_and(HashSet::is_empty) {
+                return Ok(fields);
+            }
+        }
+        let Some(common) = common else {
+            return Ok(fields);
+        };
+        if common.len() != 1 {
+            return Ok(fields);
+        }
+        let representative = &rows[0].note;
+        let mut statement = self.conn.prepare_cached(
+            "SELECT r.key,r.value_type,r.items_json,r.object_value FROM field_rules r
+             JOIN files f ON f.id=r.file_id
+             WHERE f.path=?1
+             ORDER BY r.required DESC,r.display_order,r.key COLLATE NOCASE",
+        )?;
+        let properties = statement
+            .query_map([representative], |record| {
+                Ok((
+                    record.get::<_, String>(0)?,
+                    record.get::<_, String>(1)?,
+                    record.get::<_, Option<String>>(2)?,
+                    record.get::<_, bool>(3)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for (key, value_type, items_json, object_value) in properties {
+            if object_value {
+                continue;
+            }
+            if value_type == "list"
+                && items_json
+                    .as_deref()
+                    .and_then(|json| serde_json::from_str::<Value>(json).ok())
+                    .and_then(|items| items.get("type").and_then(Value::as_str).map(str::to_owned))
+                    .is_some_and(|kind| kind == "object")
+            {
+                continue;
+            }
+            fields.push(Field::Property(key));
+            if fields.len() == 7 {
+                break;
+            }
+        }
+        Ok(fields)
+    }
+
+    fn declared_fields_for_rows(&self, rows: &[QueryRow]) -> Result<Vec<String>> {
+        let mut fields = Vec::new();
+        let mut seen = HashSet::new();
+        let mut statement = self.conn.prepare_cached(
+            "SELECT r.key FROM field_rules r JOIN files f ON f.id=r.file_id
+             WHERE f.path=?1
+             ORDER BY r.required DESC,r.display_order,r.key COLLATE NOCASE",
+        )?;
+        for row in rows {
+            let row_fields = statement
+                .query_map([&row.note], |record| record.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for field in row_fields {
+                if seen.insert(field.clone()) {
+                    fields.push(field);
+                }
+            }
+        }
+        Ok(fields)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3939,6 +4143,7 @@ where
         query_request: &QueryRequest,
         source_expression: Option<&FormulaEngine>,
         tag_paths: Option<&HashSet<String>>,
+        link_paths: Option<&HashSet<String>>,
         schema_id: Option<&str>,
         folder_glob: Option<&str>,
     ) -> Result<bool> {
@@ -3967,6 +4172,11 @@ where
                 }
                 if let Some(tags) = tag_paths
                     && !tags.contains(&row.note)
+                {
+                    return Ok(false);
+                }
+                if let Some(paths) = link_paths
+                    && !paths.contains(&row.note)
                 {
                     return Ok(false);
                 }
@@ -4034,12 +4244,13 @@ where
         match request.scope {
             QueryScope::Notes => {
                 let mut stmt = self.conn.prepare_cached(
-                    "SELECT id,path FROM files WHERE (?1 IS NULL OR path>?1) ORDER BY path",
+                    "SELECT id,path,modified FROM files WHERE (?1 IS NULL OR path>?1) ORDER BY path",
                 )?;
                 let mut rows = stmt.query([request.cursor.as_deref()])?;
                 while let Some(row) = rows.next()? {
                     let file_id: i64 = row.get(0)?;
                     let path: String = row.get(1)?;
+                    let modified: Option<i64> = row.get(2)?;
                     let mut properties = self.note_properties(file_id)?;
                     self.add_virtual_relation_properties(
                         &path,
@@ -4069,12 +4280,12 @@ where
                         has_more = true;
                         break;
                     }
-                    candidates.push((file_id, path, None, None, properties));
+                    candidates.push((file_id, path, modified, None, None, properties));
                 }
             }
             QueryScope::Blocks => {
                 let mut stmt = self.conn.prepare_cached(
-                    "SELECT b.file_id,f.path,b.block_id,b.kind
+                    "SELECT b.file_id,f.path,b.block_id,b.kind,f.modified
                      FROM blocks b JOIN files f ON f.id=b.file_id
                      WHERE (?1 IS NULL OR b.block_id>?1) ORDER BY b.block_id",
                 )?;
@@ -4084,6 +4295,7 @@ where
                     let path: String = row.get(1)?;
                     let block_id: String = row.get(2)?;
                     let kind: String = row.get(3)?;
+                    let modified: Option<i64> = row.get(4)?;
                     let mut properties = self.effective_properties(&block_id)?;
                     self.add_relation_diagnostics(&path, &metrics.relations, &mut properties);
                     let mut nearest_stack = HashSet::new();
@@ -4108,13 +4320,20 @@ where
                         has_more = true;
                         break;
                     }
-                    candidates.push((file_id, path, Some(block_id), Some(kind), properties));
+                    candidates.push((
+                        file_id,
+                        path,
+                        modified,
+                        Some(block_id),
+                        Some(kind),
+                        properties,
+                    ));
                 }
             }
         }
 
         let mut rows = Vec::with_capacity(candidates.len());
-        for (file_id, note, block_id, kind, properties) in candidates {
+        for (file_id, note, modified, block_id, kind, properties) in candidates {
             let entity_id = block_id.clone().unwrap_or_else(|| note.clone());
             let formulas = if request.formula_ids.is_empty() {
                 BTreeMap::new()
@@ -4140,6 +4359,7 @@ where
             rows.push(QueryRow {
                 entity_id,
                 note,
+                modified,
                 block_id,
                 kind,
                 properties,
@@ -5791,7 +6011,7 @@ where
         let (file_id, revision) = self
             .conn
             .query_row(
-                "SELECT id,size,mtime_ms,hash FROM files WHERE path=?1",
+                "SELECT id,size,modified,hash FROM files WHERE path=?1",
                 [path],
                 |row| {
                     Ok((
@@ -6928,6 +7148,24 @@ fn saved_view_field_value(row: &QueryRow, field: &str) -> Option<Value> {
         })
 }
 
+fn saved_view_spec_field_value(
+    row: &QueryRow,
+    field: &crate::views::SavedViewField,
+) -> Option<Value> {
+    match field {
+        crate::views::SavedViewField::Property(key) => saved_view_field_value(row, key),
+        crate::views::SavedViewField::File { file } => match file {
+            crate::views::IntrinsicFileField::Name => {
+                Some(Value::String(note_name_for_path(&row.note)))
+            }
+            crate::views::IntrinsicFileField::Path => Some(Value::String(row.note.clone())),
+            crate::views::IntrinsicFileField::Modified => {
+                row.modified.map(|modified| Value::Number(modified.into()))
+            }
+        },
+    }
+}
+
 fn formula_value_as_json(value: &FormulaValue) -> Option<Value> {
     match value {
         FormulaValue::Null => Some(Value::Null),
@@ -6949,18 +7187,52 @@ fn compare_saved_view_rows(
     sort: &[crate::views::SavedViewSort],
 ) -> std::cmp::Ordering {
     for selector in sort {
-        let left_value = saved_view_field_value(left, &selector.field);
-        let right_value = saved_view_field_value(right, &selector.field);
-        let ordering = compare_saved_view_values(left_value.as_ref(), right_value.as_ref());
-        let ordering = match selector.dir {
-            crate::views::SavedViewSortDirection::Asc => ordering,
-            crate::views::SavedViewSortDirection::Desc => ordering.reverse(),
+        let left_value = saved_view_spec_field_value(left, &selector.field);
+        let right_value = saved_view_spec_field_value(right, &selector.field);
+        let missing_modified = matches!(
+            &selector.field,
+            crate::views::SavedViewField::File {
+                file: crate::views::IntrinsicFileField::Modified,
+            }
+        ) && (left.modified.is_none() || right.modified.is_none());
+        let ordering = match &selector.field {
+            crate::views::SavedViewField::File {
+                file: crate::views::IntrinsicFileField::Name,
+            } => normalized_file_name(&left.note).cmp(&normalized_file_name(&right.note)),
+            crate::views::SavedViewField::File {
+                file: crate::views::IntrinsicFileField::Path,
+            } => left.note.cmp(&right.note),
+            crate::views::SavedViewField::File {
+                file: crate::views::IntrinsicFileField::Modified,
+            } => match (left.modified, right.modified) {
+                (None, None) => std::cmp::Ordering::Equal,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (Some(left), Some(right)) => left.cmp(&right),
+            },
+            _ => compare_saved_view_values(left_value.as_ref(), right_value.as_ref()),
+        };
+        let ordering = match (selector.dir, missing_modified) {
+            (_, true) => ordering,
+            (crate::views::SavedViewSortDirection::Asc, false) => ordering,
+            (crate::views::SavedViewSortDirection::Desc, false) => ordering.reverse(),
         };
         if !ordering.is_eq() {
             return ordering;
         }
     }
     left.entity_id.cmp(&right.entity_id)
+}
+
+fn normalized_file_name(path: &str) -> String {
+    note_name_for_path(path)
+        .nfc()
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn note_name_for_path(path: &str) -> String {
+    note_title_for_path(path.rsplit('/').next().unwrap_or(path))
 }
 
 fn compare_saved_view_values(left: Option<&Value>, right: Option<&Value>) -> std::cmp::Ordering {
@@ -7108,12 +7380,20 @@ mod tests {
     }
 
     #[test]
-    fn sqlite_version_policy_rejects_releases_without_the_wal_reset_fix() {
-        assert!(!sqlite_version_is_supported(3_051_002));
-        assert!(sqlite_version_is_supported(3_051_003));
-        assert!(!sqlite_version_is_supported(3_052_000));
-        assert!(sqlite_version_is_supported(3_053_000));
-        assert!(sqlite_version_is_supported(3_054_001));
+    fn sqlite_version_policy_uses_major_minor_patch_and_rejects_the_withdrawn_line() {
+        for (version, expected) in [
+            (3_051_002, false), // 3.51.2
+            (3_051_003, true),  // 3.51.3
+            (3_051_004, true),  // 3.51.4
+            (3_052_000, false), // 3.52.0
+            (3_052_001, false), // 3.52.1
+            (3_053_000, true),  // 3.53.0
+            (3_054_001, true),  // later 3.x
+            (3_100_000, true),  // future three-digit 3.x minor
+            (4_000_000, true),  // future major release
+        ] {
+            assert_eq!(sqlite_version_is_supported(version), expected, "{version}");
+        }
         assert!(matches!(
             check_sqlite_version(3_052_000, "3.52.0"),
             Err(Error::UnsupportedSqliteVersion(version)) if version == "3.52.0"
@@ -7176,21 +7456,31 @@ mod tests {
             let foreign_keys: i64 = conn
                 .pragma_query_value(None, "foreign_keys", |row| row.get(0))
                 .unwrap();
+            let busy_timeout: i64 = conn
+                .pragma_query_value(None, "busy_timeout", |row| row.get(0))
+                .unwrap();
             let journal_size_limit: i64 = conn
                 .pragma_query_value(None, "journal_size_limit", |row| row.get(0))
                 .unwrap();
             assert_eq!(mode.to_lowercase(), "wal");
             assert_eq!(synchronous, 1, "NORMAL");
             assert_eq!(foreign_keys, 1);
+            assert_eq!(busy_timeout, BUSY_TIMEOUT.as_millis() as i64);
             assert_eq!(journal_size_limit, JOURNAL_SIZE_LIMIT_BYTES);
         };
         check(&idx.conn);
-        let cache_size: i64 = idx
+        let writer_cache_size: i64 = idx
             .conn
             .pragma_query_value(None, "cache_size", |row| row.get(0))
             .unwrap();
-        assert_eq!(cache_size, INDEX_CACHE_PAGES);
-        check(&idx.reader().unwrap().conn);
+        assert_eq!(writer_cache_size, INDEX_CACHE_PAGES);
+        let reader = idx.reader().unwrap();
+        check(&reader.conn);
+        let reader_cache_size: i64 = reader
+            .conn
+            .pragma_query_value(None, "cache_size", |row| row.get(0))
+            .unwrap();
+        assert_ne!(reader_cache_size, INDEX_CACHE_PAGES);
     }
 
     #[test]
@@ -7828,6 +8118,7 @@ mod tests {
                     cursor: None,
                     page_size: 1,
                     today: "2026-12-07".into(),
+                    view: None,
                 },
             )
             .unwrap();
@@ -7846,6 +8137,7 @@ mod tests {
                     cursor: first.page.next_cursor,
                     page_size: 1,
                     today: "2026-12-07".into(),
+                    view: None,
                 },
             )
             .unwrap();
@@ -7876,6 +8168,7 @@ mod tests {
                     cursor: None,
                     page_size: 10,
                     today: "2026-12-07".into(),
+                    view: None,
                 },
             )
             .unwrap();
@@ -7886,6 +8179,200 @@ mod tests {
             .map(|row| row.note.as_str())
             .collect::<Vec<_>>();
         assert_eq!(notes, ["Group/A.md", "Group/B.md", "Group/Closed.md"]);
+    }
+
+    #[test]
+    fn in_memory_panel_defaults_keep_intrinsic_fields_typed_and_refresh_modified_stat() {
+        let dir = tempfile::tempdir().unwrap();
+        let schema_dir = dir.path().join(".notes-app/schemas");
+        fs::create_dir_all(&schema_dir).unwrap();
+        fs::write(
+            schema_dir.join("shared.schema.json"),
+            r#"{
+              "$id":"shared_schema",
+              "x-notes":{"match":[{"folder":"**"}]},
+              "required":["field_required"],
+              "properties":{
+                "field_required":{"type":"string"},
+                "name":{"type":"string"},
+                "field_optional":{"type":"string"},
+                "field_object":{"type":"object"},
+                "field_list_objects":{"type":"array","items":{"type":"object"}},
+                "field_list":{"type":"array","items":{"type":"string"}},
+                "field_rank":{"type":"number"}
+              }
+            }"#,
+        )
+        .unwrap();
+        fs::create_dir_all(dir.path().join("Alpha")).unwrap();
+        fs::create_dir_all(dir.path().join("Bravo")).unwrap();
+        fs::write(
+            dir.path().join("Alpha/Bravo.md"),
+            "---\nfield_required: one\nname: property name\nfield_optional: text\nfield_list: [one]\nfield_rank: 1\n---\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Bravo/Alpha.md"),
+            "---\nfield_required: two\nname: other property name\nfield_optional: text\nfield_list: [two]\nfield_rank: 2\n---\n",
+        )
+        .unwrap();
+
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+        let panel_view = |kind| crate::views::SavedViewSpec {
+            id: "panel".into(),
+            name: "item".into(),
+            kind,
+            source: crate::views::SavedViewSource::Selector(crate::views::SavedViewSelector {
+                scope: Some(QueryScope::Notes),
+                schema: None,
+                folder: Some("/".into()),
+                tag: None,
+                links_to: None,
+                links_from: None,
+                expression: None,
+            }),
+            fields: Vec::new(),
+            sort: Vec::new(),
+            group_by: None,
+            column_field: None,
+            tree: None,
+            edge_predicates: Vec::new(),
+            rules: Vec::new(),
+            on_drop: None,
+            on_connect: None,
+        };
+        let request = |view| crate::views::SavedViewRequest {
+            id: "panel".into(),
+            focused_note: None,
+            cursor: None,
+            page_size: 10,
+            today: "2026-12-09".into(),
+            view: Some(view),
+        };
+        let reader = index.reader().unwrap();
+        let table = reader
+            .run_saved_view(
+                &vault,
+                &request(panel_view(crate::views::SavedViewKind::Table)),
+            )
+            .unwrap();
+        use crate::views::{IntrinsicFileField as File, SavedViewField as Field};
+        assert_eq!(
+            table.fields,
+            vec![
+                Field::File { file: File::Name },
+                Field::File { file: File::Path },
+                Field::File {
+                    file: File::Modified
+                },
+                Field::Property("field_required".into()),
+                Field::Property("name".into()),
+                Field::Property("field_optional".into()),
+                Field::Property("field_list".into()),
+            ]
+        );
+        assert_eq!(table.default_fields, table.fields);
+        assert_eq!(
+            table.available_fields,
+            vec![
+                "field_required",
+                "name",
+                "field_optional",
+                "field_object",
+                "field_list_objects",
+                "field_list",
+                "field_rank",
+            ]
+        );
+        assert_eq!(table.page.rows[0].note, "Bravo/Alpha.md");
+        assert!(table.page.rows.iter().all(|row| row.modified.is_some()));
+        let name_property = table.page.rows[0]
+            .properties
+            .iter()
+            .find(|property| property.key == "name")
+            .unwrap();
+        assert_eq!(
+            name_property.value,
+            Some(Value::String("other property name".into()))
+        );
+        assert_ne!(
+            table.fields[0],
+            Field::Property("name".into()),
+            "the intrinsic field must not collide with a declared property of the same name"
+        );
+
+        let first_modified = table.page.rows[1].modified.unwrap();
+        let path = dir.path().join("Alpha/Bravo.md");
+        // Windows requires write access on the handle used to update file metadata.
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        file.set_times(std::fs::FileTimes::new().set_modified(later))
+            .unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        index.sync(&vault).unwrap();
+        let updated = index
+            .reader()
+            .unwrap()
+            .run_saved_view(
+                &vault,
+                &request(panel_view(crate::views::SavedViewKind::Table)),
+            )
+            .unwrap();
+        assert!(updated.page.rows[1].modified.unwrap() > first_modified);
+
+        fs::write(
+            schema_dir.join("second.schema.json"),
+            r#"{"$id":"second_schema","x-notes":{"match":[{"folder":"**"}]},"properties":{"field_second":{"type":"string"}}}"#,
+        )
+        .unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        index.sync(&vault).unwrap();
+        let mixed = index
+            .reader()
+            .unwrap()
+            .run_saved_view(
+                &vault,
+                &request(panel_view(crate::views::SavedViewKind::Table)),
+            )
+            .unwrap();
+        assert_eq!(
+            mixed.fields,
+            vec![
+                Field::File { file: File::Name },
+                Field::File { file: File::Path },
+                Field::File {
+                    file: File::Modified
+                },
+            ]
+        );
+        assert_eq!(mixed.default_fields, mixed.fields);
+        assert!(
+            mixed
+                .available_fields
+                .iter()
+                .any(|field| field == "field_second")
+        );
+        assert!(
+            mixed
+                .available_fields
+                .iter()
+                .any(|field| field == "field_object")
+        );
+        let list = index
+            .reader()
+            .unwrap()
+            .run_saved_view(
+                &vault,
+                &request(panel_view(crate::views::SavedViewKind::List)),
+            )
+            .unwrap();
+        assert_eq!(list.fields, vec![Field::File { file: File::Name }]);
     }
 
     #[test]
@@ -7930,6 +8417,7 @@ mod tests {
                     cursor: None,
                     page_size: 10,
                     today: "2026-12-07".into(),
+                    view: None,
                 },
             )
             .unwrap();
@@ -7959,6 +8447,7 @@ mod tests {
                     cursor: None,
                     page_size: 1,
                     today: "2026-12-07".into(),
+                    view: None,
                 },
             )
             .unwrap();
@@ -7977,6 +8466,7 @@ mod tests {
                     cursor: first_page.page.next_cursor,
                     page_size: 1,
                     today: "2026-12-07".into(),
+                    view: None,
                 },
             )
             .unwrap();

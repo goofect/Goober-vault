@@ -15,6 +15,8 @@
 .editor-status[data-state="saving"] { @apply text-fg; }
 .editor-status[data-state="conflict"],
 .editor-status[data-state="error"] { @apply text-danger; }
+/* A skipped or failed undo/redo step (D98), named in text. */
+.editor-notice { @apply min-w-0 truncate text-fg; }
 .editor-diagnostic { @apply px-2 border border-line rounded-full text-label font-semibold whitespace-nowrap; }
 .editor-diagnostic[data-severity="warning"] {
   border-style: dotted;
@@ -51,6 +53,8 @@
 }
 .cm-completion-anchor[popover] { margin: 0; }
 .cm-link-hover-preview[popover] { margin: 0; }
+/* A previewed note's view blocks show up to 20 rows (D99); give them room where :has works. */
+.cm-link-hover-preview:has(.cm-lp-view-block) { max-height: min(28rem, 60vh); }
 
 .cm-link-hover-preview {
   z-index: 1000;
@@ -88,6 +92,10 @@
 .record-panel { @apply flex flex-col min-h-0 min-w-0 h-full overflow-auto px-4 py-3 font-ui; }
 .record-panel-header { @apply flex flex-wrap items-center gap-2 mb-3; }
 .record-panel-header h2 { @apply m-0 flex-1 text-label font-semibold uppercase text-fg-muted; letter-spacing: var(--label-tracking); }
+.record-tree-parents { @apply mb-3 rounded-md border border-line p-2; }
+.record-tree-parents h3 { @apply m-0 mb-1 text-label font-semibold; }
+.record-tree-parents ul { @apply m-0 list-none p-0; }
+.record-tree-parents button { @apply cursor-pointer text-left text-label text-accent underline; }
 .record-panel-empty { @apply text-label text-fg-muted; }
 .property-inspector { @apply grid gap-2 pb-3 text-fg; }
 .property-inspector-head { @apply flex flex-wrap items-center justify-between gap-2; }
@@ -274,6 +282,28 @@
 .editor .cm-lp-embed-body a { @apply text-accent underline; }
 .editor .cm-lp-embed-body code { @apply font-code; }
 .editor .cm-lp-embed-source { @apply text-fg-muted; }
+
+/* View blocks (6.3): a fenced `view` block drawn with the view renderers. The content is
+   a bounded flex column so the virtualized list or table scrolls inside it. */
+.editor .cm-lp-view-block {
+  @apply block my-1 border-l-2 border-line whitespace-normal;
+  padding-left: calc(3 * var(--space));
+  text-indent: 0;
+}
+.editor .cm-lp-view-block-label { @apply text-fg-muted; }
+.editor .cm-lp-view-block-content { @apply flex flex-col min-h-0 overflow-hidden; max-height: 20rem; }
+.editor .cm-lp-view-block-content .view-block-body { @apply flex min-h-0 flex-1 flex-col overflow-hidden; }
+.editor .cm-lp-view-block-content .view-block-message { @apply text-fg-muted italic; }
+.editor .cm-lp-view-block-static { @apply border-l-2 border-line; }
+.editor .view-block-header { @apply flex flex-wrap items-baseline gap-2 py-1; }
+.editor .view-block-caption { @apply font-semibold; }
+.editor .view-block-info { @apply text-fg-muted cursor-help; }
+.editor .view-block-save { @apply px-2 bg-bg-raised border border-line rounded-md; }
+.editor .view-block-save-status { @apply text-fg-muted; }
+.editor .view-block-static-table { @apply w-full border-collapse; }
+.editor .view-block-static-table :is(th, td) { @apply px-2 py-0.5 text-left border-b border-line; }
+.editor .view-block-static-list { @apply list-disc pl-6; }
+.editor .view-block-more { @apply text-fg-muted; }
 
 /* Tables */
 .editor .cm-lp-table-wrap { @apply overflow-x-auto py-1 cursor-text; }

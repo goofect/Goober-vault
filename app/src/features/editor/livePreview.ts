@@ -48,6 +48,39 @@ export interface PreviewHooks {
   /** The Rust HTML sanitiser: note HTML is drawn only once it has been through it. */
   sanitize?: Sanitize;
   /** A property's type from the vault's Obsidian settings (`multitext`, `date`…). */
+  /** Draws a fenced `view` block (6.3) into `container`. `ordinal` counts the note's
+   *  `view` fences from 0; `changed` asks the editor to measure again. Returns a disposer. */
+  viewBlock?(ordinal: number, body: string, container: HTMLElement, changed: () => void): () => void;
+  /** Draws a fenced `view` block read-only from the saved file of `path`, by the source
+   *  line where its fence opens, with at most `rowLimit` rows (D99). Returns a disposer. */
+  staticViewBlock?(path: string, line: number, body: string, container: HTMLElement, rowLimit: number): () => void;
+}
+
+/** Rows a static mirror's view block shows (D99). */
+export const STATIC_VIEW_ROWS = 50;
+
+/** Replaces each `view` code block in rendered note HTML with a static view block (D99).
+ *  The rendered `<pre>` carries the fence's source line in `data-sourcepos`. */
+export function drawStaticViewBlocks(
+  root: HTMLElement,
+  path: string,
+  draw: NonNullable<PreviewHooks["staticViewBlock"]>,
+  rowLimit: number,
+): () => void {
+  const disposers: (() => void)[] = [];
+  for (const code of [...root.querySelectorAll<HTMLElement>("pre > code.language-view")]) {
+    const pre = code.parentElement!;
+    const line = parseInt(pre.getAttribute("data-sourcepos") ?? "", 10);
+    if (!Number.isFinite(line)) continue;
+    const box = document.createElement("div");
+    box.className = "cm-lp-view-block cm-lp-view-block-static";
+    const content = document.createElement("div");
+    content.className = "cm-lp-view-block-content";
+    box.append(content);
+    pre.replaceWith(box);
+    disposers.push(draw(path, line, code.textContent ?? "", content, rowLimit));
+  }
+  return () => disposers.splice(0).forEach((dispose) => dispose());
 }
 
 export type ImageSource = { url: string } | { problem: string };
@@ -239,6 +272,7 @@ class ImageWidget extends WidgetType {
 class EmbedWidget extends WidgetType {
   private observer: IntersectionObserver | undefined;
   private dispose: (() => void) | undefined;
+  private disposeViews: (() => void) | undefined;
   private mountToken = 0;
   constructor(readonly target: string, readonly label: string) { super(); }
   get text() { return `⟦${this.label}⟧`; }
@@ -272,10 +306,16 @@ class EmbedWidget extends WidgetType {
             const staticView = document.createElement("div");
             staticView.className = "cm-lp-embed-static";
             showSection(staticView, content.html, content.line, content);
+            if (hooks.staticViewBlock) {
+              this.disposeViews?.();
+              this.disposeViews = drawStaticViewBlocks(staticView, content.path, hooks.staticViewBlock, STATIC_VIEW_ROWS);
+            }
             body.replaceChildren(staticView);
 
             const ancestors = new Set(hooks.ancestorPaths?.() ?? []);
             if (ancestors.has(content.path)) {
+              this.disposeViews?.();
+              this.disposeViews = undefined;
               staticView.textContent = "Embed cycle stopped.";
               staticView.classList.add("cm-lp-embed-message");
               return;
@@ -344,6 +384,8 @@ class EmbedWidget extends WidgetType {
     this.mountToken++;
     this.dispose?.();
     this.dispose = undefined;
+    this.disposeViews?.();
+    this.disposeViews = undefined;
   }
   ignoreEvent() { return true; }
 }

@@ -32,6 +32,32 @@ pub struct LayoutSpec {
     pub id: String,
     pub name: Option<String>,
     pub root: LayoutNode,
+    pub docks: Vec<LayoutDock>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct LayoutDock {
+    pub id: String,
+    pub side: LayoutDockSide,
+    pub size: f64,
+    pub strip: LayoutDockStrip,
+    pub root: LayoutNode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum LayoutDockSide {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum LayoutDockStrip {
+    Folded,
+    Always,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -421,18 +447,174 @@ pub fn parse_layout(bytes: &[u8], expected_id: &str) -> Result<LayoutDocument, S
 
     let mut node_ids = HashSet::new();
     let root = parse_node(root_value, "/root", &mut node_ids, &mut diagnostics);
+    let docks = parse_docks(object.get("docks"), &mut node_ids, &mut diagnostics);
     Ok(LayoutDocument {
         spec: LayoutSpec {
             format,
             id,
             name,
             root,
+            docks,
         },
         hash: blake3::hash(bytes).to_hex().to_string(),
         read_only,
         diagnostics,
         raw,
     })
+}
+
+fn parse_docks(
+    value: Option<&Value>,
+    node_ids: &mut HashSet<String>,
+    diagnostics: &mut Vec<LayoutDiagnostic>,
+) -> Vec<LayoutDock> {
+    let Some(value) = value else {
+        return Vec::new();
+    };
+    let Some(docks) = value.as_array() else {
+        diagnostics.push(LayoutDiagnostic {
+            path: "/docks".into(),
+            code: "layout_docks_invalid".into(),
+            message: "Docks must be an array.".into(),
+        });
+        return Vec::new();
+    };
+
+    let mut sides = HashSet::new();
+    let mut parsed = Vec::new();
+    for (index, value) in docks.iter().enumerate() {
+        let path = format!("/docks/{index}");
+        let Some(object) = value.as_object() else {
+            diagnostics.push(LayoutDiagnostic {
+                path,
+                code: "layout_dock_invalid".into(),
+                message: "This dock is not an object.".into(),
+            });
+            continue;
+        };
+        let Some(id) = object
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+        else {
+            diagnostics.push(LayoutDiagnostic {
+                path: format!("{path}/id"),
+                code: "layout_dock_id_invalid".into(),
+                message: "A dock needs a non-empty string ID.".into(),
+            });
+            continue;
+        };
+        if !node_ids.insert(id.to_string()) {
+            diagnostics.push(LayoutDiagnostic {
+                path: format!("{path}/id"),
+                code: "layout_dock_id_duplicate".into(),
+                message: "This dock ID is already used in the layout.".into(),
+            });
+            continue;
+        }
+        let side = match object.get("side").and_then(Value::as_str) {
+            Some("left") => LayoutDockSide::Left,
+            Some("right") => LayoutDockSide::Right,
+            Some("top") => LayoutDockSide::Top,
+            Some("bottom") => LayoutDockSide::Bottom,
+            _ => {
+                diagnostics.push(LayoutDiagnostic {
+                    path: format!("{path}/side"),
+                    code: "layout_dock_side_invalid".into(),
+                    message: "Dock side must be left, right, top, or bottom.".into(),
+                });
+                continue;
+            }
+        };
+        let side_key = match side {
+            LayoutDockSide::Left => "left",
+            LayoutDockSide::Right => "right",
+            LayoutDockSide::Top => "top",
+            LayoutDockSide::Bottom => "bottom",
+        };
+        if sides.contains(side_key) {
+            diagnostics.push(LayoutDiagnostic {
+                path: format!("{path}/side"),
+                code: "layout_dock_side_duplicate".into(),
+                message: format!("Only one dock may use the {side_key} side."),
+            });
+            continue;
+        }
+        let size = match object.get("size") {
+            None => 0.2,
+            Some(Value::Number(number)) => match number.as_f64().filter(|size| size.is_finite()) {
+                Some(size) => {
+                    let clamped = size.clamp(0.05, 0.5);
+                    if clamped != size {
+                        diagnostics.push(LayoutDiagnostic {
+                            path: format!("{path}/size"),
+                            code: "layout_dock_size_clamped".into(),
+                            message: "Dock size was clamped to the supported range 0.05–0.5."
+                                .into(),
+                        });
+                    }
+                    clamped
+                }
+                None => {
+                    diagnostics.push(LayoutDiagnostic {
+                        path: format!("{path}/size"),
+                        code: "layout_dock_size_invalid".into(),
+                        message: "Dock size must be a finite number; using 0.2.".into(),
+                    });
+                    0.2
+                }
+            },
+            Some(_) => {
+                diagnostics.push(LayoutDiagnostic {
+                    path: format!("{path}/size"),
+                    code: "layout_dock_size_invalid".into(),
+                    message: "Dock size must be a number; using 0.2.".into(),
+                });
+                0.2
+            }
+        };
+        let strip = match object.get("strip") {
+            None => LayoutDockStrip::Folded,
+            Some(Value::String(value)) if value == "folded" => LayoutDockStrip::Folded,
+            Some(Value::String(value)) if value == "always" => LayoutDockStrip::Always,
+            Some(_) => {
+                diagnostics.push(LayoutDiagnostic {
+                    path: format!("{path}/strip"),
+                    code: "layout_dock_strip_invalid".into(),
+                    message: "Dock strip must be folded or always; using folded.".into(),
+                });
+                LayoutDockStrip::Folded
+            }
+        };
+        let Some(root_value) = object.get("root") else {
+            diagnostics.push(LayoutDiagnostic {
+                path: format!("{path}/root"),
+                code: "layout_dock_root_missing".into(),
+                message: "A dock needs a split or tabs root.".into(),
+            });
+            continue;
+        };
+        if root_value.as_object().is_some_and(|root| {
+            root.get("type").and_then(Value::as_str) == Some("dock") || root.contains_key("docks")
+        }) {
+            diagnostics.push(LayoutDiagnostic {
+                path: format!("{path}/root"),
+                code: "layout_dock_nested".into(),
+                message: "A dock cannot contain another dock.".into(),
+            });
+            continue;
+        }
+        let root = parse_node(root_value, &format!("{path}/root"), node_ids, diagnostics);
+        sides.insert(side_key);
+        parsed.push(LayoutDock {
+            id: id.to_string(),
+            side,
+            size,
+            strip,
+            root,
+        });
+    }
+    parsed
 }
 
 pub fn safe_layout_id(id: &str) -> bool {
@@ -589,16 +771,6 @@ fn parse_node(
                     diagnostics,
                 );
             };
-            if panels.is_empty() {
-                return node_placeholder(
-                    Some(id),
-                    Some(type_name),
-                    raw,
-                    path,
-                    "layout_tabs_empty",
-                    diagnostics,
-                );
-            }
             let panels = panels
                 .iter()
                 .enumerate()
@@ -692,14 +864,77 @@ fn parse_panel(
             diagnostics,
         );
     }
+    let source = object.get("source").expect("checked above");
+    let scope = object.get("scope").expect("checked above");
+    let source_needs_reference = panel_source_needs_reference(source);
+    let scope_has_reference = !matches!(scope, Value::String(name) if name == "whole_vault");
+    let kind_has_supported_source =
+        !matches!(kind, "note" | "record") || (source == "focus" && scope_has_reference);
+    if !valid_panel_source(source)
+        || !valid_panel_scope(scope)
+        || (source_needs_reference && !scope_has_reference)
+        || !kind_has_supported_source
+    {
+        return panel_placeholder(
+            id,
+            name,
+            raw,
+            path,
+            "layout_panel_source_scope_invalid",
+            diagnostics,
+        );
+    }
     LayoutPanelEntry::Panel {
         id: id.expect("checked above"),
         name: name.expect("checked above"),
         kind: kind.into(),
-        source: object.get("source").expect("checked above").clone(),
-        scope: object.get("scope").expect("checked above").clone(),
+        source: source.clone(),
+        scope: scope.clone(),
         raw: raw.clone(),
     }
+}
+
+fn valid_panel_source(source: &Value) -> bool {
+    if source == "focus" {
+        return true;
+    }
+    let Some(object) = source.as_object() else {
+        return false;
+    };
+    if object.len() != 1 {
+        return false;
+    }
+    let Some((key, value)) = object.iter().next() else {
+        return false;
+    };
+    match key.as_str() {
+        "folder" => value.as_str().is_some_and(crate::views::safe_view_folder),
+        "tag" | "view" => value.as_str().is_some_and(|name| !name.trim().is_empty()),
+        "links_to" | "links_from" => value == "focus",
+        _ => false,
+    }
+}
+
+fn valid_panel_scope(scope: &Value) -> bool {
+    if matches!(scope, Value::String(name) if matches!(name.as_str(), "follows_focus" | "whole_vault"))
+    {
+        return true;
+    }
+    let Some(object) = scope.as_object() else {
+        return false;
+    };
+    object.len() == 1
+        && object
+            .get("pinned")
+            .and_then(Value::as_str)
+            .is_some_and(|note_id| !note_id.trim().is_empty())
+}
+
+fn panel_source_needs_reference(source: &Value) -> bool {
+    source == "focus"
+        || source.as_object().is_some_and(|object| {
+            object.contains_key("links_to") || object.contains_key("links_from")
+        })
 }
 
 fn node_placeholder(
@@ -756,13 +991,28 @@ fn diagnostic_message(code: &str) -> String {
         "layout_split_children_invalid" => "Split children must be an array.".into(),
         "layout_split_empty" => "This split has no children.".into(),
         "layout_tabs_panels_invalid" => "Tabs panels must be an array.".into(),
-        "layout_tabs_empty" => "This tabs node has no panels.".into(),
         "layout_node_type_unknown" => "This node type is not supported by this app version.".into(),
         "layout_panel_invalid" => "This panel is not an object.".into(),
         "layout_panel_member_missing" => "This panel is missing a required member.".into(),
         "layout_panel_kind_unknown" => {
             "This panel kind is not supported by this app version.".into()
         }
+        "layout_panel_source_scope_invalid" => {
+            "This panel's source and scope are not a supported combination.".into()
+        }
+        "layout_docks_invalid" => "Docks must be an array.".into(),
+        "layout_dock_invalid" => "This dock is not an object.".into(),
+        "layout_dock_id_invalid" => "A dock needs a non-empty string ID.".into(),
+        "layout_dock_id_duplicate" => "This dock ID is already used in the layout.".into(),
+        "layout_dock_side_invalid" => "Dock side must be left, right, top, or bottom.".into(),
+        "layout_dock_side_duplicate" => "Only one dock may use each side.".into(),
+        "layout_dock_size_invalid" => "Dock size must be a finite number.".into(),
+        "layout_dock_size_clamped" => {
+            "Dock size was clamped to the supported range 0.05–0.5.".into()
+        }
+        "layout_dock_strip_invalid" => "Dock strip must be folded or always.".into(),
+        "layout_dock_root_missing" => "A dock needs a split or tabs root.".into(),
+        "layout_dock_nested" => "A dock cannot contain another dock.".into(),
         _ => "This layout entry is unavailable.".into(),
     }
 }
@@ -911,6 +1161,87 @@ mod tests {
     }
 
     #[test]
+    fn parses_docks_and_validates_ids_sides_sizes_and_nested_docks() {
+        let mut raw = layout_file("main");
+        raw["docks"] = json!([
+            {
+                "id": "dock-left",
+                "side": "left",
+                "size": 0.3,
+                "strip": "always",
+                "root": { "id": "dock-tabs", "type": "tabs", "panels": [panel("dock-panel")] },
+                "future_dock_member": "keep"
+            },
+            {
+                "id": "dock-duplicate-side",
+                "side": "left",
+                "root": { "id": "duplicate-root", "type": "tabs", "panels": [] }
+            },
+            {
+                "id": "dock-unknown-side",
+                "side": "middle",
+                "root": { "id": "unknown-root", "type": "tabs", "panels": [] }
+            },
+            {
+                "id": "dock-too-large",
+                "side": "right",
+                "size": 0.8,
+                "root": { "id": "right-root", "type": "tabs", "panels": [] }
+            },
+            {
+                "id": "dock-nested",
+                "side": "top",
+                "root": { "id": "nested-root", "type": "dock", "root": {} }
+            },
+            {
+                "id": "root",
+                "side": "bottom",
+                "root": { "id": "bottom-root", "type": "tabs", "panels": [] }
+            }
+        ]);
+
+        let document = parse(raw.clone());
+        assert_eq!(document.spec.docks.len(), 2);
+        assert_eq!(document.spec.docks[0].id, "dock-left");
+        assert_eq!(document.spec.docks[0].side, LayoutDockSide::Left);
+        assert_eq!(document.spec.docks[0].size, 0.3);
+        assert_eq!(document.spec.docks[0].strip, LayoutDockStrip::Always);
+        assert_eq!(document.spec.docks[1].size, 0.5);
+        assert_eq!(document.spec.docks[1].strip, LayoutDockStrip::Folded);
+        assert_eq!(document.raw, raw);
+        assert!(
+            document
+                .diagnostics
+                .iter()
+                .any(|item| item.code == "layout_dock_side_duplicate")
+        );
+        assert!(
+            document
+                .diagnostics
+                .iter()
+                .any(|item| item.code == "layout_dock_side_invalid")
+        );
+        assert!(
+            document
+                .diagnostics
+                .iter()
+                .any(|item| item.code == "layout_dock_size_clamped")
+        );
+        assert!(
+            document
+                .diagnostics
+                .iter()
+                .any(|item| item.code == "layout_dock_nested")
+        );
+        assert!(
+            document
+                .diagnostics
+                .iter()
+                .any(|item| item.code == "layout_dock_id_duplicate")
+        );
+    }
+
+    #[test]
     fn parses_nested_layouts_and_retains_unknown_members() {
         let raw = json!({
             "format": 1,
@@ -971,6 +1302,95 @@ mod tests {
                 .to_hex()
                 .to_string()
         );
+    }
+
+    #[test]
+    fn empty_tabs_nodes_are_retained_without_a_parse_diagnostic() {
+        let raw = json!({
+            "format": 1,
+            "id": "main",
+            "root": {
+                "id": "root",
+                "type": "split",
+                "direction": "row",
+                "children": [
+                    { "id": "empty", "type": "tabs", "weight": 1, "panels": [], "future": "keep" },
+                    { "id": "active", "type": "tabs", "weight": 1, "panels": [panel("item")] }
+                ]
+            }
+        });
+
+        let document = parse(raw.clone());
+        let LayoutNode::Split { children, .. } = &document.spec.root else {
+            panic!("root should remain a split");
+        };
+        let LayoutNode::Tabs { panels, .. } = &children[0].node else {
+            panic!("empty group should remain a tabs node");
+        };
+        assert!(panels.is_empty());
+        assert!(document.diagnostics.is_empty());
+        assert_eq!(document.raw, raw);
+    }
+
+    #[test]
+    fn panel_sources_and_scopes_require_declared_encodings_and_valid_pairs() {
+        let mut raw = json!({
+            "format": 1,
+            "id": "main",
+            "root": {
+                "id": "root",
+                "type": "tabs",
+                "panels": [
+                    panel("item"),
+                    { "id": "entry", "name": "entry", "kind": "list", "source": "focus", "scope": "whole_vault" },
+                    { "id": "owner", "name": "owner", "kind": "list", "source": { "where": "true" }, "scope": "follows_focus" },
+                    { "id": "group", "name": "group", "kind": "record", "source": { "folder": "/" }, "scope": "pinned" },
+                    { "id": "status", "name": "status", "kind": "list", "source": { "links_to": "focus" }, "scope": "whole_vault" }
+                ]
+            }
+        });
+        raw["root"]["panels"][3]["scope"] = json!({"pinned": "note-id"});
+        let document = parse(raw);
+        let LayoutNode::Tabs { panels, .. } = document.spec.root else {
+            panic!("root should be tabs");
+        };
+        assert!(matches!(panels[0], LayoutPanelEntry::Panel { .. }));
+        for panel in &panels[1..] {
+            assert!(matches!(panel, LayoutPanelEntry::Placeholder { .. }));
+        }
+        assert_eq!(
+            document
+                .diagnostics
+                .iter()
+                .filter(|item| item.code == "layout_panel_source_scope_invalid")
+                .count(),
+            4
+        );
+    }
+
+    #[test]
+    fn panel_folder_source_rejects_traversal_and_keeps_root() {
+        let raw = json!({
+            "format": 1,
+            "id": "main",
+            "root": {
+                "id": "root",
+                "type": "tabs",
+                "panels": [
+                    { "id": "item", "name": "item", "kind": "list", "source": { "folder": "../Alpha" }, "scope": "whole_vault" },
+                    { "id": "entry", "name": "entry", "kind": "list", "source": { "folder": "Alpha/../Bravo" }, "scope": "whole_vault" },
+                    { "id": "group", "name": "group", "kind": "list", "source": { "folder": "/" }, "scope": "whole_vault" }
+                ]
+            }
+        });
+        let document = parse(raw);
+        let LayoutNode::Tabs { panels, .. } = document.spec.root else {
+            panic!("root should be tabs");
+        };
+        assert!(matches!(panels[0], LayoutPanelEntry::Placeholder { .. }));
+        assert!(matches!(panels[1], LayoutPanelEntry::Placeholder { .. }));
+        assert!(matches!(panels[2], LayoutPanelEntry::Panel { .. }));
+        assert_eq!(document.diagnostics.len(), 2);
     }
 
     #[test]

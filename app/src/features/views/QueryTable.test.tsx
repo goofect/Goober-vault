@@ -9,6 +9,7 @@ const view: Pick<SavedViewSpec, "name" | "fields"> = { name: "Declared view", fi
 const row = (index: number): QueryRow => ({
   entity_id: `entry-${index}`,
   note: `entry-${index}.md`,
+  modified: null,
   block_id: null,
   kind: null,
   properties: [{
@@ -70,7 +71,7 @@ describe("QueryTable", () => {
     expect(parseFloat(canvas.style.height)).toBeGreaterThan(10_000 * 20);
     expect(grid.getAttribute("aria-rowcount")).toBe("10001");
     expect(grid.getAttribute("aria-colcount")).toBe("2");
-    expect(root.querySelector(".query-table-header-cell.query-table-pinned")?.textContent).toBe("Item");
+    expect(root.querySelector(".query-table-header-cell.query-table-pinned")?.textContent).toBe("Name");
   });
 
   it("keeps a far active cell announced without unbounding the rendered rows", async () => {

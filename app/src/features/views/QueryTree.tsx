@@ -1,6 +1,8 @@
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
 import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtual";
-import type { FormulaValue, QueryRow, SavedViewEdge, SavedViewSpec } from "../../host";
+import type { QueryRow, SavedViewEdge, SavedViewSpec } from "../../host";
+import { setState, state } from "../../state/vault";
+import { fieldLabel, fieldValue } from "./viewField";
 
 type TreeView = Pick<SavedViewSpec, "name" | "fields" | "tree"> & {
   tree: NonNullable<SavedViewSpec["tree"]>;
@@ -12,35 +14,13 @@ type TreeBranch = {
   parent: string | null;
   siblingIndex: number;
   siblingCount: number;
+  alternateParents: string[];
   children: TreeBranch[];
 };
 
 type VisibleBranch = Omit<TreeBranch, "children"> & { hasChildren: boolean };
 
 let nextTreeId = 0;
-
-function displayValue(value: unknown): string {
-  if (value === null || value === undefined) return "—";
-  if (Array.isArray(value)) return value.map(displayValue).join(", ");
-  if (typeof value === "object") return JSON.stringify(value) ?? String(value);
-  return String(value);
-}
-
-function displayFormula(value: FormulaValue): string {
-  switch (value.type) {
-    case "null": return "—";
-    case "list": return value.value.map(displayFormula).join(", ");
-    default: return String(value.value);
-  }
-}
-
-function fieldValue(row: QueryRow, key: string): string {
-  const formula = row.formulas[key];
-  if (formula) return displayFormula(formula.value);
-  const property = row.properties.find((candidate) => candidate.key === key);
-  if (!property) return "—";
-  return property.conflicted ? "Conflict" : displayValue(property.value);
-}
 
 function treeBranches(
   rows: readonly QueryRow[],
@@ -60,10 +40,14 @@ function treeBranches(
   if (!rowsByPath.has(focusedNote)) return [];
 
   const adjacency = new Map<string, Set<string>>();
+  const parentsByChild = new Map<string, Set<string>>();
   const addEdge = (parent: string, child: string) => {
     const children = adjacency.get(parent) ?? new Set<string>();
     children.add(child);
     adjacency.set(parent, children);
+    const parents = parentsByChild.get(child) ?? new Set<string>();
+    parents.add(parent);
+    parentsByChild.set(child, parents);
   };
   for (const edge of edges) {
     if (edge.predicate !== view.tree.predicate) continue;
@@ -71,29 +55,60 @@ function treeBranches(
     if (view.tree.direction === "up" || view.tree.direction === "any") addEdge(edge.target, edge.source);
   }
 
-  const visited = new Set<string>();
-  function build(path: string, depth: number, parent: string | null, siblingIndex: number, siblingCount: number): TreeBranch | null {
-    if (visited.has(path)) return null;
-    const row = rowsByPath.get(path);
-    if (!row) return null;
-    visited.add(path);
-    const candidates = depth < view.tree.depth
-      ? [...(adjacency.get(path) ?? [])]
-          .filter((child) => rowsByPath.has(child) && !visited.has(child))
-          .sort((left, right) => (rowOrder.get(left) ?? 0) - (rowOrder.get(right) ?? 0))
-      : [];
-    const children = candidates
-      .map((child, index) => build(child, depth + 1, path, index, candidates.length))
-      .filter((child): child is TreeBranch => child !== null);
-    children.forEach((child, index) => {
-      child.siblingIndex = index;
-      child.siblingCount = children.length;
-    });
-    return { row, depth, parent, siblingIndex, siblingCount, children };
+  const comparePaths = (left: string, right: string) =>
+    (rowOrder.get(left) ?? Number.MAX_SAFE_INTEGER) - (rowOrder.get(right) ?? Number.MAX_SAFE_INTEGER)
+    || left.localeCompare(right);
+  const rootRow = rowsByPath.get(focusedNote);
+  if (!rootRow) return [];
+  const root: TreeBranch = {
+    row: rootRow,
+    depth: 0,
+    parent: null,
+    siblingIndex: 0,
+    siblingCount: 1,
+    alternateParents: [],
+    children: [],
+  };
+  const branchesByPath = new Map([[focusedNote, root]]);
+  const queue = [root];
+  for (let offset = 0; offset < queue.length; offset += 1) {
+    const parent = queue[offset];
+    if (parent.depth >= view.tree.depth) continue;
+    const candidates = [...(adjacency.get(parent.row.note) ?? [])]
+      .filter((path) => rowsByPath.has(path) && !branchesByPath.has(path))
+      .sort(comparePaths);
+    for (const [siblingIndex, path] of candidates.entries()) {
+      const row = rowsByPath.get(path)!;
+      const child: TreeBranch = {
+        row,
+        depth: parent.depth + 1,
+        parent: parent.row.note,
+        siblingIndex,
+        siblingCount: candidates.length,
+        alternateParents: [],
+        children: [],
+      };
+      parent.children.push(child);
+      branchesByPath.set(path, child);
+      queue.push(child);
+    }
   }
 
-  const root = build(focusedNote, 0, null, 0, 1);
-  return root ? [root] : [];
+  for (const [path, branch] of branchesByPath) {
+    branch.alternateParents = [...(parentsByChild.get(path) ?? [])]
+      .filter((parent) => {
+        if (parent === branch.parent) return false;
+        let candidate = branchesByPath.get(parent);
+        if (!candidate) return false;
+        while (candidate) {
+          if (candidate.row.note === path) return false;
+          candidate = candidate.parent ? branchesByPath.get(candidate.parent) : undefined;
+        }
+        return true;
+      })
+      .sort(comparePaths);
+  }
+  return [root];
 }
 
 function flattenVisible(branches: readonly TreeBranch[], collapsed: ReadonlySet<string>): VisibleBranch[] {
@@ -105,6 +120,7 @@ function flattenVisible(branches: readonly TreeBranch[], collapsed: ReadonlySet<
       parent: branch.parent,
       siblingIndex: branch.siblingIndex,
       siblingCount: branch.siblingCount,
+      alternateParents: branch.alternateParents,
       hasChildren: branch.children.length > 0,
     });
     if (!collapsed.has(branch.row.entity_id)) branch.children.forEach(visit);
@@ -151,6 +167,25 @@ export function QueryTree(props: {
   const virtualItems = createMemo(() =>
     virtual.getVirtualItems().filter((item) => item.index < visibleNodes().length),
   );
+
+  createEffect(() => {
+    const activeId = activeEntityId();
+    const active = visibleNodes().find((node) => node.row.entity_id === activeId);
+    if (active?.alternateParents.length) {
+      setState("treeParents", {
+        owner: treeId,
+        note: active.row.note,
+        parents: [...active.alternateParents],
+      });
+    } else if (untrack(() => state.treeParents?.owner) === treeId) {
+      setState("treeParents", null);
+    }
+  });
+  onCleanup(() => {
+    if (untrack(() => state.treeParents?.owner) === treeId) {
+      setState("treeParents", null);
+    }
+  });
 
   createEffect(() => {
     const nodes = visibleNodes();
@@ -227,8 +262,11 @@ export function QueryTree(props: {
     const stateText = node.hasChildren
       ? collapsed().has(node.row.entity_id) ? "collapsed" : "expanded"
       : "";
-    const fields = props.view.fields.map((field) => `${field}: ${fieldValue(node.row, field)}`);
-    return [node.row.note, stateText, ...fields].filter(Boolean).join(", ");
+    const fields = props.view.fields.map((field) => `${fieldLabel(field)}: ${fieldValue(node.row, field)}`);
+    const otherParents = node.alternateParents.length
+      ? `also under ${node.alternateParents.length}: ${node.alternateParents.join(", ")}`
+      : "";
+    return [node.row.note, stateText, otherParents, ...fields].filter(Boolean).join(", ");
   }
 
   const status = createMemo(() => {
@@ -278,12 +316,23 @@ export function QueryTree(props: {
                     <span class="query-tree-disclosure" aria-hidden="true">
                       {node().hasChildren ? isCollapsed() ? "▸" : "▾" : "·"}
                     </span>
-                    <span class="query-tree-entry">{row().note}</span>
+                    <span class="query-tree-entry-group">
+                      <span class="query-tree-entry">{row().note}</span>
+                      <Show when={node().alternateParents.length > 0}>
+                        <span
+                          class="query-tree-also-under"
+                          title={`Also under: ${node().alternateParents.join(", ")}`}
+                          aria-label={`Also under: ${node().alternateParents.join(", ")}`}
+                        >
+                          also under {node().alternateParents.length}
+                        </span>
+                      </Show>
+                    </span>
                     <span class="query-tree-fields">
                       <For each={props.view.fields}>
                         {(field) => (
                           <span class="query-tree-field">
-                            <span class="query-tree-field-name">{field}</span>
+                            <span class="query-tree-field-name">{fieldLabel(field)}</span>
                             <span>{fieldValue(row(), field)}</span>
                           </span>
                         )}

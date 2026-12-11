@@ -12,6 +12,7 @@ import { EditorSession, fromSession, sessionChange, type EditorBuffer, type Edit
 import { LiveSync, type LiveBackend } from "./liveSync";
 import { host } from "../../host";
 import { mountLiveMirror } from "./mirror";
+import { mountLiveViewBlock, mountStaticViewBlock } from "./viewBlocks";
 import { ThreeWayCompare } from "./ThreeWayCompare";
 import { setCursorPosition } from "./cursor";
 
@@ -113,6 +114,16 @@ export function Editor(props: EditorProps) {
       sanitize: props.sanitize,
     }),
     image: (target) => props.image?.(target) ?? Promise.resolve({ problem: target }),
+    viewBlock: (ordinal, body, container, changed) => {
+      const owner = session();
+      const live = owner?.live;
+      if (!owner || !live) {
+        container.textContent = "This view is shown once the note's editor session is ready.";
+        return () => {};
+      }
+      return mountLiveViewBlock(container, { body, ordinal, path: () => owner.path(), live, from: () => 0, changed });
+    },
+    staticViewBlock: mountStaticViewBlock,
     suggest: props.suggest ? {
       ...props.suggest,
       async makePortable(path, blockId) {
@@ -351,6 +362,9 @@ export function Editor(props: EditorProps) {
               {statusLabel(s().status())}
             </span>
           )}
+        </Show>
+        <Show when={session()?.historyNotice()}>
+          {(notice) => <span class="editor-notice" role="status">{notice()}</span>}
         </Show>
       </header>
 

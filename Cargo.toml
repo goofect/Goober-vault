@@ -14,3 +14,8 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.156"
 ts-rs = "12.0.1"
 thiserror = "2.0.21"
+
+# Debug info makes macOS keep every object file from every rebuild, which
+# grows target/ by tens of GB. Set to true temporarily to use a debugger.
+[profile.dev]
+debug = false

@@ -473,3 +473,88 @@ describe("PropertyInspector", () => {
     );
   });
 });
+
+describe("PropertyInspector undo steps (D98)", () => {
+  async function mountWithSession(recordAppStep = vi.fn(), moveProperty = vi.fn()) {
+    root = document.createElement("div");
+    document.body.append(root);
+    dispose = render(() => (
+      <PropertyInspector
+        path="A.md"
+        line={8}
+        indexVersion={1}
+        disabled={() => false}
+        applyMarkdownPatch={applyMarkdownPatch}
+        recordAppStep={recordAppStep}
+        moveProperty={moveProperty}
+      />
+    ), root);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return { recordAppStep, moveProperty };
+  }
+
+  it("records an app transition batch as one step with the heads it wrote", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...transitionSnapshot,
+      fields: transitionSnapshot.fields.map((field) => ({ ...field, storage: "app" })),
+      properties: [{ ...transitionSnapshot.properties[0], origin: "catalog" }],
+      transitions: [{ ...transitionSnapshot.transitions[0], require_input: ["owner", "group"] }],
+    });
+    const states = {
+      status: { value: "Alpha", heads: ["status-head"], conflicted: false, present: true },
+      owner: { value: null, heads: [], conflicted: false, present: false },
+      group: { value: null, heads: ["group-head"], conflicted: false, present: true },
+    };
+    host.appProperty.mockImplementation(async (_entity: string, key: keyof typeof states) => states[key]);
+    host.setAppProperties.mockResolvedValue([
+      { value: "Bravo", heads: ["w1"], conflicted: false, present: true },
+      { value: "Alpha", heads: ["w2"], conflicted: false, present: true },
+      { value: "Alpha", heads: ["w3"], conflicted: false, present: true },
+    ]);
+    const { recordAppStep } = await mountWithSession();
+
+    const owner = root.querySelector<HTMLInputElement>('[aria-label="owner transition input"]')!;
+    owner.value = "Alpha";
+    owner.dispatchEvent(new Event("input", { bubbles: true }));
+    const group = root.querySelector<HTMLSelectElement>('[aria-label="group transition input"]')!;
+    group.value = "0";
+    group.dispatchEvent(new Event("change", { bubbles: true }));
+    root.querySelector<HTMLButtonElement>('[aria-label="Set status to Bravo"]')!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(recordAppStep).toHaveBeenCalledTimes(1);
+    expect(recordAppStep).toHaveBeenCalledWith({
+      entity: "A.md",
+      keys: [
+        { key: "status", before: { present: true, value: "Alpha" }, after: { present: true, value: "Bravo" }, heads: ["w1"] },
+        { key: "owner", before: { present: false, value: null }, after: { present: true, value: "Alpha" }, heads: ["w2"] },
+        { key: "group", before: { present: true, value: null }, after: { present: true, value: "Alpha" }, heads: ["w3"] },
+      ],
+    });
+  });
+
+  it("runs a demote through the open note's session so it becomes one step", async () => {
+    host.appProperty.mockResolvedValue({ value: null, heads: ["app-head"], conflicted: false, present: false });
+    const moveProperty = vi.fn().mockResolvedValue({ outcome: "saved", source_revision: revision, destination_revision: revision });
+    await mountWithSession(vi.fn(), moveProperty);
+
+    [...root.querySelectorAll<HTMLButtonElement>(".property-inspector-transfer")]
+      .find((button) => button.textContent === "Demote to app")!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(host.propertyDemote).not.toHaveBeenCalled();
+    expect(moveProperty).toHaveBeenCalledWith({
+      source_path: "A.md",
+      source_revision: revision,
+      source_target: target,
+      source_storage: "markdown",
+      source_app_revision: null,
+      destination_path: "A.md",
+      destination_revision: revision,
+      destination_target: target,
+      destination_storage: "app",
+      destination_app_revision: ["app-head"],
+      key: "field_text",
+    });
+  });
+});
