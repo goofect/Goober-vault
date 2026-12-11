@@ -14,7 +14,12 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::Path;
 
-use crate::formula::FormulaProgram;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::formula::{
+    FormulaData, FormulaDiagnostic, FormulaEngine, FormulaProgram, FormulaSeverity, FormulaValue,
+};
 
 /// The folder that holds rule files, relative to the vault root.
 pub const RULES_DIR: &str = ".notes-app/rules";
@@ -232,6 +237,47 @@ pub fn is_vetted_attribute_name(name: &str) -> bool {
         && !rest.contains("--")
 }
 
+/// One attribute a rule sets on a note or block, and where it applies.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct RuleAttribute {
+    /// A vetted `data-*` name from the rule file.
+    pub name: String,
+    /// The literal value from the rule file, never text from a note.
+    pub value: String,
+    pub rule_id: String,
+    /// `block`, `card`, or `graph-node`.
+    pub targets: Vec<String>,
+}
+
+/// The rule attributes of one note or block, and the problems met evaluating them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct RuleEvaluation {
+    pub attributes: Vec<RuleAttribute>,
+    pub diagnostics: Vec<FormulaDiagnostic>,
+}
+
+impl RuleEvaluation {
+    fn warn(&mut self, rule: &VisualRule, problem: &str) {
+        self.diagnostics.push(FormulaDiagnostic {
+            code: "rule_evaluation_failed".into(),
+            message: format!(
+                "Rule '{}' ({} line {}) did not apply: {problem}",
+                rule.id, rule.path, rule.line
+            ),
+            severity: FormulaSeverity::Warning,
+        });
+    }
+
+    /// The attributes that apply to `target`, name to value.
+    pub fn for_target(&self, target: RuleTarget) -> BTreeMap<&str, &str> {
+        self.attributes
+            .iter()
+            .filter(|attribute| attribute.targets.iter().any(|t| t == target.as_str()))
+            .map(|attribute| (attribute.name.as_str(), attribute.value.as_str()))
+            .collect()
+    }
+}
+
 /// The visual rules of a vault, in load order.
 #[derive(Debug, Clone, Default)]
 pub struct RuleRegistry {
@@ -259,6 +305,96 @@ impl RuleRegistry {
         self.rules
             .iter()
             .filter(move |rule| rule.targets.contains(&target))
+    }
+
+    /// True when any rule reads `today()`, so its results can change at local midnight
+    /// without any note changing.
+    pub fn uses_today(&self) -> bool {
+        self.rules.iter().any(|rule| rule.program.calls("today"))
+    }
+
+    /// Evaluates every rule for one note or block (W3.2). `engine` holds the schema
+    /// formulas of the entity, so `property("x")` of a formula field reads its value.
+    /// A rule applies when its condition is true. When two applying rules give one
+    /// attribute different values for the same target, the earlier rule wins and an info
+    /// diagnostic names both. A condition that fails or is not true or false yields one
+    /// warning for that rule, never one per evaluation.
+    pub fn evaluate(&self, engine: &mut FormulaEngine, data: &FormulaData) -> RuleEvaluation {
+        let mut evaluation = RuleEvaluation::default();
+        if self.rules.is_empty() {
+            return evaluation;
+        }
+        let mut applying = Vec::new();
+        for rule in &self.rules {
+            let condition_id = format!("__rule_when_{}", rule.id);
+            engine.insert_program(condition_id.clone(), rule.program.clone());
+            let result = match engine.evaluate(&condition_id, data) {
+                Ok(result) => result,
+                Err(error) => {
+                    evaluation.warn(rule, &error.to_string());
+                    continue;
+                }
+            };
+            if let Some(problem) = result.diagnostics.first() {
+                evaluation.warn(rule, &problem.message);
+                continue;
+            }
+            match result.value {
+                FormulaValue::Bool(true) => applying.push(rule),
+                FormulaValue::Bool(false) | FormulaValue::Null => {}
+                _ => evaluation.warn(rule, "the condition is not true or false"),
+            }
+        }
+        // (attribute, target) -> (value, rule) of the earliest applying rule.
+        let mut winners = BTreeMap::<(&str, RuleTarget), (&str, &VisualRule)>::new();
+        let mut reported = HashSet::new();
+        for rule in &applying {
+            for target in &rule.targets {
+                for (name, value) in &rule.set {
+                    match winners.get(&(name.as_str(), *target)) {
+                        None => {
+                            winners.insert((name.as_str(), *target), (value.as_str(), rule));
+                        }
+                        Some((kept, earlier))
+                            if *kept != value.as_str()
+                                && reported.insert((
+                                    name.as_str(),
+                                    earlier.id.as_str(),
+                                    rule.id.as_str(),
+                                )) =>
+                        {
+                            evaluation.diagnostics.push(FormulaDiagnostic {
+                                code: "rule_attribute_conflict".into(),
+                                message: format!(
+                                    "Rules '{}' and '{}' both set '{name}'; '{}' comes first in file order and wins.",
+                                    earlier.id, rule.id, earlier.id
+                                ),
+                                severity: FormulaSeverity::Info,
+                            });
+                        }
+                        Some(_) => {}
+                    }
+                }
+            }
+        }
+        let mut grouped = BTreeMap::<(&str, &str, usize), (String, Vec<String>)>::new();
+        for ((name, target), (value, rule)) in winners {
+            grouped
+                .entry((name, value, rule.order))
+                .or_insert_with(|| (rule.id.clone(), Vec::new()))
+                .1
+                .push(target.as_str().to_string());
+        }
+        evaluation.attributes = grouped
+            .into_iter()
+            .map(|((name, value, _), (rule_id, targets))| RuleAttribute {
+                name: name.to_string(),
+                value: value.to_string(),
+                rule_id,
+                targets,
+            })
+            .collect();
+        evaluation
     }
 
     fn load_file(
@@ -713,5 +849,104 @@ mod tests {
         let registry = RuleRegistry::load(root.path());
         assert_eq!(codes(&registry), ["rule_invalid_shape"]);
         assert_eq!(registry.diagnostics[0].line, None);
+    }
+
+    fn data(properties: &[(&str, &str)], today: &str) -> FormulaData {
+        FormulaData {
+            entity_id: "Record.md".into(),
+            properties: properties
+                .iter()
+                .map(|(key, value)| {
+                    (
+                        key.to_string(),
+                        FormulaValue::from_json(&serde_json::Value::String(value.to_string())),
+                    )
+                })
+                .collect(),
+            today: today.into(),
+            ..FormulaData::default()
+        }
+    }
+
+    #[test]
+    fn applying_rules_set_attributes_and_the_earlier_file_wins_a_conflict() {
+        let root = vault_with(&[
+            (
+                "10-first.toml",
+                "[[rule]]\nid = \"open\"\nwhen = 'property(\"status\") == \"open\"'\nset = { \"data-state\" = \"open\", \"data-tone\" = \"warm\" }\ntargets = [\"card\", \"block\"]\n",
+            ),
+            (
+                "20-second.toml",
+                "[[rule]]\nid = \"also\"\nwhen = 'property(\"status\") == \"open\"'\nset = { \"data-state\" = \"busy\" }\ntargets = [\"card\"]\n\n[[rule]]\nid = \"closed\"\nwhen = 'property(\"status\") == \"closed\"'\nset = { \"data-state\" = \"closed\" }\n",
+            ),
+        ]);
+        let registry = RuleRegistry::load(root.path());
+        assert!(
+            registry.diagnostics.is_empty(),
+            "{:?}",
+            registry.diagnostics
+        );
+        let mut engine = FormulaEngine::default();
+        let result = registry.evaluate(&mut engine, &data(&[("status", "open")], "2026-12-11"));
+
+        let state = result
+            .attributes
+            .iter()
+            .find(|attribute| attribute.name == "data-state")
+            .unwrap();
+        assert_eq!(state.value, "open");
+        assert_eq!(state.rule_id, "open");
+        assert_eq!(state.targets, vec!["block", "card"]);
+        assert!(
+            result
+                .attributes
+                .iter()
+                .all(|attribute| attribute.value != "busy" && attribute.value != "closed")
+        );
+        assert_eq!(result.diagnostics.len(), 1);
+        assert_eq!(result.diagnostics[0].code, "rule_attribute_conflict");
+        assert_eq!(result.diagnostics[0].severity, FormulaSeverity::Info);
+        assert!(result.diagnostics[0].message.contains("'open'"));
+
+        let card = result.for_target(RuleTarget::Card);
+        assert_eq!(card.get("data-state"), Some(&"open"));
+        assert_eq!(card.get("data-tone"), Some(&"warm"));
+        let none = registry.evaluate(&mut engine, &data(&[("status", "other")], "2026-12-11"));
+        assert!(none.attributes.is_empty());
+        assert!(none.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn today_rules_change_with_the_date_and_report_their_use() {
+        let root = vault_with(&[(
+            "10-due.toml",
+            "[[rule]]\nid = \"overdue\"\nwhen = 'property(\"due\") < today()'\nset = { \"data-overdue\" = \"true\" }\ntargets = [\"card\"]\n",
+        )]);
+        let registry = RuleRegistry::load(root.path());
+        assert!(registry.uses_today());
+        let mut engine = FormulaEngine::default();
+        let before = registry.evaluate(&mut engine, &data(&[("due", "2026-12-11")], "2026-12-11"));
+        assert!(before.attributes.is_empty(), "{before:?}");
+        let after = registry.evaluate(&mut engine, &data(&[("due", "2026-12-11")], "2026-12-12"));
+        assert_eq!(after.attributes.len(), 1);
+        assert_eq!(after.attributes[0].name, "data-overdue");
+        assert_eq!(after.attributes[0].targets, vec!["card"]);
+    }
+
+    #[test]
+    fn a_condition_that_is_not_true_or_false_warns_once_and_sets_nothing() {
+        let root = vault_with(&[(
+            "10-odd.toml",
+            "[[rule]]\nid = \"odd\"\nwhen = 'property(\"status\")'\nset = { \"data-state\" = \"x\" }\n",
+        )]);
+        let registry = RuleRegistry::load(root.path());
+        assert!(!registry.uses_today());
+        let mut engine = FormulaEngine::default();
+        let result = registry.evaluate(&mut engine, &data(&[("status", "open")], "2026-12-11"));
+        assert!(result.attributes.is_empty());
+        assert_eq!(result.diagnostics.len(), 1);
+        assert_eq!(result.diagnostics[0].code, "rule_evaluation_failed");
+        assert_eq!(result.diagnostics[0].severity, FormulaSeverity::Warning);
+        assert!(result.diagnostics[0].message.contains("'odd'"));
     }
 }

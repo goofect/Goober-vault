@@ -8,6 +8,7 @@ use ts_rs::TS;
 
 use crate::formula::FormulaResult;
 use crate::metadata::EffectiveProperty;
+use crate::rules::RuleEvaluation;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -64,6 +65,12 @@ pub struct QueryRow {
     pub kind: Option<String>,
     pub properties: Vec<EffectiveProperty>,
     pub formulas: BTreeMap<String, FormulaResult>,
+    /// Attributes from visual rules in `.notes-app/rules` (W3.2), recomputed with the row,
+    /// so a live query's row delta carries attribute changes too. Absent when the vault
+    /// declares no visual rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rules: Option<RuleEvaluation>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
