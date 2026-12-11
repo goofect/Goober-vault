@@ -1,0 +1,82 @@
+/* Workspace shell, dock and panel styles. Workspace.tsx imports this file, so it loads with the
+   on-demand workspace chunk and stays out of the startup CSS budget. */
+@reference "./index.css";
+
+@layer shell {
+  .workspace-shell { @apply grid h-full; }
+  .workspace-main { @apply min-h-0 min-w-0 overflow-hidden; grid-area: main; }
+  .workspace-dock { @apply relative flex min-h-0 min-w-0 overflow-hidden border-line bg-bg; }
+  .workspace-dock-left, .workspace-dock-right { flex-direction: row; }
+  .workspace-dock-top, .workspace-dock-bottom { flex-direction: column; }
+  .workspace-dock-left { @apply border-r border-line; grid-area: left; }
+  .workspace-dock-right { @apply border-l border-line; grid-area: right; }
+  .workspace-dock-top { @apply border-b border-line; grid-area: top; }
+  .workspace-dock-bottom { @apply border-t border-line; grid-area: bottom; }
+  .workspace-dock-strip { @apply flex shrink-0 gap-1 overflow-auto bg-bg-raised p-1; }
+  .workspace-dock-left .workspace-dock-strip, .workspace-dock-right .workspace-dock-strip { @apply flex-col; }
+  .workspace-dock-top .workspace-dock-strip, .workspace-dock-bottom .workspace-dock-strip { @apply flex-row; }
+  .workspace-dock:not(.workspace-dock-folded):not(.workspace-dock-strip-always) .workspace-dock-strip { display: none; }
+  .workspace-dock-strip-item { @apply relative flex items-center justify-center rounded-sm border border-line bg-bg text-label text-fg; min-height: var(--row-height); min-width: var(--row-height); }
+  .workspace-dock-strip-item:focus-visible, .workspace-dock-fold:focus-visible { outline: var(--focus-ring); }
+  .workspace-dock-badge { @apply absolute -right-1 -top-1 min-w-4 rounded-full bg-accent px-1 text-center text-label; color: var(--accent-contrast); }
+  .workspace-dock-fold { @apply absolute z-20 rounded-sm border border-line bg-bg-raised px-1 py-0.5 text-label text-fg; }
+  .workspace-dock-left .workspace-dock-fold { right: var(--space); top: var(--space); }
+  .workspace-dock-right .workspace-dock-fold { left: var(--space); top: var(--space); }
+  .workspace-dock-top .workspace-dock-fold { right: var(--space); bottom: var(--space); }
+  .workspace-dock-bottom .workspace-dock-fold { right: var(--space); top: var(--space); }
+  .workspace-dock-viewport { @apply min-h-0 min-w-0 flex-1 overflow-hidden; }
+  .workspace-dock-viewport[hidden] { display: none; }
+  .workspace-dock-root { @apply h-full min-h-0 min-w-0; }
+  .workspace-dock-sash { @apply absolute z-10 touch-none; }
+  .workspace-dock-left .workspace-dock-sash, .workspace-dock-right .workspace-dock-sash { top: 0; bottom: 0; width: var(--dock-sash-size); cursor: ew-resize; }
+  .workspace-dock-left .workspace-dock-sash { left: 100%; transform: translateX(-50%); }
+  .workspace-dock-right .workspace-dock-sash { right: 100%; transform: translateX(50%); }
+  .workspace-dock-top .workspace-dock-sash, .workspace-dock-bottom .workspace-dock-sash { left: 0; right: 0; height: var(--dock-sash-size); cursor: ns-resize; }
+  .workspace-dock-top .workspace-dock-sash { top: 100%; transform: translateY(-50%); }
+  .workspace-dock-bottom .workspace-dock-sash { bottom: 100%; transform: translateY(50%); }
+  .workspace-dock-folded .workspace-dock-sash { display: none; }
+  .workspace-dock-sash:focus-visible { outline: var(--focus-ring); }
+  .workspace-dock-drag-over { outline: var(--focus-ring); }
+  .workspace-panel-content { @apply h-full min-h-0 min-w-0 overflow-hidden; }
+  .workspace-panel-shell { @apply flex h-full min-h-0 min-w-0 flex-col overflow-hidden; }
+  .workspace-panel-tools { @apply relative z-10 flex shrink-0 items-center gap-1 border-b border-line bg-bg px-2 py-1 text-label text-fg-muted; }
+  .workspace-panel-drag { @apply flex min-h-7 min-w-7 items-center justify-center rounded-sm border border-line bg-bg-raised text-fg; cursor: grab; }
+  .workspace-panel-drag:active { cursor: grabbing; }
+  .workspace-panel-drag:focus-visible { outline: var(--focus-ring); }
+  .workspace-panel-move { @apply relative shrink-0 text-label text-fg-muted; }
+  .workspace-panel-move summary { @apply w-fit cursor-pointer rounded-sm px-1 py-0.5; }
+  .workspace-panel-move summary:focus-visible { outline: var(--focus-ring); }
+  .workspace-panel-move [role="group"] { @apply flex flex-wrap gap-1 pt-1; }
+  .workspace-panel-move button { @apply rounded-sm border border-line bg-bg-raised px-2 py-1 text-fg; }
+  .workspace-panel-move button:focus-visible { outline: var(--focus-ring); }
+  .workspace-panel-body { @apply flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden; }
+  .workspace-panel-body > * { @apply h-full min-h-0 min-w-0 flex-1; }
+  .workspace-drag-ghost { @apply pointer-events-none fixed z-50 rounded-sm border border-line bg-bg-raised px-2 py-1 text-label text-fg shadow; left: 0; top: 0; transform: translateX(-200%); }
+  @supports (view-transition-scope: all) {
+    .workspace-panel-content { view-transition-scope: all; }
+  }
+  .workspace-theme {
+    --dv-tabs-and-actions-container-height: var(--row-height);
+    --dv-tabs-and-actions-container-font-size: var(--label-size);
+    --dv-group-view-background-color: var(--surface-base);
+    --dv-tabs-and-actions-container-background-color: var(--surface-elevated);
+    --dv-activegroup-visiblepanel-tab-background-color: var(--surface-base);
+    --dv-activegroup-hiddenpanel-tab-background-color: var(--surface-elevated);
+    --dv-inactivegroup-visiblepanel-tab-background-color: var(--surface-base);
+    --dv-inactivegroup-hiddenpanel-tab-background-color: var(--surface-elevated);
+    --dv-tab-divider-color: var(--border-subtle);
+    --dv-activegroup-visiblepanel-tab-color: var(--text-primary);
+    --dv-activegroup-hiddenpanel-tab-color: var(--text-secondary);
+    --dv-inactivegroup-visiblepanel-tab-color: var(--text-secondary);
+    --dv-inactivegroup-hiddenpanel-tab-color: var(--text-secondary);
+    --dv-separator-border: var(--border-subtle);
+    --dv-paneview-header-border-color: var(--border-subtle);
+    --dv-sash-color: var(--border-subtle);
+    --dv-active-sash-color: var(--accent);
+    --dv-paneview-active-outline-color: var(--accent);
+    --dv-drag-over-background-color: var(--selection);
+    --dv-drag-over-border-color: var(--accent);
+    --dv-drag-over-border: 2px solid var(--accent);
+  }
+  .workspace-theme .dv-sash[role="separator"]:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+}
