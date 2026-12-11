@@ -28,6 +28,8 @@ const stateFile = path.join(root, '_state.json');
 fs.mkdirSync(logs, { recursive: true });
 const state = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : { spent: 0, slices: {} };
 state.decisions ||= {};
+// A slice whose agent never started was never tried: forget those attempts.
+for (const [k, v] of Object.entries(state.slices)) if (/codex exited -1/.test(v.lastFailure || '') && v.status !== 'done') delete state.slices[k];
 const save = () => fs.writeFileSync(stateFile, JSON.stringify(state, null, 2));
 // --stop A (from a second terminal) stops lane A's current slice and that lane only.
 const stopDir = path.join(root, '_stop');
@@ -201,8 +203,9 @@ function runCodex(id, dir, text, logBase) {
       // Only Codex's own error lines count, not build or test output that happens to match.
       for (const line of String(d).split('\n')) if (/^\s*(error|ERROR)\b/.test(line) && OUT_OF_CREDITS.test(line)) outOfCredits(id);
     });
-    child.on('error', (e) => { clearTimeout(timer); clearInterval(beat); log(id, `could not start codex: ${e.message}`); resolve({ code: -1, spent }); });
-    child.on('close', (code) => { clearTimeout(timer); clearInterval(beat); out.end(); log(id, `codex finished in ${mins()} min, $${dollars(spent).toFixed(2)}`); resolve({ code, spent }); });
+    let ended = false;
+    child.on('error', (e) => { if (ended) return; ended = true; clearTimeout(timer); clearInterval(beat); out.end(); log(id, `could not start codex: ${e.message}`); resolve({ code: -1, spent, startFailed: true }); });
+    child.on('close', (code) => { if (ended) return; ended = true; clearTimeout(timer); clearInterval(beat); out.end(); log(id, `codex finished in ${mins()} min, $${dollars(spent).toFixed(2)}`); resolve({ code, spent }); });
   });
 }
 
@@ -210,7 +213,8 @@ async function lane(id) {
   const l = cfg.lanes[id];
   if (!l) return log(id, 'no such lane');
   const dir = path.join(root, id);
-  for (const item of l.queue) {
+  for (let qi = 0; qi < l.queue.length; qi++) {
+    const item = l.queue[qi];
     if (stopAll) return;
     if (stopAsked(id)) return log(id, 'stopped by you; run with --resume to let it go on');
     const slice = sliceName(item);
@@ -239,7 +243,8 @@ async function lane(id) {
     st.tries += 1;
     save();
     const logBase = path.join(logs, `${id}-${slug(slice)}-${st.tries}`);
-    const { code, spent } = await runCodex(id, dir, prompt(id, l, slice), logBase);
+    const { code, spent, startFailed } = await runCodex(id, dir, prompt(id, l, slice), logBase);
+    if (startFailed) { st.tries -= 1; save(); stopAll = true; return log(id, 'stopping: the Codex CLI could not be started, so no slice was tried'); }
     st.spent = (st.spent || 0) + spent;
     if (stopAsked(id)) { st.tries -= 1; save(); return log(id, `stopped by you; this slice's unfinished work stays in ${dir}`); }
 
@@ -253,7 +258,7 @@ async function lane(id) {
     if (commits === '0') {
       if (creditsGone) { st.tries -= 1; save(); return log(id, 'credits ran out before this slice made a commit; it starts over next run'); }
       fail(code === 0 ? 'no commit made' : `codex exited ${code} with no commit`);
-      if (st.status !== 'needs-you') continue;
+      if (st.status !== 'needs-you' && !once) { qi--; continue; }
       return;
     }
     if (sh('git', ['status', '--porcelain'], dir).out.trim()) {
@@ -331,5 +336,12 @@ async function lane(id) {
   log(id, 'queue finished');
 }
 
+if (!dry) {
+  const v = spawnSync('codex', ['--version'], { encoding: 'utf8' });
+  if (v.error || v.status !== 0) {
+    console.error('The Codex CLI is not installed or not on your PATH. Install it (npm install -g @openai/codex), run codex login, then try again.');
+    process.exit(1);
+  }
+}
 await Promise.all(pick.map((id) => lane(id).catch((e) => log(id, `stopped: ${e.message}`))));
 log('all', `spent about $${dollars(state.spent).toFixed(2)}${cfg.budgetDollars ? ` of a $${cfg.budgetDollars} cap` : ''}${creditsGone ? '; stopped because the credits ran out' : ''}`);
