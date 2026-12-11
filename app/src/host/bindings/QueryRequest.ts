@@ -9,4 +9,9 @@ export type QueryRequest = { scope: QueryScope, filters: Array<QueryFilter>, for
 /**
  * The machine's local date for `today()`, formatted `YYYY-MM-DD`.
  */
-today: string, };
+today: string,
+/**
+ * Limits the page to one note's own entry or blocks, by vault-relative path. A note
+ * pane uses this to follow the rule attributes of its blocks (W3.3).
+ */
+note?: string, };

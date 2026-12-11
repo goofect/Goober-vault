@@ -6,6 +6,7 @@ import { createStore, reconcile } from "solid-js/store";
 import { errorText, host } from "../host";
 import type { Diagnostic, Hit, KeymapFile, LayoutRegistry, Metrics, TreeEntry, VaultEvent, VaultInfo } from "../host";
 import { vaultLifecycle } from "./lifecycle";
+import { deliverQueryDelta } from "../features/rules";
 
 const LAST_FOLDER = "notes.lastFolder"; // a preference only; the vault holds all content
 
@@ -271,6 +272,11 @@ async function refreshVaultSnapshot() {
 }
 
 export async function handleVaultEvent(event: VaultEvent) {
+  // Live-query deltas belong to whoever started the query (W3.3 rule attributes, views).
+  if (event.type === "query_updated") {
+    deliverQueryDelta(event.delta);
+    return;
+  }
   if (event.type === "opened") {
     setState("info", event.info);
     if (event.index_rebuilt) setState("notice", `Rebuilt the search index: ${event.index_rebuilt}`);
