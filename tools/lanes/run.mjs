@@ -30,6 +30,8 @@ const state = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, '
 state.decisions ||= {};
 // A slice whose agent never started was never tried: forget those attempts.
 for (const [k, v] of Object.entries(state.slices)) if (/codex exited -1/.test(v.lastFailure || '') && v.status !== 'done') delete state.slices[k];
+// An attempt that was interrupted (Ctrl+C) never finished, so it doesn't count toward the retry limit.
+for (const v of Object.values(state.slices)) if (!v.status && !v.lastFailure) v.tries = 0;
 const save = () => fs.writeFileSync(stateFile, JSON.stringify(state, null, 2));
 // --stop A (from a second terminal) stops lane A's current slice and that lane only.
 const stopDir = path.join(root, '_stop');
@@ -163,7 +165,8 @@ function runCodex(id, dir, text, logBase) {
     if (cfg.model) a.push('-c', `model=${JSON.stringify(cfg.model)}`);
     if (cfg.reasoningEffort) a.push('-c', `model_reasoning_effort=${JSON.stringify(cfg.reasoningEffort)}`);
     a.push(text);
-    const child = spawn('codex', a, { cwd: dir });
+    // stdin must be closed: with an open pipe, codex exec waits forever for extra prompt text.
+    const child = spawn('codex', a, { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
     const out = fs.createWriteStream(`${logBase}.jsonl`);
     let spent = 0;
     let buf = '';
