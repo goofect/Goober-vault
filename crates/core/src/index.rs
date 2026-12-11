@@ -4365,15 +4365,15 @@ where
                     self.evaluate_formulas(file_id, &request.formula_ids, &data)?
                 };
                 let rules = if visual_rules.rules.is_empty() {
-                    crate::rules::RuleEvaluation::default()
+                    None
                 } else {
                     self.populate_nearest(vault, &note, &rule_nearest, &mut data, &mut context)?;
                     let mut engine = self.schema_formula_engine(file_id)?;
-                    visual_rules.evaluate(&mut engine, &data)
+                    Some(visual_rules.evaluate(&mut engine, &data))
                 };
                 (formulas, rules)
             } else {
-                (BTreeMap::new(), crate::rules::RuleEvaluation::default())
+                (BTreeMap::new(), None)
             };
             rows.push(QueryRow {
                 entity_id,

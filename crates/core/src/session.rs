@@ -7288,6 +7288,7 @@ mod tests {
             .unwrap();
         assert_eq!(subscription.initial.rows.len(), 1);
         assert_eq!(subscription.initial.rows[0].entity_id, "Record.md");
+        assert!(subscription.initial.rows[0].rules.is_none());
         assert_eq!(
             subscription.initial.rows[0].formulas["fixture_computed"].value,
             crate::formula::FormulaValue::Number(2.0)
@@ -7377,8 +7378,12 @@ mod tests {
         let pinned = session.query_subscribe(request("2026-12-01")).unwrap();
         let row = &following.initial.rows[0];
         assert_eq!(row.entity_id, "Record.md");
-        assert!(row.rules.attributes.is_empty(), "{:?}", row.rules);
-        assert!(row.rules.diagnostics.is_empty(), "{:?}", row.rules);
+        let rules = row
+            .rules
+            .as_ref()
+            .expect("rules evaluated when the vault declares them");
+        assert!(rules.attributes.is_empty(), "{rules:?}");
+        assert!(rules.diagnostics.is_empty(), "{rules:?}");
 
         refresh_query_day(&session.shared, "2026-12-11", "2026-12-12");
         let delta = loop {
@@ -7394,7 +7399,7 @@ mod tests {
         };
         assert_eq!(delta.subscription_id, following.subscription_id);
         assert_eq!(delta.changed.len(), 1);
-        let attribute = &delta.changed[0].rules.attributes[0];
+        let attribute = &delta.changed[0].rules.as_ref().unwrap().attributes[0];
         assert_eq!(
             (attribute.name.as_str(), attribute.value.as_str()),
             ("data-overdue", "true")
@@ -7435,7 +7440,10 @@ mod tests {
                 break delta;
             }
         };
-        assert_eq!(delta.changed[0].rules.attributes[0].value, "late");
+        assert_eq!(
+            delta.changed[0].rules.as_ref().unwrap().attributes[0].value,
+            "late"
+        );
     }
 
     #[test]

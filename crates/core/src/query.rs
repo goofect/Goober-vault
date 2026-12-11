@@ -66,9 +66,11 @@ pub struct QueryRow {
     pub properties: Vec<EffectiveProperty>,
     pub formulas: BTreeMap<String, FormulaResult>,
     /// Attributes from visual rules in `.notes-app/rules` (W3.2), recomputed with the row,
-    /// so a live query's row delta carries attribute changes too.
-    #[serde(default)]
-    pub rules: RuleEvaluation,
+    /// so a live query's row delta carries attribute changes too. Absent when the vault
+    /// declares no visual rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rules: Option<RuleEvaluation>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
