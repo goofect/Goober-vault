@@ -1,0 +1,213 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://goober-vault.invalid/spec/schemas/layouts.schema.json",
+  "title": "Layout",
+  "description": "A .notes-app/layouts/*.json file (D117). Unknown members are kept as written, so extra keys pass.",
+  "type": "object",
+  "required": [
+    "format",
+    "id",
+    "root"
+  ],
+  "properties": {
+    "format": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+    },
+    "name": {
+      "type": "string"
+    },
+    "root": {
+      "$ref": "#/$defs/node"
+    },
+    "docks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "side",
+          "root"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "side": {
+            "enum": [
+              "left",
+              "right",
+              "top",
+              "bottom"
+            ]
+          },
+          "size": {
+            "type": "number",
+            "minimum": 0.05,
+            "maximum": 0.5
+          },
+          "strip": {
+            "enum": [
+              "folded",
+              "always"
+            ]
+          },
+          "root": {
+            "$ref": "#/$defs/node"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "node": {
+      "type": "object",
+      "required": [
+        "id",
+        "type"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "weight": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "type": {
+              "const": "split"
+            },
+            "direction": {
+              "enum": [
+                "row",
+                "column"
+              ]
+            },
+            "children": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/node"
+              }
+            }
+          },
+          "required": [
+            "direction",
+            "children"
+          ]
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "tabs"
+            },
+            "panels": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/panel"
+              }
+            }
+          },
+          "required": [
+            "panels"
+          ]
+        }
+      ]
+    },
+    "panel": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "source",
+        "scope"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "note",
+            "record",
+            "list",
+            "table",
+            "view",
+            "canvas"
+          ]
+        },
+        "source": {
+          "oneOf": [
+            {
+              "const": "focus"
+            },
+            {
+              "type": "object",
+              "minProperties": 1,
+              "maxProperties": 1,
+              "properties": {
+                "folder": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "tag": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "view": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "links_to": {
+                  "const": "focus"
+                },
+                "links_from": {
+                  "const": "focus"
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "scope": {
+          "oneOf": [
+            {
+              "enum": [
+                "follows_focus",
+                "whole_vault"
+              ]
+            },
+            {
+              "type": "object",
+              "required": [
+                "pinned"
+              ],
+              "properties": {
+                "pinned": {
+                  "type": "string",
+                  "pattern": "\\S"
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        }
+      }
+    }
+  }
+}

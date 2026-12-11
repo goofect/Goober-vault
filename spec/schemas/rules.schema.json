@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://goober-vault.invalid/spec/schemas/rules.schema.json",
+  "title": "Rule file",
+  "description": "A .notes-app/rules/*.toml file after conversion to JSON (W3, 6.2, D114, D117).",
+  "type": "object",
+  "properties": {
+    "rule": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "when",
+          "set"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "when": {
+            "type": "string",
+            "minLength": 1,
+            "description": "A Stage 3 formula expression."
+          },
+          "set": {
+            "type": "object",
+            "minProperties": 1,
+            "propertyNames": {
+              "pattern": "^data-[a-z0-9](?:[a-z0-9_.]|-(?!-))*(?<!-)$"
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "block",
+                "card",
+                "graph-node"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "derive": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "when",
+          "set"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "when": {
+            "type": "string",
+            "minLength": 1,
+            "description": "A Stage 3 formula expression."
+          },
+          "set": {
+            "type": "object",
+            "minProperties": 1
+          }
+        }
+      }
+    },
+    "morph": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "when",
+          "morph"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "when": {
+            "type": "string",
+            "minLength": 1,
+            "description": "A Stage 3 formula expression."
+          },
+          "morph": {
+            "enum": [
+              "columns",
+              "timeline",
+              "callout-grid"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

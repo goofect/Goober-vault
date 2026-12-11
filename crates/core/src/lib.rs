@@ -24,6 +24,8 @@ pub mod rules;
 pub mod search;
 pub mod session;
 pub mod source_offset;
+#[cfg(test)]
+mod spec_schemas;
 pub mod storage;
 pub mod transfer;
 pub mod vault;

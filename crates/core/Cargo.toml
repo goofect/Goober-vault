@@ -29,3 +29,5 @@ libc = "0.2.191"
 
 [dev-dependencies]
 tempfile = "3.27.0"
+# Checks spec/schemas against the Appendix B examples and fixtures (D117). No network.
+jsonschema = { version = "0.65.0", default-features = false }
