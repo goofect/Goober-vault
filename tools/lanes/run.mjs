@@ -1,0 +1,335 @@
+#!/usr/bin/env node
+// Runs several Codex agents at once, one per lane, each in its own git worktree.
+// Usage (from the repo root): node tools/lanes/run.mjs [--lanes A,B,C] [--dry-run] [--once]
+//                            node tools/lanes/run.mjs --decide "D108"
+//                            node tools/lanes/run.mjs --stop A      (stop one lane, others keep going)
+//                            node tools/lanes/run.mjs --resume A    (let a stopped lane run again)
+//                            node tools/lanes/run.mjs --revert 123  (undo merged pull request #123 with a new one)
+// Needs: the codex CLI signed in, gh signed in.
+// Nothing is written inside the repo: worktrees, logs and state live in lanes.json "worktrees".
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const repo = process.cwd();
+const cfg = JSON.parse(fs.readFileSync(path.join(here, 'lanes.json'), 'utf8'));
+const args = process.argv.slice(2);
+const flag = (n) => args.includes(n);
+const opt = (n) => (args.includes(n) ? args[args.indexOf(n) + 1] : null);
+const dry = flag('--dry-run');
+const once = flag('--once');
+const pick = (opt('--lanes') || Object.keys(cfg.lanes).join(',')).split(',');
+
+const root = path.resolve(repo, cfg.worktrees);
+const logs = path.join(root, '_logs');
+const stateFile = path.join(root, '_state.json');
+fs.mkdirSync(logs, { recursive: true });
+const state = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : { spent: 0, slices: {} };
+state.decisions ||= {};
+const save = () => fs.writeFileSync(stateFile, JSON.stringify(state, null, 2));
+// --stop A (from a second terminal) stops lane A's current slice and that lane only.
+const stopDir = path.join(root, '_stop');
+if (opt('--stop')) {
+  fs.mkdirSync(stopDir, { recursive: true });
+  for (const id of opt('--stop').split(',')) fs.writeFileSync(path.join(stopDir, id), new Date().toISOString());
+  console.log(`asked lane ${opt('--stop')} to stop; the others keep running`);
+  process.exit(0);
+}
+if (opt('--resume')) {
+  for (const id of opt('--resume').split(',')) fs.rmSync(path.join(stopDir, id), { force: true });
+  console.log(`lane ${opt('--resume')} may run again; start the harness for it`);
+  process.exit(0);
+}
+// --revert 123 undoes merged pull request #123 with a new pull request; it never rewrites main.
+if (opt('--revert')) {
+  const n = opt('--revert');
+  const sha = sh('gh', ['pr', 'view', n, '--json', 'mergeCommit', '--jq', '.mergeCommit.oid']).out.trim();
+  if (!sha) { console.log(`pull request ${n} is not merged`); process.exit(1); }
+  const dir = path.join(root, `revert-${n}`);
+  sh('git', ['fetch', '-q', 'origin', cfg.base]);
+  sh('git', ['worktree', 'add', '-q', '-b', `revert/${n}`, dir, `origin/${cfg.base}`]);
+  sh('git', ['config', 'user.name', cfg.identity.name], dir);
+  sh('git', ['config', 'user.email', cfg.identity.email], dir);
+  sh('git', ['revert', '--no-edit', sha], dir);
+  sh('git', ['push', '-q', '-u', 'origin', `HEAD:refs/heads/revert/${n}`], dir);
+  console.log(sh('gh', ['pr', 'create', '--base', cfg.base, '--head', `revert/${n}`, '--title', `Revert #${n}`, '--body', `Reverts #${n}.`], dir).out.trim());
+  process.exit(0);
+}
+const stopAsked = (id) => fs.existsSync(path.join(stopDir, id));
+
+// Shared files (Host bindings, core session.rs, Cargo files...) go to main one pull request at a time.
+// The lock is a folder, so it also holds across several harness processes. It is held from the
+// rebase through the merge, so two lanes never land changes to shared files at once.
+const lockDir = path.join(root, '_locks', 'shared');
+async function takeSharedLock(id) {
+  fs.mkdirSync(path.dirname(lockDir), { recursive: true });
+  let said = false;
+  for (;;) {
+    try { fs.mkdirSync(lockDir); fs.writeFileSync(path.join(lockDir, 'owner'), `${id} ${new Date().toISOString()}`); holdingLock = true; return; } catch {}
+    if (!said) { log(id, `waiting for shared files: ${fs.readFileSync(path.join(lockDir, 'owner'), 'utf8').split(' ')[0]} is landing a change to them`); said = true; }
+    if (stopAll || stopAsked(id)) throw new Error('stopped while waiting for shared files');
+    await new Promise((r) => setTimeout(r, 30e3));
+  }
+}
+let holdingLock = false;
+const dropSharedLock = () => { if (holdingLock) fs.rmSync(lockDir, { recursive: true, force: true }); holdingLock = false; };
+// Ctrl+C: let go of the shared-files lock so the next run is not stuck behind it.
+process.on('SIGINT', () => { dropSharedLock(); log('all', 'stopped with Ctrl+C'); process.exit(130); });
+
+// Bring the newest main into the lane's branch with a merge (no history rewrite, no force push)
+// and run the full check again. Pull requests are squash-merged, so main stays one commit per slice.
+// Returns null when it worked, or the reason it did not.
+function mergeMainAndCheck(id, dir) {
+  sh('git', ['fetch', '-q', 'origin', cfg.base], dir);
+  const r = sh('git', ['merge', '-q', '--no-edit', `origin/${cfg.base}`], dir, true);
+  if (!r.ok) {
+    const conflicted = sh('git', ['diff', '--name-only', '--diff-filter=U'], dir, true).out.trim().split('\n').filter(Boolean);
+    sh('git', ['merge', '--abort'], dir, true);
+    return `main changed under this slice and these files conflict: ${conflicted.join(', ') || 'unknown'}; start again from the newest main`;
+  }
+  const check = sh('node', ['tools/work.mjs', 'check', ...(cfg.localCheck === 'quick' ? ['--quick'] : [])], dir, true);
+  return check.ok ? null : `check failed after updating to the newest main: ${check.out.trim().split('\n').slice(-3).join(' | ')}`;
+}
+// --decide "<name>" records that you made a decision a gate waits on, and lets the lane go on.
+if (opt('--decide')) {
+  const name = opt('--decide');
+  state.decisions[name] = new Date().toISOString();
+  for (const st of Object.values(state.slices)) if (st.reason === `decision needed: ${name}`) { st.status = undefined; st.reason = undefined; }
+  save();
+  console.log(`recorded decision: ${name}`);
+  process.exit(0);
+}
+const log = (lane, msg) => {
+  const line = `${new Date().toISOString()} [${lane}] ${msg}`;
+  console.log(line);
+  fs.appendFileSync(path.join(logs, 'harness.log'), line + '\n');
+};
+
+// The harness itself never pushes to main, never force-pushes, never deletes a remote branch and
+// never rewrites history that has been pushed. This refuses any such command before it runs.
+function refuseDangerous(cmd, a) {
+  if (cmd !== 'git') return;
+  const line = a.join(' ');
+  if (a[0] === 'push' && (/(^|\s)(-f|--force|--force-with-lease|--delete|-d|--mirror)(\s|=|$)/.test(line) || /(:|\s)(refs\/heads\/)?(main|master)(\s|$)/.test(line) || /\s:/.test(line))) throw new Error(`refused: git ${line}`);
+  if (a[0] === 'rebase' || a[0] === 'filter-branch' || (a[0] === 'branch' && /-D|--delete/.test(line)) || (a[0] === 'tag' && /-d|--delete|-f/.test(line))) throw new Error(`refused: git ${line}`);
+}
+
+function sh(cmd, a, cwd = repo, quiet = false) {
+  refuseDangerous(cmd, a);
+  const r = spawnSync(cmd, a, { cwd, encoding: 'utf8', maxBuffer: 1 << 28 });
+  if (!quiet && r.status !== 0) throw new Error(`${cmd} ${a.join(' ')}: ${(r.stderr || r.stdout || '').trim().split('\n').slice(-3).join(' | ')}`);
+  return { ok: r.status === 0, out: (r.stdout || '') + (r.stderr || '') };
+}
+
+// Glob match for the owns and shared lists: ** = any depth, * = within one folder.
+const toRe = (g) => new RegExp('^' + g.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*/g, '\u0000').replace(/\*/g, '[^/]*').replace(/\u0000/g, '.*') + '$');
+const allowed = (lane) => [...lane.owns, ...cfg.shared, ...(cfg.sharedEdit || [])].map(toRe);
+const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
+const credits = (u) => {
+  const cached = u.cached_input_tokens || 0;
+  return ((u.input_tokens - cached) * cfg.creditsPerMillion.input
+    + cached * cfg.creditsPerMillion.cachedInput
+    + (u.output_tokens || 0) * cfg.creditsPerMillion.output) / 1e6;
+};
+const dollars = (c) => c * cfg.dollarsPerCredit;
+const sliceName = (item) => (typeof item === 'string' ? item : item.slice);
+let stopAll = false;
+let creditsGone = false;
+// Codex reports an empty balance or a spent usage limit as an error. Words vary, so match broadly.
+const OUT_OF_CREDITS = /insufficient[_ ]credits|out of credits|run out of credits|no credits left|usage limit (reached|exceeded)|exceeded your (current )?quota|quota exceeded|purchase more credits/i;
+function outOfCredits(id) {
+  if (creditsGone) return;
+  creditsGone = true;
+  stopAll = true;
+  log(id, 'credits used up: no new slices will start; finished work is still pushed');
+}
+
+function prompt(id, lane, slice) {
+  const common = fs.readFileSync(path.join(here, 'prompts', 'common.md'), 'utf8').replace('{{SHARED}}', cfg.shared.join(', ')).replace('{{SHARED_EDIT}}', (cfg.sharedEdit || []).join(', '));
+  const laneFile = path.join(here, 'prompts', `${id}.md`);
+  const extra = fs.existsSync(laneFile) ? fs.readFileSync(laneFile, 'utf8') : '';
+  const retry = state.slices[`${id}:${slice}`]?.lastFailure;
+  return [common, `Your lane: ${id}, ${lane.about}.`, `Files your lane owns: ${lane.owns.join(', ')}.`, extra,
+    retry ? `A previous attempt failed: ${retry}. Fix that first.` : '', `Your slice: ${slice}`].filter(Boolean).join('\n\n');
+}
+
+function runCodex(id, dir, text, logBase) {
+  return new Promise((resolve) => {
+    const a = ['exec', '-C', dir, '--sandbox', 'workspace-write', '--json', '--output-last-message', `${logBase}.md`];
+    if (cfg.model) a.push('-c', `model=${JSON.stringify(cfg.model)}`);
+    if (cfg.reasoningEffort) a.push('-c', `model_reasoning_effort=${JSON.stringify(cfg.reasoningEffort)}`);
+    a.push(text);
+    const child = spawn('codex', a, { cwd: dir });
+    const out = fs.createWriteStream(`${logBase}.jsonl`);
+    let spent = 0;
+    let buf = '';
+    const started = Date.now();
+    const mins = () => Math.round((Date.now() - started) / 60e3);
+    const timer = cfg.sliceTimeoutMinutes ? setTimeout(() => { log(id, 'slice timed out'); child.kill('SIGTERM'); }, cfg.sliceTimeoutMinutes * 60e3) : null;
+    // Every few minutes: how long this slice has run and what it has spent, so a stuck lane is easy to see.
+    const beat = setInterval(() => {
+      if (stopAsked(id)) { log(id, `stopped by you after ${mins()} min, $${dollars(spent).toFixed(2)}`); child.kill('SIGTERM'); return; }
+      if (Date.now() - started >= (cfg.heartbeatMinutes || 10) * 60e3 && mins() % (cfg.heartbeatMinutes || 10) === 0) log(id, `still working: ${mins()} min, $${dollars(spent).toFixed(2)} on this slice, $${dollars(state.spent).toFixed(2)} in all`);
+    }, 60e3);
+    child.stdout.on('data', (d) => {
+      out.write(d);
+      buf += d;
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i);
+        buf = buf.slice(i + 1);
+        let ev;
+        try { ev = JSON.parse(line); } catch { continue; }
+        if ((ev.type === 'error' || ev.type === 'turn.failed') && OUT_OF_CREDITS.test(JSON.stringify(ev))) outOfCredits(id);
+        const u = ev.usage || ev.turn?.usage;
+        if (ev.type === 'turn.completed' && u) {
+          const c = credits(u);
+          spent += c;
+          state.spent += c;
+          save();
+          log(id, `turn used $${dollars(c).toFixed(2)}; this slice $${dollars(spent).toFixed(2)} in ${mins()} min; all lanes $${dollars(state.spent).toFixed(2)}`);
+          if (cfg.budgetDollars && dollars(state.spent) >= cfg.budgetDollars) { stopAll = true; child.kill('SIGTERM'); log(id, 'budget reached, stopping all lanes'); }
+          if (cfg.sliceBudgetDollars && dollars(spent) >= cfg.sliceBudgetDollars) { child.kill('SIGTERM'); log(id, 'slice budget reached'); }
+        }
+      }
+    });
+    const err = fs.createWriteStream(`${logBase}.err`);
+    child.stderr.on('data', (d) => {
+      err.write(d);
+      // Only Codex's own error lines count, not build or test output that happens to match.
+      for (const line of String(d).split('\n')) if (/^\s*(error|ERROR)\b/.test(line) && OUT_OF_CREDITS.test(line)) outOfCredits(id);
+    });
+    child.on('error', (e) => { clearTimeout(timer); clearInterval(beat); log(id, `could not start codex: ${e.message}`); resolve({ code: -1, spent }); });
+    child.on('close', (code) => { clearTimeout(timer); clearInterval(beat); out.end(); log(id, `codex finished in ${mins()} min, $${dollars(spent).toFixed(2)}`); resolve({ code, spent }); });
+  });
+}
+
+async function lane(id) {
+  const l = cfg.lanes[id];
+  if (!l) return log(id, 'no such lane');
+  const dir = path.join(root, id);
+  for (const item of l.queue) {
+    if (stopAll) return;
+    if (stopAsked(id)) return log(id, 'stopped by you; run with --resume to let it go on');
+    const slice = sliceName(item);
+    const key = `${id}:${slice}`;
+    const st = state.slices[key] || (state.slices[key] = { tries: 0 });
+    if (st.status === 'done' || st.status === 'pushed') continue;
+    if (st.status === 'needs-you') return log(id, `waiting on you: ${st.reason}`);
+    if (typeof item === 'object' && item.waitFor && !state.decisions[item.waitFor]) {
+      return log(id, `waiting on your decision: ${item.waitFor} (run with --decide "${item.waitFor}")`);
+    }
+    const branch = `lane/${id}/${slug(slice)}`;
+    log(id, `start: ${slice}`);
+    if (dry) { console.log(prompt(id, l, slice)); if (once) return; continue; }
+
+    // Every slice starts from the newest main, never from another unmerged branch.
+    sh('git', ['fetch', '-q', 'origin', cfg.base]);
+    if (!fs.existsSync(dir)) sh('git', ['worktree', 'add', '-q', '-B', branch, dir, `origin/${cfg.base}`]);
+    else {
+      sh('git', ['reset', '-q', '--hard'], dir);
+      sh('git', ['clean', '-qfd'], dir);
+      sh('git', ['checkout', '-q', '-B', branch, `origin/${cfg.base}`], dir);
+    }
+    sh('git', ['config', 'user.name', cfg.identity.name], dir);
+    sh('git', ['config', 'user.email', cfg.identity.email], dir);
+
+    st.tries += 1;
+    save();
+    const logBase = path.join(logs, `${id}-${slug(slice)}-${st.tries}`);
+    const { code, spent } = await runCodex(id, dir, prompt(id, l, slice), logBase);
+    st.spent = (st.spent || 0) + spent;
+    if (stopAsked(id)) { st.tries -= 1; save(); return log(id, `stopped by you; this slice's unfinished work stays in ${dir}`); }
+
+    const fail = (why) => {
+      st.lastFailure = why;
+      log(id, `failed: ${why}`);
+      if (st.tries >= 2) { st.status = 'needs-you'; st.reason = why; }
+      save();
+    };
+    const commits = sh('git', ['rev-list', '--count', `origin/${cfg.base}..HEAD`], dir).out.trim();
+    if (commits === '0') {
+      if (creditsGone) { st.tries -= 1; save(); return log(id, 'credits ran out before this slice made a commit; it starts over next run'); }
+      fail(code === 0 ? 'no commit made' : `codex exited ${code} with no commit`);
+      if (st.status !== 'needs-you') continue;
+      return;
+    }
+    if (sh('git', ['status', '--porcelain'], dir).out.trim()) {
+      if (creditsGone) { st.tries -= 1; save(); return log(id, `credits ran out mid-slice; its unfinished work stays in ${dir}`); }
+      fail('left uncommitted or untracked files');
+      return;
+    }
+    const files = sh('git', ['diff', '--name-only', `origin/${cfg.base}...HEAD`], dir).out.trim().split('\n').filter(Boolean);
+    const ok = allowed(l);
+    const outside = files.filter((f) => !ok.some((r) => r.test(f)));
+    if (outside.length) { fail(`changed files outside the lane: ${outside.join(', ')}`); return; }
+    // A slice that deletes a lot is far more likely a mistake than a feature.
+    const deleted = sh('git', ['diff', '--name-only', '--diff-filter=D', `origin/${cfg.base}...HEAD`], dir).out.trim().split('\n').filter(Boolean);
+    const stat = sh('git', ['diff', '--numstat', `origin/${cfg.base}...HEAD`], dir).out.trim().split('\n').filter(Boolean);
+    const removedLines = stat.reduce((n, l) => n + (Number(l.split('\t')[1]) || 0), 0);
+    if (deleted.length > (cfg.maxDeletedFiles ?? 3) || removedLines > (cfg.maxRemovedLines ?? 1500)) {
+      fail(`deletes too much (${deleted.length} files, ${removedLines} lines); split it or explain why in the final message`);
+      return;
+    }
+    const sharedRes = [...cfg.shared, ...(cfg.sharedEdit || [])].map(toRe);
+    const touchesShared = files.some((f) => sharedRes.some((r) => r.test(f)));
+    if (touchesShared) await takeSharedLock(id);
+    try {
+      const why = mergeMainAndCheck(id, dir);
+      if (why) { fail(why); return; }
+
+      if (sh('git', ['ls-remote', '--heads', 'origin', branch], dir).out.trim()) { fail(`branch ${branch} already exists on GitHub; the harness will not overwrite it`); return; }
+      sh('git', ['push', '-q', '-u', 'origin', `HEAD:refs/heads/${branch}`], dir);
+      const body = fs.existsSync(`${logBase}.md`) ? fs.readFileSync(`${logBase}.md`, 'utf8') : slice;
+      const pr = sh('gh', ['pr', 'create', '--base', cfg.base, '--head', branch, '--title', slice.slice(0, 70), '--body', body], dir, true);
+      const url = pr.out.trim().split('\n').pop();
+      log(id, `pull request: ${url}${touchesShared ? ' (holds the shared-files lock until it merges)' : ''}`);
+      // Auto-merge if the repo allows it; otherwise the harness merges itself once checks pass.
+      const auto = cfg.autoMerge && sh('gh', ['pr', 'merge', url, '--auto', '--squash'], dir, true).ok;
+      if (cfg.autoMerge && !auto) log(id, 'auto-merge is not turned on for the repo; merging when checks pass instead');
+      if (stopAll) { st.status = 'pushed'; st.pr = url; save(); return log(id, `pushed before stopping: ${url}`); }
+
+      // Wait for the merge. If main moves first, update the branch, check again and push again.
+      let merged = false;
+      for (;;) {
+        if (stopAll || stopAsked(id)) break;
+        const s = sh('gh', ['pr', 'view', url, '--json', 'state', '--jq', '.state'], dir, true).out.trim();
+        if (s === 'MERGED') { merged = true; break; }
+        if (s === 'CLOSED') break;
+        if (!auto) {
+          const c = spawnSync('gh', ['pr', 'checks', url], { cwd: dir, encoding: 'utf8' });
+          if (c.status === 0) { sh('gh', ['pr', 'merge', url, '--squash'], dir, true); continue; }
+          if (c.status === 1 && !/no checks reported/i.test((c.stdout || '') + (c.stderr || ''))) { st.status = 'needs-you'; st.reason = `checks failed on GitHub: ${url}`; save(); return log(id, st.reason); }
+        }
+        sh('git', ['fetch', '-q', 'origin', cfg.base], dir);
+        const behind = sh('git', ['rev-list', '--count', `HEAD..origin/${cfg.base}`], dir).out.trim();
+        if (behind !== '0') {
+          log(id, `main moved by ${behind} commit(s); updating the pull request`);
+          const again = mergeMainAndCheck(id, dir);
+          if (again) { st.status = 'needs-you'; st.reason = `${again} (${url})`; save(); return log(id, st.reason); }
+          sh('git', ['push', '-q', 'origin', `HEAD:refs/heads/${branch}`], dir);
+        }
+        await new Promise((r) => setTimeout(r, 60e3));
+      }
+      if (!merged) { st.status = 'needs-you'; st.reason = `pull request not merged: ${url}`; save(); return log(id, st.reason); }
+      st.pr = url;
+    } finally {
+      if (touchesShared) dropSharedLock();
+    }
+    st.status = 'done';
+    save();
+    if (typeof item === 'object' && item.gate) {
+      const next = l.queue[l.queue.indexOf(item) + 1];
+      if (next) state.slices[`${id}:${sliceName(next)}`] = { tries: 0, status: 'needs-you', reason: `decision needed: ${item.gate}` };
+      save();
+      return log(id, `gate: ${item.gate}; lane paused until you decide`);
+    }
+    if (once) return;
+  }
+  log(id, 'queue finished');
+}
+
+await Promise.all(pick.map((id) => lane(id).catch((e) => log(id, `stopped: ${e.message}`))));
+log('all', `spent about $${dollars(state.spent).toFixed(2)}${cfg.budgetDollars ? ` of a $${cfg.budgetDollars} cap` : ''}${creditsGone ? '; stopped because the credits ran out' : ''}`);
