@@ -221,10 +221,7 @@ fn normalize_chord(chord: &str) -> Result<String, String> {
     }
 
     let mut modifiers = HashSet::new();
-    loop {
-        let Some((prefix, suffix)) = remaining.split_once('-') else {
-            break;
-        };
+    while let Some((prefix, suffix)) = remaining.split_once('-') {
         let modifier = prefix.trim().to_ascii_lowercase();
         if !matches!(modifier.as_str(), "mod" | "shift" | "alt") {
             break;
