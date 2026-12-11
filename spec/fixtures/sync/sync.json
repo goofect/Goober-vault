@@ -1,0 +1,17 @@
+{
+  "sync_roots": [
+    "/home/person/Sync"
+  ],
+  "index_location": "/home/person/.local/share/notes-index",
+  "conflict_patterns": {
+    "add": [
+      {
+        "provider": "Example Sync",
+        "suffix": " \\(conflict [0-9-]+\\)"
+      }
+    ],
+    "remove": [
+      "Dropbox"
+    ]
+  }
+}

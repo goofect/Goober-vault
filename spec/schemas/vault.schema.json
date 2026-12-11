@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://goober-vault.invalid/spec/schemas/vault.schema.json",
+  "title": "Vault identity",
+  "description": "The .notes-app/vault.json file (D67, D117).",
+  "type": "object",
+  "required": [
+    "vault_id"
+  ],
+  "properties": {
+    "vault_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    }
+  }
+}

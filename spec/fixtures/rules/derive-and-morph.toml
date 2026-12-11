@@ -1,0 +1,15 @@
+[[derive]]
+id = "linked-group"
+when = 'in_degree > 1'
+set = { group = "Linked" }
+
+[[morph]]
+id = "timeline"
+when = 'property("view_as") == "timeline"'
+morph = "timeline"
+
+[[rule]]
+id = "pinned"
+when = 'property("pinned") == true'
+set = { "data-pinned" = "true", "data-tone.warm" = "1" }
+targets = ["card"]

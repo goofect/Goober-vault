@@ -2345,8 +2345,10 @@ fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<SchemaDocument
                 .collect()
         })
         .unwrap_or_default();
-    let extends = value
-        .get("extends")
+    // `extends` is an `x-notes` member (5.2); the older top-level spelling still loads.
+    let extends = notes
+        .and_then(|notes| notes.get("extends"))
+        .or_else(|| value.get("extends"))
         .and_then(Value::as_array)
         .map(|items| {
             items
@@ -2832,7 +2834,8 @@ impl TaskStatusMap {
             let mut chars = character.chars();
             let Some(code) = chars
                 .next()
-                .filter(|code| !code.is_whitespace() && !code.is_control())
+                // `- [ ]` is the usual open task, so a plain space is a valid status character.
+                .filter(|code| *code == ' ' || (!code.is_whitespace() && !code.is_control()))
             else {
                 map.diagnostics.push(format!(
                     "{location} needs a printable one-character 'char'."

@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://goober-vault.invalid/spec/schemas/theme-bindings.schema.json",
+  "title": "Theme bindings",
+  "description": "The .notes-app/themes/bindings.json file (D113, D117). The parser is not built yet; this follows the spec.",
+  "type": "object",
+  "properties": {
+    "bindings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "match",
+          "theme"
+        ],
+        "properties": {
+          "match": {
+            "$ref": "#/$defs/selector"
+          },
+          "theme": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "default": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "selector": {
+      "description": "A match selector (D59). Exactly one of property, tag, folder, or all.",
+      "type": "object",
+      "oneOf": [
+        {
+          "required": [
+            "property"
+          ],
+          "properties": {
+            "property": {
+              "type": "string",
+              "minLength": 1
+            },
+            "equals": {},
+            "in": {
+              "type": "array"
+            },
+            "contains": {},
+            "exists": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "oneOf": [
+            {
+              "required": [
+                "equals"
+              ]
+            },
+            {
+              "required": [
+                "in"
+              ]
+            },
+            {
+              "required": [
+                "contains"
+              ]
+            },
+            {
+              "required": [
+                "exists"
+              ]
+            }
+          ]
+        },
+        {
+          "required": [
+            "tag"
+          ],
+          "properties": {
+            "tag": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "required": [
+            "folder"
+          ],
+          "properties": {
+            "folder": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "required": [
+            "all"
+          ],
+          "properties": {
+            "all": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/selector"
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

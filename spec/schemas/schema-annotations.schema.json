@@ -1,0 +1,382 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://goober-vault.invalid/spec/schemas/schema-annotations.schema.json",
+  "title": "Typed schema with x-notes annotations",
+  "description": "A .notes-app/schemas/*.schema.json document (5.2, D117). Only the x-notes annotations and the keys the app reads are constrained; other JSON Schema keywords pass through.",
+  "type": "object",
+  "properties": {
+    "$id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "x-notes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "match": {
+          "description": "Selectors (D59). The older object form still loads.",
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/selector"
+              }
+            },
+            {
+              "type": "object"
+            }
+          ]
+        },
+        "extends": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "shapes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/shape"
+          }
+        },
+        "transitions": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/transition"
+            },
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/transition"
+              }
+            }
+          ]
+        },
+        "constructor": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1
+            },
+            "properties": {
+              "type": "object"
+            },
+            "body": {
+              "type": "string"
+            }
+          }
+        },
+        "children": {
+          "type": "string",
+          "minLength": 1
+        },
+        "inherit_from": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "extends": {
+      "description": "Older top-level spelling of x-notes.extends.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "required": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "properties": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/field"
+      }
+    }
+  },
+  "$defs": {
+    "selector": {
+      "description": "A match selector (D59). Exactly one of property, tag, folder, or all.",
+      "type": "object",
+      "oneOf": [
+        {
+          "required": [
+            "property"
+          ],
+          "properties": {
+            "property": {
+              "type": "string",
+              "minLength": 1
+            },
+            "equals": {},
+            "in": {
+              "type": "array"
+            },
+            "contains": {},
+            "exists": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "oneOf": [
+            {
+              "required": [
+                "equals"
+              ]
+            },
+            {
+              "required": [
+                "in"
+              ]
+            },
+            {
+              "required": [
+                "contains"
+              ]
+            },
+            {
+              "required": [
+                "exists"
+              ]
+            }
+          ]
+        },
+        {
+          "required": [
+            "tag"
+          ],
+          "properties": {
+            "tag": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "required": [
+            "folder"
+          ],
+          "properties": {
+            "folder": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "required": [
+            "all"
+          ],
+          "properties": {
+            "all": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/selector"
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "fieldNotes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "storage": {
+          "enum": [
+            "markdown",
+            "app"
+          ]
+        },
+        "placement": {
+          "enum": [
+            "frontmatter",
+            "inline"
+          ]
+        },
+        "merge": {
+          "enum": [
+            "override",
+            "nearest",
+            "union",
+            "intersect"
+          ]
+        },
+        "widget": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "prompt": {
+          "type": "boolean"
+        },
+        "formula": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mirror": {
+          "type": "string",
+          "minLength": 1
+        },
+        "auto_link": {
+          "type": "boolean"
+        },
+        "canonicalize_aliases": {
+          "type": "boolean"
+        },
+        "disambiguate_by": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "field": {
+      "type": [
+        "object",
+        "boolean"
+      ],
+      "properties": {
+        "x-notes": {
+          "$ref": "#/$defs/fieldNotes"
+        },
+        "items": {
+          "$ref": "#/$defs/field"
+        }
+      }
+    },
+    "shape": {
+      "type": "object",
+      "anyOf": [
+        {
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "required": [
+            "constraint"
+          ]
+        },
+        {
+          "required": [
+            "exactly_one_of"
+          ]
+        },
+        {
+          "required": [
+            "mutually_exclusive"
+          ]
+        },
+        {
+          "required": [
+            "requires_if"
+          ]
+        },
+        {
+          "required": [
+            "disjoint_with"
+          ]
+        }
+      ],
+      "properties": {
+        "requires_if": {
+          "type": "object",
+          "required": [
+            "when"
+          ],
+          "properties": {
+            "when": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A Stage 3 formula expression."
+            },
+            "require": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "fields": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "mutually_exclusive": {
+          "type": [
+            "array",
+            "object"
+          ]
+        },
+        "exactly_one_of": {
+          "type": [
+            "array",
+            "object"
+          ]
+        },
+        "disjoint_with": {
+          "type": [
+            "array",
+            "object"
+          ]
+        }
+      }
+    },
+    "transition": {
+      "type": "object",
+      "required": [
+        "field",
+        "edges"
+      ],
+      "properties": {
+        "field": {
+          "type": "string",
+          "minLength": 1
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "from",
+              "to"
+            ],
+            "properties": {
+              "from": {},
+              "to": {},
+              "guard": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A Stage 3 formula expression."
+              },
+              "require_input": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

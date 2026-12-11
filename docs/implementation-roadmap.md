@@ -1491,7 +1491,7 @@ SELECT predicate_key, from_file_id, to_file_id, MIN(depth) AS depth
 ```toml
 [[rule]]
 id = "overdue"
-when = 'due < today() and property("status") != "done"'
+when = 'property("due") < today() and property("status") != "done"'
 set = { "data-overdue" = "true" }
 targets = ["block", "card", "graph-node"]
 

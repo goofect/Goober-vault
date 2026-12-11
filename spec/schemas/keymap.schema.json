@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://goober-vault.invalid/spec/schemas/keymap.schema.json",
+  "title": "Keymap",
+  "description": "The .notes-app/keymap.json file (D112, D117).",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": [
+      "key",
+      "command"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "key": {
+        "type": "string",
+        "pattern": "^(?:(?:[Mm][Oo][Dd]|[Ss][Hh][Ii][Ff][Tt]|[Aa][Ll][Tt])-)*[^+\\s-]+$",
+        "description": "Modifiers mod, shift, alt, then one key, joined by hyphens. No '+'."
+      },
+      "command": {
+        "type": "string",
+        "minLength": 1
+      },
+      "when": {
+        "type": "string",
+        "pattern": "^(?:editor|modal|palette|global|panel:[^\\s&]+)(?:\\s*&&\\s*(?:editor|modal|palette|global|panel:[^\\s&]+))*$"
+      }
+    }
+  }
+}

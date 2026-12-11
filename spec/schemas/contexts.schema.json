@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://goober-vault.invalid/spec/schemas/contexts.schema.json",
+  "title": "Context slice",
+  "description": "A .notes-app/contexts/*.json file (D38, D117). The parser is not built yet; this follows the spec.",
+  "type": "object",
+  "required": [
+    "id",
+    "start",
+    "max_chars",
+    "format"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "start": {
+      "type": "object",
+      "required": [
+        "arg"
+      ],
+      "properties": {
+        "arg": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "hops": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "predicate",
+          "direction",
+          "depth"
+        ],
+        "properties": {
+          "predicate": {
+            "type": "string",
+            "minLength": 1
+          },
+          "direction": {
+            "enum": [
+              "up",
+              "down",
+              "any"
+            ]
+          },
+          "depth": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 32
+          }
+        }
+      }
+    },
+    "include": {
+      "type": "object",
+      "properties": {
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "blocks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "max_chars": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "format": {
+      "enum": [
+        "json",
+        "markdown"
+      ]
+    }
+  }
+}

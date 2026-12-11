@@ -1,0 +1,5 @@
+[
+  { "char": " ", "label": "Open", "counts": "open" },
+  { "char": "x", "label": "Done", "counts": "complete" },
+  { "char": "X", "label": "Done", "counts": "complete" }
+]
