@@ -7284,6 +7284,7 @@ mod tests {
                 cursor: None,
                 page_size: 20,
                 today: "2026-12-07".into(),
+                note: None,
             })
             .unwrap();
         assert_eq!(subscription.initial.rows.len(), 1);
@@ -7373,6 +7374,7 @@ mod tests {
             cursor: None,
             page_size: 20,
             today: today.into(),
+            note: None,
         };
         let following = session.query_subscribe(request("2026-12-11")).unwrap();
         let pinned = session.query_subscribe(request("2026-12-01")).unwrap();
@@ -7444,6 +7446,59 @@ mod tests {
             delta.changed[0].rules.as_ref().unwrap().attributes[0].value,
             "late"
         );
+    }
+
+    #[test]
+    fn a_note_limited_block_query_returns_only_that_notes_blocks_with_rule_attributes() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/rules")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/rules/10-all.toml"),
+            "[[rule]]\nid = \"every\"\nwhen = '1 == 1'\nset = { \"data-seen\" = \"yes\" }\ntargets = [\"block\"]\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Alpha.md"),
+            "First block.\n\nSecond block.\n",
+        )
+        .unwrap();
+        fs::write(dir.path().join("Bravo.md"), "Other block.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let request = |scope, note: Option<&str>| QueryRequest {
+            scope,
+            filters: Vec::new(),
+            formula_ids: Vec::new(),
+            cursor: None,
+            page_size: 100,
+            today: "2026-12-11".into(),
+            note: note.map(str::to_string),
+        };
+        let blocks = session
+            .query_subscribe(request(crate::query::QueryScope::Blocks, Some("Alpha.md")))
+            .unwrap()
+            .initial
+            .rows;
+        assert!(!blocks.is_empty());
+        assert!(
+            blocks.iter().all(|row| row.note == "Alpha.md"),
+            "{blocks:?}"
+        );
+        assert!(blocks.iter().all(|row| {
+            row.rules.as_ref().is_some_and(|rules| {
+                rules.for_target(crate::rules::RuleTarget::Block)["data-seen"] == "yes"
+            })
+        }));
+        let notes = session
+            .query(&request(crate::query::QueryScope::Notes, Some("Bravo.md")))
+            .unwrap()
+            .rows;
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].note, "Bravo.md");
+        let all = session
+            .query(&request(crate::query::QueryScope::Notes, None))
+            .unwrap()
+            .rows;
+        assert_eq!(all.len(), 2);
     }
 
     #[test]

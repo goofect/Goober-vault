@@ -15,6 +15,7 @@ import { mountLiveMirror } from "./mirror";
 import { mountLiveViewBlock, mountStaticViewBlock } from "./viewBlocks";
 import { ThreeWayCompare } from "./ThreeWayCompare";
 import { setCursorPosition } from "./cursor";
+import { followNoteRuleAttributes, liveBlockEnd, ruleLineAttributes, setRuleLineAttributes } from "../rules";
 
 export interface EditorProps {
   path: string;
@@ -90,7 +91,7 @@ export function Editor(props: EditorProps) {
   let buffer!: EditorBuffer;
   let unregisterFocus: (() => void) | undefined;
 
-  const extensions = noteEditorExtensions({
+  const extensions = [ruleLineAttributes(), noteEditorExtensions({
     onEdit: (edits, selection, userEvent) => session()?.noteEdit(edits, buffer, selection, userEvent),
     undo: () => session()?.undo() ?? false,
     redo: () => session()?.redo() ?? false,
@@ -141,7 +142,7 @@ export function Editor(props: EditorProps) {
       },
     } : undefined,
     sanitize: props.sanitize,
-  });
+  })];
 
   function makeBuffer(): EditorBuffer {
     return {
@@ -221,6 +222,23 @@ export function Editor(props: EditorProps) {
       view?.destroy();
     });
   });
+
+  // Visual rule attributes on this note's blocks, kept current by a live query (W3.3).
+  createEffect(
+    on(
+      () => session()?.path() ?? null,
+      (path) => {
+        if (!path) return;
+        const stop = followNoteRuleAttributes({
+          backend: host,
+          path,
+          apply: (entries) => view?.dispatch({ effects: setRuleLineAttributes.of(entries) }),
+          blockEnd: (line, kind) => liveBlockEnd(session()?.live?.parse() ?? null, view?.state.doc, line, kind),
+        });
+        onCleanup(stop);
+      },
+    ),
+  );
 
   // One session per note. A fresh EditorState per note keeps undo history from crossing notes.
   createEffect(
