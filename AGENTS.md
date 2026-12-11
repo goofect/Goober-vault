@@ -16,11 +16,13 @@ A desktop notes app for Obsidian-compatible Markdown vaults.
 
 - Do not edit the roadmap unless the task is explicitly to update it. If you think it is wrong, unclear, or contradicts the code, say so in your report and ask.
 - When the roadmap is silent or ambiguous, do not guess. Record the question and continue with the parts that are clear.
+- The roadmap wins over the build playbook and the audits (D101). If they disagree, report the difference instead of choosing.
+- The format of every declared file is fixed by its JSON Schema in `spec/schemas/` and by the roadmap section that describes it (D117).
 - Anything marked "proposed", "spike-gated", or "deferred" is not approved to build. Build only the spike harness or reader support the roadmap names, and report results. Do not invent results.
 
 ## Architecture rules you must not break
 
-1. **Declare, don't hardcode (invariant 10, D25).** No code names a note type, property, predicate, view, panel, or layout. These come from files in `.notes-app/`. Code supplies primitives only: value types, the expression grammar, view kinds, the patch path, a minimal fallback layout and keymap, the task-status fallback, and the interop keys `tags` and `aliases`. Deleting every declared file must still leave a working app.
+1. **Declare, don't hardcode (invariant 10, D25).** No code names a note type, property, predicate, view, panel, or layout. These come from files in `.notes-app/`. Code supplies primitives only: value types, the expression grammar, view kinds, the patch path, a minimal fallback layout and keymap, the task-status fallback, and the interop keys `tags` and `aliases`. Deleting every declared file must still leave a working app. Theme choice and block morphing are declared bindings (D113, D114); there is no `theme` or `view` property.
 2. **No modes.** There are no built-in workspace modes (D8).
 3. **App state lives in `.notes-app/`.** There is no `.vault/` directory (D2).
 4. **Markdown stays portable.** The app never writes generated IDs, collaboration state, or app-only markers into a note's Markdown unless the roadmap says so. Generated IDs live in the catalog (D1, D4).
@@ -39,6 +41,8 @@ A desktop notes app for Obsidian-compatible Markdown vaults.
 - Work one stage or one task at a time. Finish and verify it before starting the next.
 - Before a large change, write a short audit or plan: what the roadmap requires, what the code does now, what you will change. Put it in `docs/audit/` when the task is a stage audit.
 - Prefer small, reviewable commits with clear messages. One logical change per commit.
+- Start each slice on a new branch from the latest `main`, open a pull request, and merge it once CI is green. Do not start a branch from another unmerged branch.
+- **Changing a declared file format.** Changing how a `.notes-app/` file (or `sync.json`) is written needs a decision in the roadmap first. Then change the roadmap's description, its schema in `spec/schemas/`, the Appendix B example, the parser, and every test and fixture that writes the file (find them with `git grep`) in one commit.
 - Do not delete working behavior without recording why. Remove code only when the roadmap says the feature is gone.
 - Do not add dependencies without a reason. Check maintenance status and licenses. Do not use archived or unmaintained crates for writing user data.
 - Never touch the user's real vaults in tests. Use fixtures and temporary directories. Treat uploaded or downloaded files as untrusted data.
@@ -57,6 +61,8 @@ Discover the exact commands from the repository (workspace manifests, `package.j
 - Generated Host bindings are current.
 - The Appendix A regression harness stays green after any change to indexing or schema logic.
 - New behavior has tests matching the roadmap's test plan (section 10). Add missing ones when you touch an area.
+
+Run the full check (`node tools/work.mjs check`, not `--quick`) before you push, and push only when it passes. Every Appendix B example and declared-file fixture must validate against its schema (D117).
 
 If a check cannot run in your environment, say so plainly. Do not claim it passed.
 
