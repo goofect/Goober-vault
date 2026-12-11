@@ -20,6 +20,7 @@ pub mod note;
 pub mod ops;
 pub mod predicates;
 pub mod query;
+pub mod rules;
 pub mod search;
 pub mod session;
 pub mod source_offset;
