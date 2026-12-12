@@ -78,6 +78,14 @@ export const commands: Command[] = [
       if (e) void trash(e.path);
     },
   },
+  {
+    id: "layout.edit",
+    title: "Edit workspace layout",
+    run: () => {
+      const layoutId = state.activeLayoutId;
+      if (layoutId) window.dispatchEvent(new CustomEvent("workspace:layout-edit", { detail: { layoutId } }));
+    },
+  },
   { id: "import-vault", title: "Import a vault into a new folder", run: () => void importVault() },
   { id: "export-obsidian", title: "Export notes for Obsidian", run: () => void exportObsidian() },
   { id: "backup-workspace", title: "Back up this vault's app data", run: () => void backupWorkspace() },
@@ -93,6 +101,9 @@ export const commands: Command[] = [
 export function commandsForCurrentWorkspace(): Command[] {
   const layoutId = state.activeLayoutId;
   const document = state.layoutRegistry?.layouts.find((layout) => layout.spec.id === layoutId);
+  const baseCommands = layoutId && document
+    ? commands
+    : commands.filter((command) => command.id !== "layout.edit");
   const dockCommands: Command[] = (layoutId ? document?.spec.docks ?? [] : []).map((dock) => ({
     id: `dock.toggle.${dock.id}`,
     title: `Toggle dock: ${dock.id}`,
@@ -100,7 +111,7 @@ export function commandsForCurrentWorkspace(): Command[] {
       detail: { layoutId, dockId: dock.id },
     })),
   }));
-  return [...commands, ...dockCommands];
+  return [...baseCommands, ...dockCommands];
 }
 
 type ResolvedKeyBinding = { chord: string; command: Command; when: string | null };

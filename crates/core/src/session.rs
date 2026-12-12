@@ -3007,6 +3007,21 @@ impl VaultSession {
         Ok(saved)
     }
 
+    /// Parses a layout editor's JSON text without losing duplicate-key errors, then saves
+    /// through the same revision-checked writer as structured layout changes.
+    pub fn save_layout_text(
+        &self,
+        request: crate::layouts::LayoutSaveTextRequest,
+    ) -> Result<crate::layouts::LayoutDocument> {
+        let parsed = crate::layouts::parse_layout(request.raw_json.as_bytes(), &request.id)
+            .map_err(Error::InvalidQuery)?;
+        self.save_layout(crate::layouts::LayoutSaveRequest {
+            id: request.id,
+            raw: parsed.raw,
+            expected_hash: request.expected_hash,
+        })
+    }
+
     pub fn read_saved_view(&self, id: &str) -> Result<crate::views::SavedViewDocument> {
         let path = crate::views::SavedViewSpec::path_in(&self.shared.root, id)
             .map_err(Error::InvalidQuery)?;
@@ -5709,6 +5724,38 @@ mod tests {
         });
         assert!(matches!(stale, Err(Error::StalePlan(_))));
         assert_eq!(fs::read(path).unwrap(), bytes_before_stale_write);
+    }
+
+    #[test]
+    fn layout_text_save_rejects_duplicate_keys_and_preserves_unknown_members() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "item\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let raw_json = r#"{
+          "format": 1,
+          "id": "Alpha",
+          "root": { "id": "root", "type": "tabs", "panels": [] },
+          "future_member": { "keep": true }
+        }"#;
+        let saved = session
+            .save_layout_text(crate::layouts::LayoutSaveTextRequest {
+                id: "Alpha".into(),
+                raw_json: raw_json.into(),
+                expected_hash: None,
+            })
+            .unwrap();
+        assert_eq!(saved.raw["future_member"]["keep"], true);
+
+        let path = dir.path().join(".notes-app/layouts/Alpha.json");
+        let before_duplicate = fs::read(&path).unwrap();
+        let duplicate = r#"{"format":1,"id":"Alpha","root":{"id":"root","type":"tabs","panels":[]},"root":{"id":"other","type":"tabs","panels":[]}}"#;
+        let error = session.save_layout_text(crate::layouts::LayoutSaveTextRequest {
+            id: "Alpha".into(),
+            raw_json: duplicate.into(),
+            expected_hash: Some(saved.hash),
+        });
+        assert!(matches!(error, Err(Error::InvalidQuery(_))));
+        assert_eq!(fs::read(path).unwrap(), before_duplicate);
     }
 
     #[test]
