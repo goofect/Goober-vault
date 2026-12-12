@@ -854,6 +854,18 @@ async fn layout_save(
 }
 
 #[tauri::command]
+async fn layout_save_text(
+    request: notes_core::layouts::LayoutSaveTextRequest,
+    generation: u64,
+    state: State<'_, AppState>,
+) -> HostResult<notes_core::layouts::LayoutDocument> {
+    let active = state.active_vault()?;
+    require_current_generation(active.generation, generation)?;
+    let session = active.session;
+    Ok(spawn_blocking(move || session.save_layout_text(request)).await??)
+}
+
+#[tauri::command]
 async fn saved_view_read(
     id: String,
     state: State<'_, AppState>,
@@ -1991,6 +2003,7 @@ pub fn run(started: Instant) {
             layouts_list,
             keymap_read,
             layout_save,
+            layout_save_text,
             saved_views_list,
             saved_view_read,
             saved_view_validate,
