@@ -289,6 +289,23 @@ fn identity_candidates_from_events(events: &[CatalogEvent]) -> HashMap<String, B
                         .insert(event.entity.clone());
                 }
             }
+            "device.register" => {
+                if let Some(reconciliation) = event.payload.get("identity_reconciliation")
+                    && let Some(items) = reconciliation.get("identities").and_then(Value::as_array)
+                {
+                    for item in items {
+                        if let (Some(fingerprint), Some(id)) = (
+                            item.get("fingerprint"),
+                            item.get("block_id").and_then(Value::as_str),
+                        ) {
+                            identities
+                                .entry(fingerprint.to_string())
+                                .or_default()
+                                .insert(id.to_string());
+                        }
+                    }
+                }
+            }
             "identity.transition" => {
                 if let Some(transitions) =
                     event.payload.get("transitions").and_then(Value::as_array)
@@ -338,9 +355,26 @@ fn identity_candidates_from_events(events: &[CatalogEvent]) -> HashMap<String, B
 
 fn alias_map_from_events(events: &[CatalogEvent]) -> HashMap<String, String> {
     let mut aliases = HashMap::new();
-    for event in events.iter().filter(|event| event.kind == "alias.add") {
-        if let Some(canonical) = event.payload.get("canonical_id").and_then(Value::as_str) {
-            aliases.insert(event.entity.clone(), canonical.to_string());
+    for event in events {
+        if event.kind == "alias.add" {
+            if let Some(canonical) = event.payload.get("canonical_id").and_then(Value::as_str) {
+                aliases.insert(event.entity.clone(), canonical.to_string());
+            }
+        } else if event.kind == "device.register"
+            && let Some(items) = event
+                .payload
+                .get("identity_reconciliation")
+                .and_then(|batch| batch.get("aliases"))
+                .and_then(Value::as_array)
+        {
+            for item in items {
+                if let (Some(alias), Some(canonical)) = (
+                    item.get("alias_id").and_then(Value::as_str),
+                    item.get("canonical_id").and_then(Value::as_str),
+                ) {
+                    aliases.insert(alias.to_string(), canonical.to_string());
+                }
+            }
         }
     }
     aliases
@@ -1122,6 +1156,217 @@ fn last_local_counter(events: &[CatalogEvent], device_id: &str) -> u64 {
         .unwrap_or(0)
 }
 
+fn write_restore_report(state_path: &Path, events: &[CatalogEvent]) -> Result<()> {
+    if events.is_empty() {
+        return Ok(());
+    }
+    let parent = state_path
+        .parent()
+        .ok_or_else(|| Error::Catalog("local device state path has no parent directory".into()))?;
+    let bytes =
+        serde_json::to_vec_pretty(events).map_err(|error| Error::Catalog(error.to_string()))?;
+    let digest = blake3::hash(&bytes).to_hex();
+    let path = parent.join(format!("restore-{digest}.json"));
+    match write_new_atomic(&path, &bytes) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            let metadata = fs::symlink_metadata(&path).map_err(|e| io_error(&path, e))?;
+            if metadata.file_type().is_symlink() || !metadata.is_file() {
+                return Err(Error::Catalog(format!(
+                    "local conflict report {} is not a regular file",
+                    path.display()
+                )));
+            }
+            let existing = fs::read(&path).map_err(|e| io_error(&path, e))?;
+            if existing == bytes {
+                Ok(())
+            } else {
+                Err(Error::Catalog(format!(
+                    "local conflict report {} has different contents",
+                    path.display()
+                )))
+            }
+        }
+        Err(error) => Err(io_error(&path, error)),
+    }
+}
+
+fn portable_anchor_is_authored(
+    vault: &crate::vault::Vault,
+    fingerprint: &BlockFingerprint,
+) -> Result<bool> {
+    let mut paths = Vec::<(String, bool)>::new();
+    let source_note_exists = if let Ok(entry) = vault.lookup(&fingerprint.path)
+        && entry.kind == crate::vault::EntryKind::Note
+    {
+        paths.push((entry.path.clone(), true));
+        true
+    } else {
+        false
+    };
+    if !source_note_exists {
+        paths.extend(vault.notes().map(|entry| (entry.path.clone(), false)));
+    }
+    if paths.is_empty() {
+        return Ok(false);
+    }
+
+    for (path, source_path) in paths {
+        let (file, lossy) = match vault.read_note_lossy(&path) {
+            Ok(read) => read,
+            Err(error) if source_path => return Err(error),
+            Err(_) => continue,
+        };
+        if lossy {
+            if source_path {
+                return Err(Error::Catalog(format!(
+                    "cannot reconcile an authored anchor in invalid UTF-8 note {path}"
+                )));
+            }
+            continue;
+        }
+        let Some(source) = file.text() else {
+            continue;
+        };
+        let analysis = crate::markdown::analyze(source);
+        let collision_limit = analysis.blocks.len().min(u32::MAX as usize) as u32;
+        let anchors = analysis
+            .blocks
+            .iter()
+            .filter(|block| block.anchor_status == Some(crate::markdown::AnchorStatus::Primary))
+            .filter_map(|block| block.anchor.as_deref())
+            .collect::<HashSet<_>>();
+        for collision in 0..=collision_limit {
+            if anchors.contains(crate::metadata::portable_anchor(fingerprint, collision)?.as_str())
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn anchored_identity_reconciliation(
+    vault_root: &Path,
+    unpublished: &[CatalogEvent],
+    published_events: &[CatalogEvent],
+) -> Result<Option<Value>> {
+    if !unpublished.iter().any(|event| {
+        matches!(
+            event.kind.as_str(),
+            "identity.mint" | "checkpoint.identities"
+        )
+    }) {
+        return Ok(None);
+    }
+    let vault = crate::vault::Vault::open(vault_root)?;
+    let mut checked_fingerprints = HashMap::<String, bool>::new();
+    let mut identities = BTreeMap::<(String, String), Value>::new();
+    let mut identity_ids = BTreeSet::<String>::new();
+    let mut source_events = BTreeSet::<(String, u64)>::new();
+
+    for event in unpublished.iter().filter(|event| {
+        matches!(
+            event.kind.as_str(),
+            "identity.mint" | "checkpoint.identities"
+        )
+    }) {
+        let Some(items) = event.payload.get("identities").and_then(Value::as_array) else {
+            continue;
+        };
+        let mut found = false;
+        for item in items {
+            let (Some(id), Some(fingerprint_value)) = (
+                item.get("block_id").and_then(Value::as_str),
+                item.get("fingerprint"),
+            ) else {
+                continue;
+            };
+            let fingerprint: BlockFingerprint =
+                serde_json::from_value(fingerprint_value.clone())
+                    .map_err(|error| Error::Catalog(error.to_string()))?;
+            let key = fingerprint.key()?;
+            let anchored = if let Some(anchored) = checked_fingerprints.get(&key) {
+                *anchored
+            } else {
+                let anchored = portable_anchor_is_authored(&vault, &fingerprint)?;
+                checked_fingerprints.insert(key.clone(), anchored);
+                anchored
+            };
+            if !anchored {
+                continue;
+            }
+            identities.insert((key, id.to_string()), item.clone());
+            identity_ids.insert(id.to_string());
+            identity_ids.insert(Catalog::provisional_id(&fingerprint)?);
+            found = true;
+        }
+        if found {
+            source_events.insert((event.device_id.clone(), event.sequence));
+        }
+    }
+
+    if identities.is_empty() {
+        return Ok(None);
+    }
+
+    let mut aliases = BTreeMap::<String, String>::new();
+    loop {
+        let mut added_id = false;
+        for event in unpublished.iter().filter(|event| event.kind == "alias.add") {
+            let Some(canonical) = event.payload.get("canonical_id").and_then(Value::as_str) else {
+                continue;
+            };
+            if identity_ids.contains(&event.entity) || identity_ids.contains(canonical) {
+                if aliases
+                    .insert(event.entity.clone(), canonical.to_string())
+                    .is_none()
+                {
+                    source_events.insert((event.device_id.clone(), event.sequence));
+                }
+                added_id |= identity_ids.insert(event.entity.clone());
+                added_id |= identity_ids.insert(canonical.to_string());
+            }
+        }
+        if !added_id {
+            break;
+        }
+    }
+
+    let existing_identities = identity_candidates_from_events(published_events);
+    let selected_fingerprints = identities
+        .keys()
+        .map(|(fingerprint, _)| fingerprint.clone())
+        .collect::<BTreeSet<_>>();
+    for fingerprint in selected_fingerprints {
+        let Some(candidates) = existing_identities.get(&fingerprint) else {
+            continue;
+        };
+        if candidates.len() != 1 {
+            continue;
+        }
+        let canonical = candidates.first().unwrap();
+        for (key, id) in identities.keys().filter(|(key, _)| key == &fingerprint) {
+            let _ = key;
+            if id != canonical {
+                aliases.insert(id.clone(), canonical.clone());
+            }
+        }
+    }
+
+    Ok(Some(serde_json::json!({
+        "source_events": source_events
+            .into_iter()
+            .map(|(device_id, sequence)| serde_json::json!({"device_id":device_id,"sequence":sequence}))
+            .collect::<Vec<_>>(),
+        "identities": identities.into_values().collect::<Vec<_>>(),
+        "aliases": aliases
+            .into_iter()
+            .map(|(alias_id, canonical_id)| serde_json::json!({"alias_id":alias_id,"canonical_id":canonical_id}))
+            .collect::<Vec<_>>()
+    })))
+}
+
 impl Catalog {
     fn from_read(
         vault_root: &Path,
@@ -1224,6 +1469,43 @@ impl Catalog {
             .events
             .iter()
             .any(|event| event.kind == "device.retire" && event.entity == state.device_id);
+        let restored_registration = read.events.iter().find(|event| {
+            event.kind == "device.register"
+                && event.payload.get("restored_from").and_then(Value::as_str)
+                    == Some(state.device_id.as_str())
+        });
+        if (retired || local_sequence > state.last_sequence)
+            && let Some(registration) = restored_registration
+        {
+            let old_device = state.device_id.clone();
+            let new_device = registration.device_id.clone();
+            state = DeviceState {
+                last_sequence: read
+                    .vector_clock
+                    .get(&new_device)
+                    .copied()
+                    .unwrap_or_default(),
+                local_counter: last_local_counter(&read.events, &new_device),
+                device_id: new_device,
+            };
+            replace_file(
+                state_path,
+                &serde_json::to_vec(&state).map_err(|error| Error::Catalog(error.to_string()))?,
+            )
+            .map_err(|error| io_error(state_path, error))?;
+            let catalog = Self::from_read(vault_root, state_path, state, read, operation.clone());
+            if !retired {
+                catalog.append(
+                    "device.retire",
+                    &old_device,
+                    serde_json::json!({
+                        "reason":"device state restored from backup",
+                        "last_sequence": local_sequence
+                    }),
+                )?;
+            }
+            return Ok(catalog);
+        }
         if retired || local_sequence > state.last_sequence {
             // A single event can be ahead when a process stopped after the immutable event
             // reached disk but before its local counter file was replaced. Repair that
@@ -1251,15 +1533,9 @@ impl Catalog {
                         .filter(|event| event.device_id == old_device)
                         .cloned(),
                 );
-                if !unpublished.is_empty() {
-                    let report_dir =
-                        ensure_vault_dir(vault_root, &Path::new(CATALOG_DIR).join("conflicts"))?;
-                    let report_path =
-                        report_dir.join(format!("restore-{}.json", uuid::Uuid::new_v4()));
-                    let bytes = serde_json::to_vec_pretty(&unpublished)
-                        .map_err(|e| Error::Catalog(e.to_string()))?;
-                    write_new(&report_path, &bytes).map_err(|e| io_error(&report_path, e))?;
-                }
+                write_restore_report(state_path, &unpublished)?;
+                let identity_reconciliation =
+                    anchored_identity_reconciliation(vault_root, &unpublished, &read.events)?;
                 state = DeviceState {
                     device_id: uuid::Uuid::new_v4().to_string(),
                     last_sequence: 0,
@@ -1267,12 +1543,11 @@ impl Catalog {
                 };
                 let catalog =
                     Self::from_read(vault_root, state_path, state, read, operation.clone());
-                catalog.persist_state()?;
-                catalog.append(
-                    "device.register",
-                    &catalog.device_id(),
-                    serde_json::json!({"restored_from": old_device}),
-                )?;
+                let mut registration = serde_json::json!({"restored_from": old_device});
+                if let Some(reconciliation) = identity_reconciliation {
+                    registration["identity_reconciliation"] = reconciliation;
+                }
+                catalog.append("device.register", &catalog.device_id(), registration)?;
                 catalog.append(
                     "device.retire",
                     &old_device,
@@ -1281,6 +1556,9 @@ impl Catalog {
                         "last_sequence": local_sequence
                     }),
                 )?;
+                let events = catalog.events.lock().unwrap().clone();
+                *catalog.identities.lock().unwrap() = identity_map_from_events(&events);
+                *catalog.ambiguous_identities.lock().unwrap() = ambiguous_identity_keys(&events);
                 return Ok(catalog);
             }
         }
@@ -3858,13 +4136,14 @@ mod tests {
             .count()
     }
 
-    fn conflict_reports(vault: &Path) -> Vec<Vec<CatalogEvent>> {
-        let dir = vault.join(CATALOG_DIR).join("conflicts");
-        let Ok(entries) = fs::read_dir(dir) else {
+    fn conflict_reports(local_data: &Path) -> Vec<Vec<CatalogEvent>> {
+        let Ok(entries) = fs::read_dir(local_data) else {
             return Vec::new();
         };
         entries
-            .map(|entry| serde_json::from_slice(&fs::read(entry.unwrap().path()).unwrap()).unwrap())
+            .filter_map(std::result::Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("restore-"))
+            .map(|entry| serde_json::from_slice(&fs::read(entry.path()).unwrap()).unwrap())
             .collect()
     }
 
@@ -3939,7 +4218,7 @@ mod tests {
             Some(Value::from(3)),
             "events that were already published stay applied"
         );
-        let reports = conflict_reports(vault.path());
+        let reports = conflict_reports(local.path());
         assert_eq!(reports.len(), 1);
         assert_eq!(reports[0].len(), 2, "the events the backup did not know");
 
@@ -3978,11 +4257,153 @@ mod tests {
         let returned = Catalog::open(vault.path(), &local_b.path().join("device.json")).unwrap();
         assert_ne!(returned.device_id(), b_id);
         assert_eq!(returned.app_property("note", "two").value, None);
-        let reports = conflict_reports(vault.path());
+        let reports = conflict_reports(local_b.path());
         assert_eq!(reports.len(), 1);
         assert_eq!(reports[0].len(), 1);
         assert_eq!(reports[0][0].device_id, b_id);
         assert_eq!(reports[0][0].payload["properties"][0]["key"], "two");
+    }
+
+    fn retired_device_anchor_case(reindexed_elsewhere: bool, renamed: bool) {
+        let old_vault = tempfile::tempdir().unwrap();
+        let remote_vault = tempfile::tempdir().unwrap();
+        let local_old = tempfile::tempdir().unwrap();
+        let local_remote = tempfile::tempdir().unwrap();
+
+        let source = "Alpha entry.\n";
+        let analysis = crate::markdown::analyze(source);
+        let fingerprint =
+            crate::metadata::block_fingerprints("Alpha.md", source, &analysis)[0].clone();
+        let anchor = crate::metadata::portable_anchor(&fingerprint, 0).unwrap();
+        let anchor_path = if renamed { "Charlie.md" } else { "Alpha.md" };
+        fs::write(
+            old_vault.path().join(anchor_path),
+            format!("Alpha entry. ^{anchor}\n"),
+        )
+        .unwrap();
+        fs::write(old_vault.path().join("Bravo.md"), "Bravo entry.\n").unwrap();
+
+        let old_state_path = local_old.path().join("device.json");
+        let old = Catalog::open(old_vault.path(), &old_state_path).unwrap();
+        let old_id = old.device_id();
+        old.set_app_property("Alpha", "status", Value::from("Alpha"), &[])
+            .unwrap();
+
+        copy_tree(
+            &old_vault.path().join(CATALOG_DIR),
+            &remote_vault.path().join(CATALOG_DIR),
+        );
+        fs::copy(
+            old_vault.path().join(anchor_path),
+            remote_vault.path().join(anchor_path),
+        )
+        .unwrap();
+        fs::copy(
+            old_vault.path().join("Bravo.md"),
+            remote_vault.path().join("Bravo.md"),
+        )
+        .unwrap();
+
+        let remote = Catalog::open(
+            remote_vault.path(),
+            &local_remote.path().join("device.json"),
+        )
+        .unwrap();
+        let existing_id = if reindexed_elsewhere {
+            let id = remote.mint_identity(&fingerprint).unwrap();
+            remote
+                .add_alias(&Catalog::provisional_id(&fingerprint).unwrap(), &id)
+                .unwrap();
+            Some(id)
+        } else {
+            None
+        };
+        remote.retire_device(&old_id, true).unwrap();
+
+        // The retired device wrote these events while offline. The remote view has only
+        // its registration, retirement record, and (optionally) a competing identity.
+        let old_identity = old.mint_identity(&fingerprint).unwrap();
+        let provisional = Catalog::provisional_id(&fingerprint).unwrap();
+        old.add_alias(&provisional, &old_identity).unwrap();
+        let unanchored_source = "Bravo entry.\n";
+        let unanchored_analysis = crate::markdown::analyze(unanchored_source);
+        let unanchored_fingerprint = crate::metadata::block_fingerprints(
+            "Bravo.md",
+            unanchored_source,
+            &unanchored_analysis,
+        )[0]
+        .clone();
+        let unanchored_identity = old.mint_identity(&unanchored_fingerprint).unwrap();
+        let stale_state = fs::read(&old_state_path).unwrap();
+
+        copy_tree(
+            &remote_vault.path().join(CATALOG_DIR),
+            &old_vault.path().join(CATALOG_DIR),
+        );
+        drop(remote);
+        drop(old);
+
+        let returned = Catalog::open(old_vault.path(), &old_state_path).unwrap();
+        let expected = existing_id.as_deref().unwrap_or(&old_identity);
+        assert_eq!(
+            returned.identity_for(&fingerprint).unwrap().as_deref(),
+            Some(expected)
+        );
+        assert_eq!(returned.resolve_identity(&provisional).unwrap(), expected);
+        assert_ne!(
+            returned.mint_identity(&unanchored_fingerprint).unwrap(),
+            unanchored_identity,
+            "unanchored unpublished identities remain only in the local report"
+        );
+        let restored_id = returned.device_id();
+        drop(returned);
+
+        // A crash after the reconciliation registration reached the synced catalog but
+        // before local device state was replaced must reuse that registration on retry.
+        fs::write(&old_state_path, stale_state).unwrap();
+        let retried = Catalog::open(old_vault.path(), &old_state_path).unwrap();
+        assert_eq!(retried.device_id(), restored_id);
+        assert_eq!(
+            retried
+                .events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|event| {
+                    event.kind == "device.register"
+                        && event.payload.get("restored_from").and_then(Value::as_str)
+                            == Some(old_id.as_str())
+                })
+                .count(),
+            1
+        );
+
+        let reports = conflict_reports(local_old.path());
+        assert_eq!(reports.len(), 1);
+        assert!(reports[0].iter().any(|event| event.kind == "identity.mint"));
+        assert!(reports[0].iter().any(|event| event.kind == "alias.add"));
+        assert!(
+            !old_vault
+                .path()
+                .join(CATALOG_DIR)
+                .join("conflicts")
+                .exists()
+        );
+    }
+
+    #[test]
+    fn retired_device_reemits_anchored_identity_and_alias_history_to_local_report() {
+        retired_device_anchor_case(false, false);
+    }
+
+    #[test]
+    fn retired_device_aliases_reemitted_identity_to_an_existing_identity() {
+        retired_device_anchor_case(true, false);
+    }
+
+    #[test]
+    fn retired_device_reconciles_anchored_history_after_a_note_rename() {
+        retired_device_anchor_case(false, true);
     }
 
     #[test]
