@@ -1,11 +1,44 @@
-import { createSignal, onCleanup, onMount, Show } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, onMount, Show, type Accessor } from "solid-js";
 import { errorText, host, type LayoutDocument } from "../../host";
 import { setState, state } from "../../state/vault";
+import { layoutOutline, type LayoutOutlineNode } from "./layoutTree";
 
 type LayoutEditRequest = { layoutId?: unknown };
 
 function formatJson(value: unknown): string {
   return JSON.stringify(value, null, 2) ?? "{}";
+}
+
+function hasOutlineKey(nodes: readonly LayoutOutlineNode[], key: string): boolean {
+  return nodes.some((node) => node.key === key || hasOutlineKey(node.children, key));
+}
+
+function LayoutOutlineList(props: {
+  nodes: readonly LayoutOutlineNode[];
+  selectedKey: Accessor<string>;
+  select: (key: string) => void;
+}) {
+  return (
+    <ul class="layout-editor-tree">
+      <For each={props.nodes}>
+        {(node) => (
+          <li>
+            <button
+              type="button"
+              class="layout-editor-tree-item"
+              aria-current={props.selectedKey() === node.key ? "true" : undefined}
+              onClick={() => props.select(node.key)}
+            >
+              {node.label}
+            </button>
+            <Show when={node.children.length > 0}>
+              <LayoutOutlineList nodes={node.children} selectedKey={props.selectedKey} select={props.select} />
+            </Show>
+          </li>
+        )}
+      </For>
+    </ul>
+  );
 }
 
 export function LayoutEditor() {
@@ -15,8 +48,21 @@ export function LayoutEditor() {
   let openedForVault: string | null = null;
   const [layout, setLayout] = createSignal<LayoutDocument | null>(null);
   const [text, setText] = createSignal("");
+  const [selectedNode, setSelectedNode] = createSignal("root");
   const [message, setMessage] = createSignal("");
   const [saving, setSaving] = createSignal(false);
+  const outline = createMemo(() => {
+    try {
+      return layoutOutline(JSON.parse(text()));
+    } catch {
+      return [];
+    }
+  });
+  const selectedOutlineKey = createMemo(() => {
+    const selected = selectedNode();
+    const nodes = outline();
+    return hasOutlineKey(nodes, selected) ? selected : nodes[0]?.key ?? "";
+  });
 
   const open = (event: Event) => {
     const layoutId = (event as CustomEvent<LayoutEditRequest>).detail?.layoutId;
@@ -30,6 +76,7 @@ export function LayoutEditor() {
     openedForVault = state.vaultKey;
     setLayout(layoutDocument);
     setText(formatJson(layoutDocument.raw));
+    setSelectedNode("root");
     setMessage(layoutDocument.read_only ? "This layout uses a newer format and is read-only." : "");
     dialog.showModal();
     editor.focus();
@@ -97,17 +144,31 @@ export function LayoutEditor() {
         {(current) => (
           <>
             <h2 id="layout-editor-title">Edit layout: {current().spec.name || current().spec.id}</h2>
-            <label for="layout-editor-json">Layout JSON</label>
-            <textarea
-              id="layout-editor-json"
-              spellcheck={false}
-              aria-describedby="layout-editor-message"
-              value={text()}
-              readOnly={current().read_only || state.readOnly}
-              onInput={(event) => setText(event.currentTarget.value)}
-              ref={editor}
-            />
-            <p id="layout-editor-message" class="layout-editor-message" role="status">{message()}</p>
+            <div class="layout-editor-body">
+              <nav class="layout-editor-outline" aria-label="Layout structure">
+                <h3>Structure</h3>
+                <Show when={outline().length > 0} fallback={<p>Structure appears when the JSON is valid.</p>}>
+                  <LayoutOutlineList
+                    nodes={outline()}
+                    selectedKey={selectedOutlineKey}
+                    select={(key) => setSelectedNode(key)}
+                  />
+                </Show>
+              </nav>
+              <div class="layout-editor-json-column">
+                <label for="layout-editor-json">Layout JSON</label>
+                <textarea
+                  id="layout-editor-json"
+                  spellcheck={false}
+                  aria-describedby="layout-editor-message"
+                  value={text()}
+                  readOnly={current().read_only || state.readOnly}
+                  onInput={(event) => setText(event.currentTarget.value)}
+                  ref={editor}
+                />
+                <p id="layout-editor-message" class="layout-editor-message" role="status">{message()}</p>
+              </div>
+            </div>
             <div class="layout-editor-actions">
               <button type="button" onClick={() => dialog.close()}>Cancel</button>
               <button

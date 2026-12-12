@@ -32,7 +32,15 @@ const layout = (): LayoutDocument => ({
     format: 1,
     id: "layout-main",
     name: "Alpha",
-    root: { id: "root", type: "tabs", panels: [] },
+    root: {
+      id: "root",
+      type: "split",
+      direction: "row",
+      children: [{
+        weight: 1,
+        node: { id: "group", type: "tabs", panels: [{ id: "item", name: "Alpha", kind: "list" }] },
+      }],
+    },
     future_member: { keep: true },
   },
 });
@@ -99,6 +107,21 @@ describe("layout JSON editor", () => {
     expect(document.activeElement).toBe(opener);
   });
 
+  it("shows a nested layout outline with keyboard-reachable selected entries", () => {
+    openEditor();
+    const rootButton = [...root.querySelectorAll<HTMLButtonElement>(".layout-editor-tree-item")]
+      .find((button) => button.textContent === "Root")!;
+    const panelButton = [...root.querySelectorAll<HTMLButtonElement>(".layout-editor-tree-item")]
+      .find((button) => button.textContent === "Alpha (list)")!;
+    expect(root.querySelector("nav[aria-label='Layout structure']")).not.toBeNull();
+    expect(rootButton.tabIndex).toBe(0);
+    expect(rootButton.getAttribute("aria-current")).toBe("true");
+    panelButton.focus();
+    panelButton.click();
+    expect(panelButton.getAttribute("aria-current")).toBe("true");
+    expect(rootButton.hasAttribute("aria-current")).toBe(false);
+  });
+
   it("keeps invalid JSON local and submits the original text with the read hash", async () => {
     openEditor();
     const textarea = root.querySelector<HTMLTextAreaElement>("textarea")!;
@@ -108,11 +131,17 @@ describe("layout JSON editor", () => {
     await vi.waitFor(() => expect(root.querySelector('[role="status"]')?.textContent).toContain("valid JSON"));
     expect(hostMock.layoutSaveText).not.toHaveBeenCalled();
 
-    const rawJson = JSON.stringify({ format: 1, id: "layout-main", root: { id: "root", type: "tabs", panels: [] }, future_member: { keep: true } }, null, 2);
+    const rawJson = JSON.stringify({
+      format: 1,
+      id: "layout-main",
+      root: { id: "root", type: "tabs", panels: [{ id: "entry", name: "Bravo", kind: "table", source: "focus", scope: "follows_focus" }] },
+      future_member: { keep: true },
+    }, null, 2);
     const saved = { ...layout(), hash: "hash-after", raw: JSON.parse(rawJson) };
     hostMock.layoutSaveText.mockResolvedValue(saved);
     textarea.value = rawJson;
     textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    expect([...root.querySelectorAll<HTMLButtonElement>(".layout-editor-tree-item")].some((button) => button.textContent === "Bravo (table)")).toBe(true);
     root.querySelector<HTMLButtonElement>(".layout-editor-actions button:last-child")!.click();
     await vi.waitFor(() => expect(hostMock.layoutSaveText).toHaveBeenCalledOnce());
     expect(hostMock.layoutSaveText).toHaveBeenCalledWith({ id: "layout-main", raw_json: rawJson, expected_hash: "hash-before" });
