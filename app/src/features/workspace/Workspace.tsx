@@ -17,7 +17,7 @@ import { panelStateHashes, projectLayoutAreas, type DockAreaProjection } from ".
 import { captureLayoutWeights } from "./layoutWeights";
 import { captureLayoutPanelMoves, capturePanelMoveAcrossAreas, layoutMoveTargets } from "./layoutMovement";
 import { attachWorkspaceTransitionRoot } from "./workspaceTransition";
-import { acceptsPanelDrop, draggedPanelId, setPanelDragPayload } from "./workspaceDnd";
+import { acceptsPanelDrop, createPanelGroupDragGhost, draggedPanelId, setPanelDragPayload } from "./workspaceDnd";
 
 const FILE_TREE_PANEL = "fallback-file-tree";
 const NOTE_PANEL = "fallback-note";
@@ -875,6 +875,7 @@ export function Workspace() {
       proportionalLayout: true,
       theme,
       createComponent: createComponentFor("root"),
+      createGroupDragGhostComponent: createPanelGroupDragGhost,
     });
     registerAreaApi("root", dock);
     const files = dock.addPanel({
