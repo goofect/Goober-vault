@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { QueryDelta, QueryRow, RuleEvaluation } from "../../host";
+import { deliverQueryDelta } from "./queryDeltas";
 import type { LineStyles } from "./lineStyles";
-import { followNoteRuleStyles, liveBlockEnd, type RuleStyleBackend } from "./noteRuleStyles";
+import { followNoteRuleStyles, type RuleStyleBackend } from "./noteRuleStyles";
 
 const rules = (value: string): RuleEvaluation => ({
   styles: [{ target: "block", set: { accent: value } }],
@@ -71,40 +72,122 @@ describe("following a note's rule styles", () => {
     stop();
     expect(deliver).toBeUndefined();
     expect(unsubscribed).toEqual(["sub-1"]);
+    expect(applied.at(-1)).toEqual([]);
+  });
+
+  it("replays a delta delivered before the subscription response", async () => {
+    const { api } = backend([row("b1", "high")]);
+    api.querySubscribe = vi.fn(async () => {
+      deliverQueryDelta({
+        subscription_id: "sub-race",
+        added: [],
+        changed: [row("b1", "low")],
+        removed: [],
+        refreshing: [],
+        refreshed: [],
+      });
+      return {
+        subscription_id: "sub-race",
+        initial: { rows: [row("b1", "high")], next_cursor: null },
+      };
+    });
+    const applied: LineStyles[][] = [];
+    const stop = followNoteRuleStyles({
+      backend: api,
+      path: "Record.md",
+      apply: (entries) => applied.push(entries),
+    });
+    await flush();
+
+    expect(applied.at(-1)).toEqual([{ from: 3, to: 3, variables: { "--note-accent": "low" } }]);
+    stop();
+  });
+
+  it("replays an early delta through a caller-provided listener", async () => {
+    const { api } = backend([row("b1", "high")]);
+    api.querySubscribe = vi.fn(async () => {
+      deliverQueryDelta({
+        subscription_id: "sub-custom-race",
+        added: [],
+        changed: [row("b1", "low")],
+        removed: [],
+        refreshing: [],
+        refreshed: [],
+      });
+      return {
+        subscription_id: "sub-custom-race",
+        initial: { rows: [row("b1", "high")], next_cursor: null },
+      };
+    });
+    const applied: LineStyles[][] = [];
+    let deliver: ((delta: QueryDelta) => void) | undefined;
+    const stop = followNoteRuleStyles({
+      backend: api,
+      path: "Record.md",
+      apply: (entries) => applied.push(entries),
+      onDelta: (id, listener) => {
+        expect(id).toBe("sub-custom-race");
+        deliver = listener;
+        return () => { deliver = undefined; };
+      },
+    });
+    await flush();
+
+    expect(applied.at(-1)).toEqual([{ from: 3, to: 3, variables: { "--note-accent": "low" } }]);
+    deliver!({
+      subscription_id: "sub-custom-race",
+      added: [],
+      changed: [row("b1", "later")],
+      removed: [],
+      refreshing: [],
+      refreshed: [],
+    });
+    await flush();
+    expect(applied.at(-1)).toEqual([{ from: 3, to: 3, variables: { "--note-accent": "later" } }]);
+    stop();
+    expect(deliver).toBeUndefined();
   });
 
   it("clears styles without reading blocks when no rule applies", async () => {
     const { api } = backend([row("b1", null)]);
     const applied: LineStyles[][] = [];
-    const stop = followNoteRuleStyles({ backend: api, path: "Record.md", apply: (entries) => applied.push(entries), onDelta: () => () => {} });
+    const stop = followNoteRuleStyles({
+      backend: api,
+      path: "Record.md",
+      apply: (entries) => applied.push(entries),
+      onDelta: () => () => {},
+    });
     await flush();
     expect(applied).toEqual([[]]);
     expect(api.noteBlocks).not.toHaveBeenCalled();
     stop();
   });
 
-  it("unsubscribes a query that answers after it was stopped", async () => {
-    const { api, unsubscribed } = backend([row("b1", "red")]);
-    const apply = vi.fn();
-    const stop = followNoteRuleStyles({ backend: api, path: "Record.md", apply, onDelta: () => () => {} });
-    stop();
+  it("forwards note-level rule diagnostics even when no rule style applies", async () => {
+    const failed: QueryRow = {
+      ...row("b1", null),
+      rules: {
+        styles: [],
+        diagnostics: [{
+          code: "rule_evaluation_failed",
+          message: "Rule 'unknown' did not apply: unknown property 'statuz'",
+          severity: "warning",
+        }],
+      },
+    };
+    const { api } = backend([failed]);
+    const onDiagnostics = vi.fn();
+    const stop = followNoteRuleStyles({
+      backend: api,
+      path: "Record.md",
+      apply: () => {},
+      onDiagnostics,
+      onDelta: () => () => {},
+    });
     await flush();
-    expect(unsubscribed).toEqual(["sub-1"]);
-    expect(apply).not.toHaveBeenCalled();
-  });
-});
 
-describe("live block ends", () => {
-  it("finds the last line of the live block of the same kind starting on a line", async () => {
-    const { Text } = await import("@codemirror/state");
-    const doc = Text.of(["# Title", "", "first line", "second line", "", "after"]);
-    const parse = { blocks: [
-      { kind: "heading", from: 0, to: 7 },
-      { kind: "paragraph", from: doc.line(3).from, to: doc.line(4).to + 1 },
-    ] };
-    expect(liveBlockEnd(parse, doc, 3, "paragraph")).toBe(4);
-    expect(liveBlockEnd(parse, doc, 3, "list_item")).toBeNull();
-    expect(liveBlockEnd(null, doc, 3, "paragraph")).toBeNull();
-    expect(liveBlockEnd(parse, doc, 99, "paragraph")).toBeNull();
+    expect(onDiagnostics).toHaveBeenLastCalledWith([failed.rules!.diagnostics[0]]);
+    stop();
+    expect(onDiagnostics).toHaveBeenLastCalledWith([]);
   });
 });

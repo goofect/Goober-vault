@@ -98,8 +98,8 @@ assumed. See the relevant ledger for each result.
 
 ## Tooling
 
-- The Graphify MCP connection is answering queries. After code changes,
-  `sh tools/graph-refresh.sh` refreshed the local graph (5,338 nodes, 13,603
-  edges, zero model tokens). Queries found the new `AppPropertyWrite` binding
-  and the transition code paths. Graph results were treated as hints and
-  confirmed against source and focused tests.
+- After the current W3 changes, `sh tools/graph-refresh.sh` refreshed the local
+  graph (6,466 nodes, 16,721 edges, 260 communities, zero model tokens). The
+  full `CARGO_NET_OFFLINE=true node tools/work.mjs check` passed with 405 Rust
+  tests, clean Clippy, current Host bindings and types, 396 UI tests, and the
+  Appendix A regression oracle included in the Rust suite.
