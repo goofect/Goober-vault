@@ -36,7 +36,7 @@ type ReadyState = {
 
 type PanelState =
   | { status: "loading" }
-  | { status: "message"; text: string }
+  | { status: "message"; text: string; viewKind?: SavedViewKind }
   | { status: "error"; text: string }
   | ReadyState;
 
@@ -156,6 +156,12 @@ export function SavedViewPanel(props: {
   const [saving, setSaving] = createSignal(false);
   const [saveStatus, setSaveStatus] = createSignal<string | null>(null);
   const [controlError, setControlError] = createSignal<string | null>(null);
+  const panelViewKind = createMemo(() => {
+    const current = panelState();
+    if (current.status === "ready") return current.view.kind;
+    if (current.status === "message") return current.viewKind;
+    return undefined;
+  });
   const hasPanelPreferences = createMemo(() => {
     const preferences = props.getPanelPreferences?.();
     return preferences !== undefined && preferences !== null;
@@ -243,7 +249,7 @@ export function SavedViewPanel(props: {
           requestView = view;
         }
         if (!isRenderableView(view)) {
-          setPanelState({ status: "message", text: `The ${view.kind} view renderer is not available yet.` });
+          setPanelState({ status: "message", text: `The ${view.kind} view renderer is not available yet.`, viewKind: view.kind });
           return;
         }
         if (sourceNeedsReference(view.source)) {
@@ -659,5 +665,10 @@ export function SavedViewPanel(props: {
     );
   });
 
-  return <div class="saved-view-panel-host">{content()}</div>;
+  return (
+    <div
+      class="saved-view-panel-host"
+      data-view-kind={panelViewKind()}
+    >{content()}</div>
+  );
 }
