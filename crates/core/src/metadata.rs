@@ -518,9 +518,9 @@ pub fn extract_properties(source: &str, analysis: &Analysis, block_ids: &[String
                 .blocks
                 .iter()
                 .take(current.ordinal as usize)
-                .rev()
-                .find(|b| b.kind == "heading")
-            && heading.line_end + 2 >= current.line_start
+                .next_back()
+                .filter(|b| b.kind == "heading")
+            && heading.line_end.saturating_add(2) >= current.line_start
         {
             (scope_id, ordinal) = block_id(Some(heading), block_ids);
         }
@@ -5265,6 +5265,56 @@ mod tests {
                 .iter()
                 .any(|p| p.origin == PropertyOrigin::Span && p.key == "field_rank")
         );
+    }
+
+    #[test]
+    fn heading_property_paragraph_attachment_obeys_blank_and_block_boundaries() {
+        let cases = [
+            ("# Alpha\nstatus:: Alpha\nowner:: Bravo\n", true),
+            ("# Alpha\n\nstatus:: Alpha\nowner:: Bravo\n", true),
+            ("# Alpha\n\n\nstatus:: Alpha\n", false),
+            ("# Alpha\n---\nstatus:: Alpha\n", false),
+            ("# Alpha\n- item\n\nstatus:: Alpha\n", false),
+            ("# Alpha\nText\n\nstatus:: Alpha\n", false),
+        ];
+
+        for (source, attaches_to_heading) in cases {
+            let analysis = analyze(source);
+            let ids: Vec<_> = analysis
+                .blocks
+                .iter()
+                .map(|block| format!("block-{}", block.ordinal))
+                .collect();
+            let heading = analysis
+                .blocks
+                .iter()
+                .find(|block| block.kind == "heading")
+                .unwrap();
+            let property_offset = source.find("status::").unwrap();
+            let property_block = block_for_offset(&analysis, property_offset).unwrap();
+            let metadata = extract_properties(source, &analysis, &ids);
+            let expected_scope = if attaches_to_heading {
+                heading.ordinal
+            } else {
+                property_block.ordinal
+            };
+
+            let properties: Vec<_> = metadata
+                .properties
+                .iter()
+                .filter(|property| matches!(property.key.as_str(), "status" | "owner"))
+                .collect();
+            assert_eq!(
+                properties.len(),
+                if source.contains("owner::") { 2 } else { 1 }
+            );
+            assert!(
+                properties
+                    .iter()
+                    .all(|property| { property.block_ordinal == Some(expected_scope) }),
+                "unexpected property scope for {source:?}"
+            );
+        }
     }
 
     #[test]
