@@ -181,6 +181,16 @@ describe("QueryTable", () => {
     expect(parseFloat(canvas.style.height)).toBe(40_000);
   });
 
+  it("uses a finite fallback when the row-height token is unavailable", async () => {
+    document.documentElement.style.removeProperty("--row-height");
+    const rows = Array.from({ length: 1_000 }, (_, index) => row(index));
+    dispose = render(() => <QueryTable view={view} rows={rows} />, root);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const canvas = root.querySelector<HTMLElement>(".query-table-canvas")!;
+    expect(parseFloat(canvas.style.height)).toBe(28_000);
+  });
+
   it("opens the focused entry only on Enter and keeps an empty view explicit", async () => {
     const open = vi.fn();
     dispose = render(() => <QueryTable view={view} rows={[row(0)]} onOpenEntry={open} />, root);
