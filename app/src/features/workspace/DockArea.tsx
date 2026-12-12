@@ -43,7 +43,12 @@ export interface DockAreaProps {
   onSizeChange: (dockId: string, size: number) => void;
   onActivePanel: (dockId: string, groupId: string, panelId: string) => void;
   onDropPanel: (panelId: string, dockId: string, groupId: string) => void;
-  onChanged: (dockId: string, api: DockviewApi, cause: "resize" | "move") => void;
+  onChanged: (
+    dockId: string,
+    api: DockviewApi,
+    cause: "resize" | "move",
+    movedPanel?: { id: string; name: string; groupId: string },
+  ) => void;
   onDiagnostic: (message: string) => void;
 }
 
@@ -142,7 +147,11 @@ export function DockArea(props: DockAreaProps) {
     };
     const observer = new ResizeObserver(resize);
     observer.observe(hostElement);
-    const moveListener = dock.onDidMovePanel(() => props.onChanged(props.dock.id, dock, "move"));
+    const moveListener = dock.onDidMovePanel(({ panel, to }) => props.onChanged(props.dock.id, dock, "move", {
+      id: panel.id,
+      name: panel.title ?? panel.id,
+      groupId: to.id,
+    }));
     const layoutListener = dock.onDidLayoutChange((event) => {
       if (event.reasons.has("geometry")) props.onChanged(props.dock.id, dock, "resize");
     });

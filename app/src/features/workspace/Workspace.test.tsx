@@ -7,7 +7,7 @@ import { panelStateHash } from "./layoutProjection";
 
 const hostMock = vi.hoisted(() => ({ workspaceStateRead: vi.fn(), workspaceStateWrite: vi.fn(), layoutSave: vi.fn(), noteIdentityPath: vi.fn() }));
 const savedViewPanelMock = vi.hoisted(() => ({ capture: vi.fn() }));
-const dock = vi.hoisted(() => ({ createDockview: vi.fn(), resizeCallback: undefined as ResizeObserverCallback | undefined, layoutCallback: undefined as ((event: { reasons: ReadonlySet<string> }) => void) | undefined, activePanelCallback: undefined as ((event: { panel: { id: string; group: { id: string } } | undefined; origin: "user" | "api" }) => void) | undefined, moveCallback: undefined as (() => void) | undefined, api: undefined as any, componentFactory: undefined as unknown, containerSize: { width: 0, height: 0 }, workspaceElement: undefined as HTMLElement | undefined }));
+const dock = vi.hoisted(() => ({ createDockview: vi.fn(), resizeCallback: undefined as ResizeObserverCallback | undefined, layoutCallback: undefined as ((event: { reasons: ReadonlySet<string> }) => void) | undefined, activePanelCallback: undefined as ((event: { panel: { id: string; group: { id: string } } | undefined; origin: "user" | "api" }) => void) | undefined, moveCallback: undefined as ((event: { panel: { id: string; title?: string }; to: { id: string } }) => void) | undefined, api: undefined as any, componentFactory: undefined as unknown, componentFactories: [] as unknown[], containerSize: { width: 0, height: 0 }, workspaceElement: undefined as HTMLElement | undefined }));
 
 vi.mock("dockview", () => ({
   createDockview: (...args: unknown[]) => dock.createDockview(...args),
@@ -44,6 +44,7 @@ let setConstraints: ReturnType<typeof vi.fn>;
 function makeDock() {
   fileWidth = 0;
   setConstraints = vi.fn();
+  dock.componentFactories = [];
   const panels = new Map<string, unknown>();
   const groupApi = {
     get width() { return fileWidth; },
@@ -77,7 +78,7 @@ function makeDock() {
       dock.layoutCallback = callback;
       return { dispose: vi.fn() };
     }),
-    onDidMovePanel: vi.fn((callback: () => void) => {
+    onDidMovePanel: vi.fn((callback: (event: { panel: { id: string; title?: string }; to: { id: string } }) => void) => {
       dock.moveCallback = callback;
       return { dispose: vi.fn() };
     }),
@@ -90,6 +91,7 @@ function makeDock() {
   dock.api = api;
   dock.createDockview.mockImplementation((element: unknown, options: unknown) => {
     dock.componentFactory = (options as { createComponent: unknown }).createComponent;
+    dock.componentFactories.push(dock.componentFactory);
     dock.workspaceElement = element as HTMLElement;
     Object.defineProperties(dock.workspaceElement, {
       clientWidth: { configurable: true, value: dock.containerSize.width },
@@ -733,12 +735,12 @@ describe("fallback workspace", () => {
         },
         panels: projected.panels,
       } satisfies SerializedDockview);
-      dock.moveCallback?.();
+      dock.moveCallback?.({ panel: { id: "panel-left", title: "Alpha" }, to: { id: "right" } });
     });
     dock.api.getPanel.mockReturnValue({ id: "panel-left", group: { id: "left" }, api: { moveTo } });
     dock.api.getGroup.mockImplementation((id: string) => id === targetGroup.id ? targetGroup : undefined);
 
-    const createComponent = dock.componentFactory as (input: { id: string; name: string }) => {
+    const createComponent = dock.componentFactories[0] as (input: { id: string; name: string }) => {
       element: HTMLElement;
       init(options?: { params?: Record<string, unknown> }): void;
       dispose(): void;
@@ -760,6 +762,53 @@ describe("fallback workspace", () => {
     const raw = request.raw as { root: { children: Array<{ id: string; panels: Array<{ id: string }> }> } };
     expect(raw.root.children[0]).toMatchObject({ id: "left", panels: [] });
     expect(raw.root.children[1].panels.map((panel) => panel.id)).toEqual(["panel-right", "panel-left"]);
+    expect(state.notice).toBe("Moved Alpha to Group 2.");
+    content.dispose();
+  });
+
+  it("announces a keyboard move into a dock after its layout save succeeds", async () => {
+    const document = dockedLayout();
+    hostMock.workspaceStateRead.mockResolvedValue({ format_version: 4, sidebar_width: 280, sidebar_hidden: false, active_layout_id: document.spec.id, active_tabs: {}, panel_views: {} });
+    hostMock.layoutSave.mockImplementation(async (request: LayoutSaveRequest) => ({
+      ...document,
+      hash: "moved-hash",
+      raw: request.raw,
+    }));
+    setState({
+      vaultKey: "Alpha",
+      readOnly: false,
+      activeLayoutId: document.spec.id,
+      layoutRegistry: { layouts: [document], diagnostics: [] },
+    });
+    mount(1000, 600);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const targetGroup = { id: "dock-tabs" };
+    dock.api.getPanel.mockImplementation((id: string) => id === "panel-note"
+      ? { id, title: "Alpha", group: { id: "root" }, api: { moveTo: vi.fn() } }
+      : undefined);
+    dock.api.getGroup.mockImplementation((id: string) => id === targetGroup.id ? targetGroup : undefined);
+
+    const createComponent = dock.componentFactories[0] as (input: { id: string; name: string }) => {
+      element: HTMLElement;
+      init(options?: { params?: Record<string, unknown> }): void;
+      dispose(): void;
+    };
+    const content = createComponent({ id: "panel-note", name: "note" });
+    root.append(content.element);
+    content.init({ params: dock.api.fromJSON.mock.calls[0][0].panels["panel-note"].params as Record<string, unknown> });
+    const moveButton = content.element.querySelector<HTMLButtonElement>(".workspace-panel-move button");
+    expect(moveButton?.textContent).toBe("dock-left · Group 1");
+    moveButton?.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(hostMock.layoutSave).toHaveBeenCalledOnce();
+    const request = hostMock.layoutSave.mock.calls[0][0] as LayoutSaveRequest;
+    expect(request.expected_hash).toBe("Alpha-hash");
+    const raw = request.raw as { root: { panels: Array<{ id: string }> }; docks: Array<{ root: { panels: Array<{ id: string }> } }> };
+    expect(raw.root.panels).toEqual([]);
+    expect(raw.docks[0].root.panels.map((panel) => panel.id)).toEqual(["dock-panel", "panel-note"]);
+    expect(state.notice).toBe("Moved Alpha to dock-left · Group 1.");
     content.dispose();
   });
 

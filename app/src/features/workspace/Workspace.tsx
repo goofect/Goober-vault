@@ -409,6 +409,7 @@ export function Workspace() {
 
   const persistCrossAreaMove = async (
     panelId: string,
+    panelName: string,
     sourceAreaId: string,
     targetAreaId: string,
     targetGroupId: string,
@@ -417,6 +418,8 @@ export function Workspace() {
     const vaultKey = state.vaultKey;
     const document = state.layoutRegistry?.layouts.find((layout) => layout.spec.id === layoutId);
     if (!layoutId || !vaultKey || !document || state.readOnly || document.read_only) return;
+    const targetLabel = layoutMoveTargets(document, panelId)
+      .find((target) => target.areaId === targetAreaId && target.groupId === targetGroupId)?.label;
     const capture = capturePanelMoveAcrossAreas(document, panelId, sourceAreaId, targetAreaId, targetGroupId);
     if (!capture.ok) {
       setState("notice", capture.diagnostic.message);
@@ -433,6 +436,9 @@ export function Workspace() {
         layouts: current.layouts.map((layout) => layout.spec.id === layoutId ? saved : layout),
       });
       recordActiveTab(layoutId, targetGroupId, panelId);
+      setState("notice", targetLabel
+        ? `Moved ${panelName} to ${targetLabel}.`
+        : `Moved ${panelName}.`);
     } catch (error: unknown) {
       if (state.vaultKey === vaultKey && state.activeLayoutId === layoutId) {
         setState("notice", `The layout changed before the panel move could be saved: ${errorText(error)}`);
@@ -452,7 +458,7 @@ export function Workspace() {
     const group = targetApi?.getGroup(targetGroupId);
     if (!panel || !group || (sourceAreaId === targetAreaId && panel.group.id === targetGroupId)) return;
     if (sourceAreaId !== targetAreaId) {
-      void persistCrossAreaMove(panelId, sourceAreaId, targetAreaId, targetGroupId);
+      void persistCrossAreaMove(panelId, panel.title ?? panelId, sourceAreaId, targetAreaId, targetGroupId);
       return;
     }
     // Dockview types getGroup as IDockviewGroupPanel, but moveTo requires the concrete
@@ -934,8 +940,16 @@ export function Workspace() {
       fallbackLayout = dock.toJSON();
     };
     const layoutListener = dock.onDidLayoutChange(updateWidth);
-    const panelMoveListener = dock.onDidMovePanel(() => {
-      if (state.activeLayoutId !== null) scheduleLayoutWrite(dock, "move");
+    const panelMoveListener = dock.onDidMovePanel(({ panel, to }) => {
+      if (state.activeLayoutId !== null) {
+        const document = state.layoutRegistry?.layouts.find((layout) => layout.spec.id === state.activeLayoutId);
+        const targetLabel = document && layoutMoveTargets(document, panel.id)
+          .find((target) => target.areaId === "root" && target.groupId === to.id)?.label;
+        setState("notice", targetLabel
+          ? `Moved ${panel.title ?? panel.id} to ${targetLabel}.`
+          : `Moved ${panel.title ?? panel.id}.`);
+        scheduleLayoutWrite(dock, "move");
+      }
     });
     const activePanelListener = dock.onDidActivePanelChange(({ panel, origin }) => {
       const layoutId = state.activeLayoutId;
@@ -1018,7 +1032,17 @@ export function Workspace() {
             onSizeChange={(dockId, size) => setDockSize(layoutId, dockId, size)}
             onActivePanel={(_, groupId, panelId) => recordActiveTab(layoutId, groupId, panelId)}
             onDropPanel={(panelId, dockId, groupId) => moveDroppedPanel(panelId, dockId, groupId)}
-            onChanged={(dockId, areaApi, cause) => scheduleLayoutWrite(areaApi, cause, dockId)}
+            onChanged={(dockId, areaApi, cause, movedPanel) => {
+              if (cause === "move" && movedPanel) {
+                const document = state.layoutRegistry?.layouts.find((layout) => layout.spec.id === state.activeLayoutId);
+                const targetLabel = document && layoutMoveTargets(document, movedPanel.id)
+                  .find((target) => target.areaId === dockId && target.groupId === movedPanel.groupId)?.label;
+                setState("notice", targetLabel
+                  ? `Moved ${movedPanel.name} to ${targetLabel}.`
+                  : `Moved ${movedPanel.name}.`);
+              }
+              scheduleLayoutWrite(areaApi, cause, dockId);
+            }}
             onDiagnostic={(message) => setState("notice", message)}
           />
         );

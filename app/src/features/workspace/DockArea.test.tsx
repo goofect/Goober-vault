@@ -3,7 +3,7 @@ import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LayoutDock, LayoutDocument } from "../../host";
 
-const dockMock = vi.hoisted(() => ({ createDockview: vi.fn(), api: undefined as any }));
+const dockMock = vi.hoisted(() => ({ createDockview: vi.fn(), moveCallback: undefined as ((event: { panel: { id: string; title?: string }; to: { id: string } }) => void) | undefined, api: undefined as any }));
 const hostMock = vi.hoisted(() => ({ savedViewRead: vi.fn(), savedViewRun: vi.fn() }));
 vi.mock("../../host", () => ({ host: hostMock }));
 vi.mock("dockview", () => ({
@@ -52,7 +52,10 @@ function makeApi() {
     fromJSON: vi.fn(),
     layout: vi.fn(),
     getPanel: vi.fn((id: string) => id === panel.id ? panel : undefined),
-    onDidMovePanel: vi.fn(() => ({ dispose: vi.fn() })),
+    onDidMovePanel: vi.fn((callback: (event: { panel: { id: string; title?: string }; to: { id: string } }) => void) => {
+      dockMock.moveCallback = callback;
+      return { dispose: vi.fn() };
+    }),
     onDidLayoutChange: vi.fn(() => ({ dispose: vi.fn() })),
     onDidActivePanelChange: vi.fn(() => ({ dispose: vi.fn() })),
     dispose: vi.fn(),
@@ -73,6 +76,7 @@ function mount(folded: boolean, strip: LayoutDock["strip"] = "folded") {
   const onSizeChange = vi.fn();
   const onActivePanel = vi.fn();
   const onDropPanel = vi.fn();
+  const onChanged = vi.fn();
   dispose = render(() => (
     <DockArea
       dock={projection.docks[0].dock}
@@ -87,11 +91,11 @@ function mount(folded: boolean, strip: LayoutDock["strip"] = "folded") {
       onSizeChange={onSizeChange}
       onActivePanel={onActivePanel}
       onDropPanel={onDropPanel}
-      onChanged={() => undefined}
+      onChanged={onChanged}
       onDiagnostic={() => undefined}
     />
   ), root);
-  return { api, onFoldChange, onSizeChange, onActivePanel, onDropPanel };
+  return { api, onFoldChange, onSizeChange, onActivePanel, onDropPanel, onChanged };
 }
 
 beforeEach(() => {
@@ -111,6 +115,7 @@ afterEach(() => {
   if (resizeObserver === undefined) delete (globalThis as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver;
   else globalThis.ResizeObserver = resizeObserver;
   dockMock.createDockview.mockReset();
+  dockMock.moveCallback = undefined;
 });
 
 describe("D86 dock area", () => {
@@ -150,6 +155,16 @@ describe("D86 dock area", () => {
     Object.defineProperty(drop, "dataTransfer", { value: transfer });
     area.dispatchEvent(drop);
     expect(onDropPanel).toHaveBeenCalledWith("main-panel", "dock-left", "dock-tabs");
+  });
+
+  it("passes the moved panel name and group to the workspace announcement path", () => {
+    const { api, onChanged } = mount(false);
+    dockMock.moveCallback?.({ panel: { id: "dock-panel", title: "Entries" }, to: { id: "dock-tabs" } });
+    expect(onChanged).toHaveBeenCalledWith("dock-left", api, "move", {
+      id: "dock-panel",
+      name: "Entries",
+      groupId: "dock-tabs",
+    });
   });
 
   it("exposes an ARIA separator and supports pointer and keyboard resizing", () => {
