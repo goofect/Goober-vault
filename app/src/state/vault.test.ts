@@ -160,9 +160,9 @@ describe("keymap refresh", () => {
     expect(state.keymapFile).toEqual(second);
   });
 
-  it("keeps unsupported keymap contexts as non-blocking diagnostics", async () => {
+  it("keeps declared panel contexts without adding unsupported-context diagnostics", async () => {
     const file = {
-      bindings: [{ chord: "mod+p", command: "command-a", when: "unknown" }],
+      bindings: [{ chord: "mod+p", command: "command-a", when: "panel:item" }],
       diagnostics: [],
     };
     host.vaultOpen.mockResolvedValue(opened);
@@ -171,8 +171,8 @@ describe("keymap refresh", () => {
 
     await openFolder("/vaults/Alpha");
 
-    expect(state.keymapFile?.bindings[0].when).toBe("unknown");
-    expect(state.keymapFile?.diagnostics).toContainEqual(expect.objectContaining({ code: "keymap_when_unsupported" }));
+    expect(state.keymapFile?.bindings[0].when).toBe("panel:item");
+    expect(state.keymapFile?.diagnostics).toEqual([]);
   });
 
   it("ignores a delayed keymap read from a vault that is no longer open", async () => {

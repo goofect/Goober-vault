@@ -103,7 +103,13 @@ export function commandsForCurrentWorkspace(): Command[] {
   return [...commands, ...dockCommands];
 }
 
-type ResolvedKeyBinding = { chord: string; command: Command; when: string | null };
+type ResolvedKeyBinding = {
+  chord: string;
+  command: Command;
+  when: string | null;
+  layer: "default" | "vault";
+  order: number;
+};
 
 function normalizeChord(chord: string): string {
   const parts = chord.split("+").map((part) => part.trim().toLowerCase());
@@ -115,16 +121,17 @@ function normalizeChord(chord: string): string {
 function resolvedKeyBindings(registry: readonly Command[]): ResolvedKeyBinding[] {
   const byId = new Map(registry.map((command) => [command.id, command]));
   const bindings = new Map<string, ResolvedKeyBinding>();
+  let order = 0;
   for (const command of registry) {
     if (!command.keys) continue;
     const chord = normalizeChord(command.keys);
-    bindings.set(JSON.stringify([chord, null]), { chord, command, when: null });
+    bindings.set(JSON.stringify([chord, null]), { chord, command, when: null, layer: "default", order: order++ });
   }
   for (const binding of state.keymapFile?.bindings ?? []) {
     const command = byId.get(binding.command);
     if (!command) continue;
     const chord = normalizeChord(binding.chord);
-    bindings.set(JSON.stringify([chord, binding.when]), { chord, command, when: binding.when });
+    bindings.set(JSON.stringify([chord, binding.when]), { chord, command, when: binding.when, layer: "vault", order: order++ });
   }
   return [...bindings.values()];
 }
@@ -158,22 +165,80 @@ function matches(chord: string, e: KeyboardEvent): boolean {
   );
 }
 
-function matchesWhen(when: string | null, event: KeyboardEvent): boolean {
-  if (when === null) return true;
-  if (when !== "editor") return false;
+type ScopeSpecificity = { distance: number; constraints: number; contextRank: number };
+
+function ancestorDistance(target: Element, selector: string, predicate?: (element: Element) => boolean): number | null {
+  let current: Element | null = target;
+  let distance = 0;
+  while (current) {
+    if (current.matches(selector) && (!predicate || predicate(current))) return distance;
+    current = current.parentElement;
+    distance += 1;
+  }
+  return null;
+}
+
+function specificityFor(when: string | null, event: KeyboardEvent): ScopeSpecificity | null {
+  if (when === null || when === "global") return { distance: Number.POSITIVE_INFINITY, constraints: 0, contextRank: 0 };
   const target = event.target instanceof Element ? event.target : document.activeElement;
-  return target instanceof Element && target.closest(".cm-editor") !== null;
+  if (!(target instanceof Element)) return null;
+
+  const conditions = when.split("&&").map((condition) => condition.trim()).filter(Boolean);
+  if (conditions.length === 0) return { distance: Number.POSITIVE_INFINITY, constraints: 0, contextRank: 0 };
+  const distances: number[] = [];
+  let contextRank = 0;
+  for (const condition of conditions) {
+    let distance: number | null = null;
+    if (condition === "editor") {
+      distance = ancestorDistance(target, ".cm-editor");
+      contextRank = Math.max(contextRank, 4);
+    } else if (condition.startsWith("panel:") && condition.length > "panel:".length) {
+      const kind = condition.slice("panel:".length);
+      distance = ancestorDistance(target, "[data-panel-kind]", (element) => element.getAttribute("data-panel-kind") === kind);
+      contextRank = Math.max(contextRank, 3);
+    } else if (condition === "palette") {
+      distance = ancestorDistance(target, ".command-palette[open]");
+      contextRank = Math.max(contextRank, 2);
+    } else if (condition === "modal") {
+      distance = ancestorDistance(target, "dialog[open], [aria-modal='true']");
+      contextRank = Math.max(contextRank, 1);
+    } else {
+      return null;
+    }
+    if (distance === null) return null;
+    distances.push(distance);
+  }
+  return {
+    // A context rooted closer to the focused target is more specific (editor inside panel).
+    distance: Math.min(...distances),
+    constraints: conditions.length,
+    contextRank,
+  };
+}
+
+function compareBindings(
+  left: ResolvedKeyBinding & { specificity: ScopeSpecificity },
+  right: ResolvedKeyBinding & { specificity: ScopeSpecificity },
+): number {
+  // Sort least-specific first so the final matching binding is the one whose scope
+  // contains the focused target most narrowly (editor, then panel, then global).
+  return right.specificity.distance - left.specificity.distance
+    || left.specificity.constraints - right.specificity.constraints
+    || left.specificity.contextRank - right.specificity.contextRank
+    || (left.layer === right.layer ? 0 : left.layer === "vault" ? 1 : -1)
+    || left.order - right.order;
 }
 
 export function installKeys() {
   const onKeyDown = (e: KeyboardEvent) => {
     const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
-    let cmd: Command | undefined;
-    if (!typing) {
-      for (const binding of resolvedKeyBindings(commandsForCurrentWorkspace())) {
-        if (matches(binding.chord, e) && matchesWhen(binding.when, e)) cmd = binding.command;
-      }
-    }
+    const candidates = resolvedKeyBindings(commandsForCurrentWorkspace())
+      .filter((binding) => matches(binding.chord, e))
+      .map((binding) => ({ ...binding, specificity: specificityFor(binding.when, e) }))
+      .filter((binding): binding is ResolvedKeyBinding & { specificity: ScopeSpecificity } => binding.specificity !== null)
+      .filter((binding) => !typing || (binding.when !== null && binding.when !== "global"))
+      .sort(compareBindings);
+    const cmd = candidates.at(-1)?.command;
     if (cmd) {
       e.preventDefault();
       cmd.run();

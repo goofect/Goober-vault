@@ -189,4 +189,101 @@ describe("zoom commands", () => {
     uninstall();
     editor.remove();
   });
+
+  it("applies panel-scoped keys to the matching declared panel", () => {
+    setState("keymapFile", {
+      bindings: [{ chord: "mod+k", command: "zoom-out", when: "panel:item" }],
+      diagnostics: [],
+    });
+    hostMock.windowZoom.mockResolvedValue(90);
+    const uninstall = installKeys();
+    const isMac = navigator.platform.toLowerCase().includes("mac");
+    const panel = document.createElement("section");
+    panel.dataset.panelKind = "item";
+    const button = document.createElement("button");
+    panel.append(button);
+    document.body.append(panel);
+    button.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "k",
+      bubbles: true,
+      cancelable: true,
+      metaKey: isMac,
+      ctrlKey: !isMac,
+    }));
+
+    expect(hostMock.windowZoom).toHaveBeenCalledWith("out");
+    uninstall();
+    panel.remove();
+  });
+
+  it("gives editor bindings precedence over a containing panel binding", () => {
+    setState("keymapFile", {
+      bindings: [
+        { chord: "mod+k", command: "zoom-in", when: "editor" },
+        { chord: "mod+k", command: "zoom-out", when: "panel:note" },
+      ],
+      diagnostics: [],
+    });
+    hostMock.windowZoom.mockResolvedValue(110);
+    const uninstall = installKeys();
+    const isMac = navigator.platform.toLowerCase().includes("mac");
+    const panel = document.createElement("section");
+    panel.dataset.panelKind = "note";
+    const editor = document.createElement("div");
+    editor.className = "cm-editor";
+    const content = document.createElement("div");
+    content.className = "cm-content";
+    editor.append(content);
+    panel.append(editor);
+    document.body.append(panel);
+    content.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "k",
+      bubbles: true,
+      cancelable: true,
+      metaKey: isMac,
+      ctrlKey: !isMac,
+    }));
+
+    expect(hostMock.windowZoom).toHaveBeenCalledWith("in");
+    expect(hostMock.windowZoom).toHaveBeenCalledOnce();
+    uninstall();
+    panel.remove();
+  });
+
+  it("allows explicit modal and palette bindings while a text input has focus", () => {
+    setState("keymapFile", {
+      bindings: [
+        { chord: "mod+m", command: "zoom-in", when: "modal" },
+        { chord: "mod+p", command: "zoom-out", when: "palette" },
+      ],
+      diagnostics: [],
+    });
+    const uninstall = installKeys();
+    const isMac = navigator.platform.toLowerCase().includes("mac");
+    const modal = document.createElement("dialog");
+    modal.setAttribute("open", "");
+    const modalInput = document.createElement("input");
+    modal.append(modalInput);
+    const palette = document.createElement("dialog");
+    palette.className = "command-palette";
+    palette.setAttribute("open", "");
+    const paletteInput = document.createElement("input");
+    palette.append(paletteInput);
+    document.body.append(modal, palette);
+    const press = (target: Element, key: string) => target.dispatchEvent(new KeyboardEvent("keydown", {
+      key,
+      bubbles: true,
+      cancelable: true,
+      metaKey: isMac,
+      ctrlKey: !isMac,
+    }));
+
+    press(modalInput, "m");
+    press(paletteInput, "p");
+
+    expect(hostMock.windowZoom.mock.calls).toEqual([["in"], ["out"]]);
+    uninstall();
+    modal.remove();
+    palette.remove();
+  });
 });
