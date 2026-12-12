@@ -54,8 +54,10 @@ export function QueryTable(props: {
     if (!active) return -1;
     return columns().findIndex((column) => sameColumn(column, active.column));
   });
-  const rowHeight = () =>
-    parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row-height"));
+  const rowHeight = () => {
+    const height = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row-height"));
+    return Number.isFinite(height) && height > 0 ? height : 28;
+  };
   const virtual = createVirtualizer({
     get count() { return props.rows.length; },
     getScrollElement: () => scroller,
