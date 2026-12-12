@@ -994,6 +994,16 @@ impl SchemaRegistry {
         registry
     }
 
+    /// Every field name declared in a valid schema document, including schemas that do
+    /// not currently match a note. Used to distinguish an unknown rule reference from a
+    /// known optional field that has no value on a particular note.
+    pub(crate) fn declared_property_names(&self) -> BTreeSet<String> {
+        self.documents
+            .iter()
+            .flat_map(|document| document.fields.keys().cloned())
+            .collect()
+    }
+
     pub fn resolve(&self, path: &str, properties: &[ExtractedProperty]) -> ResolvedSchema {
         self.resolve_with_tags(path, properties, &[])
     }

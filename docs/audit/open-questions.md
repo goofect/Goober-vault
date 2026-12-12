@@ -7,8 +7,12 @@ a passing result.
 
 ## Decision needed
 
-No roadmap decisions remain open. D88–D100 and the earlier recorded decisions
-settle the implementation questions tracked here.
+- **W3 unknown-property vocabulary:** the supplied D25 instruction allows only
+  `tags` and `aliases` as built-in property names. The current roadmap working
+  edit to §8.9 also lists `type`, `cssclasses`, `title`, and `id`. This slice
+  implements only `tags` and `aliases`, following the supplied D25 instruction.
+  Clarify whether the architecture rule should be updated before recognizing
+  the additional names in code.
 
 Provider, platform, and performance measurements remain separate; an
 unmeasured row is not a passing result.
@@ -99,8 +103,9 @@ assumed. See the relevant ledger for each result.
 
 ## Tooling
 
-- The Graphify MCP connection is answering queries. After code changes,
-  `sh tools/graph-refresh.sh` refreshed the local graph (5,338 nodes, 13,603
-  edges, zero model tokens). Queries found the new `AppPropertyWrite` binding
-  and the transition code paths. Graph results were treated as hints and
-  confirmed against source and focused tests.
+- After the current W3 changes, `sh tools/graph-refresh.sh` refreshed the local
+  graph (6,399 nodes, 16,500 edges, 229 communities, zero model tokens). The
+  full `CARGO_NET_OFFLINE=true node tools/work.mjs check` passed with 397 Rust
+  tests, clean Clippy, successful typecheck, 383 UI tests, and the Appendix A
+  regression oracle included in the Rust suite. Graphify MCP is unavailable in
+  this session, so the server could not be reloaded.

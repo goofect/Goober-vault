@@ -1,6 +1,6 @@
 //! Read-only property derivation rules from `.notes-app/rules/*.toml`.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -9,6 +9,7 @@ use serde_json::Value;
 use ts_rs::TS;
 
 use crate::formula::FormulaProgram;
+use crate::rules::{RuleFileReadError, read_bounded_rule_text};
 
 #[derive(Debug, Clone)]
 pub struct DerivationRule {
@@ -18,6 +19,16 @@ pub struct DerivationRule {
     pub path: String,
     pub line: u32,
     dependencies: Vec<String>,
+}
+
+impl DerivationRule {
+    pub(crate) fn unknown_property_keys(&self, known: &BTreeSet<String>) -> Vec<String> {
+        self.dependencies
+            .iter()
+            .filter(|key| !known.contains(*key))
+            .cloned()
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,9 +139,23 @@ impl DerivationRegistry {
                 .unwrap_or(&path)
                 .to_string_lossy()
                 .replace('\\', "/");
-            let contents = match fs::read_to_string(&path) {
+            let contents = match fs::File::open(&path)
+                .map_err(RuleFileReadError::Io)
+                .and_then(|mut file| read_bounded_rule_text(&mut file))
+            {
                 Ok(contents) => contents,
-                Err(error) => {
+                Err(RuleFileReadError::TooLarge) => {
+                    registry.diagnostics.push(diagnostic(
+                        Some(&relative),
+                        None,
+                        "rules_size_limit",
+                        format!("{relative} exceeds the 1 MiB rule file limit."),
+                        None,
+                        None,
+                    ));
+                    continue;
+                }
+                Err(RuleFileReadError::Io(error)) => {
                     registry.diagnostics.push(diagnostic(
                         Some(&relative),
                         None,
@@ -142,17 +167,6 @@ impl DerivationRegistry {
                     continue;
                 }
             };
-            if contents.len() > 1_048_576 {
-                registry.diagnostics.push(diagnostic(
-                    Some(&relative),
-                    None,
-                    "rules_size_limit",
-                    format!("{relative} exceeds the 1 MiB rule file limit."),
-                    None,
-                    None,
-                ));
-                continue;
-            }
             let document = match toml::from_str::<toml::Value>(&contents) {
                 Ok(document) => document,
                 Err(error) => {
@@ -310,6 +324,32 @@ impl DerivationRegistry {
         }
         registry.resolve_cycles();
         registry
+    }
+
+    pub(crate) fn unknown_property_diagnostics(
+        &self,
+        known_properties: &BTreeSet<String>,
+    ) -> Vec<DerivationDiagnostic> {
+        self.rules
+            .iter()
+            .filter_map(|rule| {
+                let unknown = rule.unknown_property_keys(known_properties);
+                (!unknown.is_empty()).then(|| {
+                    diagnostic(
+                        Some(&rule.path),
+                        Some(rule.line),
+                        "derive_unknown_property",
+                        format!(
+                            "Warning: Derivation '{}' refers to unknown property key(s): {}.",
+                            rule.id,
+                            unknown.join(", ")
+                        ),
+                        Some(&rule.id),
+                        None,
+                    )
+                })
+            })
+            .collect()
     }
 
     fn resolve_cycles(&mut self) {

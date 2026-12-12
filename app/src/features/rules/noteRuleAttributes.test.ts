@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import type { QueryDelta, QueryRow, RuleEvaluation } from "../../host";
+import type { QueryDelta, QueryRow, QuerySubscription, RuleEvaluation } from "../../host";
+import { deliverQueryDelta } from "./queryDeltas";
 import type { LineAttributes } from "./lineAttributes";
 import { followNoteRuleAttributes, liveBlockEnd, type RuleAttributeBackend } from "./noteRuleAttributes";
 
@@ -73,6 +74,79 @@ describe("following a note's rule attributes", () => {
     expect(unsubscribed).toEqual(["sub-1"]);
   });
 
+  it("replays a delta delivered before the subscription response", async () => {
+    const { api } = backend([row("b1", "high")]);
+    api.querySubscribe = vi.fn(async () => {
+      deliverQueryDelta({
+        subscription_id: "sub-race",
+        added: [],
+        changed: [row("b1", "low")],
+        removed: [],
+        refreshing: [],
+        refreshed: [],
+      });
+      return {
+        subscription_id: "sub-race",
+        initial: { rows: [row("b1", "high")], next_cursor: null },
+      };
+    });
+    const applied: LineAttributes[][] = [];
+    const stop = followNoteRuleAttributes({
+      backend: api,
+      path: "Record.md",
+      apply: (entries) => applied.push(entries),
+    });
+    await flush();
+
+    expect(applied.at(-1)).toEqual([{ from: 3, to: 3, attributes: { "data-level": "low" } }]);
+    stop();
+  });
+
+  it("replays an early delta through a caller-provided listener", async () => {
+    const { api } = backend([row("b1", "high")]);
+    api.querySubscribe = vi.fn(async () => {
+      deliverQueryDelta({
+        subscription_id: "sub-custom-race",
+        added: [],
+        changed: [row("b1", "low")],
+        removed: [],
+        refreshing: [],
+        refreshed: [],
+      });
+      return {
+        subscription_id: "sub-custom-race",
+        initial: { rows: [row("b1", "high")], next_cursor: null },
+      };
+    });
+    const applied: LineAttributes[][] = [];
+    let deliver: ((delta: QueryDelta) => void) | undefined;
+    const stop = followNoteRuleAttributes({
+      backend: api,
+      path: "Record.md",
+      apply: (entries) => applied.push(entries),
+      onDelta: (id, listener) => {
+        expect(id).toBe("sub-custom-race");
+        deliver = listener;
+        return () => { deliver = undefined; };
+      },
+    });
+    await flush();
+
+    expect(applied.at(-1)).toEqual([{ from: 3, to: 3, attributes: { "data-level": "low" } }]);
+    deliver!({
+      subscription_id: "sub-custom-race",
+      added: [],
+      changed: [row("b1", "later")],
+      removed: [],
+      refreshing: [],
+      refreshed: [],
+    });
+    await flush();
+    expect(applied.at(-1)).toEqual([{ from: 3, to: 3, attributes: { "data-level": "later" } }]);
+    stop();
+    expect(deliver).toBeUndefined();
+  });
+
   it("clears attributes without reading blocks when no rule applies", async () => {
     const { api } = backend([row("b1", null)]);
     const applied: LineAttributes[][] = [];
@@ -80,6 +154,33 @@ describe("following a note's rule attributes", () => {
     await flush();
     expect(applied).toEqual([[]]);
     expect(api.noteBlocks).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it("forwards note-level rule diagnostics even when no rule attribute applies", async () => {
+    const failed: QueryRow = {
+      ...row("b1", null),
+      rules: {
+        attributes: [],
+        diagnostics: [{
+          code: "rule_evaluation_failed",
+          message: "Rule 'unknown' did not apply: unknown property 'statuz'",
+          severity: "warning",
+        }],
+      },
+    };
+    const { api } = backend([failed]);
+    const onDiagnostics = vi.fn();
+    const stop = followNoteRuleAttributes({
+      backend: api,
+      path: "Record.md",
+      apply: () => {},
+      onDiagnostics,
+      onDelta: () => () => {},
+    });
+    await flush();
+
+    expect(onDiagnostics).toHaveBeenLastCalledWith([failed.rules!.diagnostics[0]]);
     stop();
   });
 
@@ -91,6 +192,30 @@ describe("following a note's rule attributes", () => {
     await flush();
     expect(unsubscribed).toEqual(["sub-1"]);
     expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("does not clear the current note when a stopped query later rejects", async () => {
+    let rejectQuery: ((error: Error) => void) | undefined;
+    const { api } = backend([row("b1", "high")]);
+    api.querySubscribe = vi.fn(() => new Promise<QuerySubscription>((_, reject) => { rejectQuery = reject; }));
+    const apply = vi.fn();
+    const onDiagnostics = vi.fn();
+    const stop = followNoteRuleAttributes({
+      backend: api,
+      path: "Old.md",
+      apply,
+      onDiagnostics,
+    });
+    await flush();
+    stop();
+    apply.mockClear();
+    onDiagnostics.mockClear();
+
+    rejectQuery?.(new Error("closed"));
+    await flush();
+
+    expect(apply).not.toHaveBeenCalled();
+    expect(onDiagnostics).not.toHaveBeenCalled();
   });
 });
 

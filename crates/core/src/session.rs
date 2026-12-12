@@ -831,6 +831,18 @@ fn is_hidden_below(root: &Path, path: &Path) -> bool {
     parts.iter().any(|part| part.starts_with('.'))
 }
 
+fn is_rule_vocabulary_path(path: &str) -> bool {
+    matches!(
+        path,
+        ".notes-app/predicates.json" | ".notes-app/rules" | ".notes-app/schemas"
+    ) || path
+        .strip_prefix(".notes-app/rules/")
+        .is_some_and(|path| path.ends_with(".toml"))
+        || path
+            .strip_prefix(".notes-app/schemas/")
+            .is_some_and(|path| path.ends_with(".schema.json"))
+}
+
 impl Shared {
     fn diagnostics(&self) -> Vec<Diagnostic> {
         let mut out = self.vault.read().unwrap().diagnostics();
@@ -867,7 +879,8 @@ impl Shared {
                 message: format!("Could not read a property move journal: {error}"),
             }),
         }
-        let candidates = self.vault.read().unwrap().conflict_candidates().to_vec();
+        let vault_snapshot = self.vault.read().unwrap().clone();
+        let candidates = vault_snapshot.conflict_candidates().to_vec();
         let reader = self.reader.lock().unwrap();
         match reader.diagnostics() {
             Ok(more) => out.extend(more),
@@ -888,8 +901,22 @@ impl Shared {
             }
         }
         drop(reader);
+        let derivation_registry = crate::derivations::DerivationRegistry::load(&self.root);
+        let visual_registry = crate::rules::RuleRegistry::load(&self.root);
+        let known_rule_properties = self
+            .reader
+            .lock()
+            .unwrap()
+            .known_rule_properties(&vault_snapshot, &derivation_registry)
+            .ok()
+            .flatten();
         let mut rule_issues = BTreeMap::<String, Vec<String>>::new();
-        for issue in crate::derivations::DerivationRegistry::load(&self.root).diagnostics {
+        for issue in derivation_registry.diagnostics.iter().cloned().chain(
+            known_rule_properties
+                .as_ref()
+                .into_iter()
+                .flat_map(|known| derivation_registry.unknown_property_diagnostics(known)),
+        ) {
             let path = issue.path.unwrap_or_else(|| ".notes-app/rules".to_string());
             let message = match issue.line {
                 Some(line) => format!("Line {line}: {}", issue.message),
@@ -898,7 +925,25 @@ impl Shared {
             rule_issues.entry(path).or_default().push(message);
         }
         // Visual rules (W3.1) share the files; a file-level error both loaders see is listed once.
-        for issue in crate::rules::RuleRegistry::load(&self.root).diagnostics {
+        for issue in visual_registry
+            .diagnostics
+            .iter()
+            .cloned()
+            .chain(
+                known_rule_properties
+                    .as_ref()
+                    .into_iter()
+                    .flat_map(|known| visual_registry.unknown_property_diagnostics(known)),
+            )
+            .chain(
+                known_rule_properties
+                    .as_ref()
+                    .into_iter()
+                    .flat_map(|known| {
+                        crate::rules::unknown_morph_property_diagnostics(&self.root, known)
+                    }),
+            )
+        {
             let path = issue
                 .path
                 .unwrap_or_else(|| crate::rules::RULES_DIR.to_string());
@@ -1687,12 +1732,14 @@ fn publish_query_deltas(shared: &Shared, refreshing: &BTreeMap<String, Vec<Strin
         let updated = {
             let _published = shared.published.read().unwrap();
             let vault = shared.vault.read().unwrap().clone();
-            shared
-                .reader
-                .lock()
-                .unwrap()
-                .query(&vault, &request)
-                .map(|page| query_rows(page.rows))
+            let reader = shared.reader.lock().unwrap();
+            let result =
+                if request.scope == crate::query::QueryScope::Blocks && request.note.is_some() {
+                    reader.query_all_pages(&vault, &request)
+                } else {
+                    reader.query(&vault, &request)
+                };
+            result.map(|page| query_rows(page.rows))
         };
         let Ok(updated) = updated else {
             continue;
@@ -2184,6 +2231,15 @@ impl VaultSession {
                         if ev.paths.is_empty() {
                             enqueue(&jobs, &shared, Job::Reconcile);
                             return;
+                        }
+                        if ev.paths.iter().any(|path| {
+                            !crate::write_token::is_own_write(path)
+                                && relative(&handler_root, path)
+                                    .is_some_and(|path| is_rule_vocabulary_path(&path))
+                        }) {
+                            // These declarations are excluded from note indexing, but they
+                            // change visual-rule validation and query results (W3).
+                            enqueue(&jobs, &shared, Job::Reconcile);
                         }
                         let visible: Vec<String> = ev
                             .paths
@@ -2888,11 +2944,19 @@ impl VaultSession {
 
     /// Registers a live query and returns its first page. Holding the publication read
     /// lock through registration ensures the next index pass either precedes this result
-    /// or publishes a delta after it; no update can be lost in between.
+    /// or publishes a delta after it; no update can be lost in between. A note-scoped
+    /// block subscription reads every page so styling covers the whole note.
     pub fn query_subscribe(&self, request: QueryRequest) -> Result<QuerySubscription> {
         let _published = self.shared.published.read().unwrap();
         let vault = self.shared.vault.read().unwrap().clone();
-        let initial = self.shared.reader.lock().unwrap().query(&vault, &request)?;
+        let reader = self.shared.reader.lock().unwrap();
+        let initial = if request.scope == crate::query::QueryScope::Blocks && request.note.is_some()
+        {
+            reader.query_all_pages(&vault, &request)?
+        } else {
+            reader.query(&vault, &request)?
+        };
+        drop(reader);
         let initial = if self.shared.index_building.load(Ordering::SeqCst) {
             mark_query_page_refreshing(initial)
         } else {
@@ -6351,6 +6415,20 @@ mod tests {
                 "{path} should be watched"
             );
         }
+        for path in [
+            ".notes-app/schemas/item.schema.json",
+            ".notes-app/schemas",
+            ".notes-app/rules/10-status.toml",
+            ".notes-app/rules",
+            ".notes-app/predicates.json",
+        ] {
+            assert!(
+                is_rule_vocabulary_path(path),
+                "{path} must refresh W3 rules"
+            );
+        }
+        assert!(!is_rule_vocabulary_path(".notes-app/rules/.10-status.tmp"));
+        assert!(!is_rule_vocabulary_path(".notes-app/schemas/item.json"));
         assert!(is_hidden_below(
             root.path(),
             &root.path().join(".notes-app/other/settings.json")
@@ -7449,6 +7527,302 @@ mod tests {
     }
 
     #[test]
+    fn live_rule_rows_report_unknown_properties_instead_of_treating_them_as_null() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/rules")).unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/item.schema.json"),
+            r#"{
+              "$id": "item",
+              "x-notes": {"match": [{"property":"group","equals":"Alpha"}]},
+              "properties": {"optional": {"type":"string"}}
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".notes-app/rules/10-status.toml"),
+            concat!(
+                "[[rule]]\nid = \"unknown\"\nwhen = 'property(\"statuz\") == \"Alpha\"'\nset = { \"data-state\" = \"yes\" }\n\n",
+                "[[rule]]\nid = \"optional\"\nwhen = 'property(\"optional\") == \"Alpha\"'\nset = { \"data-optional\" = \"yes\" }\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("item.md"),
+            "---\ngroup: Alpha\nstatus: Alpha\n---\nentry\n",
+        )
+        .unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let row = session
+            .query_subscribe(QueryRequest {
+                scope: crate::query::QueryScope::Notes,
+                filters: Vec::new(),
+                formula_ids: Vec::new(),
+                cursor: None,
+                page_size: 10,
+                today: "2026-12-11".into(),
+                note: Some("item.md".into()),
+            })
+            .unwrap()
+            .initial
+            .rows
+            .remove(0);
+        let evaluation = row.rules.unwrap();
+        assert!(evaluation.attributes.is_empty());
+        assert_eq!(evaluation.diagnostics.len(), 1);
+        assert_eq!(evaluation.diagnostics[0].code, "rule_evaluation_failed");
+        assert!(
+            evaluation.diagnostics[0]
+                .message
+                .contains("unknown property key(s)")
+        );
+        assert!(evaluation.diagnostics[0].message.contains("statuz"));
+        let file_diagnostics = session
+            .diagnostics()
+            .into_iter()
+            .filter(|diagnostic| {
+                diagnostic.kind == crate::vault::DiagnosticKind::RuleCompileError
+                    && diagnostic.path == ".notes-app/rules/10-status.toml"
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(file_diagnostics.len(), 1);
+        assert!(
+            file_diagnostics[0]
+                .message
+                .contains("unknown property key(s)")
+        );
+        assert!(file_diagnostics[0].message.contains("statuz"));
+    }
+
+    #[test]
+    fn visual_rules_revalidate_when_another_note_adds_a_known_property_key() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/rules")).unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/item.schema.json"),
+            r#"{
+              "$id":"item",
+              "x-notes":{"match":[{"folder":"**"}]},
+              "type":"object",
+              "properties":{"status":{"type":"string"}}
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".notes-app/rules/10-status.toml"),
+            "[[rule]]\nid = 'optional-owner'\nwhen = 'property(\"owner\") == \"Alpha\"'\nset = { \"data-owner\" = \"yes\" }\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("item.md"),
+            "---\nstatus: Alpha\n---\nitem\n",
+        )
+        .unwrap();
+
+        let (_index_dir, session, events) = open(&dir);
+        let request = QueryRequest {
+            scope: crate::query::QueryScope::Notes,
+            filters: Vec::new(),
+            formula_ids: Vec::new(),
+            cursor: None,
+            page_size: 10,
+            today: "2026-12-11".into(),
+            note: Some("item.md".into()),
+        };
+        let subscription = session.query_subscribe(request).unwrap();
+        let initial = &subscription.initial.rows[0];
+        assert_eq!(initial.rules.as_ref().unwrap().diagnostics.len(), 1);
+        assert!(
+            initial.rules.as_ref().unwrap().diagnostics[0]
+                .message
+                .contains("owner")
+        );
+        assert!(session.diagnostics().iter().any(|diagnostic| {
+            diagnostic.path == ".notes-app/rules/10-status.toml"
+                && diagnostic.message.contains("owner")
+        }));
+
+        fs::write(
+            dir.path().join("entry.md"),
+            "---\nowner: Alpha\n---\nentry\n",
+        )
+        .unwrap();
+        session.reconcile();
+        session.wait_for_index_barrier().unwrap();
+
+        let changed = loop {
+            let batch = events
+                .recv_timeout(Duration::from_secs(5))
+                .expect("query delta after indexing the newly known key");
+            if let Some(row) = batch.into_iter().find_map(|event| match event {
+                VaultEvent::QueryUpdated { delta }
+                    if delta.subscription_id == subscription.subscription_id =>
+                {
+                    delta.changed.into_iter().find(|row| row.note == "item.md")
+                }
+                _ => None,
+            }) {
+                break row;
+            }
+        };
+        assert!(changed.rules.as_ref().unwrap().diagnostics.is_empty());
+        assert!(changed.rules.as_ref().unwrap().attributes.is_empty());
+        assert!(!session.diagnostics().iter().any(|diagnostic| {
+            diagnostic.path == ".notes-app/rules/10-status.toml"
+                && diagnostic
+                    .message
+                    .contains("unknown property key(s): owner")
+        }));
+        assert!(session.query_unsubscribe(&subscription.subscription_id));
+    }
+
+    #[test]
+    fn visual_rules_revalidate_when_a_schema_declares_a_known_property_key() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/rules")).unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        let schema_path = dir.path().join(".notes-app/schemas/item.schema.json");
+        fs::write(
+            &schema_path,
+            r#"{
+              "$id":"item",
+              "x-notes":{"match":[{"folder":"**"}]},
+              "type":"object",
+              "properties":{"status":{"type":"string"}}
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".notes-app/rules/10-status.toml"),
+            "[[rule]]\nid = 'optional-owner'\nwhen = 'property(\"owner\") == \"Alpha\"'\nset = { \"data-owner\" = \"yes\" }\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("item.md"),
+            "---\nstatus: Alpha\n---\nitem\n",
+        )
+        .unwrap();
+
+        let (_index_dir, session, events) = open(&dir);
+        let subscription = session
+            .query_subscribe(QueryRequest {
+                scope: crate::query::QueryScope::Notes,
+                filters: Vec::new(),
+                formula_ids: Vec::new(),
+                cursor: None,
+                page_size: 10,
+                today: "2026-12-11".into(),
+                note: Some("item.md".into()),
+            })
+            .unwrap();
+        assert_eq!(
+            subscription.initial.rows[0]
+                .rules
+                .as_ref()
+                .unwrap()
+                .diagnostics
+                .len(),
+            1
+        );
+
+        fs::write(
+            &schema_path,
+            r#"{
+              "$id":"item",
+              "x-notes":{"match":[{"folder":"**"}]},
+              "type":"object",
+              "properties":{
+                "status":{"type":"string"},
+                "owner":{"type":"string"}
+              }
+            }"#,
+        )
+        .unwrap();
+        session.reconcile();
+        session.wait_for_index_barrier().unwrap();
+
+        let changed = loop {
+            let batch = events
+                .recv_timeout(Duration::from_secs(5))
+                .expect("query delta after the schema declared the key");
+            if let Some(row) = batch.into_iter().find_map(|event| match event {
+                VaultEvent::QueryUpdated { delta }
+                    if delta.subscription_id == subscription.subscription_id =>
+                {
+                    delta.changed.into_iter().find(|row| row.note == "item.md")
+                }
+                _ => None,
+            }) {
+                break row;
+            }
+        };
+        assert!(changed.rules.as_ref().unwrap().diagnostics.is_empty());
+        assert!(changed.rules.as_ref().unwrap().attributes.is_empty());
+        assert!(session.query_unsubscribe(&subscription.subscription_id));
+    }
+
+    #[test]
+    fn derivation_unknown_properties_are_reported_on_the_rule_and_affected_note() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/rules")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/rules/10-status.toml"),
+            "[[derive]]\nid = 'owner-rule'\nwhen = 'property(\"missing\") == \"Alpha\"'\nset = { owner = \"Bravo\" }\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("item.md"),
+            "---\nstatus: Alpha\n---\nitem\n",
+        )
+        .unwrap();
+
+        let (_index_dir, session, _events) = open(&dir);
+        let row = session
+            .query_subscribe(QueryRequest {
+                scope: crate::query::QueryScope::Notes,
+                filters: Vec::new(),
+                formula_ids: Vec::new(),
+                cursor: None,
+                page_size: 10,
+                today: "2026-12-11".into(),
+                note: Some("item.md".into()),
+            })
+            .unwrap()
+            .initial
+            .rows
+            .remove(0);
+        let owner = row
+            .properties
+            .iter()
+            .find(|property| property.key == "owner")
+            .unwrap();
+        assert!(owner.value.is_none());
+        assert_eq!(owner.diagnostics.len(), 1);
+        assert_eq!(
+            owner.diagnostics[0].severity,
+            Some(crate::metadata::DiagnosticSeverity::Warning)
+        );
+        assert!(owner.diagnostics[0].message.contains("missing"));
+
+        let file_diagnostics = session
+            .diagnostics()
+            .into_iter()
+            .filter(|diagnostic| {
+                diagnostic.path == ".notes-app/rules/10-status.toml"
+                    && diagnostic.kind == crate::vault::DiagnosticKind::RuleCompileError
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(file_diagnostics.len(), 1);
+        assert!(
+            file_diagnostics[0]
+                .message
+                .contains("unknown property key(s): missing")
+        );
+    }
+
+    #[test]
     fn a_note_limited_block_query_returns_only_that_notes_blocks_with_rule_attributes() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join(".notes-app/rules")).unwrap();
@@ -7499,6 +7873,70 @@ mod tests {
             .unwrap()
             .rows;
         assert_eq!(all.len(), 2);
+    }
+
+    #[test]
+    fn note_block_subscriptions_cover_every_page_and_keep_the_last_page_live() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/rules")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/rules/10-all.toml"),
+            "[[rule]]\nid = \"every\"\nwhen = '1 == 1'\nset = { \"data-seen\" = \"yes\" }\ntargets = [\"block\"]\n",
+        )
+        .unwrap();
+        let body = "entry\n\n".repeat(1001);
+        fs::write(dir.path().join("item.md"), &body).unwrap();
+        let (_index_dir, session, events) = open(&dir);
+        let request = QueryRequest {
+            scope: crate::query::QueryScope::Blocks,
+            filters: Vec::new(),
+            formula_ids: Vec::new(),
+            cursor: None,
+            page_size: 1000,
+            today: "2026-12-11".into(),
+            note: Some("item.md".into()),
+        };
+        let subscription = session.query_subscribe(request).unwrap();
+        assert_eq!(subscription.initial.rows.len(), 1001);
+        assert_eq!(subscription.initial.next_cursor, None);
+        assert!(subscription.initial.rows.iter().all(|row| {
+            row.rules.as_ref().is_some_and(|rules| {
+                rules.for_target(crate::rules::RuleTarget::Block)["data-seen"] == "yes"
+            })
+        }));
+
+        let revision = session.vault().read_note("item.md").unwrap().revision;
+        session
+            .save_note("item.md", &format!("{body}entry\n\n"), &revision)
+            .unwrap();
+        session.wait_for_index_barrier().unwrap();
+        let delta = loop {
+            let batch = events
+                .recv_timeout(Duration::from_secs(60))
+                .expect("query delta for the appended block");
+            if let Some(delta) = batch.into_iter().find_map(|event| match event {
+                VaultEvent::QueryUpdated { delta }
+                    if delta.subscription_id == subscription.subscription_id
+                        && !delta.added.is_empty() =>
+                {
+                    Some(delta)
+                }
+                _ => None,
+            }) {
+                break delta;
+            }
+        };
+        assert_eq!(delta.added.len(), 1);
+        assert_eq!(delta.added[0].note, "item.md");
+        assert_eq!(
+            delta.added[0]
+                .rules
+                .as_ref()
+                .unwrap()
+                .for_target(crate::rules::RuleTarget::Block)["data-seen"],
+            "yes"
+        );
+        assert!(session.query_unsubscribe(&subscription.subscription_id));
     }
 
     #[test]

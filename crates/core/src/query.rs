@@ -52,7 +52,7 @@ pub struct QueryRequest {
     /// The machine's local date for `today()`, formatted `YYYY-MM-DD`.
     pub today: String,
     /// Limits the page to one note's own entry or blocks, by vault-relative path. A note
-    /// pane uses this to follow the rule attributes of its blocks (W3.3).
+    /// pane uses block subscriptions to follow every block's rule attributes (W3.3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub note: Option<String>,

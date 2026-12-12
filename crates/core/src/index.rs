@@ -684,6 +684,7 @@ struct DerivationContext<'a> {
     metrics: &'a QueryMetrics,
     nearest_stack: &'a mut HashSet<(String, String)>,
     exclude_shape_diagnostics: bool,
+    known_properties: Option<&'a BTreeSet<String>>,
 }
 
 /// How much of the vault a sync re-reads.
@@ -1720,6 +1721,7 @@ fn refresh_shape_condition_diagnostics(
                 metrics: &metrics,
                 nearest_stack: &mut nearest_stack,
                 exclude_shape_diagnostics: true,
+                known_properties: None,
             },
         )?;
         let mut context = DerivationContext {
@@ -1728,6 +1730,7 @@ fn refresh_shape_condition_diagnostics(
             metrics: &metrics,
             nearest_stack: &mut nearest_stack,
             exclude_shape_diagnostics: true,
+            known_properties: None,
         };
         let mut data =
             reader.formula_data(vault, file_id, &path, None, &properties, &mut context)?;
@@ -3677,33 +3680,101 @@ where
     /// Runs a typed, paged query over the published index. The caller supplies property
     /// filters and formula IDs only; formulas are loaded from the matched schema rows.
     pub fn query(&self, vault: &Vault, request: &QueryRequest) -> Result<QueryPage> {
-        if request.page_size == 0 || request.page_size > 1000 {
-            return Err(Error::InvalidQuery(
-                "query page size must be between 1 and 1,000".into(),
-            ));
-        }
-        if request.filters.len() > 32 || request.formula_ids.len() > 32 {
-            return Err(Error::InvalidQuery(
-                "query supports at most 32 filters and formulas".into(),
-            ));
-        }
-        if request.filters.iter().any(|filter| {
-            filter.property.is_empty()
-                || filter.property.len() > 256
-                || matches!(
-                    filter.operator,
-                    QueryOperator::IsNull | QueryOperator::IsNotNull
-                ) != filter.value.is_none()
-        }) {
-            return Err(Error::InvalidQuery("query filter is invalid".into()));
-        }
+        validate_query_request(request)?;
         let backlinks = self.backlink_metrics(vault)?;
         let metrics = QueryMetrics {
             backlinks,
             relations: self.relation_metrics(vault)?,
         };
         let derivations = crate::derivations::DerivationRegistry::load(vault.root());
-        self.query_with_context(vault, request, &metrics, &derivations)
+        let known_properties = self.known_rule_properties(vault, &derivations)?;
+        self.query_with_context(
+            vault,
+            request,
+            &metrics,
+            &derivations,
+            known_properties.as_ref(),
+        )
+    }
+
+    /// Reads all pages for a note-scoped block subscription. Ordinary queries remain
+    /// capped at 1,000 rows per page; W3 note styling needs every block in its note.
+    pub(crate) fn query_all_pages(
+        &self,
+        vault: &Vault,
+        request: &QueryRequest,
+    ) -> Result<QueryPage> {
+        if request.scope != QueryScope::Blocks || request.note.is_none() {
+            return Err(Error::InvalidQuery(
+                "all-page queries require one note's blocks".into(),
+            ));
+        }
+        validate_query_request(request)?;
+        let metrics = QueryMetrics {
+            backlinks: self.backlink_metrics(vault)?,
+            relations: self.relation_metrics(vault)?,
+        };
+        let derivations = crate::derivations::DerivationRegistry::load(vault.root());
+        let known_properties = self.known_rule_properties(vault, &derivations)?;
+        let mut page_request = request.clone();
+        let mut cursor = request.cursor.clone();
+        let mut rows = Vec::new();
+        loop {
+            page_request.cursor = cursor.clone();
+            let page = self.query_with_context(
+                vault,
+                &page_request,
+                &metrics,
+                &derivations,
+                known_properties.as_ref(),
+            )?;
+            let Some(next) = page.next_cursor else {
+                rows.extend(page.rows);
+                break;
+            };
+            if cursor.as_deref() == Some(next.as_str()) {
+                return Err(Error::InvalidQuery(
+                    "query cursor did not advance while reading all pages".into(),
+                ));
+            }
+            rows.extend(page.rows);
+            cursor = Some(next);
+        }
+        Ok(QueryPage {
+            rows,
+            next_cursor: None,
+        })
+    }
+
+    pub(crate) fn known_rule_properties(
+        &self,
+        vault: &Vault,
+        derivations: &crate::derivations::DerivationRegistry,
+    ) -> Result<Option<BTreeSet<String>>> {
+        // If the schema directory cannot be read, do not guess that a property is
+        // unknown. Query results remain available without a misleading warning.
+        let Ok(schemas) = SchemaRegistry::load(vault.root()) else {
+            return Ok(None);
+        };
+        let mut known = schemas.declared_property_names();
+        known.extend(["tags", "aliases"].into_iter().map(str::to_string));
+        known.extend(
+            derivations
+                .rules
+                .iter()
+                .flat_map(|rule| rule.set.keys().cloned()),
+        );
+        let mut statement = self.conn.prepare_cached(
+            "SELECT key FROM properties
+                 GROUP BY key
+                 HAVING SUM(CASE WHEN value_text='!unset' THEN 0 ELSE 1 END) > 0
+                 UNION SELECT key FROM field_rules",
+        )?;
+        let indexed = statement.query_map([], |row| row.get::<_, String>(0))?;
+        for key in indexed {
+            known.insert(key?);
+        }
+        Ok(Some(known))
     }
 
     /// Loads and runs a saved view using typed query inputs. View expressions are compiled
@@ -3743,6 +3814,7 @@ where
             relations: self.relation_metrics(vault)?,
         };
         let derivations = crate::derivations::DerivationRegistry::load(vault.root());
+        let known_properties = self.known_rule_properties(vault, &derivations)?;
         view.validate().map_err(Error::InvalidQuery)?;
         let mut formula_ids = view
             .fields
@@ -3834,7 +3906,13 @@ where
                 today: request.today.clone(),
                 note: None,
             };
-            let page = self.query_with_context(vault, &page_request, &metrics, &derivations)?;
+            let page = self.query_with_context(
+                vault,
+                &page_request,
+                &metrics,
+                &derivations,
+                known_properties.as_ref(),
+            )?;
             let next = page.next_cursor.clone();
             for mut row in page.rows {
                 if !self.saved_view_source_matches(
@@ -4211,6 +4289,7 @@ where
             metrics,
             nearest_stack: &mut nearest_stack,
             exclude_shape_diagnostics: false,
+            known_properties: None,
         };
         let mut data = self.formula_data(
             vault,
@@ -4240,6 +4319,7 @@ where
         request: &QueryRequest,
         metrics: &QueryMetrics,
         derivations: &crate::derivations::DerivationRegistry,
+        known_properties: Option<&BTreeSet<String>>,
     ) -> Result<QueryPage> {
         let mut candidates = Vec::new();
         let mut has_more = false;
@@ -4274,6 +4354,7 @@ where
                             metrics,
                             nearest_stack: &mut nearest_stack,
                             exclude_shape_diagnostics: false,
+                            known_properties,
                         },
                     )?;
                     if !query_filters_match(&request.filters, &properties) {
@@ -4315,6 +4396,7 @@ where
                             metrics,
                             nearest_stack: &mut nearest_stack,
                             exclude_shape_diagnostics: false,
+                            known_properties,
                         },
                     )?;
                     if !query_filters_match(&request.filters, &properties) {
@@ -4354,6 +4436,7 @@ where
                     metrics,
                     nearest_stack: &mut nearest_stack,
                     exclude_shape_diagnostics: false,
+                    known_properties,
                 };
                 let mut data = self.formula_data(
                     vault,
@@ -4373,7 +4456,7 @@ where
                 } else {
                     self.populate_nearest(vault, &note, &rule_nearest, &mut data, &mut context)?;
                     let mut engine = self.schema_formula_engine(file_id)?;
-                    Some(visual_rules.evaluate(&mut engine, &data))
+                    Some(visual_rules.evaluate(&mut engine, &data, known_properties))
                 };
                 (formulas, rules)
             } else {
@@ -5365,6 +5448,7 @@ where
                                     metrics: context.metrics,
                                     nearest_stack: &mut *context.nearest_stack,
                                     exclude_shape_diagnostics: context.exclude_shape_diagnostics,
+                                    known_properties: context.known_properties,
                                 },
                             )?;
                             let (formula_value, formula_cycle) = self.formula_property_value(
@@ -5515,6 +5599,53 @@ where
         self.populate_nearest(vault, note, &nearest_references, &mut data, &mut context)?;
         for index in &context.registry.evaluation_order {
             let rule = &context.registry.rules[*index];
+            if let Some(known_properties) = context.known_properties {
+                let unknown = rule.unknown_property_keys(known_properties);
+                if !unknown.is_empty() {
+                    let Some((key, value)) = rule.set.first_key_value() else {
+                        continue;
+                    };
+                    let source = format!("rule:{}", rule.id);
+                    let diagnostic = crate::metadata::MetadataDiagnostic {
+                        code: "derive_unknown_property".into(),
+                        message: format!(
+                            "Rule '{}' ({} line {}) did not apply: unknown property key(s): {}",
+                            rule.id,
+                            rule.path,
+                            rule.line,
+                            unknown.join(", ")
+                        ),
+                        block_id: block_id.map(str::to_string),
+                        span: None,
+                        source: Some(source.clone()),
+                        severity: Some(crate::metadata::DiagnosticSeverity::Warning),
+                    };
+                    if let Some(existing) = properties
+                        .iter_mut()
+                        .find(|property| property.key.eq_ignore_ascii_case(key))
+                    {
+                        if !existing.diagnostics.iter().any(|current| {
+                            current.code == diagnostic.code && current.source == diagnostic.source
+                        }) {
+                            existing.diagnostics.push(diagnostic);
+                        }
+                    } else {
+                        properties.push(EffectiveProperty {
+                            key: key.clone(),
+                            value_type: crate::metadata::property_type(value),
+                            value: None,
+                            source: Some(source),
+                            source_block_id: block_id.map(str::to_string),
+                            origin: PropertyOrigin::Virtual,
+                            axis: None,
+                            inheritance_depth: 0,
+                            conflicted: false,
+                            diagnostics: vec![diagnostic],
+                        });
+                    }
+                    continue;
+                }
+            }
             let condition_id = format!("__derive_when_{}", rule.id);
             if engine.insert(condition_id.clone(), &rule.when).is_err() {
                 continue;
@@ -6294,6 +6425,7 @@ where
             relations: self.relation_metrics(vault)?,
         };
         let derivations = crate::derivations::DerivationRegistry::load(vault.root());
+        let known_rule_properties = self.known_rule_properties(vault, &derivations)?;
         let derived_fields = derivations
             .rules
             .iter()
@@ -6337,6 +6469,7 @@ where
                 metrics: &metrics,
                 nearest_stack: &mut nearest_stack,
                 exclude_shape_diagnostics: false,
+                known_properties: known_rule_properties.as_ref(),
             },
         )?;
         let matched_schema_ids = {
@@ -6365,6 +6498,7 @@ where
                     metrics: &metrics,
                     nearest_stack: &mut transition_nearest_stack,
                     exclude_shape_diagnostics: false,
+                    known_properties: known_rule_properties.as_ref(),
                 },
             )?;
             let mut transition_context = DerivationContext {
@@ -6373,6 +6507,7 @@ where
                 metrics: &metrics,
                 nearest_stack: &mut transition_nearest_stack,
                 exclude_shape_diagnostics: false,
+                known_properties: known_rule_properties.as_ref(),
             };
             let mut transition_data = self.formula_data(
                 vault,
@@ -6498,6 +6633,7 @@ where
             note: None,
         };
         let derivations = crate::derivations::DerivationRegistry::load(vault.root());
+        let known_rule_properties = self.known_rule_properties(vault, &derivations)?;
         let mut nearest_stack = HashSet::new();
         self.add_derived_properties(
             vault,
@@ -6511,6 +6647,7 @@ where
                 metrics: &metrics,
                 nearest_stack: &mut nearest_stack,
                 exclude_shape_diagnostics: false,
+                known_properties: known_rule_properties.as_ref(),
             },
         )?;
         Ok(properties)
@@ -6746,6 +6883,7 @@ where
             backlinks: self.backlink_metrics(vault)?,
             relations: self.relation_metrics(vault)?,
         };
+        let known_properties = self.known_rule_properties(vault, &registry)?;
         let mut failures = BTreeMap::<String, BTreeSet<String>>::new();
         let mut cursor = None;
         loop {
@@ -6758,7 +6896,13 @@ where
                 today: today.to_string(),
                 note: None,
             };
-            let page = self.query_with_context(vault, &request, &metrics, &registry)?;
+            let page = self.query_with_context(
+                vault,
+                &request,
+                &metrics,
+                &registry,
+                known_properties.as_ref(),
+            )?;
             for row in page.rows {
                 let note_rules = row
                     .properties
@@ -7319,6 +7463,30 @@ fn json_values_equal(left: &Value, right: &Value) -> bool {
         }
         _ => left == right,
     }
+}
+
+fn validate_query_request(request: &QueryRequest) -> Result<()> {
+    if request.page_size == 0 || request.page_size > 1000 {
+        return Err(Error::InvalidQuery(
+            "query page size must be between 1 and 1,000".into(),
+        ));
+    }
+    if request.filters.len() > 32 || request.formula_ids.len() > 32 {
+        return Err(Error::InvalidQuery(
+            "query supports at most 32 filters and formulas".into(),
+        ));
+    }
+    if request.filters.iter().any(|filter| {
+        filter.property.is_empty()
+            || filter.property.len() > 256
+            || matches!(
+                filter.operator,
+                QueryOperator::IsNull | QueryOperator::IsNotNull
+            ) != filter.value.is_none()
+    }) {
+        return Err(Error::InvalidQuery("query filter is invalid".into()));
+    }
+    Ok(())
 }
 
 fn query_filters_match(filters: &[QueryFilter], properties: &[EffectiveProperty]) -> bool {
@@ -9450,6 +9618,53 @@ mod tests {
         let (idx_dir, mut idx) = index_for(&dir);
         idx.sync(&Vault::open(dir.path()).unwrap()).unwrap();
         (dir, idx_dir, idx)
+    }
+
+    #[test]
+    fn rule_property_vocabulary_uses_schema_index_derivation_and_allowed_interop_keys() {
+        let (dir, _index_dir, index) = indexed(&[
+            (
+                ".notes-app/schemas/item.schema.json",
+                r#"{
+                  "$id":"item",
+                  "x-notes":{"match":[{"folder":"**"}]},
+                  "type":"object",
+                  "properties":{
+                    "status":{"type":"string","x-notes":{"formula":"\"Alpha\""}}
+                  }
+                }"#,
+            ),
+            (
+                ".notes-app/rules/10-derived.toml",
+                "[[derive]]\nid='item-rule'\nwhen='property(\"group\") == \"Alpha\"'\nset={ owner='Bravo' }\n",
+            ),
+            (
+                "item.md",
+                "---\ngroup: Alpha\nstatus: Alpha\nentry: \"!unset\"\n---\nitem\n",
+            ),
+        ]);
+        let vault = Vault::open(dir.path()).unwrap();
+        let derivations = crate::derivations::DerivationRegistry::load(dir.path());
+        let known = index
+            .reader()
+            .unwrap()
+            .known_rule_properties(&vault, &derivations)
+            .unwrap()
+            .unwrap();
+
+        for key in ["status", "group", "owner", "tags", "aliases"] {
+            assert!(known.contains(key), "missing known key {key}: {known:?}");
+        }
+        for key in ["type", "cssclasses", "title", "id"] {
+            assert!(
+                !known.contains(key),
+                "built-in property key {key} is not part of the interop vocabulary"
+            );
+        }
+        assert!(
+            !known.contains("entry"),
+            "a key occurring only as !unset is not known: {known:?}"
+        );
     }
 
     fn assert_query_caches_match_oracles(index: &Index) {

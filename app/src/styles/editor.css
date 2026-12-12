@@ -25,6 +25,16 @@
   text-underline-offset: 2px;
 }
 .editor-diagnostic[data-severity="error"] { @apply text-danger; }
+.editor-rule-diagnostics { @apply px-6 py-2 border-b border-line bg-bg-raised text-fg; }
+.editor-rule-diagnostics ul { @apply m-0 p-0 flex flex-col gap-1 list-none; }
+.editor-rule-diagnostics li { @apply flex flex-wrap items-baseline gap-2; }
+.editor-rule-diagnostic-severity { @apply text-label font-semibold; }
+.editor-rule-diagnostics [data-severity="warning"] .editor-rule-diagnostic-severity {
+  text-decoration-line: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 2px;
+}
+.editor-rule-diagnostics [data-severity="info"] .editor-rule-diagnostic-severity { @apply border-b border-line; }
 
 @supports (anchor-name: --completion-caret) and
   (anchor-scope: --completion-caret) and
