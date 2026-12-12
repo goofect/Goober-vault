@@ -69,12 +69,9 @@ describe("view blocks in live mirrors", () => {
       backend,
     });
     try {
-      for (let attempt = 0; attempt < 50 && hostMock.viewBlockRun.mock.calls.length === 0; attempt++) {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      }
+      await vi.waitFor(() => expect(hostMock.viewBlockRun).toHaveBeenCalledOnce(), { timeout: 2_000 });
       expect(container.textContent).toContain("Text.");
       expect(container.textContent).not.toContain("first");
-      expect(hostMock.viewBlockRun).toHaveBeenCalledOnce();
       const request = hostMock.viewBlockRun.mock.calls[0][0];
       const key = hostMock.liveOpen.mock.calls[0][0] as string;
       expect(request).toEqual({
@@ -84,10 +81,10 @@ describe("view blocks in live mirrors", () => {
         cursor: null,
         page_size: 50,
       });
-      for (let attempt = 0; attempt < 20 && !container.textContent?.includes("No saved view"); attempt++) {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      }
-      expect(container.querySelector(".cm-lp-view-block .view-block-message")?.textContent).toBe("No saved view called “entries”.");
+      await vi.waitFor(() => {
+        expect(container.querySelector(".cm-lp-view-block .view-block-message")?.textContent)
+          .toBe("No saved view called “entries”.");
+      }, { timeout: 2_000 });
     } finally {
       cleanup();
     }
