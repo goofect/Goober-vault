@@ -12,6 +12,6 @@ export type QueryRequest = { scope: QueryScope, filters: Array<QueryFilter>, for
 today: string,
 /**
  * Limits the page to one note's own entry or blocks, by vault-relative path. A note
- * pane uses this to follow its block styles (W3).
+ * pane uses this to follow every block's styles (W3).
  */
 note?: string, };

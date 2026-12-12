@@ -9,8 +9,9 @@
 //! The app names no rule or property. Style token names are a closed set, and values are
 //! literals from the rule file, never text from a note or raw CSS declarations.
 
-use std::collections::{BTreeMap, HashSet};
-use std::fs;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::fs::{self, File};
+use std::io::{self, Read};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -25,6 +26,33 @@ pub const RULES_DIR: &str = ".notes-app/rules";
 
 /// Largest rule file read, matching the derivation loader.
 const MAX_RULE_FILE_BYTES: usize = 1_048_576;
+
+#[derive(Debug)]
+pub(crate) enum RuleFileReadError {
+    TooLarge,
+    Io(io::Error),
+}
+
+/// Reads at most one byte past the rule-file limit before rejecting an oversized file.
+pub(crate) fn read_bounded_rule_text(
+    reader: &mut impl Read,
+) -> std::result::Result<String, RuleFileReadError> {
+    let mut bytes = Vec::with_capacity(8192);
+    reader
+        .take((MAX_RULE_FILE_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(RuleFileReadError::Io)?;
+    if bytes.len() > MAX_RULE_FILE_BYTES {
+        return Err(RuleFileReadError::TooLarge);
+    }
+    String::from_utf8(bytes)
+        .map_err(|error| RuleFileReadError::Io(io::Error::new(io::ErrorKind::InvalidData, error)))
+}
+
+fn read_rule_file(path: &Path) -> std::result::Result<String, RuleFileReadError> {
+    let mut file = File::open(path).map_err(RuleFileReadError::Io)?;
+    read_bounded_rule_text(&mut file)
+}
 
 /// Where a visual style may be applied (W3, Appendix B).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
@@ -261,9 +289,19 @@ pub fn read_rule_files(root: &Path) -> (Vec<RuleFile>, Vec<RuleDiagnostic>) {
             .unwrap_or(&path)
             .to_string_lossy()
             .replace('\\', "/");
-        let contents = match fs::read_to_string(&path) {
+        let contents = match read_rule_file(&path) {
             Ok(contents) => contents,
-            Err(error) => {
+            Err(RuleFileReadError::TooLarge) => {
+                diagnostics.push(diagnostic(
+                    Some(&relative),
+                    None,
+                    "rules_size_limit",
+                    format!("{relative} exceeds the 1 MiB rule file limit."),
+                    None,
+                ));
+                continue;
+            }
+            Err(RuleFileReadError::Io(error)) => {
                 diagnostics.push(diagnostic(
                     Some(&relative),
                     None,
@@ -274,16 +312,6 @@ pub fn read_rule_files(root: &Path) -> (Vec<RuleFile>, Vec<RuleDiagnostic>) {
                 continue;
             }
         };
-        if contents.len() > MAX_RULE_FILE_BYTES {
-            diagnostics.push(diagnostic(
-                Some(&relative),
-                None,
-                "rules_size_limit",
-                format!("{relative} exceeds the 1 MiB rule file limit."),
-                None,
-            ));
-            continue;
-        }
         match toml::from_str::<toml::Value>(&contents) {
             Ok(document) => files.push(RuleFile {
                 path: relative,
@@ -366,18 +394,68 @@ impl RuleRegistry {
         self.rules.iter().any(|rule| rule.program.calls("today"))
     }
 
-    /// Evaluates every rule for one note or block (W3). `engine` holds the schema
-    /// formulas of the entity, so `property("x")` of a formula field reads its value.
-    /// A rule applies when its condition is true. Later matching rules replace individual
-    /// tokens set by earlier rules. A condition that fails or is not true or false yields
-    /// one warning for that rule, never one per evaluation.
+    /// One file-level warning per style that refers to unknown property keys.
+    pub(crate) fn unknown_property_diagnostics(
+        &self,
+        known_properties: &BTreeSet<String>,
+    ) -> Vec<RuleDiagnostic> {
+        self.rules
+            .iter()
+            .filter_map(|rule| {
+                let unknown = rule
+                    .property_references()
+                    .difference(known_properties)
+                    .cloned()
+                    .collect::<Vec<_>>();
+                (!unknown.is_empty()).then(|| {
+                    diagnostic(
+                        Some(&rule.path),
+                        Some(rule.line),
+                        "style_unknown_property",
+                        format!(
+                            "Warning: Style '{}' refers to unknown property key(s): {}.",
+                            rule.id,
+                            unknown.join(", ")
+                        ),
+                        Some(&rule.id),
+                    )
+                })
+            })
+            .collect()
+    }
+
+    /// Evaluates every style for one note or block. Later matching styles override the
+    /// individual tokens set by earlier styles.
     pub fn evaluate(&self, engine: &mut FormulaEngine, data: &FormulaData) -> RuleEvaluation {
+        self.evaluate_with_known_properties(engine, data, None)
+    }
+
+    pub(crate) fn evaluate_with_known_properties(
+        &self,
+        engine: &mut FormulaEngine,
+        data: &FormulaData,
+        known_properties: Option<&BTreeSet<String>>,
+    ) -> RuleEvaluation {
         let mut evaluation = RuleEvaluation::default();
         if self.rules.is_empty() {
             return evaluation;
         }
         let mut applying = Vec::new();
         for rule in &self.rules {
+            if let Some(known_properties) = known_properties {
+                let unknown = rule
+                    .property_references()
+                    .difference(known_properties)
+                    .cloned()
+                    .collect::<Vec<_>>();
+                if !unknown.is_empty() {
+                    evaluation.warn(
+                        rule,
+                        &format!("unknown property key(s): {}", unknown.join(", ")),
+                    );
+                    continue;
+                }
+            }
             let condition_id = format!("__rule_when_{}", rule.id);
             engine.insert_program(condition_id.clone(), rule.program.clone());
             let result = match engine.evaluate(&condition_id, data) {
@@ -636,9 +714,92 @@ impl RuleRegistry {
     }
 }
 
+impl VisualRule {
+    fn property_references(&self) -> BTreeSet<String> {
+        let mut properties = self.program.referenced_properties();
+        properties.extend(
+            self.program
+                .relation_references()
+                .nearest_properties
+                .into_iter()
+                .map(|(_, property)| property),
+        );
+        properties
+    }
+}
+
+/// Reports property references in declared morph conditions against the vault's known keys.
+pub(crate) fn unknown_morph_property_diagnostics(
+    root: &Path,
+    known_properties: &BTreeSet<String>,
+) -> Vec<RuleDiagnostic> {
+    let (files, _) = read_rule_files(root);
+    let mut diagnostics = Vec::new();
+    for file in files {
+        let Some(morphs) = file.document.get("morph").and_then(toml::Value::as_array) else {
+            continue;
+        };
+        let lines = file.table_lines("morph");
+        for (index, entry) in morphs.iter().enumerate() {
+            let Some(table) = entry.as_table() else {
+                continue;
+            };
+            let Some(id) = table.get("id").and_then(toml::Value::as_str) else {
+                continue;
+            };
+            let Some(source) = table.get("when").and_then(toml::Value::as_str) else {
+                continue;
+            };
+            let Ok(program) = FormulaProgram::compile(source) else {
+                continue;
+            };
+            let mut references = program.referenced_properties();
+            references.extend(
+                program
+                    .relation_references()
+                    .nearest_properties
+                    .into_iter()
+                    .map(|(_, property)| property),
+            );
+            let unknown = references
+                .difference(known_properties)
+                .cloned()
+                .collect::<Vec<_>>();
+            if !unknown.is_empty() {
+                diagnostics.push(diagnostic(
+                    Some(&file.path),
+                    Some(lines.get(index).copied().unwrap_or(1)),
+                    "morph_unknown_property",
+                    format!(
+                        "Warning: Morph '{id}' refers to unknown property key(s): {}.",
+                        unknown.join(", ")
+                    ),
+                    Some(id),
+                ));
+            }
+        }
+    }
+    diagnostics
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct CountingReader {
+        remaining: usize,
+        bytes_read: usize,
+    }
+
+    impl Read for CountingReader {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            let count = buffer.len().min(self.remaining);
+            buffer[..count].fill(b'x');
+            self.remaining -= count;
+            self.bytes_read += count;
+            Ok(count)
+        }
+    }
 
     fn vault_with(files: &[(&str, &str)]) -> tempfile::TempDir {
         let root = tempfile::tempdir().unwrap();
@@ -656,6 +817,97 @@ mod tests {
             .iter()
             .map(|issue| issue.code.as_str())
             .collect()
+    }
+
+    #[test]
+    fn rule_text_reader_stops_at_one_byte_past_the_limit() {
+        let mut reader = CountingReader {
+            remaining: MAX_RULE_FILE_BYTES + 100,
+            bytes_read: 0,
+        };
+        assert!(matches!(
+            read_bounded_rule_text(&mut reader),
+            Err(RuleFileReadError::TooLarge)
+        ));
+        assert_eq!(reader.bytes_read, MAX_RULE_FILE_BYTES + 1);
+    }
+
+    #[test]
+    fn oversized_rule_files_are_reported_and_skipped() {
+        let root = vault_with(&[("10-large.toml", "")]);
+        fs::write(
+            root.path().join(RULES_DIR).join("10-large.toml"),
+            vec![b'x'; MAX_RULE_FILE_BYTES + 1],
+        )
+        .unwrap();
+        let (files, diagnostics) = read_rule_files(root.path());
+        assert!(files.is_empty());
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].code, "rules_size_limit");
+    }
+
+    #[test]
+    fn unknown_style_properties_warn_but_known_optional_properties_may_be_missing() {
+        let root = vault_with(&[(
+            "10-properties.toml",
+            concat!(
+                "[[style]]\nid = \"unknown\"\nwhen = 'property(\"statuz\") == \"Alpha\" and property(\"missing\") == \"Bravo\"'\ntarget = \"note\"\nset = { accent = \"red\" }\n\n",
+                "[[style]]\nid = \"optional\"\nwhen = 'property(\"status\") == \"Alpha\"'\ntarget = \"note\"\nset = { accent = \"blue\" }\n",
+            ),
+        )]);
+        let registry = RuleRegistry::load(root.path());
+        let known = BTreeSet::from(["status".to_string()]);
+        let mut engine = FormulaEngine::default();
+        let result = registry.evaluate_with_known_properties(
+            &mut engine,
+            &FormulaData {
+                entity_id: "item".into(),
+                today: "2026-12-11".into(),
+                ..FormulaData::default()
+            },
+            Some(&known),
+        );
+
+        assert!(result.styles.is_empty());
+        assert_eq!(result.diagnostics.len(), 1);
+        assert_eq!(result.diagnostics[0].code, "rule_evaluation_failed");
+        assert!(
+            result.diagnostics[0]
+                .message
+                .contains("unknown property key(s): missing, statuz")
+        );
+        let file_diagnostics = registry.unknown_property_diagnostics(&known);
+        assert_eq!(file_diagnostics.len(), 1);
+        assert_eq!(file_diagnostics[0].code, "style_unknown_property");
+        assert_eq!(
+            file_diagnostics[0].path.as_deref(),
+            Some(".notes-app/rules/10-properties.toml")
+        );
+        assert_eq!(file_diagnostics[0].line, Some(1));
+        assert!(file_diagnostics[0].message.contains("missing, statuz"));
+    }
+
+    #[test]
+    fn unknown_morph_properties_are_reported_on_the_rule_file() {
+        let root = vault_with(&[(
+            "10-morph.toml",
+            "[[morph]]\nid = 'item-morph'\nwhen = 'property(\"missing\") == \"Alpha\"'\nmorph = 'columns'\n",
+        )]);
+        let known = BTreeSet::from(["status".to_string()]);
+        let diagnostics = unknown_morph_property_diagnostics(root.path(), &known);
+
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].code, "morph_unknown_property");
+        assert_eq!(
+            diagnostics[0].path.as_deref(),
+            Some(".notes-app/rules/10-morph.toml")
+        );
+        assert_eq!(diagnostics[0].line, Some(1));
+        assert!(
+            diagnostics[0]
+                .message
+                .contains("unknown property key(s): missing")
+        );
     }
 
     fn data(properties: &[(&str, &str)], today: &str) -> FormulaData {

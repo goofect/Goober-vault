@@ -1,10 +1,10 @@
 // Follows one note's block styles through live query deltas. Each update is mapped to the
 // block's current lines before CodeMirror receives the fixed custom properties.
 
-import type { NoteBlocks, QueryDelta, QueryRequest, QueryRow, QuerySubscription } from "../../host";
+import type { FormulaDiagnostic, NoteBlocks, QueryDelta, QueryRequest, QueryRow, QuerySubscription } from "../../host";
 import { ruleStyleVariables } from "./styleTokens";
 import type { LineStyles } from "./lineStyles";
-import { onQueryDelta } from "./queryDeltas";
+import { captureQueryDeltas, onQueryDelta } from "./queryDeltas";
 
 export interface RuleStyleBackend {
   querySubscribe(request: Omit<QueryRequest, "today">): Promise<QuerySubscription>;
@@ -16,11 +16,13 @@ export interface FollowOptions {
   backend: RuleStyleBackend;
   path: string;
   apply: (entries: LineStyles[]) => void;
+  onDiagnostics?: (diagnostics: FormulaDiagnostic[]) => void;
   blockEnd?: (line: number, kind: string) => number | null;
   onDelta?: (subscriptionId: string, listener: (delta: QueryDelta) => void) => () => void;
 }
 
-const MAX_BLOCKS = 1000;
+/** The core returns note-scoped block queries across all pages. */
+const PAGE_SIZE = 1000;
 
 export function followNoteRuleStyles(options: FollowOptions): () => void {
   const { backend, path } = options;
@@ -29,17 +31,31 @@ export function followNoteRuleStyles(options: FollowOptions): () => void {
   let subscriptionId: string | null = null;
   let stopDeltas: (() => void) | null = null;
   let generation = 0;
+  const capture = captureQueryDeltas();
 
   const redraw = async () => {
     if (stopped) return;
     const mine = ++generation;
-    const styled = [...rows.values()]
+    const currentRows = [...rows.values()];
+    const diagnostics = new Map<string, FormulaDiagnostic>();
+    for (const row of currentRows) {
+      for (const diagnostic of row.rules?.diagnostics ?? []) {
+        diagnostics.set(
+          JSON.stringify([diagnostic.code, diagnostic.severity, diagnostic.message]),
+          diagnostic,
+        );
+      }
+    }
+    options.onDiagnostics?.([...diagnostics.values()]);
+
+    const styled = currentRows
       .map((row) => ({ row, variables: ruleStyleVariables(row.rules, "block") }))
       .filter(({ variables }) => Object.keys(variables).length > 0);
     if (!styled.length) {
       options.apply([]);
       return;
     }
+
     let listing: NoteBlocks;
     try {
       listing = await backend.noteBlocks(path);
@@ -66,28 +82,48 @@ export function followNoteRuleStyles(options: FollowOptions): () => void {
   };
 
   void Promise.resolve()
-    .then(() => backend.querySubscribe({ scope: "blocks", filters: [], formula_ids: [], cursor: null, page_size: MAX_BLOCKS, note: path }))
+    .then(() => backend.querySubscribe({
+      scope: "blocks",
+      filters: [],
+      formula_ids: [],
+      cursor: null,
+      page_size: PAGE_SIZE,
+      note: path,
+    }))
     .then((subscription) => {
       if (stopped) {
+        capture.cancel();
         void backend.queryUnsubscribe(subscription.subscription_id);
         return;
       }
       subscriptionId = subscription.subscription_id;
-      stopDeltas = (options.onDelta ?? onQueryDelta)(subscriptionId, onDelta);
       for (const row of subscription.initial.rows) rows.set(row.entity_id, row);
+      stopDeltas = capture.attach(
+        subscriptionId,
+        onDelta,
+        options.onDelta ?? onQueryDelta,
+      );
       void redraw();
     })
     .catch(() => {
-      // A read-only or closing vault answers no live query; the editor has no rule styles.
+      if (stopped) return;
+      capture.cancel();
+      options.onDiagnostics?.([]);
+      options.apply([]);
     });
 
   return () => {
     stopped = true;
+    capture.cancel();
     stopDeltas?.();
+    options.onDiagnostics?.([]);
+    options.apply([]);
     if (subscriptionId) void backend.queryUnsubscribe(subscriptionId);
   };
 }
 
+/** The last line of the live-parse block of kind that starts on line, or null when the
+ *  live parse has no such block (it may be a revision behind the editor). */
 export function liveBlockEnd(
   parse: { blocks: readonly { kind: string; from: number; to: number }[] } | null,
   doc: { lines: number; length: number; line(n: number): { from: number; to: number }; lineAt(pos: number): { number: number } } | undefined,
