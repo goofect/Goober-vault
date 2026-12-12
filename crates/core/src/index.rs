@@ -150,7 +150,7 @@ pub struct PropertyKey {
 }
 
 /// Bump when the schema changes; an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 18;
+const SCHEMA_VERSION: i64 = 19;
 /// Notes read and parsed in parallel per step, so only this many bodies are in memory.
 const CHUNK: usize = 16;
 const STATEMENT_CACHE_CAPACITY: usize = 128;
@@ -2299,7 +2299,7 @@ fn write_note(
                 resolved.field_sources.get(key),
                 field.default.as_ref().map(Value::to_string),
                 field.placement,
-                Value::Array(field.enum_values.clone()).to_string(),
+                Value::Array(field.enum_values_for_control()).to_string(),
                 field.minimum,
                 field.maximum,
                 field.auto_link,
@@ -4525,6 +4525,8 @@ where
                     relation_cardinality: parse_relation_cardinality(relation_cardinality)?,
                     enum_values: serde_json::from_str(&enum_json)
                         .map_err(|error| Error::Formula(error.to_string()))?,
+                    enum_declared: enum_json != "[]",
+                    const_value: None,
                     minimum,
                     maximum,
                     storage,
@@ -6006,6 +6008,8 @@ where
                     relation_cardinality: parse_relation_cardinality(relation_cardinality)?,
                     enum_values: serde_json::from_str(&enum_json)
                         .map_err(|error| Error::Catalog(error.to_string()))?,
+                    enum_declared: enum_json != "[]",
+                    const_value: None,
                     minimum,
                     maximum,
                     storage,
