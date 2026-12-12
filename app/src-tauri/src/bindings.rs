@@ -11,7 +11,7 @@ use notes_core::index::{IdentityCandidate, IdentityMatch, IdentityReview};
 use notes_core::keymap::{KeymapBinding, KeymapDiagnostic, KeymapFile};
 use notes_core::layouts::{
     LayoutChild, LayoutDiagnostic, LayoutDirection, LayoutDocument, LayoutNode, LayoutPanelEntry,
-    LayoutRegistry, LayoutSaveRequest, LayoutSpec,
+    LayoutRegistry, LayoutSaveRequest, LayoutSaveTextRequest, LayoutSpec,
 };
 use notes_core::live::{LiveBlock, LiveParse};
 use notes_core::metadata::{
@@ -121,6 +121,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         LayoutPanelEntry,
         LayoutRegistry,
         LayoutSaveRequest,
+        LayoutSaveTextRequest,
         LayoutSpec,
         KeymapBinding,
         KeymapDiagnostic,

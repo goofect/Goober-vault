@@ -144,6 +144,14 @@ pub struct LayoutSaveRequest {
     pub expected_hash: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutSaveTextRequest {
+    pub id: String,
+    pub raw_json: String,
+    pub expected_hash: Option<String>,
+}
+
 impl LayoutRegistry {
     pub fn load(root: &Path) -> Self {
         let directory = match layout_directory(root) {

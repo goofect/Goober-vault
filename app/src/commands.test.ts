@@ -8,7 +8,7 @@ vi.mock("./host", async (importOriginal) => ({
 }));
 
 import { createRoot } from "solid-js";
-import { commands, installKeys } from "./commands";
+import { commands, commandsForCurrentWorkspace, installKeys } from "./commands";
 import type { LayoutDocument } from "./host";
 import { onAppearanceChange } from "./state/appearance";
 import { setState, state } from "./state/vault";
@@ -188,5 +188,38 @@ describe("zoom commands", () => {
 
     uninstall();
     editor.remove();
+  });
+});
+
+describe("layout editor command", () => {
+  afterEach(() => {
+    setState("activeLayoutId", null);
+    setState("layoutRegistry", null);
+  });
+
+  it("appears for the active declared layout and opens that layout", () => {
+    const layout: LayoutDocument = {
+      spec: {
+        format: 1,
+        id: "layout-main",
+        name: null,
+        root: { node_type: "tabs", id: "root", panels: [] },
+        docks: [],
+      },
+      hash: "hash",
+      read_only: false,
+      diagnostics: [],
+      raw: {},
+    };
+    const onEdit = vi.fn();
+    window.addEventListener("workspace:layout-edit", onEdit);
+    expect(commandsForCurrentWorkspace().some((command) => command.id === "layout.edit")).toBe(false);
+    setState("layoutRegistry", { layouts: [layout], diagnostics: [] });
+    setState("activeLayoutId", "layout-main");
+    expect(commandsForCurrentWorkspace().some((command) => command.id === "layout.edit")).toBe(true);
+    commands.find((command) => command.id === "layout.edit")!.run();
+    expect(onEdit).toHaveBeenCalledOnce();
+    expect((onEdit.mock.calls[0][0] as CustomEvent).detail).toEqual({ layoutId: "layout-main" });
+    window.removeEventListener("workspace:layout-edit", onEdit);
   });
 });
