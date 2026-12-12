@@ -1,0 +1,5 @@
+[
+  { "key": "Mod-p", "command": "palette.open" },
+  { "key": "Mod-Enter", "command": "task.toggle", "when": "editor" },
+  { "key": "Mod-Alt-l", "command": "layout.edit" }
+]

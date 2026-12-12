@@ -1,0 +1,8 @@
+{
+  "id": "contents-tree",
+  "name": "Contents tree",
+  "kind": "tree",
+  "source": "focus",
+  "tree": { "predicate": "contains", "direction": "down", "depth": 6 },
+  "fields": ["group"]
+}

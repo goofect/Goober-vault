@@ -1,0 +1,26 @@
+[[rule]]
+id = "overdue"
+when = 'property("due") < today() and property("status") != "done"'
+set = { "data-overdue" = "true" }
+targets = ["block", "card", "graph-node"]
+
+[[rule]]
+id = "level-high"
+when = 'property("level") == "high"'
+set = { "data-level" = "high" }
+
+[[rule]]
+id = "hub"
+when = 'in_degree > 15'
+set = { "data-hub" = "true" }
+targets = ["graph-node"]
+
+[[rule]]
+id = "stale"
+when = 'days_between(property("updated"), today()) > 90'
+set = { "data-stale" = "true" }
+
+[[morph]]
+id = "group-columns"
+when = 'property("layout") == "columns"'
+morph = "columns"

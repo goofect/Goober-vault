@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "item",
+  "x-notes": { "match": [ { "property": "type", "equals": "item" }, { "folder": "Items/**" } ] },
+  "type": "object",
+  "required": ["status"],
+  "properties": {
+    "status": {
+      "enum": ["new", "active", "done"],
+      "x-notes": { "storage": "markdown" }
+    },
+    "rating": {
+      "type": "integer", "minimum": 1, "maximum": 5,
+      "x-notes": { "widget": "rating" }
+    },
+    "owner": {
+      "type": "array",
+      "items": { "type": "string", "x-notes": { "kind": "link" } },
+      "x-notes": { "prompt": true }
+    },
+    "started": { "type": "string", "format": "date" },
+    "tags": { "type": "array", "items": { "type": "string" }, "x-notes": { "merge": "union" } },
+    "progress": { "type": "number", "x-notes": { "storage": "app" } },
+    "subtask_progress": { "x-notes": { "formula": "task_progress" } }
+  }
+}

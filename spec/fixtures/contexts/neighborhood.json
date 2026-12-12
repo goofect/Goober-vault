@@ -1,0 +1,12 @@
+{
+  "id": "neighborhood",
+  "start": { "arg": "note" },
+  "hops": [
+    { "predicate": "based_on", "direction": "up", "depth": 2 },
+    { "predicate": "member_of", "direction": "down", "depth": 1 },
+    { "predicate": "linked_with", "direction": "any", "depth": 1 }
+  ],
+  "include": { "fields": ["summary"], "blocks": ["heading:Summary"] },
+  "max_chars": 12000,
+  "format": "markdown"
+}

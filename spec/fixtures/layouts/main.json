@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "id": "main",
+  "name": "Main",
+  "root": {
+    "id": "root",
+    "type": "split",
+    "direction": "row",
+    "children": [
+      { "id": "left", "type": "tabs", "weight": 2, "panels": [
+        { "id": "notes", "name": "Notes", "kind": "list", "source": { "folder": "/" }, "scope": "whole_vault" }
+      ] },
+      { "id": "center", "type": "tabs", "weight": 6, "panels": [
+        { "id": "editor", "name": "Editor", "kind": "note", "source": "focus", "scope": "follows_focus" }
+      ] },
+      { "id": "right", "type": "tabs", "weight": 2, "panels": [
+        { "id": "props", "name": "Properties", "kind": "record", "source": "focus", "scope": "follows_focus" },
+        { "id": "links-in", "name": "Links in", "kind": "list", "source": { "links_to": "focus" }, "scope": "follows_focus" }
+      ] }
+    ]
+  }
+}
