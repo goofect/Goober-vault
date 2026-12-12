@@ -1,7 +1,8 @@
 # Stage 2 audit — Metadata and revision-checked editing
 
 Scope: roadmap §5 and decisions D10–D13, D18–D19, D25, D28, D31–D37,
-D41, D43, D46, D52–D54, D62, D70, D74, D75, D82, D83, D85, and D95. Sections 5.8–5.9 are after
+D41, D43, D46, D52–D54, D62, D70, D74, D75, D82, D83, D85, D95, D121, and
+D122. Sections 5.8–5.9 are after
 Milestone 1; by D75, user migrations belong to W5 and constructors to W1, not
 Stage 2 closeout.
 
@@ -15,9 +16,10 @@ complete for Stage 2.
 
 | Requirement | Status | Code | Test or measurement |
 | --- | --- | --- | --- |
-| Extract frontmatter, line and span properties into typed scoped values with byte spans; attach heading property paragraphs as specified (D11). | done | `crates/core/src/metadata.rs`, `crates/core/src/index.rs` | `metadata::tests::extracts_typed_values_and_flags_duplicate_scope_keys`; `stage2_edits::adding_a_heading_property_keeps_spacing_and_existing_properties_attached` |
+| Extract frontmatter, line and span properties into typed scoped values with byte spans; attach only adjacent heading property paragraphs with zero or one blank line and no intervening block (D11, D121). | done | `crates/core/src/metadata.rs`, `crates/core/src/index.rs` | `metadata::tests::extracts_typed_values_and_flags_duplicate_scope_keys`; `metadata::tests::heading_property_paragraph_attachment_obeys_blank_and_block_boundaries` covers zero, one, and two blank lines plus intervening rule, list, and text blocks; `stage2_edits::adding_a_heading_property_keeps_spacing_and_existing_properties_attached` |
 | Resolve block/file inheritance, merge rules, duplicate conflicts, and `!unset`; keep the deferred second inheritance axis ignored and diagnosed (D12, D27, D28, D54). | done | `crates/core/src/metadata.rs`, `crates/core/src/predicates.rs` | `metadata::tests::merge_strategies_and_unset_resolve_structural_scopes_without_mutation`; `seed_defaults_are_lowest_precedence_and_empty_or_null_are_not_unset`; `D27` defer diagnostics covered by predicate tests |
 | Resolve schema selectors, operators, normalized text, nested tags, deterministic specificity, `extends`, cycle handling, conflict diagnostics, and shared ancestors (D10, D32, D59). | done | `crates/core/src/metadata.rs`, `crates/core/src/index.rs` | `property_match_selectors_support_operators_composition_and_no_default_match`; `match_selectors_support_all_normalized_text_nested_tags_and_specificity`; `schema_extends_orders_overrides_deduplicates_ancestors_and_reports_cycles`; index schema-match/cache oracle tests |
+| Support the declared JSON Schema Draft 2020-12 subset; accept, ignore, and report unsupported keywords once (D122). | open | `crates/core/src/metadata.rs`, `crates/core/src/index.rs` | D122 implementation and regression coverage are the next Stage 2 slice. |
 | Validate typed fields, required values, ranges, enums, storage authority, and non-blocking schema diagnostics. | done | `crates/core/src/metadata.rs`, `crates/core/src/index.rs` | `metadata::tests::schema_match_precedence_and_validation_are_stable`; `session::tests::schema_validation_diagnostics_do_not_block_revision_checked_saves` |
 | Evaluate `exactly_one_of`, `mutually_exclusive`, `disjoint_with`, and `requires_if`; evaluate transition guards and collect required inputs in one same-storage batch (D33, D74, D95). | done | `crates/core/src/metadata.rs`, `crates/core/src/index.rs`, `crates/core/src/catalog.rs`, `crates/core/src/session.rs`, `app/src-tauri/src/lib.rs`, `app/src/features/editor/PropertyInspector.tsx` | `metadata::tests::requires_if_shapes_evaluate_conditions_and_transitions_accept_object_form`; `index::tests::shape_conditions_exclude_shape_diagnostics_but_formula_counts_include_them`; `catalog::tests::app_property_batch_is_one_event_and_survives_checkpoint_reopen`; `catalog::tests::stale_head_on_one_app_batch_key_rejects_the_whole_event`; `PropertyInspector.test.tsx` covers one Markdown patch, one app batch with per-key heads, and named mixed-storage fields. Full `node tools/work.mjs check --budget` passed, including the Appendix A full/incremental cache/view oracle. |
 | Apply seed defaults only as effective values, respect `!unset`, and never write defaults during indexing (D34). | done | `crates/core/src/metadata.rs`, `crates/core/src/index.rs` | `metadata::tests::seed_defaults_are_lowest_precedence_and_empty_or_null_are_not_unset`; `index::tests::property_inspector_returns_schema_fields_scopes_and_seed_defaults` |
@@ -45,7 +47,8 @@ complete for Stage 2.
 - D75 schedules migrations (§5.8, D35) to W5 and constructors (§5.9, D37) to
   W1, so they are not rows of the Stage 2 table. Neither is implemented yet:
   constructors and block extraction are tracked as `missing` in `w1.md`, and
-  migrations wait for the W5 audit. Every Stage 2 requirement above is `done`.
+  migrations wait for the W5 audit. Every Stage 2 requirement marked `done`
+  above passes; D122 remains open for the next Stage 2 slice.
 - D82's schema transport, scalar/list cardinality, typed item controls, fuzzy
   link selection, unsupported-schema read-only action, and lossless item edits
   pass their Rust and UI tests; D82 is complete for §5.3.
@@ -55,13 +58,16 @@ complete for Stage 2.
 - D85 now has index-level coverage for derived values replacing seed defaults,
   inherited authored values winning with an info diagnostic, and conflicts or
   `!unset` blocking both derived and default values.
+- D121's exact heading-property boundaries have a focused regression test;
+  D122 remains open for the next Stage 2 slice.
 - The remaining inspector controls and combined transition input patch are
   complete for Stage 2; W1/W5 work is tracked separately.
 
 ## Check results
 
 - `cargo fmt --all -- --check`: passed.
-- On 2026-12-09, `node tools/work.mjs check --budget` passed: 330 Rust tests,
-  Clippy, typecheck, 274 UI tests, and the bundle budget. The Appendix A
-  full/incremental cache/view oracle passed in the Rust suite; Host bindings,
-  native WASM tests, and the WASM runtime test passed as part of the check.
+- On 2026-12-11, `node tools/work.mjs check` passed: 389 Rust tests, Clippy,
+  typecheck, and 391 UI tests. The Appendix A full/incremental cache/view oracle
+  passed in `index::tests::ancestry_and_effective_property_caches_match_views_after_full_and_incremental_sync`;
+  Host bindings, native WASM tests, and the WASM runtime test passed as part of
+  the check.
