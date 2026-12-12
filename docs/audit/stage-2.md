@@ -19,7 +19,7 @@ complete for Stage 2.
 | Extract frontmatter, line and span properties into typed scoped values with byte spans; attach only adjacent heading property paragraphs with zero or one blank line and no intervening block (D11, D121). | done | `crates/core/src/metadata.rs`, `crates/core/src/index.rs` | `metadata::tests::extracts_typed_values_and_flags_duplicate_scope_keys`; `metadata::tests::heading_property_paragraph_attachment_obeys_blank_and_block_boundaries` covers zero, one, and two blank lines plus intervening rule, list, and text blocks; `stage2_edits::adding_a_heading_property_keeps_spacing_and_existing_properties_attached` |
 | Resolve block/file inheritance, merge rules, duplicate conflicts, and `!unset`; keep the deferred second inheritance axis ignored and diagnosed (D12, D27, D28, D54). | done | `crates/core/src/metadata.rs`, `crates/core/src/predicates.rs` | `metadata::tests::merge_strategies_and_unset_resolve_structural_scopes_without_mutation`; `seed_defaults_are_lowest_precedence_and_empty_or_null_are_not_unset`; `D27` defer diagnostics covered by predicate tests |
 | Resolve schema selectors, operators, normalized text, nested tags, deterministic specificity, `extends`, cycle handling, conflict diagnostics, and shared ancestors (D10, D32, D59). | done | `crates/core/src/metadata.rs`, `crates/core/src/index.rs` | `property_match_selectors_support_operators_composition_and_no_default_match`; `match_selectors_support_all_normalized_text_nested_tags_and_specificity`; `schema_extends_orders_overrides_deduplicates_ancestors_and_reports_cycles`; index schema-match/cache oracle tests |
-| Support the declared JSON Schema Draft 2020-12 subset; accept, ignore, and report unsupported keywords once (D122). | open | `crates/core/src/metadata.rs`, `crates/core/src/index.rs` | D122 implementation and regression coverage are the next Stage 2 slice. |
+| Support the declared JSON Schema Draft 2020-12 subset; accept, ignore, and report unsupported keywords once (D122). | open | `crates/core/src/metadata.rs`, `crates/core/src/session.rs` | `session::tests::unsupported_schema_keywords_are_reported_once_as_info_on_the_schema_file` covers all listed unsupported keywords, aggregation to one schema-file info diagnostic, and continued field control generation; supported-keyword semantics remain open for a follow-up slice. |
 | Validate typed fields, required values, ranges, enums, storage authority, and non-blocking schema diagnostics. | done | `crates/core/src/metadata.rs`, `crates/core/src/index.rs` | `metadata::tests::schema_match_precedence_and_validation_are_stable`; `session::tests::schema_validation_diagnostics_do_not_block_revision_checked_saves` |
 | Evaluate `exactly_one_of`, `mutually_exclusive`, `disjoint_with`, and `requires_if`; evaluate transition guards and collect required inputs in one same-storage batch (D33, D74, D95). | done | `crates/core/src/metadata.rs`, `crates/core/src/index.rs`, `crates/core/src/catalog.rs`, `crates/core/src/session.rs`, `app/src-tauri/src/lib.rs`, `app/src/features/editor/PropertyInspector.tsx` | `metadata::tests::requires_if_shapes_evaluate_conditions_and_transitions_accept_object_form`; `index::tests::shape_conditions_exclude_shape_diagnostics_but_formula_counts_include_them`; `catalog::tests::app_property_batch_is_one_event_and_survives_checkpoint_reopen`; `catalog::tests::stale_head_on_one_app_batch_key_rejects_the_whole_event`; `PropertyInspector.test.tsx` covers one Markdown patch, one app batch with per-key heads, and named mixed-storage fields. Full `node tools/work.mjs check --budget` passed, including the Appendix A full/incremental cache/view oracle. |
 | Apply seed defaults only as effective values, respect `!unset`, and never write defaults during indexing (D34). | done | `crates/core/src/metadata.rs`, `crates/core/src/index.rs` | `metadata::tests::seed_defaults_are_lowest_precedence_and_empty_or_null_are_not_unset`; `index::tests::property_inspector_returns_schema_fields_scopes_and_seed_defaults` |
@@ -58,15 +58,16 @@ complete for Stage 2.
 - D85 now has index-level coverage for derived values replacing seed defaults,
   inherited authored values winning with an info diagnostic, and conflicts or
   `!unset` blocking both derived and default values.
-- D121's exact heading-property boundaries have a focused regression test;
-  D122 remains open for the next Stage 2 slice.
+- D121's exact heading-property boundaries have a focused regression test.
+- D122's unsupported-keyword handling has a focused session regression test;
+  the supported-keyword subset remains open for a follow-up Stage 2 slice.
 - The remaining inspector controls and combined transition input patch are
   complete for Stage 2; W1/W5 work is tracked separately.
 
 ## Check results
 
 - `cargo fmt --all -- --check`: passed.
-- On 2026-12-11, `node tools/work.mjs check` passed: 389 Rust tests, Clippy,
+- On 2026-12-11, `node tools/work.mjs check` passed: 390 Rust tests, Clippy,
   typecheck, and 391 UI tests. The Appendix A full/incremental cache/view oracle
   passed in `index::tests::ancestry_and_effective_property_caches_match_views_after_full_and_incremental_sync`;
   Host bindings, native WASM tests, and the WASM runtime test passed as part of

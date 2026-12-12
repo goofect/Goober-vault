@@ -6638,6 +6638,78 @@ mod tests {
     }
 
     #[test]
+    fn unsupported_schema_keywords_are_reported_once_as_info_on_the_schema_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let schema_dir = dir.path().join(".notes-app/schemas");
+        fs::create_dir_all(&schema_dir).unwrap();
+        let path = schema_dir.join("Alpha.schema.json");
+        fs::write(
+            &path,
+            r##"{
+              "$schema":"https://json-schema.org/draft/2020-12/schema",
+              "$id":"Alpha",
+              "$ref":"#/$defs/status",
+              "$defs":{"status":{"type":"boolean"}},
+              "allOf":[{"type":"number"}],
+              "anyOf":[{"type":"string"}],
+              "oneOf":[{"type":"boolean"}],
+              "not":{"type":"number"},
+              "additionalProperties":false,
+              "patternProperties":{"^x":{"type":"number"}},
+              "dependentRequired":{"status":["owner"]},
+              "x-notes":{"match":[{"folder":"**"}]},
+              "properties":{
+                "status":{
+                  "type":"string",
+                  "$ref":"#/$defs/status",
+                  "allOf":[{"type":"boolean"}],
+                  "not":{"type":"number"},
+                  "additionalProperties":false
+                }
+              }
+            }"##,
+        )
+        .unwrap();
+        fs::write(dir.path().join("Alpha.md"), "status:: Alpha\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+
+        let status = session
+            .schema_status()
+            .unwrap()
+            .into_iter()
+            .find(|status| status.schema_id == "Alpha")
+            .unwrap();
+        assert_eq!(status.path, ".notes-app/schemas/Alpha.schema.json");
+        assert_eq!(status.diagnostics.len(), 1, "{status:?}");
+        assert_eq!(
+            status.diagnostics[0].code,
+            "unsupported_schema_keyword_info"
+        );
+        assert_eq!(
+            status.diagnostics[0].message,
+            "Unsupported JSON Schema keywords are ignored: $defs, $ref, additionalProperties, allOf, anyOf, dependentRequired, not, oneOf, patternProperties."
+        );
+        assert_eq!(
+            status.diagnostics[0].severity,
+            crate::metadata::SchemaSeverity::Info
+        );
+
+        let inspector = session
+            .property_inspector("Alpha.md", None, None, "2026-12-07")
+            .unwrap();
+        assert_eq!(
+            inspector
+                .fields
+                .iter()
+                .find(|field| field.key == "status")
+                .unwrap()
+                .value_type,
+            crate::metadata::PropertyType::Text
+        );
+        assert!(inspector.diagnostics.is_empty());
+    }
+
+    #[test]
     fn keeping_working_schema_resolves_all_current_heads_and_rejects_duplicates() {
         let dir = tempfile::tempdir().unwrap();
         let path = schema_file(dir.path());
