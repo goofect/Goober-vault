@@ -394,6 +394,13 @@ describe("fallback workspace", () => {
     const declaredRecord = createComponent({ name: "record" });
     const unavailableNote = createComponent({ name: "note" });
     const unavailableLayout = createComponent({ name: "layout-placeholder" });
+    expect(fileTree.element.dataset.panelKind).toBe("list");
+    expect(note.element.dataset.panelKind).toBe("note");
+    expect(record.element.dataset.panelKind).toBe("record");
+    expect(view.element.dataset.panelKind).toBe("view");
+    expect(list.element.dataset.panelKind).toBe("list");
+    expect(table.element.dataset.panelKind).toBe("table");
+    expect(unavailableLayout.element.dataset.panelKind).toBeUndefined();
     const content = document.createElement("div");
     root.append(content);
     content.append(

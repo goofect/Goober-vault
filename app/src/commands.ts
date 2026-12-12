@@ -194,7 +194,8 @@ function specificityFor(when: string | null, event: KeyboardEvent): ScopeSpecifi
       contextRank = Math.max(contextRank, 4);
     } else if (condition.startsWith("panel:") && condition.length > "panel:".length) {
       const kind = condition.slice("panel:".length);
-      distance = ancestorDistance(target, "[data-panel-kind]", (element) => element.getAttribute("data-panel-kind") === kind);
+      distance = ancestorDistance(target, "[data-panel-kind], [data-view-kind]", (element) =>
+        element.getAttribute("data-panel-kind") === kind || element.getAttribute("data-view-kind") === kind);
       contextRank = Math.max(contextRank, 3);
     } else if (condition === "palette") {
       distance = ancestorDistance(target, ".command-palette[open]");

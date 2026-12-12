@@ -511,6 +511,7 @@ describe("SavedViewPanel", () => {
     dispose = render(() => <SavedViewPanel source={{ view: "Bravo" }} scope="whole_vault" />, root);
     await settle();
     expect(root.textContent).toContain("The board view renderer is not available yet.");
+    expect(root.querySelector(".saved-view-panel-host")?.getAttribute("data-view-kind")).toBe("board");
     expect(hostMock.savedViewRun).not.toHaveBeenCalled();
 
     dispose?.();
