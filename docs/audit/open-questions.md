@@ -7,8 +7,7 @@ a passing result.
 
 ## Decision needed
 
-No roadmap decisions remain open. D88–D100 and the earlier recorded decisions
-settle the implementation questions tracked here.
+- **D119 — conflict report locality and retention.** “Local conflict report” does not name a storage location or say when the report may be cleared. `Catalog::open` currently writes `restore-*.json` under `.notes-app/catalog/conflicts/`, which is synced with the vault. Options: (1) keep it there so every device can inspect it; (2) store it in the returning device's per-vault app-data directory outside the vault, with an explicit action to clear it after review. Recommend option 2: unpublished events should stay device-local, and the report should remain available until a person clears it after anchored identities and aliases have been reconciled. The reconciliation must be retryable after a crash without duplicating events.
 
 Provider, platform, and performance measurements remain separate; an
 unmeasured row is not a passing result.
