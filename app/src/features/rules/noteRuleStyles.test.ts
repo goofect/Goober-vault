@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import type { QueryDelta, QueryRow, RuleEvaluation } from "../../host";
-import type { LineAttributes } from "./lineAttributes";
-import { followNoteRuleAttributes, liveBlockEnd, type RuleAttributeBackend } from "./noteRuleAttributes";
+import type { LineStyles } from "./lineStyles";
+import { followNoteRuleStyles, liveBlockEnd, type RuleStyleBackend } from "./noteRuleStyles";
 
 const rules = (value: string): RuleEvaluation => ({
-  attributes: [{ name: "data-level", value, rule_id: "level", targets: ["block"] }],
+  styles: [{ target: "block", set: { accent: value } }],
   diagnostics: [],
 });
 
@@ -16,14 +16,14 @@ const row = (blockId: string, value: string | null): QueryRow => ({
   kind: "paragraph",
   properties: [],
   formulas: {},
-  rules: value === null ? { attributes: [], diagnostics: [] } : rules(value),
+  rules: value === null ? { styles: [], diagnostics: [] } : rules(value),
 });
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function backend(initial: QueryRow[]) {
   const unsubscribed: string[] = [];
-  const api: RuleAttributeBackend & { requests: unknown[] } = {
+  const api: RuleStyleBackend & { requests: unknown[] } = {
     requests: [],
     querySubscribe: vi.fn(async (request) => {
       api.requests.push(request);
@@ -44,12 +44,12 @@ function backend(initial: QueryRow[]) {
   return { api, unsubscribed };
 }
 
-describe("following a note's rule attributes", () => {
-  it("asks for the note's blocks, draws attributes on their lines and follows deltas", async () => {
-    const { api, unsubscribed } = backend([row("b1", "high"), row("b2", null)]);
-    const applied: LineAttributes[][] = [];
+describe("following a note's rule styles", () => {
+  it("asks for the note's blocks, maps their styles to lines and follows deltas", async () => {
+    const { api, unsubscribed } = backend([row("b1", "red"), row("b2", null)]);
+    const applied: LineStyles[][] = [];
     let deliver: ((delta: QueryDelta) => void) | undefined;
-    const stop = followNoteRuleAttributes({
+    const stop = followNoteRuleStyles({
       backend: api,
       path: "Record.md",
       apply: (entries) => applied.push(entries),
@@ -62,21 +62,21 @@ describe("following a note's rule attributes", () => {
     });
     await flush();
     expect(api.requests[0]).toMatchObject({ scope: "blocks", note: "Record.md" });
-    expect(applied.at(-1)).toEqual([{ from: 3, to: 4, attributes: { "data-level": "high" } }]);
+    expect(applied.at(-1)).toEqual([{ from: 3, to: 4, variables: { "--note-accent": "red" } }]);
 
-    deliver!({ subscription_id: "sub-1", added: [], changed: [row("b2", "low")], removed: ["b1"], refreshing: [], refreshed: [] });
+    deliver!({ subscription_id: "sub-1", added: [], changed: [row("b2", "blue")], removed: ["b1"], refreshing: [], refreshed: [] });
     await flush();
-    expect(applied.at(-1)).toEqual([{ from: 6, to: 7, attributes: { "data-level": "low" } }]);
+    expect(applied.at(-1)).toEqual([{ from: 6, to: 7, variables: { "--note-accent": "blue" } }]);
 
     stop();
     expect(deliver).toBeUndefined();
     expect(unsubscribed).toEqual(["sub-1"]);
   });
 
-  it("clears attributes without reading blocks when no rule applies", async () => {
+  it("clears styles without reading blocks when no rule applies", async () => {
     const { api } = backend([row("b1", null)]);
-    const applied: LineAttributes[][] = [];
-    const stop = followNoteRuleAttributes({ backend: api, path: "Record.md", apply: (entries) => applied.push(entries), onDelta: () => () => {} });
+    const applied: LineStyles[][] = [];
+    const stop = followNoteRuleStyles({ backend: api, path: "Record.md", apply: (entries) => applied.push(entries), onDelta: () => () => {} });
     await flush();
     expect(applied).toEqual([[]]);
     expect(api.noteBlocks).not.toHaveBeenCalled();
@@ -84,9 +84,9 @@ describe("following a note's rule attributes", () => {
   });
 
   it("unsubscribes a query that answers after it was stopped", async () => {
-    const { api, unsubscribed } = backend([row("b1", "high")]);
+    const { api, unsubscribed } = backend([row("b1", "red")]);
     const apply = vi.fn();
-    const stop = followNoteRuleAttributes({ backend: api, path: "Record.md", apply, onDelta: () => () => {} });
+    const stop = followNoteRuleStyles({ backend: api, path: "Record.md", apply, onDelta: () => () => {} });
     stop();
     await flush();
     expect(unsubscribed).toEqual(["sub-1"]);

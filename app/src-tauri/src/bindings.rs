@@ -24,7 +24,7 @@ use notes_core::query::{
     QueryDelta, QueryFilter, QueryOperator, QueryPage, QueryRequest, QueryRow, QueryScope,
     QuerySubscription,
 };
-use notes_core::rules::{RuleAttribute, RuleEvaluation};
+use notes_core::rules::{RuleEvaluation, RuleStyleDescriptor, RuleStyleTokens, RuleTarget};
 use notes_core::source_offset::SourceEdit;
 use notes_core::transfer::{
     BackupOptions, BackupReport, ImportReport, ManifestEntry, TransferItem,
@@ -158,8 +158,10 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         QuerySubscription,
         RenameReport,
         Revision,
-        RuleAttribute,
         RuleEvaluation,
+        RuleStyleDescriptor,
+        RuleStyleTokens,
+        RuleTarget,
         RuleFailureSummary,
         SaveOutcome,
         SavedViewConnect,

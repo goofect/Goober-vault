@@ -74,6 +74,18 @@ describe("QueryTable", () => {
     expect(root.querySelector(".query-table-header-cell.query-table-pinned")?.textContent).toBe("Name");
   });
 
+  it("applies typed row styles as fixed custom properties", async () => {
+    const styled = {
+      ...row(0),
+      rules: { styles: [{ target: "row" as const, set: { accent: "var(--accent)" } }], diagnostics: [] },
+    };
+    dispose = render(() => <QueryTable view={view} rows={[styled]} />, root);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const rendered = root.querySelector<HTMLElement>(".query-table-row")!;
+    expect(rendered.style.getPropertyValue("--note-accent")).toBe("var(--accent)");
+  });
+
   it("keeps a far active cell announced without unbounding the rendered rows", async () => {
     const rows = Array.from({ length: 10_000 }, (_, index) => row(index));
     dispose = render(() => <QueryTable view={view} rows={rows} />, root);

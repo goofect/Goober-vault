@@ -15,7 +15,7 @@ import { mountLiveMirror } from "./mirror";
 import { mountLiveViewBlock, mountStaticViewBlock } from "./viewBlocks";
 import { ThreeWayCompare } from "./ThreeWayCompare";
 import { setCursorPosition } from "./cursor";
-import { followNoteRuleAttributes, liveBlockEnd, ruleLineAttributes, setRuleLineAttributes } from "../rules";
+import { followNoteRuleStyles, liveBlockEnd, ruleLineStyles, setRuleLineStyles } from "../rules";
 
 export interface EditorProps {
   path: string;
@@ -91,7 +91,7 @@ export function Editor(props: EditorProps) {
   let buffer!: EditorBuffer;
   let unregisterFocus: (() => void) | undefined;
 
-  const extensions = [ruleLineAttributes(), noteEditorExtensions({
+  const extensions = [ruleLineStyles(), noteEditorExtensions({
     onEdit: (edits, selection, userEvent) => session()?.noteEdit(edits, buffer, selection, userEvent),
     undo: () => session()?.undo() ?? false,
     redo: () => session()?.redo() ?? false,
@@ -223,16 +223,16 @@ export function Editor(props: EditorProps) {
     });
   });
 
-  // Visual rule attributes on this note's blocks, kept current by a live query (W3.3).
+  // Visual rule custom properties on this note's blocks, kept current by a live query (W3).
   createEffect(
     on(
       () => session()?.path() ?? null,
       (path) => {
         if (!path) return;
-        const stop = followNoteRuleAttributes({
+        const stop = followNoteRuleStyles({
           backend: host,
           path,
-          apply: (entries) => view?.dispatch({ effects: setRuleLineAttributes.of(entries) }),
+          apply: (entries) => view?.dispatch({ effects: setRuleLineStyles.of(entries) }),
           blockEnd: (line, kind) => liveBlockEnd(session()?.live?.parse() ?? null, view?.state.doc, line, kind),
         });
         onCleanup(stop);

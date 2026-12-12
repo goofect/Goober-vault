@@ -13,8 +13,7 @@ entity_id: string, note: string,
  */
 modified: number | null, block_id: string | null, kind: string | null, properties: Array<EffectiveProperty>, formulas: { [key in string]: FormulaResult },
 /**
- * Attributes from visual rules in `.notes-app/rules` (W3.2), recomputed with the row,
- * so a live query's row delta carries attribute changes too. Absent when the vault
- * declares no visual rules.
+ * Typed visual styles from `.notes-app/rules` (W3), recomputed with the row, so a live
+ * query's row delta carries style changes too. Absent when the vault declares no styles.
  */
 rules?: RuleEvaluation, };

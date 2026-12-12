@@ -336,6 +336,27 @@
     @apply absolute left-0 top-0 grid min-w-full w-max;
     height: var(--row-height);
   }
+  .query-table-row,
+  .query-list-option,
+  .query-tree-item,
+  .view-block-static-list li,
+  .view-block-static-table tbody tr {
+    background-color: var(--note-surface, transparent);
+    color: var(--note-ink, inherit);
+    border-inline-start: 2px solid var(--note-border, var(--note-accent, transparent));
+    opacity: var(--note-opacity, 1);
+    text-decoration-line: var(--note-strikethrough, none);
+  }
+  .query-table-row::after,
+  .query-list-option::after,
+  .query-tree-item::after,
+  .view-block-static-list li::after,
+  .view-block-static-table tbody tr::after {
+    content: var(--note-badge-text, none);
+    position: absolute;
+    inset-block-start: var(--space);
+    inset-inline-end: var(--space);
+  }
   .query-table-cell {
     @apply flex min-w-0 items-center overflow-hidden text-ellipsis whitespace-nowrap px-3 text-fg;
     height: var(--row-height);
