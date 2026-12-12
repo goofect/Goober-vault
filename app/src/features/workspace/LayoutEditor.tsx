@@ -1,7 +1,7 @@
 import { createMemo, createSignal, For, onCleanup, onMount, Show, type Accessor } from "solid-js";
 import { errorText, host, type LayoutDocument } from "../../host";
 import { setState, state } from "../../state/vault";
-import { layoutOutline, type LayoutOutlineNode } from "./layoutTree";
+import { layoutOutline, removeLayoutPanel, type LayoutOutlineNode } from "./layoutTree";
 
 type LayoutEditRequest = { layoutId?: unknown };
 
@@ -11,6 +11,15 @@ function formatJson(value: unknown): string {
 
 function hasOutlineKey(nodes: readonly LayoutOutlineNode[], key: string): boolean {
   return nodes.some((node) => node.key === key || hasOutlineKey(node.children, key));
+}
+
+function findOutlineNode(nodes: readonly LayoutOutlineNode[], key: string): LayoutOutlineNode | null {
+  for (const node of nodes) {
+    if (node.key === key) return node;
+    const child = findOutlineNode(node.children, key);
+    if (child) return child;
+  }
+  return null;
 }
 
 function LayoutOutlineList(props: {
@@ -63,6 +72,7 @@ export function LayoutEditor() {
     const nodes = outline();
     return hasOutlineKey(nodes, selected) ? selected : nodes[0]?.key ?? "";
   });
+  const selectedOutlineNode = createMemo(() => findOutlineNode(outline(), selectedOutlineKey()));
 
   const open = (event: Event) => {
     const layoutId = (event as CustomEvent<LayoutEditRequest>).detail?.layoutId;
@@ -89,6 +99,19 @@ export function LayoutEditor() {
     layouts.push(saved);
     layouts.sort((left, right) => left.spec.id.localeCompare(right.spec.id));
     setState("layoutRegistry", { ...registry, layouts });
+  };
+
+  const removeSelectedPanel = () => {
+    if (state.readOnly || saving()) return;
+    try {
+      const result = removeLayoutPanel(JSON.parse(text()), selectedOutlineKey());
+      if (!result) return;
+      setText(formatJson(result.raw));
+      setSelectedNode(result.parentKey);
+      setMessage("Panel removed from the draft. Save to keep this change.");
+    } catch {
+      // Invalid JSON has no selectable panel; its draft remains available to edit.
+    }
   };
 
   const save = async () => {
@@ -154,6 +177,14 @@ export function LayoutEditor() {
                     select={(key) => setSelectedNode(key)}
                   />
                 </Show>
+                <button
+                  type="button"
+                  class="layout-editor-delete-panel"
+                  disabled={selectedOutlineNode()?.kind !== "panel" || saving() || current().read_only || state.readOnly}
+                  onClick={removeSelectedPanel}
+                >
+                  Delete selected panel
+                </button>
               </nav>
               <div class="layout-editor-json-column">
                 <label for="layout-editor-json">Layout JSON</label>

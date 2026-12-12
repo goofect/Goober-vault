@@ -38,7 +38,7 @@ const layout = (): LayoutDocument => ({
       direction: "row",
       children: [{
         weight: 1,
-        node: { id: "group", type: "tabs", panels: [{ id: "item", name: "Alpha", kind: "list" }] },
+        node: { id: "group", type: "tabs", panels: [{ id: "item", name: "Alpha", kind: "list", extension: { keep: true } }] },
       }],
     },
     future_member: { keep: true },
@@ -120,6 +120,25 @@ describe("layout JSON editor", () => {
     panelButton.click();
     expect(panelButton.getAttribute("aria-current")).toBe("true");
     expect(rootButton.hasAttribute("aria-current")).toBe(false);
+  });
+
+  it("removes the selected panel from the draft and leaves saving explicit", () => {
+    openEditor();
+    const panelButton = [...root.querySelectorAll<HTMLButtonElement>(".layout-editor-tree-item")]
+      .find((button) => button.textContent === "Alpha (list)")!;
+    const removeButton = root.querySelector<HTMLButtonElement>(".layout-editor-delete-panel")!;
+    expect(removeButton.disabled).toBe(true);
+    panelButton.click();
+    expect(removeButton.disabled).toBe(false);
+    removeButton.click();
+
+    const draft = JSON.parse(root.querySelector<HTMLTextAreaElement>("textarea")!.value);
+    expect(draft.root.children[0].node.panels).toEqual([]);
+    expect(draft.root.children[0].node.id).toBe("group");
+    expect(draft.future_member.keep).toBe(true);
+    expect(root.querySelector('[role="status"]')?.textContent).toContain("Save to keep this change");
+    expect(removeButton.disabled).toBe(true);
+    expect(hostMock.layoutSaveText).not.toHaveBeenCalled();
   });
 
   it("keeps invalid JSON local and submits the original text with the read hash", async () => {

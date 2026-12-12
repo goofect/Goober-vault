@@ -107,6 +107,16 @@
     text-align: start;
   }
   .layout-editor-tree-item[aria-current="true"] { background: var(--selection); outline: 1px solid var(--accent); }
+  .layout-editor-delete-panel {
+    min-height: var(--field-height);
+    margin-top: calc(2 * var(--space));
+    padding: 0 calc(2 * var(--space));
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-small);
+    background: var(--surface-base);
+    color: var(--text-primary);
+  }
+  .layout-editor-delete-panel:disabled { opacity: 0.55; }
   .layout-editor-json-column { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: calc(2 * var(--space)); min-height: 0; }
   .layout-editor label { color: var(--text-secondary); }
   .layout-editor textarea {
