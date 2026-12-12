@@ -216,6 +216,35 @@ describe("zoom commands", () => {
     panel.remove();
   });
 
+  it("matches the declared view kind inside a saved-view panel", () => {
+    setState("keymapFile", {
+      bindings: [{ chord: "mod+g", command: "zoom-in", when: "panel:graph" }],
+      diagnostics: [],
+    });
+    hostMock.windowZoom.mockResolvedValue(110);
+    const uninstall = installKeys();
+    const isMac = navigator.platform.toLowerCase().includes("mac");
+    const panel = document.createElement("section");
+    panel.dataset.panelKind = "view";
+    const view = document.createElement("div");
+    view.dataset.viewKind = "graph";
+    const button = document.createElement("button");
+    view.append(button);
+    panel.append(view);
+    document.body.append(panel);
+    button.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "g",
+      bubbles: true,
+      cancelable: true,
+      metaKey: isMac,
+      ctrlKey: !isMac,
+    }));
+
+    expect(hostMock.windowZoom).toHaveBeenCalledWith("in");
+    uninstall();
+    panel.remove();
+  });
+
   it("gives editor bindings precedence over a containing panel binding", () => {
     setState("keymapFile", {
       bindings: [
@@ -258,6 +287,7 @@ describe("zoom commands", () => {
       ],
       diagnostics: [],
     });
+    hostMock.windowZoom.mockResolvedValue(100);
     const uninstall = installKeys();
     const isMac = navigator.platform.toLowerCase().includes("mac");
     const modal = document.createElement("dialog");
