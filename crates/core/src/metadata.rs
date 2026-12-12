@@ -669,7 +669,7 @@ pub struct SchemaDiagnostic {
     pub span: Option<ByteSpan>,
 }
 
-fn is_schema_level_expression_diagnostic(diagnostic: &SchemaDiagnostic) -> bool {
+fn is_schema_level_diagnostic(diagnostic: &SchemaDiagnostic) -> bool {
     matches!(
         diagnostic.code.as_str(),
         "formula_unavailable_name"
@@ -677,6 +677,7 @@ fn is_schema_level_expression_diagnostic(diagnostic: &SchemaDiagnostic) -> bool 
             | "shape_condition_unavailable_name"
             | "transition_guard_compile"
             | "transition_guard_unavailable_name"
+            | "unsupported_schema_keyword_info"
     )
 }
 
@@ -797,7 +798,11 @@ fn make_schema_status(
         .filter(|diagnostic| diagnostic.schema_id.as_deref() == Some(schema_id))
         .map(|diagnostic| SchemaStatusDiagnostic {
             code: diagnostic.code.clone(),
-            severity: SchemaSeverity::Error,
+            severity: if diagnostic.code.ends_with("_info") {
+                SchemaSeverity::Info
+            } else {
+                SchemaSeverity::Error
+            },
             message: diagnostic.message.clone(),
         })
         .collect::<Vec<_>>();
@@ -857,6 +862,7 @@ pub struct ResolvedSchema {
 #[derive(Debug, Clone)]
 struct SchemaDocument {
     id: String,
+    unsupported_keywords: Vec<String>,
     selectors: Vec<MatchSelector>,
     extends: Vec<String>,
     inherit_from_declared: bool,
@@ -950,7 +956,17 @@ impl SchemaRegistry {
             hasher.update(&[0]);
             hasher.update(&bytes);
             match parse_schema(&bytes, &path) {
-                Ok(doc) => registry.documents.push(doc),
+                Ok(doc) => {
+                    if !doc.unsupported_keywords.is_empty() {
+                        registry
+                            .diagnostics
+                            .push(unsupported_schema_keyword_diagnostic(
+                                &doc.id,
+                                &doc.unsupported_keywords,
+                            ));
+                    }
+                    registry.documents.push(doc);
+                }
                 Err(e) => registry.diagnostics.push(SchemaDiagnostic {
                     code: "invalid_schema".into(),
                     message: e.to_string(),
@@ -978,7 +994,17 @@ impl SchemaRegistry {
             hasher.update(id.as_bytes());
             hasher.update(value.to_string().as_bytes());
             match parse_schema_value(&value, &id) {
-                Ok(doc) => registry.documents.push(doc),
+                Ok(doc) => {
+                    if !doc.unsupported_keywords.is_empty() {
+                        registry
+                            .diagnostics
+                            .push(unsupported_schema_keyword_diagnostic(
+                                &doc.id,
+                                &doc.unsupported_keywords,
+                            ));
+                    }
+                    registry.documents.push(doc);
+                }
                 Err(e) => registry.diagnostics.push(SchemaDiagnostic {
                     code: "invalid_schema".into(),
                     message: e.to_string(),
@@ -1163,7 +1189,7 @@ impl SchemaRegistry {
         resolved.diagnostics.extend(
             self.diagnostics
                 .iter()
-                .filter(|diagnostic| !is_schema_level_expression_diagnostic(diagnostic))
+                .filter(|diagnostic| !is_schema_level_diagnostic(diagnostic))
                 .cloned(),
         );
         resolved
@@ -2320,6 +2346,7 @@ impl<'de> Deserialize<'de> for OrderedPropertyNames {
 }
 
 fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<SchemaDocument> {
+    let unsupported_keywords = unsupported_schema_keywords(value);
     let id = value
         .get("$id")
         .and_then(Value::as_str)
@@ -2501,6 +2528,7 @@ fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<SchemaDocument
     }
     Ok(SchemaDocument {
         id,
+        unsupported_keywords,
         selectors,
         extends,
         inherit_from_declared,
@@ -2511,6 +2539,73 @@ fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<SchemaDocument
         shapes,
         transitions,
     })
+}
+
+const SUPPORTED_JSON_SCHEMA_KEYWORDS: &[&str] = &[
+    "$schema",
+    "$id",
+    "title",
+    "description",
+    "type",
+    "enum",
+    "const",
+    "default",
+    "required",
+    "properties",
+    "items",
+    "minimum",
+    "maximum",
+    "exclusiveMinimum",
+    "exclusiveMaximum",
+    "minLength",
+    "maxLength",
+    "pattern",
+    "format",
+    "x-notes",
+    // Retained for the schema composition form used by the Appendix B examples.
+    "extends",
+];
+
+fn unsupported_schema_keywords(value: &Value) -> Vec<String> {
+    fn visit(value: &Value, unsupported: &mut BTreeSet<String>) {
+        let Some(object) = value.as_object() else {
+            return;
+        };
+        for (keyword, value) in object {
+            if !SUPPORTED_JSON_SCHEMA_KEYWORDS.contains(&keyword.as_str()) {
+                unsupported.insert(keyword.clone());
+                continue;
+            }
+            match keyword.as_str() {
+                "properties" => {
+                    if let Some(properties) = value.as_object() {
+                        for schema in properties.values() {
+                            visit(schema, unsupported);
+                        }
+                    }
+                }
+                "items" => visit(value, unsupported),
+                _ => {}
+            }
+        }
+    }
+
+    let mut unsupported = BTreeSet::new();
+    visit(value, &mut unsupported);
+    unsupported.into_iter().collect()
+}
+
+fn unsupported_schema_keyword_diagnostic(schema_id: &str, keywords: &[String]) -> SchemaDiagnostic {
+    SchemaDiagnostic {
+        code: "unsupported_schema_keyword_info".into(),
+        message: format!(
+            "Unsupported JSON Schema keywords are ignored: {}.",
+            keywords.join(", ")
+        ),
+        schema_id: Some(schema_id.to_string()),
+        key: None,
+        span: None,
+    }
 }
 
 fn parse_match_selectors(value: &Value) -> Vec<MatchSelector> {
