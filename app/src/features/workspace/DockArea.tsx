@@ -67,7 +67,7 @@ function choices(node: LayoutNode): PanelChoice[] {
 }
 
 function panelChoice(entry: LayoutPanelEntry): PanelChoice | null {
-  if (entry.entry_type === "placeholder") {
+  if (entry.kind === "placeholder") {
     return entry.id ? { id: entry.id, name: entry.name ?? "Unavailable panel", icon: "", badgeView: null } : null;
   }
   const raw = asRecord(entry.raw);

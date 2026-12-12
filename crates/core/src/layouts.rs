@@ -97,17 +97,95 @@ pub struct LayoutChild {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
-#[serde(tag = "entry_type", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LayoutPanelEntry {
-    Panel {
+    FileTree {
         id: String,
         name: String,
-        kind: String,
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
+    Diagnostics {
+        id: String,
+        name: String,
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
+    Conflicts {
+        id: String,
+        name: String,
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
+    Editor {
+        id: String,
+        name: String,
+        follow_focus: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        target: Option<LayoutPanelTarget>,
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
+    Record {
+        id: String,
+        name: String,
+        follow_focus: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        target: Option<LayoutPanelTarget>,
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
+    List {
+        id: String,
+        name: String,
         #[ts(type = "unknown")]
         source: Value,
+        follow_focus: bool,
         #[ts(type = "unknown")]
-        scope: Value,
-        /// Retains additional fields on this panel for a later layout rewrite.
+        raw: Value,
+    },
+    Table {
+        id: String,
+        name: String,
+        #[ts(type = "unknown")]
+        source: Value,
+        follow_focus: bool,
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
+    Board {
+        id: String,
+        name: String,
+        #[ts(type = "unknown")]
+        source: Value,
+        follow_focus: bool,
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
+    Tree {
+        id: String,
+        name: String,
+        #[ts(type = "unknown")]
+        source: Value,
+        follow_focus: bool,
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
+    Graph {
+        id: String,
+        name: String,
+        #[ts(type = "unknown")]
+        source: Value,
+        follow_focus: bool,
+        #[ts(type = "unknown")]
+        raw: Value,
+    },
+    Canvas {
+        id: String,
+        name: String,
+        view: String,
         #[ts(type = "unknown")]
         raw: Value,
     },
@@ -118,6 +196,124 @@ pub enum LayoutPanelEntry {
         #[ts(type = "unknown")]
         raw: Value,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct LayoutPanelTarget {
+    /// Catalog note entity ID, so the target follows an in-app rename (D52).
+    pub note: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub scope: Option<String>,
+}
+
+impl LayoutPanelEntry {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Placeholder { .. } => "placeholder",
+            Self::FileTree { .. } => "file_tree",
+            Self::Diagnostics { .. } => "diagnostics",
+            Self::Conflicts { .. } => "conflicts",
+            Self::Editor { .. } => "editor",
+            Self::Record { .. } => "record",
+            Self::List { .. } => "list",
+            Self::Table { .. } => "table",
+            Self::Board { .. } => "board",
+            Self::Tree { .. } => "tree",
+            Self::Graph { .. } => "graph",
+            Self::Canvas { .. } => "canvas",
+        }
+    }
+
+    pub fn id(&self) -> Option<&str> {
+        match self {
+            Self::Placeholder { id, .. } => id.as_deref(),
+            Self::FileTree { id, .. }
+            | Self::Diagnostics { id, .. }
+            | Self::Conflicts { id, .. }
+            | Self::Editor { id, .. }
+            | Self::Record { id, .. }
+            | Self::List { id, .. }
+            | Self::Table { id, .. }
+            | Self::Board { id, .. }
+            | Self::Tree { id, .. }
+            | Self::Graph { id, .. }
+            | Self::Canvas { id, .. } => Some(id),
+        }
+    }
+
+    pub fn name(&self) -> Option<&str> {
+        match self {
+            Self::Placeholder { name, .. } => name.as_deref(),
+            Self::FileTree { name, .. }
+            | Self::Diagnostics { name, .. }
+            | Self::Conflicts { name, .. }
+            | Self::Editor { name, .. }
+            | Self::Record { name, .. }
+            | Self::List { name, .. }
+            | Self::Table { name, .. }
+            | Self::Board { name, .. }
+            | Self::Tree { name, .. }
+            | Self::Graph { name, .. }
+            | Self::Canvas { name, .. } => Some(name),
+        }
+    }
+
+    pub fn raw(&self) -> &Value {
+        match self {
+            Self::Placeholder { raw, .. }
+            | Self::FileTree { raw, .. }
+            | Self::Diagnostics { raw, .. }
+            | Self::Conflicts { raw, .. }
+            | Self::Editor { raw, .. }
+            | Self::Record { raw, .. }
+            | Self::List { raw, .. }
+            | Self::Table { raw, .. }
+            | Self::Board { raw, .. }
+            | Self::Tree { raw, .. }
+            | Self::Graph { raw, .. }
+            | Self::Canvas { raw, .. } => raw,
+        }
+    }
+
+    fn source(&self) -> Option<&Value> {
+        match self {
+            Self::List { source, .. }
+            | Self::Table { source, .. }
+            | Self::Board { source, .. }
+            | Self::Tree { source, .. }
+            | Self::Graph { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+
+    fn referenced_view_id(&self) -> Option<&str> {
+        match self {
+            Self::Canvas { view, .. } => Some(view),
+            _ => self
+                .source()
+                .and_then(Value::as_object)
+                .and_then(|source| source.get("view"))
+                .and_then(Value::as_str),
+        }
+    }
+
+    fn set_name(&mut self, next: String) {
+        match self {
+            Self::Placeholder { name, .. } => *name = Some(next),
+            Self::FileTree { name, .. }
+            | Self::Diagnostics { name, .. }
+            | Self::Conflicts { name, .. }
+            | Self::Editor { name, .. }
+            | Self::Record { name, .. }
+            | Self::List { name, .. }
+            | Self::Table { name, .. }
+            | Self::Board { name, .. }
+            | Self::Tree { name, .. }
+            | Self::Graph { name, .. }
+            | Self::Canvas { name, .. } => *name = next,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -245,11 +441,53 @@ impl LayoutRegistry {
         registry
             .layouts
             .sort_by(|left, right| left.spec.id.cmp(&right.spec.id));
+        let view_names = crate::views::SavedViewRegistry::load(root)
+            .views
+            .into_iter()
+            .map(|view| (view.id, view.name))
+            .collect::<std::collections::HashMap<_, _>>();
+        for layout in &mut registry.layouts {
+            apply_saved_view_names(&mut layout.spec.root, &view_names);
+            for dock in &mut layout.spec.docks {
+                apply_saved_view_names(&mut dock.root, &view_names);
+            }
+        }
         registry
     }
 
     pub fn get(&self, id: &str) -> Option<&LayoutDocument> {
         self.layouts.iter().find(|layout| layout.spec.id == id)
+    }
+}
+
+fn apply_saved_view_names(
+    node: &mut LayoutNode,
+    names: &std::collections::HashMap<String, String>,
+) {
+    match node {
+        LayoutNode::Split { children, .. } => {
+            for child in children {
+                apply_saved_view_names(&mut child.node, names);
+            }
+        }
+        LayoutNode::Tabs { panels, .. } => {
+            for panel in panels {
+                let has_name = panel
+                    .raw()
+                    .as_object()
+                    .is_some_and(|raw| raw.contains_key("name"));
+                if has_name {
+                    continue;
+                }
+                let Some(view_id) = panel.referenced_view_id() else {
+                    continue;
+                };
+                if let Some(name) = names.get(view_id) {
+                    panel.set_name(name.clone());
+                }
+            }
+        }
+        LayoutNode::Placeholder { .. } => {}
     }
 }
 
@@ -454,8 +692,8 @@ pub fn parse_layout(bytes: &[u8], expected_id: &str) -> Result<LayoutDocument, S
     }
 
     let mut node_ids = HashSet::new();
-    let root = parse_node(root_value, "/root", &mut node_ids, &mut diagnostics);
-    let docks = parse_docks(object.get("docks"), &mut node_ids, &mut diagnostics);
+    let root = parse_node(root_value, "/root", &id, &mut node_ids, &mut diagnostics);
+    let docks = parse_docks(object.get("docks"), &id, &mut node_ids, &mut diagnostics);
     Ok(LayoutDocument {
         spec: LayoutSpec {
             format,
@@ -473,6 +711,7 @@ pub fn parse_layout(bytes: &[u8], expected_id: &str) -> Result<LayoutDocument, S
 
 fn parse_docks(
     value: Option<&Value>,
+    layout_id: &str,
     node_ids: &mut HashSet<String>,
     diagnostics: &mut Vec<LayoutDiagnostic>,
 ) -> Vec<LayoutDock> {
@@ -612,7 +851,13 @@ fn parse_docks(
             });
             continue;
         }
-        let root = parse_node(root_value, &format!("{path}/root"), node_ids, diagnostics);
+        let root = parse_node(
+            root_value,
+            &format!("{path}/root"),
+            layout_id,
+            node_ids,
+            diagnostics,
+        );
         sides.insert(side_key);
         parsed.push(LayoutDock {
             id: id.to_string(),
@@ -674,6 +919,7 @@ fn validate_node_depth(node: &Value, depth: usize) -> Result<(), String> {
 fn parse_node(
     raw: &Value,
     path: &str,
+    layout_id: &str,
     node_ids: &mut HashSet<String>,
     diagnostics: &mut Vec<LayoutDiagnostic>,
 ) -> LayoutNode {
@@ -758,7 +1004,7 @@ fn parse_node(
                 .map(|(index, child)| {
                     let child_path = format!("{path}/children/{index}");
                     let weight = parse_weight(child, &child_path, diagnostics);
-                    let node = parse_node(child, &child_path, node_ids, diagnostics);
+                    let node = parse_node(child, &child_path, layout_id, node_ids, diagnostics);
                     LayoutChild { weight, node }
                 })
                 .collect();
@@ -783,7 +1029,13 @@ fn parse_node(
                 .iter()
                 .enumerate()
                 .map(|(index, panel)| {
-                    parse_panel(panel, &format!("{path}/panels/{index}"), diagnostics)
+                    parse_panel(
+                        panel,
+                        layout_id,
+                        &format!("{path}/panels/{index}"),
+                        node_ids,
+                        diagnostics,
+                    )
                 })
                 .collect();
             LayoutNode::Tabs { id, panels }
@@ -817,95 +1069,284 @@ fn parse_weight(node: &Value, path: &str, diagnostics: &mut Vec<LayoutDiagnostic
 
 fn parse_panel(
     raw: &Value,
+    layout_id: &str,
     path: &str,
+    ids: &mut HashSet<String>,
     diagnostics: &mut Vec<LayoutDiagnostic>,
 ) -> LayoutPanelEntry {
     let Some(object) = raw.as_object() else {
         return panel_placeholder(None, None, raw, path, "layout_panel_invalid", diagnostics);
     };
-    let id = object
-        .get("id")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
-        .map(str::to_string);
-    let name = object
-        .get("name")
-        .and_then(Value::as_str)
-        .filter(|name| !name.trim().is_empty())
-        .map(str::to_string);
-    let kind = object.get("kind").and_then(Value::as_str);
-    let missing = [
-        ("id", id.is_none()),
-        ("name", name.is_none()),
-        ("kind", kind.is_none()),
-        ("source", !object.contains_key("source")),
-        ("scope", !object.contains_key("scope")),
-    ]
-    .into_iter()
-    .filter_map(|(field, missing)| missing.then_some(field))
-    .collect::<Vec<_>>();
-    if !missing.is_empty() {
-        let message = format!(
-            "This panel is missing required members: {}.",
-            missing.join(", ")
-        );
-        diagnostics.push(LayoutDiagnostic {
-            path: path.into(),
-            code: "layout_panel_member_missing".into(),
-            message: message.clone(),
-        });
-        return LayoutPanelEntry::Placeholder {
-            id,
-            name,
-            message,
-            raw: raw.clone(),
-        };
-    }
-    let kind = kind.expect("checked above");
-    if !["note", "record", "list", "table", "view", "canvas"].contains(&kind) {
+    let kind = match object.get("kind").and_then(Value::as_str) {
+        Some(kind) => kind,
+        None => {
+            return panel_placeholder(
+                object.get("id").and_then(Value::as_str).map(str::to_string),
+                object
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                raw,
+                path,
+                "layout_panel_kind_missing",
+                diagnostics,
+            );
+        }
+    };
+    if panel_label(kind).is_none() {
         return panel_placeholder(
-            id,
-            name,
+            object.get("id").and_then(Value::as_str).map(str::to_string),
+            object
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::to_string),
             raw,
             path,
             "layout_panel_kind_unknown",
             diagnostics,
         );
     }
-    let source = object.get("source").expect("checked above");
-    let scope = object.get("scope").expect("checked above");
-    let source_needs_reference = panel_source_needs_reference(source);
-    let scope_has_reference = !matches!(scope, Value::String(name) if name == "whole_vault");
-    let kind_has_supported_source =
-        !matches!(kind, "note" | "record") || (source == "focus" && scope_has_reference);
-    if !valid_panel_source(source)
-        || !valid_panel_scope(scope)
-        || (source_needs_reference && !scope_has_reference)
-        || !kind_has_supported_source
-    {
+    let provided_id = match object.get("id") {
+        None => None,
+        Some(Value::String(id)) if !id.is_empty() => Some(id.clone()),
+        Some(_) => {
+            return panel_placeholder(
+                None,
+                object
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                raw,
+                &format!("{path}/id"),
+                "layout_panel_id_invalid",
+                diagnostics,
+            );
+        }
+    };
+    let name = match object.get("name") {
+        None => panel_label(kind).map(str::to_string),
+        Some(Value::String(name)) if !name.trim().is_empty() => Some(name.clone()),
+        Some(_) => {
+            return panel_placeholder(
+                provided_id,
+                None,
+                raw,
+                &format!("{path}/name"),
+                "layout_panel_name_invalid",
+                diagnostics,
+            );
+        }
+    };
+    let id = provided_id.unwrap_or_else(|| format!("{layout_id}:{path}:{kind}"));
+    if !ids.insert(id.clone()) {
         return panel_placeholder(
-            id,
+            Some(id),
             name,
             raw,
             path,
-            "layout_panel_source_scope_invalid",
+            "layout_panel_id_duplicate",
             diagnostics,
         );
     }
-    LayoutPanelEntry::Panel {
-        id: id.expect("checked above"),
-        name: name.expect("checked above"),
-        kind: kind.into(),
-        source: source.clone(),
-        scope: scope.clone(),
-        raw: raw.clone(),
+    let name = name.expect("known panel kind has a default label");
+    let mut binding_invalid = || {
+        panel_placeholder(
+            Some(id.clone()),
+            Some(name.clone()),
+            raw,
+            path,
+            "layout_panel_binding_invalid",
+            diagnostics,
+        )
+    };
+    let boolean = |key: &str| -> Option<Option<bool>> {
+        match object.get(key) {
+            None => Some(None),
+            Some(Value::Bool(value)) => Some(Some(*value)),
+            Some(_) => None,
+        }
+    };
+    let target = || -> Option<Option<LayoutPanelTarget>> {
+        match object.get("target") {
+            None => Some(None),
+            Some(Value::Object(target)) => {
+                let note = target
+                    .get("note")
+                    .and_then(Value::as_str)
+                    .filter(|note| !note.trim().is_empty())?
+                    .to_string();
+                let scope = match target.get("scope") {
+                    None => None,
+                    Some(Value::String(scope)) if !scope.trim().is_empty() => Some(scope.clone()),
+                    Some(_) => return None,
+                };
+                if target.keys().any(|key| key != "note" && key != "scope") {
+                    return None;
+                }
+                Some(Some(LayoutPanelTarget { note, scope }))
+            }
+            Some(_) => None,
+        }
+    };
+    let raw = raw.clone();
+
+    match kind {
+        "file_tree" | "diagnostics" | "conflicts" => {
+            if ["source", "scope", "follow_focus", "target", "view"]
+                .iter()
+                .any(|field| object.contains_key(*field))
+            {
+                return binding_invalid();
+            }
+            match kind {
+                "file_tree" => LayoutPanelEntry::FileTree { id, name, raw },
+                "diagnostics" => LayoutPanelEntry::Diagnostics { id, name, raw },
+                "conflicts" => LayoutPanelEntry::Conflicts { id, name, raw },
+                _ => unreachable!(),
+            }
+        }
+        "editor" | "record" => {
+            if ["source", "scope", "view"]
+                .iter()
+                .any(|field| object.contains_key(*field))
+            {
+                return binding_invalid();
+            }
+            let Some(explicit_focus) = boolean("follow_focus") else {
+                return binding_invalid();
+            };
+            let Some(target) = target() else {
+                return binding_invalid();
+            };
+            if target.is_some() && explicit_focus == Some(true) {
+                return binding_invalid();
+            }
+            let follow_focus = explicit_focus.unwrap_or(kind == "record" && target.is_none());
+            match kind {
+                "editor" => LayoutPanelEntry::Editor {
+                    id,
+                    name,
+                    follow_focus,
+                    target,
+                    raw,
+                },
+                "record" => LayoutPanelEntry::Record {
+                    id,
+                    name,
+                    follow_focus,
+                    target,
+                    raw,
+                },
+                _ => unreachable!(),
+            }
+        }
+        "list" | "table" | "board" | "tree" | "graph" => {
+            if ["scope", "target", "view"]
+                .iter()
+                .any(|field| object.contains_key(*field))
+            {
+                return binding_invalid();
+            }
+            let Some(explicit_focus) = boolean("follow_focus") else {
+                return binding_invalid();
+            };
+            let source = match object.get("source") {
+                Some(source) => source.clone(),
+                None if kind == "tree" && explicit_focus == Some(true) => {
+                    serde_json::json!({ "focus": true })
+                }
+                None => return binding_invalid(),
+            };
+            if !valid_view_source(&source) {
+                return binding_invalid();
+            }
+            let needs_focus = kind == "tree" || source_needs_focus(&source);
+            let follow_focus = explicit_focus.unwrap_or(needs_focus);
+            if needs_focus && !follow_focus {
+                return binding_invalid();
+            }
+            match kind {
+                "list" => LayoutPanelEntry::List {
+                    id,
+                    name,
+                    source,
+                    follow_focus,
+                    raw,
+                },
+                "table" => LayoutPanelEntry::Table {
+                    id,
+                    name,
+                    source,
+                    follow_focus,
+                    raw,
+                },
+                "board" => LayoutPanelEntry::Board {
+                    id,
+                    name,
+                    source,
+                    follow_focus,
+                    raw,
+                },
+                "tree" => LayoutPanelEntry::Tree {
+                    id,
+                    name,
+                    source,
+                    follow_focus,
+                    raw,
+                },
+                "graph" => LayoutPanelEntry::Graph {
+                    id,
+                    name,
+                    source,
+                    follow_focus,
+                    raw,
+                },
+                _ => unreachable!(),
+            }
+        }
+        "canvas" => {
+            if ["source", "scope", "target", "follow_focus"]
+                .iter()
+                .any(|field| object.contains_key(*field))
+            {
+                return binding_invalid();
+            }
+            let Some(view) = object
+                .get("view")
+                .and_then(Value::as_str)
+                .filter(|view| !view.trim().is_empty())
+            else {
+                return binding_invalid();
+            };
+            LayoutPanelEntry::Canvas {
+                id,
+                name,
+                view: view.to_string(),
+                raw,
+            }
+        }
+        _ => unreachable!("panel kind was checked above"),
     }
 }
 
-fn valid_panel_source(source: &Value) -> bool {
-    if source == "focus" {
-        return true;
+fn panel_label(kind: &str) -> Option<&'static str> {
+    match kind {
+        "editor" => Some("Editor"),
+        "file_tree" => Some("File Tree"),
+        "record" => Some("Inspector"),
+        "list" => Some("List"),
+        "table" => Some("Table"),
+        "board" => Some("Board"),
+        "tree" => Some("Tree"),
+        "graph" => Some("Graph"),
+        "diagnostics" => Some("Diagnostics"),
+        "conflicts" => Some("Conflicts"),
+        "canvas" => Some("Canvas"),
+        _ => None,
     }
+}
+
+fn valid_view_source(source: &Value) -> bool {
     let Some(object) = source.as_object() else {
         return false;
     };
@@ -917,32 +1358,18 @@ fn valid_panel_source(source: &Value) -> bool {
     };
     match key.as_str() {
         "folder" => value.as_str().is_some_and(crate::views::safe_view_folder),
-        "tag" | "view" => value.as_str().is_some_and(|name| !name.trim().is_empty()),
-        "links_to" | "links_from" => value == "focus",
+        "tag" | "view" | "schema" | "expression" => {
+            value.as_str().is_some_and(|name| !name.trim().is_empty())
+        }
+        "focus" => value == true,
         _ => false,
     }
 }
 
-fn valid_panel_scope(scope: &Value) -> bool {
-    if matches!(scope, Value::String(name) if matches!(name.as_str(), "follows_focus" | "whole_vault"))
-    {
-        return true;
-    }
-    let Some(object) = scope.as_object() else {
-        return false;
-    };
-    object.len() == 1
-        && object
-            .get("pinned")
-            .and_then(Value::as_str)
-            .is_some_and(|note_id| !note_id.trim().is_empty())
-}
-
-fn panel_source_needs_reference(source: &Value) -> bool {
-    source == "focus"
-        || source.as_object().is_some_and(|object| {
-            object.contains_key("links_to") || object.contains_key("links_from")
-        })
+fn source_needs_focus(source: &Value) -> bool {
+    source
+        .as_object()
+        .is_some_and(|object| object.contains_key("focus"))
 }
 
 fn node_placeholder(
@@ -1002,11 +1429,15 @@ fn diagnostic_message(code: &str) -> String {
         "layout_node_type_unknown" => "This node type is not supported by this app version.".into(),
         "layout_panel_invalid" => "This panel is not an object.".into(),
         "layout_panel_member_missing" => "This panel is missing a required member.".into(),
+        "layout_panel_kind_missing" => "This panel needs a kind.".into(),
+        "layout_panel_id_invalid" => "Panel ID must be a non-empty string when present.".into(),
+        "layout_panel_name_invalid" => "Panel name must be a non-empty string when present.".into(),
+        "layout_panel_id_duplicate" => "This panel ID is already used in the layout.".into(),
+        "layout_panel_binding_invalid" => {
+            "This panel's kind-specific binding is missing or invalid.".into()
+        }
         "layout_panel_kind_unknown" => {
             "This panel kind is not supported by this app version.".into()
-        }
-        "layout_panel_source_scope_invalid" => {
-            "This panel's source and scope are not a supported combination.".into()
         }
         "layout_docks_invalid" => "Docks must be an array.".into(),
         "layout_dock_invalid" => "This dock is not an object.".into(),
@@ -1143,8 +1574,7 @@ mod tests {
             "id": id,
             "name": "item",
             "kind": "list",
-            "source": { "folder": "/" },
-            "scope": "whole_vault"
+            "source": { "folder": "/" }
         })
     }
 
@@ -1271,7 +1701,6 @@ mod tests {
                             "name": "item",
                             "kind": "list",
                             "source": { "folder": "/" },
-                            "scope": "whole_vault",
                             "future_panel_member": ["keep"]
                         }]
                     },
@@ -1287,9 +1716,7 @@ mod tests {
                             "panels": [{
                                 "id": "entry",
                                 "name": "entry",
-                                "kind": "note",
-                                "source": "focus",
-                                "scope": "follows_focus"
+                                "kind": "editor"
                             }]
                         }]
                     }
@@ -1341,8 +1768,8 @@ mod tests {
     }
 
     #[test]
-    fn panel_sources_and_scopes_require_declared_encodings_and_valid_pairs() {
-        let mut raw = json!({
+    fn panel_kinds_validate_kind_specific_bindings() {
+        let raw = json!({
             "format": 1,
             "id": "main",
             "root": {
@@ -1350,30 +1777,150 @@ mod tests {
                 "type": "tabs",
                 "panels": [
                     panel("item"),
-                    { "id": "entry", "name": "entry", "kind": "list", "source": "focus", "scope": "whole_vault" },
-                    { "id": "owner", "name": "owner", "kind": "list", "source": { "where": "true" }, "scope": "follows_focus" },
-                    { "id": "group", "name": "group", "kind": "record", "source": { "folder": "/" }, "scope": "pinned" },
-                    { "id": "status", "name": "status", "kind": "list", "source": { "links_to": "focus" }, "scope": "whole_vault" }
+                    { "id": "entry", "name": "entry", "kind": "list", "source": { "focus": true }, "follow_focus": true },
+                    { "id": "owner", "name": "owner", "kind": "list", "source": { "where": "true" } },
+                    { "id": "group", "name": "group", "kind": "record", "source": { "folder": "/" } },
+                    { "id": "status", "name": "status", "kind": "list", "source": { "links_to": "focus" } }
                 ]
             }
         });
-        raw["root"]["panels"][3]["scope"] = json!({"pinned": "note-id"});
         let document = parse(raw);
         let LayoutNode::Tabs { panels, .. } = document.spec.root else {
             panic!("root should be tabs");
         };
-        assert!(matches!(panels[0], LayoutPanelEntry::Panel { .. }));
-        for panel in &panels[1..] {
+        assert!(matches!(panels[0], LayoutPanelEntry::List { .. }));
+        assert!(matches!(panels[1], LayoutPanelEntry::List { .. }));
+        for panel in &panels[2..] {
             assert!(matches!(panel, LayoutPanelEntry::Placeholder { .. }));
         }
         assert_eq!(
             document
                 .diagnostics
                 .iter()
-                .filter(|item| item.code == "layout_panel_source_scope_invalid")
+                .filter(|item| item.code == "layout_panel_binding_invalid")
                 .count(),
-            4
+            3
         );
+    }
+
+    #[test]
+    fn diagnostics_panel_is_a_supported_builtin_panel_kind() {
+        let raw = json!({
+            "format": 1,
+            "id": "main",
+            "root": {
+                "id": "root",
+                "type": "tabs",
+                "panels": [{
+                    "kind": "diagnostics"
+                }]
+            }
+        });
+
+        let document = parse(raw);
+        let LayoutNode::Tabs { panels, .. } = document.spec.root else {
+            panic!("root should be tabs");
+        };
+        assert!(matches!(
+            &panels[0],
+            LayoutPanelEntry::Diagnostics { id, name, .. }
+                if id == "main:/root/panels/0:diagnostics" && name == "Diagnostics"
+        ));
+        assert!(document.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn optional_panel_defaults_and_kind_specific_bindings_are_stable() {
+        let raw = json!({
+            "format": 1,
+            "id": "main",
+            "root": {
+                "id": "root",
+                "type": "tabs",
+                "panels": [
+                    { "kind": "file_tree" },
+                    { "kind": "conflicts" },
+                    { "kind": "editor" },
+                    { "kind": "record" },
+                    { "kind": "record", "target": { "note": "note-id", "scope": "block-id" } },
+                    { "kind": "tree", "follow_focus": true },
+                    { "kind": "list", "source": { "view": "saved" } },
+                    { "kind": "table", "source": { "tag": "Alpha" } },
+                    { "kind": "board", "source": { "schema": "item" } },
+                    { "kind": "graph", "source": { "expression": "true" } },
+                    { "kind": "canvas", "view": "saved" }
+                ]
+            }
+        });
+        let document = parse(raw);
+        let LayoutNode::Tabs { panels, .. } = document.spec.root else {
+            panic!("root should be tabs");
+        };
+        assert!(matches!(
+            &panels[0],
+            LayoutPanelEntry::FileTree { id, name, .. }
+                if id == "main:/root/panels/0:file_tree" && name == "File Tree"
+        ));
+        assert!(matches!(
+            &panels[1],
+            LayoutPanelEntry::Conflicts { id, name, .. }
+                if id == "main:/root/panels/1:conflicts" && name == "Conflicts"
+        ));
+        assert!(matches!(
+            &panels[2],
+            LayoutPanelEntry::Editor {
+                follow_focus: false,
+                target: None,
+                ..
+            }
+        ));
+        assert!(matches!(
+            &panels[3],
+            LayoutPanelEntry::Record {
+                follow_focus: true,
+                target: None,
+                ..
+            }
+        ));
+        assert!(matches!(
+            &panels[4],
+            LayoutPanelEntry::Record {
+                follow_focus: false,
+                target: Some(LayoutPanelTarget { note, scope: Some(scope) }),
+                ..
+            } if note == "note-id" && scope == "block-id"
+        ));
+        assert!(matches!(
+            &panels[5],
+            LayoutPanelEntry::Tree { source, follow_focus: true, .. }
+                if source == &json!({ "focus": true })
+        ));
+        assert!(matches!(
+            &panels[6],
+            LayoutPanelEntry::List { source, follow_focus: false, name, .. }
+                if source == &json!({ "view": "saved" }) && name == "List"
+        ));
+        assert!(matches!(
+            &panels[7],
+            LayoutPanelEntry::Table { source, follow_focus: false, name, .. }
+                if source == &json!({ "tag": "Alpha" }) && name == "Table"
+        ));
+        assert!(matches!(
+            &panels[8],
+            LayoutPanelEntry::Board { source, follow_focus: false, name, .. }
+                if source == &json!({ "schema": "item" }) && name == "Board"
+        ));
+        assert!(matches!(
+            &panels[9],
+            LayoutPanelEntry::Graph { source, follow_focus: false, name, .. }
+                if source == &json!({ "expression": "true" }) && name == "Graph"
+        ));
+        assert!(matches!(
+            &panels[10],
+            LayoutPanelEntry::Canvas { view, name, .. }
+                if view == "saved" && name == "Canvas"
+        ));
+        assert!(document.diagnostics.is_empty());
     }
 
     #[test]
@@ -1385,9 +1932,9 @@ mod tests {
                 "id": "root",
                 "type": "tabs",
                 "panels": [
-                    { "id": "item", "name": "item", "kind": "list", "source": { "folder": "../Alpha" }, "scope": "whole_vault" },
-                    { "id": "entry", "name": "entry", "kind": "list", "source": { "folder": "Alpha/../Bravo" }, "scope": "whole_vault" },
-                    { "id": "group", "name": "group", "kind": "list", "source": { "folder": "/" }, "scope": "whole_vault" }
+                    { "id": "item", "name": "item", "kind": "list", "source": { "folder": "../Alpha" } },
+                    { "id": "entry", "name": "entry", "kind": "list", "source": { "folder": "Alpha/../Bravo" } },
+                    { "id": "group", "name": "group", "kind": "list", "source": { "folder": "/" } }
                 ]
             }
         });
@@ -1397,7 +1944,7 @@ mod tests {
         };
         assert!(matches!(panels[0], LayoutPanelEntry::Placeholder { .. }));
         assert!(matches!(panels[1], LayoutPanelEntry::Placeholder { .. }));
-        assert!(matches!(panels[2], LayoutPanelEntry::Panel { .. }));
+        assert!(matches!(panels[2], LayoutPanelEntry::List { .. }));
         assert_eq!(document.diagnostics.len(), 2);
     }
 
@@ -1443,7 +1990,7 @@ mod tests {
         raw["root"]["panels"][0]
             .as_object_mut()
             .unwrap()
-            .remove("scope");
+            .remove("source");
         let document = parse(raw);
         let LayoutNode::Tabs { panels, .. } = document.spec.root else {
             panic!("root should remain readable");
@@ -1452,9 +1999,9 @@ mod tests {
         let missing_member = document
             .diagnostics
             .iter()
-            .find(|item| item.code == "layout_panel_member_missing")
+            .find(|item| item.code == "layout_panel_binding_invalid")
             .unwrap();
-        assert!(missing_member.message.contains("scope"));
+        assert!(missing_member.message.contains("binding"));
     }
 
     #[test]
@@ -1611,6 +2158,37 @@ mod tests {
         assert!(registry.diagnostics.is_empty());
         assert!(registry.get("Bravo").is_some());
         assert!(registry.get("missing").is_none());
+    }
+
+    #[test]
+    fn unnamed_panels_use_the_referenced_saved_view_name() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join(".notes-app/views")).unwrap();
+        fs::write(
+            root.path().join(".notes-app/views/saved.json"),
+            br#"{"id":"saved","name":"Saved entries","kind":"list","source":"notes"}"#,
+        )
+        .unwrap();
+        write_layout(
+            root.path(),
+            "main",
+            &json!({
+                "format": 1,
+                "id": "main",
+                "root": { "id": "root", "type": "tabs", "panels": [
+                    { "kind": "list", "source": { "view": "saved" } },
+                    { "kind": "canvas", "view": "saved" }
+                ] }
+            }),
+        );
+
+        let registry = LayoutRegistry::load(root.path());
+        let LayoutNode::Tabs { panels, .. } = &registry.get("main").unwrap().spec.root else {
+            panic!("root should be tabs");
+        };
+        assert_eq!(panels[0].name(), Some("Saved entries"));
+        assert_eq!(panels[1].name(), Some("Saved entries"));
+        assert!(registry.diagnostics.is_empty());
     }
 
     #[test]

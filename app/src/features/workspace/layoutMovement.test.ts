@@ -6,13 +6,12 @@ import { captureLayoutPanelMoves, capturePanelMoveAcrossAreas, layoutMoveTargets
 
 function panel(id: string): LayoutPanelEntry {
   return {
-    entry_type: "panel",
     id,
     name: id,
     kind: "list",
     source: { folder: "/" },
-    scope: "whole_vault",
-    raw: { id, name: id, kind: "list", source: { folder: "/" }, scope: "whole_vault" },
+    follow_focus: false,
+    raw: { id, name: id, kind: "list", source: { folder: "/" } },
   };
 }
 
@@ -47,8 +46,8 @@ function document(): LayoutDocument {
             future_child: "keep",
             future_group: "keep",
             panels: [
-              { id: "item", name: "item", kind: "list", source: { folder: "/" }, scope: "whole_vault", future_panel: "keep" },
-              { id: "entry", name: "entry", kind: "list", source: { folder: "/" }, scope: "whole_vault" },
+              { id: "item", name: "item", kind: "list", source: { folder: "/" }, future_panel: "keep" },
+              { id: "entry", name: "entry", kind: "list", source: { folder: "/" } },
             ],
           },
           {
@@ -56,8 +55,8 @@ function document(): LayoutDocument {
             type: "tabs",
             weight: 2,
             panels: [
-              { id: "owner", name: "owner", kind: "list", source: { folder: "/" }, scope: "whole_vault" },
-              { id: "status", name: "status", kind: "list", source: { folder: "/" }, scope: "whole_vault" },
+              { id: "owner", name: "owner", kind: "list", source: { folder: "/" } },
+              { id: "status", name: "status", kind: "list", source: { folder: "/" } },
             ],
           },
         ],
@@ -93,6 +92,71 @@ function snapshot(groups: { id: string; views: string[] }[]): SerializedDockview
 }
 
 describe("layout panel movement capture", () => {
+  it("moves a panel with an omitted authored ID using its synthesized runtime ID", () => {
+    const panelId = "main:/root/panels/0:list";
+    const source: LayoutDocument = {
+      spec: {
+        format: 1,
+        id: "main",
+        name: null,
+        root: { node_type: "tabs", id: "root-tabs", panels: [{
+          kind: "list", id: panelId, name: "List", source: { folder: "/" }, follow_focus: false, raw: { kind: "list", source: { folder: "/" } },
+        }] },
+        docks: [{
+          id: "dock-left", side: "left", size: 0.2, strip: "folded",
+          root: { node_type: "tabs", id: "dock-tabs", panels: [] },
+        }],
+      },
+      hash: "hash",
+      read_only: false,
+      diagnostics: [],
+      raw: {
+        format: 1,
+        id: "main",
+        root: { id: "root-tabs", type: "tabs", panels: [{ kind: "list", source: { folder: "/" } }] },
+        docks: [{ id: "dock-left", side: "left", size: 0.2, root: { id: "dock-tabs", type: "tabs", panels: [] } }],
+      },
+    };
+
+    const result = capturePanelMoveAcrossAreas(source, panelId, "root", "dock-left", "dock-tabs");
+    expect(result).toMatchObject({ ok: true, changed: true });
+    if (!result.ok) return;
+    const moved = result.raw as { root: { panels: unknown[] }; docks: Array<{ root: { panels: unknown[] } }> };
+    expect(moved.root.panels).toEqual([]);
+    expect(moved.docks[0].root.panels).toEqual([{ kind: "list", source: { folder: "/" }, id: panelId }]);
+  });
+
+  it("persists an omitted panel ID when it moves between tab groups", () => {
+    const source = document();
+    const raw = source.raw as { root: { children: Array<{ panels: Array<Record<string, unknown>> }> } };
+    delete raw.root.children[0].panels[0].id;
+    const captured = captureLayoutPanelMoves(source, projected(source), snapshot([
+      { id: "left", views: ["entry"] },
+      { id: "right", views: ["owner", "item", "status"] },
+    ]));
+
+    expect(captured).toMatchObject({ ok: true, changed: true });
+    if (!captured.ok) return;
+    const moved = captured.raw as typeof raw;
+    expect(moved.root.children[0].panels.map((entry) => entry.id)).toEqual(["entry"]);
+    expect(moved.root.children[1].panels.map((entry) => entry.id)).toEqual(["owner", "item", "status"]);
+  });
+
+  it("persists an omitted panel ID when its tab order changes", () => {
+    const source = document();
+    const raw = source.raw as { root: { children: Array<{ panels: Array<Record<string, unknown>> }> } };
+    delete raw.root.children[0].panels[0].id;
+    const captured = captureLayoutPanelMoves(source, projected(source), snapshot([
+      { id: "left", views: ["entry", "item"] },
+      { id: "right", views: ["owner", "status"] },
+    ]));
+
+    expect(captured).toMatchObject({ ok: true, changed: true });
+    if (!captured.ok) return;
+    const moved = captured.raw as typeof raw;
+    expect(moved.root.children[0].panels.map((entry) => entry.id)).toEqual(["entry", "item"]);
+  });
+
   it("writes panel moves and tab order while preserving unknown members", () => {
     const source = document();
     const captured = captureLayoutPanelMoves(source, projected(source), snapshot([
@@ -182,7 +246,7 @@ describe("layout panel movement capture", () => {
       root: {
         id: "dock-tabs",
         type: "tabs",
-        panels: [{ id: "dock-panel", name: "dock-panel", kind: "list", source: { folder: "/" }, scope: "whole_vault" }],
+        panels: [{ id: "dock-panel", name: "dock-panel", kind: "list", source: { folder: "/" } }],
       },
       future_dock: "keep",
     }];

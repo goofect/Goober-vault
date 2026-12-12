@@ -5,7 +5,7 @@ import { Orientation, type SerializedDockview } from "dockview";
 import type { LayoutDock, LayoutDocument, LayoutPanelEntry, LayoutSaveRequest, PanelViewState } from "../../host";
 import { panelStateHash } from "./layoutProjection";
 
-const hostMock = vi.hoisted(() => ({ workspaceStateRead: vi.fn(), workspaceStateWrite: vi.fn(), layoutSave: vi.fn(), noteIdentityPath: vi.fn() }));
+const hostMock = vi.hoisted(() => ({ workspaceStateRead: vi.fn(), workspaceStateWrite: vi.fn(), layoutSave: vi.fn(), noteIdentityPath: vi.fn(), workspaceProblems: vi.fn() }));
 const savedViewPanelMock = vi.hoisted(() => ({ capture: vi.fn() }));
 const dock = vi.hoisted(() => ({ createDockview: vi.fn(), resizeCallback: undefined as ResizeObserverCallback | undefined, layoutCallback: undefined as ((event: { reasons: ReadonlySet<string> }) => void) | undefined, activePanelCallback: undefined as ((event: { panel: { id: string; group: { id: string } } | undefined; origin: "user" | "api" }) => void) | undefined, moveCallback: undefined as ((event: { panel: { id: string; title?: string }; to: { id: string } }) => void) | undefined, api: undefined as any, componentFactory: undefined as unknown, componentFactories: [] as unknown[], containerSize: { width: 0, height: 0 }, workspaceElement: undefined as HTMLElement | undefined }));
 
@@ -18,14 +18,14 @@ vi.mock("../../host", () => ({
   errorText: (error: unknown) => String((error as { message?: unknown })?.message ?? error),
 }));
 vi.mock("../note-view/NoteView", () => ({ NoteView: (props: { path?: string }) => <main class="note-pane" data-path={props.path}>Note</main> }));
-vi.mock("../record/RecordPanel", () => ({ RecordPanel: (props: { path?: string }) => <aside class="record-panel" data-path={props.path}>Record</aside> }));
+vi.mock("../record/RecordPanel", () => ({ RecordPanel: (props: { path?: string; target?: unknown }) => <aside class="record-panel" data-path={props.path}>Record</aside> }));
 vi.mock("../views/SavedViewPanel", () => ({
-  SavedViewPanel: (props: { source?: unknown; scope?: unknown; kind?: string; name?: string }) => {
+  SavedViewPanel: (props: { source?: unknown; followFocus?: boolean; kind?: string; name?: string }) => {
     savedViewPanelMock.capture(props);
     const element = document.createElement("section");
     element.className = "saved-view-test-panel";
     element.dataset.source = String(props.source);
-    element.dataset.scope = String(props.scope);
+    element.dataset.followFocus = String(props.followFocus);
     element.dataset.kind = props.kind;
     element.dataset.name = props.name;
     return element;
@@ -118,16 +118,14 @@ function declaredLayout(name: string, id = "alpha"): LayoutDocument {
       id,
       name,
       docks: [],
-      root: {
-        node_type: "tabs",
+    root: {
+      node_type: "tabs",
         id: "root",
         panels: [{
-          entry_type: "panel",
           id: "panel-note",
           name,
-          kind: "note",
-          source: "focus",
-          scope: "follows_focus",
+          kind: "editor",
+          follow_focus: true,
           raw: {},
         }],
       },
@@ -142,13 +140,12 @@ function declaredLayout(name: string, id = "alpha"): LayoutDocument {
 function dockedLayout(id = "alpha"): LayoutDocument {
   const document = declaredLayout("Alpha", id);
   const panel: LayoutPanelEntry = {
-    entry_type: "panel",
     id: "dock-panel",
     name: "Entries",
     kind: "list",
     source: { folder: "/" },
-    scope: "whole_vault",
-    raw: { id: "dock-panel", name: "Entries", kind: "list", source: { folder: "/" }, scope: "whole_vault" },
+    follow_focus: false,
+    raw: { id: "dock-panel", name: "Entries", kind: "list", source: { folder: "/" } },
   };
   const dock: LayoutDock = {
     id: "dock-left",
@@ -165,9 +162,8 @@ function dockedLayout(id = "alpha"): LayoutDocument {
     root: { id: "root", type: "tabs", panels: [{
       id: "panel-note",
       name: "Alpha",
-      kind: "note",
-      source: "focus",
-      scope: "follows_focus",
+      kind: "editor",
+      follow_focus: true,
     }] },
     docks: [{
       id: dock.id,
@@ -203,13 +199,12 @@ function emptyRootDockedLayout(id = "alpha"): LayoutDocument {
 
 function declaredTableLayout(id = "alpha", source: unknown = { folder: "/" }): LayoutDocument {
   const entry: LayoutPanelEntry = {
-    entry_type: "panel",
-    id: "panel-table",
+        id: "panel-table",
     name: "Entries",
     kind: "table",
     source,
-    scope: "whole_vault",
-    raw: { id: "panel-table", name: "Entries", kind: "table", source, scope: "whole_vault" },
+    follow_focus: false,
+    raw: { id: "panel-table", name: "Entries", kind: "table", source },
   };
   return {
     ...declaredLayout("Entries", id),
@@ -234,12 +229,10 @@ function tabbedLayout(name: string): LayoutDocument {
       root: {
         ...rootNode,
         panels: [...rootNode.panels, {
-          entry_type: "panel",
           id: "panel-record",
           name: "entry",
           kind: "record",
-          source: "focus",
-          scope: "follows_focus",
+          follow_focus: true,
           raw: {},
         }],
       },
@@ -249,21 +242,17 @@ function tabbedLayout(name: string): LayoutDocument {
 
 function resizableLayout(): LayoutDocument {
   const left = {
-    entry_type: "panel" as const,
     id: "panel-left",
     name: "Alpha",
-    kind: "note",
-    source: "focus",
-    scope: "follows_focus",
+    kind: "editor" as const,
+    follow_focus: true,
     raw: {},
   };
   const right = {
-    entry_type: "panel" as const,
     id: "panel-right",
     name: "Bravo",
-    kind: "note",
-    source: "focus",
-    scope: "follows_focus",
+    kind: "editor" as const,
+    follow_focus: true,
     raw: {},
   };
   return {
@@ -327,10 +316,11 @@ beforeEach(() => {
   hostMock.layoutSave.mockReset();
   localStorage.clear();
   restoreSidebarState(280, false);
-  setState({ info: null, vaultKey: null, readOnly: false, error: null, layoutRegistry: null, activeLayoutId: null, workspaceStateLoadedFor: null, noteIdentityVersion: 0 });
+  setState({ info: null, vaultKey: null, readOnly: false, error: null, layoutRegistry: null, activeLayoutId: null, workspaceStateLoadedFor: null, noteIdentityVersion: 0, problemsVersion: 0 });
   hostMock.workspaceStateRead.mockResolvedValue({ format_version: 4, sidebar_width: 280, sidebar_hidden: false, active_layout_id: null, active_tabs: {}, panel_views: {} });
   hostMock.workspaceStateWrite.mockResolvedValue({ format_version: 4, sidebar_width: 280, sidebar_hidden: false, active_layout_id: null, active_tabs: {}, panel_views: {} });
   hostMock.noteIdentityPath.mockResolvedValue(null);
+  hostMock.workspaceProblems.mockResolvedValue([]);
   dock.resizeCallback = undefined;
   dock.layoutCallback = undefined;
   dock.activePanelCallback = undefined;
@@ -381,17 +371,18 @@ describe("fallback workspace", () => {
     expect(fileWidth).toBe(296);
   });
 
-  it("renders the existing file tree and note view in their fallback panels", () => {
+  it("renders the existing file tree and note view in their fallback panels", async () => {
     mount(1000, 600);
     const createComponent = dock.componentFactory as (input: { name: string }) => { element: HTMLElement; init(options?: { params?: Record<string, unknown> }): void; dispose(): void };
     const fileTree = createComponent({ name: "file-tree" });
     const note = createComponent({ name: "note" });
     const record = createComponent({ name: "record" });
-    const view = createComponent({ name: "view" });
+    const view = createComponent({ name: "list" });
     const list = createComponent({ name: "list" });
     const table = createComponent({ name: "table" });
     const declaredNote = createComponent({ name: "note" });
     const declaredRecord = createComponent({ name: "record" });
+    const diagnostics = createComponent({ name: "diagnostics" });
     const unavailableNote = createComponent({ name: "note" });
     const unavailableLayout = createComponent({ name: "layout-placeholder" });
     const content = document.createElement("div");
@@ -405,6 +396,7 @@ describe("fallback workspace", () => {
       table.element,
       declaredNote.element,
       declaredRecord.element,
+      diagnostics.element,
       unavailableNote.element,
       unavailableLayout.element,
     );
@@ -412,22 +404,26 @@ describe("fallback workspace", () => {
     fileTree.init();
     note.init({ params: {} });
     record.init({ params: {} });
-    view.init({ params: { source: { view: "Alpha" }, scope: "whole_vault", panelName: "Alpha" } });
-    list.init({ params: { source: { tag: "Alpha" }, scope: "whole_vault", panelName: "Bravo" } });
-    table.init({ params: { source: { folder: "/" }, scope: "whole_vault", panelName: "item" } });
-    declaredNote.init({ params: { source: "focus", scope: "follows_focus" } });
-    declaredRecord.init({ params: { source: "focus", scope: "follows_focus" } });
-    unavailableNote.init({ params: { source: "focus", scope: "pinned" } });
+    view.init({ params: { source: { view: "Alpha" }, followFocus: false, panelName: "Alpha" } });
+    list.init({ params: { source: { tag: "Alpha" }, followFocus: false, panelName: "Bravo" } });
+    table.init({ params: { source: { folder: "/" }, followFocus: false, panelName: "item" } });
+    declaredNote.init({ params: { followFocus: true } });
+    declaredRecord.init({ params: { followFocus: true } });
+    diagnostics.init({ params: { followFocus: true } });
+    hostMock.noteIdentityPath.mockResolvedValueOnce("entry.md");
+    unavailableNote.init({ params: { followFocus: false, target: { note: "entry-id" } } });
     unavailableLayout.init({ params: { message: "This entry is not readable." } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(content.querySelector(".sidebar")).not.toBeNull();
     expect(content.querySelector(".note-pane")?.textContent).toBe("Note");
     expect(content.querySelector(".record-panel")?.textContent).toBe("Record");
-    expect(content.querySelectorAll(".note-pane")).toHaveLength(2);
+    expect(content.querySelector(".problems-panel")?.getAttribute("aria-label")).toBe("Problems");
+    expect(content.querySelectorAll(".note-pane")).toHaveLength(3);
     expect(content.querySelectorAll(".record-panel")).toHaveLength(2);
-    expect([...content.querySelectorAll("[role='status']")].some((message) => message.textContent === "This note panel source or scope is invalid.")).toBe(true);
+    expect(hostMock.noteIdentityPath).toHaveBeenCalledWith("entry-id");
     expect(content.querySelector(".saved-view-test-panel")?.getAttribute("data-source")).toBe("[object Object]");
-    expect(content.querySelector(".saved-view-test-panel")?.getAttribute("data-scope")).toBe("whole_vault");
-    expect(content.querySelectorAll(".saved-view-test-panel[data-kind='list']")).toHaveLength(1);
+    expect(content.querySelector(".saved-view-test-panel")?.getAttribute("data-follow-focus")).toBe("false");
+    expect(content.querySelectorAll(".saved-view-test-panel[data-kind='list']")).toHaveLength(2);
     expect(content.querySelectorAll(".saved-view-test-panel[data-kind='table']")).toHaveLength(1);
     expect(content.querySelector(".layout-placeholder h2")?.textContent).toBe("Unavailable panel");
     expect(content.querySelector(".layout-placeholder [role='status']")?.textContent).toBe("This entry is not readable.");
@@ -440,6 +436,7 @@ describe("fallback workspace", () => {
     table.dispose();
     declaredNote.dispose();
     declaredRecord.dispose();
+    diagnostics.dispose();
     unavailableNote.dispose();
     unavailableLayout.dispose();
   });
@@ -450,7 +447,7 @@ describe("fallback workspace", () => {
     const createComponent = dock.componentFactory as (input: { name: string }) => { element: HTMLElement; init(options?: { params?: Record<string, unknown> }): void; dispose(): void };
     const note = createComponent({ name: "note" });
     root.append(note.element);
-    note.init({ params: { source: "focus", scope: { pinned: "entry-id" } } });
+    note.init({ params: { followFocus: false, target: { note: "entry-id" } } });
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(hostMock.noteIdentityPath).toHaveBeenCalledWith("entry-id");
     expect(note.element.querySelector(".note-pane")?.getAttribute("data-path")).toBe("entry.md");
@@ -466,8 +463,9 @@ describe("fallback workspace", () => {
     const createComponent = dock.componentFactory as (input: { name: string }) => { element: HTMLElement; init(options?: { params?: Record<string, unknown> }): void; dispose(): void };
     const note = createComponent({ name: "note" });
     root.append(note.element);
-    note.init({ params: { source: "focus", scope: { pinned: "entry-id" } } });
+    note.init({ params: { followFocus: false, target: { note: "entry-id" } } });
     await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(hostMock.noteIdentityPath).toHaveBeenCalledTimes(1);
     expect(note.element.querySelector(".note-pane")?.getAttribute("data-path")).toBe("entry.md");
 
     setState("noteIdentityVersion", 1);
@@ -490,7 +488,7 @@ describe("fallback workspace", () => {
     const createComponent = dock.componentFactory as (input: { name: string }) => { element: HTMLElement; init(options?: { params?: Record<string, unknown> }): void; dispose(): void };
     const note = createComponent({ name: "note" });
     root.append(note.element);
-    note.init({ params: { source: "focus", scope: { pinned: "entry-id" } } });
+    note.init({ params: { followFocus: false, target: { note: "entry-id" } } });
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     setState("noteIdentityVersion", 1);
@@ -1100,13 +1098,12 @@ describe("fallback workspace", () => {
       size: 0.2,
       strip: "folded",
       root: { node_type: "tabs", id: "dock-right-tabs", panels: [{
-        entry_type: "panel",
         id: "right-panel",
         name: "Right",
         kind: "list",
         source: { folder: "/" },
-        scope: "whole_vault",
-        raw: { id: "right-panel", name: "Right", kind: "list", source: { folder: "/" }, scope: "whole_vault" },
+        follow_focus: false,
+        raw: { id: "right-panel", name: "Right", kind: "list", source: { folder: "/" } },
       }] },
     };
     bravo.spec.docks.push(rightDock);
@@ -1120,7 +1117,6 @@ describe("fallback workspace", () => {
         name: "Right",
         kind: "list",
         source: { folder: "/" },
-        scope: "whole_vault",
       }] },
     });
     hostMock.workspaceStateRead.mockResolvedValue({
@@ -1237,7 +1233,7 @@ describe("fallback workspace", () => {
   it("restores panel preferences and keeps reused panel IDs separate by layout", async () => {
     const alpha = declaredTableLayout("alpha");
     const bravo = declaredTableLayout("bravo");
-    const panelHash = panelStateHash("table", { folder: "/" }, "whole_vault");
+    const panelHash = panelStateHash("table", { folder: "/" }, false, null, null);
     const stored: PanelViewState = {
       panel_hash: panelHash,
       fields: [{ file: "name" }, "status"],
@@ -1307,7 +1303,7 @@ describe("fallback workspace", () => {
   it("drops panel preferences when the panel declaration changes", async () => {
     const document = declaredTableLayout("alpha");
     const stale: PanelViewState = {
-      panel_hash: panelStateHash("table", { tag: "Alpha" }, "whole_vault"),
+      panel_hash: panelStateHash("table", { tag: "Alpha" }, false, null, null),
       fields: [{ file: "name" }, "status"],
       sort: [],
     };

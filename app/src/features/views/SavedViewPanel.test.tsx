@@ -115,7 +115,7 @@ afterEach(() => {
 
 describe("SavedViewPanel", () => {
   it("loads the saved view by ID and renders its first table page read-only", async () => {
-    dispose = render(() => <SavedViewPanel source={{ view: "Alpha" }} scope="whole_vault" />, root);
+    dispose = render(() => <SavedViewPanel source={{ view: "Alpha" }} followFocus={false} />, root);
     await settle();
 
     expect(hostMock.savedViewRead).toHaveBeenCalledWith("Alpha");
@@ -135,7 +135,7 @@ describe("SavedViewPanel", () => {
   it("uses the same typed rows in the declared list renderer", async () => {
     hostMock.savedViewRead.mockResolvedValueOnce(documentFor("Bravo", "list"));
     hostMock.savedViewRun.mockResolvedValueOnce(resultFor("Bravo", [row("item.md")]));
-    dispose = render(() => <SavedViewPanel source={{ view: "Bravo" }} scope="whole_vault" />, root);
+    dispose = render(() => <SavedViewPanel source={{ view: "Bravo" }} followFocus={false} />, root);
     await settle();
 
     expect(root.querySelector("[role='listbox']")?.getAttribute("aria-label")).toBe("View Bravo");
@@ -154,7 +154,7 @@ describe("SavedViewPanel", () => {
     hostMock.savedViewRun
       .mockResolvedValueOnce(resultFor("Bravo", [row("entry.md"), row("item.md")], "next", [edge("entry.md", "item.md")]))
       .mockResolvedValueOnce(resultFor("Bravo", [row("group.md")], null, [edge("item.md", "group.md")]));
-    dispose = render(() => <SavedViewPanel source={{ view: "Bravo" }} scope="follows_focus" />, root);
+    dispose = render(() => <SavedViewPanel source={{ view: "Bravo" }} followFocus={true} />, root);
     await settle();
 
     expect(root.querySelector("[role='tree']")?.getAttribute("aria-label")).toBe("View Bravo");
@@ -177,7 +177,7 @@ describe("SavedViewPanel", () => {
       resultFor("panel", [row("entry.md")], null, [], [{ file: "name" }]),
     );
     dispose = render(() => (
-      <SavedViewPanel kind="list" name="Entries" source={{ folder: "/" }} scope="whole_vault" />
+      <SavedViewPanel kind="list" name="Entries" source={{ folder: "/" }} followFocus={false} />
     ), root);
     await settle();
 
@@ -238,7 +238,7 @@ describe("SavedViewPanel", () => {
         kind="table"
         name="Entries"
         source={{ folder: "/" }}
-        scope="whole_vault"
+        followFocus={false}
         onPanelPreferencesChange={onPanelPreferencesChange}
       />
     ), root);
@@ -300,7 +300,7 @@ describe("SavedViewPanel", () => {
         kind="table"
         name="Entries"
         source={{ folder: "/" }}
-        scope="whole_vault"
+        followFocus={false}
         getPanelPreferences={panelPreferences}
         onPanelPreferencesChange={onPanelPreferencesChange}
       />
@@ -341,7 +341,7 @@ describe("SavedViewPanel", () => {
         kind="table"
         name="Entries"
         source={{ folder: "/" }}
-        scope="whole_vault"
+        followFocus={false}
         getPanelPreferences={panelPreferences}
       />
     ), root);
@@ -392,7 +392,7 @@ describe("SavedViewPanel", () => {
         kind="table"
         name="Entries"
         source={{ folder: "/" }}
-        scope="whole_vault"
+        followFocus={false}
         getPanelPreferences={panelPreferences}
         onPanelPreferencesChange={onPanelPreferencesChange}
       />
@@ -409,25 +409,24 @@ describe("SavedViewPanel", () => {
     expect(hostMock.savedViewRun).toHaveBeenCalledTimes(1);
   });
 
-  it("resolves a pinned reference note by catalog ID", async () => {
-    hostMock.noteIdentityPath.mockResolvedValueOnce("entry.md");
+  it("uses the focused note for a focused source", async () => {
+    setState("current", "entry.md");
     dispose = render(() => (
-      <SavedViewPanel kind="table" name="Entries" source="focus" scope={{ pinned: "note-id" }} />
+      <SavedViewPanel kind="table" name="Entries" source={{ focus: true }} followFocus={true} />
     ), root);
     await settle();
 
-    expect(hostMock.noteIdentityPath).toHaveBeenCalledWith("note-id");
     expect(hostMock.savedViewRun).toHaveBeenCalledWith(expect.objectContaining({
       focused_note: "entry.md",
       view: expect.objectContaining({ kind: "table", source: "focus" }),
     }));
   });
 
-  it("roots a pinned tree at the catalog note's current path", async () => {
-    hostMock.noteIdentityPath.mockResolvedValueOnce("entry.md");
+  it("roots a follows-focus tree at the focused note", async () => {
+    setState("current", "entry.md");
     hostMock.savedViewRead.mockResolvedValueOnce(documentFor("Alpha", "tree"));
     dispose = render(() => (
-      <SavedViewPanel source={{ view: "Alpha" }} scope={{ pinned: "note-id" }} />
+      <SavedViewPanel source={{ view: "Alpha" }} followFocus={true} />
     ), root);
     await settle();
 
@@ -439,7 +438,7 @@ describe("SavedViewPanel", () => {
 
   it("requires a focused note in a follows-focus panel for tree views", async () => {
     hostMock.savedViewRead.mockResolvedValueOnce(documentFor("Alpha", "tree"));
-    dispose = render(() => <SavedViewPanel source={{ view: "Alpha" }} scope="follows_focus" />, root);
+    dispose = render(() => <SavedViewPanel source={{ view: "Alpha" }} followFocus={true} />, root);
     await settle();
 
     expect(root.textContent).toContain("This tree view needs a reference note.");
@@ -448,16 +447,16 @@ describe("SavedViewPanel", () => {
     dispose?.();
     setState("current", "entry.md");
     hostMock.savedViewRead.mockResolvedValueOnce(documentFor("Bravo", "tree"));
-    dispose = render(() => <SavedViewPanel source={{ view: "Bravo" }} scope="whole_vault" />, root);
+    dispose = render(() => <SavedViewPanel source={{ view: "Bravo" }} followFocus={false} />, root);
     await settle();
 
     expect(root.textContent).toContain("This tree view needs a reference note.");
     expect(hostMock.savedViewRun).not.toHaveBeenCalled();
   });
 
-  it("uses the focused note for a follows-focus scope and reloads when focus changes", async () => {
+  it("uses the focused note for a follow-focus view and reloads when focus changes", async () => {
     setState("current", "entry.md");
-    dispose = render(() => <SavedViewPanel source={{ view: "Alpha" }} scope="follows_focus" />, root);
+    dispose = render(() => <SavedViewPanel source={{ view: "Alpha" }} followFocus={true} />, root);
     await settle();
     setState("current", "item.md");
     await settle();
@@ -476,11 +475,40 @@ describe("SavedViewPanel", () => {
     });
   });
 
+  it("requires a reference note when the referenced saved view uses focus", async () => {
+    const focusedView = {
+      ...documentFor("Alpha"),
+      view: { ...makeView("Alpha"), source: "focus" as const },
+    };
+    hostMock.savedViewRead.mockResolvedValueOnce(focusedView);
+    dispose = render(() => <SavedViewPanel source={{ view: "Alpha" }} followFocus={false} />, root);
+    await settle();
+
+    expect(root.textContent).toContain("This saved view needs a reference note.");
+    expect(hostMock.savedViewRun).not.toHaveBeenCalled();
+
+    dispose?.();
+    setState("current", "entry.md");
+    hostMock.savedViewRead.mockResolvedValueOnce({
+      ...documentFor("Bravo"),
+      view: { ...makeView("Bravo"), source: "focus" as const },
+    });
+    dispose = render(() => <SavedViewPanel source={{ view: "Bravo" }} followFocus={true} />, root);
+    await settle();
+
+    expect(hostMock.savedViewRun).toHaveBeenCalledWith({
+      id: "Bravo",
+      focused_note: "entry.md",
+      cursor: null,
+      page_size: 100,
+    });
+  });
+
   it("appends pages and keeps the next-page control available until exhausted", async () => {
     hostMock.savedViewRun
       .mockResolvedValueOnce(resultFor("Alpha", [row("entry.md")], "next"))
       .mockResolvedValueOnce(resultFor("Alpha", [row("item.md")], null));
-    dispose = render(() => <SavedViewPanel source={{ view: "Alpha" }} scope="whole_vault" />, root);
+    dispose = render(() => <SavedViewPanel source={{ view: "Alpha" }} followFocus={false} />, root);
     await settle();
 
     const loadMore = root.querySelector<HTMLButtonElement>(".saved-view-load-more");
@@ -499,24 +527,24 @@ describe("SavedViewPanel", () => {
     expect(root.querySelector(".saved-view-load-more")).toBeNull();
   });
 
-  it("shows missing, unsupported, and pinned-scope states without writing", async () => {
+  it("shows missing, unsupported, and invalid focused-source states without writing", async () => {
     hostMock.savedViewRead.mockRejectedValueOnce(new Error("view is missing"));
-    dispose = render(() => <SavedViewPanel source={{ view: "Alpha" }} scope="whole_vault" />, root);
+    dispose = render(() => <SavedViewPanel source={{ view: "Alpha" }} followFocus={false} />, root);
     await settle();
     expect(root.textContent).toContain("View could not be loaded: view is missing");
     expect(hostMock.savedViewRun).not.toHaveBeenCalled();
 
     dispose?.();
     hostMock.savedViewRead.mockResolvedValueOnce(documentFor("Bravo", "board"));
-    dispose = render(() => <SavedViewPanel source={{ view: "Bravo" }} scope="whole_vault" />, root);
+    dispose = render(() => <SavedViewPanel source={{ view: "Bravo" }} followFocus={false} />, root);
     await settle();
     expect(root.textContent).toContain("The board view renderer is not available yet.");
     expect(hostMock.savedViewRun).not.toHaveBeenCalled();
 
     dispose?.();
-    dispose = render(() => <SavedViewPanel source={{ view: "Alpha" }} scope={{ pinned: "note-id" }} />, root);
+    dispose = render(() => <SavedViewPanel source={{ focus: true }} followFocus={false} />, root);
     await settle();
-    expect(root.textContent).toContain("The pinned note is unavailable.");
+    expect(root.textContent).toContain("This source needs a reference note.");
     expect(hostMock.savedViewRead).toHaveBeenCalledTimes(2);
   });
 
@@ -527,7 +555,7 @@ describe("SavedViewPanel", () => {
       .mockResolvedValueOnce(documentFor("Bravo"));
     hostMock.savedViewRun.mockImplementation(async (request: { id: string }) => resultFor(request.id, [row("item.md")]));
     const [source, setSource] = createSignal({ view: "Alpha" });
-    dispose = render(() => <SavedViewPanel source={source()} scope="whole_vault" />, root);
+    dispose = render(() => <SavedViewPanel source={source()} followFocus={false} />, root);
     setSource({ view: "Bravo" });
     await settle();
     finishFirst(documentFor("Alpha"));

@@ -197,6 +197,14 @@ describe("keymap refresh", () => {
   });
 });
 
+describe("workspace problems refresh", () => {
+  it("marks diagnostics stale when schema status changes", async () => {
+    const { handleVaultEvent, state } = await load();
+    await handleVaultEvent({ type: "schema_status_updated", statuses: [] });
+    expect(state.problemsVersion).toBe(1);
+  });
+});
+
 describe("note identity path changes", () => {
   it("publishes a new identity resolution version on rename", async () => {
     const { handleVaultEvent, state } = await load();

@@ -153,7 +153,7 @@ describe("layout JSON editor", () => {
     const rawJson = JSON.stringify({
       format: 1,
       id: "layout-main",
-      root: { id: "root", type: "tabs", panels: [{ id: "entry", name: "Bravo", kind: "table", source: "focus", scope: "follows_focus" }] },
+      root: { id: "root", type: "tabs", panels: [{ id: "entry", name: "Bravo", kind: "table", source: { focus: true }, follow_focus: true }] },
       future_member: { keep: true },
     }, null, 2);
     const saved = { ...layout(), hash: "hash-after", raw: JSON.parse(rawJson) };

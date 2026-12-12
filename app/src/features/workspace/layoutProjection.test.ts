@@ -6,16 +6,12 @@ import { panelStateHash, panelStateHashes, projectLayoutToDockview } from "./lay
 import { captureLayoutPanelMoves } from "./layoutMovement";
 import { captureLayoutWeights } from "./layoutWeights";
 
-function panel(id: string, kind = "note"): LayoutPanelEntry {
-  return {
-    entry_type: "panel",
-    id,
-    name: id,
-    kind,
-    source: "focus",
-    scope: "follows_focus",
-    raw: { id, name: id, kind, source: "focus", scope: "follows_focus" },
-  };
+function panel(id: string, kind: "editor" | "record" | "list" | "table" | "diagnostics" = "editor"): LayoutPanelEntry {
+  const raw = { id, name: id, kind };
+  if (kind === "editor") return { kind, id, name: id, follow_focus: true, raw };
+  if (kind === "record") return { kind, id, name: id, follow_focus: true, raw };
+  if (kind === "diagnostics") return { kind, id, name: id, raw };
+  return { kind, id, name: id, source: { folder: "/" }, follow_focus: false, raw: { ...raw, source: { folder: "/" } } };
 }
 
 function layoutDocument(root: LayoutNode, diagnostics: LayoutDocument["diagnostics"] = []): LayoutDocument {
@@ -88,23 +84,23 @@ function branch(node: SerializedGridObject<unknown>): Extract<TestGrid, { type: 
 }
 
 describe("declared layout projection", () => {
-  it("hashes panel kind, source, and scope deterministically for device-local settings", () => {
-    const first = panelStateHash("table", { folder: "/", tag: "Alpha" }, "whole_vault");
+  it("hashes kind-specific panel bindings deterministically for device-local settings", () => {
+    const first = panelStateHash("table", { folder: "/", tag: "Alpha" }, false, null, null);
     expect(first).toMatch(/^[0-9a-f]{16}$/);
-    expect(panelStateHash("table", { tag: "Alpha", folder: "/" }, "whole_vault")).toBe(first);
-    expect(panelStateHash("list", { folder: "/", tag: "Alpha" }, "whole_vault")).not.toBe(first);
-    expect(panelStateHash("table", { folder: "/", tag: "Bravo" }, "whole_vault")).not.toBe(first);
-    expect(panelStateHash("table", { folder: "/", tag: "Alpha" }, "follows_focus")).not.toBe(first);
+    expect(panelStateHash("table", { tag: "Alpha", folder: "/" }, false, null, null)).toBe(first);
+    expect(panelStateHash("list", { folder: "/", tag: "Alpha" }, false, null, null)).not.toBe(first);
+    expect(panelStateHash("table", { folder: "/", tag: "Bravo" }, false, null, null)).not.toBe(first);
+    expect(panelStateHash("table", { folder: "/", tag: "Alpha" }, true, null, null)).not.toBe(first);
 
     const document = layoutDocument({ node_type: "tabs", id: "root", panels: [panel("item", "table")] });
     const projected = projectLayoutToDockview(document, 800, 600);
     expect(panelStateHashes(document)).toEqual({
-      item: panelStateHash("table", "focus", "follows_focus"),
+      item: panelStateHash("table", { folder: "/" }, false, null, null),
     });
     expect(projected.ok && projected.layout.panels.item.params).toMatchObject({
       layoutId: "main",
       panelId: "item",
-      panelHash: panelStateHash("table", "focus", "follows_focus"),
+      panelHash: panelStateHash("table", { folder: "/" }, false, null, null),
     });
   });
 
@@ -119,8 +115,8 @@ describe("declared layout projection", () => {
     });
 
     expect(panelStateHashes(document)).toEqual({
-      "main-panel": panelStateHash("list", "focus", "follows_focus"),
-      "dock-panel": panelStateHash("table", "focus", "follows_focus"),
+      "main-panel": panelStateHash("list", { folder: "/" }, false, null, null),
+      "dock-panel": panelStateHash("table", { folder: "/" }, false, null, null),
     });
   });
 
@@ -135,7 +131,7 @@ describe("declared layout projection", () => {
     });
 
     expect(panelStateHashes(document)).toEqual({
-      shared: panelStateHash("list", "focus", "follows_focus"),
+      shared: panelStateHash("list", { folder: "/" }, false, null, null),
     });
   });
 
@@ -179,6 +175,19 @@ describe("declared layout projection", () => {
     expect((children[0].data as { id: string; views: string[] })).toMatchObject({ id: "active", views: ["item"] });
     expect(result.diagnostics).toEqual([]);
     expect((document.raw as { root: { children: Array<{ panels: unknown[] }> } }).root.children[0].panels).toEqual([]);
+  });
+
+  it("projects the built-in diagnostics panel to its workspace renderer", () => {
+    const document = layoutDocument({
+      node_type: "tabs",
+      id: "root",
+      panels: [panel("problems", "diagnostics")],
+    });
+    const result = projectLayoutToDockview(document, 800, 600);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.layout.panels.problems.contentComponent).toBe("diagnostics");
+    expect(result.diagnostics).toEqual([]);
   });
 
   it("captures resized weights against visible children while retaining an empty declaration", () => {
@@ -318,7 +327,7 @@ describe("declared layout projection", () => {
       id: "root",
       panels: [
         panel("item"),
-        { entry_type: "placeholder", id: null, name: null, message: "Required members are missing.", raw: {} },
+        { kind: "placeholder", id: null, name: null, message: "Required members are missing.", raw: {} },
         panel("layout_placeholder_1"),
       ],
     });

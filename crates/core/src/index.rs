@@ -38,9 +38,9 @@ use crate::formula::{
 };
 use crate::markdown::{Analysis, AnchorStatus, LinkKind, analyze, link_name};
 use crate::metadata::{
-    EffectiveProperty, ExtractedProperty, FieldSchema, Metadata, PropertyOrigin, PropertyType,
-    ResolvedSchema, SchemaRegistry, block_fingerprints, extract_properties,
-    resolve_effective_properties,
+    DiagnosticSeverity, EffectiveProperty, ExtractedProperty, FieldSchema, Metadata,
+    PropertyOrigin, PropertyType, ResolvedSchema, SchemaRegistry, WorkspaceProblem,
+    block_fingerprints, extract_properties, resolve_effective_properties,
 };
 use crate::note::{NoteFile, Revision};
 use crate::query::{QueryFilter, QueryOperator, QueryPage, QueryRequest, QueryRow, QueryScope};
@@ -6732,6 +6732,31 @@ where
             }
         }
         Ok(out)
+    }
+
+    /// Returns indexed schema, shape, and metadata diagnostics for the workspace Problems panel.
+    pub fn workspace_metadata_problems(&self) -> Result<Vec<WorkspaceProblem>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT f.path,d.code,d.severity,d.message,d.key
+             FROM metadata_diagnostics d JOIN files f ON f.id=d.file_id
+             ORDER BY f.path,d.diagnostic_id",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let severity = match row.get::<_, String>(2)?.as_str() {
+                "error" => Some(DiagnosticSeverity::Error),
+                "warning" => Some(DiagnosticSeverity::Warning),
+                "info" => Some(DiagnosticSeverity::Info),
+                _ => None,
+            };
+            Ok(WorkspaceProblem {
+                path: row.get(0)?,
+                code: row.get(1)?,
+                severity,
+                message: row.get(3)?,
+                key: row.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     /// Counts notes with runtime derivation warnings. This is computed on request so

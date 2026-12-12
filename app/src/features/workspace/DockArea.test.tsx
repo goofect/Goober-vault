@@ -25,8 +25,7 @@ function layout(strip: LayoutDock["strip"] = "folded"): LayoutDocument {
       id: "main",
       name: null,
       root: { node_type: "tabs", id: "main-tabs", panels: [{
-        entry_type: "panel", id: "main-panel", name: "item", kind: "list",
-        source: { folder: "/" }, scope: "whole_vault", raw: {},
+        kind: "list", id: "main-panel", name: "item", source: { folder: "/" }, follow_focus: false, raw: {},
       }] },
       docks: [{
         id: "dock-left",
@@ -34,8 +33,7 @@ function layout(strip: LayoutDock["strip"] = "folded"): LayoutDocument {
         size: 0.2,
         strip,
         root: { node_type: "tabs", id: "dock-tabs", panels: [{
-          entry_type: "panel", id: "dock-panel", name: "entry", kind: "list",
-          source: { folder: "/" }, scope: "whole_vault", raw: { icon: "file", badge: { view: "entry-view" } },
+          kind: "list", id: "dock-panel", name: "entry", source: { folder: "/" }, follow_focus: false, raw: { icon: "file", badge: { view: "entry-view" } },
         }] },
       }],
     },

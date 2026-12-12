@@ -11,13 +11,14 @@ use notes_core::index::{IdentityCandidate, IdentityMatch, IdentityReview};
 use notes_core::keymap::{KeymapBinding, KeymapDiagnostic, KeymapFile};
 use notes_core::layouts::{
     LayoutChild, LayoutDiagnostic, LayoutDirection, LayoutDocument, LayoutNode, LayoutPanelEntry,
-    LayoutRegistry, LayoutSaveRequest, LayoutSaveTextRequest, LayoutSpec,
+    LayoutPanelTarget, LayoutRegistry, LayoutSaveRequest, LayoutSaveTextRequest, LayoutSpec,
 };
 use notes_core::live::{LiveBlock, LiveParse};
 use notes_core::metadata::{
     DiagnosticSeverity, EffectiveProperty, InspectorField, MetadataDiagnostic, PropertyInspector,
     PropertyMoveOutcome, PropertyMoveRequest, PropertyOrigin, PropertyPatch, PropertyScope,
-    PropertyStorage, PropertyTarget, PropertyType, SchemaDiagnostic,
+    PropertyStorage, PropertyTarget, PropertyType, SchemaDiagnostic, WorkspaceConflict,
+    WorkspaceProblem,
 };
 use notes_core::query::{
     QueryDelta, QueryFilter, QueryOperator, QueryPage, QueryRequest, QueryRow, QueryScope,
@@ -119,6 +120,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         LayoutDocument,
         LayoutNode,
         LayoutPanelEntry,
+        LayoutPanelTarget,
         LayoutRegistry,
         LayoutSaveRequest,
         LayoutSaveTextRequest,
@@ -195,6 +197,8 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         SchemaStatus,
         SchemaStatusDiagnostic,
         SchemaDiagnostic,
+        WorkspaceProblem,
+        WorkspaceConflict,
         SourceEdit,
         LiveBlock,
         LiveParse,
