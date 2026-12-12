@@ -836,6 +836,8 @@ pub struct FieldSchema {
     pub maximum: Option<f64>,
     pub exclusive_minimum: Option<f64>,
     pub exclusive_maximum: Option<f64>,
+    pub min_length: Option<u64>,
+    pub max_length: Option<u64>,
     pub storage: String,
     pub merge: String,
     pub default: Option<Value>,
@@ -1664,6 +1666,23 @@ impl SchemaRegistry {
                     key: Some(property.key.clone()),
                     span: property.value_span.clone(),
                 });
+            }
+            if let Some(text) = property.value.as_str() {
+                let length = text.chars().count() as u64;
+                if field.min_length.is_some_and(|minimum| length < minimum)
+                    || field.max_length.is_some_and(|maximum| length > maximum)
+                {
+                    out.push(SchemaDiagnostic {
+                        code: "property_length".into(),
+                        message: format!(
+                            "Property '{}' is outside its allowed length.",
+                            property.key
+                        ),
+                        schema_id: resolved.field_sources.get(&property.key).cloned(),
+                        key: Some(property.key.clone()),
+                        span: property.value_span.clone(),
+                    });
+                }
             }
         }
 
@@ -2505,6 +2524,8 @@ fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<SchemaDocument
                     maximum: field.get("maximum").and_then(Value::as_f64),
                     exclusive_minimum: field.get("exclusiveMinimum").and_then(Value::as_f64),
                     exclusive_maximum: field.get("exclusiveMaximum").and_then(Value::as_f64),
+                    min_length: field.get("minLength").and_then(Value::as_u64),
+                    max_length: field.get("maxLength").and_then(Value::as_u64),
                     storage: notes
                         .and_then(|o| o.get("storage"))
                         .and_then(Value::as_str)
@@ -5546,6 +5567,47 @@ mod tests {
                 .iter()
                 .any(|diagnostic| diagnostic.code == "property_range");
             assert_eq!(has_range_diagnostic, invalid, "value {value}");
+        }
+    }
+
+    #[test]
+    fn string_length_bounds_count_unicode_code_points() {
+        let registry = SchemaRegistry::from_json_documents([(
+            "Alpha".into(),
+            serde_json::json!({
+                "$id":"Alpha",
+                "x-notes":{"match":[{"folder":"**"}]},
+                "properties":{"item":{"type":"string","minLength":2,"maxLength":3}}
+            }),
+        )]);
+
+        for (value, invalid) in [
+            ("A", true),
+            ("AB", false),
+            ("éé", false),
+            ("😀😀", false),
+            ("ABCD", true),
+        ] {
+            let metadata = Metadata {
+                properties: vec![ExtractedProperty {
+                    block_id: None,
+                    block_ordinal: None,
+                    key: "item".into(),
+                    origin: PropertyOrigin::Frontmatter,
+                    value_type: PropertyType::Text,
+                    value: Value::String(value.into()),
+                    value_span: None,
+                    remove_span: ByteSpan { start: 0, end: 0 },
+                    conflicted: false,
+                }],
+                diagnostics: Vec::new(),
+            };
+            let schema = registry.resolve("Alpha.md", &metadata.properties);
+            let has_length_diagnostic = registry
+                .validate(&schema, &metadata)
+                .iter()
+                .any(|diagnostic| diagnostic.code == "property_length");
+            assert_eq!(has_length_diagnostic, invalid, "value {value:?}");
         }
     }
 

@@ -4531,6 +4531,8 @@ where
                     maximum,
                     exclusive_minimum: None,
                     exclusive_maximum: None,
+                    min_length: None,
+                    max_length: None,
                     storage,
                     merge,
                     default: default_json
@@ -6016,6 +6018,8 @@ where
                     maximum,
                     exclusive_minimum: None,
                     exclusive_maximum: None,
+                    min_length: None,
+                    max_length: None,
                     storage,
                     merge,
                     default: default_json
