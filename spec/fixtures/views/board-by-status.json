@@ -1,0 +1,11 @@
+{
+  "id": "board-by-status",
+  "name": "Board by status",
+  "kind": "board",
+  "source": { "schema": "item", "where": "property(\"status\") != \"done\"" },
+  "fields": ["due", "owner", "progress"],
+  "group_by": "status",
+  "sort": [{ "field": "due", "dir": "asc" }],
+  "rules": ["10-status"],
+  "on_drop": { "set": "status" }
+}
