@@ -897,7 +897,7 @@ impl Shared {
             };
             rule_issues.entry(path).or_default().push(message);
         }
-        // Visual rules (W3.1) share the files; a file-level error both loaders see is listed once.
+        // Visual styles share files with derivations; a file-level error both loaders see is listed once.
         for issue in crate::rules::RuleRegistry::load(&self.root).diagnostics {
             let path = issue
                 .path
@@ -1628,7 +1628,7 @@ fn publish_query_refreshing(shared: &Shared) -> BTreeMap<String, Vec<String>> {
 
 /// Moves live queries that were following the local date from `previous` to `today` and
 /// publishes what changed, so `today()` in formulas and visual rules turns over at local
-/// midnight without an edit (W3.2). A query that asked for another date keeps it.
+/// midnight without an edit (W3). A query that asked for another date keeps it.
 fn refresh_query_day(shared: &Shared, previous: &str, today: &str) {
     let moved = {
         let mut subscriptions = shared.query_subscriptions.lock().unwrap();
@@ -5081,12 +5081,12 @@ mod tests {
         fs::create_dir_all(dir.path().join(".notes-app/rules")).unwrap();
         fs::write(
             dir.path().join(".notes-app/rules/10-visual.toml"),
-            "[[derive]]\nid = 'missing_relation'\nwhen = 'incoming_count(\"absent\") > 0'\nset = { field = 'value' }\n\n[[rule]]\nid = 'unsafe'\nwhen = 'in_degree > 1'\nset = { style = 'color: red' }\n",
+            "[[derive]]\nid = 'missing_relation'\nwhen = 'incoming_count(\"absent\") > 0'\nset = { field = 'value' }\n\n[[style]]\nid = 'unsafe'\nwhen = 'in_degree > 1'\ntarget = 'block'\nset = { accent = 'red; color: blue' }\n",
         )
         .unwrap();
         fs::write(
             dir.path().join(".notes-app/rules/20-broken.toml"),
-            "[[rule]\n",
+            "[[style]\n",
         )
         .unwrap();
         fs::write(dir.path().join("Alpha.md"), "Alpha.\n").unwrap();
@@ -5104,7 +5104,7 @@ mod tests {
             .unwrap();
         assert!(visual.message.contains("absent"));
         assert!(visual.message.contains("Line 6"));
-        assert!(visual.message.contains("'style'"));
+        assert!(visual.message.contains("'accent'"));
         let broken = rule_errors
             .iter()
             .find(|d| d.path == ".notes-app/rules/20-broken.toml")
@@ -7740,12 +7740,12 @@ mod tests {
     }
 
     #[test]
-    fn live_query_rows_carry_rule_attributes_and_turn_over_at_local_midnight() {
+    fn live_query_rows_carry_typed_rule_styles_and_turn_over_at_local_midnight() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join(".notes-app/rules")).unwrap();
         fs::write(
             dir.path().join(".notes-app/rules/10-due.toml"),
-            "[[rule]]\nid = \"overdue\"\nwhen = 'property(\"fixture_due\") < today()'\nset = { \"data-overdue\" = \"true\" }\ntargets = [\"card\", \"block\"]\n",
+            "[[style]]\nid = \"overdue\"\nwhen = 'property(\"fixture_due\") < today()'\ntarget = \"card\"\nset = { badge_text = \"overdue\" }\n",
         )
         .unwrap();
         fs::write(
@@ -7771,7 +7771,7 @@ mod tests {
             .rules
             .as_ref()
             .expect("rules evaluated when the vault declares them");
-        assert!(rules.attributes.is_empty(), "{rules:?}");
+        assert!(rules.styles.is_empty(), "{rules:?}");
         assert!(rules.diagnostics.is_empty(), "{rules:?}");
 
         refresh_query_day(&session.shared, "2026-12-11", "2026-12-12");
@@ -7788,12 +7788,13 @@ mod tests {
         };
         assert_eq!(delta.subscription_id, following.subscription_id);
         assert_eq!(delta.changed.len(), 1);
-        let attribute = &delta.changed[0].rules.as_ref().unwrap().attributes[0];
-        assert_eq!(
-            (attribute.name.as_str(), attribute.value.as_str()),
-            ("data-overdue", "true")
-        );
-        assert_eq!(attribute.targets, ["block", "card"]);
+        let style = delta.changed[0]
+            .rules
+            .as_ref()
+            .unwrap()
+            .for_target(crate::rules::RuleTarget::Card)
+            .unwrap();
+        assert_eq!(style.badge_text.as_deref(), Some("overdue"));
         {
             let subscriptions = session.shared.query_subscriptions.lock().unwrap();
             assert_eq!(
@@ -7809,7 +7810,7 @@ mod tests {
         // Editing the rules file reaches live rows on the next pass, with no note change.
         fs::write(
             dir.path().join(".notes-app/rules/10-due.toml"),
-            "[[rule]]\nid = \"overdue\"\nwhen = 'property(\"fixture_due\") < today()'\nset = { \"data-overdue\" = \"late\" }\n",
+            "[[style]]\nid = \"overdue\"\nwhen = 'property(\"fixture_due\") < today()'\ntarget = \"card\"\nset = { badge_text = \"late\" }\n",
         )
         .unwrap();
         session.reconcile();
@@ -7830,18 +7831,25 @@ mod tests {
             }
         };
         assert_eq!(
-            delta.changed[0].rules.as_ref().unwrap().attributes[0].value,
-            "late"
+            delta.changed[0]
+                .rules
+                .as_ref()
+                .unwrap()
+                .for_target(crate::rules::RuleTarget::Card)
+                .unwrap()
+                .badge_text
+                .as_deref(),
+            Some("late")
         );
     }
 
     #[test]
-    fn a_note_limited_block_query_returns_only_that_notes_blocks_with_rule_attributes() {
+    fn a_note_limited_block_query_returns_only_that_notes_blocks_with_rule_styles() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join(".notes-app/rules")).unwrap();
         fs::write(
             dir.path().join(".notes-app/rules/10-all.toml"),
-            "[[rule]]\nid = \"every\"\nwhen = '1 == 1'\nset = { \"data-seen\" = \"yes\" }\ntargets = [\"block\"]\n",
+            "[[style]]\nid = \"every\"\nwhen = '1 == 1'\ntarget = \"block\"\nset = { badge_text = \"seen\" }\n",
         )
         .unwrap();
         fs::write(
@@ -7872,7 +7880,10 @@ mod tests {
         );
         assert!(blocks.iter().all(|row| {
             row.rules.as_ref().is_some_and(|rules| {
-                rules.for_target(crate::rules::RuleTarget::Block)["data-seen"] == "yes"
+                rules
+                    .for_target(crate::rules::RuleTarget::Block)
+                    .and_then(|style| style.badge_text.as_deref())
+                    == Some("seen")
             })
         }));
         let notes = session

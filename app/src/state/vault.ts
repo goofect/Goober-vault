@@ -275,7 +275,7 @@ async function refreshVaultSnapshot() {
 }
 
 export async function handleVaultEvent(event: VaultEvent) {
-  // Live-query deltas belong to whoever started the query (W3.3 rule attributes, views).
+  // Live-query deltas belong to whoever started the query (W3 styles, views).
   if (event.type === "query_updated") {
     deliverQueryDelta(event.delta);
     return;

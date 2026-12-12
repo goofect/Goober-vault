@@ -13,6 +13,7 @@ import type {
 import { errorText } from "../../host";
 import { openNote } from "../../state/vault";
 import { QueryList } from "./QueryList";
+import { ruleStyleVariables } from "../rules";
 import { QueryTable } from "./QueryTable";
 import { QueryTree } from "./QueryTree";
 import { fieldKey, fieldLabel, fieldValue, fileName } from "./viewField";
@@ -249,7 +250,7 @@ function StaticRows(props: { ready: Ready; rows: QueryRow[]; remaining: number }
           when={props.ready.view.kind === "table"}
           fallback={
             <ul class="view-block-static-list">
-              <For each={props.rows}>{(row) => <li>{fileName(row.note)}</li>}</For>
+              <For each={props.rows}>{(row) => <li style={ruleStyleVariables(row.rules, "row")}>{fileName(row.note)}</li>}</For>
             </ul>
           }
         >
@@ -263,7 +264,7 @@ function StaticRows(props: { ready: Ready; rows: QueryRow[]; remaining: number }
             <tbody>
               <For each={props.rows}>
                 {(row) => (
-                  <tr>
+                  <tr style={ruleStyleVariables(row.rules, "row")}>
                     <td>{fileName(row.note)}</td>
                     <For each={fields()}>{(field) => <td>{fieldValue(row, field)}</td>}</For>
                   </tr>
