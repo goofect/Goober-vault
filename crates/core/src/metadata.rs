@@ -834,6 +834,8 @@ pub struct FieldSchema {
     pub const_value: Option<Value>,
     pub minimum: Option<f64>,
     pub maximum: Option<f64>,
+    pub exclusive_minimum: Option<f64>,
+    pub exclusive_maximum: Option<f64>,
     pub storage: String,
     pub merge: String,
     pub default: Option<Value>,
@@ -1651,7 +1653,9 @@ impl SchemaRegistry {
             }
             if let Some(n) = property.value.as_f64()
                 && (field.minimum.is_some_and(|min| n < min)
-                    || field.maximum.is_some_and(|max| n > max))
+                    || field.maximum.is_some_and(|max| n > max)
+                    || field.exclusive_minimum.is_some_and(|min| n <= min)
+                    || field.exclusive_maximum.is_some_and(|max| n >= max))
             {
                 out.push(SchemaDiagnostic {
                     code: "property_range".into(),
@@ -2499,6 +2503,8 @@ fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<SchemaDocument
                     const_value: field.get("const").cloned(),
                     minimum: field.get("minimum").and_then(Value::as_f64),
                     maximum: field.get("maximum").and_then(Value::as_f64),
+                    exclusive_minimum: field.get("exclusiveMinimum").and_then(Value::as_f64),
+                    exclusive_maximum: field.get("exclusiveMaximum").and_then(Value::as_f64),
                     storage: notes
                         .and_then(|o| o.get("storage"))
                         .and_then(Value::as_str)
@@ -5506,6 +5512,41 @@ mod tests {
                 .iter()
                 .any(|d| d.code == "property_range")
         );
+    }
+
+    #[test]
+    fn exclusive_numeric_bounds_reject_the_boundary_values() {
+        let registry = SchemaRegistry::from_json_documents([(
+            "Alpha".into(),
+            serde_json::json!({
+                "$id":"Alpha",
+                "x-notes":{"match":[{"folder":"**"}]},
+                "properties":{"item":{"type":"number","exclusiveMinimum":1,"exclusiveMaximum":5}}
+            }),
+        )]);
+
+        for (value, invalid) in [(1, true), (2, false), (5, true)] {
+            let metadata = Metadata {
+                properties: vec![ExtractedProperty {
+                    block_id: None,
+                    block_ordinal: None,
+                    key: "item".into(),
+                    origin: PropertyOrigin::Frontmatter,
+                    value_type: PropertyType::Number,
+                    value: Value::from(value),
+                    value_span: None,
+                    remove_span: ByteSpan { start: 0, end: 0 },
+                    conflicted: false,
+                }],
+                diagnostics: Vec::new(),
+            };
+            let schema = registry.resolve("Alpha.md", &metadata.properties);
+            let has_range_diagnostic = registry
+                .validate(&schema, &metadata)
+                .iter()
+                .any(|diagnostic| diagnostic.code == "property_range");
+            assert_eq!(has_range_diagnostic, invalid, "value {value}");
+        }
     }
 
     #[test]
