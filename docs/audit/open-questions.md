@@ -114,7 +114,7 @@ assumed. See the relevant ledger for each result.
   code/docs graph was rebuilt without model calls. No Graphify MCP tools are
   connected, so its server could not be reloaded.
 - `CARGO_NET_OFFLINE=true node tools/work.mjs check --budget` passed with 397
-  Rust tests, clean Clippy, successful typecheck, 387 UI tests, the Appendix A
+  Rust tests, clean Clippy, successful typecheck, 390 UI tests, the Appendix A
   full/incremental oracle, and the bundle-budget step. The budget reported its
   informational chunk-size warning. `cargo fmt --all -- --check` and
   `git diff --check` passed.

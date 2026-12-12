@@ -32,7 +32,7 @@ remains an integration check for W5. It is not marked done here.
 ## Latest working-tree verification — 2026-12-11
 
 - `CARGO_NET_OFFLINE=true node tools/work.mjs check --budget` passed with 397
-  Rust tests, clean Clippy, successful typecheck, 387 UI tests, and the bundle
+  Rust tests, clean Clippy, successful typecheck, 390 UI tests, and the bundle
   budget step. The Appendix A full/incremental oracle passed in the Rust suite.
   Rust formatting and `git diff --check` passed. The budget emitted its existing
   informational chunk-size warning.
