@@ -23,6 +23,7 @@ type ExistingSplit = {
 type ExistingLayout = {
   tabs: Map<string, ExistingTab>;
   panels: Map<string, unknown>;
+  panelPositions: Map<string, { groupId: string; index: number }>;
   splits: ExistingSplit[];
   nodeIds: Set<string>;
 };
@@ -65,15 +66,16 @@ function indexExistingNode(
     }
     const panelIds = new Set<string>();
     for (const [panelIndex, parsedPanel] of parsed.panels.entries()) {
-      if (parsedPanel.entry_type !== "panel") {
+      if (parsedPanel.kind === "placeholder") {
         return { groupIds: new Set(), panelIds, diagnostic: diagnostic(`/root/${parsed.id}`, "layout_move_placeholder", "Move panels only after unavailable layout entries have been resolved.") };
       }
       const rawPanel = record(raw.panels[panelIndex]);
-      if (!rawPanel || rawPanel.id !== parsedPanel.id || index.panels.has(parsedPanel.id)) {
+      if (!rawPanel || (rawPanel.id !== undefined && rawPanel.id !== parsedPanel.id) || index.panels.has(parsedPanel.id)) {
         return { groupIds: new Set(), panelIds, diagnostic: diagnostic(`/root/${parsed.id}`, "layout_move_raw_invalid", "The retained panel list no longer matches the parsed layout.") };
       }
       panelIds.add(parsedPanel.id);
       index.panels.set(parsedPanel.id, raw.panels[panelIndex]);
+      index.panelPositions.set(parsedPanel.id, { groupId: parsed.id, index: panelIndex });
     }
     index.tabs.set(parsed.id, { id: parsed.id, raw, panelIds, groupIds: new Set([parsed.id]) });
     return { groupIds: new Set([parsed.id]), panelIds };
@@ -376,7 +378,7 @@ export function captureLayoutPanelMoves(
   const areaPath = areaId === "root" ? "/root" : `/docks/${areaId}/root`;
   if (!parsedRoot || !root) return { ok: false, diagnostic: diagnostic(areaPath, "layout_move_raw_invalid", "The retained layout area is missing.") };
 
-  const index: ExistingLayout = { tabs: new Map(), panels: new Map(), splits: [], nodeIds: new Set() };
+  const index: ExistingLayout = { tabs: new Map(), panels: new Map(), panelPositions: new Map(), splits: [], nodeIds: new Set() };
   const existing = indexExistingNode(parsedRoot, root, index, 0, []);
   if (existing.diagnostic) return { ok: false, diagnostic: existing.diagnostic };
   if (index.panels.size !== runtimePanelIds.length || runtimePanelIds.some((panelId) => !index.panels.has(panelId))) {
@@ -384,7 +386,19 @@ export function captureLayoutPanelMoves(
   }
 
   const availableGroups = new Set([...groups.values()].filter((group) => group.views.length > 0).map((group) => group.id));
-  if (!sameVisibleShape(expected, snapshot, availableGroups)) {
+  const shapeChanged = !sameVisibleShape(expected, snapshot, availableGroups);
+  // Omitted IDs include the tree path. Persist them if the panel changes tabs or
+  // order, and persist every one when a tree edit may change its path.
+  for (const group of groups.values()) {
+    for (const [panelIndex, panelId] of group.views.entries()) {
+      const original = index.panelPositions.get(panelId);
+      if (!shapeChanged && original?.groupId === group.id && original.index === panelIndex) continue;
+      const rawPanel = record(index.panels.get(panelId));
+      if (rawPanel && rawPanel.id === undefined) rawPanel.id = panelId;
+    }
+  }
+
+  if (shapeChanged) {
     const rebuilt = rebuildRuntimeTree(runtime, index, index.panels, groups, snapshot.grid.orientation);
     if (!rebuilt.ok) return { ok: false, diagnostic: rebuilt.diagnostic };
     if (!setAreaRoot(copied, areaId, rebuilt.value)) {
@@ -437,7 +451,7 @@ function collectMoveGroups(node: LayoutNode, areaId: string, groups: Array<{ are
     groups.push({
       areaId,
       id: node.id,
-      panelIds: node.panels.flatMap((panel) => panel.entry_type === "panel" ? [panel.id] : []),
+      panelIds: node.panels.flatMap((panel) => panel.kind !== "placeholder" ? [panel.id] : []),
     });
   }
 }
@@ -484,18 +498,34 @@ export function capturePanelMoveAcrossAreas(
   }
   const source = findAreaRoot(copied, sourceAreaId);
   const target = findAreaRoot(copied, targetAreaId);
-  const sourceTabs = findRawTabs(source, panelId);
+  const parsedSource = layoutAreaNode(document, sourceAreaId);
+  const parsedTarget = layoutAreaNode(document, targetAreaId);
+  if (!parsedSource || !parsedTarget) {
+    return { ok: false, diagnostic: diagnostic("/docks", "layout_move_raw_invalid", "The source or target layout area is no longer present.") };
+  }
+  const sourceIndex: ExistingLayout = { tabs: new Map(), panels: new Map(), panelPositions: new Map(), splits: [], nodeIds: new Set() };
+  const sourceResult = indexExistingNode(parsedSource, source, sourceIndex, 0, []);
+  if (sourceResult.diagnostic) return { ok: false, diagnostic: sourceResult.diagnostic };
+  const existingPanel = sourceIndex.panels.get(panelId);
+  const sourceTabs = existingPanel ? findRawTabsContainingPanel(source, existingPanel) : undefined;
   const targetTabs = findRawNode(target, targetGroupId, "tabs");
   if (!sourceTabs || !Array.isArray(sourceTabs.panels) || !targetTabs || !Array.isArray(targetTabs.panels)) {
     return { ok: false, diagnostic: diagnostic("/docks", "layout_move_raw_invalid", "The source panel or target tab group is no longer present.") };
   }
-  const panelIndex = sourceTabs.panels.findIndex((entry) => record(entry)?.id === panelId);
-  if (panelIndex < 0 || targetTabs.panels.some((entry) => record(entry)?.id === panelId)) {
+  const panelIndex = sourceTabs.panels.indexOf(existingPanel);
+  if (panelIndex < 0 || sourceTabs === targetTabs) {
     return { ok: false, diagnostic: diagnostic("/docks", "layout_move_raw_invalid", "The panel is not unique in the declared areas.") };
   }
-  const [rawPanel] = sourceTabs.panels.splice(panelIndex, 1);
-  targetTabs.panels.push(rawPanel);
+  const [movingPanel] = sourceTabs.panels.splice(panelIndex, 1);
+  const movingPanelRecord = record(movingPanel);
+  if (movingPanelRecord && movingPanelRecord.id === undefined) movingPanelRecord.id = panelId;
+  targetTabs.panels.push(movingPanel);
   return { ok: true, changed: true, raw: copied };
+}
+
+function layoutAreaNode(document: LayoutDocument, areaId: string): LayoutNode | undefined {
+  if (areaId === "root") return document.spec.root;
+  return document.spec.docks.find((dock) => dock.id === areaId)?.root;
 }
 
 function findRawNode(value: unknown, id: string, type: string): JsonRecord | undefined {
@@ -511,13 +541,13 @@ function findRawNode(value: unknown, id: string, type: string): JsonRecord | und
   return undefined;
 }
 
-function findRawTabs(value: unknown, panelId: string): JsonRecord | undefined {
+function findRawTabsContainingPanel(value: unknown, panel: unknown): JsonRecord | undefined {
   const node = record(value);
   if (!node) return undefined;
-  if (node.type === "tabs" && Array.isArray(node.panels) && node.panels.some((entry) => record(entry)?.id === panelId)) return node;
+  if (node.type === "tabs" && Array.isArray(node.panels) && node.panels.includes(panel)) return node;
   if (node.type === "split" && Array.isArray(node.children)) {
     for (const child of node.children) {
-      const found = findRawTabs(child, panelId);
+      const found = findRawTabsContainingPanel(child, panel);
       if (found) return found;
     }
   }

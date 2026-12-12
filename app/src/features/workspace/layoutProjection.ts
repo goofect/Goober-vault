@@ -24,8 +24,14 @@ function stableJson(value: unknown): string {
 }
 
 /** Stable non-cryptographic hash used only to invalidate per-device panel state. */
-export function panelStateHash(kind: string, source: unknown, scope: unknown): string {
-  const serialized = stableJson([kind, source, scope]);
+export function panelStateHash(
+  kind: string,
+  source: unknown,
+  followFocus: unknown,
+  target: unknown,
+  view: unknown,
+): string {
+  const serialized = stableJson([kind, source, followFocus, target, view]);
   let hash = 0xcbf29ce484222325n;
   for (let index = 0; index < serialized.length; index += 1) {
     hash ^= BigInt(serialized.charCodeAt(index));
@@ -41,8 +47,14 @@ export function panelStateHashes(document: LayoutDocument): Record<string, strin
       node.children.forEach((child) => visit(child.node));
     } else if (node.node_type === "tabs") {
       for (const panel of node.panels) {
-        if (panel.entry_type === "panel" && !Object.hasOwn(hashes, panel.id)) {
-          hashes[panel.id] = panelStateHash(panel.kind, panel.source, panel.scope);
+        if (panel.kind !== "placeholder" && !Object.hasOwn(hashes, panel.id)) {
+          hashes[panel.id] = panelStateHash(
+            panel.kind,
+            "source" in panel ? panel.source : null,
+            "follow_focus" in panel ? panel.follow_focus : null,
+            "target" in panel ? panel.target : null,
+            "view" in panel ? panel.view : null,
+          );
         }
       }
     }
@@ -65,7 +77,15 @@ type ProjectionContext = {
   nextPlaceholderId: number;
 };
 
-const panelKinds = new Set(["note", "record", "list", "table", "view", "canvas"]);
+const panelKinds = new Set([
+  "file_tree", "editor", "record", "list", "table", "board", "tree", "graph", "canvas", "diagnostics", "conflicts",
+]);
+
+function componentForPanel(kind: string): string {
+  if (kind === "file_tree") return "file-tree";
+  if (kind === "editor") return "note";
+  return kind;
+}
 
 function diagnostic(path: string, code: string, message: string): LayoutDiagnostic {
   return { path, code, message };
@@ -157,7 +177,7 @@ function uniqueId(context: ProjectionContext, requested: string, groups: boolean
 function collectPanelIds(node: LayoutNode, ids: Set<string>) {
   if (node.node_type === "tabs") {
     for (const panel of node.panels) {
-      if (panel.entry_type === "panel") ids.add(panel.id);
+      if (panel.kind !== "placeholder") ids.add(panel.id);
     }
   } else if (node.node_type === "split") {
     for (const child of node.children) collectPanelIds(child.node, ids);
@@ -195,7 +215,7 @@ function placeholderPanel(
 }
 
 function panelId(context: ProjectionContext, panel: LayoutPanelEntry, path: string): string {
-  if (panel.entry_type === "placeholder") {
+  if (panel.kind === "placeholder") {
     return placeholderPanel(
       context,
       path,
@@ -230,15 +250,23 @@ function panelId(context: ProjectionContext, panel: LayoutPanelEntry, path: stri
   context.panelIds.add(panel.id);
   context.panels[panel.id] = {
     id: panel.id,
-    contentComponent: panel.kind,
+    contentComponent: componentForPanel(panel.kind),
     title: panel.name,
     params: {
       layoutId: context.layoutId,
       panelId: panel.id,
-      panelHash: panelStateHash(panel.kind, panel.source, panel.scope),
+      panelHash: panelStateHash(
+        panel.kind,
+        "source" in panel ? panel.source : null,
+        "follow_focus" in panel ? panel.follow_focus : null,
+        "target" in panel ? panel.target : null,
+        "view" in panel ? panel.view : null,
+      ),
       panelName: panel.name,
-      source: panel.source,
-      scope: panel.scope,
+      ...( "source" in panel ? { source: panel.source } : {}),
+      ...( "follow_focus" in panel ? { followFocus: panel.follow_focus } : {}),
+      ...( "target" in panel && panel.target ? { target: panel.target } : {}),
+      ...( "view" in panel ? { view: panel.view } : {}),
     },
   };
   return panel.id;

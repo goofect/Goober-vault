@@ -4,13 +4,12 @@ import { projectLayoutAreas } from "./layoutProjection";
 
 function panel(id: string): LayoutPanelEntry {
   return {
-    entry_type: "panel",
     id,
     name: id,
     kind: "list",
     source: { folder: "/" },
-    scope: "whole_vault",
-    raw: { id, name: id, kind: "list", source: { folder: "/" }, scope: "whole_vault" },
+    follow_focus: false,
+    raw: { id, name: id, kind: "list", source: { folder: "/" } },
   };
 }
 

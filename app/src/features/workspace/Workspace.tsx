@@ -10,6 +10,8 @@ import { setState, state } from "../../state/vault";
 import { restoreSidebarState, Sidebar, sidebarHidden, sidebarWidth, storeSidebarWidth, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from "../sidebar/Sidebar";
 import { NoteView } from "../note-view/NoteView";
 import { RecordPanel } from "../record/RecordPanel";
+import { ProblemsPanel } from "../problems/ProblemsPanel";
+import { ConflictsPanel } from "../conflicts/ConflictsPanel";
 import { SavedViewPanel } from "../views/SavedViewPanel";
 import { GripVerticalIcon } from "../icons";
 import { splitSizes } from "./splitWeights";
@@ -39,7 +41,7 @@ function firstDeclaredTabGroup(node: LayoutNode): string | null {
 
 function hasDeclaredTabPanel(node: LayoutNode, groupId: string, panelId: string): boolean {
   if (node.node_type === "tabs") {
-    return node.id === groupId && node.panels.some((panel) => panel.entry_type === "panel" && panel.id === panelId);
+    return node.id === groupId && node.panels.some((panel) => panel.kind !== "placeholder" && panel.id === panelId);
   }
   return node.node_type === "split" && node.children.some((child) =>
     hasDeclaredTabPanel(child.node, groupId, panelId));
@@ -53,22 +55,21 @@ const theme: DockviewTheme = {
 };
 
 function followsFocusedNote(params: Record<string, unknown> | undefined): boolean {
-  if (!params || (!Object.hasOwn(params, "source") && !Object.hasOwn(params, "scope"))) return true;
-  return params.source === "focus" && params.scope === "follows_focus";
+  if (!params || !Object.hasOwn(params, "followFocus")) return true;
+  return params.followFocus === true;
 }
 
-function pinnedNoteId(scope: unknown): string | null {
-  if (!scope || typeof scope !== "object" || Array.isArray(scope)) return null;
-  const entries = Object.entries(scope);
-  return entries.length === 1 && entries[0][0] === "pinned" && typeof entries[0][1] === "string"
-    ? entries[0][1]
+function targetNoteId(target: unknown): string | null {
+  return target !== null && typeof target === "object" && !Array.isArray(target)
+    && typeof (target as Record<string, unknown>).note === "string"
+    ? (target as Record<string, string>).note
     : null;
 }
 
 /** A note or record panel pinned to one note: the catalog ID is resolved to its current
  *  path. Focus-following panels render NoteView and RecordPanel directly, which follow
  *  the focused note themselves. */
-function PinnedNotePanel(props: { scope: unknown; kind: "note" | "record" }) {
+function PinnedNotePanel(props: { target: unknown; kind: "note" | "record" }) {
   const [reference, setReference] = createSignal<{ path: string | null; reason: "pinned" | "invalid" }>({
     path: null,
     reason: "invalid",
@@ -76,11 +77,11 @@ function PinnedNotePanel(props: { scope: unknown; kind: "note" | "record" }) {
   let sequence = 0;
 
   createEffect(() => {
-    const scope = props.scope;
+    const target = props.target;
     const vaultKey = state.vaultKey;
     const identityVersion = state.noteIdentityVersion;
     const current = ++sequence;
-    const noteId = pinnedNoteId(scope);
+    const noteId = targetNoteId(target);
     if (!noteId) {
       setReference({ path: null, reason: "invalid" });
       return;
@@ -111,9 +112,17 @@ function PinnedNotePanel(props: { scope: unknown; kind: "note" | "record" }) {
     }>
       {(path) => props.kind === "note"
         ? <NoteView path={path()} />
-        : <RecordPanel path={path()} />}
+      : <RecordPanel path={path()} target={recordTarget(props.target)} />}
     </Show>
   );
+}
+
+function recordTarget(target: unknown) {
+  if (target === null || typeof target !== "object" || Array.isArray(target)) return undefined;
+  const scope = (target as Record<string, unknown>).scope;
+  return typeof scope === "string" && scope.trim()
+    ? { scope: "block" as const, block_id: scope }
+    : { scope: "file" as const };
 }
 
 type PanelPreferences = Pick<PanelViewState, "fields" | "sort">;
@@ -145,16 +154,18 @@ function panelContent(
         if (name === FILE_TREE_COMPONENT) return <Sidebar />;
         if (name === NOTE_COMPONENT) {
           if (followsFocusedNote(params)) return <NoteView />;
-          return params?.source === "focus" && pinnedNoteId(params.scope)
-            ? <PinnedNotePanel scope={params.scope} kind="note" />
-            : <p role="status">This note panel source or scope is invalid.</p>;
+          return targetNoteId(params?.target)
+            ? <PinnedNotePanel target={params?.target} kind="note" />
+            : <NoteView />;
         }
         if (name === RECORD_COMPONENT) {
           if (followsFocusedNote(params)) return <RecordPanel />;
-          return params?.source === "focus" && pinnedNoteId(params.scope)
-            ? <PinnedNotePanel scope={params.scope} kind="record" />
-            : <p role="status">This record panel source or scope is invalid.</p>;
+          return targetNoteId(params?.target)
+            ? <PinnedNotePanel target={params?.target} kind="record" />
+            : <RecordPanel />;
         }
+        if (name === "diagnostics") return <ProblemsPanel />;
+        if (name === "conflicts") return <ConflictsPanel />;
         if (name === "layout-placeholder") {
           const message = typeof params?.message === "string"
             ? params.message
@@ -166,14 +177,14 @@ function panelContent(
             </section>
           );
         }
-        if (name === "view" || name === "list" || name === "table") {
+        if (name === "list" || name === "table" || name === "board" || name === "tree" || name === "graph") {
           const panel = params && typeof params === "object"
-            ? params as { source?: unknown; scope?: unknown; panelName?: unknown }
+            ? params as { source?: unknown; followFocus?: unknown; panelName?: unknown }
             : {};
           return (
             <SavedViewPanel
               source={panel.source}
-              scope={panel.scope}
+              followFocus={panel.followFocus === true}
               kind={name}
               name={typeof panel.panelName === "string" ? panel.panelName : name}
               getPanelPreferences={() => {

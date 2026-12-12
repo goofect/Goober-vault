@@ -126,88 +126,90 @@
     },
     "panel": {
       "type": "object",
-      "required": [
-        "id",
-        "name",
-        "kind",
-        "source",
-        "scope"
-      ],
       "properties": {
         "id": {
           "type": "string",
           "minLength": 1
         },
         "name": {
-          "type": "string"
-        },
-        "kind": {
-          "enum": [
-            "note",
-            "record",
-            "list",
-            "table",
-            "view",
-            "canvas"
-          ]
-        },
-        "source": {
-          "oneOf": [
-            {
-              "const": "focus"
-            },
-            {
-              "type": "object",
-              "minProperties": 1,
-              "maxProperties": 1,
-              "properties": {
-                "folder": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "tag": {
-                  "type": "string",
-                  "pattern": "\\S"
-                },
-                "view": {
-                  "type": "string",
-                  "pattern": "\\S"
-                },
-                "links_to": {
-                  "const": "focus"
-                },
-                "links_from": {
-                  "const": "focus"
-                }
-              },
-              "additionalProperties": false
-            }
-          ]
-        },
-        "scope": {
-          "oneOf": [
-            {
-              "enum": [
-                "follows_focus",
-                "whole_vault"
-              ]
-            },
-            {
-              "type": "object",
-              "required": [
-                "pinned"
-              ],
-              "properties": {
-                "pinned": {
-                  "type": "string",
-                  "pattern": "\\S"
-                }
-              },
-              "additionalProperties": false
-            }
-          ]
+          "type": "string",
+          "pattern": "\\S"
         }
-      }
+      },
+      "oneOf": [
+        {
+          "properties": { "kind": { "enum": ["file_tree", "diagnostics", "conflicts"] } },
+          "required": ["kind"],
+          "not": { "anyOf": [{ "required": ["source"] }, { "required": ["scope"] }, { "required": ["follow_focus"] }, { "required": ["target"] }, { "required": ["view"] }] }
+        },
+        {
+          "properties": {
+            "kind": { "enum": ["editor", "record"] },
+            "follow_focus": { "type": "boolean" },
+            "target": { "$ref": "#/$defs/panelTarget" }
+          },
+          "required": ["kind"],
+          "not": { "anyOf": [{ "required": ["source"] }, { "required": ["scope"] }, { "required": ["view"] }] },
+          "allOf": [{
+            "if": { "required": ["target"] },
+            "then": { "not": { "properties": { "follow_focus": { "const": true } }, "required": ["follow_focus"] } }
+          }]
+        },
+        {
+          "properties": {
+            "kind": { "enum": ["list", "table", "board", "graph"] },
+            "source": { "$ref": "#/$defs/viewSource" },
+            "follow_focus": { "type": "boolean" }
+          },
+          "required": ["kind", "source"],
+          "not": { "anyOf": [{ "required": ["scope"] }, { "required": ["target"] }, { "required": ["view"] }] },
+          "allOf": [{
+            "not": {
+              "allOf": [
+                { "properties": { "source": { "required": ["focus"] } }, "required": ["source"] },
+                { "properties": { "follow_focus": { "const": false } }, "required": ["follow_focus"] }
+              ]
+            }
+          }]
+        },
+        {
+          "properties": {
+            "kind": { "const": "tree" },
+            "source": { "$ref": "#/$defs/viewSource" },
+            "follow_focus": { "type": "boolean" }
+          },
+          "required": ["kind"],
+          "allOf": [
+            { "if": { "required": ["source"] }, "then": {}, "else": { "properties": { "follow_focus": { "const": true } }, "required": ["follow_focus"] } },
+            { "not": { "properties": { "follow_focus": { "const": false } }, "required": ["follow_focus"] } },
+            { "not": { "anyOf": [{ "required": ["scope"] }, { "required": ["target"] }, { "required": ["view"] }] } }
+          ]
+        },
+        {
+          "properties": { "kind": { "const": "canvas" }, "view": { "type": "string", "pattern": "\\S" } },
+          "required": ["kind", "view"],
+          "not": { "anyOf": [{ "required": ["source"] }, { "required": ["scope"] }, { "required": ["target"] }, { "required": ["follow_focus"] }] }
+        }
+      ]
+    },
+    "panelTarget": {
+      "type": "object",
+      "required": ["note"],
+      "properties": {
+        "note": { "type": "string", "pattern": "\\S" },
+        "scope": { "type": "string", "pattern": "\\S" }
+      },
+      "additionalProperties": false
+    },
+    "viewSource": {
+      "oneOf": [
+        { "type": "object", "required": ["view"], "properties": { "view": { "type": "string", "pattern": "\\S" } }, "additionalProperties": false },
+        { "type": "object", "required": ["folder"], "properties": { "folder": { "type": "string", "pattern": "\\S" } }, "additionalProperties": false },
+        { "type": "object", "required": ["tag"], "properties": { "tag": { "type": "string", "pattern": "\\S" } }, "additionalProperties": false },
+        { "type": "object", "required": ["schema"], "properties": { "schema": { "type": "string", "pattern": "\\S" } }, "additionalProperties": false },
+        { "type": "object", "required": ["expression"], "properties": { "expression": { "type": "string", "pattern": "\\S" } }, "additionalProperties": false },
+        { "type": "object", "required": ["focus"], "properties": { "focus": { "const": true } }, "additionalProperties": false }
+      ]
     }
   }
 }

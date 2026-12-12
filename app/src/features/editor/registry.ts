@@ -43,6 +43,17 @@ export function editorSessionFor(vaultKey: string, path: string): EditorSession 
   return activeAtPath(vaultKey, path)?.session;
 }
 
+/** Reactive list for the vault-global conflicts panel. Removed-note conflicts cannot be
+ *  compared against disk and stay in the editor's recovery flow. */
+export function conflictedEditorSessions(vaultKey: string): EditorSession[] {
+  sessionRegistryVersion();
+  return [...live].filter((session) => {
+    if (session.vaultKey !== vaultKey) return false;
+    const status = session.status();
+    return status.kind === "conflict" && status.reason !== "removed";
+  });
+}
+
 /** Lets a panel return keyboard focus to the editor for the same open note. */
 export function registerEditorFocus(session: EditorSession, focus: () => void): () => void {
   focusBySession.set(session, focus);
