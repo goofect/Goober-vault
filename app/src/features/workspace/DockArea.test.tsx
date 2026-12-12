@@ -119,6 +119,13 @@ afterEach(() => {
 });
 
 describe("D86 dock area", () => {
+  it("provides Dockview with the declared tab-group drag ghost", () => {
+    mount(false);
+    expect(dockMock.createDockview.mock.calls[0][1]).toEqual(expect.objectContaining({
+      createGroupDragGhostComponent: expect.any(Function),
+    }));
+  });
+
   it("shows panel strip entries when folded and activates/unfolds the selected panel", async () => {
     const { api, onFoldChange, onActivePanel } = mount(true);
     await Promise.resolve();

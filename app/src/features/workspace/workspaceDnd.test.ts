@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { acceptsPanelDrop, draggedPanelId, PANEL_DRAG_MIME, setPanelDragPayload } from "./workspaceDnd";
+import type { DockviewApi, DockviewGroupPanel } from "dockview";
+import { acceptsPanelDrop, createPanelGroupDragGhost, draggedPanelId, PANEL_DRAG_MIME, setPanelDragPayload } from "./workspaceDnd";
 
 describe("workspace panel drag transport", () => {
   it("carries only the panel ID and exposes a temporary accessible drag image", () => {
@@ -29,5 +30,35 @@ describe("workspace panel drag transport", () => {
     const event = { dataTransfer: transfer } as unknown as DragEvent;
     expect(acceptsPanelDrop(event)).toBe(false);
     expect(draggedPanelId(event)).toBeNull();
+  });
+
+  it("renders a named Dockview tab-group ghost and releases its element", () => {
+    const group = {
+      panels: [
+        { id: "item", title: "Alpha" },
+        { id: "entry", title: "Bravo" },
+      ],
+      activePanel: { id: "entry", title: "Bravo" },
+    } as unknown as DockviewGroupPanel;
+    const ghost = createPanelGroupDragGhost(group);
+
+    expect(ghost.element.className).toBe("workspace-tab-drag-ghost");
+    expect(ghost.element.textContent).toBe("Bravo + 1");
+    expect(ghost.element.getAttribute("aria-hidden")).toBe("true");
+    document.body.append(ghost.element);
+    ghost.init({ group, api: {} as DockviewApi });
+    expect(ghost.element.textContent).toBe("Bravo + 1");
+    ghost.dispose?.();
+    expect(ghost.element.isConnected).toBe(false);
+  });
+
+  it("uses the panel ID when a dragged tab has no title", () => {
+    const group = {
+      panels: [{ id: "item", title: undefined }],
+      activePanel: { id: "item", title: undefined },
+    } as unknown as DockviewGroupPanel;
+    const ghost = createPanelGroupDragGhost(group);
+    expect(ghost.element.textContent).toBe("item");
+    ghost.dispose?.();
   });
 });

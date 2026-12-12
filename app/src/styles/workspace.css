@@ -52,6 +52,7 @@
   .workspace-panel-body { @apply flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden; }
   .workspace-panel-body > * { @apply h-full min-h-0 min-w-0 flex-1; }
   .workspace-drag-ghost { @apply pointer-events-none fixed z-50 rounded-sm border border-line bg-bg-raised px-2 py-1 text-label text-fg shadow; left: 0; top: 0; transform: translateX(-200%); }
+  .workspace-tab-drag-ghost { @apply pointer-events-none rounded-sm border border-line bg-bg-raised px-2 py-1 text-label text-fg shadow; }
   @supports (view-transition-scope: all) {
     .workspace-panel-content { view-transition-scope: all; }
   }

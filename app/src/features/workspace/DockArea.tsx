@@ -1,7 +1,7 @@
 import { createDockview, type DockviewApi, type DockviewTheme, type SerializedDockview } from "dockview";
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type Component } from "solid-js";
 import { host, type LayoutDock, type LayoutNode, type LayoutPanelEntry } from "../../host";
-import { acceptsPanelDrop, draggedPanelId } from "./workspaceDnd";
+import { acceptsPanelDrop, createPanelGroupDragGhost, draggedPanelId } from "./workspaceDnd";
 import { runWorkspaceTransition } from "./workspaceTransition";
 import { FileIcon, FilesIcon, FolderIcon, FolderOpenIcon, ImageIcon, NewFolderIcon, NewNoteIcon, NoteIcon, SearchIcon, TagIcon, TrashIcon } from "../icons";
 
@@ -139,6 +139,7 @@ export function DockArea(props: DockAreaProps) {
       proportionalLayout: true,
       theme,
       createComponent: props.createComponent,
+      createGroupDragGhostComponent: createPanelGroupDragGhost,
     });
     const resize = () => {
       if (hostElement.clientWidth > 0 && hostElement.clientHeight > 0) {
