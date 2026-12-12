@@ -1,0 +1,6 @@
+[
+  { "char": " ", "label": "Open",        "counts": "open" },
+  { "char": "/", "label": "In progress", "counts": "open" },
+  { "char": "x", "label": "Done",        "counts": "complete" },
+  { "char": "-", "label": "Dropped",     "counts": "excluded" }
+]

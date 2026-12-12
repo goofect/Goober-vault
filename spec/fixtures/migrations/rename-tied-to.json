@@ -1,0 +1,9 @@
+{
+  "id": "rename-tied-to",
+  "steps": [
+    { "rename_predicate": { "from": "tied_to", "to": "linked_with" } },
+    { "remap_value": { "field": "status", "map": { "wip": "new" } } },
+    { "split_slot": { "field": "owner_text", "into": "owner", "as": "links", "separator": "," } },
+    { "change_storage": { "field": "score", "from": "frontmatter", "to": "app" } }
+  ]
+}

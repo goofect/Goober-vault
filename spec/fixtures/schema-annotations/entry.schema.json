@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "entry",
+  "x-notes": {
+    "match": [ { "property": "type", "equals": "entry" } ],
+    "extends": ["item"],
+    "shapes": [
+      { "requires_if": { "when": "property(\"status\") == \"active\"", "require": ["owner", "group"] } },
+      { "mutually_exclusive": ["option_a", "option_b"] },
+      { "disjoint_with": ["other"] }
+    ],
+    "transitions": {
+      "field": "status",
+      "edges": [
+        { "from": "new", "to": "active", "guard": "backlink_count >= 2 and diagnostic_count == 0" },
+        { "from": "active", "to": "done", "require_input": ["next_entry"] }
+      ]
+    },
+    "constructor": {
+      "path": "Entries/{{slug}}.md",
+      "properties": { "type": "entry", "status": "new" },
+      "body": "## Summary\n\n## Details\n"
+    }
+  },
+  "type": "object",
+  "properties": {
+    "status": { "enum": ["new", "active", "done"], "default": "new" }
+  }
+}
