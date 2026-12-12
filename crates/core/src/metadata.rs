@@ -830,6 +830,8 @@ pub struct FieldSchema {
     pub items: Option<Value>,
     pub relation_cardinality: Option<RelationCardinality>,
     pub enum_values: Vec<Value>,
+    pub enum_declared: bool,
+    pub const_value: Option<Value>,
     pub minimum: Option<f64>,
     pub maximum: Option<f64>,
     pub storage: String,
@@ -844,6 +846,21 @@ pub struct FieldSchema {
     pub relation: bool,
     pub formula: Option<String>,
     pub prompt: bool,
+}
+
+impl FieldSchema {
+    pub fn enum_values_for_control(&self) -> Vec<Value> {
+        match &self.const_value {
+            Some(constant) if self.enum_declared => self
+                .enum_values
+                .iter()
+                .filter(|value| *value == constant)
+                .cloned()
+                .collect(),
+            Some(constant) => vec![constant.clone()],
+            None => self.enum_values.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -1604,11 +1621,27 @@ impl SchemaRegistry {
                     span: property.value_span.clone(),
                 });
             }
-            if !field.enum_values.is_empty() && !field.enum_values.contains(&property.value) {
+            if field.enum_declared && !field.enum_values.contains(&property.value) {
                 out.push(SchemaDiagnostic {
                     code: "property_enum".into(),
                     message: format!(
                         "Property '{}' is not one of its allowed values.",
+                        property.key
+                    ),
+                    schema_id: resolved.field_sources.get(&property.key).cloned(),
+                    key: Some(property.key.clone()),
+                    span: property.value_span.clone(),
+                });
+            }
+            if field
+                .const_value
+                .as_ref()
+                .is_some_and(|constant| constant != &property.value)
+            {
+                out.push(SchemaDiagnostic {
+                    code: "property_const".into(),
+                    message: format!(
+                        "Property '{}' does not match its declared constant value.",
                         property.key
                     ),
                     schema_id: resolved.field_sources.get(&property.key).cloned(),
@@ -2462,6 +2495,8 @@ fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<SchemaDocument
                         .and_then(Value::as_array)
                         .cloned()
                         .unwrap_or_default(),
+                    enum_declared: field.get("enum").is_some(),
+                    const_value: field.get("const").cloned(),
                     minimum: field.get("minimum").and_then(Value::as_f64),
                     maximum: field.get("maximum").and_then(Value::as_f64),
                     storage: notes

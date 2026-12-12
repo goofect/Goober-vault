@@ -6710,6 +6710,49 @@ mod tests {
     }
 
     #[test]
+    fn schema_const_limits_the_control_and_reports_without_blocking_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let schema_dir = dir.path().join(".notes-app/schemas");
+        fs::create_dir_all(&schema_dir).unwrap();
+        fs::write(
+            schema_dir.join("Alpha.schema.json"),
+            r#"{
+              "$id":"Alpha",
+              "x-notes":{"match":[{"folder":"**"}]},
+              "properties":{"status":{"type":"string","const":"Alpha"}}
+            }"#,
+        )
+        .unwrap();
+        fs::write(dir.path().join("Alpha.md"), "status:: Alpha\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+
+        let initial = session
+            .property_inspector("Alpha.md", None, None, "2026-12-07")
+            .unwrap();
+        let field = initial
+            .fields
+            .iter()
+            .find(|field| field.key == "status")
+            .unwrap();
+        assert_eq!(field.enum_values, [serde_json::json!("Alpha")]);
+
+        let file = session.vault().read_note("Alpha.md").unwrap();
+        assert!(matches!(
+            session
+                .save_note("Alpha.md", "status:: Bravo\n", &file.revision)
+                .unwrap(),
+            crate::note::SaveOutcome::Saved { .. }
+        ));
+        session.wait_for_index_barrier().unwrap();
+        let updated = session
+            .property_inspector("Alpha.md", None, None, "2026-12-07")
+            .unwrap();
+        assert!(updated.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "property_const" && diagnostic.key.as_deref() == Some("status")
+        }));
+    }
+
+    #[test]
     fn keeping_working_schema_resolves_all_current_heads_and_rejects_duplicates() {
         let dir = tempfile::tempdir().unwrap();
         let path = schema_file(dir.path());
