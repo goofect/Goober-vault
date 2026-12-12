@@ -317,3 +317,16 @@ describe("zoom commands", () => {
     palette.remove();
   });
 });
+
+describe("layout editor command", () => {
+  it("dispatches the workspace editor event", () => {
+    const onEdit = vi.fn();
+    window.addEventListener("workspace:layout-edit", onEdit);
+    try {
+      commands.find((command) => command.id === "layout.edit")!.run();
+      expect(onEdit).toHaveBeenCalledOnce();
+    } finally {
+      window.removeEventListener("workspace:layout-edit", onEdit);
+    }
+  });
+});

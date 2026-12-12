@@ -46,6 +46,11 @@ function zoom(change: ZoomChange) {
 
 export const commands: Command[] = [
   { id: "palette.open", title: "Open command palette", keys: "Mod+P", run: openCommandPalette },
+  {
+    id: "layout.edit",
+    title: "Edit current layout",
+    run: () => window.dispatchEvent(new CustomEvent("workspace:layout-edit")),
+  },
   { id: "open-folder", title: "Open folder", keys: "Mod+O", run: () => void pickAndOpenFolder() },
   { id: "search", title: "Search the folder", keys: "Mod+Shift+F", run: () => focus(".search-field") },
   { id: "focus-files", title: "Go to files", keys: "Mod+Shift+E", run: () => focus(".tree") },
