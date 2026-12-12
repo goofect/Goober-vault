@@ -7,12 +7,8 @@ a passing result.
 
 ## Decision needed
 
-- **W3 unknown-property vocabulary:** the supplied D25 instruction allows only
-  `tags` and `aliases` as built-in property names. The current roadmap working
-  edit to §8.9 also lists `type`, `cssclasses`, `title`, and `id`. This slice
-  implements only `tags` and `aliases`, following the supplied D25 instruction.
-  Clarify whether the architecture rule should be updated before recognizing
-  the additional names in code.
+No implementation decision is currently outstanding. External provider,
+platform, and IME checks remain listed under “Remaining external measurements.”
 
 Provider, platform, and performance measurements remain separate; an
 unmeasured row is not a passing result.
@@ -88,6 +84,12 @@ unmeasured row is not a passing result.
   and scalar-versus-list relation cardinality. Supported items use their typed
   controls, untouched items retain their source text, and unsupported item
   schemas stay read-only with an “Edit in source” action.
+- **W3 — unknown-property vocabulary:** use the union of schema-declared keys,
+  indexed keys with at least one value other than `!unset`, derivation/formula
+  outputs, and the W3 interop keys `type`, `tags`, `aliases`, `cssclasses`,
+  `title`, and `id`. A known key absent on one note evaluates to null without a
+  warning. Re-evaluate on schema, derivation, or distinct indexed-key changes;
+  defer reevaluation until bulk imports and migrations complete.
 
 ## Remaining external measurements
 
@@ -103,9 +105,16 @@ assumed. See the relevant ledger for each result.
 
 ## Tooling
 
-- After the current W3 changes, `sh tools/graph-refresh.sh` refreshed the local
-  graph (6,399 nodes, 16,500 edges, 229 communities, zero model tokens). The
-  full `CARGO_NET_OFFLINE=true node tools/work.mjs check` passed with 397 Rust
-  tests, clean Clippy, successful typecheck, 383 UI tests, and the Appendix A
-  regression oracle included in the Rust suite. Graphify MCP is unavailable in
-  this session, so the server could not be reloaded.
+- After the W1/W3 changes, `sh tools/graph-refresh.sh` wrote a fresh graph
+  (6,410 nodes, 16,524 edges, 230 communities, zero model tokens), and
+  `graphify query` returned current `SavedViewPanel` and
+  `known_rule_properties` nodes. The script exited 1 after printing its graph
+  summary; `graphify-out/refresh.log` has no explicit error. No retry was made.
+  Its log notes stale model layers for `AGENTS.md` and the roadmap; the local
+  code/docs graph was rebuilt without model calls. No Graphify MCP tools are
+  connected, so its server could not be reloaded.
+- `CARGO_NET_OFFLINE=true node tools/work.mjs check --budget` passed with 397
+  Rust tests, clean Clippy, successful typecheck, 387 UI tests, the Appendix A
+  full/incremental oracle, and the bundle-budget step. The budget reported its
+  informational chunk-size warning. `cargo fmt --all -- --check` and
+  `git diff --check` passed.

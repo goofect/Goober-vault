@@ -22,7 +22,7 @@ A desktop notes app for Obsidian-compatible Markdown vaults.
 
 ## Architecture rules you must not break
 
-1. **Declare, don't hardcode (invariant 10, D25).** No code names a note type, property, predicate, view, panel, or layout. These come from files in `.notes-app/`. Code supplies primitives only: value types, the expression grammar, view kinds, the patch path, a minimal fallback layout and keymap, the task-status fallback, and the interop keys `tags` and `aliases`. Deleting every declared file must still leave a working app. Theme choice and block morphing are declared bindings (D113, D114); there is no `theme` or `view` property.
+1. **Declare, don't hardcode (invariant 10, D25).** No code names a note type, property, predicate, view, panel, or layout. These come from files in `.notes-app/`. Code supplies primitives only: value types, the expression grammar, view kinds, the patch path, a minimal fallback layout and keymap, the task-status fallback, and the interop keys `tags` and `aliases`. W3's unknown-property warning also recognizes the key vocabulary listed in roadmap §8.9; that vocabulary does not create starter schemas or declared fields. Deleting every declared file must still leave a working app. Theme choice and block morphing are declared bindings (D113, D114); there is no `theme` or `view` property.
 2. **No modes.** There are no built-in workspace modes (D8).
 3. **App state lives in `.notes-app/`.** There is no `.vault/` directory (D2).
 4. **Markdown stays portable.** The app never writes generated IDs, collaboration state, or app-only markers into a note's Markdown unless the roadmap says so. Generated IDs live in the catalog (D1, D4).

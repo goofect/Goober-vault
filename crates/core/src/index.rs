@@ -3757,7 +3757,11 @@ where
             return Ok(None);
         };
         let mut known = schemas.declared_property_names();
-        known.extend(["tags", "aliases"].into_iter().map(str::to_string));
+        known.extend(
+            ["type", "tags", "aliases", "cssclasses", "title", "id"]
+                .into_iter()
+                .map(str::to_string),
+        );
         known.extend(
             derivations
                 .rules
@@ -9652,14 +9656,18 @@ mod tests {
             .unwrap()
             .unwrap();
 
-        for key in ["status", "group", "owner", "tags", "aliases"] {
+        for key in [
+            "status",
+            "group",
+            "owner",
+            "type",
+            "tags",
+            "aliases",
+            "cssclasses",
+            "title",
+            "id",
+        ] {
             assert!(known.contains(key), "missing known key {key}: {known:?}");
-        }
-        for key in ["type", "cssclasses", "title", "id"] {
-            assert!(
-                !known.contains(key),
-                "built-in property key {key} is not part of the interop vocabulary"
-            );
         }
         assert!(
             !known.contains("entry"),
