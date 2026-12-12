@@ -355,6 +355,9 @@ describe("fallback workspace", () => {
   it("mounts the file tree and note panels with an accessible, keyboard-resizable sash", () => {
     mount(1000, 600);
 
+    expect(dock.createDockview.mock.calls[0][1]).toEqual(expect.objectContaining({
+      createGroupDragGhostComponent: expect.any(Function),
+    }));
     expect(sidebarHidden()).toBe(false);
     expect(dock.resizeCallback).toBeDefined();
     expect(dock.api.addPanel).toHaveBeenNthCalledWith(1, expect.objectContaining({ id: "fallback-file-tree", component: "file-tree" }));
