@@ -302,7 +302,8 @@ export function installKeys() {
       .map((binding) => ({ ...binding, specificity: keymapSpecificity(binding.when) }))
       .filter((binding): binding is ResolvedKeyBinding & { specificity: number } =>
         binding.specificity !== null && matchesKeymapWhen(binding.when, context))
-      .filter((binding) => !typing || binding.when !== null)
+      // Plain keys belong to the text field; Mod chords do not type, so they still apply.
+      .filter((binding) => !typing || binding.when !== null || binding.chord.startsWith("mod+"))
       .sort(compareBindings);
     const cmd = candidates.at(-1)?.command;
     if (cmd) {
