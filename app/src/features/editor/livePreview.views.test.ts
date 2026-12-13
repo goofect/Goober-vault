@@ -147,6 +147,24 @@ describe("live preview views", () => {
     }
   });
 
+  it("builds inline decorations through the viewport margin", () => {
+    const source = [...Array.from({ length: 40 }, (_, index) => `line ${index}`), "**entry**"].join("\n");
+    const from = source.indexOf("**entry**");
+    const { view, parent } = makeView(source);
+    try {
+      const plugin = view.plugin(livePreviewPlugin)!;
+      Object.defineProperty(view, "visibleRanges", { configurable: true, value: [{ from: 0, to: 1 }] });
+      Object.defineProperty(view, "viewport", { configurable: true, value: { from, to: from + 9 } });
+
+      plugin.update({ view, state: view.state, transactions: [], viewportChanged: true } as Parameters<typeof plugin.update>[0]);
+
+      expect(hasRange(view, from, from + 2)).toBe(true);
+    } finally {
+      view.destroy();
+      parent.remove();
+    }
+  });
+
   it("maps changed decorations through later transactions in one view update", () => {
     const source = ["entry", ...Array.from({ length: 80 }, (_, index) => `line ${index}`), "", "```view", "item", "```"].join("\n");
     const { view, parent } = makeView(source);

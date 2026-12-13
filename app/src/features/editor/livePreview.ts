@@ -988,12 +988,11 @@ function selectionChangeSpans(tr: Transaction): Span[] {
 
 function visibleSpans(spans: Span[], view: EditorView): Span[] {
   const clipped: Span[] = [];
+  const viewport = view.viewport;
   for (const span of spans) {
-    for (const visible of view.visibleRanges) {
-      const from = Math.max(span.from, visible.from);
-      const to = Math.min(span.to, visible.to);
-      if (from <= to) clipped.push({ from, to });
-    }
+    const from = Math.max(span.from, viewport.from);
+    const to = Math.min(span.to, viewport.to);
+    if (from <= to) clipped.push({ from, to });
   }
   return mergeSpans(clipped);
 }
@@ -1035,7 +1034,7 @@ class LivePreviewPlugin {
     private destroyed = false;
 
     constructor(view: EditorView) {
-      const built = this.build(view, view.visibleRanges);
+      const built = this.build(view, [view.viewport]);
       this.decorations = built.decorations;
       this.atomicRanges = built.atomic;
     }
@@ -1083,7 +1082,7 @@ class LivePreviewPlugin {
     }
 
     private refreshVisible(view: EditorView) {
-      const built = this.build(view, view.visibleRanges);
+      const built = this.build(view, [view.viewport]);
       this.decorations = built.decorations;
       this.atomicRanges = built.atomic;
     }
@@ -1091,7 +1090,7 @@ class LivePreviewPlugin {
     private refreshRanges(view: EditorView, ranges: Span[], includeVisible = false) {
       const changed = syntaxSpans(view.state, ranges);
       const spans = includeVisible
-        ? mergeSpans([...changed, ...view.visibleRanges])
+        ? mergeSpans([...changed, view.viewport])
         : visibleSpans(changed, view);
       if (!spans.length) return;
       const built = this.build(view, spans);
