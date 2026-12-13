@@ -2812,24 +2812,7 @@ impl Index {
                 conn: OwnedConnection(conn),
             });
         }
-        let conn = Connection::open_with_flags(
-            &self.path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
-        conn.busy_timeout(BUSY_TIMEOUT)?;
-        conn.pragma_update(None, "synchronous", "NORMAL")?;
-        conn.pragma_update(None, "foreign_keys", "ON")?;
-        conn.pragma_update(None, "journal_size_limit", JOURNAL_SIZE_LIMIT_BYTES)?;
-        let journal_mode: String =
-            conn.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
-        if !journal_mode.eq_ignore_ascii_case("wal") {
-            return Err(Error::Index(rusqlite::Error::InvalidParameterName(
-                format!("expected WAL journal mode, got {journal_mode}"),
-            )));
-        }
-        Ok(IndexReader {
-            conn: OwnedConnection(conn),
-        })
+        IndexReader::open(&self.path)
     }
 
     /// Truncates the WAL after an idle writer batch. A busy reader can defer the work;
@@ -3551,6 +3534,31 @@ pub struct IndexReader<C = OwnedConnection> {
 }
 
 impl IndexReader<OwnedConnection> {
+    /// Opens an existing index without creating or modifying it. This is the entry point
+    /// for one-shot readers such as the CLI, which must not start a writer or watcher.
+    pub fn open(path: &Path) -> Result<IndexReader> {
+        ensure_supported_sqlite_version()?;
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        conn.pragma_update(None, "journal_size_limit", JOURNAL_SIZE_LIMIT_BYTES)?;
+        conn.pragma_update(None, "query_only", "ON")?;
+        let journal_mode: String =
+            conn.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
+        if !journal_mode.eq_ignore_ascii_case("wal") {
+            return Err(Error::Index(rusqlite::Error::InvalidParameterName(
+                format!("expected WAL journal mode, got {journal_mode}"),
+            )));
+        }
+        Ok(IndexReader {
+            conn: OwnedConnection(conn),
+        })
+    }
+
     fn borrowed<'a>(conn: &'a Connection) -> IndexReader<BorrowedConnection<'a>> {
         IndexReader {
             conn: BorrowedConnection(conn),
