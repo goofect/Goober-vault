@@ -184,6 +184,24 @@ describe("D86 dock area", () => {
     });
   });
 
+  it("reports a recursive dock sash resize to the workspace", async () => {
+    const { api, onChanged } = mount(false);
+    const host = root.querySelector<HTMLElement>(".workspace-dock-root")!;
+    const split = document.createElement("div");
+    split.className = "dv-split-view-container dv-horizontal";
+    const sash = document.createElement("div");
+    sash.className = "dv-sash";
+    split.append(sash);
+    host.append(split);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    sash.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 0 }));
+    document.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 24 }));
+    document.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+
+    expect(onChanged).toHaveBeenCalledWith("dock-left", api, "resize");
+  });
+
   it("exposes an ARIA separator and supports pointer and keyboard resizing", () => {
     const { onSizeChange } = mount(false);
     const sash = root.querySelector<HTMLElement>('[role="separator"]');
