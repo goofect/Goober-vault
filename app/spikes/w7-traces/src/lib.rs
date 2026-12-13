@@ -1,5 +1,8 @@
 use serde::Deserialize;
-use yrs::{Doc, GetString, OffsetKind, Options, StateVector, Text, Transact, Update};
+use yrs::updates::decoder::Decode;
+use yrs::{
+    ClientID, Doc, GetString, OffsetKind, Options, ReadTxn, StateVector, Text, Transact, Update,
+};
 
 #[derive(Debug, Deserialize)]
 pub struct Trace {
@@ -37,12 +40,12 @@ struct RecordedUpdate {
 
 pub fn replay_trace(trace: &Trace, delivery_order: DeliveryOrder) -> Result<ReplayResult, String> {
     let left = Doc::with_options(Options {
-        client_id: 1,
+        client_id: ClientID::new(1),
         offset_kind: OffsetKind::Utf16,
         ..Options::default()
     });
     let right = Doc::with_options(Options {
-        client_id: 2,
+        client_id: ClientID::new(2),
         offset_kind: OffsetKind::Utf16,
         ..Options::default()
     });
