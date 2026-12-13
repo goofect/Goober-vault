@@ -1,7 +1,7 @@
 import { ChangeSet, EditorState, Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { createEffect, createRoot, on } from "solid-js";
-import { type EmbedContent, type PreviewHooks, redrawTasks } from "./livePreview";
+import { type EmbedContent, type PreviewHooks, readOnlyReconfigured, redrawTasks, themeChanged } from "./livePreview";
 import { noteEditorExtensions, readOnly as readOnlyCompartment } from "./extensions";
 import { hostBackend, type EditorBackend } from "./contract";
 import { acquireSession, dropDraft, park, returnParked, takeParked } from "./registry";
@@ -12,6 +12,7 @@ import type { LiveParse, SourceEdit } from "../../host/types";
 import { acceptsSliceText, singleBlockChangeFilter } from "./splitCheck";
 import { mountLiveViewBlock, mountStaticViewBlock } from "./viewBlocks";
 import type { Sanitize } from "./sanitize";
+import { onAppearanceChange } from "../../state/appearance";
 
 export interface MirrorOptions {
   content: EmbedContent;
@@ -167,7 +168,7 @@ class SliceBuffer implements EditorBuffer {
   setReadOnly(value: boolean): void {
     if (!this.view) return;
     // An unbound slice drops typing, so it stays read-only whatever the session allows.
-    this.view.dispatch({ effects: readOnlyCompartment.reconfigure(EditorState.readOnly.of(value || !this.valid)) });
+    this.view.dispatch({ effects: [readOnlyCompartment.reconfigure(EditorState.readOnly.of(value || !this.valid)), readOnlyReconfigured.of(null)] });
   }
 
   refresh(parse: LiveParse): void {
@@ -306,8 +307,15 @@ export async function mountLiveMirror(options: MirrorOptions): Promise<() => voi
           ancestorPaths: () => new Set(options.ancestors).add(session.path()),
           // A view block in a live mirror is interactive; its fences count from the
           // slice start, and "focus" is the embedded note that holds it (D99).
-          viewBlock: (ordinal, body, blockContainer, changed) => session.live
-            ? mountLiveViewBlock(blockContainer, { body, ordinal, path: () => session.path(), live: session.live, from: () => buffer.from, changed })
+          viewBlock: (position, body, blockContainer, changed) => session.live
+            ? mountLiveViewBlock(blockContainer, {
+              body,
+              path: () => session.path(),
+              live: session.live,
+              from: () => buffer.from,
+              position: () => buffer.from + position(),
+              changed,
+            })
             : (blockContainer.textContent = "This view is shown once the note's editor session is ready.", () => {}),
           staticViewBlock: mountStaticViewBlock,
           mountMirror: (child, childContainer, ancestors) => mountLiveMirror({
@@ -327,6 +335,13 @@ export async function mountLiveMirror(options: MirrorOptions): Promise<() => voi
     let disposeRoot: (() => void) | undefined;
     createRoot((dispose) => {
       disposeRoot = dispose;
+      let currentTheme = document.documentElement.dataset.theme;
+      onAppearanceChange(() => {
+        const nextTheme = document.documentElement.dataset.theme;
+        if (nextTheme === currentTheme) return;
+        currentTheme = nextTheme;
+        view?.dispatch({ effects: themeChanged.of(null) });
+      });
       createEffect(on(() => options.taskStatuses?.(), () => view?.dispatch({ effects: redrawTasks.of(null) })));
       createEffect(() => {
         const status = session.status();

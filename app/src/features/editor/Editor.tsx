@@ -6,7 +6,7 @@ import type { EditorBackend } from "./contract";
 import { fromDisk, readOnly, noteEditorExtensions } from "./extensions";
 import type { Suggestions } from "./completion";
 import type { Sanitize } from "./sanitize";
-import { type EmbedContent, type ImageSource, redrawTasks } from "./livePreview";
+import { type EmbedContent, type ImageSource, readOnlyReconfigured, redrawTasks, themeChanged } from "./livePreview";
 import { acquireSession, dropDraft, park, registerEditorFocus, returnParked, takeParked } from "./registry";
 import { EditorSession, fromSession, sessionChange, type EditorBuffer, type EditorStatus } from "./session";
 import { LiveSync, type LiveBackend } from "./liveSync";
@@ -17,6 +17,7 @@ import { ThreeWayCompare } from "./ThreeWayCompare";
 import { setCursorPosition } from "./cursor";
 import { followNoteRuleStyles, liveBlockEnd, ruleLineStyles, setRuleLineStyles } from "../rules";
 import { RuleDiagnostics } from "./RuleDiagnostics";
+import { onAppearanceChange } from "../../state/appearance";
 
 export interface EditorProps {
   path: string;
@@ -94,6 +95,13 @@ export function Editor(props: EditorProps) {
   let unregisterFocus: (() => void) | undefined;
   /** The vault's status map (D15), as the index holds it. */
   const [taskStatuses, setTaskStatuses] = createSignal<readonly TaskStatusDefinition[]>();
+  let currentTheme = document.documentElement.dataset.theme;
+  onAppearanceChange(() => {
+    const nextTheme = document.documentElement.dataset.theme;
+    if (nextTheme === currentTheme) return;
+    currentTheme = nextTheme;
+    view?.dispatch({ effects: themeChanged.of(null) });
+  });
 
   const extensions = [ruleLineStyles(), noteEditorExtensions({
     onEdit: (edits, selection, userEvent) => session()?.noteEdit(edits, buffer, selection, userEvent),
@@ -120,14 +128,14 @@ export function Editor(props: EditorProps) {
       taskStatuses,
     }),
     image: (target) => props.image?.(target) ?? Promise.resolve({ problem: target }),
-    viewBlock: (ordinal, body, container, changed) => {
+    viewBlock: (position, body, container, changed) => {
       const owner = session();
       const live = owner?.live;
       if (!owner || !live) {
         container.textContent = "This view is shown once the note's editor session is ready.";
         return () => {};
       }
-      return mountLiveViewBlock(container, { body, ordinal, path: () => owner.path(), live, from: () => 0, changed });
+      return mountLiveViewBlock(container, { body, path: () => owner.path(), live, from: () => 0, position, changed });
     },
     staticViewBlock: mountStaticViewBlock,
     suggest: props.suggest ? {
@@ -169,7 +177,7 @@ export function Editor(props: EditorProps) {
         });
       },
       setReadOnly(ro) {
-        view!.dispatch({ effects: readOnly.reconfigure(EditorState.readOnly.of(ro)) });
+        view!.dispatch({ effects: [readOnly.reconfigure(EditorState.readOnly.of(ro)), readOnlyReconfigured.of(null)] });
       },
     };
   }
