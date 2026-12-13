@@ -114,6 +114,7 @@ export type * from "./SavedViewEdge";
 export type * from "./SavedViewField";
 export type * from "./SavedViewGroup";
 export type * from "./SavedViewKind";
+export type * from "./SavedViewOverrides";
 export type * from "./SavedViewRegistry";
 export type * from "./SavedViewRequest";
 export type * from "./SavedViewResult";

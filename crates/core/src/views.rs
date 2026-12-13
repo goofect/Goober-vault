@@ -204,6 +204,17 @@ pub struct SavedViewRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub view: Option<SavedViewSpec>,
+    /// A panel's kept column and sort changes to a saved view (D100). The rest of the view,
+    /// its `where` included, is read from disk, so no formula text comes from the renderer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub overrides: Option<SavedViewOverrides>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SavedViewOverrides {
+    pub fields: Vec<SavedViewField>,
+    pub sort: Vec<SavedViewSort>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
