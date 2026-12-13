@@ -1,16 +1,6 @@
 /* Note editor and live preview. App-owned classes are styled in the editor layer. */
 .editor { @apply flex flex-col min-h-0 min-w-0 h-full; }
 
-/* Rule values arrive only as the fixed custom-property set from W3 descriptors. */
-.editor .cm-line[style*="--note-surface"],
-.editor .cm-line[style*="--note-accent"] {
-  background-color: var(--note-surface, transparent);
-}
-.editor .cm-line[style*="--note-ink"] { color: var(--note-ink); }
-.editor .cm-line[style*="--note-border"],
-.editor .cm-line[style*="--note-accent"] { border-inline-start: 2px solid var(--note-border, var(--note-accent, transparent)); }
-.editor .cm-line[style*="--note-opacity"] { opacity: var(--note-opacity); }
-.editor .cm-line[style*="--note-strikethrough"] { text-decoration-line: var(--note-strikethrough); }
 
 .editor-bar {
   @apply flex flex-wrap items-center gap-4 px-6 border-b border-line text-fg-muted;
@@ -36,16 +26,6 @@
   text-underline-offset: 2px;
 }
 .editor-diagnostic[data-severity="error"] { @apply text-danger; }
-.editor-rule-diagnostics { @apply px-6 py-2 border-b border-line bg-bg-raised text-fg; }
-.editor-rule-diagnostics ul { @apply m-0 p-0 flex flex-col gap-1 list-none; }
-.editor-rule-diagnostics li { @apply flex flex-wrap items-baseline gap-2; }
-.editor-rule-diagnostic-severity { @apply text-label font-semibold; }
-.editor-rule-diagnostics [data-severity="warning"] .editor-rule-diagnostic-severity {
-  text-decoration-line: underline;
-  text-decoration-style: dotted;
-  text-underline-offset: 2px;
-}
-.editor-rule-diagnostics [data-severity="info"] .editor-rule-diagnostic-severity { @apply border-b border-line; }
 
 @supports (anchor-name: --completion-caret) and
   (anchor-scope: --completion-caret) and
