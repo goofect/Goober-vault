@@ -188,23 +188,45 @@ describe("declared layout projection", () => {
       expect(vertical?.getAttribute("aria-orientation")).toBe("horizontal");
 
       if (!horizontal || !vertical) throw new Error("Expected horizontal and vertical splitters.");
+      const horizontalValueWrites = vi.spyOn(horizontal, "setAttribute");
+      const verticalValueWrites = vi.spyOn(vertical, "setAttribute");
       const initialRoot = branch(api.toJSON().grid.root).data.map((child) => child.size ?? 0);
       horizontal.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 0 }));
       document.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 24 }));
       document.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+      const pointerValueWrites = [horizontalValueWrites, verticalValueWrites].map((writes) =>
+        writes.mock.calls.filter(([name]) => name === "aria-valuenow").length,
+      );
+      horizontalValueWrites.mockClear();
+      verticalValueWrites.mockClear();
       const pointerRoot = branch(api.toJSON().grid.root).data.map((child) => child.size ?? 0);
       expect(pointerRoot[0]).toBeGreaterThan(initialRoot[0]);
       expect(resizeReported).toHaveBeenCalledTimes(1);
       document.documentElement.style.setProperty("--dock-resize-step", "16px");
       horizontal.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "ArrowLeft" }));
+      const keyboardValueWrites = [horizontalValueWrites, verticalValueWrites].map((writes) =>
+        writes.mock.calls.filter(([name]) => name === "aria-valuenow").length,
+      );
+      horizontalValueWrites.mockRestore();
+      verticalValueWrites.mockRestore();
       const keyboardRoot = branch(api.toJSON().grid.root).data.map((child) => child.size ?? 0);
       expect(keyboardRoot[0]).toBeLessThan(pointerRoot[0]);
+      // Keyboard resizing uses the pointer-end path, so each sash gets one value refresh.
+      expect(keyboardValueWrites).toEqual(pointerValueWrites);
       expect(resizeReported).toHaveBeenCalledTimes(2);
 
       const initialVertical = branch(branch(api.toJSON().grid.root).data[2]!).data.map((child) => child.size ?? 0);
+      const verticalHorizontalValueWrites = vi.spyOn(horizontal, "setAttribute");
+      const verticalResizeValueWrites = vi.spyOn(vertical, "setAttribute");
       vertical.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "ArrowDown" }));
+      const verticalKeyboardValueWrites = [verticalHorizontalValueWrites, verticalResizeValueWrites].map((writes) =>
+        writes.mock.calls.filter(([name]) => name === "aria-valuenow").length,
+      );
+      verticalHorizontalValueWrites.mockRestore();
+      verticalResizeValueWrites.mockRestore();
       const keyboardVertical = branch(branch(api.toJSON().grid.root).data[2]!).data.map((child) => child.size ?? 0);
       expect(keyboardVertical[0]).toBeGreaterThan(initialVertical[0]);
+      expect(verticalKeyboardValueWrites).toEqual(pointerValueWrites);
       expect(resizeReported).toHaveBeenCalledTimes(3);
     } finally {
       detachSplitters();

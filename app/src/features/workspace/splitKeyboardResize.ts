@@ -20,7 +20,7 @@ function updateValue(sash: HTMLElement) {
   sash.setAttribute("aria-valuenow", String(Math.max(0, Math.min(100, value))));
 }
 
-function addKeyboardResize(sash: HTMLElement, onResize: () => void): (event: KeyboardEvent) => void {
+function addKeyboardResize(sash: HTMLElement): (event: KeyboardEvent) => void {
   const horizontal = isHorizontalSplit(sash);
   sash.setAttribute("role", "separator");
   sash.setAttribute("tabindex", "0");
@@ -55,8 +55,6 @@ function addKeyboardResize(sash: HTMLElement, onResize: () => void): (event: Key
     sash.dispatchEvent(pointer("pointerdown", start));
     document.dispatchEvent(pointer("pointermove", start + delta));
     document.dispatchEvent(pointer("pointerup", start + delta));
-    updateValue(sash);
-    onResize();
   };
 }
 
@@ -86,7 +84,7 @@ export function installSplitKeyboardResize(container: HTMLElement, onResize?: ()
 
     for (const sash of container.querySelectorAll<HTMLElement>(sashSelector)) {
       if (!handlers.has(sash)) {
-        const handler = addKeyboardResize(sash, updateValues);
+        const handler = addKeyboardResize(sash);
         sash.addEventListener("keydown", handler);
         handlers.set(sash, handler);
       }
