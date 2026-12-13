@@ -450,6 +450,7 @@ type QueryDelta = {
 | Subscribe to a query | `QueryRequest` | `QuerySubscription`; later `query_updated` events | `invalid_query` for malformed limits or filters | Registration and initial results share one publication point. |
 | Stop query updates | subscription ID | `boolean` | None | Returns false when already removed. |
 | Rank link suggestions | current note, field, text, limit | `LinkSuggestion[]` | Missing current note returns `not_a_note` | `disambiguate_by` only changes completion ranking; existing links resolve unchanged. |
+| Suggest property link targets | current note, field, text, limit | `LinkSuggestion[]` | Missing current note returns `not_a_note` | Applies the field's predicate range before the ordinary `[[` completion ranking and limit. |
 | List saved views | None | `SavedViewRegistry` with valid specs and file diagnostics | Unreadable directory returns a diagnostic | Invalid specs never stop the vault from opening. |
 | Read a saved view | ID | `SavedViewDocument { view, hash }` | Missing or invalid ID returns `invalid_query` | Hash identifies the exact bytes used for an update check. |
 | Validate a saved view | `SavedViewSpec` | `SavedViewValidation` | Validation errors are returned in the result | Validation writes nothing. |

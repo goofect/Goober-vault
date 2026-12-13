@@ -7427,14 +7427,37 @@ where
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Ranks completion candidates against a note's declared link-field policy. Existing
-    /// Markdown link resolution is intentionally untouched; this only changes suggestions.
+    /// Ranks candidates against a note's declared link-field policy.
     pub fn suggest_links_for_note(
         &self,
         current_note: &str,
         field: &str,
         query: &str,
         limit: usize,
+    ) -> Result<Vec<LinkSuggestion>> {
+        self.suggest_links_for_note_filtered(current_note, Some(field), query, limit, &[])
+    }
+
+    /// Filters a link field's candidates to its declared range, ranked by the field's
+    /// `disambiguate_by` policy when it has one.
+    pub fn suggest_links_in_range(
+        &self,
+        current_note: &str,
+        field: &str,
+        query: &str,
+        limit: usize,
+        range: &[String],
+    ) -> Result<Vec<LinkSuggestion>> {
+        self.suggest_links_for_note_filtered(current_note, Some(field), query, limit, range)
+    }
+
+    fn suggest_links_for_note_filtered(
+        &self,
+        current_note: &str,
+        field: Option<&str>,
+        query: &str,
+        limit: usize,
+        range: &[String],
     ) -> Result<Vec<LinkSuggestion>> {
         let file_id: i64 = self
             .conn
@@ -7445,21 +7468,25 @@ where
             )
             .optional()?
             .ok_or_else(|| Error::NotANote(current_note.to_string()))?;
-        let disambiguate: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT disambiguate_json FROM field_rules WHERE file_id=?1 AND key=?2",
-                params![file_id, field],
-                |row| row.get(0),
-            )
-            .optional()?;
+        let disambiguate: Option<String> = field
+            .map(|field| {
+                self.conn
+                    .query_row(
+                        "SELECT disambiguate_json FROM field_rules WHERE file_id=?1 AND key=?2",
+                        params![file_id, field],
+                        |row| row.get(0),
+                    )
+                    .optional()
+            })
+            .transpose()?
+            .flatten();
         let keys = disambiguate
             .as_deref()
             .map(serde_json::from_str::<Vec<String>>)
             .transpose()
             .map_err(|error| Error::Catalog(error.to_string()))?
             .unwrap_or_default();
-        if keys.is_empty() {
+        if keys.is_empty() && range.is_empty() {
             return self.suggest_links(query, limit);
         }
 
@@ -7492,7 +7519,34 @@ where
                      AND candidate_value.value_json IS current_value.value_json)"
             ));
         }
-        let policy_match = policy_terms.join(" AND ");
+        let policy_match = if policy_terms.is_empty() {
+            "1".to_string()
+        } else {
+            policy_terms.join(" AND ")
+        };
+        let policy_order = if policy_terms.is_empty() {
+            String::new()
+        } else {
+            format!("CASE WHEN ({policy_match}) THEN 1 ELSE 0 END DESC,")
+        };
+        let range_filter = if range.is_empty() {
+            String::new()
+        } else {
+            let mut positions = Vec::with_capacity(range.len());
+            for schema in range {
+                let position = arguments.len() + 1;
+                arguments.push(rusqlite::types::Value::Text(schema.clone()));
+                positions.push(format!("?{position}"));
+            }
+            format!(
+                "WHERE EXISTS (
+                   SELECT 1 FROM schema_matches candidate_schema
+                   WHERE candidate_schema.file_id=candidate.id
+                     AND candidate_schema.schema_id IN ({})
+                 )",
+                positions.join(",")
+            )
+        };
         let limit_position = arguments.len() + 1;
         arguments.push(rusqlite::types::Value::Integer(limit as i64));
         let sql = format!(
@@ -7506,7 +7560,8 @@ where
              ) suggestions
              JOIN files candidate ON candidate.path=suggestions.path
              JOIN files current ON current.path=?3
-             ORDER BY CASE WHEN ({policy_match}) THEN 1 ELSE 0 END DESC,
+             {range_filter}
+             ORDER BY {policy_order}
                       suggestions.key LIKE ?2 ESCAPE '\\' DESC,
                       length(suggestions.key),suggestions.key,suggestions.path
              LIMIT ?{limit_position}"
@@ -8108,6 +8163,15 @@ mod tests {
         let after = index.reader().unwrap().blocks("A.md").unwrap();
         assert_eq!(after.blocks[0].block.block_id, block_id);
         assert_eq!(index.reader().unwrap().note_count().unwrap(), 1);
+        assert_eq!(
+            index
+                .reader()
+                .unwrap()
+                .suggest_links_in_range("A.md", "none", "", 10, &[])
+                .unwrap()[0]
+                .path,
+            "A.md"
+        );
         assert!(unavailable.diagnostics().iter().any(|diagnostic| {
             diagnostic.path == "A.md" && diagnostic.kind == DiagnosticKind::FileUnavailable
         }));
@@ -11674,6 +11738,133 @@ mod tests {
         assert_eq!(
             vault.resolve_link("Real").map(|entry| entry.path.clone()),
             before
+        );
+    }
+
+    #[test]
+    fn range_filtered_link_suggestions_preserve_completion_order_and_apply_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/current.schema.json"),
+            r#"{
+              "$id":"fixture_schema",
+              "x-notes":{"match":[{"property":"fixture_class","equals":"current"}]},
+              "properties":{
+                "fixture_class":{"type":"string"},
+                "group":{"type":"string"},
+                "link_field":{"type":"string","x-notes":{"kind":"link","disambiguate_by":["group"]}}
+              }
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/target.schema.json"),
+            r#"{
+              "$id":"fixture_target",
+              "x-notes":{"match":[{"property":"fixture_class","equals":"target"}]},
+              "properties":{"fixture_class":{"type":"string"},"group":{"type":"string"}}
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Current.md"),
+            "---\nfixture_class: current\ngroup: local\n---\n",
+        )
+        .unwrap();
+        fs::create_dir_all(dir.path().join("0")).unwrap();
+        fs::create_dir_all(dir.path().join("A")).unwrap();
+        fs::create_dir_all(dir.path().join("M")).unwrap();
+        fs::write(
+            dir.path().join("0/Alpha.md"),
+            "---\nfixture_class: other\ngroup: different\n---\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("A/Alpha.md"),
+            "---\nfixture_class: target\ngroup: different\n---\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("M/Alpha.md"),
+            "---\nfixture_class: target\ngroup: local\n---\n",
+        )
+        .unwrap();
+
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+        let reader = index.reader().unwrap();
+
+        assert_eq!(
+            reader
+                .suggest_links_for_note("Current.md", "link_field", "alpha", 1)
+                .unwrap()[0]
+                .path,
+            "M/Alpha.md"
+        );
+        let completion = reader.suggest_links("alpha", 10).unwrap();
+        assert_eq!(
+            completion
+                .iter()
+                .filter(|item| item.title == "Alpha")
+                .count(),
+            3
+        );
+        let completion_order = completion
+            .iter()
+            .map(|item| item.path.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(completion_order, ["0/Alpha.md", "A/Alpha.md", "M/Alpha.md"]);
+        let in_range_completion_order = completion
+            .into_iter()
+            .filter(|item| item.path == "A/Alpha.md" || item.path == "M/Alpha.md")
+            .map(|item| item.path)
+            .collect::<Vec<_>>();
+        assert_eq!(in_range_completion_order, ["A/Alpha.md", "M/Alpha.md"]);
+        let unfiltered = reader
+            .suggest_links_in_range("Current.md", "none", "alpha", 10, &[])
+            .unwrap()
+            .into_iter()
+            .map(|item| item.path)
+            .collect::<Vec<_>>();
+        assert_eq!(unfiltered, ["0/Alpha.md", "A/Alpha.md", "M/Alpha.md"]);
+        let in_range = reader
+            .suggest_links_in_range("Current.md", "none", "alpha", 2, &["fixture_target".into()])
+            .unwrap();
+        assert_eq!(
+            in_range
+                .iter()
+                .map(|item| item.path.as_str())
+                .collect::<Vec<_>>(),
+            ["A/Alpha.md", "M/Alpha.md"]
+        );
+        assert_eq!(
+            reader
+                .suggest_links_in_range(
+                    "Current.md",
+                    "none",
+                    "alpha",
+                    1,
+                    &["fixture_target".into()]
+                )
+                .unwrap()[0]
+                .path,
+            "A/Alpha.md"
+        );
+        assert_eq!(
+            reader
+                .suggest_links_in_range(
+                    "Current.md",
+                    "link_field",
+                    "alpha",
+                    1,
+                    &["fixture_target".into()]
+                )
+                .unwrap()[0]
+                .path,
+            "M/Alpha.md",
+            "the field's policy ranks within the range"
         );
     }
 
