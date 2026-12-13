@@ -515,6 +515,23 @@ describe("EditorSession", () => {
     expect(seen).toEqual([null, null]);
   });
 
+  it("takes in an outside write without dropping text typed meanwhile", async () => {
+    const { disk, buf, s } = setup();
+    await s.load();
+    const read = disk.read.bind(disk);
+    disk.read = async (path) => {
+      const doc = await read(path);
+      buf.type(" typed");
+      return doc;
+    };
+
+    expect(await s.writeOutside(async () => disk.external("hello ^id"))).toBeNull();
+
+    expect(buf.text).toBe("hello typed");
+    expect(s.status()).toMatchObject({ kind: "conflict", reason: "changed_on_disk" });
+    expect(disk.text).toBe("hello ^id");
+  });
+
   it("detects changes missed by the watcher when checked directly", async () => {
     const { disk, buf, s } = setup();
     await s.load();

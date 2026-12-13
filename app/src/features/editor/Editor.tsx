@@ -134,16 +134,8 @@ export function Editor(props: EditorProps) {
       ...props.suggest,
       async makePortable(path, blockId) {
         const owner = session();
-        if (owner?.path() === path) {
-          await owner.save();
-          if (owner.dirty || owner.status().kind !== "clean") return null;
-        }
-        const prepared = await props.suggest!.makePortable?.(path, blockId);
-        if (prepared && owner?.path() === path) {
-          if (owner.dirty || owner.status().kind !== "clean") return null;
-          await owner.reloadFromDisk();
-        }
-        return prepared ?? null;
+        const write = async () => (await props.suggest!.makePortable?.(path, blockId)) ?? null;
+        return owner?.path() === path ? owner.writeOutside(write) : write();
       },
     } : undefined,
     sanitize: props.sanitize,
