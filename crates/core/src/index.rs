@@ -10217,7 +10217,9 @@ mod tests {
     fn assert_search_parity(incremental: &Index, rebuilt: &Index) {
         let incremental = incremental.reader().unwrap();
         let rebuilt = rebuilt.reader().unwrap();
-        for query in ["alpha", "bravo", "charlie", "entry", "item", "status", "owner"] {
+        for query in [
+            "alpha", "bravo", "café", "charlie", "entry", "item", "status", "owner",
+        ] {
             let mut actual = incremental.search(query, 100).unwrap();
             let mut expected = rebuilt.search(query, 100).unwrap();
             actual.sort();
@@ -10464,6 +10466,63 @@ mod tests {
             assert_chain_depth_is_bounded(&incremental);
             assert_chain_depth_is_bounded(&rebuilt);
         }
+    }
+
+    #[test]
+    fn query_caches_preserve_unavailable_and_unreadable_notes() {
+        let dir = audit_vault(&[
+            (
+                ".notes-app/predicates.json",
+                r#"{"edge":{"transitive":true,"max_depth":3}}"#,
+            ),
+            ("Alpha.md", "---\nedge: \"[[Bravo]]\"\n---\nAlpha.\n"),
+            ("Bravo.md", "---\nedge: \"[[Charlie]]\"\n---\nBravo.\n"),
+            ("Charlie.md", "Charlie.\n"),
+        ]);
+        let (_incremental_dir, mut incremental) = index_for(&dir);
+        let (_rebuilt_dir, mut rebuilt) = index_for(&dir);
+        let initial_vault = Vault::open(dir.path()).unwrap();
+        incremental.sync(&initial_vault).unwrap();
+        rebuilt.rebuild(&initial_vault).unwrap();
+        let initial_rows = cache_parity_rows(&incremental);
+        assert_eq!(initial_rows, cache_parity_rows(&rebuilt));
+        assert_query_caches_match_oracles(&incremental);
+
+        let mut evicted = Vault::open(dir.path()).unwrap();
+        evicted.mark_unavailable_for_test("Alpha.md");
+        fs::remove_file(dir.path().join("Alpha.md")).unwrap();
+        incremental.sync(&evicted).unwrap();
+        rebuilt.rebuild(&evicted).unwrap();
+        assert_eq!(initial_rows, cache_parity_rows(&incremental));
+        assert_eq!(initial_rows, cache_parity_rows(&rebuilt));
+        assert_query_caches_match_oracles(&incremental);
+        assert!(evicted.diagnostics().iter().any(|diagnostic| {
+            diagnostic.path == "Alpha.md" && diagnostic.kind == DiagnosticKind::FileUnavailable
+        }));
+
+        fs::write(
+            dir.path().join("Alpha.md"),
+            "---\nedge: \"[[Charlie]]\"\n---\nAlpha updated.\n",
+        )
+        .unwrap();
+        let recovered = Vault::open(dir.path()).unwrap();
+        incremental.sync(&recovered).unwrap();
+        rebuilt.rebuild(&recovered).unwrap();
+        let recovered_rows = cache_parity_rows(&incremental);
+        assert_eq!(recovered_rows, cache_parity_rows(&rebuilt));
+        assert_query_caches_match_oracles(&incremental);
+
+        let unreadable = Vault::open(dir.path()).unwrap();
+        fs::remove_file(dir.path().join("Alpha.md")).unwrap();
+        fs::create_dir(dir.path().join("Alpha.md")).unwrap();
+        incremental.sync(&unreadable).unwrap();
+        rebuilt.rebuild(&unreadable).unwrap();
+        assert_eq!(recovered_rows, cache_parity_rows(&incremental));
+        assert_eq!(recovered_rows, cache_parity_rows(&rebuilt));
+        assert_query_caches_match_oracles(&incremental);
+        assert!(unreadable.diagnostics().iter().any(|diagnostic| {
+            diagnostic.path == "Alpha.md" && diagnostic.kind == DiagnosticKind::UnreadableFile
+        }));
     }
 
     #[test]
