@@ -3968,6 +3968,19 @@ impl VaultSession {
 
         {
             let reader = self.shared.reader.lock().unwrap();
+            // Without a declared app store the removed note text would leave no value (D32).
+            if request.source_storage == PropertyStorage::Markdown
+                && request.destination_storage == PropertyStorage::App
+                && reader
+                    .field_storage(&request.destination_path, &request.key)?
+                    .as_deref()
+                    != Some("app")
+            {
+                return Err(Error::UnsafePatch(format!(
+                    "'{}' is not declared as an app-stored field",
+                    request.key
+                )));
+            }
             if request.source_storage == PropertyStorage::Markdown
                 && let Some(placement) =
                     reader.field_placement(&request.source_path, &request.key)?
@@ -5240,6 +5253,13 @@ mod tests {
     #[test]
     fn promote_and_demote_use_the_shared_journaled_move_path() {
         let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/entry.schema.json"),
+            r#"{"$id":"entry_schema","x-notes":{"match":[{"folder":"**"}]},
+              "properties":{"status":{"type":"string","x-notes":{"storage":"app"}}}}"#,
+        )
+        .unwrap();
         fs::write(dir.path().join("Alpha.md"), "Entry.\n").unwrap();
         let (_index_dir, session, _events) = open(&dir);
         let base = session.vault().read_note("Alpha.md").unwrap().revision;
@@ -5301,6 +5321,29 @@ mod tests {
                 crate::metadata::PropertyStorage::Markdown,
             )
             .unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn demote_is_refused_unless_the_field_declares_app_storage() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = "---\nstatus: ready\n---\nEntry.\n";
+        fs::write(dir.path().join("Alpha.md"), original).unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let base = session.vault().read_note("Alpha.md").unwrap().revision;
+
+        assert!(
+            session
+                .demote_property("Alpha.md", &base, PropertyTarget::File, "status", &[])
+                .is_err()
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("Alpha.md")).unwrap(),
+            original
+        );
+        assert_eq!(
+            session.app_property("Alpha.md", "status").unwrap().value,
             None
         );
     }

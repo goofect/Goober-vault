@@ -880,7 +880,7 @@ export function PropertyInspector(props: Props) {
     await writeField(field, undefined, initial, snapshot.target, snapshot.revision);
   }
 
-  async function transferField(field: PropertyInspectorData["fields"][number]) {
+  async function transferField(field: PropertyInspectorData["fields"][number], from: "app" | "markdown") {
     const snapshot = data();
     if (!snapshot || props.disabled() || busy()) return;
     const entity = targetId(snapshot.target) ?? props.path;
@@ -893,16 +893,16 @@ export function PropertyInspector(props: Props) {
           source_path: props.path,
           source_revision: snapshot.revision,
           source_target: snapshot.target,
-          source_storage: field.storage === "app" ? "app" : "markdown",
-          source_app_revision: field.storage === "app" ? state.heads : null,
+          source_storage: from,
+          source_app_revision: from === "app" ? state.heads : null,
           destination_path: props.path,
           destination_revision: snapshot.revision,
           destination_target: snapshot.target,
-          destination_storage: field.storage === "app" ? "markdown" : "app",
-          destination_app_revision: field.storage === "app" ? null : state.heads,
+          destination_storage: from === "app" ? "markdown" : "app",
+          destination_app_revision: from === "app" ? null : state.heads,
           key: field.key,
         })
-        : field.storage === "app"
+        : from === "app"
           ? await host.propertyPromote(props.path, snapshot.revision, snapshot.target, field.key, state.heads)
           : await host.propertyDemote(props.path, snapshot.revision, snapshot.target, field.key, state.heads);
       if (outcome.outcome === "conflict") setMessage("The note changed on disk. Reload it before moving this property.");
@@ -1358,10 +1358,10 @@ export function PropertyInspector(props: Props) {
                   {control(field, value, slot)}
                   <span class="property-inspector-source">{value?.origin === "catalog" ? "App" : slot ? "Empty" : "Direct"}</span>
                   <Show when={!slot && field.storage === "app" && value?.origin === "catalog"}>
-                    <button class="property-inspector-transfer" disabled={props.disabled() || busy()} onClick={() => void transferField(field)}>Promote to note</button>
+                    <button class="property-inspector-transfer" disabled={props.disabled() || busy()} onClick={() => void transferField(field, "app")}>Promote to note</button>
                   </Show>
-                  <Show when={!slot && field.storage === "markdown" && value?.origin !== "catalog"}>
-                    <button class="property-inspector-transfer" disabled={props.disabled() || busy()} onClick={() => void transferField(field)}>Demote to app</button>
+                  <Show when={!slot && field.storage === "app" && value?.origin !== "catalog"}>
+                    <button class="property-inspector-transfer" disabled={props.disabled() || busy()} onClick={() => void transferField(field, "markdown")}>Demote to app</button>
                   </Show>
                 </div>
               )}</For>
