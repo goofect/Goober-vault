@@ -10377,7 +10377,10 @@ mod tests {
         index.sync_with_catalog(&vault, &catalog).unwrap();
 
         let count = |sql: &str| -> i64 { index.conn.query_row(sql, [], |row| row.get(0)).unwrap() };
-        assert_eq!(count("SELECT count(*) FROM properties WHERE key='status'"), 2);
+        assert_eq!(
+            count("SELECT count(*) FROM properties WHERE key='status'"),
+            2
+        );
         assert_eq!(count("SELECT count(*) FROM properties WHERE conflict=1"), 0);
     }
 

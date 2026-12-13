@@ -2702,7 +2702,10 @@ fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<SchemaDocument
                         .to_string(),
                     merge: notes.and_then(|o| o.get("merge")).map_or_else(
                         || "override".into(),
-                        |mode| mode.as_str().map_or_else(|| mode.to_string(), str::to_string),
+                        |mode| {
+                            mode.as_str()
+                                .map_or_else(|| mode.to_string(), str::to_string)
+                        },
                     ),
                     default: field.get("default").cloned(),
                     placement: notes
@@ -4317,13 +4320,7 @@ fn patch_source(
                 ));
             }
             if item.index == items.len() {
-                return append_list_item(
-                    source,
-                    &offsets,
-                    span,
-                    &item_spans,
-                    &item.value,
-                );
+                return append_list_item(source, &offsets, span, &item_spans, &item.value);
             }
             let current = items.get(item.index).ok_or_else(|| {
                 Error::UnsafePatch(format!(
@@ -4524,9 +4521,7 @@ fn patch_source(
                     if !extract_properties(&patched, &analysis, block_ids)
                         .properties
                         .iter()
-                        .any(|p| {
-                            p.block_id.as_ref() == Some(id) && p.key.eq_ignore_ascii_case(key)
-                        })
+                        .any(|p| p.block_id.as_ref() == Some(id) && p.key.eq_ignore_ascii_case(key))
                     {
                         return Err(refused());
                     }
@@ -5124,7 +5119,10 @@ mod tests {
         assert_eq!(keys, ["my key", "it's", "a.b"]);
         for key in keys {
             let add = PropertyPatch::Add(Value::String("z".into()));
-            assert!(patched(source, key, add).is_err(), "{key} would be duplicated");
+            assert!(
+                patched(source, key, add).is_err(),
+                "{key} would be duplicated"
+            );
         }
     }
 
@@ -5186,7 +5184,8 @@ mod tests {
                 let output =
                     patch_source(source, &analysis, &ids, &metadata, &target, "key", &patch)
                         .unwrap();
-                let value = &extract_properties(&output, &analyze(&output), &[]).properties[0].value;
+                let value =
+                    &extract_properties(&output, &analyze(&output), &[]).properties[0].value;
                 assert_eq!(value[index], Value::from(item), "{output:?}");
             }
         }
