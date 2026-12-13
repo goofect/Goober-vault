@@ -712,10 +712,12 @@ pub fn analyze(source: &str) -> Analysis {
             _ => {}
         }
         if addressable(node) {
+            // A list only wraps its items; they hang off the heading or item around it.
             let nearest_parent = node
                 .ancestors()
                 .skip(1)
-                .find_map(|ancestor| block_index.get(&(ancestor as *const _)).copied());
+                .filter_map(|ancestor| block_index.get(&(ancestor as *const _)).copied())
+                .find(|&i| a.blocks[i].kind != "list");
             let mut parent =
                 nearest_parent.or_else(|| headings.last().map(|(_, _, ordinal)| *ordinal));
             let heading_path = if let NodeValue::Heading(h) = &data.value {

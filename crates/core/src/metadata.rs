@@ -519,7 +519,8 @@ fn block_for_offset(analysis: &Analysis, offset: usize) -> Option<&Block> {
         .blocks
         .iter()
         .filter(|b| b.byte_start as usize <= offset && offset < b.byte_end as usize)
-        .min_by_key(|b| b.byte_end - b.byte_start)
+        // A one-item list spans exactly its item: the item owns what is written there.
+        .min_by_key(|b| (b.byte_end - b.byte_start, b.kind == "list"))
 }
 
 fn block_id(block: Option<&Block>, ids: &[String]) -> (Option<String>, Option<u32>) {
@@ -5120,6 +5121,20 @@ mod tests {
         let source = "key:: `v`\n\n`x` [other:: y]\n";
         let metadata = extract_properties(source, &analyze(source), &[]);
         assert_eq!(metadata.properties.len(), 2);
+    }
+
+    #[test]
+    fn a_list_wrapper_is_not_a_property_scope() {
+        let source = "# Alpha\n\n- due:: x\n";
+        let analysis = analyze(source);
+        let ids = (0..analysis.blocks.len())
+            .map(|i| format!("b{i}"))
+            .collect::<Vec<_>>();
+        let metadata = extract_properties(source, &analysis, &ids);
+        let owner = &analysis.blocks[metadata.properties[0].block_ordinal.unwrap() as usize];
+        assert_eq!(owner.kind, "list_item");
+        let parent = &analysis.blocks[owner.parent_ordinal.unwrap() as usize];
+        assert_eq!(parent.kind, "heading");
     }
 
     #[test]
