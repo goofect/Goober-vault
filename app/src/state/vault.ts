@@ -290,6 +290,7 @@ export async function handleVaultEvent(event: VaultEvent) {
     return;
   }
   if (event.type === "layouts_changed") {
+    setState("problemsVersion", (version) => version + 1);
     await refreshLayouts();
     return;
   }
