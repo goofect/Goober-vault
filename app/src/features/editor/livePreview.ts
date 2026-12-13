@@ -852,15 +852,18 @@ type FieldDecorationState = { decorations: DecorationSet; pending: Span[]; fullR
 
 function updateFieldDecorations(value: FieldDecorationState, tr: Transaction, kind: "layout" | "multiline"): FieldDecorationState {
   const mapped = value.decorations.map(tr.changes);
-  const fullRebuild = decorationsNeedFullRebuild(tr);
-
   const changed = transactionSpans(tr);
   if (composing(tr.state)) {
     const pending = mapSpans(value.pending, tr);
     pending.push(...changed);
     if (tr.selection || focusChanged(tr)) pending.push(...selectionChangeSpans(tr));
-    return { decorations: mapped, pending: mergeSpans(pending), fullRebuildPending: value.fullRebuildPending || fullRebuild };
+    return {
+      decorations: mapped,
+      pending: mergeSpans(pending),
+      fullRebuildPending: value.fullRebuildPending || decorationsNeedFullRebuild(tr),
+    };
   }
+  const fullRebuild = decorationsNeedFullRebuild(tr);
   if (fullRebuild || value.fullRebuildPending) {
     return { decorations: stateFieldDecorations(tr.state, kind), pending: [], fullRebuildPending: false };
   }

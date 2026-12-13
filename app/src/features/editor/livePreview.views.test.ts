@@ -147,6 +147,26 @@ describe("live preview views", () => {
     }
   });
 
+  it("maps changed decorations through later transactions in one view update", () => {
+    const source = ["entry", ...Array.from({ length: 80 }, (_, index) => `line ${index}`), "", "```view", "item", "```"].join("\n");
+    const { view, parent } = makeView(source);
+    try {
+      ensureSyntaxTree(view.state, source.length, 5000);
+      view.dispatch({ effects: focusEffect(false) });
+
+      const first = view.state.update({ changes: { from: 0, to: 5, insert: "**entry**" } });
+      const prefix = `😀${"entry ".repeat(30)}\n\n`;
+      const second = first.state.update({ changes: { from: 0, insert: prefix } });
+      view.update([first, second]);
+
+      expect(hasRange(view, prefix.length, prefix.length + 2)).toBe(true);
+      expect(hasRange(view, prefix.length + 7, prefix.length + 9)).toBe(true);
+    } finally {
+      view.destroy();
+      parent.remove();
+    }
+  });
+
   it("rebuilds decorations when the theme compartment changes", () => {
     const source = "```view\nitem\n```";
     const theme = new Compartment();

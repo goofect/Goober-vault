@@ -151,7 +151,6 @@ const blockField = StateField.define<BlockFieldState>({
     return fullBlockState(state);
   },
   update(value, tr: Transaction) {
-    const fullRebuild = decorationsNeedFullRebuild(tr) || (!tr.docChanged && syntaxTree(tr.startState) !== syntaxTree(tr.state));
     if (composing(tr.state)) {
       const pending = mapSpans(value.pending, tr);
       pending.push(...transactionSpans(tr));
@@ -160,9 +159,12 @@ const blockField = StateField.define<BlockFieldState>({
         blocks: value.blocks.map((block) => mapBlock(block, tr)),
         deco: value.deco.map(tr.changes),
         pending: mergeSpans(pending),
-        fullRebuildPending: value.fullRebuildPending || fullRebuild,
+        fullRebuildPending: value.fullRebuildPending ||
+          decorationsNeedFullRebuild(tr) ||
+          (!tr.docChanged && syntaxTree(tr.startState) !== syntaxTree(tr.state)),
       };
     }
+    const fullRebuild = decorationsNeedFullRebuild(tr) || (!tr.docChanged && syntaxTree(tr.startState) !== syntaxTree(tr.state));
     if (fullRebuild || value.fullRebuildPending) return fullBlockState(tr.state);
     if (!tr.docChanged && !tr.selection && !focusChanged(tr) && !compositionEnded(tr) && !value.pending.length) return value;
     const blocks = tr.docChanged || compositionEnded(tr) ? findBlocks(tr.state) : value.blocks;

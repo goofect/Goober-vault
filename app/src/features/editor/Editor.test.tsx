@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SourceEdit } from "../../host/types";
 import { commands } from "../../commands";
 import { blockDecorations } from "./blocks";
+import { livePreviewPlugin } from "./livePreview";
 
 const host = vi.hoisted(() => ({
   liveOpen: vi.fn(async (_k: string, _p: string, revision: number) => ({ revision, blocks: [] })),
@@ -90,11 +91,16 @@ describe("Editor theme changes", () => {
       return found;
     };
     const before = widget();
+    const beforeInline = livePreviewPlugin(view)?.decorations;
     expect(before).toBeDefined();
+    expect(beforeInline).toBeDefined();
 
     commands.find((command) => command.id === "toggle-theme")!.run();
 
-    await vi.waitFor(() => expect(widget()).not.toBe(before));
+    await vi.waitFor(() => {
+      expect(widget()).not.toBe(before);
+      expect(livePreviewPlugin(view)?.decorations).not.toBe(beforeInline);
+    });
   });
 });
 
