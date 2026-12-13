@@ -398,6 +398,11 @@ fn parse_entrypoint_kind(entrypoint: RawEntrypoint) -> Result<Entrypoint, Extens
 
 fn validate_module_path(extension_dir: &Path, module: &str) -> Result<(), ExtensionDiagnostic> {
     let components = module_components(module).ok_or_else(bad_module_path)?;
+    let extensions_dir = extension_dir.parent().ok_or_else(bad_module_path)?;
+    let extensions_metadata = fs::symlink_metadata(extensions_dir).map_err(|_| bad_module_path())?;
+    if extensions_metadata.file_type().is_symlink() || !extensions_metadata.is_dir() {
+        return Err(bad_module_path());
+    }
     let root_metadata = fs::symlink_metadata(extension_dir).map_err(|_| bad_module_path())?;
     if root_metadata.file_type().is_symlink() || !root_metadata.is_dir() {
         return Err(bad_module_path());
@@ -1041,6 +1046,29 @@ mod tests {
         symlink("actual.wasm", extension_dir.join("module.wasm")).expect("symlink module");
 
         let diagnostic = load_manifest(&extension_dir).unwrap_err();
+        assert_eq!(diagnostic.code, "extension.bad_module_path");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_module_reached_through_a_symlinked_extensions_directory_is_bad() {
+        use std::os::unix::fs::symlink;
+
+        let temp = tempdir().expect("create temporary vault");
+        let vault_extensions = temp.path().join("vault/.notes-app/extensions");
+        let target_extensions = temp.path().join("extension-storage");
+        let target_extension = target_extensions.join("item");
+        fs::create_dir_all(vault_extensions.parent().unwrap()).expect("create app state folder");
+        fs::create_dir_all(&target_extension).expect("create extension folder");
+        fs::write(
+            target_extension.join("manifest.json"),
+            br#"{"manifest_version":1,"id":"item","name":"Item","version":"1","module":"module.wasm","capabilities":[],"entrypoints":[]}"#,
+        )
+        .expect("write manifest");
+        fs::write(target_extension.join("module.wasm"), []).expect("write module");
+        symlink(&target_extensions, &vault_extensions).expect("symlink extensions folder");
+
+        let diagnostic = load_manifest(&vault_extensions.join("item")).unwrap_err();
         assert_eq!(diagnostic.code, "extension.bad_module_path");
     }
 
