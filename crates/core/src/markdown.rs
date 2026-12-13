@@ -333,6 +333,14 @@ pub struct Analysis {
     pub links: Vec<Link>,
     pub tags: Vec<Tag>,
     pub diagnostics: Vec<(DiagnosticKind, String)>,
+    /// Byte ranges of code blocks and inline code at any depth.
+    pub code_spans: Vec<std::ops::Range<usize>>,
+}
+
+impl Analysis {
+    pub fn in_code(&self, offset: usize) -> bool {
+        self.code_spans.iter().any(|span| span.contains(&offset))
+    }
 }
 
 fn block_kind(v: &NodeValue) -> Option<&'static str> {
@@ -583,6 +591,15 @@ pub fn analyze(source: &str) -> Analysis {
         }
         let data = node.data.borrow();
         let line = data.sourcepos.start.line as u32;
+        if matches!(data.value, NodeValue::Code(_) | NodeValue::CodeBlock(_)) {
+            let pos = &data.sourcepos;
+            let at = |line, column, inclusive| {
+                byte_offset(source, &line_starts, line, column, inclusive) as usize
+            };
+            a.code_spans.push(
+                at(pos.start.line, pos.start.column, false)..at(pos.end.line, pos.end.column, true),
+            );
+        }
         match &data.value {
             NodeValue::FrontMatter(fm) => {
                 let parsed = parse_frontmatter(fm);
@@ -694,10 +711,12 @@ pub fn analyze(source: &str) -> Analysis {
             _ => {}
         }
         if addressable(node) {
+            // A list only wraps its items; they hang off the heading or item around it.
             let nearest_parent = node
                 .ancestors()
                 .skip(1)
-                .find_map(|ancestor| block_index.get(&(ancestor as *const _)).copied());
+                .filter_map(|ancestor| block_index.get(&(ancestor as *const _)).copied())
+                .find(|&i| a.blocks[i].kind != "list");
             let mut parent =
                 nearest_parent.or_else(|| headings.last().map(|(_, _, ordinal)| *ordinal));
             let heading_path = if let NodeValue::Heading(h) = &data.value {

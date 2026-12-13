@@ -3,14 +3,14 @@ import { EditorView } from "@codemirror/view";
 import { createEffect, createSignal, For, type JSX, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
 import { AlertIcon } from "../icons";
 import type { EditorBackend } from "./contract";
-import { fromDisk, lineSeparator, readOnly, noteEditorExtensions } from "./extensions";
+import { fromDisk, readOnly, noteEditorExtensions } from "./extensions";
 import type { Suggestions } from "./completion";
 import type { Sanitize } from "./sanitize";
-import type { EmbedContent, ImageSource } from "./livePreview";
+import { type EmbedContent, type ImageSource, redrawTasks } from "./livePreview";
 import { acquireSession, dropDraft, park, registerEditorFocus, returnParked, takeParked } from "./registry";
 import { EditorSession, fromSession, sessionChange, type EditorBuffer, type EditorStatus } from "./session";
 import { LiveSync, type LiveBackend } from "./liveSync";
-import { host, type FormulaDiagnostic } from "../../host";
+import { host, type FormulaDiagnostic, type TaskStatusDefinition } from "../../host";
 import { mountLiveMirror } from "./mirror";
 import { mountLiveViewBlock, mountStaticViewBlock } from "./viewBlocks";
 import { ThreeWayCompare } from "./ThreeWayCompare";
@@ -76,10 +76,10 @@ function statusLabel(s: EditorStatus): string {
   }
 }
 
-function publishCursor(view: EditorView) {
+function publishCursor(view: EditorView, path: string) {
   const head = view.state.selection.main.head;
   const line = view.state.doc.lineAt(head);
-  setCursorPosition({ line: line.number, column: head - line.from + 1 });
+  setCursorPosition({ path, line: line.number, column: head - line.from + 1 });
 }
 
 const crumbs = (path: string) => path.split("/").slice(0, -1);
@@ -92,6 +92,8 @@ export function Editor(props: EditorProps) {
   const [ruleDiagnostics, setRuleDiagnostics] = createSignal<FormulaDiagnostic[]>([]);
   let buffer!: EditorBuffer;
   let unregisterFocus: (() => void) | undefined;
+  /** The vault's status map (D15), as the index holds it. */
+  const [taskStatuses, setTaskStatuses] = createSignal<readonly TaskStatusDefinition[]>();
 
   const extensions = [ruleLineStyles(), noteEditorExtensions({
     onEdit: (edits, selection, userEvent) => session()?.noteEdit(edits, buffer, selection, userEvent),
@@ -115,6 +117,7 @@ export function Editor(props: EditorProps) {
       onFollowLink: props.onFollowLink,
       onTag: props.onTag,
       sanitize: props.sanitize,
+      taskStatuses,
     }),
     image: (target) => props.image?.(target) ?? Promise.resolve({ problem: target }),
     viewBlock: (ordinal, body, container, changed) => {
@@ -131,28 +134,19 @@ export function Editor(props: EditorProps) {
       ...props.suggest,
       async makePortable(path, blockId) {
         const owner = session();
-        if (owner?.path() === path) {
-          await owner.save();
-          if (owner.dirty || owner.status().kind !== "clean") return null;
-        }
-        const prepared = await props.suggest!.makePortable?.(path, blockId);
-        if (prepared && owner?.path() === path) {
-          if (owner.dirty || owner.status().kind !== "clean") return null;
-          await owner.reloadFromDisk();
-        }
-        return prepared ?? null;
+        const write = async () => (await props.suggest!.makePortable?.(path, blockId)) ?? null;
+        return owner?.path() === path ? owner.writeOutside(write) : write();
       },
     } : undefined,
     sanitize: props.sanitize,
+    taskStatuses,
   })];
 
   function makeBuffer(): EditorBuffer {
     return {
       getText: () => view!.state.doc.toString(),
-      replaceText(text, separator, origin = "external") {
+      replaceText(text, origin = "external") {
         const v = view!;
-        // CodeMirror sees normalized LF text; Rust preserves the source's actual endings.
-        v.dispatch({ effects: lineSeparator.reconfigure(EditorState.lineSeparator.of(separator)) });
         const head = Math.min(v.state.selection.main.head, text.length);
         v.dispatch({
           changes: { from: 0, to: v.state.doc.length, insert: text },
@@ -204,7 +198,7 @@ export function Editor(props: EditorProps) {
 
   onMount(() => {
     const trackCursor = EditorView.updateListener.of((u) => {
-      if (u.selectionSet || u.docChanged || u.focusChanged) publishCursor(u.view);
+      if (u.selectionSet || u.docChanged || u.focusChanged) publishCursor(u.view, session()?.path() ?? props.path);
     });
     view = new EditorView({ parent: surface, state: EditorState.create({ extensions: [extensions, trackCursor] }) });
     buffer = makeBuffer();
@@ -295,6 +289,21 @@ export function Editor(props: EditorProps) {
     ),
   );
 
+  createEffect(
+    on(
+      () => [session()?.path(), props.indexVersion] as const,
+      async ([path]) => {
+        if (!path) return;
+        try {
+          setTaskStatuses((await host.propertyInspector(path)).task_statuses);
+        } catch {
+          // Not indexed yet: the fallback or the last map stays until the next index pass.
+        }
+      },
+    ),
+  );
+  createEffect(on(taskStatuses, () => view?.dispatch({ effects: redrawTasks.of(null) })));
+
   // A new file can open before its first index pass gives it a catalog ID. Promote the
   // temporary vault+path session key when that pass publishes a revision.
   let identityLookup = 0;
@@ -314,6 +323,21 @@ export function Editor(props: EditorProps) {
         });
       },
       { defer: true },
+    ),
+  );
+
+  // The keymap's `schema` variable. shortcut: unset when a note matches several schemas,
+  // until the roadmap says which one is "active".
+  const [schemaId, setSchemaId] = createSignal<string>();
+  createEffect(
+    on(
+      () => [session()?.path(), props.indexVersion] as const,
+      ([path]) => {
+        if (!path) return setSchemaId(undefined);
+        void host.noteSchemaIds(path).then((ids) => {
+          if (session()?.path() === path) setSchemaId(ids.length === 1 ? ids[0] : undefined);
+        }).catch((error) => console.error("Unable to read the schemas of an open note", error));
+      },
     ),
   );
 
@@ -372,7 +396,12 @@ export function Editor(props: EditorProps) {
   }
 
   return (
-    <section class="editor" aria-label="Editor">
+    <section
+      class="editor"
+      aria-label="Editor"
+      data-note-path={session()?.path() ?? props.path}
+      data-schema-id={schemaId()}
+    >
       <header class="editor-bar">
         <nav class="editor-path" aria-label="Location">
           <For each={crumbs(session()?.path() ?? props.path)}>

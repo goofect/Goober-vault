@@ -1,6 +1,7 @@
 import { createDockview, type DockviewApi, type DockviewTheme, type SerializedDockview } from "dockview";
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type Component } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type Component } from "solid-js";
 import { host, type LayoutDock, type LayoutNode, type LayoutPanelEntry } from "../../host";
+import { state } from "../../state/vault";
 import { acceptsPanelDrop, createPanelGroupDragGhost, draggedPanelId } from "./workspaceDnd";
 import { runWorkspaceTransition } from "./workspaceTransition";
 import { FileIcon, FilesIcon, FolderIcon, FolderOpenIcon, ImageIcon, NewFolderIcon, NewNoteIcon, NoteIcon, SearchIcon, TagIcon, TrashIcon } from "../icons";
@@ -83,20 +84,20 @@ function panelChoice(entry: LayoutPanelEntry): PanelChoice | null {
 function DockBadge(props: { viewId: string }) {
   const [count, setCount] = createSignal<number | null>(null);
   let sequence = 0;
-  onMount(() => {
+  // Counted again after each index pass. The core reads the view from disk.
+  createEffect(on(() => state.indexVersion, () => {
     const current = ++sequence;
-    void host.savedViewRead(props.viewId).then((view) => host.savedViewRun({
+    void host.savedViewRun({
       id: props.viewId,
       focused_note: null,
       cursor: null,
       page_size: 1,
-      view: view.view,
-    })).then((result) => {
+    }).then((result) => {
       if (current === sequence) setCount(result.total ?? result.page.rows.length);
     }).catch(() => {
       if (current === sequence) setCount(null);
     });
-  });
+  }));
   onCleanup(() => { sequence += 1; });
   return <span class="workspace-dock-badge" aria-label={count() === null ? "Count unavailable" : `${count()} rows`}>
     {count() === null ? "–" : count()}

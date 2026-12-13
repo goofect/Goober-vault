@@ -326,6 +326,44 @@ impl DerivationRegistry {
         registry
     }
 
+    /// Only the rules that can change a key in `needed`, which grows to cover what those
+    /// rules and the `formulas` behind the keys read.
+    pub(crate) fn producing(
+        &self,
+        needed: &mut BTreeSet<String>,
+        formulas: &BTreeMap<String, FormulaProgram>,
+    ) -> Self {
+        let produces = |rule: &DerivationRule, needed: &BTreeSet<String>| {
+            rule.set.keys().any(|key| needed.contains(key))
+        };
+        loop {
+            let before = needed.len();
+            for (key, program) in formulas {
+                if needed.contains(key) {
+                    needed.extend(program.referenced_properties());
+                }
+            }
+            for rule in &self.rules {
+                if produces(rule, needed) {
+                    needed.extend(rule.dependencies.iter().cloned());
+                }
+            }
+            if needed.len() == before {
+                break;
+            }
+        }
+        Self {
+            rules: self.rules.clone(),
+            evaluation_order: self
+                .evaluation_order
+                .iter()
+                .copied()
+                .filter(|index| produces(&self.rules[*index], needed))
+                .collect(),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn unknown_property_diagnostics(
         &self,
         known_properties: &BTreeSet<String>,

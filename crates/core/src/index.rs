@@ -34,7 +34,8 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::catalog::{AppPropertyEntry, BlockFingerprint, Catalog};
 use crate::formula::{
-    FormulaCandidate, FormulaCollections, FormulaData, FormulaEngine, FormulaSeverity, FormulaValue,
+    Collection, FormulaCandidate, FormulaCollections, FormulaData, FormulaEngine, FormulaProgram,
+    FormulaSeverity, FormulaValue,
 };
 use crate::markdown::{Analysis, AnchorStatus, LinkKind, analyze, link_name};
 use crate::metadata::{
@@ -150,7 +151,7 @@ pub struct PropertyKey {
 }
 
 /// Bump when the schema changes; an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 19;
+const SCHEMA_VERSION: i64 = 20;
 /// Notes read and parsed in parallel per step, so only this many bodies are in memory.
 const CHUNK: usize = 16;
 const STATEMENT_CACHE_CAPACITY: usize = 128;
@@ -678,11 +679,36 @@ struct QueryMetrics {
     relations: RelationMetrics,
 }
 
+/// Cycle and cost guards for one row's evaluation.
+#[derive(Default)]
+struct EvalGuard {
+    /// `(entity, key)` pairs being resolved by `nearest` walks and candidate formulas.
+    stack: HashSet<(String, String)>,
+    /// Candidate formulas already evaluated, so shared targets are not walked again.
+    formulas: HashMap<(String, String), CandidateFormula>,
+    /// Candidate formulas nested inside one another.
+    depth: usize,
+}
+
+/// A candidate's formula field: its value, and why it could not be computed.
+type CandidateFormula = (
+    Option<EffectiveProperty>,
+    Option<crate::formula::FormulaDiagnostic>,
+);
+
+fn candidate_problem(code: &str, message: String) -> Option<crate::formula::FormulaDiagnostic> {
+    Some(crate::formula::FormulaDiagnostic {
+        code: code.into(),
+        message,
+        severity: FormulaSeverity::Warning,
+    })
+}
+
 struct DerivationContext<'a> {
     registry: &'a crate::derivations::DerivationRegistry,
     request: &'a QueryRequest,
     metrics: &'a QueryMetrics,
-    nearest_stack: &'a mut HashSet<(String, String)>,
+    guard: &'a mut EvalGuard,
     exclude_shape_diagnostics: bool,
     known_properties: Option<&'a BTreeSet<String>>,
 }
@@ -877,7 +903,7 @@ fn relation_property_value(
     json: Option<String>,
 ) -> Option<Value> {
     match PropertyType::parse(value_type)? {
-        PropertyType::List | PropertyType::Link => json
+        PropertyType::List | PropertyType::Link | PropertyType::Enum => json
             .as_deref()
             .and_then(|value| serde_json::from_str(value).ok())
             .or_else(|| text.map(Value::String)),
@@ -1708,7 +1734,7 @@ fn refresh_shape_condition_diagnostics(
         let mut properties = reader.note_properties(file_id)?;
         reader.add_virtual_relation_properties(&path, &metrics.relations, &mut properties);
         reader.add_relation_diagnostics(&path, &metrics.relations, &mut properties);
-        let mut nearest_stack = HashSet::new();
+        let mut guard = EvalGuard::default();
         reader.add_derived_properties(
             vault,
             file_id,
@@ -1719,7 +1745,7 @@ fn refresh_shape_condition_diagnostics(
                 registry: &derivations,
                 request: &request,
                 metrics: &metrics,
-                nearest_stack: &mut nearest_stack,
+                guard: &mut guard,
                 exclude_shape_diagnostics: true,
                 known_properties: None,
             },
@@ -1728,13 +1754,11 @@ fn refresh_shape_condition_diagnostics(
             registry: &derivations,
             request: &request,
             metrics: &metrics,
-            nearest_stack: &mut nearest_stack,
+            guard: &mut guard,
             exclude_shape_diagnostics: true,
             known_properties: None,
         };
-        let mut data =
-            reader.formula_data(vault, file_id, &path, None, &properties, &mut context)?;
-        let nearest_references = resolved
+        let roots = resolved
             .shapes
             .iter()
             .filter_map(|(_, shape)| {
@@ -1743,10 +1767,17 @@ fn refresh_shape_condition_diagnostics(
                     .then(|| body.get("when").and_then(Value::as_str))
                     .flatten()
             })
-            .filter_map(|source| crate::formula::FormulaProgram::compile(source).ok())
-            .flat_map(|program| program.relation_references().nearest_properties)
-            .collect::<BTreeSet<_>>();
-        reader.populate_nearest(vault, &path, &nearest_references, &mut data, &mut context)?;
+            .filter_map(|source| FormulaProgram::compile(source).ok())
+            .collect::<Vec<_>>();
+        let data = reader.formula_data(
+            vault,
+            file_id,
+            &path,
+            None,
+            &properties,
+            &roots,
+            &mut context,
+        )?;
 
         for diagnostic in schemas.validate_requires_if_with_data(&resolved, &metadata, &data) {
             insert.execute(params![
@@ -2149,9 +2180,13 @@ fn write_note(
                     });
             }
         }
-        let mut origins = HashMap::<String, (bool, bool)>::new();
+        // Both stores conflict only within one scope (D32).
+        let mut origins = HashMap::<(Option<String>, String), (bool, bool)>::new();
+        let scope_key = |property: &crate::metadata::ExtractedProperty| {
+            (property.block_id.clone(), property.key.to_lowercase())
+        };
         for property in &metadata.properties {
-            let seen = origins.entry(property.key.to_lowercase()).or_default();
+            let seen = origins.entry(scope_key(property)).or_default();
             if property.origin == PropertyOrigin::Catalog {
                 seen.1 = true;
             } else {
@@ -2160,7 +2195,7 @@ fn write_note(
         }
         for property in &mut metadata.properties {
             if origins
-                .get(&property.key.to_lowercase())
+                .get(&scope_key(property))
                 .is_some_and(|(markdown, catalog)| *markdown && *catalog)
             {
                 property.conflicted = true;
@@ -2224,8 +2259,10 @@ fn write_note(
                 .map(str::to_string)
                 .or_else(|| p.value.as_bool().map(|v| v.to_string()));
             let value_num = p.value.as_f64();
-            let value_json = matches!(property_type, PropertyType::List | PropertyType::Link)
-                .then(|| p.value.to_string());
+            // Non-text enum values keep their JSON type: text alone would drop numbers.
+            let value_json = (matches!(property_type, PropertyType::List | PropertyType::Link)
+                || (property_type == PropertyType::Enum && !p.value.is_string()))
+            .then(|| p.value.to_string());
             stmt.execute(params![
                 id,
                 p.block_id,
@@ -3635,6 +3672,18 @@ where
             .optional()?)
     }
 
+    /// The IDs of the schemas a note matches, in matching order (D10).
+    pub fn note_schema_ids(&self, path: &str) -> Result<Vec<String>> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT m.schema_id FROM schema_matches m JOIN files f ON f.id=m.file_id
+             WHERE f.path=?1 ORDER BY m.ordinal",
+        )?;
+        let ids = statement
+            .query_map([path], |record| record.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(ids)
+    }
+
     /// Lists every indexed block in source order with the revision the IDs and locations
     /// belong to. Internal IDs are exposed as opaque strings; byte ranges are not.
     pub fn blocks(&self, path: &str) -> Result<NoteBlocks> {
@@ -3767,6 +3816,13 @@ where
         let mut known = schemas.declared_property_names();
         known.extend(["tags", "aliases"].into_iter().map(str::to_string));
         known.extend(
+            crate::predicates::PredicateRegistry::load(vault.root())
+                .unwrap_or_default()
+                .definitions
+                .into_values()
+                .filter_map(|definition| definition.inverse),
+        );
+        known.extend(
             derivations
                 .rules
                 .iter()
@@ -3819,6 +3875,13 @@ where
             return Err(Error::InvalidQuery("this view needs a focused note".into()));
         }
 
+        // "Reset columns" returns to the view's own fields, not to the override.
+        let declared_fields = view.fields.clone();
+        if let Some(overrides) = &request.overrides {
+            view.fields.clone_from(&overrides.fields);
+            view.sort.clone_from(&overrides.sort);
+        }
+
         let backlinks = self.backlink_metrics(vault)?;
         let metrics = QueryMetrics {
             backlinks,
@@ -3849,14 +3912,9 @@ where
             crate::views::SavedViewSource::Selector(selector) => selector
                 .expression
                 .as_deref()
-                .map(|expression| {
-                    let mut engine = FormulaEngine::default();
-                    engine
-                        .insert("saved_view_source", expression)
-                        .map_err(|error| Error::InvalidQuery(error.to_string()))?;
-                    Ok::<_, Error>(engine)
-                })
-                .transpose()?,
+                .map(crate::formula::FormulaProgram::compile)
+                .transpose()
+                .map_err(|error| Error::InvalidQuery(error.to_string()))?,
             _ => None,
         };
         let tag_paths = match &view.source {
@@ -3989,7 +4047,7 @@ where
             ) {
             self.default_panel_fields(&matches, view.kind)?
         } else {
-            view.fields.clone()
+            declared_fields
         };
         let fields = if inline_view && view.fields.is_empty() {
             default_fields.clone()
@@ -4141,13 +4199,8 @@ where
 
         let mut common = None::<HashSet<String>>;
         for row in rows {
-            let mut statement = self.conn.prepare_cached(
-                "SELECT m.schema_id FROM schema_matches m JOIN files f ON f.id=m.file_id
-                 WHERE f.path=?1 ORDER BY m.ordinal",
-            )?;
-            let note_schemas = statement
-                .query_map([&row.note], |record| record.get::<_, String>(0))?
-                .collect::<rusqlite::Result<HashSet<_>>>()?;
+            let note_schemas: HashSet<String> =
+                self.note_schema_ids(&row.note)?.into_iter().collect();
             common = Some(match common {
                 None => note_schemas,
                 Some(previous) => previous.intersection(&note_schemas).cloned().collect(),
@@ -4231,7 +4284,7 @@ where
         metrics: &QueryMetrics,
         derivations: &crate::derivations::DerivationRegistry,
         query_request: &QueryRequest,
-        source_expression: Option<&FormulaEngine>,
+        source_expression: Option<&crate::formula::FormulaProgram>,
         tag_paths: Option<&HashSet<String>>,
         link_paths: Option<&HashSet<String>>,
         schema_id: Option<&str>,
@@ -4284,7 +4337,7 @@ where
             }
             _ => {}
         }
-        let Some(engine) = source_expression else {
+        let Some(source) = source_expression else {
             return Ok(true);
         };
         let file_id: i64 = self.conn.query_row(
@@ -4292,35 +4345,28 @@ where
             [&row.note],
             |record| record.get(0),
         )?;
-        let mut nearest_stack = HashSet::new();
+        let mut guard = EvalGuard::default();
         let mut context = DerivationContext {
             registry: derivations,
             request: query_request,
             metrics,
-            nearest_stack: &mut nearest_stack,
+            guard: &mut guard,
             exclude_shape_diagnostics: false,
             known_properties: None,
         };
-        let mut data = self.formula_data(
+        let data = self.formula_data(
             vault,
             file_id,
             &row.note,
             row.block_id.as_deref(),
             &row.properties,
+            std::slice::from_ref(source),
             &mut context,
         )?;
-        for (key, value) in &row.formulas {
-            if !value
-                .diagnostics
-                .iter()
-                .any(|diagnostic| diagnostic.code == "unknown_formula")
-            {
-                data.properties.insert(key.clone(), value.value.clone());
-            }
-        }
-        Ok(engine
-            .evaluate("saved_view_source", &data)
-            .is_ok_and(|result| result.value == FormulaValue::Bool(true)))
+        // The note's formulas, so `where` reads a formula field the view does not show.
+        let mut engine = self.schema_formula_engine(file_id)?;
+        engine.insert_program("__view_where", source.clone());
+        view_source_verdict(&engine.evaluate("__view_where", &data)?, &row.note)
     }
 
     fn query_with_context(
@@ -4351,7 +4397,7 @@ where
                         &mut properties,
                     );
                     self.add_relation_diagnostics(&path, &metrics.relations, &mut properties);
-                    let mut nearest_stack = HashSet::new();
+                    let mut guard = EvalGuard::default();
                     self.add_derived_properties(
                         vault,
                         file_id,
@@ -4362,7 +4408,7 @@ where
                             registry: derivations,
                             request,
                             metrics,
-                            nearest_stack: &mut nearest_stack,
+                            guard: &mut guard,
                             exclude_shape_diagnostics: false,
                             known_properties,
                         },
@@ -4393,7 +4439,7 @@ where
                     let modified: Option<i64> = row.get(4)?;
                     let mut properties = self.effective_properties(&block_id)?;
                     self.add_relation_diagnostics(&path, &metrics.relations, &mut properties);
-                    let mut nearest_stack = HashSet::new();
+                    let mut guard = EvalGuard::default();
                     self.add_derived_properties(
                         vault,
                         file_id,
@@ -4404,7 +4450,7 @@ where
                             registry: derivations,
                             request,
                             metrics,
-                            nearest_stack: &mut nearest_stack,
+                            guard: &mut guard,
                             exclude_shape_diagnostics: false,
                             known_properties,
                         },
@@ -4429,31 +4475,35 @@ where
         }
 
         let visual_rules = crate::rules::RuleRegistry::load(vault.root());
-        let rule_nearest = visual_rules
-            .rules
-            .iter()
-            .flat_map(|rule| rule.program.relation_references().nearest_properties)
-            .collect::<BTreeSet<_>>();
         let mut rows = Vec::with_capacity(candidates.len());
         for (file_id, note, modified, block_id, kind, properties) in candidates {
             let entity_id = block_id.clone().unwrap_or_else(|| note.clone());
             let needs_data = !request.formula_ids.is_empty() || !visual_rules.rules.is_empty();
             let (formulas, rules) = if needs_data {
-                let mut nearest_stack = HashSet::new();
+                let mut guard = EvalGuard::default();
                 let mut context = DerivationContext {
                     registry: derivations,
                     request,
                     metrics,
-                    nearest_stack: &mut nearest_stack,
+                    guard: &mut guard,
                     exclude_shape_diagnostics: false,
                     known_properties,
                 };
-                let mut data = self.formula_data(
+                let fields = self.schema_formulas(file_id)?;
+                let roots = request
+                    .formula_ids
+                    .iter()
+                    .filter_map(|id| fields.get(id))
+                    .chain(visual_rules.rules.iter().map(|rule| &rule.program))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                let data = self.formula_data(
                     vault,
                     file_id,
                     &note,
                     block_id.as_deref(),
                     &properties,
+                    &roots,
                     &mut context,
                 )?;
                 let formulas = if request.formula_ids.is_empty() {
@@ -4464,7 +4514,6 @@ where
                 let rules = if visual_rules.rules.is_empty() {
                     None
                 } else {
-                    self.populate_nearest(vault, &note, &rule_nearest, &mut data, &mut context)?;
                     let mut engine = self.schema_formula_engine(file_id)?;
                     Some(visual_rules.evaluate_with_known_properties(
                         &mut engine,
@@ -4533,9 +4582,10 @@ where
                     .as_deref()
                     .and_then(|value| value.parse::<bool>().ok())
                     .map(Value::Bool),
-                PropertyType::List | PropertyType::Link => json
+                PropertyType::List | PropertyType::Link | PropertyType::Enum => json
                     .as_deref()
-                    .and_then(|value| serde_json::from_str(value).ok()),
+                    .and_then(|value| serde_json::from_str(value).ok())
+                    .or_else(|| text.map(Value::String)),
                 _ => text.map(Value::String),
             }
             .unwrap_or(Value::Null);
@@ -4698,9 +4748,10 @@ where
                     .as_deref()
                     .and_then(|value| value.parse::<bool>().ok())
                     .map(Value::Bool),
-                PropertyType::List | PropertyType::Link => json
+                PropertyType::List | PropertyType::Link | PropertyType::Enum => json
                     .as_deref()
-                    .and_then(|value| serde_json::from_str(value).ok()),
+                    .and_then(|value| serde_json::from_str(value).ok())
+                    .or_else(|| text.map(Value::String)),
                 _ => text.map(Value::String),
             }
             .unwrap_or(Value::Null);
@@ -4871,10 +4922,26 @@ where
                 })
             })
             .collect();
-        for edge in unique_edges {
-            if let Some(target) = &edge.target {
-                *result.in_degree.entry(target.clone()).or_default() += 1;
+        // `in_degree` counts written and promoted edges, not the inverse projected from
+        // them. A symmetric edge counts at both ends.
+        let mut incoming = HashSet::<(&str, &str, &str)>::new();
+        for edge in &source_edges {
+            let Some(target) = edge.target.as_deref() else {
+                continue;
+            };
+            incoming.insert((&edge.predicate, &edge.source, target));
+            if predicates
+                .definitions
+                .get(&edge.predicate)
+                .is_some_and(|definition| definition.symmetric)
+            {
+                incoming.insert((&edge.predicate, target, &edge.source));
             }
+        }
+        for (_, _, target) in incoming {
+            *result.in_degree.entry(target.to_string()).or_default() += 1;
+        }
+        for edge in unique_edges {
             by_predicate
                 .entry(edge.predicate.clone())
                 .or_default()
@@ -5147,6 +5214,8 @@ where
         }
     }
 
+    /// What the `roots` programs, and the formula fields they read, need of one entity.
+    #[allow(clippy::too_many_arguments)]
     fn formula_data(
         &self,
         vault: &Vault,
@@ -5154,24 +5223,12 @@ where
         note: &str,
         block_id: Option<&str>,
         properties: &[EffectiveProperty],
+        roots: &[FormulaProgram],
         context: &mut DerivationContext<'_>,
     ) -> Result<FormulaData> {
-        let property_values = properties
-            .iter()
-            .map(|property| {
-                (
-                    property.key.clone(),
-                    property
-                        .value
-                        .as_ref()
-                        .map(FormulaValue::from_json)
-                        .unwrap_or(FormulaValue::Null),
-                )
-            })
-            .collect::<BTreeMap<_, _>>();
         let mut data = FormulaData {
             entity_id: block_id.unwrap_or(note).to_string(),
-            properties: property_values,
+            properties: formula_properties(properties),
             today: context.request.today.clone(),
             ..FormulaData::default()
         };
@@ -5365,21 +5422,192 @@ where
                 self.formula_candidates_for_notes(&related)?,
             );
         }
-        let formula_sources = {
-            let mut stmt = self.conn.prepare_cached(
-                "SELECT formula FROM field_rules WHERE file_id=?1 AND formula IS NOT NULL",
-            )?;
-            stmt.query_map([file_id], |row| row.get::<_, String>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?
-        };
-        let mut nearest_references = BTreeSet::new();
-        for source in formula_sources {
-            if let Ok(program) = crate::formula::FormulaProgram::compile(&source) {
-                nearest_references.extend(program.relation_references().nearest_properties);
+        if let Some(children) = &data.collections.relational_children {
+            data.metrics.insert(
+                "relational_child_count".into(),
+                FormulaValue::Number(children.len() as f64),
+            );
+        }
+
+        let fields = self.schema_formulas(file_id)?;
+        let mut programs = roots.to_vec();
+        let mut read = BTreeSet::new();
+        let mut next = 0;
+        while next < programs.len() {
+            for key in programs[next].referenced_properties() {
+                if let Some(program) = fields.get(&key)
+                    && read.insert(key)
+                {
+                    programs.push(program.clone());
+                }
+            }
+            next += 1;
+        }
+        let nearest_references = programs
+            .iter()
+            .flat_map(|program| program.relation_references().nearest_properties)
+            .collect::<BTreeSet<_>>();
+        self.populate_nearest(vault, note, &nearest_references, &mut data, context)?;
+
+        let mut filters = Vec::<(Collection, Vec<FormulaProgram>)>::new();
+        for (collection, filter) in programs.iter().flat_map(FormulaProgram::collection_filters) {
+            match filters.iter_mut().find(|(known, _)| *known == collection) {
+                Some((_, known)) => known.push(filter),
+                None => filters.push((collection, vec![filter])),
             }
         }
-        self.populate_nearest(vault, note, &nearest_references, &mut data, context)?;
+        for (collection, filters) in filters {
+            let own_note = matches!(
+                collection,
+                Collection::StructuralChildren | Collection::Tasks
+            )
+            .then_some((file_id, note));
+            if let Some(candidates) = data.collections.candidates_mut(&collection) {
+                self.resolve_candidates(vault, candidates, own_note, &filters, context)?;
+            }
+        }
         Ok(data)
+    }
+
+    /// Gives the candidates of one collection what its `where` filters read, as each one's
+    /// own effective values: derived values, its formula fields, and, when a filter asks,
+    /// its metrics and collections. `own_note` is set for blocks of the current note.
+    fn resolve_candidates(
+        &self,
+        vault: &Vault,
+        candidates: &mut [FormulaCandidate],
+        own_note: Option<(i64, &str)>,
+        filters: &[FormulaProgram],
+        context: &mut DerivationContext<'_>,
+    ) -> Result<()> {
+        let keys = filters
+            .iter()
+            .flat_map(FormulaProgram::referenced_properties)
+            .collect::<BTreeSet<_>>();
+        let deep = filters.iter().any(FormulaProgram::needs_entity_data);
+        // Over the scan limit the cell is null whatever the candidates hold.
+        if candidates.len() > crate::formula::MAX_CELL_SCAN || (keys.is_empty() && !deep) {
+            return Ok(());
+        }
+        for candidate in candidates {
+            if candidate.blocked.is_none() {
+                self.resolve_candidate(vault, candidate, own_note, &keys, deep, filters, context)?;
+            }
+            // The filter is null from the first candidate it cannot read.
+            if candidate.blocked.is_some() {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_candidate(
+        &self,
+        vault: &Vault,
+        candidate: &mut FormulaCandidate,
+        own_note: Option<(i64, &str)>,
+        keys: &BTreeSet<String>,
+        deep: bool,
+        filters: &[FormulaProgram],
+        context: &mut DerivationContext<'_>,
+    ) -> Result<()> {
+        let (file_id, note, block_id) = match own_note {
+            Some((file_id, note)) => (file_id, note.to_string(), Some(candidate.entity_id.clone())),
+            None => {
+                let note = candidate.entity_id.clone();
+                let file_id =
+                    self.conn
+                        .query_row("SELECT id FROM files WHERE path=?1", [&note], |row| {
+                            row.get(0)
+                        })?;
+                (file_id, note, None)
+            }
+        };
+        let block_id = block_id.as_deref();
+        let fields = self.schema_formulas(file_id)?;
+        let mut needed = keys.clone();
+        let registry = context.registry.producing(&mut needed, &fields);
+        let mut properties = match block_id {
+            Some(block_id) => self.effective_properties(block_id)?,
+            None => {
+                let mut properties = self.note_properties(file_id)?;
+                self.add_virtual_relation_properties(
+                    &note,
+                    &context.metrics.relations,
+                    &mut properties,
+                );
+                properties
+            }
+        };
+        self.add_derived_properties(
+            vault,
+            file_id,
+            &note,
+            block_id,
+            &mut properties,
+            DerivationContext {
+                registry: &registry,
+                request: context.request,
+                metrics: context.metrics,
+                guard: &mut *context.guard,
+                exclude_shape_diagnostics: context.exclude_shape_diagnostics,
+                known_properties: context.known_properties,
+            },
+        )?;
+        // A rule stopped by a limit or a cycle leaves its key unknown, not empty.
+        for property in properties
+            .iter()
+            .filter(|property| keys.contains(&property.key))
+        {
+            if let Some(problem) = property.diagnostics.iter().find(|diagnostic| {
+                diagnostic
+                    .code
+                    .strip_prefix("derive_")
+                    .is_some_and(crate::formula::stops_rollup)
+            }) {
+                candidate.failed.insert(
+                    property.key.clone(),
+                    crate::formula::FormulaDiagnostic {
+                        code: problem.code["derive_".len()..].into(),
+                        message: problem.message.clone(),
+                        severity: FormulaSeverity::Warning,
+                    },
+                );
+            }
+        }
+        for key in keys.iter().filter(|key| fields.contains_key(*key)) {
+            let (value, problem) = self.formula_property_value(
+                vault,
+                file_id,
+                &note,
+                block_id,
+                key,
+                &properties,
+                context,
+            )?;
+            if let Some(problem) = problem {
+                candidate.failed.insert(key.clone(), problem);
+            }
+            if let Some(value) = value {
+                merge_formula_property(&mut properties, value);
+            }
+        }
+        candidate.properties = formula_properties(&properties);
+        if deep {
+            let data = self.formula_data(
+                vault,
+                file_id,
+                &note,
+                block_id,
+                &properties,
+                filters,
+                context,
+            )?;
+            candidate.metrics = data.metrics;
+            candidate.collections = data.collections;
+        }
+        Ok(())
     }
 
     fn populate_nearest(
@@ -5408,7 +5636,7 @@ where
                 .cloned()
                 .unwrap_or_default();
             let mut result = crate::formula::FormulaNearest::default();
-            if !context.nearest_stack.insert(visit.clone()) {
+            if !context.guard.stack.insert(visit.clone()) {
                 result.cycle = true;
                 data.collections
                     .nearest
@@ -5417,7 +5645,7 @@ where
             }
             if candidates.len() > 10_000 {
                 result.scan_limited = true;
-                context.nearest_stack.remove(&visit);
+                context.guard.stack.remove(&visit);
                 data.collections
                     .nearest
                     .insert((predicate.clone(), key.clone()), result);
@@ -5466,32 +5694,26 @@ where
                                     registry: context.registry,
                                     request: context.request,
                                     metrics: context.metrics,
-                                    nearest_stack: &mut *context.nearest_stack,
+                                    guard: &mut *context.guard,
                                     exclude_shape_diagnostics: context.exclude_shape_diagnostics,
                                     known_properties: context.known_properties,
                                 },
                             )?;
-                            let (formula_value, formula_cycle) = self.formula_property_value(
+                            let (formula_value, problem) = self.formula_property_value(
                                 vault,
                                 file_id,
                                 path,
+                                None,
                                 key,
                                 &properties,
                                 context,
                             )?;
-                            result.cycle |= formula_cycle;
+                            if let Some(problem) = problem {
+                                result.cycle |= problem.code.ends_with("cycle");
+                                result.scan_limited |= problem.code == "scan_limit";
+                            }
                             if let Some(formula_value) = formula_value {
-                                if let Some(default) = properties.iter_mut().find(|property| {
-                                    property.key.eq_ignore_ascii_case(key)
-                                        && property.origin == PropertyOrigin::Default
-                                }) {
-                                    *default = formula_value;
-                                } else if !properties
-                                    .iter()
-                                    .any(|property| property.key.eq_ignore_ascii_case(key))
-                                {
-                                    properties.push(formula_value);
-                                }
+                                merge_formula_property(&mut properties, formula_value);
                             }
                         }
                         note_properties.insert(path.clone(), properties);
@@ -5526,47 +5748,79 @@ where
             data.collections
                 .nearest
                 .insert((predicate.clone(), key.clone()), result);
-            context.nearest_stack.remove(&visit);
+            context.guard.stack.remove(&visit);
         }
         Ok(())
     }
 
+    /// One formula field of a note or block that is not the row being evaluated.
+    #[allow(clippy::too_many_arguments)]
     fn formula_property_value(
         &self,
         vault: &Vault,
         file_id: i64,
         note: &str,
+        block_id: Option<&str>,
         key: &str,
         properties: &[EffectiveProperty],
         context: &mut DerivationContext<'_>,
-    ) -> Result<(Option<EffectiveProperty>, bool)> {
-        let declared: bool = self.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM field_rules WHERE file_id=?1
-                           AND formula IS NOT NULL AND lower(key)=lower(?2))",
-            params![file_id, key],
-            |row| row.get(0),
-        )?;
-        if !declared {
-            return Ok((None, false));
-        }
-        let data = self.formula_data(vault, file_id, note, None, properties, context)?;
-        let result = self.evaluate_formulas(file_id, &[key.to_string()], &data)?;
-        let formula_result = result.get(key);
-        let cycle = formula_result.is_some_and(|result| {
-            result
-                .diagnostics
-                .iter()
-                .any(|diagnostic| diagnostic.code == "cycle")
-        });
-        let Some(value) = formula_result
-            .and_then(|result| formula_value_as_json(&result.value))
-            .filter(|value| !value.is_null())
+    ) -> Result<CandidateFormula> {
+        let fields = self.schema_formulas(file_id)?;
+        let Some((key, program)) = fields
+            .iter()
+            .find(|(field, _)| field.eq_ignore_ascii_case(key))
         else {
-            return Ok((None, cycle));
+            return Ok((None, None));
         };
-        Ok((
-            Some(EffectiveProperty {
-                key: key.to_string(),
+        let entity = block_id.unwrap_or(note);
+        let visit = (entity.to_string(), format!("formula:{key}"));
+        if let Some(known) = context.guard.formulas.get(&visit) {
+            return Ok(known.clone());
+        }
+        if context.guard.depth >= crate::formula::MAX_DEPTH {
+            return Ok((
+                None,
+                candidate_problem(
+                    "formula_depth",
+                    "formula evaluation exceeded depth 16".into(),
+                ),
+            ));
+        }
+        if !context.guard.stack.insert(visit.clone()) {
+            return Ok((
+                None,
+                candidate_problem(
+                    "formula_cycle",
+                    format!("recursive formula at {entity}.{key}"),
+                ),
+            ));
+        }
+        context.guard.depth += 1;
+        let data = self.formula_data(
+            vault,
+            file_id,
+            note,
+            block_id,
+            properties,
+            std::slice::from_ref(program),
+            context,
+        )?;
+        let result = self
+            .evaluate_formulas(file_id, std::slice::from_ref(key), &data)?
+            .remove(key);
+        context.guard.depth -= 1;
+        context.guard.stack.remove(&visit);
+        let Some(result) = result else {
+            return Ok((None, None));
+        };
+        let problem = result
+            .diagnostics
+            .iter()
+            .find(|diagnostic| crate::formula::stops_rollup(&diagnostic.code));
+        let value = formula_value_as_json(&result.value)
+            .filter(|value| !value.is_null())
+            .map(|value| EffectiveProperty {
+                key: key.clone(),
                 value_type: crate::metadata::property_type(&value),
                 value: Some(value),
                 source: Some(format!("formula:{key}")),
@@ -5576,9 +5830,12 @@ where
                 inheritance_depth: 0,
                 conflicted: false,
                 diagnostics: Vec::new(),
-            }),
-            cycle,
-        ))
+            });
+        let outcome = (value, problem.cloned());
+        // Depth stops are kept too: a null with a reason is safe, and re-walking a dense
+        // cycle from every path would not finish.
+        context.guard.formulas.insert(visit, outcome.clone());
+        Ok(outcome)
     }
 
     fn add_derived_properties(
@@ -5607,16 +5864,21 @@ where
         drop(stmt);
 
         let mut context = context;
-        let mut data =
-            self.formula_data(vault, file_id, note, block_id, properties, &mut context)?;
-        let nearest_references = context
+        let roots = context
             .registry
-            .rules
+            .evaluation_order
             .iter()
-            .filter_map(|rule| crate::formula::FormulaProgram::compile(&rule.when).ok())
-            .flat_map(|program| program.relation_references().nearest_properties)
-            .collect::<BTreeSet<_>>();
-        self.populate_nearest(vault, note, &nearest_references, &mut data, &mut context)?;
+            .filter_map(|index| FormulaProgram::compile(&context.registry.rules[*index].when).ok())
+            .collect::<Vec<_>>();
+        let mut data = self.formula_data(
+            vault,
+            file_id,
+            note,
+            block_id,
+            properties,
+            &roots,
+            &mut context,
+        )?;
         for index in &context.registry.evaluation_order {
             let rule = &context.registry.rules[*index];
             if let Some(known_properties) = context.known_properties {
@@ -5671,9 +5933,12 @@ where
                 continue;
             }
             let condition = engine.evaluate(&condition_id, &data);
-            let Ok(condition) = condition else {
+            let Ok(mut condition) = condition else {
                 continue;
             };
+            condition
+                .diagnostics
+                .retain(|diagnostic| diagnostic.severity != FormulaSeverity::Info);
             match condition.value {
                 FormulaValue::Bool(true) => {
                     for (key, value) in &rule.set {
@@ -5688,7 +5953,14 @@ where
                                 existing.origin = PropertyOrigin::Virtual;
                                 existing.conflicted = false;
                                 existing.diagnostics.clear();
-                            } else if !matches!(existing.origin, PropertyOrigin::Virtual) {
+                            } else if !matches!(existing.origin, PropertyOrigin::Virtual)
+                                // Only two rules conflict. A relation mirror is projected
+                                // from written links, so it wins like an authored value.
+                                || !existing
+                                    .source
+                                    .as_deref()
+                                    .is_some_and(|source| source.starts_with("rule:"))
+                            {
                                 if !existing.conflicted && existing.value.is_some() {
                                     existing.diagnostics.push(
                                         crate::metadata::MetadataDiagnostic {
@@ -5812,30 +6084,33 @@ where
     }
 
     fn formula_candidate_for_note(&self, path: &str) -> Result<FormulaCandidate> {
-        let file_id: i64 =
-            self.conn
-                .query_row("SELECT id FROM files WHERE path=?1", [path], |row| {
-                    row.get(0)
-                })?;
+        let file_id: Option<i64> = self
+            .conn
+            .query_row("SELECT id FROM files WHERE path=?1", [path], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        // A linked note can be evicted or unreadable and so have no index rows.
+        let Some(file_id) = file_id else {
+            return Ok(FormulaCandidate {
+                entity_id: path.to_string(),
+                blocked: Some(crate::formula::FormulaDiagnostic {
+                    code: "candidate_unavailable".into(),
+                    message: format!("'{path}' is linked but not available to read."),
+                    severity: FormulaSeverity::Warning,
+                }),
+                ..FormulaCandidate::default()
+            });
+        };
         let properties = self.note_properties(file_id)?;
         Ok(FormulaCandidate {
             entity_id: path.to_string(),
-            properties: properties
-                .iter()
-                .map(|property| {
-                    (
-                        property.key.clone(),
-                        property
-                            .value
-                            .as_ref()
-                            .map(FormulaValue::from_json)
-                            .unwrap_or(FormulaValue::Null),
-                    )
-                })
-                .collect(),
+            properties: formula_properties(&properties),
             metrics: BTreeMap::new(),
             collections: FormulaCollections::default(),
             task_complete: None,
+            blocked: None,
+            failed: BTreeMap::new(),
         })
     }
 
@@ -5843,22 +6118,12 @@ where
         let properties = self.effective_properties(block_id)?;
         Ok(FormulaCandidate {
             entity_id: block_id.to_string(),
-            properties: properties
-                .iter()
-                .map(|property| {
-                    (
-                        property.key.clone(),
-                        property
-                            .value
-                            .as_ref()
-                            .map(FormulaValue::from_json)
-                            .unwrap_or(FormulaValue::Null),
-                    )
-                })
-                .collect(),
+            properties: formula_properties(&properties),
             metrics: BTreeMap::new(),
             collections: FormulaCollections::default(),
             task_complete: None,
+            blocked: None,
+            failed: BTreeMap::new(),
         })
     }
 
@@ -5873,19 +6138,30 @@ where
         Ok(candidate)
     }
 
-    /// The schema formulas of one note, so a rule's `property("x")` reads a formula field.
-    /// A formula that does not compile is left out; its own diagnostic reports it.
-    fn schema_formula_engine(&self, file_id: i64) -> Result<FormulaEngine> {
-        let mut engine = FormulaEngine::default();
+    /// The compiled formula fields of one note. One that does not compile is left out;
+    /// its own diagnostic reports it.
+    fn schema_formulas(&self, file_id: i64) -> Result<BTreeMap<String, FormulaProgram>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT key,formula FROM field_rules WHERE file_id=?1 AND formula IS NOT NULL",
         )?;
         let rows = stmt.query_map([file_id], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?;
+        let mut programs = BTreeMap::new();
         for row in rows {
             let (key, source) = row?;
-            let _ = engine.insert(key, &source);
+            if let Ok(program) = FormulaProgram::compile(&source) {
+                programs.insert(key, program);
+            }
+        }
+        Ok(programs)
+    }
+
+    /// The schema formulas of one note, so a rule's `property("x")` reads a formula field.
+    fn schema_formula_engine(&self, file_id: i64) -> Result<FormulaEngine> {
+        let mut engine = FormulaEngine::default();
+        for (key, program) in self.schema_formulas(file_id)? {
+            engine.insert_program(key, program);
         }
         Ok(engine)
     }
@@ -6004,6 +6280,16 @@ where
     /// Effective values for a block, nearest scope first. Duplicate conflicts are returned
     /// with no value and do not fall through to a parent.
     pub fn effective_properties(&self, block_id: &str) -> Result<Vec<EffectiveProperty>> {
+        self.resolve_block_properties(block_id, false)
+    }
+
+    /// `local_only` answers what the block itself holds for combining fields (D103), since
+    /// item edits must index that list and not the combined one.
+    fn resolve_block_properties(
+        &self,
+        block_id: &str,
+        local_only: bool,
+    ) -> Result<Vec<EffectiveProperty>> {
         let target: Option<(i64, String)> = self
             .conn
             .query_row(
@@ -6068,9 +6354,10 @@ where
                     .as_deref()
                     .and_then(|value| value.parse::<bool>().ok())
                     .map(Value::Bool),
-                PropertyType::List | PropertyType::Link => json
+                PropertyType::List | PropertyType::Link | PropertyType::Enum => json
                     .as_deref()
-                    .and_then(|value| serde_json::from_str(value).ok()),
+                    .and_then(|value| serde_json::from_str(value).ok())
+                    .or_else(|| text.map(Value::String)),
                 _ => text.map(Value::String),
             }
             .unwrap_or(Value::Null);
@@ -6188,12 +6475,25 @@ where
                 schema.field_sources.insert(key, source);
             }
         }
-        Ok(resolve_effective_properties(
-            Some(&canonical_id),
-            &parents,
-            &properties,
-            &schema,
-        ))
+        if local_only {
+            parents.clear();
+            schema
+                .fields
+                .retain(|_, field| !matches!(field.merge.as_str(), "override" | "nearest"));
+            properties.retain(|property| {
+                property.block_id.as_deref() == Some(canonical_id.as_str())
+                    && schema
+                        .fields
+                        .keys()
+                        .any(|key| key.eq_ignore_ascii_case(&property.key))
+            });
+        }
+        let mut resolved =
+            resolve_effective_properties(Some(&canonical_id), &parents, &properties, &schema);
+        if local_only {
+            resolved.retain(|property| property.origin != PropertyOrigin::Default);
+        }
+        Ok(resolved)
     }
 
     /// The schema fields and effective values for one selected note scope. With no explicit
@@ -6420,7 +6720,15 @@ where
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
 
+        let local = match &target {
+            crate::metadata::PropertyTarget::File => Vec::new(),
+            crate::metadata::PropertyTarget::Block(block_id) => {
+                self.resolve_block_properties(block_id, true)?
+            }
+        };
+
         Ok(crate::metadata::PropertyInspector {
+            local,
             revision,
             target,
             breadcrumb,
@@ -6479,7 +6787,7 @@ where
             today: today.to_string(),
             note: None,
         };
-        let mut nearest_stack = HashSet::new();
+        let mut guard = EvalGuard::default();
         self.add_derived_properties(
             vault,
             file_id,
@@ -6493,7 +6801,7 @@ where
                 registry: &derivations,
                 request: &request,
                 metrics: &metrics,
-                nearest_stack: &mut nearest_stack,
+                guard: &mut guard,
                 exclude_shape_diagnostics: false,
                 known_properties: known_rule_properties.as_ref(),
             },
@@ -6511,7 +6819,7 @@ where
             let mut root_properties = self.note_properties(file_id)?;
             self.add_virtual_relation_properties(path, &metrics.relations, &mut root_properties);
             self.add_relation_diagnostics(path, &metrics.relations, &mut root_properties);
-            let mut transition_nearest_stack = HashSet::new();
+            let mut transition_guard = EvalGuard::default();
             self.add_derived_properties(
                 vault,
                 file_id,
@@ -6522,7 +6830,7 @@ where
                     registry: &derivations,
                     request: &request,
                     metrics: &metrics,
-                    nearest_stack: &mut transition_nearest_stack,
+                    guard: &mut transition_guard,
                     exclude_shape_diagnostics: false,
                     known_properties: known_rule_properties.as_ref(),
                 },
@@ -6531,19 +6839,11 @@ where
                 registry: &derivations,
                 request: &request,
                 metrics: &metrics,
-                nearest_stack: &mut transition_nearest_stack,
+                guard: &mut transition_guard,
                 exclude_shape_diagnostics: false,
                 known_properties: known_rule_properties.as_ref(),
             };
-            let mut transition_data = self.formula_data(
-                vault,
-                file_id,
-                path,
-                None,
-                &root_properties,
-                &mut transition_context,
-            )?;
-            let nearest_references = transition_declarations
+            let roots = transition_declarations
                 .iter()
                 .flat_map(|(_, transition)| {
                     transition
@@ -6552,15 +6852,16 @@ where
                         .into_iter()
                         .flatten()
                         .filter_map(|edge| edge.get("guard").and_then(Value::as_str))
-                        .filter_map(|guard| crate::formula::FormulaProgram::compile(guard).ok())
-                        .flat_map(|program| program.relation_references().nearest_properties)
+                        .filter_map(|guard| FormulaProgram::compile(guard).ok())
                 })
-                .collect::<BTreeSet<_>>();
-            self.populate_nearest(
+                .collect::<Vec<_>>();
+            let transition_data = self.formula_data(
                 vault,
+                file_id,
                 path,
-                &nearest_references,
-                &mut transition_data,
+                None,
+                &root_properties,
+                &roots,
                 &mut transition_context,
             )?;
             let mut guard_engine = FormulaEngine::default();
@@ -6660,7 +6961,7 @@ where
         };
         let derivations = crate::derivations::DerivationRegistry::load(vault.root());
         let known_rule_properties = self.known_rule_properties(vault, &derivations)?;
-        let mut nearest_stack = HashSet::new();
+        let mut guard = EvalGuard::default();
         self.add_derived_properties(
             vault,
             file_id,
@@ -6671,7 +6972,7 @@ where
                 registry: &derivations,
                 request: &request,
                 metrics: &metrics,
-                nearest_stack: &mut nearest_stack,
+                guard: &mut guard,
                 exclude_shape_diagnostics: false,
                 known_properties: known_rule_properties.as_ref(),
             },
@@ -7372,6 +7673,19 @@ fn relation_tree_reachable(
     reached
 }
 
+/// Whether a row passes a view's `where`. A filter stopped by the scan limit is an error:
+/// dropping the row would show a partial view as if it were complete.
+fn view_source_verdict(result: &crate::formula::FormulaResult, note: &str) -> Result<bool> {
+    if result.value == FormulaValue::Null
+        && result.diagnostics.iter().any(|d| d.code == "scan_limit")
+    {
+        return Err(Error::InvalidQuery(format!(
+            "this view's `where` exceeds the 10,000 candidate limit on '{note}', so no rows are shown"
+        )));
+    }
+    Ok(result.value == FormulaValue::Bool(true))
+}
+
 fn saved_view_field_value(row: &QueryRow, field: &str) -> Option<Value> {
     row.properties
         .iter()
@@ -7400,6 +7714,28 @@ fn saved_view_spec_field_value(
                 row.modified.map(|modified| Value::Number(modified.into()))
             }
         },
+    }
+}
+
+fn formula_properties(properties: &[EffectiveProperty]) -> BTreeMap<String, FormulaValue> {
+    properties
+        .iter()
+        .map(|property| {
+            let value = property.value.as_ref().map(FormulaValue::from_json);
+            (property.key.clone(), value.unwrap_or(FormulaValue::Null))
+        })
+        .collect()
+}
+
+/// A formula fills a missing value or a schema default; anything asserted wins.
+fn merge_formula_property(properties: &mut Vec<EffectiveProperty>, formula: EffectiveProperty) {
+    match properties
+        .iter_mut()
+        .find(|property| property.key.eq_ignore_ascii_case(&formula.key))
+    {
+        Some(existing) if existing.origin == PropertyOrigin::Default => *existing = formula,
+        Some(_) => {}
+        None => properties.push(formula),
     }
 }
 
@@ -8391,6 +8727,7 @@ mod tests {
                     page_size: 1,
                     today: "2026-12-07".into(),
                     view: None,
+                    overrides: None,
                 },
             )
             .unwrap();
@@ -8410,6 +8747,7 @@ mod tests {
                     page_size: 1,
                     today: "2026-12-07".into(),
                     view: None,
+                    overrides: None,
                 },
             )
             .unwrap();
@@ -8441,6 +8779,7 @@ mod tests {
                     page_size: 10,
                     today: "2026-12-07".into(),
                     view: None,
+                    overrides: None,
                 },
             )
             .unwrap();
@@ -8522,6 +8861,7 @@ mod tests {
             page_size: 10,
             today: "2026-12-09".into(),
             view: Some(view),
+            overrides: None,
         };
         let reader = index.reader().unwrap();
         let table = reader
@@ -8690,6 +9030,7 @@ mod tests {
                     page_size: 10,
                     today: "2026-12-07".into(),
                     view: None,
+                    overrides: None,
                 },
             )
             .unwrap();
@@ -8720,6 +9061,7 @@ mod tests {
                     page_size: 1,
                     today: "2026-12-07".into(),
                     view: None,
+                    overrides: None,
                 },
             )
             .unwrap();
@@ -8739,6 +9081,7 @@ mod tests {
                     page_size: 1,
                     today: "2026-12-07".into(),
                     view: None,
+                    overrides: None,
                 },
             )
             .unwrap();
@@ -10222,6 +10565,129 @@ mod tests {
     }
 
     #[test]
+    fn non_string_enum_values_keep_their_type() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/entry.schema.json"),
+            r#"{"$id":"entry","x-notes":{"match":[{"folder":"**"}]},"properties":{
+              "rank":{"type":"integer","enum":[1,2]},"flag":{"type":"boolean","enum":[true]}}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Alpha.md"),
+            "---\nrank: 2\nflag: true\n---\nEntry.\n",
+        )
+        .unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+
+        let inspector = index
+            .reader()
+            .unwrap()
+            .property_inspector("Alpha.md", None, None)
+            .unwrap();
+        for (key, expected) in [("rank", Value::from(2)), ("flag", Value::from(true))] {
+            let property = inspector.properties.iter().find(|p| p.key == key).unwrap();
+            assert_eq!(property.value, Some(expected));
+            assert!(
+                property.diagnostics.is_empty(),
+                "{:?}",
+                property.diagnostics
+            );
+        }
+    }
+
+    #[test]
+    fn inspector_reports_the_local_value_of_a_combining_field() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/entry.schema.json"),
+            r#"{"$id":"entry","x-notes":{"match":[{"folder":"**"}]},"properties":{
+              "group":{"type":"array","x-notes":{"merge":"union"}}}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Alpha.md"),
+            "---\ngroup: [Alpha]\n---\n\n## Entry\ngroup:: [Beta]\n",
+        )
+        .unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+
+        let inspector = index
+            .reader()
+            .unwrap()
+            .property_inspector("Alpha.md", Some(5), None)
+            .unwrap();
+        let value = |list: &[EffectiveProperty]| {
+            list.iter()
+                .find(|p| p.key == "group")
+                .and_then(|p| p.value.clone())
+        };
+        assert_eq!(
+            value(&inspector.properties),
+            Some(serde_json::json!(["Beta", "Alpha"]))
+        );
+        assert_eq!(value(&inspector.local), Some(serde_json::json!(["Beta"])));
+    }
+
+    #[test]
+    fn an_unknown_merge_mode_falls_back_to_override_with_a_diagnostic() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/entry.schema.json"),
+            r#"{"$id":"entry","x-notes":{"match":[{"folder":"**"}]},"properties":{
+              "group":{"type":"array","x-notes":{"merge":"Union"}},
+              "owner":{"type":"string","x-notes":{"merge":1}}}}"#,
+        )
+        .unwrap();
+        fs::write(dir.path().join("Alpha.md"), "Entry.\n").unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+
+        let inspector = index
+            .reader()
+            .unwrap()
+            .property_inspector("Alpha.md", None, None)
+            .unwrap();
+        let mut keys = inspector
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == "unknown_merge_mode")
+            .filter_map(|d| d.key.as_deref())
+            .collect::<Vec<_>>();
+        keys.sort();
+        assert_eq!(keys, ["group", "owner"]);
+    }
+
+    #[test]
+    fn a_two_store_conflict_does_not_spread_to_other_scopes() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "## Entry\nstatus:: open\n").unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        let local = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(dir.path(), &local.path().join("device.json")).unwrap();
+        catalog
+            .set_app_property("Alpha.md", "status", Value::from("done"), &[])
+            .unwrap();
+        index.sync_with_catalog(&vault, &catalog).unwrap();
+
+        let count = |sql: &str| -> i64 { index.conn.query_row(sql, [], |row| row.get(0)).unwrap() };
+        assert_eq!(
+            count("SELECT count(*) FROM properties WHERE key='status'"),
+            2
+        );
+        assert_eq!(count("SELECT count(*) FROM properties WHERE conflict=1"), 0);
+    }
+
+    #[test]
     fn derivation_rules_are_read_only_ordered_and_conflicting_rules_are_disabled_per_key() {
         let dir = tempfile::tempdir().unwrap();
         let rules_dir = dir.path().join(".notes-app/rules");
@@ -10762,5 +11228,453 @@ mod tests {
                 .map(|location| location.path),
             Some("B.md".into())
         );
+    }
+
+    fn audit_vault(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, contents) in files {
+            let path = dir.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, contents).unwrap();
+        }
+        dir
+    }
+
+    fn audit_query(dir: &tempfile::TempDir, vault: &Vault, formulas: &[&str]) -> QueryPage {
+        let (_index_dir, mut index) = index_for(dir);
+        index.sync(vault).unwrap();
+        index
+            .reader()
+            .unwrap()
+            .query(
+                vault,
+                &QueryRequest {
+                    scope: QueryScope::Notes,
+                    filters: Vec::new(),
+                    formula_ids: formulas.iter().map(|id| id.to_string()).collect(),
+                    cursor: None,
+                    page_size: 100,
+                    today: "2026-12-12".into(),
+                    note: None,
+                },
+            )
+            .unwrap()
+    }
+
+    fn audit_row<'a>(page: &'a QueryPage, note: &str) -> &'a QueryRow {
+        page.rows.iter().find(|row| row.note == note).unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_note_that_is_not_indexed_nulls_the_rollup_instead_of_failing_the_query() {
+        let dir = audit_vault(&[
+            (
+                ".notes-app/schemas/fixture.schema.json",
+                r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{
+                  "relation_a":{"type":"string","x-notes":{"kind":"link"}},
+                  "ready":{"type":"number","x-notes":{"formula":"count(outgoing(\"relation_a\") where true)"}}
+                }}"#,
+            ),
+            (".notes-app/predicates.json", r#"{"relation_a":{}}"#),
+            ("Alpha.md", "---\nrelation_a: \"[[Evicted]]\"\n---\n"),
+            ("Evicted.md", "evicted\n"),
+        ]);
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(
+            dir.path().join("Evicted.md"),
+            fs::Permissions::from_mode(0o000),
+        )
+        .unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let page = audit_query(&dir, &vault, &["ready"]);
+        let cell = &audit_row(&page, "Alpha.md").formulas["ready"];
+        assert_eq!(cell.value, FormulaValue::Null);
+        assert_eq!(cell.diagnostics[0].code, "candidate_unavailable");
+    }
+
+    fn audit_view(dir: &tempfile::TempDir, id: &str) -> Result<crate::views::SavedViewResult> {
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(dir);
+        index.sync(&vault).unwrap();
+        index.reader().unwrap().run_saved_view(
+            &vault,
+            &crate::views::SavedViewRequest {
+                id: id.into(),
+                focused_note: None,
+                cursor: None,
+                page_size: 100,
+                today: "2026-12-12".into(),
+                view: None,
+                overrides: None,
+            },
+        )
+    }
+
+    #[test]
+    fn a_view_where_reads_formula_fields_and_nearest() {
+        let dir = audit_vault(&[
+            (
+                ".notes-app/schemas/fixture.schema.json",
+                r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{
+                  "relation_a":{"type":"string","x-notes":{"kind":"link"}},
+                  "base":{"type":"number"},
+                  "double":{"type":"number","x-notes":{"formula":"property(\"base\") * 2"}}
+                }}"#,
+            ),
+            (
+                ".notes-app/predicates.json",
+                r#"{"relation_a":{"transitive":true}}"#,
+            ),
+            (
+                ".notes-app/views/formula.json",
+                r#"{"id":"formula","name":"F","kind":"list","source":{"where":"property(\"double\") == 4"}}"#,
+            ),
+            (
+                ".notes-app/views/near.json",
+                r#"{"id":"near","name":"N","kind":"list","source":{"where":"nearest(\"relation_a\", \"base\") == 2"}}"#,
+            ),
+            ("Alpha.md", "---\nbase: 2\n---\n"),
+            ("Bravo.md", "---\nrelation_a: \"[[Alpha]]\"\n---\n"),
+        ]);
+        let notes = |id: &str| {
+            audit_view(&dir, id)
+                .unwrap()
+                .page
+                .rows
+                .into_iter()
+                .map(|row| row.note)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(notes("formula"), ["Alpha.md"]);
+        assert_eq!(notes("near"), ["Bravo.md"]);
+    }
+
+    #[test]
+    fn a_view_where_that_hits_the_scan_limit_reports_it_instead_of_dropping_rows() {
+        let mut engine = FormulaEngine::default();
+        engine
+            .insert("where", "count(structural_children where true) > 0")
+            .unwrap();
+        let mut data = FormulaData::default();
+        data.collections.structural_children = vec![FormulaCandidate::default(); 10_001];
+        let result = engine.evaluate("where", &data).unwrap();
+        let error = view_source_verdict(&result, "Alpha.md")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("10,000") && error.contains("Alpha.md"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn collection_filters_read_each_candidates_own_effective_values() {
+        let count = |key: &str, filter: &str| {
+            format!(
+                r#""{key}":{{"type":"number","x-notes":{{"formula":"count(outgoing(\"relation_a\") where {filter})"}}}}"#
+            )
+        };
+        let owner = format!(
+            r#"{{"$id":"owner","x-notes":{{"match":[{{"folder":"one/**"}}]}},"properties":{{
+              "relation_a":{{"type":"array","items":{{"type":"string","x-notes":{{"kind":"link"}}}}}},
+              "double":{{"type":"number","x-notes":{{"formula":"property(\"base\") * 2"}}}},
+              {},{},{},{},{},{},
+              "parents":{{"type":"number","x-notes":{{"formula":"count(structural_children where structural_child_count > 0)"}}}}
+            }}}}"#,
+            count("other_formula", r#"property(\"double\") == 20"#),
+            count("derived", r#"property(\"flag\") == \"on\""#),
+            count("virtual", r#"not is_empty(property(\"inverse_a\"))"#),
+            count("metric", "backlink_count > 0"),
+            count(
+                "nested",
+                r#"count(outgoing(\"relation_a\") where property(\"base\") == 3) == 1"#
+            ),
+            count("loop", r#"property(\"loop\") > 0"#),
+        );
+        let target = format!(
+            r#"{{"$id":"target","x-notes":{{"match":[{{"folder":"two/**"}}]}},"properties":{{
+              "relation_a":{{"type":"array","items":{{"type":"string","x-notes":{{"kind":"link"}}}}}},
+              "double":{{"type":"number","x-notes":{{"formula":"property(\"base\") * 10"}}}},
+              {}
+            }}}}"#,
+            count("loop", r#"property(\"loop\") > 0"#),
+        );
+        let dir = audit_vault(&[
+            (".notes-app/schemas/owner.schema.json", &owner),
+            (".notes-app/schemas/target.schema.json", &target),
+            (
+                ".notes-app/predicates.json",
+                r#"{"relation_a":{"inverse":"inverse_a"}}"#,
+            ),
+            (
+                ".notes-app/rules/derive.toml",
+                "[[derive]]\nid='flag'\nwhen='property(\"base\") == 2'\nset={flag='on'}\n",
+            ),
+            (
+                "one/Alpha.md",
+                "---\nrelation_a: [\"[[two/Bravo]]\"]\n---\n\n## Heading\n\ntext\n",
+            ),
+            (
+                "two/Bravo.md",
+                "---\nbase: 2\nrelation_a: [\"[[two/Charlie]]\"]\n---\n[[two/Charlie]]\n",
+            ),
+            (
+                "two/Charlie.md",
+                "---\nbase: 3\nrelation_a: [\"[[two/Bravo]]\"]\n---\n[[two/Bravo]]\n",
+            ),
+        ]);
+        let vault = Vault::open(dir.path()).unwrap();
+        let page = audit_query(
+            &dir,
+            &vault,
+            &[
+                "other_formula",
+                "derived",
+                "virtual",
+                "metric",
+                "nested",
+                "parents",
+                "loop",
+            ],
+        );
+        let alpha = audit_row(&page, "one/Alpha.md");
+        for key in [
+            "other_formula",
+            "derived",
+            "virtual",
+            "metric",
+            "nested",
+            "parents",
+        ] {
+            assert_eq!(
+                alpha.formulas[key].value,
+                FormulaValue::Number(1.0),
+                "{key}: {:?}",
+                alpha.formulas[key].diagnostics
+            );
+        }
+        // Bravo and Charlie roll each other up, so the cell is null and says why.
+        let cycle = &alpha.formulas["loop"];
+        assert_eq!(cycle.value, FormulaValue::Null);
+        assert_eq!(cycle.diagnostics[0].code, "formula_cycle");
+    }
+
+    #[test]
+    fn candidate_rollups_stop_at_the_depth_limit_and_in_dense_cycles() {
+        let schema = r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{
+          "relation_a":{"type":"array","items":{"type":"string","x-notes":{"kind":"link"}}},
+          "sum":{"type":"number","x-notes":{"formula":"count(outgoing(\"relation_a\") where property(\"sum\") >= 0)"}}
+        }}"#;
+        let note = |targets: &[String]| format!("---\nrelation_a: [{}]\n---\n", targets.join(", "));
+        let mut files = vec![
+            (
+                ".notes-app/schemas/fixture.schema.json".to_string(),
+                schema.to_string(),
+            ),
+            (
+                ".notes-app/predicates.json".to_string(),
+                r#"{"relation_a":{}}"#.to_string(),
+            ),
+        ];
+        // A chain longer than the depth limit, and notes that all link to each other.
+        for at in 0..30 {
+            let next: Vec<String> = (at < 29)
+                .then(|| format!("\"[[chain{:02}]]\"", at + 1))
+                .into_iter()
+                .collect();
+            files.push((format!("chain{at:02}.md"), note(&next)));
+        }
+        for at in 0..12 {
+            let others: Vec<String> = (0..12)
+                .filter(|other| *other != at)
+                .map(|other| format!("\"[[dense{other:02}]]\""))
+                .collect();
+            files.push((format!("dense{at:02}.md"), note(&others)));
+        }
+        let files = files
+            .iter()
+            .map(|(path, body)| (path.as_str(), body.as_str()))
+            .collect::<Vec<_>>();
+        let dir = audit_vault(&files);
+        let vault = Vault::open(dir.path()).unwrap();
+        let page = audit_query(&dir, &vault, &["sum"]);
+        let cell = |note: &str| &audit_row(&page, note).formulas["sum"];
+        assert_eq!(cell("chain29.md").value, FormulaValue::Number(0.0));
+        assert_eq!(cell("chain20.md").value, FormulaValue::Number(1.0));
+        assert_eq!(cell("chain00.md").value, FormulaValue::Null);
+        assert_eq!(cell("chain00.md").diagnostics[0].code, "formula_depth");
+        assert_eq!(cell("dense00.md").value, FormulaValue::Null);
+        assert_eq!(cell("dense00.md").diagnostics[0].code, "formula_cycle");
+    }
+
+    #[test]
+    fn info_diagnostics_neither_warn_nor_stop_rules_and_derivations() {
+        let dir = audit_vault(&[
+            (
+                ".notes-app/rules/rules.toml",
+                "[[style]]\nid='idle'\nwhen='coalesce(task_progress, 0) == 0'\ntarget='block'\nset={accent='red'}\n\n\
+                 [[derive]]\nid='done'\nwhen='task_progress == 1'\nset={state='done'}\n",
+            ),
+            ("Alpha.md", "No tasks.\n"),
+        ]);
+        let vault = Vault::open(dir.path()).unwrap();
+        let page = audit_query(&dir, &vault, &[]);
+        let row = audit_row(&page, "Alpha.md");
+        let rules = row.rules.as_ref().unwrap();
+        assert!(rules.diagnostics.is_empty(), "{:?}", rules.diagnostics);
+        assert_eq!(rules.styles.len(), 1);
+        assert!(
+            !row.properties
+                .iter()
+                .any(|property| property.key == "state"),
+            "{:?}",
+            row.properties
+        );
+    }
+
+    #[test]
+    fn rules_and_derivations_know_inverse_and_mirror_keys() {
+        let dir = audit_vault(&[
+            (
+                ".notes-app/schemas/fixture.schema.json",
+                r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{
+                  "relation_a":{"type":"string","x-notes":{"kind":"link"}},
+                  "relation_b":{"type":"string","x-notes":{"kind":"link","mirror":"mirror_b"}}
+                }}"#,
+            ),
+            (
+                ".notes-app/predicates.json",
+                r#"{"relation_a":{"inverse":"inverse_a"},"relation_c":{"inverse":"inverse_c"}}"#,
+            ),
+            (
+                ".notes-app/rules/rules.toml",
+                "[[style]]\nid='held'\nwhen='not is_empty(property(\"inverse_a\")) or not is_empty(property(\"inverse_c\"))'\ntarget='block'\nset={accent='red'}\n\n\
+                 [[derive]]\nid='mirrored'\nwhen='not is_empty(property(\"mirror_b\")) or not is_empty(property(\"inverse_c\"))'\nset={state='held'}\n",
+            ),
+            ("Alpha.md", "Alpha.\n"),
+            (
+                "Bravo.md",
+                "---\nrelation_a: \"[[Alpha]]\"\nrelation_b: \"[[Alpha]]\"\n---\n",
+            ),
+        ]);
+        let vault = Vault::open(dir.path()).unwrap();
+        let page = audit_query(&dir, &vault, &[]);
+        let row = audit_row(&page, "Alpha.md");
+        let rules = row.rules.as_ref().unwrap();
+        assert!(rules.diagnostics.is_empty(), "{:?}", rules.diagnostics);
+        assert_eq!(rules.styles.len(), 1);
+        assert!(
+            row.properties
+                .iter()
+                .any(|property| property.key == "state" && property.value.is_some()),
+            "{:?}",
+            row.properties
+        );
+    }
+
+    #[test]
+    fn column_overrides_apply_to_a_saved_view_and_keep_its_own_fields_as_defaults() {
+        let dir = audit_vault(&[
+            (
+                ".notes-app/views/kept.json",
+                r#"{"id":"kept","name":"K","kind":"table","source":{"where":"property(\"rank\") == 1"},"fields":["rank"]}"#,
+            ),
+            ("Alpha.md", "---\nrank: 1\n---\n"),
+            ("Bravo.md", "---\nrank: 2\n---\n"),
+        ]);
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+        let name = crate::views::SavedViewField::File {
+            file: crate::views::IntrinsicFileField::Name,
+        };
+        let result = index
+            .reader()
+            .unwrap()
+            .run_saved_view(
+                &vault,
+                &crate::views::SavedViewRequest {
+                    id: "kept".into(),
+                    focused_note: None,
+                    cursor: None,
+                    page_size: 10,
+                    today: "2026-12-13".into(),
+                    view: None,
+                    overrides: Some(crate::views::SavedViewOverrides {
+                        fields: vec![name.clone()],
+                        sort: Vec::new(),
+                    }),
+                },
+            )
+            .unwrap();
+        assert_eq!(result.fields, [name]);
+        assert_eq!(
+            result.default_fields,
+            [crate::views::SavedViewField::Property("rank".into())]
+        );
+        assert_eq!(result.page.rows.len(), 1);
+    }
+
+    #[test]
+    fn in_degree_counts_written_edges_and_not_their_inverse_projection() {
+        let dir = audit_vault(&[
+            (
+                ".notes-app/schemas/fixture.schema.json",
+                r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{
+                  "relation_a":{"type":"string","x-notes":{"kind":"link"}},
+                  "relation_b":{"type":"string","x-notes":{"kind":"link"}},
+                  "degree":{"type":"number","x-notes":{"formula":"in_degree"}}
+                }}"#,
+            ),
+            (
+                ".notes-app/predicates.json",
+                r#"{"relation_a":{"inverse":"inverse_a"},"relation_b":{"symmetric":true}}"#,
+            ),
+            ("Alpha.md", "---\nrelation_a: \"[[Bravo]]\"\n---\n"),
+            ("Bravo.md", "Bravo.\n"),
+            ("Charlie.md", "---\nrelation_b: \"[[Delta]]\"\n---\n"),
+            ("Delta.md", "Delta.\n"),
+        ]);
+        let vault = Vault::open(dir.path()).unwrap();
+        let page = audit_query(&dir, &vault, &["degree"]);
+        for (note, degree) in [
+            ("Alpha.md", 0.0),
+            ("Bravo.md", 1.0),
+            // A symmetric edge still counts at both ends.
+            ("Charlie.md", 1.0),
+            ("Delta.md", 1.0),
+        ] {
+            assert_eq!(
+                audit_row(&page, note).formulas["degree"].value,
+                FormulaValue::Number(degree),
+                "{note}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_derivation_on_a_mirrored_key_keeps_the_mirror_instead_of_conflicting() {
+        let dir = audit_vault(&[
+            (
+                ".notes-app/predicates.json",
+                r#"{"relation_a":{"inverse":"inverse_a"}}"#,
+            ),
+            (
+                ".notes-app/rules/rules.toml",
+                "[[derive]]\nid='one'\nwhen='true'\nset={inverse_a='by_rule'}\n",
+            ),
+            ("Alpha.md", "Alpha.\n"),
+            ("Bravo.md", "---\nrelation_a: \"[[Alpha]]\"\n---\n"),
+        ]);
+        let vault = Vault::open(dir.path()).unwrap();
+        let page = audit_query(&dir, &vault, &[]);
+        let property = audit_row(&page, "Alpha.md")
+            .properties
+            .iter()
+            .find(|property| property.key == "inverse_a")
+            .unwrap();
+        assert!(!property.conflicted, "{:?}", property.diagnostics);
+        assert_eq!(property.value, Some(serde_json::json!(["[[Bravo]]"])));
     }
 }

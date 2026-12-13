@@ -117,9 +117,11 @@ describe("layout registry refresh", () => {
     await openFolder("/vaults/Alpha");
     expect(state.layoutRegistry).toEqual(first);
 
+    const problemsVersion = state.problemsVersion;
     await handleVaultEvent({ type: "layouts_changed" });
     expect(host.layoutsList).toHaveBeenCalledTimes(2);
     expect(state.layoutRegistry).toEqual(second);
+    expect(state.problemsVersion).toBeGreaterThan(problemsVersion);
   });
 
   it("ignores a delayed layout read from a vault that is no longer open", async () => {

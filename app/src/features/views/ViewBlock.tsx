@@ -4,14 +4,14 @@
 // mirror, a hover preview) show a capped, read-only list and say how many rows are left.
 // The Markdown is never changed. A header sort lasts for the session and is never written.
 
-import { createSignal, For, Match, onCleanup, Show, Switch } from "solid-js";
+import { createEffect, createSignal, For, Match, on, onCleanup, Show, Switch } from "solid-js";
 import { render } from "solid-js/web";
 import type {
   QueryRow, SavedViewDocument, SavedViewEdge, SavedViewField, SavedViewSort, SavedViewSpec,
   ViewBlockDiagnostic, ViewBlockResult,
 } from "../../host";
 import { errorText } from "../../host";
-import { openNote } from "../../state/vault";
+import { openNote, state as vault } from "../../state/vault";
 import { QueryList } from "./QueryList";
 import { ruleStyleVariables } from "../rules";
 import { QueryTable } from "./QueryTable";
@@ -125,11 +125,29 @@ export function ViewBlock(props: ViewBlockProps) {
     };
   }
 
+  /** The first page, then as many more as `rows` needs. */
+  async function read(rows: number): Promise<Ready | BlockState> {
+    let next = accept(await props.load(null, sort()));
+    while (next.status === "ready" && next.rows.length < rows && next.nextCursor !== null) {
+      const page = accept(await props.load(next.nextCursor, sort()));
+      if (page.status !== "ready") return page;
+      next = {
+        ...next,
+        rows: [...next.rows, ...page.rows],
+        edges: mergeEdges(next.edges, page.edges),
+        nextCursor: page.nextCursor,
+      };
+    }
+    return next;
+  }
+
   function load() {
     const current = ++generation;
-    void props.load(null, sort()).then(
-      (result) => {
-        if (current === generation) set(accept(result));
+    const drawn = state();
+    void read(drawn.status === "ready" ? drawn.rows.length : 0).then(
+      (next) => {
+        // An unchanged result is not redrawn: that would lose the scroll position.
+        if (current === generation && JSON.stringify(next) !== JSON.stringify(state())) set(next);
       },
       (error: unknown) => {
         if (current === generation) set({ status: "message", alert: true, text: `This view could not be loaded: ${errorText(error)}` });
@@ -137,6 +155,8 @@ export function ViewBlock(props: ViewBlockProps) {
     );
   }
   load();
+  // An index pass can change any row.
+  createEffect(on(() => vault.indexVersion, load, { defer: true }));
 
   async function loadMore(current: Ready) {
     if (current.nextCursor === null || current.loadingMore) return;

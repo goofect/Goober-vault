@@ -10,9 +10,9 @@ use crate::{Error, Result};
 
 const MAX_BYTES: usize = 4096;
 const MAX_NODES: usize = 128;
-const MAX_DEPTH: usize = 16;
+pub(crate) const MAX_DEPTH: usize = 16;
 const MAX_FILTERS: usize = 4;
-const MAX_CELL_SCAN: usize = 10_000;
+pub(crate) const MAX_CELL_SCAN: usize = 10_000;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
@@ -66,6 +66,19 @@ pub struct FormulaCandidate {
     pub metrics: BTreeMap<String, FormulaValue>,
     pub collections: FormulaCollections,
     pub task_complete: Option<bool>,
+    /// Why this candidate cannot be evaluated. A filter that meets one is null with this
+    /// diagnostic, never a count over the rest.
+    pub blocked: Option<FormulaDiagnostic>,
+    /// The same for single keys: only a filter that reads one is null.
+    pub failed: BTreeMap<String, FormulaDiagnostic>,
+}
+
+/// Diagnostics that leave a value unknown, so a rollup over it would be partial.
+pub(crate) fn stops_rollup(code: &str) -> bool {
+    matches!(
+        code,
+        "cycle" | "formula_cycle" | "scan_limit" | "candidate_unavailable" | "formula_depth"
+    )
 }
 
 #[derive(Debug, Clone, Default)]
@@ -80,6 +93,24 @@ pub struct FormulaCollections {
     pub descendants: BTreeMap<String, Vec<FormulaCandidate>>,
     pub related: BTreeMap<String, Vec<FormulaCandidate>>,
     pub nearest: BTreeMap<(String, String), FormulaNearest>,
+}
+
+impl FormulaCollections {
+    pub(crate) fn candidates_mut(
+        &mut self,
+        collection: &Collection,
+    ) -> Option<&mut Vec<FormulaCandidate>> {
+        match collection {
+            Collection::StructuralChildren => Some(&mut self.structural_children),
+            Collection::RelationalChildren => self.relational_children.as_mut(),
+            Collection::Tasks => Some(&mut self.tasks),
+            Collection::Incoming(name) => self.incoming.get_mut(name),
+            Collection::Outgoing(name) => self.outgoing.get_mut(name),
+            Collection::Ancestors(name) => self.ancestors.get_mut(name),
+            Collection::Descendants(name) => self.descendants.get_mut(name),
+            Collection::Related(name) => self.related.get_mut(name),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -134,7 +165,7 @@ enum CollectionOperation {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Collection {
+pub(crate) enum Collection {
     StructuralChildren,
     RelationalChildren,
     Tasks,
@@ -755,6 +786,54 @@ impl FormulaProgram {
         properties
     }
 
+    /// The outermost collection filters: each collection and its `where`.
+    pub(crate) fn collection_filters(&self) -> Vec<(Collection, FormulaProgram)> {
+        fn walk(expression: &Expr, filters: &mut Vec<(Collection, FormulaProgram)>) {
+            match expression {
+                Expr::Unary { rhs, .. } => walk(rhs, filters),
+                Expr::Binary { lhs, rhs, .. } => {
+                    walk(lhs, filters);
+                    walk(rhs, filters);
+                }
+                Expr::Call { args, .. } => args.iter().for_each(|arg| walk(arg, filters)),
+                Expr::Quantifier {
+                    collection,
+                    predicate,
+                    ..
+                } => filters.push((
+                    collection.clone(),
+                    FormulaProgram {
+                        ast: (**predicate).clone(),
+                    },
+                )),
+                Expr::Literal(_) | Expr::Property(_) | Expr::Name(_) => {}
+            }
+        }
+        let mut filters = Vec::new();
+        walk(&self.ast, &mut filters);
+        filters
+    }
+
+    /// True when the program reads more of an entity than its properties: a metric, a
+    /// collection, or `nearest`.
+    pub(crate) fn needs_entity_data(&self) -> bool {
+        fn walk(expression: &Expr) -> bool {
+            match expression {
+                Expr::Name(_) | Expr::Quantifier { .. } => true,
+                Expr::Call { name, args } => {
+                    matches!(
+                        name.as_str(),
+                        "incoming_count" | "outgoing_count" | "nearest"
+                    ) || args.iter().any(walk)
+                }
+                Expr::Unary { rhs, .. } => walk(rhs),
+                Expr::Binary { lhs, rhs, .. } => walk(lhs) || walk(rhs),
+                Expr::Literal(_) | Expr::Property(_) => false,
+            }
+        }
+        walk(&self.ast)
+    }
+
     /// Declared predicates and schema-bound collections referenced by this formula.
     pub fn relation_references(&self) -> FormulaRelationReferences {
         let mut references = FormulaRelationReferences::default();
@@ -1019,7 +1098,12 @@ impl EvalState<'_> {
         collections: &FormulaCollections,
         depth: usize,
     ) -> FormulaValue {
-        let Some(program) = self.engine.programs.get(key) else {
+        // The engine holds the current entity's formulas. A candidate's properties already
+        // carry the values of its own.
+        let program = (entity == self.data.entity_id)
+            .then(|| self.engine.programs.get(key))
+            .flatten();
+        let Some(program) = program else {
             return properties.get(key).cloned().unwrap_or(FormulaValue::Null);
         };
         let stack_key = (entity.to_string(), key.to_string());
@@ -1212,14 +1296,34 @@ impl EvalState<'_> {
                 let mut count = 0usize;
                 let mut saw_null = false;
                 for candidate in candidates {
-                    match self.eval(
+                    let problem = candidate.blocked.as_ref().or_else(|| {
+                        if candidate.failed.is_empty() {
+                            return None;
+                        }
+                        let mut read = BTreeSet::new();
+                        collect_property_references(predicate, &mut read);
+                        read.iter().find_map(|key| candidate.failed.get(key))
+                    });
+                    if let Some(diagnostic) = problem {
+                        self.diagnostics.push(diagnostic.clone());
+                        return FormulaValue::Null;
+                    }
+                    let before = self.diagnostics.len();
+                    let outcome = self.eval(
                         predicate,
                         &candidate.entity_id,
                         &candidate.properties,
                         &candidate.metrics,
                         &candidate.collections,
                         depth + 1,
-                    ) {
+                    );
+                    if self.diagnostics[before..]
+                        .iter()
+                        .any(|diagnostic| stops_rollup(&diagnostic.code))
+                    {
+                        return FormulaValue::Null;
+                    }
+                    match outcome {
                         FormulaValue::Bool(true) => match operation {
                             CollectionOperation::Count => count += 1,
                             CollectionOperation::Any => return FormulaValue::Bool(true),
@@ -1272,8 +1376,9 @@ impl EvalState<'_> {
                 FormulaValue::Null
             }
             ("/", FormulaValue::Number(a), FormulaValue::Number(b)) => FormulaValue::Number(a / b),
-            ("==", a, b) => FormulaValue::Bool(a == b),
-            ("!=", a, b) => FormulaValue::Bool(a != b),
+            ("==" | "!=", a, b) if std::mem::discriminant(&a) == std::mem::discriminant(&b) => {
+                FormulaValue::Bool((a == b) == (op == "=="))
+            }
             ("<" | "<=" | ">" | ">=", FormulaValue::Number(a), FormulaValue::Number(b)) => {
                 FormulaValue::Bool(compare(op, a.total_cmp(&b)))
             }
@@ -1729,6 +1834,20 @@ mod tests {
         let limited = engine.evaluate("has_child", &data).unwrap();
         assert_eq!(limited.value, FormulaValue::Null);
         assert_eq!(limited.diagnostics[0].code, "scan_limit");
+    }
+
+    #[test]
+    fn equality_between_different_types_is_null_with_a_type_error() {
+        let mut data = FormulaData::default();
+        data.properties
+            .insert("text".into(), FormulaValue::Text("1".into()));
+        for source in ["property(\"text\") == 1", "property(\"text\") != 1"] {
+            let mut engine = FormulaEngine::default();
+            engine.insert("f", source).unwrap();
+            let result = engine.evaluate("f", &data).unwrap();
+            assert_eq!(result.value, FormulaValue::Null, "{source}");
+            assert_eq!(result.diagnostics[0].code, "type_error", "{source}");
+        }
     }
 
     #[test]

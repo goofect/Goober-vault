@@ -107,6 +107,25 @@ fn exists(path: &Path) -> bool {
 }
 
 #[cfg(unix)]
+fn same_entry(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let id = |p| fs::symlink_metadata(p).map(|m| (m.dev(), m.ino())).ok();
+    id(a).is_some() && id(a) == id(b)
+}
+
+#[cfg(not(unix))]
+fn same_entry(a: &Path, b: &Path) -> bool {
+    matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
+}
+
+/// Whether moving `from` to `to` would replace something. A case-only rename on a
+/// case-insensitive disk finds `from` itself at `to`; anywhere else it is another entry.
+fn occupied(root: &Path, from: &str, to: &str) -> bool {
+    let (a, b) = (root.join(from), root.join(to));
+    exists(&b) && !(from.to_lowercase() == to.to_lowercase() && same_entry(&a, &b))
+}
+
+#[cfg(unix)]
 fn sync_dir(dir: &Path) {
     if let Ok(f) = File::open(dir) {
         let _ = f.sync_all();
@@ -196,8 +215,9 @@ pub fn create_folder(root: &Path, path: &str) -> Result<()> {
 }
 
 /// A free name in `dir` for `name`: itself, or with " 2", " 3"… before the extension.
-fn free_name(dir: &Path, name: &str) -> String {
-    if !exists(&dir.join(name)) {
+fn free_name(dir: &Path, name: &str, claimed: impl Fn(&str) -> bool) -> String {
+    let free = |name: &str| !exists(&dir.join(name)) && !claimed(name);
+    if free(name) {
         return name.to_string();
     }
     let p = Path::new(name);
@@ -211,19 +231,19 @@ fn free_name(dir: &Path, name: &str) -> String {
         .unwrap_or_default();
     (2..)
         .map(|n| format!("{stem} {n}{ext}"))
-        .find(|candidate| !exists(&dir.join(candidate)))
+        .find(|candidate| free(candidate))
         .unwrap()
 }
 
 /// Moves a note, attachment or folder into the vault's `.trash` folder, as Obsidian's
 /// "move to Obsidian trash" does. Links to it are left as they are. Returns its path in
-/// the trash, relative to the vault.
-pub fn trash(vault: &Vault, path: &str) -> Result<String> {
+/// the trash, relative to the vault. A trash path `claimed` by the catalog is not reused.
+pub fn trash(vault: &Vault, path: &str, claimed: impl Fn(&str) -> bool) -> Result<String> {
     let entry = vault.lookup(path)?;
     let root = vault.root();
     let bin = root.join(".trash");
     fs::create_dir_all(&bin).map_err(io_err(&bin))?;
-    let name = free_name(&bin, &entry.name);
+    let name = free_name(&bin, &entry.name, |name| claimed(&format!(".trash/{name}")));
     let from = root.join(&entry.path);
     let to = bin.join(&name);
     fs::rename(&from, &to).map_err(io_err(&from))?;
@@ -364,10 +384,7 @@ fn plan(vault: &Vault, reader: &IndexReader, from: &str, to: &str) -> Result<Jou
     if to == from || to.starts_with(&format!("{from}/")) {
         return Err(invalid(to, "cannot move into itself"));
     }
-    let root = vault.root();
-    // On a case-insensitive disk, "Entry.md" -> "entry.md" finds the note itself at `to`.
-    let case_only = to.to_lowercase() == from.to_lowercase();
-    if exists(&root.join(to)) && !case_only {
+    if occupied(vault.root(), from, to) {
         return Err(Error::AlreadyExists(to.to_string()));
     }
 
@@ -589,17 +606,28 @@ pub fn recover(root: &Path, journal_dir: &Path) -> Option<RenameReport> {
     Some(report)
 }
 
+/// The pre-rewrite path and text of each note whose links the last rename changed.
+pub(crate) fn last_rewrites(journal_dir: &Path) -> Vec<(String, String)> {
+    journal_read(journal_dir, LAST)
+        .map(|j| {
+            j.notes
+                .into_iter()
+                .map(|n| (n.before_path, n.before))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Undoes the last rename: moves it back and restores the links it rewrote, except in
 /// notes changed since. Fails if something now stands where the original was.
 pub fn undo_last_rename(root: &Path, journal_dir: &Path) -> Result<RenameReport> {
     let Some(j) = journal_read(journal_dir, LAST) else {
         return Err(Error::NothingToUndo);
     };
-    let case_only = j.from.to_lowercase() == j.to.to_lowercase();
     if !exists(&root.join(&j.to)) {
         return Err(Error::NothingToUndo);
     }
-    if exists(&root.join(&j.from)) && !case_only {
+    if occupied(root, &j.to, &j.from) {
         return Err(Error::AlreadyExists(j.from.clone()));
     }
     let back = Journal {
@@ -836,6 +864,36 @@ mod tests {
     }
 
     #[test]
+    fn a_case_only_name_held_by_another_note_is_not_replaced() {
+        let mut f = Fixture::new(&[("Entry.md", "upper")]);
+        let lower = f.vault_dir.path().join("entry.md");
+        if exists(&lower) {
+            return; // case-insensitive disk: both names are one file
+        }
+        fs::write(&lower, "lower").unwrap();
+        assert!(matches!(
+            f.rename("Entry.md", "entry.md"),
+            Err(Error::AlreadyExists(_))
+        ));
+        assert_eq!(
+            (f.read("Entry.md"), f.read("entry.md")),
+            ("upper".into(), "lower".into())
+        );
+
+        fs::remove_file(&lower).unwrap();
+        f.rename("Entry.md", "entry.md").unwrap();
+        fs::write(f.vault_dir.path().join("Entry.md"), "new").unwrap();
+        assert!(matches!(
+            undo_last_rename(f.vault_dir.path(), &f.journal()),
+            Err(Error::AlreadyExists(_))
+        ));
+        assert_eq!(
+            (f.read("Entry.md"), f.read("entry.md")),
+            ("new".into(), "upper".into())
+        );
+    }
+
+    #[test]
     fn create_and_trash() {
         let f = Fixture::new(&[("A.md", "")]);
         let root = f.vault_dir.path();
@@ -861,14 +919,20 @@ mod tests {
         ));
 
         let v = f.vault();
-        assert_eq!(trash(&v, "A.md").unwrap(), ".trash/A.md");
+        assert_eq!(trash(&v, "A.md", |_| false).unwrap(), ".trash/A.md");
         fs::write(root.join("A.md"), "again").unwrap();
-        assert_eq!(trash(&f.vault(), "A.md").unwrap(), ".trash/A 2.md");
+        assert_eq!(
+            trash(&f.vault(), "A.md", |_| false).unwrap(),
+            ".trash/A 2.md"
+        );
         assert_eq!(
             fs::read_to_string(root.join(".trash/A 2.md")).unwrap(),
             "again"
         );
-        assert_eq!(trash(&f.vault(), "Folder").unwrap(), ".trash/Folder");
+        assert_eq!(
+            trash(&f.vault(), "Folder", |_| false).unwrap(),
+            ".trash/Folder"
+        );
         assert!(!root.join("Folder").exists());
     }
 

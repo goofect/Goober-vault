@@ -42,6 +42,8 @@ pub enum Error {
     AlreadyExists(String),
     #[error("there is no rename to undo")]
     NothingToUndo,
+    #[error("a property value can only move within one note")]
+    CrossNoteMove,
     #[error("catalog error: {0}")]
     Catalog(String),
     #[error("transfer error: {0}")]
@@ -115,6 +117,7 @@ impl Error {
             Error::InvalidPath(_) => "invalid_path",
             Error::AlreadyExists(_) => "already_exists",
             Error::NothingToUndo => "nothing_to_undo",
+            Error::CrossNoteMove => "cross_note_move",
             Error::Catalog(_) => "catalog",
             Error::Transfer(_) => "transfer",
             Error::UnsafePatch(_) => "unsafe_patch",

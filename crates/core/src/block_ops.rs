@@ -61,9 +61,24 @@ pub struct BlockMovePlan {
     journal: MoveJournal,
 }
 
+impl MoveJournal {
+    /// Every authored anchor that moves with the block.
+    fn moved_anchors(&self) -> Vec<String> {
+        self.source_anchor
+            .iter()
+            .chain(
+                self.children
+                    .iter()
+                    .filter_map(|child| child.anchor.as_ref()),
+            )
+            .cloned()
+            .collect()
+    }
+}
+
 impl BlockMovePlan {
-    pub(crate) fn source_anchor(&self) -> Option<&str> {
-        self.journal.source_anchor.as_deref()
+    pub(crate) fn moved_anchors(&self) -> Vec<String> {
+        self.journal.moved_anchors()
     }
 }
 
@@ -131,6 +146,15 @@ struct NoteRewrite {
     skipped: Option<String>,
 }
 
+/// A block nested inside the moved one: it changes notes with it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct MovedChild {
+    block_id: String,
+    fingerprint: BlockFingerprint,
+    /// Its primary authored anchor, whose referrers are rewritten too.
+    anchor: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct MoveJournal {
     version: u32,
@@ -142,6 +166,12 @@ struct MoveJournal {
     source_anchor: Option<String>,
     will_make_portable: bool,
     source_fingerprint: BlockFingerprint,
+    /// The moved block's exact text. Empty in journals written before it was recorded.
+    #[serde(default)]
+    source_block_hash: String,
+    /// In document order.
+    #[serde(default)]
+    children: Vec<MovedChild>,
     destination_before_hash: String,
     destination_after_hash: String,
     destination_after: String,
@@ -243,6 +273,43 @@ fn select_block(
         fingerprints,
         ordinal,
     })
+}
+
+/// Ordinals of the blocks nested inside `root`, in document order.
+fn descendants(analysis: &Analysis, root: usize) -> Vec<usize> {
+    let mut inside = vec![false; analysis.blocks.len()];
+    let mut found = Vec::new();
+    for (ordinal, block) in analysis.blocks.iter().enumerate() {
+        if let Some(parent) = block.parent_ordinal
+            && (parent as usize == root || inside.get(parent as usize) == Some(&true))
+        {
+            inside[ordinal] = true;
+            found.push(ordinal);
+        }
+    }
+    found
+}
+
+fn primary_anchor(block: &Block) -> Option<&str> {
+    (block.anchor_status == Some(crate::markdown::AnchorStatus::Primary))
+        .then_some(block.anchor.as_deref())
+        .flatten()
+}
+
+/// The indexed notes that link to any of these anchors.
+pub(crate) fn indexed_referrers(
+    reader: &IndexReader,
+    vault: &Vault,
+    source_note: &str,
+    anchors: &[String],
+) -> Result<std::collections::BTreeMap<String, Revision>> {
+    let mut notes = std::collections::BTreeMap::new();
+    for anchor in anchors {
+        for referrer in reader.block_referrers(vault, source_note, anchor)? {
+            notes.insert(referrer.note, referrer.revision);
+        }
+    }
+    Ok(notes)
 }
 
 fn block_span(
@@ -500,19 +567,21 @@ fn matching_link_patches(
     text: &str,
     source_note: &str,
     destination: &str,
-    anchor: &str,
+    anchors: &[String],
     excluded: Option<&Range<usize>>,
 ) -> Vec<LinkPatch> {
-    if !mentions_anchor(text, anchor) {
+    if !anchors.iter().any(|anchor| mentions_anchor(text, anchor)) {
         return Vec::new();
     }
     link_spans(text)
         .into_iter()
         .filter(|span| {
             !excluded.is_some_and(|range| span.start >= range.start && span.end <= range.end)
-                && link_targets_block(vault, note, span, text, source_note, anchor)
         })
         .filter_map(|span| {
+            let anchor = anchors
+                .iter()
+                .find(|anchor| link_targets_block(vault, note, &span, text, source_note, anchor))?;
             let raw = text.get(span.start..span.end)?;
             let replacement = rewrite_link(raw, span.wiki, destination, anchor)?;
             Some(LinkPatch {
@@ -965,58 +1034,95 @@ fn report_for(vault: &Vault, journal: &MoveJournal) -> BlockMoveReport {
     }
 }
 
-fn destination_fingerprint(root: &Path, journal: &MoveJournal) -> Result<BlockFingerprint> {
+/// Each moved block's ID with its fingerprint in the source and in the destination.
+fn moved_fingerprints(
+    root: &Path,
+    journal: &MoveJournal,
+) -> Result<Vec<(String, BlockFingerprint, BlockFingerprint)>> {
     let path = root.join(&journal.destination);
     let bytes = fs::read(&path).map_err(|error| io_error(&path, error))?;
     let text = std::str::from_utf8(&bytes)
         .map_err(|_| Error::InvalidEncoding(journal.destination.clone()))?;
     let analysis = analyze(text);
-    let matches = analysis
-        .blocks
-        .iter()
-        .enumerate()
-        .filter(|(_, block)| {
-            block.anchor_status == Some(crate::markdown::AnchorStatus::Primary)
-                && block
-                    .anchor
-                    .as_deref()
-                    .is_some_and(|anchor| anchor.eq_ignore_ascii_case(&journal.anchor))
-        })
-        .map(|(ordinal, _)| ordinal)
-        .collect::<Vec<_>>();
-    let [ordinal] = matches.as_slice() else {
-        return Err(Error::UnsafePatch(
-            "the destination does not contain exactly one primary moved-block anchor".into(),
-        ));
+    let anchored = |anchor: &str| {
+        let matches = analysis
+            .blocks
+            .iter()
+            .enumerate()
+            .filter(|(_, block)| {
+                primary_anchor(block).is_some_and(|found| found.eq_ignore_ascii_case(anchor))
+            })
+            .map(|(ordinal, _)| ordinal)
+            .collect::<Vec<_>>();
+        match matches.as_slice() {
+            [ordinal] => Ok(*ordinal),
+            _ => Err(Error::UnsafePatch(
+                "the destination does not contain exactly one primary moved-block anchor".into(),
+            )),
+        }
     };
-    crate::metadata::block_fingerprints(&journal.destination, text, &analysis)
-        .get(*ordinal)
-        .cloned()
-        .ok_or_else(|| Error::UnsafePatch("moved block fingerprint is missing".into()))
+    let top = anchored(&journal.anchor)?;
+    let nested = descendants(&analysis, top);
+    let fingerprints = crate::metadata::block_fingerprints(&journal.destination, text, &analysis);
+    let fingerprint = |ordinal: usize| {
+        fingerprints
+            .get(ordinal)
+            .cloned()
+            .ok_or_else(|| Error::UnsafePatch("moved block fingerprint is missing".into()))
+    };
+    let mut moved = vec![(
+        journal.source_block_id.clone(),
+        journal.source_fingerprint.clone(),
+        fingerprint(top)?,
+    )];
+    for (position, child) in journal.children.iter().enumerate() {
+        let ordinal = match child.anchor.as_deref() {
+            Some(anchor) => anchored(anchor)?,
+            None => *nested.get(position).ok_or_else(|| {
+                Error::UnsafePatch("a nested block is missing from the destination".into())
+            })?,
+        };
+        moved.push((
+            child.block_id.clone(),
+            child.fingerprint.clone(),
+            fingerprint(ordinal)?,
+        ));
+    }
+    Ok(moved)
 }
 
 fn record_identity_transition(root: &Path, catalog: &Catalog, journal: &MoveJournal) -> Result<()> {
     catalog.refresh()?;
-    let destination = destination_fingerprint(root, journal)?;
-    let source_identity = match catalog.identity_for(&journal.source_fingerprint)? {
-        Some(id) => catalog.resolve_identity(&id)?,
-        None => catalog.mint_identity(&journal.source_fingerprint)?,
-    };
-    match catalog.identity_for(&destination)? {
-        Some(id) => {
-            let destination_identity = catalog.resolve_identity(&id)?;
-            if destination_identity != source_identity {
-                catalog.add_alias(&destination_identity, &source_identity)?;
+    for (block_id, from, to) in moved_fingerprints(root, journal)? {
+        let source = match catalog.identity_for(&from)? {
+            Some(id) => Some(catalog.resolve_identity(&id)?),
+            None => None,
+        };
+        let destination = match catalog.identity_for(&to)? {
+            Some(id) => Some(catalog.resolve_identity(&id)?),
+            None => None,
+        };
+        let identity = match (source, destination) {
+            // Already recorded, by an earlier attempt or by the destination itself.
+            (None, Some(destination)) => destination,
+            (source, destination) => {
+                let source = match source {
+                    Some(id) => id,
+                    None => catalog.mint_identity(&from)?,
+                };
+                match destination {
+                    Some(destination) if destination != source => {
+                        catalog.add_alias(&destination, &source)?;
+                    }
+                    Some(_) => {}
+                    None => catalog.transition_identity(&source, &from, &to)?,
+                }
+                source
             }
+        };
+        if catalog.resolve_identity(&block_id)? != identity {
+            catalog.add_alias(&block_id, &identity)?;
         }
-        None => catalog.transition_identity(
-            &source_identity,
-            &journal.source_fingerprint,
-            &destination,
-        )?,
-    }
-    if catalog.resolve_identity(&journal.source_block_id)? != source_identity {
-        catalog.add_alias(&journal.source_block_id, &source_identity)?;
     }
     Ok(())
 }
@@ -1135,7 +1241,8 @@ fn drive_journal(
     }
 
     for index in 0..journal.referrers.len() {
-        if journal.referrers[index].done {
+        // No planned hash means the referrer could not be read; leave it alone.
+        if journal.referrers[index].done || journal.referrers[index].before_hash.is_empty() {
             continue;
         }
         let note = journal.referrers[index].note.clone();
@@ -1340,15 +1447,10 @@ pub fn incomplete_block_moves(journal_dir: &Path) -> Result<Vec<IncompleteBlockM
 }
 
 fn refresh_referrers(vault: &Vault, reader: &IndexReader, journal: &mut MoveJournal) -> Result<()> {
-    let mut paths = std::collections::BTreeSet::new();
-    if let Some(anchor) = journal.source_anchor.as_deref() {
-        paths.extend(
-            reader
-                .block_referrers(vault, &journal.source, anchor)?
-                .into_iter()
-                .map(|referrer| referrer.note),
-        );
-    }
+    let anchors = journal.moved_anchors();
+    let mut paths = indexed_referrers(reader, vault, &journal.source, &anchors)?
+        .into_keys()
+        .collect::<std::collections::BTreeSet<_>>();
     paths.extend(
         journal
             .referrers
@@ -1365,30 +1467,41 @@ fn refresh_referrers(vault: &Vault, reader: &IndexReader, journal: &mut MoveJour
             continue;
         }
         let prior = old.iter().find(|edit| edit.note == note);
-        let file = match vault.read_note(&note) {
-            Ok(file) => file,
+        let read = match vault.read_note(&note) {
+            Ok(file) => match file.text() {
+                Some(_) => Ok(file),
+                None => Err(Error::InvalidEncoding(note.clone())),
+            },
             Err(Error::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => continue,
             Err(Error::NotInVault(_)) => continue,
-            Err(error) => return Err(error),
+            Err(error) => Err(error),
         };
-        let Some(text) = file.text() else {
-            return Err(Error::InvalidEncoding(note));
+        let file = match read {
+            Ok(file) => file,
+            Err(error) => {
+                // Evicted or not UTF-8: list it as pending and carry on with the others.
+                seen.insert(note.clone());
+                refreshed.push(NoteRewrite {
+                    note,
+                    before_hash: String::new(),
+                    after_hash: String::new(),
+                    after: String::new(),
+                    done: false,
+                    skipped: Some(error.to_string()),
+                });
+                continue;
+            }
         };
-        let patches = journal
-            .source_anchor
-            .as_deref()
-            .map(|anchor| {
-                matching_link_patches(
-                    vault,
-                    &note,
-                    text,
-                    &journal.source,
-                    &journal.destination,
-                    anchor,
-                    None,
-                )
-            })
-            .unwrap_or_default();
+        let text = file.text().unwrap_or_default();
+        let patches = matching_link_patches(
+            vault,
+            &note,
+            text,
+            &journal.source,
+            &journal.destination,
+            &anchors,
+            None,
+        );
         seen.insert(note.clone());
         if patches.is_empty() {
             if let Some(prior) = prior.filter(|edit| edit.done) {
@@ -1415,7 +1528,33 @@ fn refresh_referrers(vault: &Vault, reader: &IndexReader, journal: &mut MoveJour
     Ok(())
 }
 
-fn refresh_source_steps(vault: &Vault, catalog: &Catalog, journal: &mut MoveJournal) -> Result<()> {
+/// Leaves the source block where it is: no planned write can match this hash.
+fn keep_source_block(journal: &mut MoveJournal, reason: &str) {
+    journal.source_after_refs_hash = "source-block-kept".into();
+    journal.source_refs_written = false;
+    journal.source_refs_skipped = Some(reason.into());
+}
+
+/// Whether every non-blank line of `current` is also a line of `kept`, so `current` holds
+/// nothing the planned removal would not have left.
+fn only_removals(kept: &str, current: &str) -> bool {
+    let mut unused = std::collections::HashMap::<&str, usize>::new();
+    for line in kept.lines() {
+        *unused.entry(line).or_default() += 1;
+    }
+    current
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .all(|line| match unused.get_mut(line) {
+            Some(count) if *count > 0 => {
+                *count -= 1;
+                true
+            }
+            _ => false,
+        })
+}
+
+fn refresh_source_steps(vault: &Vault, journal: &mut MoveJournal) -> Result<()> {
     let file = match vault.read_note(&journal.source) {
         Ok(file) => file,
         Err(Error::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
@@ -1452,29 +1591,49 @@ fn refresh_source_steps(vault: &Vault, catalog: &Catalog, journal: &mut MoveJour
         .collect::<Vec<_>>();
     match candidates.as_slice() {
         [] => {
-            // The destination already contains the committed copy. If the source block
-            // disappeared independently, treating the source step as done cannot lose it.
-            journal.source_removed = true;
+            // Gone only if nothing here is new: an edited block that no longer matches
+            // must not pass for a removed one.
+            let patches = matching_link_patches(
+                vault,
+                &journal.source,
+                source,
+                &journal.source,
+                &journal.destination,
+                &journal.moved_anchors(),
+                None,
+            );
+            if only_removals(
+                &journal.source_after_remove,
+                &apply_patches(source, &patches)?,
+            ) {
+                journal.source_removed = true;
+            } else {
+                keep_source_block(journal, "the source block changed after the move commit");
+            }
             return Ok(());
         }
         [ordinal] => {
             let block = &analysis.blocks[*ordinal];
             let span = block_span(source, block, true)?;
-            let patches = journal
-                .source_anchor
-                .as_deref()
-                .map(|anchor| {
-                    matching_link_patches(
-                        vault,
-                        &journal.source,
-                        source,
-                        &journal.source,
-                        &journal.destination,
-                        anchor,
-                        Some(&span),
-                    )
-                })
-                .unwrap_or_default();
+            let unchanged = if journal.source_block_hash.is_empty() {
+                fingerprints[*ordinal].content_hash == journal.source_fingerprint.content_hash
+            } else {
+                hash(source[span.clone()].trim_end()) == journal.source_block_hash
+            };
+            if !unchanged {
+                // Removing it now would delete the edit: the destination has the old text.
+                keep_source_block(journal, "the source block changed after the move commit");
+                return Ok(());
+            }
+            let patches = matching_link_patches(
+                vault,
+                &journal.source,
+                source,
+                &journal.source,
+                &journal.destination,
+                &journal.moved_anchors(),
+                Some(&span),
+            );
             let after_refs = apply_patches(source, &patches)?;
             let removal = removal_range(source, &span);
             let start = shift_before(removal.start, &patches);
@@ -1485,6 +1644,14 @@ fn refresh_source_steps(vault: &Vault, catalog: &Catalog, journal: &mut MoveJour
                 .apply_source_edit(start..end, "")
                 .map_err(|error| Error::UnsafePatch(error.to_string()))?;
             journal.source_fingerprint = fingerprints[*ordinal].clone();
+            // The block's text is unchanged, so its nested blocks are in the same order.
+            for (child, nested) in journal
+                .children
+                .iter_mut()
+                .zip(descendants(&analysis, *ordinal))
+            {
+                child.fingerprint = fingerprints[nested].clone();
+            }
             journal.source_before_hash = file.revision.hash;
             journal.source_after_refs_hash = hash(&after_refs);
             journal.source_after_refs = after_refs;
@@ -1493,17 +1660,12 @@ fn refresh_source_steps(vault: &Vault, catalog: &Catalog, journal: &mut MoveJour
             journal.source_refs_written = false;
             journal.source_refs_skipped = None;
             journal.source_removed = false;
-            // Refreshing the exact current source fingerprint lets the identity transition
-            // follow a block that was edited while a previous recovery was incomplete.
-            let _ = catalog.resolve_identity(&journal.source_block_id)?;
         }
         _ => {
-            journal.source_refs_skipped = Some(
-                "the source block is ambiguous after the move commit; it was left in place".into(),
+            keep_source_block(
+                journal,
+                "the source block is ambiguous after the move commit; it was left in place",
             );
-            // Ensure `drive_journal` cannot apply stale removal bytes to either candidate.
-            journal.source_after_refs_hash = "ambiguous-source-block".into();
-            return Ok(());
         }
     }
     Ok(())
@@ -1521,11 +1683,11 @@ fn resume_journal(
     if journal.destination_written {
         refresh_referrers(vault, reader, journal)?;
         if !journal.source_removed {
-            refresh_source_steps(vault, catalog, journal)?;
+            refresh_source_steps(vault, journal)?;
         }
         if journal.source_removed
             && journal.referrers.iter().all(|edit| edit.done)
-            && journal.source_anchor.is_some()
+            && !journal.moved_anchors().is_empty()
         {
             journal.sweep_pending = true;
         }
@@ -1584,14 +1746,15 @@ fn sweep_block_move_inner(
     {
         return Ok(report_for(vault, &journal));
     }
-    let Some(old_anchor) = journal.source_anchor.as_deref() else {
+    let anchors = journal.moved_anchors();
+    if anchors.is_empty() {
         journal.sweep_pending = false;
         save_journal(journal_dir, &journal)?;
         return Ok(report_for(vault, &journal));
-    };
+    }
 
     let mut notes = std::collections::BTreeSet::new();
-    let indexed_referrers = match reader.block_referrers(vault, &journal.source, old_anchor) {
+    let indexed = match indexed_referrers(reader, vault, &journal.source, &anchors) {
         Ok(referrers) => {
             journal.sweep_error = None;
             referrers
@@ -1603,7 +1766,7 @@ fn sweep_block_move_inner(
             return Ok(report_for(vault, &journal));
         }
     };
-    notes.extend(indexed_referrers.into_iter().map(|referrer| referrer.note));
+    notes.extend(indexed.into_keys());
     notes.extend(
         journal
             .sweep_referrers
@@ -1660,7 +1823,7 @@ fn sweep_block_move_inner(
             text,
             &journal.source,
             &journal.destination,
-            old_anchor,
+            &anchors,
             None,
         );
         seen.insert(note.clone());
@@ -1811,7 +1974,14 @@ pub fn recover_block_moves(
                 // The journal was written, but the commit point was never reached. Drop
                 // the stale plan and let the UI create a fresh one.
             }
-            Err(error) => return Err(error),
+            Err(error) => {
+                // One unreadable note must not stop the vault from opening. The journal
+                // on disk stays for a later retry.
+                journal.source_refs_skipped = Some(error.to_string());
+                let mut report = report_for(vault, &journal);
+                report.state = BlockMoveState::Incomplete;
+                reports.push(report);
+            }
         }
     }
     Ok(reports)
@@ -1912,6 +2082,27 @@ pub fn plan_block_move(
         ));
     }
     let destination_analysis = analyze(destination_text);
+    let ids = catalog.identities_or_provisional(&selected.fingerprints)?;
+    let children = descendants(&selected.analysis, selected.ordinal)
+        .into_iter()
+        .map(|ordinal| MovedChild {
+            block_id: ids[ordinal].clone(),
+            fingerprint: selected.fingerprints[ordinal].clone(),
+            anchor: primary_anchor(&selected.analysis.blocks[ordinal]).map(str::to_string),
+        })
+        .collect::<Vec<_>>();
+    for anchor in children.iter().filter_map(|child| child.anchor.as_deref()) {
+        if destination_analysis.blocks.iter().any(|candidate| {
+            candidate
+                .anchor
+                .as_deref()
+                .is_some_and(|other| other.eq_ignore_ascii_case(anchor))
+        }) {
+            return Err(Error::DuplicateAnchor(
+                "destination already contains an authored anchor from inside this block".into(),
+            ));
+        }
+    }
     let source_span = block_span(source_text, block, true)?;
     let existing_anchor = match (block.anchor.as_deref(), block.anchor_status) {
         (Some(anchor), Some(crate::markdown::AnchorStatus::Primary)) => Some(anchor.to_string()),
@@ -1957,47 +2148,42 @@ pub fn plan_block_move(
         &anchor,
         line_ending_text(&source_offsets),
     )?;
-    let mut moved_block_rewrites = false;
-    if let Some(old_anchor) = existing_anchor.as_deref() {
-        let patches = matching_link_patches(
-            vault,
-            &source.note,
-            &fragment,
-            &source.note,
-            &destination.note,
-            old_anchor,
-            None,
-        );
-        moved_block_rewrites = !patches.is_empty();
-        fragment = apply_patches(&fragment, &patches)?;
-    }
+    // Links to a generated anchor do not exist yet: only authored ones are rewritten.
+    let moved_anchors = existing_anchor
+        .iter()
+        .chain(children.iter().filter_map(|child| child.anchor.as_ref()))
+        .cloned()
+        .collect::<Vec<_>>();
+    let patches = matching_link_patches(
+        vault,
+        &source.note,
+        &fragment,
+        &source.note,
+        &destination.note,
+        &moved_anchors,
+        None,
+    );
+    let moved_block_rewrites = !patches.is_empty();
+    fragment = apply_patches(&fragment, &patches)?;
 
-    let source_patches = if let Some(old_anchor) = existing_anchor.as_deref() {
-        matching_link_patches(
-            vault,
-            &source.note,
-            source_text,
-            &source.note,
-            &destination.note,
-            old_anchor,
-            Some(&source_span),
-        )
-    } else {
-        Vec::new()
-    };
-    let destination_patches = if let Some(old_anchor) = existing_anchor.as_deref() {
-        matching_link_patches(
-            vault,
-            &destination.note,
-            destination_text,
-            &source.note,
-            &destination.note,
-            old_anchor,
-            None,
-        )
-    } else {
-        Vec::new()
-    };
+    let source_patches = matching_link_patches(
+        vault,
+        &source.note,
+        source_text,
+        &source.note,
+        &destination.note,
+        &moved_anchors,
+        Some(&source_span),
+    );
+    let destination_patches = matching_link_patches(
+        vault,
+        &destination.note,
+        destination_text,
+        &source.note,
+        &destination.note,
+        &moved_anchors,
+        None,
+    );
     let destination_at = note_block_insertion(
         destination_text,
         &destination_analysis,
@@ -2038,34 +2224,26 @@ pub fn plan_block_move(
             revision: source_file.revision.clone(),
         });
     }
-    let indexed_referrers = match existing_anchor.as_deref() {
-        Some(old_anchor) => reader.block_referrers(vault, &source.note, old_anchor)?,
-        None => Vec::new(),
-    };
-    for indexed in indexed_referrers {
-        if indexed.note == source.note || indexed.note == destination.note {
+    for (note, revision) in indexed_referrers(reader, vault, &source.note, &moved_anchors)? {
+        if note == source.note || note == destination.note {
             continue;
         }
-        let file = vault.read_note(&indexed.note)?;
-        if file.revision.hash != indexed.revision.hash {
+        let file = vault.read_note(&note)?;
+        if file.revision.hash != revision.hash {
             return Err(Error::StalePlan(format!(
-                "the index is behind '{}'; retry after indexing catches up",
-                indexed.note
+                "the index is behind '{note}'; retry after indexing catches up"
             )));
         }
         let Some(text) = file.text() else {
-            return Err(Error::InvalidEncoding(indexed.note));
+            return Err(Error::InvalidEncoding(note));
         };
-        let old_anchor = existing_anchor
-            .as_deref()
-            .expect("indexed block referrers require an authored anchor");
         let patches = matching_link_patches(
             vault,
-            &indexed.note,
+            &note,
             text,
             &source.note,
             &destination.note,
-            old_anchor,
+            &moved_anchors,
             None,
         );
         if patches.is_empty() {
@@ -2073,11 +2251,11 @@ pub fn plan_block_move(
         }
         let after = apply_patches(text, &patches)?;
         referrer_summaries.push(BlockMoveReferrer {
-            note: indexed.note.clone(),
+            note: note.clone(),
             revision: file.revision.clone(),
         });
         referrers.push(NoteRewrite {
-            note: indexed.note,
+            note,
             before_hash: file.revision.hash,
             after_hash: hash(&after),
             after,
@@ -2097,6 +2275,8 @@ pub fn plan_block_move(
         source_anchor: existing_anchor.clone(),
         will_make_portable,
         source_fingerprint: fingerprint.clone(),
+        source_block_hash: hash(source_text[source_span.clone()].trim_end()),
+        children,
         destination_before_hash: destination_file.revision.hash.clone(),
         destination_after_hash: hash(&destination_after),
         destination_after,
@@ -2113,7 +2293,7 @@ pub fn plan_block_move(
         identity_error: None,
         identity_attempts: 0,
         referrers,
-        sweep_pending: existing_anchor.is_some(),
+        sweep_pending: !moved_anchors.is_empty(),
         sweep_error: None,
         sweep_referrers: Vec::new(),
     };
@@ -2546,6 +2726,213 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    /// A journal whose destination write happened and nothing after it did.
+    fn committed_destination(fixture: &Fixture) -> MoveJournal {
+        let mut journal = fixture
+            .plan(
+                &fixture.source,
+                destination(),
+                &fixture.source_revision,
+                &fixture.destination_revision,
+            )
+            .unwrap()
+            .journal;
+        fs::write(
+            fixture.vault.root().join("Destination.md"),
+            &journal.destination_after,
+        )
+        .unwrap();
+        journal.destination_written = true;
+        save_journal(&fixture.journal_dir, &journal).unwrap();
+        journal
+    }
+
+    fn recover(fixture: &Fixture) -> Vec<BlockMoveReport> {
+        let vault = Vault::open(fixture.vault.root()).unwrap();
+        let reader = fixture.index.reader().unwrap();
+        recover_block_moves(&vault, &fixture.catalog, &reader, &fixture.journal_dir).unwrap()
+    }
+
+    #[test]
+    fn recovery_reports_an_unreadable_referrer_and_finishes_the_rest() {
+        let fixture = fixture(true);
+        committed_destination(&fixture);
+        let referrer = fixture.vault.root().join("Referrer.md");
+        fs::write(&referrer, b"[[Source#^block-a]] \xff\n").unwrap();
+
+        let reports = recover(&fixture);
+        assert_eq!(reports[0].state, BlockMoveState::Incomplete);
+        assert_eq!(reports[0].pending_notes, ["Referrer.md"]);
+        assert!(reports[0].skipped_referrers[0].reason.contains("UTF-8"));
+        assert_eq!(fs::read(&referrer).unwrap(), b"[[Source#^block-a]] \xff\n");
+        let source = fs::read_to_string(fixture.vault.root().join("Source.md")).unwrap();
+        assert!(!source.contains("Moved text"));
+
+        fs::write(&referrer, "[[Source#^block-a]]\n").unwrap();
+        assert_eq!(recover(&fixture)[0].state, BlockMoveState::Completed);
+        assert_eq!(
+            fs::read_to_string(&referrer).unwrap(),
+            "[[Destination#^block-a]]\n"
+        );
+    }
+
+    #[test]
+    fn recovery_keeps_the_journal_when_the_source_cannot_be_read() {
+        let fixture = fixture(false);
+        let journal = committed_destination(&fixture);
+        let source = fixture.vault.root().join("Source.md");
+        fs::write(&source, b"Moved text ^block-a \xff\n").unwrap();
+
+        let reports = recover(&fixture);
+        assert_eq!(reports[0].state, BlockMoveState::Incomplete);
+        assert_eq!(fs::read(&source).unwrap(), b"Moved text ^block-a \xff\n");
+        assert!(journal_path(&fixture.journal_dir, &journal.move_id).exists());
+    }
+
+    #[test]
+    fn recovery_never_removes_a_block_edited_after_the_commit() {
+        let fixture = fixture(false);
+        committed_destination(&fixture);
+        let source = fixture.vault.root().join("Source.md");
+        let edited = "Before.\n\nMoved text, now longer ^block-a\n\nSee [[Source#^block-a]].\n";
+        fs::write(&source, edited).unwrap();
+
+        let reports = recover(&fixture);
+        assert_eq!(reports[0].state, BlockMoveState::Incomplete);
+        assert_eq!(fs::read_to_string(&source).unwrap(), edited);
+
+        // Deleting the leftover block is how a person settles it.
+        fs::write(&source, "Before.\n\nSee [[Source#^block-a]].\n").unwrap();
+        assert_eq!(recover(&fixture)[0].state, BlockMoveState::Completed);
+    }
+
+    #[test]
+    fn recovery_reports_an_edited_unanchored_block_instead_of_completing() {
+        let mut fixture = fixture(false);
+        let source = fixture.vault.root().join("Source.md");
+        fs::write(&source, "Before.\n\nPlain text.\n").unwrap();
+        fixture.vault = Vault::open(fixture.vault.root()).unwrap();
+        let file = fixture.vault.read_note("Source.md").unwrap();
+        let text = file.text().unwrap();
+        let fingerprints = crate::metadata::block_fingerprints("Source.md", text, &analyze(text));
+        fixture.source.block_id = fixture.catalog.mint_identity(&fingerprints[1]).unwrap();
+        fixture.source_revision = file.revision;
+        fixture
+            .index
+            .sync_with_catalog(&fixture.vault, &fixture.catalog)
+            .unwrap();
+        committed_destination(&fixture);
+        let edited = "Before.\n\nPlain text, now longer.\n";
+        fs::write(&source, edited).unwrap();
+
+        let reports = recover(&fixture);
+        assert_eq!(reports[0].state, BlockMoveState::Incomplete);
+        assert_eq!(fs::read_to_string(&source).unwrap(), edited);
+
+        fs::write(&source, "Before.\n").unwrap();
+        assert_eq!(recover(&fixture)[0].state, BlockMoveState::Completed);
+    }
+
+    #[test]
+    fn recovery_still_removes_an_untouched_block_after_edits_elsewhere() {
+        let fixture = fixture(false);
+        committed_destination(&fixture);
+        let source = fixture.vault.root().join("Source.md");
+        fs::write(
+            &source,
+            "Changed.\n\nMoved text with [[#^block-a]] ^block-a\n\nAdded.\n",
+        )
+        .unwrap();
+
+        assert_eq!(recover(&fixture)[0].state, BlockMoveState::Completed);
+        assert_eq!(fs::read_to_string(&source).unwrap(), "Changed.\n\nAdded.\n");
+    }
+
+    #[test]
+    fn moving_a_block_takes_its_anchored_children_identities_and_links() {
+        let mut fixture = fixture(false);
+        let root = fixture.vault.root().to_path_buf();
+        let text = "Before.\n\n- parent\n  - child ^child-a\n  - plain\n\nSee [[#^child-a]].\n";
+        fs::write(root.join("Source.md"), text).unwrap();
+        fs::write(root.join("Referrer.md"), "[[Source#^child-a]]\n").unwrap();
+        fixture.vault = Vault::open(&root).unwrap();
+        let analysis = analyze(text);
+        let fingerprints = crate::metadata::block_fingerprints("Source.md", text, &analysis);
+        let starting = |prefix: &str| {
+            analysis
+                .blocks
+                .iter()
+                .position(|block| {
+                    block.kind == "list_item"
+                        && text[block.byte_start as usize..].starts_with(prefix)
+                })
+                .unwrap()
+        };
+        let mint = |prefix| {
+            fixture
+                .catalog
+                .mint_identity(&fingerprints[starting(prefix)])
+                .unwrap()
+        };
+        let (parent, child, plain) = (mint("- parent"), mint("- child"), mint("- plain"));
+        fixture.source.block_id = parent;
+        fixture.source_revision = fixture.vault.read_note("Source.md").unwrap().revision;
+        fixture
+            .index
+            .sync_with_catalog(&fixture.vault, &fixture.catalog)
+            .unwrap();
+        let plan = fixture
+            .plan(
+                &fixture.source,
+                destination(),
+                &fixture.source_revision,
+                &fixture.destination_revision,
+            )
+            .unwrap();
+        assert!(
+            plan.summary
+                .referrers
+                .iter()
+                .any(|referrer| referrer.note == "Referrer.md")
+        );
+
+        let report =
+            commit_block_move(&fixture.vault, &fixture.catalog, &fixture.journal_dir, plan)
+                .unwrap();
+        assert_eq!(report.state, BlockMoveState::Completed);
+        assert!(!report.catalog_pending);
+        assert!(report.sweep_pending);
+        assert_eq!(
+            fs::read_to_string(root.join("Referrer.md")).unwrap(),
+            "[[Destination#^child-a]]\n"
+        );
+        let source = fs::read_to_string(root.join("Source.md")).unwrap();
+        assert!(source.contains("[[Destination#^child-a]]"), "{source}");
+
+        let moved = fs::read_to_string(root.join("Destination.md")).unwrap();
+        let analysis = analyze(&moved);
+        let fingerprints = crate::metadata::block_fingerprints("Destination.md", &moved, &analysis);
+        let ids = fixture
+            .catalog
+            .identities_or_provisional(&fingerprints)
+            .unwrap();
+        for (prefix, id) in [("- child", child), ("- plain", plain)] {
+            let ordinal = analysis
+                .blocks
+                .iter()
+                .position(|block| {
+                    block.kind == "list_item"
+                        && moved[block.byte_start as usize..].starts_with(prefix)
+                })
+                .unwrap();
+            assert_eq!(
+                fixture.catalog.resolve_identity(&ids[ordinal]).unwrap(),
+                id,
+                "{prefix}"
+            );
+        }
     }
 
     #[test]

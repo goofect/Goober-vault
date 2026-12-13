@@ -568,18 +568,23 @@ fn ensure_vault_dir(root: &Path, relative: &Path) -> Result<PathBuf> {
     Ok(current)
 }
 
-fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    crate::write_token::issue_bytes(path, bytes);
-    let mut f = OpenOptions::new().write(true).create_new(true).open(path)?;
-    f.write_all(bytes)?;
-    f.sync_all()?;
-    #[cfg(unix)]
-    if let Some(parent) = path.parent() {
-        fs::File::open(parent)?.sync_all()?;
-    }
-    Ok(())
+#[cfg(test)]
+thread_local! {
+    /// Stops the next catalog write halfway, as a crash or a full disk would.
+    static TRUNCATE_NEXT_WRITE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+fn write_synced(file: &mut fs::File, bytes: &[u8]) -> io::Result<()> {
+    #[cfg(test)]
+    if TRUNCATE_NEXT_WRITE.replace(false) {
+        file.write_all(&bytes[..bytes.len() / 2])?;
+        return Err(io::Error::other("injected partial write"));
+    }
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+/// Creates `path` complete or not at all, and never replaces an existing file.
 fn write_new_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     crate::write_token::issue_bytes(path, bytes);
     let parent = path
@@ -592,19 +597,22 @@ fn write_new_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     ));
     let result = (|| {
         let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
+        write_synced(&mut file, bytes)?;
         // A hard link publishes the complete file atomically and refuses to replace a
         // simultaneous creator.
-        fs::hard_link(&tmp, path)?;
-        fs::remove_file(&tmp)?;
+        match fs::hard_link(&tmp, path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Err(error),
+            // A filesystem without hard links: check, then rename.
+            Err(_) if path.exists() => return Err(io::ErrorKind::AlreadyExists.into()),
+            Err(_) => fs::rename(&tmp, path)?,
+        }
         #[cfg(unix)]
         fs::File::open(parent)?.sync_all()?;
         Ok(())
     })();
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
+    // Already gone if it was renamed into place.
+    let _ = fs::remove_file(&tmp);
     result
 }
 
@@ -697,9 +705,40 @@ fn compact_checkpoint_state(events: &[CatalogEvent]) -> Result<Vec<CatalogEvent>
             property_keys.insert((event.entity.clone(), key.to_string()));
         }
     }
+    // A head must keep citing what it superseded, directly or not: the events in between
+    // are dropped here, and an older one may be retained for another of its keys or by an
+    // incomparable checkpoint.
+    // shortcut: parents grow by one ID per edit of a key; use per-key clocks if that bloats.
+    let mut heads = BTreeMap::<String, CatalogEvent>::new();
     for (entity, key) in property_keys {
-        state.extend(property_heads_from_events(events, &entity, &key));
+        let mut parents = HashMap::<String, Vec<&str>>::new();
+        for event in events.iter().filter(|event| event.entity == entity) {
+            if let Some(property) = property_payload_for(event, &key) {
+                parents
+                    .entry(format!("{}:{}", event.device_id, event.sequence))
+                    .or_default()
+                    .extend(property_parents(property));
+            }
+        }
+        for head in property_heads_from_events(events, &entity, &key) {
+            let id = format!("{}:{}", head.device_id, head.sequence);
+            let mut ancestors = BTreeSet::<&str>::new();
+            let mut pending = vec![id.as_str()];
+            while let Some(next) = pending.pop() {
+                for &parent in parents.get(next).into_iter().flatten() {
+                    if ancestors.insert(parent) {
+                        pending.push(parent);
+                    }
+                }
+            }
+            let cited = serde_json::json!(ancestors);
+            let head = heads.entry(id).or_insert(head);
+            if let Some(property) = property_payload_for_mut(head, &key) {
+                property["parents"] = cited;
+            }
+        }
     }
+    state.extend(heads.into_values());
 
     // These event kinds already represent compact current state or small immutable graphs.
     // Keeping them preserves device acknowledgements, schema ancestry and future event kinds.
@@ -892,7 +931,6 @@ fn read_catalog(root: &Path) -> Result<CatalogRead> {
                         bytes.len() as u64,
                         &device_id,
                         &mut expected,
-                        &mut lamport,
                         &mut vector_clock,
                         &mut events,
                         &mut tail_events,
@@ -944,7 +982,6 @@ fn read_catalog(root: &Path) -> Result<CatalogRead> {
                             raw_line.len() as u64,
                             &device_id,
                             &mut expected,
-                            &mut lamport,
                             &mut vector_clock,
                             &mut events,
                             &mut tail_events,
@@ -982,6 +1019,17 @@ fn read_catalog(root: &Path) -> Result<CatalogRead> {
         events.retain(|event| !after_retirement(event));
         tail_events.retain(|event| !after_retirement(event));
     }
+    // The clock and Lamport time count only applied events, so that no checkpoint made
+    // here covers, and lets pruning delete, what a retired device never published.
+    for (device, cutoff) in &cutoffs {
+        if let Some(sequence) = vector_clock.get_mut(device) {
+            *sequence = (*sequence).min(*cutoff);
+        }
+    }
+    let lamport = events
+        .iter()
+        .map(|event| event.lamport)
+        .fold(lamport, u64::max);
     let ambiguous_fingerprints = ambiguous_identity_keys(&events).into_iter().collect();
     Ok(CatalogRead {
         events,
@@ -1015,7 +1063,6 @@ fn record_catalog_tail_event(
     encoded_size: u64,
     device_id: &str,
     expected: &mut u64,
-    lamport: &mut u64,
     vector_clock: &mut BTreeMap<String, u64>,
     events: &mut Vec<CatalogEvent>,
     tail_events: &mut Vec<CatalogEvent>,
@@ -1025,7 +1072,6 @@ fn record_catalog_tail_event(
     stats.0 += 1;
     stats.1 += encoded_size;
     tail_events.push(event.clone());
-    *lamport = (*lamport).max(event.lamport);
     events.push(event.clone());
     vector_clock.insert(device_id.to_string(), event.sequence);
     *expected = expected.saturating_add(1);
@@ -1059,6 +1105,32 @@ fn property_payload_for<'a>(event: &'a CatalogEvent, key: &str) -> Option<&'a Va
     } else {
         None
     }
+}
+
+fn property_payload_for_mut<'a>(event: &'a mut CatalogEvent, key: &str) -> Option<&'a mut Value> {
+    if event.kind == "property.set" {
+        event
+            .payload
+            .get_mut("properties")?
+            .as_array_mut()?
+            .iter_mut()
+            .find(|property| property.get("key").and_then(Value::as_str) == Some(key))
+    } else if event.payload.get("key").and_then(Value::as_str) == Some(key) {
+        Some(&mut event.payload)
+    } else {
+        None
+    }
+}
+
+/// The event IDs one property write superseded.
+fn property_parents(property: &Value) -> impl Iterator<Item = &str> {
+    property
+        .get("parents")
+        .or_else(|| property.get("resolves"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
 }
 
 fn property_keys_in_event(event: &CatalogEvent) -> Vec<&str> {
@@ -1101,13 +1173,7 @@ fn property_heads_from_events(
             continue;
         };
         let id = format!("{}:{}", event.device_id, event.sequence);
-        if let Some(parents) = property
-            .get("parents")
-            .or_else(|| property.get("resolves"))
-            .and_then(Value::as_array)
-        {
-            superseded.extend(parents.iter().filter_map(Value::as_str).map(str::to_string));
-        }
+        superseded.extend(property_parents(property).map(str::to_string));
         by_id.insert(id, event.clone());
     }
     by_id
@@ -2057,16 +2123,8 @@ impl Catalog {
             ensure_vault_dir(&self.vault_root, &Path::new(CATALOG_DIR).join(&device_id))?;
         let path = directory.join(format!("checkpoint-{hash}.json"));
         let bytes = serde_json::to_vec(&checkpoint).map_err(|e| Error::Catalog(e.to_string()))?;
-        crate::write_token::issue_bytes(&path, &bytes);
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(mut file) => {
-                file.write_all(&bytes).map_err(|e| io_error(&path, e))?;
-                file.sync_all().map_err(|e| io_error(&path, e))?;
-                #[cfg(unix)]
-                fs::File::open(&directory)
-                    .and_then(|dir| dir.sync_all())
-                    .map_err(|e| io_error(&directory, e))?;
-            }
+        match write_new_atomic(&path, &bytes) {
+            Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 let existing = fs::read(&path).map_err(|e| io_error(&path, e))?;
                 if existing != bytes {
@@ -2114,6 +2172,8 @@ impl Catalog {
         if registered.is_empty() {
             return Ok(());
         }
+        // Another device may have checkpointed before it saw a retirement.
+        let cutoffs = retirement_cutoffs(&events);
         let checkpoints = self.checkpoints.lock().unwrap().clone();
         for (hash, checkpoint) in checkpoints {
             let acknowledged_by_all = registered
@@ -2146,7 +2206,7 @@ impl Catalog {
                     else {
                         continue;
                     };
-                    if sequence <= covered {
+                    if sequence <= covered.min(*cutoffs.get(&device_id).unwrap_or(&u64::MAX)) {
                         crate::write_token::issue_absent(&entry.path());
                         fs::remove_file(entry.path()).map_err(|e| io_error(&entry.path(), e))?;
                         removed = true;
@@ -2289,7 +2349,7 @@ impl Catalog {
                 &Path::new(CATALOG_DIR).join(&state.device_id),
             )?;
             let path = dir.join(format!("{sequence:020}.json"));
-            write_new(&path, &bytes).map_err(|e| io_error(&path, e))?;
+            write_new_atomic(&path, &bytes).map_err(|e| io_error(&path, e))?;
         }
         state.last_sequence = sequence;
         if matches!(
@@ -2911,7 +2971,7 @@ impl Catalog {
         let dir = ensure_vault_dir(&self.vault_root, Path::new(".notes-app/schemas/.versions"))?;
         let path = dir.join(format!("{hash}.json"));
         if !path.exists() {
-            write_new(&path, bytes).map_err(|e| io_error(&path, e))?;
+            write_new_atomic(&path, bytes).map_err(|e| io_error(&path, e))?;
         } else {
             let existing = fs::read(&path).map_err(|e| io_error(&path, e))?;
             if blake3::hash(&existing).to_hex().as_str() != hash {
@@ -4037,6 +4097,53 @@ mod tests {
     }
 
     #[test]
+    fn a_checkpoint_keeps_the_ancestry_of_retained_property_heads() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = open(&dir);
+        let write = |key: &str, value: u64, expected_heads: &[String]| AppPropertyWrite {
+            key: key.into(),
+            value: value.into(),
+            expected_heads: expected_heads.to_vec(),
+        };
+        let first = catalog
+            .set_app_properties("note", &[write("k1", 1, &[]), write("k2", 1, &[])])
+            .unwrap();
+        let second = catalog
+            .set_app_property("note", "k2", 2.into(), &first[1].heads)
+            .unwrap();
+        let third = catalog
+            .set_app_property("note", "k2", 3.into(), &second.heads)
+            .unwrap();
+
+        // Twice: the second pass compacts an already compacted state.
+        for _ in 0..2 {
+            catalog.checkpoint_now().unwrap();
+            catalog.refresh().unwrap();
+            assert_eq!(catalog.app_property("note", "k2"), third);
+            assert_eq!(catalog.app_property("note", "k1"), first[0]);
+        }
+    }
+
+    #[test]
+    fn an_interrupted_write_leaves_no_partial_file_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = open(&dir);
+        catalog
+            .set_app_property("note", "one", 1.into(), &[])
+            .unwrap();
+        let interrupted = |write: &dyn Fn(&Catalog) -> Result<()>| {
+            TRUNCATE_NEXT_WRITE.set(true);
+            assert!(write(&catalog).is_err());
+            catalog.refresh().unwrap();
+            assert!(catalog.sync_state().incomplete_devices.is_empty());
+            write(&catalog).unwrap();
+        };
+        interrupted(&|c| c.set_app_property("note", "two", 2.into(), &[]).map(drop));
+        interrupted(&|c| c.checkpoint_now().map(drop));
+        interrupted(&|c| c.store_schema_version("item", b"{}", &[]).map(drop));
+    }
+
+    #[test]
     fn retired_devices_cannot_resume_with_their_old_identity() {
         let vault = tempfile::tempdir().unwrap();
         let local_a = tempfile::tempdir().unwrap();
@@ -4262,6 +4369,69 @@ mod tests {
             .unwrap();
         assert!(!event_path(vault.path(), &old, 5).exists());
         assert!(event_path(vault.path(), &new, 3).exists());
+    }
+
+    #[test]
+    fn a_checkpoint_never_covers_what_a_retired_device_wrote_after_retirement() {
+        let vault = tempfile::tempdir().unwrap();
+        let local_a = tempfile::tempdir().unwrap();
+        let local_b = tempfile::tempdir().unwrap();
+        let a = Catalog::open(vault.path(), &local_a.path().join("device.json")).unwrap();
+        let b = Catalog::open(vault.path(), &local_b.path().join("device.json")).unwrap();
+        let b_id = b.device_id();
+        b.set_app_property("note", "one", 1.into(), &[]).unwrap();
+        a.refresh().unwrap();
+        a.retire_device(&b_id, true).unwrap();
+        b.set_app_property("note", "two", 2.into(), &[]).unwrap();
+        drop(b);
+
+        // A is the only active device, so its own checkpoint is pruned at once.
+        a.checkpoint_now().unwrap();
+        assert!(!event_path(vault.path(), &b_id, 1).exists());
+        assert!(event_path(vault.path(), &b_id, 3).exists());
+        a.refresh().unwrap();
+        assert!(a.sync_state().incomplete_devices.is_empty());
+
+        let returned = Catalog::open(vault.path(), &local_b.path().join("device.json")).unwrap();
+        let reports = conflict_reports(local_b.path());
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].len(), 1);
+        assert_eq!(reports[0][0].payload["properties"][0]["key"], "two");
+        assert_eq!(returned.app_property("note", "two").value, None);
+    }
+
+    /// A device that has not seen the retirement yet checkpoints the retired device's later
+    /// events; the retiring device must neither cover nor delete them when it loads that.
+    #[test]
+    fn another_devices_checkpoint_does_not_make_post_retirement_events_prunable() {
+        let vault = tempfile::tempdir().unwrap();
+        let stale = tempfile::tempdir().unwrap();
+        let locals = [(); 3].map(|()| tempfile::tempdir().unwrap());
+        let [local_a, local_b, local_c] = &locals;
+        let a = Catalog::open(vault.path(), &local_a.path().join("device.json")).unwrap();
+        let b = Catalog::open(vault.path(), &local_b.path().join("device.json")).unwrap();
+        let c = Catalog::open(vault.path(), &local_c.path().join("device.json")).unwrap();
+        let b_id = b.device_id();
+        b.set_app_property("note", "one", 1.into(), &[]).unwrap();
+        c.set_app_property("note", "c", 1.into(), &[]).unwrap();
+        a.refresh().unwrap();
+        // C's copy of the vault does not receive the retirement.
+        copy_tree(vault.path(), stale.path());
+        a.retire_device(&b_id, true).unwrap();
+        b.set_app_property("note", "two", 2.into(), &[]).unwrap();
+        drop((b, c));
+
+        let b_dir = Path::new(CATALOG_DIR).join(&b_id);
+        copy_tree(&vault.path().join(&b_dir), &stale.path().join(&b_dir));
+        let c = Catalog::open(stale.path(), &local_c.path().join("device.json")).unwrap();
+        let hash = c.checkpoint_now().unwrap();
+        let c_dir = Path::new(CATALOG_DIR).join(c.device_id());
+        copy_tree(&stale.path().join(&c_dir), &vault.path().join(&c_dir));
+
+        a.refresh().unwrap();
+        a.acknowledge_checkpoint(&hash).unwrap();
+        a.checkpoint_now().unwrap();
+        assert!(event_path(vault.path(), &b_id, 3).exists());
     }
 
     #[test]
