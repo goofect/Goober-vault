@@ -6144,6 +6144,104 @@ mod tests {
     }
 
     #[test]
+    fn app_property_write_emits_index_update_for_saved_view_refresh() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path()
+                .join(".notes-app/schemas/fixture_schema.schema.json"),
+            r#"{
+              "$id": "fixture_schema",
+              "x-notes": {"match": [{"property":"fixture_state","equals":"value_ready"}]},
+              "properties": {
+                "fixture_state": {"type":"string","x-notes":{"storage":"app"}}
+              }
+            }"#,
+        )
+        .unwrap();
+        fs::write(dir.path().join("Entry.md"), "A generic note.\n").unwrap();
+
+        let (_index_dir, session, events) = open(&dir);
+        session.wait_for_index_barrier().unwrap();
+        while events.try_recv().is_ok() {}
+
+        let view = crate::views::SavedViewSpec {
+            id: "fixture_view".into(),
+            name: "Fixture view".into(),
+            kind: crate::views::SavedViewKind::Table,
+            source: crate::views::SavedViewSource::Selector(crate::views::SavedViewSelector {
+                scope: Some(crate::query::QueryScope::Notes),
+                schema: Some("fixture_schema".into()),
+                folder: None,
+                tag: None,
+                links_to: None,
+                links_from: None,
+                expression: None,
+            }),
+            fields: vec![crate::views::SavedViewField::Property(
+                "fixture_state".into(),
+            )],
+            sort: Vec::new(),
+            group_by: None,
+            column_field: None,
+            tree: None,
+            edge_predicates: Vec::new(),
+            rules: Vec::new(),
+            on_drop: None,
+            on_connect: None,
+        };
+        session
+            .save_saved_view(crate::views::SavedViewSaveRequest {
+                view,
+                expected_hash: None,
+            })
+            .unwrap();
+        let request = crate::views::SavedViewRequest {
+            id: "fixture_view".into(),
+            focused_note: None,
+            cursor: None,
+            page_size: 20,
+            today: "2026-12-13".into(),
+            view: None,
+            overrides: None,
+        };
+        assert!(
+            session
+                .run_saved_view(&request)
+                .unwrap()
+                .page
+                .rows
+                .is_empty()
+        );
+
+        session
+            .set_app_property(
+                "Entry.md",
+                "fixture_state",
+                Value::String("value_ready".into()),
+                &[],
+            )
+            .unwrap();
+        session.wait_for_index_barrier().unwrap();
+
+        let batches = events.try_iter().collect::<Vec<_>>();
+        assert!(
+            batches
+                .iter()
+                .flatten()
+                .any(|event| matches!(event, VaultEvent::IndexUpdated { .. })),
+            "app-only property writes must publish an index update for saved views: {batches:?}"
+        );
+        let rows = session.run_saved_view(&request).unwrap().page.rows;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].entity_id, "Entry.md");
+        assert_eq!(
+            rows[0].properties[0].value,
+            Some(Value::String("value_ready".into()))
+        );
+    }
+
+    #[test]
     fn declared_layouts_are_readable_in_writable_and_read_only_sessions() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join(".notes-app/layouts")).unwrap();
