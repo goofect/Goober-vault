@@ -4907,10 +4907,26 @@ where
                 })
             })
             .collect();
-        for edge in unique_edges {
-            if let Some(target) = &edge.target {
-                *result.in_degree.entry(target.clone()).or_default() += 1;
+        // `in_degree` counts written and promoted edges, not the inverse projected from
+        // them. A symmetric edge counts at both ends.
+        let mut incoming = HashSet::<(&str, &str, &str)>::new();
+        for edge in &source_edges {
+            let Some(target) = edge.target.as_deref() else {
+                continue;
+            };
+            incoming.insert((&edge.predicate, &edge.source, target));
+            if predicates
+                .definitions
+                .get(&edge.predicate)
+                .is_some_and(|definition| definition.symmetric)
+            {
+                incoming.insert((&edge.predicate, target, &edge.source));
             }
+        }
+        for (_, _, target) in incoming {
+            *result.in_degree.entry(target.to_string()).or_default() += 1;
+        }
+        for edge in unique_edges {
             by_predicate
                 .entry(edge.predicate.clone())
                 .or_default()
@@ -11421,5 +11437,42 @@ mod tests {
             [crate::views::SavedViewField::Property("rank".into())]
         );
         assert_eq!(result.page.rows.len(), 1);
+    }
+
+    #[test]
+    fn in_degree_counts_written_edges_and_not_their_inverse_projection() {
+        let dir = audit_vault(&[
+            (
+                ".notes-app/schemas/fixture.schema.json",
+                r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{
+                  "relation_a":{"type":"string","x-notes":{"kind":"link"}},
+                  "relation_b":{"type":"string","x-notes":{"kind":"link"}},
+                  "degree":{"type":"number","x-notes":{"formula":"in_degree"}}
+                }}"#,
+            ),
+            (
+                ".notes-app/predicates.json",
+                r#"{"relation_a":{"inverse":"inverse_a"},"relation_b":{"symmetric":true}}"#,
+            ),
+            ("Alpha.md", "---\nrelation_a: \"[[Bravo]]\"\n---\n"),
+            ("Bravo.md", "Bravo.\n"),
+            ("Charlie.md", "---\nrelation_b: \"[[Delta]]\"\n---\n"),
+            ("Delta.md", "Delta.\n"),
+        ]);
+        let vault = Vault::open(dir.path()).unwrap();
+        let page = audit_query(&dir, &vault, &["degree"]);
+        for (note, degree) in [
+            ("Alpha.md", 0.0),
+            ("Bravo.md", 1.0),
+            // A symmetric edge still counts at both ends.
+            ("Charlie.md", 1.0),
+            ("Delta.md", 1.0),
+        ] {
+            assert_eq!(
+                audit_row(&page, note).formulas["degree"].value,
+                FormulaValue::Number(degree),
+                "{note}"
+            );
+        }
     }
 }
