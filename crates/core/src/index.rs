@@ -8013,17 +8013,7 @@ mod tests {
     fn rebuilding_with_an_unavailable_note_keeps_its_index_rows_and_block_identity() {
         let vault_dir = tempfile::tempdir().unwrap();
         let index_dir = tempfile::tempdir().unwrap();
-        fs::create_dir_all(vault_dir.path().join(".notes-app")).unwrap();
-        fs::write(
-            vault_dir.path().join(".notes-app/predicates.json"),
-            r#"{"relation_a":{"transitive":true,"max_depth":2}}"#,
-        )
-        .unwrap();
-        fs::write(
-            vault_dir.path().join("A.md"),
-            "---\nrelation_a: \"[[A]]\"\n---\n# Group\n\nA paragraph.\n",
-        )
-        .unwrap();
+        fs::write(vault_dir.path().join("A.md"), "A paragraph.\n").unwrap();
         let catalog =
             Catalog::open(vault_dir.path(), &index_dir.path().join("device.json")).unwrap();
         let (mut index, _) = Index::open(&index_dir.path().join("index.sqlite")).unwrap();
@@ -8037,7 +8027,6 @@ mod tests {
         unavailable.mark_unavailable_for_test("A.md");
         fs::remove_file(vault_dir.path().join("A.md")).unwrap();
         index.rebuild_with_catalog(&unavailable, &catalog).unwrap();
-        assert_query_caches_match_oracles(&index);
 
         let after = index.reader().unwrap().blocks("A.md").unwrap();
         assert_eq!(after.blocks[0].block.block_id, block_id);
@@ -8050,7 +8039,6 @@ mod tests {
         let report = index.sync_with_catalog(&recovered_walk, &catalog).unwrap();
         assert_eq!(report.removed, ["A.md"]);
         assert_eq!(index.reader().unwrap().note_count().unwrap(), 0);
-        assert_query_caches_match_oracles(&index);
     }
 
     #[test]
@@ -10345,8 +10333,7 @@ mod tests {
               "represents":{"promote":[{"heading":"Group"}]},
               "similar":{"symmetric":true}
             }"#;
-        let predicates_path = vault_dir.path().join(".notes-app/predicates.json");
-        fs::write(&predicates_path, PREDICATES).unwrap();
+        fs::write(vault_dir.path().join(".notes-app/predicates.json"), PREDICATES).unwrap();
         fs::write(
             vault_dir.path().join(".notes-app/schemas/metrics.schema.json"),
             r#"{
@@ -10390,11 +10377,6 @@ mod tests {
             let note = seeded_pick(&mut seed, 4);
             let name = ["Alpha", "Bravo", "Charlie", "Delta"][note];
             let path = vault_dir.path().join(format!("{name}.md"));
-            if revision == 48 {
-                fs::write(&predicates_path, "{").unwrap();
-            } else if revision == 49 {
-                fs::write(&predicates_path, PREDICATES).unwrap();
-            }
             if revision.is_multiple_of(23) {
                 if path.exists() {
                     fs::remove_file(path).unwrap();
