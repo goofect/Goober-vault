@@ -782,13 +782,12 @@ fn preserve_moved_note_ids(
         let Some(snapshot) = snapshots.get(from) else {
             continue;
         };
-        let Ok(file) = vault.read_note(to) else {
+        // Read from disk: `to` may be in `.trash`, which the vault does not list. A snapshot
+        // exists only if the file was readable just before the move.
+        let Ok(source) = fs::read_to_string(root.join(to)) else {
             continue;
         };
-        let Some(source) = file.text() else {
-            continue;
-        };
-        crate::metadata::preserve_moved_note_identities(catalog, snapshot, to, source)?;
+        crate::metadata::preserve_moved_note_identities(catalog, snapshot, to, &source)?;
     }
     Ok(())
 }
@@ -5017,16 +5016,40 @@ impl VaultSession {
         Ok(report)
     }
 
-    /// Moves a note, attachment or folder to the vault's `.trash` folder.
+    /// Moves a note, attachment or folder to the vault's `.trash` folder. Catalog
+    /// identities move with it, so a new file at the old path starts without its values.
     pub fn trash(&self, path: &str) -> Result<String> {
         self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();
-        let to = ops::trash(&self.vault(), path)?;
+        let vault = self.vault();
+        let snapshots = note_identity_snapshots(&vault, Some(path));
+        self.shared.catalog.refresh()?;
+        let claimed = self.shared.catalog.note_identity_records();
+        let to = ops::trash(&vault, path, |name| {
+            let below = format!("{name}/");
+            claimed
+                .iter()
+                .any(|identity| identity.path == name || identity.path.starts_with(&below))
+        })?;
+        let below = format!("{path}/");
+        let moved = vault
+            .notes()
+            .filter_map(|note| {
+                if note.path == path {
+                    return Some((note.path.clone(), to.clone()));
+                }
+                let rest = note.path.strip_prefix(&below)?;
+                Some((note.path.clone(), format!("{to}/{rest}")))
+            })
+            .collect::<Vec<_>>();
+        let identity_result =
+            preserve_moved_note_ids(&self.shared.root, &self.shared.catalog, snapshots, &moved);
         crate::write_token::issue_absent(&self.shared.root.join(path));
         if let Ok(bytes) = std::fs::read(self.shared.root.join(&to)) {
             crate::write_token::issue_bytes(&self.shared.root.join(&to), &bytes);
         }
         self.enqueue(Job::Saved);
+        identity_result?;
         Ok(to)
     }
 
@@ -5688,6 +5711,62 @@ mod tests {
             fs::read_to_string(dir.path().join("Bravo.md")).unwrap(),
             "Entry.\n"
         );
+    }
+
+    #[test]
+    fn trashing_releases_the_path_so_a_new_note_inherits_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("group")).unwrap();
+        fs::write(dir.path().join("Alpha.md"), "Entry.\n").unwrap();
+        fs::write(dir.path().join("group/item.md"), "Item.\n").unwrap();
+        fs::write(dir.path().join("Bravo.md"), "Other.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let block = |session: &VaultSession, path: &str| {
+            let reader = session.shared.reader.lock().unwrap();
+            reader.blocks(path).unwrap().blocks[0]
+                .block
+                .block_id
+                .clone()
+        };
+        let value = |session: &VaultSession, entity: &str| {
+            session.app_property(entity, "status").unwrap().value
+        };
+        let ready = Value::String("ready".into());
+        for path in ["Alpha.md", "group/item.md"] {
+            session
+                .set_app_property(path, "status", ready.clone(), &[])
+                .unwrap();
+        }
+        let analysis = crate::markdown::analyze("Entry.\n");
+        let fingerprints = crate::metadata::block_fingerprints("Alpha.md", "Entry.\n", &analysis);
+        let old_block = session
+            .shared
+            .catalog
+            .mint_identity(&fingerprints[0])
+            .unwrap();
+        session
+            .set_app_property(&old_block, "status", ready.clone(), &[])
+            .unwrap();
+        session.wait_for_index_barrier().unwrap();
+
+        assert_eq!(session.trash("Alpha.md").unwrap(), ".trash/Alpha.md");
+        assert_eq!(value(&session, ".trash/Alpha.md"), Some(ready.clone()));
+        session.create_note("Alpha.md", "Entry.\n").unwrap();
+        session.wait_for_index_barrier().unwrap();
+        assert_eq!(value(&session, "Alpha.md"), None);
+        assert_eq!(value(&session, &block(&session, "Alpha.md")), None);
+
+        assert_eq!(session.trash("group").unwrap(), ".trash/group");
+        session.wait_for_index_barrier().unwrap();
+        assert_eq!(value(&session, ".trash/group/item.md"), Some(ready.clone()));
+        session.rename("Bravo.md", "group/item.md").unwrap();
+        session.wait_for_index_barrier().unwrap();
+        assert_eq!(value(&session, "group/item.md"), None);
+
+        // The trash was emptied outside the app: its names stay claimed by their values.
+        fs::remove_file(dir.path().join(".trash/Alpha.md")).unwrap();
+        assert_eq!(session.trash("Alpha.md").unwrap(), ".trash/Alpha 2.md");
+        assert_eq!(value(&session, ".trash/Alpha.md"), Some(ready));
     }
 
     #[test]
