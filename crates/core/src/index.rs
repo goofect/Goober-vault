@@ -4926,13 +4926,15 @@ where
                 })
             })
             .collect();
-        // `in_degree` counts each stored authored or promoted edge row. It excludes inverse
-        // and symmetric virtual rows used for traversal and display.
+        // Authored/promoted origins merge by predicate, source, and target; virtual rows are excluded.
+        let mut stored_edges = HashSet::new();
         for edge in &source_edges {
             let Some(target) = edge.target.as_deref() else {
                 continue;
             };
-            *result.in_degree.entry(target.to_string()).or_default() += 1;
+            if stored_edges.insert((edge.predicate.as_str(), edge.source.as_str(), target)) {
+                *result.in_degree.entry(target.to_string()).or_default() += 1;
+            }
         }
         for edge in unique_edges {
             by_predicate
@@ -10143,6 +10145,7 @@ mod tests {
             "---".to_string(),
             format!("status: '{value}'"),
             format!("edge: \"[[{target}]]\""),
+            format!("represents: \"[[{promoted_target}]]\""),
             format!("similar: \"[[{body_target}]]\""),
             format!("chain: \"[[{chain_target}]]\""),
             "---".to_string(),
@@ -10240,7 +10243,9 @@ mod tests {
             .conn
             .prepare(
                 "SELECT target_path
-                   FROM relation_edge_sources WHERE target_path IS NOT NULL",
+                   FROM relation_edge_sources
+                  WHERE target_path IS NOT NULL
+                  GROUP BY predicate,source_path,target_path",
             )
             .unwrap();
         for row in stmt.query_map([], |row| row.get::<_, String>(0)).unwrap() {
@@ -10348,6 +10353,7 @@ mod tests {
               "$id":"metrics",
               "x-notes":{"match":[{"folder":"**"}]},
               "properties":{
+                "represents":{"type":"string","x-notes":{"kind":"link"}},
                 "degree":{"type":"number","x-notes":{"formula":"in_degree"}},
                 "backlinks":{"type":"number","x-notes":{"formula":"backlink_count"}}
               }
@@ -11923,6 +11929,7 @@ mod tests {
                 r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{
                   "relation_a":{"type":"string","x-notes":{"kind":"link"}},
                   "relation_b":{"type":"string","x-notes":{"kind":"link"}},
+                  "represents":{"type":"string","x-notes":{"kind":"link"}},
                   "degree":{"type":"number","x-notes":{"formula":"in_degree"}}
                 }}"#,
             ),
@@ -11932,7 +11939,7 @@ mod tests {
             ),
             (
                 "Alpha.md",
-                "---\nrelation_a: \"[[Bravo]]\"\n---\n\n# Group\n\n[[Bravo]] and [[Bravo]].\n",
+                "---\nrelation_a: \"[[Bravo]]\"\nrepresents: \"[[Bravo]]\"\n---\n\n# Group\n\n[[Bravo]] and [[Bravo]].\n",
             ),
             ("Bravo.md", "Bravo.\n"),
             ("Charlie.md", "---\nrelation_b: \"[[Delta]]\"\n---\n"),
@@ -11942,7 +11949,7 @@ mod tests {
         let page = audit_query(&dir, &vault, &["degree"]);
         for (note, degree) in [
             ("Alpha.md", 0.0),
-            ("Bravo.md", 3.0),
+            ("Bravo.md", 2.0),
             // Its symmetric virtual reverse is not a stored incoming edge.
             ("Charlie.md", 0.0),
             ("Delta.md", 1.0),
