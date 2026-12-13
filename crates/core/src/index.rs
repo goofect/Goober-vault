@@ -3798,6 +3798,13 @@ where
         let mut known = schemas.declared_property_names();
         known.extend(["tags", "aliases"].into_iter().map(str::to_string));
         known.extend(
+            crate::predicates::PredicateRegistry::load(vault.root())
+                .unwrap_or_default()
+                .definitions
+                .into_values()
+                .filter_map(|definition| definition.inverse),
+        );
+        known.extend(
             derivations
                 .rules
                 .iter()
@@ -11313,6 +11320,46 @@ mod tests {
             !row.properties
                 .iter()
                 .any(|property| property.key == "state"),
+            "{:?}",
+            row.properties
+        );
+    }
+
+    #[test]
+    fn rules_and_derivations_know_inverse_and_mirror_keys() {
+        let dir = audit_vault(&[
+            (
+                ".notes-app/schemas/fixture.schema.json",
+                r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{
+                  "relation_a":{"type":"string","x-notes":{"kind":"link"}},
+                  "relation_b":{"type":"string","x-notes":{"kind":"link","mirror":"mirror_b"}}
+                }}"#,
+            ),
+            (
+                ".notes-app/predicates.json",
+                r#"{"relation_a":{"inverse":"inverse_a"},"relation_c":{"inverse":"inverse_c"}}"#,
+            ),
+            (
+                ".notes-app/rules/rules.toml",
+                "[[style]]\nid='held'\nwhen='not is_empty(property(\"inverse_a\")) or not is_empty(property(\"inverse_c\"))'\ntarget='block'\nset={accent='red'}\n\n\
+                 [[derive]]\nid='mirrored'\nwhen='not is_empty(property(\"mirror_b\")) or not is_empty(property(\"inverse_c\"))'\nset={state='held'}\n",
+            ),
+            ("Alpha.md", "Alpha.\n"),
+            (
+                "Bravo.md",
+                "---\nrelation_a: \"[[Alpha]]\"\nrelation_b: \"[[Alpha]]\"\n---\n",
+            ),
+        ]);
+        let vault = Vault::open(dir.path()).unwrap();
+        let page = audit_query(&dir, &vault, &[]);
+        let row = audit_row(&page, "Alpha.md");
+        let rules = row.rules.as_ref().unwrap();
+        assert!(rules.diagnostics.is_empty(), "{:?}", rules.diagnostics);
+        assert_eq!(rules.styles.len(), 1);
+        assert!(
+            row.properties
+                .iter()
+                .any(|property| property.key == "state" && property.value.is_some()),
             "{:?}",
             row.properties
         );
