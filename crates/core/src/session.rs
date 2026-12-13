@@ -5501,6 +5501,13 @@ mod tests {
                 .path,
             "A/Alpha.md"
         );
+        assert_eq!(
+            session
+                .suggest_links_for_property("Current.md", "link_field", "", 1)
+                .unwrap()[0]
+                .path,
+            "A/Alpha.md"
+        );
     }
 
     #[test]
@@ -5564,6 +5571,26 @@ mod tests {
             )
             .is_err());
         assert!(!dir.path().join("item.md").exists());
+    }
+
+    #[test]
+    fn link_slot_patch_refuses_a_non_utf8_note_without_changing_its_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("item.md"), b"Entry.\n\xff\n").unwrap();
+        let (_index, session, _events) = open(&dir);
+        let base = session.vault().read_note("item.md").unwrap().revision;
+        let before = fs::read(dir.path().join("item.md")).unwrap();
+
+        assert!(session
+            .patch_property(
+                "item.md",
+                &base,
+                PropertyTarget::File,
+                "owner",
+                PropertyPatch::Add(Value::String("[[Alpha]]".into())),
+            )
+            .is_err());
+        assert_eq!(fs::read(dir.path().join("item.md")).unwrap(), before);
     }
 
     #[test]

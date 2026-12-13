@@ -277,7 +277,9 @@ describe("PropertyInspector list items", () => {
 
     expect(host.linkSuggestForProperty).toHaveBeenCalledWith("item.md", "group", "", 12);
     expect(host.linkSuggestForNote).not.toHaveBeenCalled();
-    expect(root.querySelector('[role="option"]')?.textContent).toContain("topic/Alpha.md");
+    expect([...root.querySelector('[role="option"]')!.querySelectorAll("span")]
+      .map((span) => span.textContent))
+      .toEqual(["Alpha", "topic"]);
     root.querySelector<HTMLButtonElement>('[role="option"]')!.click();
     await new Promise((resolve) => setTimeout(resolve, 0));
 

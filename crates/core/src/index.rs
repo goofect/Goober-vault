@@ -8098,6 +8098,15 @@ mod tests {
         let after = index.reader().unwrap().blocks("A.md").unwrap();
         assert_eq!(after.blocks[0].block.block_id, block_id);
         assert_eq!(index.reader().unwrap().note_count().unwrap(), 1);
+        assert_eq!(
+            index
+                .reader()
+                .unwrap()
+                .suggest_links_for_note_in_range("A.md", "owner", "", 10, &[])
+                .unwrap()[0]
+                .path,
+            "A.md"
+        );
         assert!(unavailable.diagnostics().iter().any(|diagnostic| {
             diagnostic.path == "A.md" && diagnostic.kind == DiagnosticKind::FileUnavailable
         }));
