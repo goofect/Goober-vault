@@ -349,6 +349,23 @@ describe("zoom commands", () => {
     setState("vaultKey", null);
   });
 
+  it("applies Mod chords, but no plain keys, while typing in an input", () => {
+    setState("keymapFile", { bindings: [{ chord: "f2", command: "zoom-out", when: null }], diagnostics: [] });
+    hostMock.windowZoom.mockResolvedValue(110);
+    const uninstall = installKeys();
+    const isMac = navigator.platform.toLowerCase().includes("mac");
+    const input = document.createElement("input");
+    document.body.append(input);
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true, cancelable: true }));
+    input.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "=", bubbles: true, cancelable: true, metaKey: isMac, ctrlKey: !isMac,
+    }));
+
+    expect(hostMock.windowZoom.mock.calls).toEqual([["in"]]);
+    uninstall();
+    input.remove();
+  });
+
   it("allows expression bindings while a text input has focus", () => {
     setState("keymapFile", {
       bindings: [
