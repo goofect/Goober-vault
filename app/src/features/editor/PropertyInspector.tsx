@@ -164,7 +164,7 @@ function NoteLinkPicker(props: NoteLinkPickerProps) {
       ? (props.openOnEmpty
         ? Promise.all([
           host.linkSuggestForProperty(path, field, search, 200),
-          host.linkSuggest(search, 30),
+          host.linkSuggest(search, 200),
         ]).then(([rangeCandidates, completionOrder]) => orderLinkSuggestions(completionOrder, rangeCandidates).slice(0, 12))
         : host.linkSuggestForNote(path, field, search, 12)).catch(() => [] as LinkSuggestion[])
       : Promise.resolve([] as LinkSuggestion[]),

@@ -205,6 +205,32 @@ describe("PropertyInspector empty slots", () => {
     );
   });
 
+  it("keeps range matches ranked after the first 30 global completion results", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      properties: [],
+      fields: [ownerLinkField()],
+    });
+    const outOfRange = Array.from({ length: 30 }, (_, index) => ({
+      path: `other/Item ${index + 1}.md`,
+      title: `Item ${index + 1}`,
+      alias: null,
+    }));
+    const rangeMatch = { path: "group/Entry.md", title: "Entry", alias: null };
+    const completionOrder = [...outOfRange, rangeMatch];
+    host.linkSuggestForProperty.mockResolvedValue([rangeMatch]);
+    host.linkSuggest.mockImplementation((_query: string, limit: number) => Promise.resolve(completionOrder.slice(0, limit)));
+    await mount();
+
+    const picker = root.querySelector<HTMLInputElement>('[aria-label="owner"][role="combobox"]')!;
+    picker.focus();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const options = [...root.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+    expect(options).toHaveLength(1);
+    expect(renderedLabels(options)).toEqual(await completionLabels([rangeMatch]));
+  });
+
   it("keeps keyboard selection in the focused link slot when field keys contain different punctuation", async () => {
     host.propertyInspector.mockResolvedValue({
       ...snapshot,
@@ -296,7 +322,7 @@ describe("PropertyInspector empty slots", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(host.linkSuggestForProperty).toHaveBeenCalledWith("item.md", "owner", "", 200);
-    expect(host.linkSuggest).toHaveBeenCalledWith("", 30);
+    expect(host.linkSuggest).toHaveBeenCalledWith("", 200);
     expect(host.linkSuggestForNote).not.toHaveBeenCalled();
     const options = [...root.querySelectorAll<HTMLButtonElement>('[role="option"]')];
     expect(renderedLabels(options)).toEqual(await completionLabels(completionOrder));
