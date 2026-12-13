@@ -5745,6 +5745,9 @@ where
                             Some(file_id) => self.note_properties(file_id)?,
                             None => Vec::new(),
                         };
+                        if file_id.is_none() {
+                            result.skipped_notes.push(path.clone());
+                        }
                         if let Some(file_id) = file_id {
                             self.add_virtual_relation_properties(
                                 path,
@@ -12787,6 +12790,50 @@ mod tests {
         let cell = &audit_row(&page, "Alpha.md").formulas["ready"];
         assert_eq!(cell.value, FormulaValue::Null);
         assert_eq!(cell.diagnostics[0].code, "candidate_unavailable");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nearest_reports_the_unreadable_notes_it_skipped() {
+        use std::os::unix::fs::PermissionsExt;
+        let names = ["B1", "B2", "B3", "B4", "B5", "B6"];
+        let links = names.map(|name| format!("\"[[{name}]]\"")).join(", ");
+        let alpha = format!("---\nrelation_a: [{links}]\n---\n");
+        let paths = names.map(|name| format!("{name}.md"));
+        let mut files = vec![
+            (
+                ".notes-app/schemas/fixture.schema.json",
+                r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{
+                  "relation_a":{"type":"array","items":{"type":"string"},"x-notes":{"kind":"link"}},
+                  "near":{"type":"string","x-notes":{"formula":"nearest(\"relation_a\", \"base\")"}}
+                }}"#,
+            ),
+            (".notes-app/predicates.json", r#"{"relation_a":{}}"#),
+            ("Alpha.md", alpha.as_str()),
+        ];
+        files.extend(paths.iter().map(|path| (path.as_str(), "body\n")));
+        let dir = audit_vault(&files);
+        for path in &paths {
+            fs::set_permissions(dir.path().join(path), fs::Permissions::from_mode(0o000)).unwrap();
+        }
+        let vault = Vault::open(dir.path()).unwrap();
+        let page = audit_query(&dir, &vault, &["near"]);
+        let diagnostics = &audit_row(&page, "Alpha.md").formulas["near"].diagnostics;
+        let [skipped] = diagnostics.as_slice() else {
+            panic!("expected one diagnostic: {diagnostics:?}");
+        };
+        assert_eq!(skipped.code, "nearest_skipped_notes");
+        assert_eq!(skipped.severity, crate::formula::FormulaSeverity::Info);
+        assert!(
+            skipped.message.contains("skipped 6 "),
+            "{}",
+            skipped.message
+        );
+        assert!(
+            skipped
+                .message
+                .ends_with("B1.md, B2.md, B3.md, B4.md, B5.md")
+        );
     }
 
     fn audit_view(dir: &tempfile::TempDir, id: &str) -> Result<crate::views::SavedViewResult> {

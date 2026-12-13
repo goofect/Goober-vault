@@ -118,6 +118,8 @@ pub struct FormulaNearest {
     pub value: Option<FormulaValue>,
     pub conflict_notes: Vec<String>,
     pub conflicted_notes: Vec<String>,
+    /// Notes on the walk that could not be read (D145).
+    pub skipped_notes: Vec<String>,
     pub scan_limited: bool,
     pub cycle: bool,
 }
@@ -1502,6 +1504,18 @@ impl EvalState<'_> {
                                     result.conflicted_notes.join(", ")
                                 ),
                             );
+                        }
+                        if !result.skipped_notes.is_empty() {
+                            let count = result.skipped_notes.len();
+                            let first = &result.skipped_notes[..count.min(5)];
+                            self.diagnostics.push(FormulaDiagnostic {
+                                code: "nearest_skipped_notes".into(),
+                                message: format!(
+                                    "nearest() for '{key}' skipped {count} unreadable note(s): {}",
+                                    first.join(", ")
+                                ),
+                                severity: FormulaSeverity::Info,
+                            });
                         }
                         if result.scan_limited {
                             self.diag(
