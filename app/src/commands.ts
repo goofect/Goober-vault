@@ -5,9 +5,10 @@ import { backupWorkspace, exportObsidian, importVault, restoreDrafts } from "./f
 import { toggleSidebar } from "./features/sidebar/Sidebar";
 import { openCommandPalette } from "./features/commands/paletteState";
 import { editorSessionFor } from "./features/editor/registry";
+import { liveBlockEnd } from "./features/rules/noteRuleStyles";
 import { pickAndOpenFolder, setState, state } from "./state/vault";
 import { notifyAppearanceChanged } from "./state/appearance";
-import { errorText, host, type ZoomChange } from "./host";
+import { errorText, host, type KeymapDiagnostic, type ZoomChange } from "./host";
 import { EditorView } from "@codemirror/view";
 import { keymapSpecificity, matchesKeymapWhen, type KeymapFocusContext } from "./keymapWhen";
 
@@ -45,6 +46,45 @@ function zoom(change: ZoomChange) {
   host.windowZoom(change).catch((error: unknown) => {
     setState("error", `Zoom could not be saved: ${errorText(error)}`);
   });
+}
+
+function focusedNotePath(element: Element | null): string | null {
+  // A pane that shows one note marks it; anywhere else the focused note is the open one.
+  return element?.closest<HTMLElement>("[data-note-path]")?.dataset.notePath ?? state.current;
+}
+
+function fillProperties() {
+  const note = focusedNotePath(document.activeElement);
+  const fill = [...document.querySelectorAll<HTMLElement>(".record-panel .property-inspector-fill")]
+    .find((button) => button.closest<HTMLElement>("[data-note-path]")?.dataset.notePath === note);
+  if (fill) fill.click();
+  else setState("notice", "No empty properties to fill in for this note.");
+}
+
+/** Writes a portable anchor for the block under the cursor of the focused editor (5.6). */
+async function makeBlockPortable() {
+  const notice = (message: string) => setState("notice", message);
+  const view = document.activeElement instanceof HTMLElement ? EditorView.findFromDOM(document.activeElement) : null;
+  // Embedded notes have their own views; only the pane's own text names this note's lines.
+  const path = view?.dom.parentElement?.classList.contains("editor-surface")
+    ? view.dom.closest<HTMLElement>("[data-note-path]")?.dataset.notePath
+    : undefined;
+  const session = path && state.vaultKey ? editorSessionFor(state.vaultKey, path) : undefined;
+  if (!view || !path || !session) return notice("Put the cursor in a note's text first.");
+  const line = view.state.doc.lineAt(view.state.selection.main.head).number;
+
+  await session.save();
+  if (session.dirty || session.status().kind !== "clean") return notice("The note must be saved first.");
+  const { revision, blocks } = await host.noteBlocks(path);
+  if (revision.hash !== session.baseRevision?.hash) return notice("The note is still being indexed. Try again.");
+  const parse = session.live?.parse() ?? null;
+  const block = blocks.filter((candidate) => candidate.line <= line).reverse().find((candidate) =>
+    candidate.line === line || (liveBlockEnd(parse, view.state.doc, candidate.line, candidate.kind) ?? 0) >= line);
+  if (!block) return notice("Put the cursor on the first line of a block.");
+  if (!block.can_make_portable) return notice("This block already has an anchor or cannot take one.");
+  const result = await host.blockMakePortable(path, revision, block.block.block_id);
+  if (result.outcome !== "saved") return notice("The file changed on disk. Nothing was written.");
+  if (!session.dirty && session.status().kind === "clean") await session.reloadFromDisk();
 }
 
 export const commands: Command[] = [
@@ -98,6 +138,14 @@ export const commands: Command[] = [
     run: () => void backupWorkspace(true),
   },
   { id: "restore-drafts", title: "Restore unsaved drafts from a backup", run: () => void restoreDrafts() },
+  { id: "inspector.fill_properties", title: "Fill in properties", run: fillProperties },
+  {
+    id: "block.make_portable",
+    title: "Make block portable",
+    run: () => void makeBlockPortable().catch((error: unknown) => {
+      setState("error", `The block could not be made portable: ${errorText(error)}`);
+    }),
+  },
   { id: "undo-rename", title: "Undo rename or move", run: () => { if (lastRename()) void undoRename(); } },
 ];
 
@@ -115,6 +163,22 @@ export function commandsForCurrentWorkspace(): Command[] {
     })),
   }));
   return [...baseCommands, ...dockCommands];
+}
+
+/** Keymap entries that name a command no registry holds; only the UI knows the IDs. */
+export function unknownCommandDiagnostics(): KeymapDiagnostic[] {
+  const known = new Set(commands.map((command) => command.id));
+  for (const layout of state.layoutRegistry?.layouts ?? []) {
+    for (const dock of layout.spec.docks) known.add(`dock.toggle.${dock.id}`);
+  }
+  return (state.keymapFile?.bindings ?? []).flatMap(({ chord, command }) => {
+    const id = command?.replace(/^-/, "");
+    return id === undefined || known.has(id) ? [] : [{
+      path: ".notes-app/keymap.json",
+      code: "keymap_command_unknown",
+      message: `'${id}' (${chord}) is not a known command.`,
+    }];
+  });
 }
 
 type ResolvedKeyBinding = {
@@ -197,8 +261,7 @@ function matches(chord: string, e: KeyboardEvent): boolean {
 function focusContextFor(event: KeyboardEvent): KeymapFocusContext {
   const target = event.target instanceof Element ? event.target : document.activeElement;
   const element = target instanceof HTMLElement ? target : null;
-  // A pane that shows one note marks it; anywhere else the focused note is the open one.
-  const note = element?.closest<HTMLElement>("[data-note-path]")?.dataset.notePath ?? state.current;
+  const note = focusedNotePath(element);
   const status = note && state.vaultKey ? editorSessionFor(state.vaultKey, note)?.status().kind : undefined;
   const context: KeymapFocusContext = {
     has_active_note: note !== null,
