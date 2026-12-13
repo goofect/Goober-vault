@@ -22,6 +22,8 @@ With `"check": true` in `council`, the full check runs before each review round.
 
 An agent that sends no output for `stallMinutes` is stopped; its work stays in the worktree for the next try. Every agent run appends a line to `../gv-lanes/_logs/trace.jsonl` (lane, role, minutes, cost, exit code, verdict); `node tools/lanes/run.mjs --trace` sums it per role.
 
+A queue item `{ "slice": "...", "after": "FIX-D131a" }` starts only once a slice whose name starts with that text is done, or a commit on main starts with it. Builders see the last `recentCommits` (default 12) commit subjects on main. Before each review round the harness lists existing tests that the change removes or renames, and the reviewers must justify or reject each.
+
 A slice's commits survive a failed check, a rejection, a timeout or a harness restart: the next run carries on from them, and an open pull request is picked up where it was. Only a merge conflict, or a `_retry` note without `fix:`, starts the slice over from main.
 
 Test the harness with stand-in `codex` and `gh` programs: `node tools/lanes/test.mjs`.
