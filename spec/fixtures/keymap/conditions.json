@@ -1,5 +1,5 @@
 [
-  { "key": "Mod-Shift-p", "command": "palette.open", "when": "global" },
-  { "key": "F2", "command": "note.rename", "when": "panel:list && editor" },
-  { "key": "Escape", "command": "modal.close", "when": "modal" }
+  { "key": "Mod-Shift-p", "command": "palette.open", "when": "has_active_note || panel == 'editor'" },
+  { "key": "F2", "command": "note.rename", "when": "panel == 'list' && has_active_note" },
+  { "key": "Escape", "command": "note.rename", "when": "!is_dirty && has_active_note" }
 ]

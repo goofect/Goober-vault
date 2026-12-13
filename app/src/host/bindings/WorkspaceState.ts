@@ -2,7 +2,11 @@
 import type { PanelViewState } from "./PanelViewState";
 import type { WindowGeometry } from "./WindowGeometry";
 
-export type WorkspaceState = { format_version: number, sidebar_width: number, sidebar_hidden: boolean, active_layout_id: string | null, active_tabs: { [key in string]: { [key in string]: string } }, panel_views: { [key in string]: { [key in string]: PanelViewState } },
+export type WorkspaceState = { format_version: number, sidebar_width: number, sidebar_hidden: boolean, active_layout_id: string | null,
+/**
+ * Device-local theme ID override (D113).
+ */
+active_theme?: string, active_tabs: { [key in string]: { [key in string]: string } }, panel_views: { [key in string]: { [key in string]: PanelViewState } },
 /**
  * Device-local collapsed dock state, keyed by layout ID then dock side.
  */

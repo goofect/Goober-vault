@@ -160,9 +160,9 @@ describe("keymap refresh", () => {
     expect(state.keymapFile).toEqual(second);
   });
 
-  it("keeps declared panel contexts without adding unsupported-context diagnostics", async () => {
+  it("keeps declared focus expressions without adding diagnostics", async () => {
     const file = {
-      bindings: [{ chord: "mod+p", command: "command-a", when: "panel:item" }],
+      bindings: [{ chord: "mod+p", command: "command-a", when: "panel == 'item'" }],
       diagnostics: [],
     };
     host.vaultOpen.mockResolvedValue(opened);
@@ -171,7 +171,7 @@ describe("keymap refresh", () => {
 
     await openFolder("/vaults/Alpha");
 
-    expect(state.keymapFile?.bindings[0].when).toBe("panel:item");
+    expect(state.keymapFile?.bindings[0].when).toBe("panel == 'item'");
     expect(state.keymapFile?.diagnostics).toEqual([]);
   });
 

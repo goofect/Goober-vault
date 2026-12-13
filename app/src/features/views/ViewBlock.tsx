@@ -49,6 +49,14 @@ export function sameViewBody(left: string, right: string): boolean {
 /** Header sorts chosen in view blocks, for this app session only (D99). */
 const sessionSorts = new Map<string, SavedViewSort[]>();
 
+function sortEntry(field: SavedViewField, dir: "asc" | "desc"): SavedViewSort {
+  return typeof field === "string" ? { field, dir } : { file: field.file, dir };
+}
+
+function sortField(sort: SavedViewSort): SavedViewField {
+  return "field" in sort ? sort.field : { file: sort.file };
+}
+
 function sortKey(path: string, body: string): string {
   return `${path}\u0000${body.replace(/\s+/g, " ").trim()}`;
 }
@@ -153,9 +161,9 @@ export function ViewBlock(props: ViewBlockProps) {
   /** A header click: the same column flips direction, another sorts ascending. */
   function sortBy(field: SavedViewField) {
     const primary = (sessionSorts.get(key) ?? (state() as Ready).view?.sort ?? [])[0];
-    const same = primary && fieldKey(primary.field) === fieldKey(field);
+    const same = primary && fieldKey(sortField(primary)) === fieldKey(field);
     const dir = same && primary.dir === "asc" ? "desc" : "asc";
-    sessionSorts.set(key, [{ field, dir }, { field: { file: "name" }, dir: "asc" }, { field: { file: "path" }, dir: "asc" }]);
+    sessionSorts.set(key, [sortEntry(field, dir), { file: "name", dir: "asc" }, { file: "path", dir: "asc" }]);
     load();
   }
 

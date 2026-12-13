@@ -20,6 +20,10 @@ function columnField(column: Column): SavedViewField {
   return column.kind === "entry" ? { file: "name" } : column.field;
 }
 
+function sortField(sort: SavedViewSort): SavedViewField {
+  return "field" in sort ? sort.field : { file: sort.file };
+}
+
 /** A bounded, keyboard-navigable renderer for a declared table view. With `onSort`, the
  *  header row joins the grid: a click, or Enter or Space on a header cell reached with
  *  ArrowUp from the first row, asks to sort by that column. */
@@ -113,7 +117,7 @@ export function QueryTable(props: {
 
   function sortState(column: Column): "ascending" | "descending" | "none" {
     const primary = props.sort?.[0];
-    if (!primary || fieldKey(primary.field) !== fieldKey(columnField(column))) return "none";
+    if (!primary || fieldKey(sortField(primary)) !== fieldKey(columnField(column))) return "none";
     return primary.dir === "asc" ? "ascending" : "descending";
   }
 

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://goober-vault.invalid/spec/schemas/keymap.schema.json",
   "title": "Keymap",
-  "description": "The .notes-app/keymap.json file (D112, D117).",
+  "description": "The .notes-app/keymap.json file (W1, D117, D120).",
   "type": "array",
   "items": {
     "type": "object",
@@ -23,7 +23,9 @@
       },
       "when": {
         "type": "string",
-        "pattern": "^(?:editor|modal|palette|global|panel:[^\\s&]+)(?:\\s*&&\\s*(?:editor|modal|palette|global|panel:[^\\s&]+))*$"
+        "minLength": 1,
+        "maxLength": 4096,
+        "description": "A boolean expression over panel, has_active_note, editor_mode, is_dirty, has_selection, and schema. The keymap reader enforces the 4,096-byte, 128-node, depth-16 limits and validates the expression grammar."
       }
     }
   }

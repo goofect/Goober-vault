@@ -320,7 +320,7 @@ describe("SavedViewPanel", () => {
 
     expect(onPanelPreferencesChange).toHaveBeenLastCalledWith(null);
     expect(hostMock.savedViewRun.mock.calls.at(-1)?.[0]).toMatchObject({
-      view: { fields: defaultFields, sort: [{ field: { file: "name" }, dir: "asc" }, { field: { file: "path" }, dir: "asc" }] },
+      view: { fields: defaultFields, sort: [{ file: "name", dir: "asc" }, { file: "path", dir: "asc" }] },
     });
   });
 
@@ -368,8 +368,8 @@ describe("SavedViewPanel", () => {
   it("can clear a stored panel preference that currently matches the defaults", async () => {
     const defaultFields: SavedViewResult["default_fields"] = [{ file: "name" }, { file: "path" }, { file: "modified" }, "status"];
     const defaultSort = [
-      { field: { file: "name" as const }, dir: "asc" as const },
-      { field: { file: "path" as const }, dir: "asc" as const },
+      { file: "name" as const, dir: "asc" as const },
+      { file: "path" as const, dir: "asc" as const },
     ];
     const [panelPreferences, setPanelPreferences] = createSignal<Pick<PanelViewState, "fields" | "sort"> | null>({
       fields: defaultFields,

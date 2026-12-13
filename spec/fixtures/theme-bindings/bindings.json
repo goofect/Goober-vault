@@ -1,7 +1,3 @@
 {
-  "bindings": [
-    { "match": { "folder": "Area A/**" }, "theme": "theme-a" },
-    { "match": { "property": "look", "equals": "dense" }, "theme": "theme-b" }
-  ],
-  "default": "theme-c"
+  "active": "paper"
 }

@@ -47,12 +47,6 @@ pub enum SavedViewSortDirection {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-pub struct SavedViewSort {
-    pub field: SavedViewField,
-    pub dir: SavedViewSortDirection,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum IntrinsicFileField {
     Name,
@@ -65,6 +59,76 @@ pub enum IntrinsicFileField {
 pub enum SavedViewField {
     Property(String),
     File { file: IntrinsicFileField },
+}
+
+/// A flattened sort entry. The wire format has exactly one of `field` or `file`, plus `dir`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(untagged)]
+pub enum SavedViewSort {
+    Field {
+        field: String,
+        dir: SavedViewSortDirection,
+    },
+    File {
+        file: IntrinsicFileField,
+        dir: SavedViewSortDirection,
+    },
+}
+
+impl SavedViewSort {
+    pub fn target(&self) -> SavedViewField {
+        match self {
+            Self::Field { field, .. } => SavedViewField::Property(field.clone()),
+            Self::File { file, .. } => SavedViewField::File { file: file.clone() },
+        }
+    }
+
+    pub fn dir(&self) -> SavedViewSortDirection {
+        match self {
+            Self::Field { dir, .. } | Self::File { dir, .. } => *dir,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for SavedViewSort {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        use serde::de::Error as _;
+
+        let serde_json::Value::Object(mut object) = serde_json::Value::deserialize(deserializer)?
+        else {
+            return Err(D::Error::custom("a sort item must be an object"));
+        };
+        let dir = object
+            .remove("dir")
+            .ok_or_else(|| D::Error::custom("a sort item needs dir"))?;
+        let dir = serde_json::from_value(dir).map_err(D::Error::custom)?;
+        if object.len() != 1 {
+            return Err(D::Error::custom(
+                "a sort item must have exactly one field or file target",
+            ));
+        }
+        let (key, target) = object.into_iter().next().expect("one sort target");
+        match key.as_str() {
+            "field" => {
+                let field = target
+                    .as_str()
+                    .filter(|field| !field.is_empty())
+                    .ok_or_else(|| D::Error::custom("field must be a non-empty string"))?;
+                Ok(Self::Field {
+                    field: field.to_owned(),
+                    dir,
+                })
+            }
+            "file" => {
+                let file = serde_json::from_value(target).map_err(D::Error::custom)?;
+                Ok(Self::File { file, dir })
+            }
+            _ => Err(D::Error::custom("a sort target must be field or file")),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -340,8 +404,7 @@ impl SavedViewSpec {
             return Err("board views need a group or column field".into());
         }
         for selector in &self.sort {
-            if matches!(&selector.field, SavedViewField::Property(field) if field.trim().is_empty())
-            {
+            if matches!(selector, SavedViewSort::Field { field, .. } if field.trim().is_empty()) {
                 return Err("sort field must not be empty".into());
             }
         }
@@ -636,6 +699,32 @@ mod tests {
     fn rejects_view_path_traversal_and_unbounded_tree_depth() {
         assert!(!safe_view_id("../outside"));
         assert!(SavedViewSpec::path_in(Path::new("vault"), "../outside").is_err());
+    }
+
+    #[test]
+    fn sort_targets_are_flattened_and_mutually_exclusive() {
+        let sort: SavedViewSort = serde_json::from_str(r#"{"file":"name","dir":"asc"}"#).unwrap();
+        assert_eq!(
+            sort,
+            SavedViewSort::File {
+                file: IntrinsicFileField::Name,
+                dir: SavedViewSortDirection::Asc,
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(&sort).unwrap(),
+            serde_json::json!({ "file": "name", "dir": "asc" })
+        );
+        for invalid in [
+            r#"{"field":{"file":"name"},"dir":"asc"}"#,
+            r#"{"field":"priority","file":"name","dir":"asc"}"#,
+            r#"{"field":"priority","dir":"asc","other":"value"}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<SavedViewSort>(invalid).is_err(),
+                "accepted {invalid}"
+            );
+        }
     }
 
     #[test]
