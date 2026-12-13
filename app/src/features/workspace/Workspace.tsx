@@ -72,7 +72,7 @@ function fallbackLayoutDocument(dockSize: number): LayoutDocument {
 }
 
 function fallbackDockSize(width: number): number {
-  return Math.max(0.05, Math.min(0.5, sidebarWidth() / Math.max(1, width)));
+  return Math.max(0.05, Math.min(1 / 3, sidebarWidth() / Math.max(1, width)));
 }
 
 function firstDeclaredTabGroup(node: LayoutNode): string | null {

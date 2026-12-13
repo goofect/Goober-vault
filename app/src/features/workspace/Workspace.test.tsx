@@ -331,13 +331,17 @@ afterEach(() => {
 describe("fallback workspace", () => {
   it("renders three labeled regions when no layouts are declared", () => {
     setState({ layoutRegistry: { layouts: [], diagnostics: [] }, activeLayoutId: null });
-    mount(1000, 600);
+    mount(480, 600);
 
     expect([...root.querySelectorAll('[role="region"]')].map((region) => region.getAttribute("aria-label"))).toEqual([
       "Dock left",
       "Editor",
       "Dock right",
     ]);
+    const dockWidths = [...root.querySelector<HTMLElement>(".workspace-shell")!.style.gridTemplateColumns.matchAll(/([\d.]+)%/g)]
+      .map(([, width]) => Number(width));
+    expect(dockWidths).toHaveLength(2);
+    expect(dockWidths[0]! + dockWidths[1]!).toBeLessThan(100);
   });
 
   it("keeps the fallback available when every declared layout is invalid", () => {
