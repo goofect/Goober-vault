@@ -4926,21 +4926,14 @@ where
                 })
             })
             .collect();
-        // `in_degree` counts written and promoted edges, not the inverse projected from
-        // them. A symmetric edge counts at both ends.
+        // `in_degree` counts stored authored and promoted edges. It excludes inverse and
+        // symmetric virtual rows used for traversal and display.
         let mut incoming = HashSet::<(&str, &str, &str)>::new();
         for edge in &source_edges {
             let Some(target) = edge.target.as_deref() else {
                 continue;
             };
             incoming.insert((&edge.predicate, &edge.source, target));
-            if predicates
-                .definitions
-                .get(&edge.predicate)
-                .is_some_and(|definition| definition.symmetric)
-            {
-                incoming.insert((&edge.predicate, target, &edge.source));
-            }
         }
         for (_, _, target) in incoming {
             *result.in_degree.entry(target.to_string()).or_default() += 1;
@@ -8022,7 +8015,17 @@ mod tests {
     fn rebuilding_with_an_unavailable_note_keeps_its_index_rows_and_block_identity() {
         let vault_dir = tempfile::tempdir().unwrap();
         let index_dir = tempfile::tempdir().unwrap();
-        fs::write(vault_dir.path().join("A.md"), "A paragraph.\n").unwrap();
+        fs::create_dir_all(vault_dir.path().join(".notes-app")).unwrap();
+        fs::write(
+            vault_dir.path().join(".notes-app/predicates.json"),
+            r#"{"relation_a":{"transitive":true,"max_depth":2}}"#,
+        )
+        .unwrap();
+        fs::write(
+            vault_dir.path().join("A.md"),
+            "---\nrelation_a: \"[[A]]\"\n---\n# Group\n\nA paragraph.\n",
+        )
+        .unwrap();
         let catalog =
             Catalog::open(vault_dir.path(), &index_dir.path().join("device.json")).unwrap();
         let (mut index, _) = Index::open(&index_dir.path().join("index.sqlite")).unwrap();
@@ -8036,6 +8039,7 @@ mod tests {
         unavailable.mark_unavailable_for_test("A.md");
         fs::remove_file(vault_dir.path().join("A.md")).unwrap();
         index.rebuild_with_catalog(&unavailable, &catalog).unwrap();
+        assert_query_caches_match_oracles(&index);
 
         let after = index.reader().unwrap().blocks("A.md").unwrap();
         assert_eq!(after.blocks[0].block.block_id, block_id);
@@ -8048,6 +8052,7 @@ mod tests {
         let report = index.sync_with_catalog(&recovered_walk, &catalog).unwrap();
         assert_eq!(report.removed, ["A.md"]);
         assert_eq!(index.reader().unwrap().note_count().unwrap(), 0);
+        assert_query_caches_match_oracles(&index);
     }
 
     #[test]
@@ -10131,15 +10136,18 @@ mod tests {
 
     fn randomized_note(note: usize, revision: usize, seed: &mut u64) -> String {
         let values = ["Alpha", "Bravo", "café", "😀 entry"];
-        let targets = ["Alpha", "Bravo", "Charlie", "Missing"];
+        let targets = ["Alpha", "Bravo", "Charlie", "Delta", "Missing"];
         let value = values[seeded_pick(seed, values.len())];
         let target = targets[seeded_pick(seed, targets.len())];
         let body_target = targets[seeded_pick(seed, targets.len())];
+        let chain_target = ["Bravo", "Charlie", "Delta", "Missing"][note];
         let has_child = seeded_pick(seed, 2) == 0;
         let mut lines = vec![
             "---".to_string(),
             format!("status: '{value}'"),
             format!("edge: \"[[{target}]]\""),
+            format!("similar: \"[[{body_target}]]\""),
+            format!("chain: \"[[{chain_target}]]\""),
             "---".to_string(),
             String::new(),
             "# Group".to_string(),
@@ -10227,24 +10235,148 @@ mod tests {
         }
     }
 
+    fn assert_note_metric_oracles(index: &Index, vault: &Vault) {
+        let mut expected_degrees = HashMap::<String, HashSet<(String, String)>>::new();
+        let mut stmt = index
+            .conn
+            .prepare(
+                "SELECT target_path,predicate,source_path
+                   FROM relation_edge_sources WHERE target_path IS NOT NULL",
+            )
+            .unwrap();
+        for row in stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })
+            .unwrap()
+        {
+            let (target, predicate, source) = row.unwrap();
+            expected_degrees
+                .entry(target)
+                .or_default()
+                .insert((predicate, source));
+        }
+        drop(stmt);
+
+        let reader = index.reader().unwrap();
+        let mut expected_backlinks = HashMap::<String, HashSet<String>>::new();
+        for (source, target, kind, _) in reader.links().unwrap() {
+            if let Some(entry) = vault.resolve_link(&link_name(&target, kind))
+                && entry.kind == EntryKind::Note
+                && entry.path != source
+            {
+                expected_backlinks
+                    .entry(entry.path.clone())
+                    .or_default()
+                    .insert(source);
+            }
+        }
+        let page = reader
+            .query(
+                vault,
+                &QueryRequest {
+                    scope: QueryScope::Notes,
+                    filters: Vec::new(),
+                    formula_ids: vec!["degree".into(), "backlinks".into()],
+                    cursor: None,
+                    page_size: 100,
+                    today: "2026-12-13".into(),
+                    note: None,
+                },
+            )
+            .unwrap();
+        for row in page.rows {
+            assert_eq!(
+                row.formulas["degree"].value,
+                FormulaValue::Number(
+                    expected_degrees
+                        .get(&row.note)
+                        .map_or(0, HashSet::len) as f64
+                ),
+                "in_degree oracle for {}",
+                row.note
+            );
+            assert_eq!(
+                row.formulas["backlinks"].value,
+                FormulaValue::Number(
+                    expected_backlinks
+                        .get(&row.note)
+                        .map_or(0, HashSet::len) as f64
+                ),
+                "backlink_count oracle for {}",
+                row.note
+            );
+        }
+    }
+
+    fn assert_chain_depth_is_bounded(index: &Index) {
+        let beyond_limit: bool = index
+            .conn
+            .query_row(
+                "SELECT EXISTS(
+                   SELECT 1 FROM relation_closure_cache
+                    WHERE predicate='chain'
+                      AND source_path='Alpha.md'
+                      AND target_path='Delta.md'
+                 )",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!beyond_limit, "relation closure exceeded max_depth");
+    }
+
+    fn assert_chain_fixture_reaches_limit(index: &Index) {
+        let at_limit: bool = index
+            .conn
+            .query_row(
+                "SELECT EXISTS(
+                   SELECT 1 FROM relation_closure_cache
+                    WHERE predicate='chain'
+                      AND source_path='Alpha.md'
+                      AND target_path='Charlie.md'
+                      AND depth=2
+                 )",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(at_limit, "fixture did not reach the declared max_depth");
+    }
+
     #[test]
     fn randomized_edits_match_full_reparse_for_index_caches() {
         let vault_dir = tempfile::tempdir().unwrap();
-        fs::create_dir_all(vault_dir.path().join(".notes-app")).unwrap();
-        fs::write(
-            vault_dir.path().join(".notes-app/predicates.json"),
-            r#"{
+        fs::create_dir_all(vault_dir.path().join(".notes-app/schemas")).unwrap();
+        const PREDICATES: &str = r#"{
               "edge":{"inverse":"reverse","transitive":true,"max_depth":3},
+              "chain":{"transitive":true,"max_depth":2},
               "represents":{"promote":[{"heading":"Group"}]},
               "similar":{"symmetric":true}
+            }"#;
+        let predicates_path = vault_dir.path().join(".notes-app/predicates.json");
+        fs::write(&predicates_path, PREDICATES).unwrap();
+        fs::write(
+            vault_dir.path().join(".notes-app/schemas/metrics.schema.json"),
+            r#"{
+              "$id":"metrics",
+              "x-notes":{"match":[{"folder":"**"}]},
+              "properties":{
+                "degree":{"type":"number","x-notes":{"formula":"in_degree"}},
+                "backlinks":{"type":"number","x-notes":{"formula":"backlink_count"}}
+              }
             }"#,
         )
         .unwrap();
 
         let mut seed = 42u64;
-        for note in 0..3 {
+        for note in 0..4 {
             fs::write(
-                vault_dir.path().join(format!("{}.md", ["Alpha", "Bravo", "Charlie"][note])),
+                vault_dir.path().join(format!("{}.md", ["Alpha", "Bravo", "Charlie", "Delta"][note])),
                 randomized_note(note, 0, &mut seed),
             )
             .unwrap();
@@ -10259,15 +10391,34 @@ mod tests {
         assert_query_caches_match_oracles(&rebuilt);
         assert_eq!(cache_parity_rows(&incremental), cache_parity_rows(&rebuilt));
         assert_search_parity(&incremental, &rebuilt);
+        assert_note_metric_oracles(&incremental, &vault);
+        assert_note_metric_oracles(&rebuilt, &vault);
+        assert_chain_fixture_reaches_limit(&incremental);
+        assert_chain_fixture_reaches_limit(&rebuilt);
+        assert_chain_depth_is_bounded(&incremental);
+        assert_chain_depth_is_bounded(&rebuilt);
 
-        for revision in 1..=96 {
-            let note = seeded_pick(&mut seed, 3);
-            let name = ["Alpha", "Bravo", "Charlie"][note];
-            fs::write(
-                vault_dir.path().join(format!("{name}.md")),
-                randomized_note(note, revision, &mut seed),
-            )
-            .unwrap();
+        for revision in 1usize..=96 {
+            let note = seeded_pick(&mut seed, 4);
+            let name = ["Alpha", "Bravo", "Charlie", "Delta"][note];
+            let path = vault_dir.path().join(format!("{name}.md"));
+            if revision == 48 {
+                fs::write(&predicates_path, "{").unwrap();
+            } else if revision == 49 {
+                fs::write(&predicates_path, PREDICATES).unwrap();
+            }
+            if revision.is_multiple_of(23) {
+                if path.exists() {
+                    fs::remove_file(path).unwrap();
+                }
+            } else {
+                let source = if revision.is_multiple_of(19) {
+                    String::new()
+                } else {
+                    randomized_note(note, revision, &mut seed)
+                };
+                fs::write(path, source).unwrap();
+            }
             let vault = Vault::open(vault_dir.path()).unwrap();
             incremental.sync(&vault).unwrap();
             rebuilt.rebuild(&vault).unwrap();
@@ -10280,6 +10431,10 @@ mod tests {
                 "cache parity after edit {revision} to {name}.md"
             );
             assert_search_parity(&incremental, &rebuilt);
+            assert_note_metric_oracles(&incremental, &vault);
+            assert_note_metric_oracles(&rebuilt, &vault);
+            assert_chain_depth_is_bounded(&incremental);
+            assert_chain_depth_is_bounded(&rebuilt);
         }
     }
 
@@ -11803,8 +11958,8 @@ mod tests {
         for (note, degree) in [
             ("Alpha.md", 0.0),
             ("Bravo.md", 1.0),
-            // A symmetric edge still counts at both ends.
-            ("Charlie.md", 1.0),
+            // Its symmetric virtual reverse is not a stored incoming edge.
+            ("Charlie.md", 0.0),
             ("Delta.md", 1.0),
         ] {
             assert_eq!(
