@@ -15,7 +15,7 @@
   "dollarsPerCredit": 0.04,
   "budgetDollars": null,
   "sliceBudgetDollars": null,
-  "sliceTimeoutMinutes": null,
+  "sliceTimeoutMinutes": 240,
   "localCheck": "full",
   "autoMerge": true,
   "shared": [
@@ -237,5 +237,6 @@
   "maxDeletedFiles": 3,
   "maxRemovedLines": 1500,
   "restorePoint": "restore/before-lanes-2026-12-11",
-  "review": true
+  "review": true,
+  "maxChecks": 3
 }
