@@ -201,12 +201,16 @@ function outOfCredits(id) {
   log(id, 'credits used up: no new slices will start; finished work is still pushed');
 }
 
+// The conductor's replies on a slice, for every agent that works on or judges it afterwards.
+const decisions = (st) => (st?.notes?.length ? `Conductor decisions for this slice. They are binding, and a later one overrides an earlier one:\n${st.notes.join('\n\n')}` : '');
+
 function prompt(id, lane, slice) {
   const common = fs.readFileSync(path.join(here, 'prompts', 'common.md'), 'utf8').replace('{{SHARED}}', cfg.shared.join(', ')).replace('{{SHARED_EDIT}}', (cfg.sharedEdit || []).join(', '));
   const laneFile = path.join(here, 'prompts', `${id}.md`);
   const extra = fs.existsSync(laneFile) ? fs.readFileSync(laneFile, 'utf8') : '';
   const retry = state.slices[`${id}:${slice}`]?.lastFailure;
-  return [common, `Your lane: ${id}, ${lane.about}.`, `Files your lane owns: ${lane.owns.join(', ')}.`, extra,
+  const settled = decisions(state.slices[`${id}:${slice}`]);
+  return [common, `Your lane: ${id}, ${lane.about}.`, `Files your lane owns: ${lane.owns.join(', ')}.`, extra, settled,
     retry ? `A previous attempt failed: ${retry}. Fix that first.` : '', `Your slice: ${slice}`].filter(Boolean).join('\n\n');
 }
 
@@ -293,22 +297,27 @@ function commitAll(dir, subject, logBase) {
 // The council checks a slice after its builder: a tester tries to break it, then read-only reviewers
 // judge it side by side, and the builder fixes what they reject. Returns null when everyone passes,
 // else { why, findings, stuck }. Anything but a clear "VERDICT: PASS" counts as not passed.
-async function council(id, l, slice, dir, logBase) {
+async function council(id, l, slice, dir, logBase, st) {
   const c = cfg.council;
   if (!c) return null;
   const halted = () => stopAll || stopAsked(id);
   const owns = [...l.owns, ...cfg.shared, ...(cfg.sharedEdit || [])].join(', ');
-  const brief = (role) => fs.readFileSync(path.join(here, 'prompts', `council-${role}.md`), 'utf8').replace('{{OWNS}}', () => owns).replace('{{SLICE}}', () => slice);
+  // Each pass is a fresh agent: without this it can ask to undo what an earlier pass or the conductor asked for.
+  let previous = '';
+  const brief = (role) => [fs.readFileSync(path.join(here, 'prompts', `council-${role}.md`), 'utf8').replace('{{OWNS}}', () => owns).replace('{{SLICE}}', () => slice), decisions(st), previous].filter(Boolean).join('\n\n');
   const agent = async (role, text, sandbox) => {
     const base = `${logBase}-${role}`;
     const { code } = await runCodex(id, dir, text, base, sandbox, role);
     return { code, base, note: fs.existsSync(`${base}.md`) ? fs.readFileSync(`${base}.md`, 'utf8').trim() : '' };
   };
-  if (c.tester) {
+  // The tester runs once per slice; later tries are review fixes, like the fix rounds.
+  if (c.tester && !st.tested) {
     const t = await agent('tester', brief('tester'), 'workspace-write');
     if (halted()) return { why: 'stopped' };
     if (t.code !== 0) return { why: 'the tester did not finish' };
     commitAll(dir, `Tests: ${slice}`, t.base);
+    st.tested = true;
+    save();
   }
   const reviewers = c.reviewers || [];
   for (let round = 1; reviewers.length; round++) {
@@ -329,6 +338,7 @@ async function council(id, l, slice, dir, logBase) {
     if (halted()) return { why: 'stopped' };
     if (f.code !== 0) return { why: "the builder did not finish the reviewers' fixes", findings };
     commitAll(dir, `Review fixes: ${slice}`, f.base);
+    previous = `The previous review pass reported the findings below. Check that each is fixed, and do not ask to undo a fix without saying why the finding was wrong.\n${findings}`;
   }
   return null;
 }
@@ -379,6 +389,7 @@ async function build(id, l, slice, st, dir, branch, head, mine) {
     sh('git', ['clean', '-qfd'], dir);
     sh('git', ['checkout', '-q', '-B', branch, `origin/${cfg.base}`], dir);
   }
+  if (!keep && !reuse) delete st.tested; // new work has not been tested
   delete st.fresh;
   st.branch = branch;
   freshTarget(id, dir);
@@ -427,7 +438,7 @@ async function build(id, l, slice, st, dir, branch, head, mine) {
     fail('left uncommitted or untracked files');
     return 'retry';
   }
-  const rejected = await council(id, l, slice, dir, logBase);
+  const rejected = await council(id, l, slice, dir, logBase, st);
   if (rejected && (stopAll || stopAsked(id))) { st.tries -= 1; save(); log(id, `stopped during the council; the work stays in ${dir}`); return 'stop'; }
   if (rejected) {
     fail(rejected.why, rejected.findings);
@@ -475,6 +486,7 @@ async function lane(id) {
       const note = once ? null : await reply(id);
       if (note === null) return;
       const fix = /^fix:/i.test(note) && st.branch;
+      if (fix) st.notes = [...(st.notes || []), note.slice(4).trim()];
       Object.assign(st, note === 'done' ? { status: 'done' } : { status: undefined, reason: undefined, tries: 0, lastFailure: fix ? undefined : note, feedback: fix ? note.slice(4).trim() : undefined, fresh: !fix });
       save();
       qi--;
