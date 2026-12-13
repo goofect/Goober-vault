@@ -465,7 +465,12 @@ impl RuleRegistry {
                     continue;
                 }
             };
-            if let Some(problem) = result.diagnostics.first() {
+            // Info notes, such as a rollup over no tasks, are not failures.
+            if let Some(problem) = result
+                .diagnostics
+                .iter()
+                .find(|diagnostic| diagnostic.severity != FormulaSeverity::Info)
+            {
                 evaluation.warn(rule, &problem.message);
                 continue;
             }

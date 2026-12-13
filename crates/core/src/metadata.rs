@@ -1083,7 +1083,13 @@ impl SchemaRegistry {
     pub(crate) fn declared_property_names(&self) -> BTreeSet<String> {
         self.documents
             .iter()
-            .flat_map(|document| document.fields.keys().cloned())
+            .flat_map(|document| {
+                let mirrors = document
+                    .fields
+                    .values()
+                    .filter_map(|field| field.mirror.clone());
+                document.fields.keys().cloned().chain(mirrors)
+            })
             .collect()
     }
 

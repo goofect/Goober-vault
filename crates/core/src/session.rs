@@ -2840,9 +2840,13 @@ impl VaultSession {
                 });
             }
         };
-        let sorted = request.sort.as_ref().is_some_and(|sort| !sort.is_empty());
+        let mut overrides = None;
         if let Some(sort) = request.sort.clone().filter(|sort| !sort.is_empty()) {
             view.sort = sort;
+            overrides = Some(crate::views::SavedViewOverrides {
+                fields: view.fields.clone(),
+                sort: view.sort.clone(),
+            });
         }
         let run = crate::views::SavedViewRequest {
             id: view.id.clone(),
@@ -2850,7 +2854,8 @@ impl VaultSession {
             cursor: request.cursor.clone(),
             page_size: request.page_size,
             today: request.today.clone(),
-            view: (inline || sorted).then(|| view.clone()),
+            view: inline.then(|| view.clone()),
+            overrides,
         };
         match self.run_saved_view(&run) {
             Ok(result) => Ok(ViewBlockResult::Ready {
@@ -2910,6 +2915,7 @@ impl VaultSession {
             page_size: 1,
             today: request.today.clone(),
             view: Some(view.clone()),
+            overrides: None,
         })?;
         view.fields = drawn.fields;
         view.name = caption.clone().unwrap_or_else(|| "View".into());
@@ -8953,6 +8959,7 @@ mod tests {
                 page_size: 10,
                 today: "2026-12-09".into(),
                 view: None,
+                overrides: None,
             })
             .unwrap();
         assert_eq!(notes(&rerun), ["Alpha/One.md"]);

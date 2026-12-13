@@ -7,6 +7,7 @@ vi.mock("../../host", () => ({
   errorText: (error: unknown) => String((error as { message?: unknown })?.message ?? error),
 }));
 import { mountViewBlock, sameViewBody } from "./ViewBlock";
+import { setState } from "../../state/vault";
 
 const spec = (kind: SavedViewSpec["kind"]): SavedViewSpec => ({
   id: "entries",
@@ -199,5 +200,27 @@ describe("view blocks", () => {
     const failed = mount(() => Promise.reject(new Error("no live document")));
     await settle();
     expect(failed.container.querySelector('[role="alert"]')?.textContent).toContain("no live document");
+  });
+});
+
+describe("view block refresh", () => {
+  it("runs again after an index pass and keeps the pages already loaded", async () => {
+    let note = "entry.md";
+    const load = vi.fn(async (cursor: string | null) =>
+      cursor === null ? ready("list", [row(note)], { next: "one", total: 2 }) : ready("list", [row("group.md")], { total: 2 }));
+    const root = document.createElement("div");
+    document.body.append(root);
+    cleanup = mountViewBlock(root, { body: "entries", path: "host.md", mode: "live", load });
+    await settle();
+    root.querySelector<HTMLButtonElement>(".saved-view-load-more")!.click();
+    await settle();
+
+    note = "item.md";
+    setState("indexVersion", (version) => version + 1);
+    await settle();
+
+    expect(root.querySelectorAll("[role='option']")).toHaveLength(2);
+    expect(root.textContent).toContain("item");
+    expect(root.textContent).toContain("group");
   });
 });
