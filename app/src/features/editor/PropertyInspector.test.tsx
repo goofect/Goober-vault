@@ -132,6 +132,11 @@ describe("PropertyInspector", () => {
     expect(root.querySelectorAll(".property-inspector-add")).toHaveLength(1);
   });
 
+  it("does not offer demote for a Markdown-stored field", async () => {
+    await mount();
+    expect(root.textContent).not.toContain("Demote to app");
+  });
+
   it("keeps five inherited values expanded", async () => {
     host.propertyInspector.mockResolvedValue({
       ...snapshot,
@@ -536,6 +541,10 @@ describe("PropertyInspector undo steps (D98)", () => {
   it("runs a demote through the open note's session so it becomes one step", async () => {
     host.appProperty.mockResolvedValue({ value: null, heads: ["app-head"], conflicted: false, present: false });
     const moveProperty = vi.fn().mockResolvedValue({ outcome: "saved", source_revision: revision, destination_revision: revision });
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      fields: snapshot.fields.map((field) => ({ ...field, storage: "app" })),
+    });
     await mountWithSession(vi.fn(), moveProperty);
 
     [...root.querySelectorAll<HTMLButtonElement>(".property-inspector-transfer")]
