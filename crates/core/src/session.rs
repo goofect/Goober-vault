@@ -6374,6 +6374,97 @@ mod tests {
     }
 
     #[test]
+    fn racing_graph_view_updates_reject_the_stale_revision() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "A generic note.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let view: crate::views::SavedViewSpec = serde_json::from_value(serde_json::json!({
+            "id": "spatial",
+            "name": "Spatial",
+            "kind": "graph",
+            "source": "notes",
+            "positions": {
+                "note-canonical": {"x": 12, "y": 24, "width": 320, "height": 180}
+            },
+            "nodes": [{
+                "id": "note-card",
+                "type": "file",
+                "x": 12,
+                "y": 24,
+                "width": 320,
+                "height": 180,
+                "file": "Alpha.md",
+                "canonical_id": "note-canonical"
+            }],
+            "edges": []
+        }))
+        .unwrap();
+        let created = session
+            .save_saved_view(crate::views::SavedViewSaveRequest {
+                view,
+                expected_hash: None,
+            })
+            .unwrap();
+        let mut left_view = created.view.clone();
+        left_view
+            .canvas
+            .positions
+            .get_mut("note-canonical")
+            .unwrap()
+            .x = 40;
+        let mut right_view = created.view.clone();
+        right_view
+            .canvas
+            .positions
+            .get_mut("note-canonical")
+            .unwrap()
+            .x = 80;
+        let left_request = crate::views::SavedViewSaveRequest {
+            view: left_view,
+            expected_hash: Some(created.hash.clone()),
+        };
+        let right_request = crate::views::SavedViewSaveRequest {
+            view: right_view,
+            expected_hash: Some(created.hash),
+        };
+        let barrier = std::sync::Barrier::new(2);
+        let (left_result, right_result) = std::thread::scope(|scope| {
+            let left_barrier = &barrier;
+            let left_session = &session;
+            let left = scope.spawn(move || {
+                left_barrier.wait();
+                left_session.save_saved_view(left_request)
+            });
+            let right_barrier = &barrier;
+            let right_session = &session;
+            let right = scope.spawn(move || {
+                right_barrier.wait();
+                right_session.save_saved_view(right_request)
+            });
+            (left.join().unwrap(), right.join().unwrap())
+        });
+
+        assert_ne!(left_result.is_ok(), right_result.is_ok());
+        assert!(
+            matches!(left_result, Err(Error::StalePlan(_)))
+                || matches!(right_result, Err(Error::StalePlan(_)))
+        );
+        let saved = session.read_saved_view("spatial").unwrap();
+        assert!([40, 80].contains(&saved.view.canvas.positions["note-canonical"].x));
+    }
+
+    #[test]
+    fn missing_saved_view_reads_do_not_create_the_views_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "A generic note.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+
+        let error = session.read_saved_view("missing").unwrap_err();
+        assert!(matches!(error, Error::InvalidQuery(message) if message.contains("missing")));
+        assert!(!dir.path().join(".notes-app/views").exists());
+    }
+
+    #[test]
     fn app_property_write_emits_index_update_for_saved_view_refresh() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();

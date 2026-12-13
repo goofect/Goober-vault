@@ -45,7 +45,11 @@ pub struct CanvasNode {
     pub label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none", rename = "backgroundStyle")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "backgroundStyle"
+    )]
     pub background_style: Option<String>,
     /// The catalog identity for a file card that resolves to a note or block.
     /// JSON Canvas itself carries a path, so this stays in the saved view only.
@@ -142,7 +146,10 @@ impl GraphCanvas {
             }
             match node.kind {
                 CanvasNodeKind::Text if node.text.is_none() => {
-                    return Err(format!("text card '{}' is missing its Markdown text", node.id));
+                    return Err(format!(
+                        "text card '{}' is missing its Markdown text",
+                        node.id
+                    ));
                 }
                 CanvasNodeKind::File if node.file.as_deref().is_none_or(str::is_empty) => {
                     return Err(format!("file card '{}' is missing its path", node.id));
@@ -151,11 +158,15 @@ impl GraphCanvas {
                     return Err(format!("link card '{}' is missing its URL", node.id));
                 }
                 CanvasNodeKind::Group
-                    if node.background_style.as_deref().is_some_and(|style| {
-                        !["cover", "ratio", "repeat"].contains(&style)
-                    }) =>
+                    if node
+                        .background_style
+                        .as_deref()
+                        .is_some_and(|style| !["cover", "ratio", "repeat"].contains(&style)) =>
                 {
-                    return Err(format!("group card '{}' has an invalid background style", node.id));
+                    return Err(format!(
+                        "group card '{}' has an invalid background style",
+                        node.id
+                    ));
                 }
                 _ => {}
             }
@@ -177,8 +188,13 @@ impl GraphCanvas {
             if edge.id.trim().is_empty() || !ids.insert(edge.id.as_str()) {
                 return Err("canvas node and edge IDs must be non-empty and unique".into());
             }
-            if !node_ids.contains(edge.from_node.as_str()) || !node_ids.contains(edge.to_node.as_str()) {
-                return Err(format!("canvas edge '{}' references a missing node", edge.id));
+            if !node_ids.contains(edge.from_node.as_str())
+                || !node_ids.contains(edge.to_node.as_str())
+            {
+                return Err(format!(
+                    "canvas edge '{}' references a missing node",
+                    edge.id
+                ));
             }
             for side in [edge.from_side.as_deref(), edge.to_side.as_deref()]
                 .into_iter()
@@ -207,6 +223,7 @@ pub fn import_obsidian_canvas(
     input: &str,
     canonical_ids: &BTreeMap<CanvasFileReference, String>,
 ) -> Result<GraphCanvas, String> {
+    let input = input.strip_prefix('\u{feff}').unwrap_or(input);
     let mut canvas = serde_json::from_str::<GraphCanvas>(input)
         .map_err(|error| format!("invalid JSON Canvas: {error}"))?;
     canvas.positions.clear();
@@ -270,7 +287,9 @@ pub fn export_obsidian_canvas(
                         .as_deref()
                         .is_some_and(|subpath| !subpath.starts_with('#'))
                 {
-                    return Err(format!("canonical file reference '{canonical_id}' is invalid"));
+                    return Err(format!(
+                        "canonical file reference '{canonical_id}' is invalid"
+                    ));
                 }
                 node.file = Some(reference.file.clone());
                 node.subpath = reference.subpath.clone();
@@ -312,7 +331,10 @@ mod tests {
         let layout = import_obsidian_canvas(source, &references).unwrap();
         assert_eq!(layout.nodes.len(), 4);
         assert_eq!(layout.edges.len(), 1);
-        assert_eq!(layout.nodes[1].canonical_id.as_deref(), Some("block-canonical"));
+        assert_eq!(
+            layout.nodes[1].canonical_id.as_deref(),
+            Some("block-canonical")
+        );
         assert_eq!(
             layout.positions.get("block-canonical"),
             Some(&CanvasPosition {
@@ -349,5 +371,62 @@ mod tests {
         let source = r#"{"nodes":[],"edges":[{"id":"edge-one","fromNode":"missing","toNode":"also-missing"}]}"#;
         let error = import_obsidian_canvas(source, &BTreeMap::new()).unwrap_err();
         assert!(error.contains("edge-one"));
+    }
+
+    #[test]
+    fn imports_bom_crlf_and_unicode_and_keeps_unresolved_file_cards() {
+        let source = r##"{
+          "nodes": [
+            {"id":"text-card","type":"text","x":0,"y":1,"width":300,"height":200,"text":"Καλημέρα 🌱"},
+            {"id":"known-file","type":"file","x":20,"y":30,"width":400,"height":240,"file":"資料/é.md","subpath":"#見出し"},
+            {"id":"unavailable-file","type":"file","x":50,"y":60,"width":200,"height":100,"file":"remote/entry.md"}
+          ],
+          "edges": [
+            {"id":"edge-one","fromNode":"text-card","toNode":"known-file","label":"関係 🔗"}
+          ]
+        }"##;
+        let source = format!("\u{feff}{}", source.replace('\n', "\r\n"));
+        let references = BTreeMap::from([(
+            CanvasFileReference {
+                file: "資料/é.md".into(),
+                subpath: Some("#見出し".into()),
+            },
+            "block-canonical".to_owned(),
+        )]);
+
+        let canvas = import_obsidian_canvas(&source, &references).unwrap();
+        assert_eq!(canvas.nodes[0].text.as_deref(), Some("Καλημέρα 🌱"));
+        assert_eq!(
+            canvas.nodes[1].canonical_id.as_deref(),
+            Some("block-canonical")
+        );
+        assert_eq!(canvas.nodes[2].canonical_id, None);
+        assert_eq!(canvas.nodes[2].file.as_deref(), Some("remote/entry.md"));
+        assert_eq!(canvas.edges[0].label.as_deref(), Some("関係 🔗"));
+
+        let file_references = BTreeMap::from([(
+            "block-canonical".to_owned(),
+            CanvasFileReference {
+                file: "移動後/é.md".into(),
+                subpath: Some("#見出し".into()),
+            },
+        )]);
+        let exported = export_obsidian_canvas(&canvas, &file_references).unwrap();
+        let value: Value = serde_json::from_str(&exported).unwrap();
+        assert_eq!(value["nodes"][0]["text"], "Καλημέρα 🌱");
+        assert_eq!(value["nodes"][1]["file"], "移動後/é.md");
+        assert_eq!(value["nodes"][2]["file"], "remote/entry.md");
+        assert_eq!(value["edges"][0]["label"], "関係 🔗");
+    }
+
+    #[test]
+    fn accepts_an_empty_canvas_document_but_rejects_empty_input() {
+        assert!(import_obsidian_canvas("", &BTreeMap::new()).is_err());
+        let canvas = import_obsidian_canvas("{}", &BTreeMap::new()).unwrap();
+        assert!(canvas.is_empty());
+        assert_eq!(
+            export_obsidian_canvas(&canvas, &BTreeMap::new()).unwrap(),
+            "{}"
+        );
     }
 }
