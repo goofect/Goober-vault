@@ -5888,9 +5888,12 @@ where
                 continue;
             }
             let condition = engine.evaluate(&condition_id, &data);
-            let Ok(condition) = condition else {
+            let Ok(mut condition) = condition else {
                 continue;
             };
+            condition
+                .diagnostics
+                .retain(|diagnostic| diagnostic.severity != FormulaSeverity::Info);
             match condition.value {
                 FormulaValue::Bool(true) => {
                     for (key, value) in &rule.set {
@@ -11288,5 +11291,30 @@ mod tests {
         assert_eq!(cell("chain00.md").diagnostics[0].code, "formula_depth");
         assert_eq!(cell("dense00.md").value, FormulaValue::Null);
         assert_eq!(cell("dense00.md").diagnostics[0].code, "formula_cycle");
+    }
+
+    #[test]
+    fn info_diagnostics_neither_warn_nor_stop_rules_and_derivations() {
+        let dir = audit_vault(&[
+            (
+                ".notes-app/rules/rules.toml",
+                "[[style]]\nid='idle'\nwhen='coalesce(task_progress, 0) == 0'\ntarget='block'\nset={accent='red'}\n\n\
+                 [[derive]]\nid='done'\nwhen='task_progress == 1'\nset={state='done'}\n",
+            ),
+            ("Alpha.md", "No tasks.\n"),
+        ]);
+        let vault = Vault::open(dir.path()).unwrap();
+        let page = audit_query(&dir, &vault, &[]);
+        let row = audit_row(&page, "Alpha.md");
+        let rules = row.rules.as_ref().unwrap();
+        assert!(rules.diagnostics.is_empty(), "{:?}", rules.diagnostics);
+        assert_eq!(rules.styles.len(), 1);
+        assert!(
+            !row.properties
+                .iter()
+                .any(|property| property.key == "state"),
+            "{:?}",
+            row.properties
+        );
     }
 }
