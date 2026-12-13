@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { createDockview, Orientation, type SerializedDockview, type SerializedGridObject } from "dockview";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { LayoutDocument, LayoutNode, LayoutPanelEntry } from "../../host";
 import { panelStateHash, panelStateHashes, projectLayoutToDockview } from "./layoutProjection";
 import { captureLayoutPanelMoves } from "./layoutMovement";
 import { captureLayoutWeights } from "./layoutWeights";
+import { installSplitKeyboardResize } from "./splitKeyboardResize";
 
 function panel(id: string, kind: "editor" | "record" | "list" | "table" | "diagnostics" = "editor"): LayoutPanelEntry {
   const raw = { id, name: id, kind };
@@ -149,6 +150,93 @@ describe("declared layout projection", () => {
     expect(result.layout.panels.owner).toMatchObject({ contentComponent: "list" });
     expect(result.layout.panels.status).toMatchObject({ contentComponent: "table" });
     expect(result.diagnostics).toEqual([]);
+  });
+
+  it("exposes recursive Dockview splitters to pointer and keyboard resizing", async () => {
+    const oldResizeObserver = globalThis.ResizeObserver;
+    const oldStep = document.documentElement.style.getPropertyValue("--dock-resize-step");
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+
+    const projection = projectLayoutToDockview(nestedLayout(), 1000, 600);
+    expect(projection.ok).toBe(true);
+    if (!projection.ok) return;
+    const root = document.createElement("div");
+    document.body.append(root);
+    const api = createDockview(root, {
+      proportionalLayout: true,
+      createComponent: () => ({ element: document.createElement("div"), init() {}, dispose() {} }),
+    });
+    const resizeReported = vi.fn();
+    const detachSplitters = installSplitKeyboardResize(root, resizeReported);
+
+    try {
+      api.fromJSON(projection.layout, { reuseExistingPanels: false });
+      api.layout(1000, 600);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      const horizontal = root.querySelector<HTMLElement>(".dv-split-view-container.dv-horizontal > .dv-sash-container > .dv-sash");
+      const vertical = root.querySelector<HTMLElement>(".dv-split-view-container.dv-vertical > .dv-sash-container > .dv-sash");
+      expect(root.querySelectorAll(".dv-sash")).toHaveLength(3);
+      expect(horizontal?.getAttribute("role")).toBe("separator");
+      expect(horizontal?.getAttribute("tabindex")).toBe("0");
+      expect(horizontal?.getAttribute("aria-orientation")).toBe("vertical");
+      expect(vertical?.getAttribute("role")).toBe("separator");
+      expect(vertical?.getAttribute("aria-orientation")).toBe("horizontal");
+
+      if (!horizontal || !vertical) throw new Error("Expected horizontal and vertical splitters.");
+      const horizontalValueWrites = vi.spyOn(horizontal, "setAttribute");
+      const verticalValueWrites = vi.spyOn(vertical, "setAttribute");
+      const initialRoot = branch(api.toJSON().grid.root).data.map((child) => child.size ?? 0);
+      horizontal.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 0 }));
+      document.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 24 }));
+      document.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+      const pointerValueWrites = [horizontalValueWrites, verticalValueWrites].map((writes) =>
+        writes.mock.calls.filter(([name]) => name === "aria-valuenow").length,
+      );
+      horizontalValueWrites.mockClear();
+      verticalValueWrites.mockClear();
+      const pointerRoot = branch(api.toJSON().grid.root).data.map((child) => child.size ?? 0);
+      expect(pointerRoot[0]).toBeGreaterThan(initialRoot[0]);
+      expect(resizeReported).toHaveBeenCalledTimes(1);
+      document.documentElement.style.setProperty("--dock-resize-step", "16px");
+      horizontal.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "ArrowLeft" }));
+      const keyboardValueWrites = [horizontalValueWrites, verticalValueWrites].map((writes) =>
+        writes.mock.calls.filter(([name]) => name === "aria-valuenow").length,
+      );
+      horizontalValueWrites.mockRestore();
+      verticalValueWrites.mockRestore();
+      const keyboardRoot = branch(api.toJSON().grid.root).data.map((child) => child.size ?? 0);
+      expect(keyboardRoot[0]).toBeLessThan(pointerRoot[0]);
+      // Keyboard resizing uses the pointer-end path, so each sash gets one value refresh.
+      expect(keyboardValueWrites).toEqual(pointerValueWrites);
+      expect(resizeReported).toHaveBeenCalledTimes(2);
+
+      const initialVertical = branch(branch(api.toJSON().grid.root).data[2]!).data.map((child) => child.size ?? 0);
+      const verticalHorizontalValueWrites = vi.spyOn(horizontal, "setAttribute");
+      const verticalResizeValueWrites = vi.spyOn(vertical, "setAttribute");
+      vertical.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "ArrowDown" }));
+      const verticalKeyboardValueWrites = [verticalHorizontalValueWrites, verticalResizeValueWrites].map((writes) =>
+        writes.mock.calls.filter(([name]) => name === "aria-valuenow").length,
+      );
+      verticalHorizontalValueWrites.mockRestore();
+      verticalResizeValueWrites.mockRestore();
+      const keyboardVertical = branch(branch(api.toJSON().grid.root).data[2]!).data.map((child) => child.size ?? 0);
+      expect(keyboardVertical[0]).toBeGreaterThan(initialVertical[0]);
+      expect(verticalKeyboardValueWrites).toEqual(pointerValueWrites);
+      expect(resizeReported).toHaveBeenCalledTimes(3);
+    } finally {
+      detachSplitters();
+      api.dispose();
+      root.remove();
+      if (oldStep) document.documentElement.style.setProperty("--dock-resize-step", oldStep);
+      else document.documentElement.style.removeProperty("--dock-resize-step");
+      if (oldResizeObserver === undefined) delete (globalThis as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver;
+      else globalThis.ResizeObserver = oldResizeObserver;
+    }
   });
 
   it("keeps empty tab declarations but hides them and renormalizes the visible split", () => {

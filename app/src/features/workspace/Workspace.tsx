@@ -17,6 +17,7 @@ import { GripVerticalIcon } from "../icons";
 import { panelStateHashes, projectLayoutAreas, type DockAreaProjection } from "./layoutProjection";
 import { captureLayoutWeights } from "./layoutWeights";
 import { captureLayoutPanelMoves, capturePanelMoveAcrossAreas, layoutMoveTargets } from "./layoutMovement";
+import { installSplitKeyboardResize } from "./splitKeyboardResize";
 import { attachWorkspaceTransitionRoot } from "./workspaceTransition";
 import { acceptsPanelDrop, createPanelGroupDragGhost, draggedPanelId, setPanelDragPayload } from "./workspaceDnd";
 
@@ -28,6 +29,14 @@ const FALLBACK_EDITOR_MINIMUM_SHARE = 1 / 3;
 const FILE_TREE_COMPONENT = "file-tree";
 const NOTE_COMPONENT = "note";
 const RECORD_COMPONENT = "record";
+
+type PendingLayoutWrite = {
+  dock: DockviewApi;
+  cause: "resize" | "move";
+  areaId: string | null;
+  layoutId: string;
+  vaultKey: string;
+};
 
 function fallbackLayoutDocument(dockSize: number): LayoutDocument {
   return {
@@ -440,8 +449,8 @@ export function Workspace() {
   let appliedLayoutHash: string | null = null;
   let activeLayoutProjection: SerializedDockview | null = null;
   let layoutWriteTimer: ReturnType<typeof setTimeout> | undefined;
-  let layoutWriteCause: "resize" | "move" = "resize";
-  let layoutWriteAreaId = "root";
+  let layoutWriteMove: PendingLayoutWrite | undefined;
+  let layoutWriteResize: PendingLayoutWrite | undefined;
   let layoutWriteQueue: Promise<void> = Promise.resolve();
 
   const fallbackProtected = () => state.activeLayoutId === null || appliedLayoutKey === FALLBACK_LAYOUT_KEY;
@@ -627,111 +636,146 @@ export function Workspace() {
   const cancelLayoutWrite = () => {
     if (layoutWriteTimer !== undefined) clearTimeout(layoutWriteTimer);
     layoutWriteTimer = undefined;
-    layoutWriteCause = "resize";
-    layoutWriteAreaId = "root";
+    layoutWriteMove = undefined;
+    layoutWriteResize = undefined;
   };
 
-  const scheduleLayoutWrite = (dock: DockviewApi, cause: "resize" | "move" = "resize", areaId = "root") => {
-    if (layoutWriteTimer !== undefined) clearTimeout(layoutWriteTimer);
-    if (cause === "move") layoutWriteCause = "move";
-    layoutWriteAreaId = areaId;
-    const layoutId = state.activeLayoutId;
-    const vaultKey = state.vaultKey;
-    if (!layoutId || !vaultKey || (state.readOnly && cause === "move")) {
-      layoutWriteCause = "resize";
-      return;
-    }
+  const enqueueLayoutWrite = (write: PendingLayoutWrite) => {
+    const { dock, cause: writeCause, areaId: writeAreaId, layoutId, vaultKey } = write;
+    layoutWriteQueue = layoutWriteQueue.catch(() => undefined).then(async () => {
+      if (
+        state.vaultKey !== vaultKey ||
+        state.activeLayoutId !== layoutId ||
+        (state.readOnly && writeCause === "move")
+      ) return;
+      const document = state.layoutRegistry?.layouts.find((layout) => layout.spec.id === layoutId);
+      if (!document || appliedLayoutKey !== `layout:${layoutId}` || document.hash !== appliedLayoutHash) return;
 
-    layoutWriteTimer = setTimeout(() => {
-      layoutWriteTimer = undefined;
-      const writeCause = layoutWriteCause;
-      const writeAreaId = layoutWriteAreaId;
-      layoutWriteCause = "resize";
-      layoutWriteAreaId = "root";
-      layoutWriteQueue = layoutWriteQueue.catch(() => undefined).then(async () => {
-        if (
-          state.vaultKey !== vaultKey ||
-          state.activeLayoutId !== layoutId ||
-          (state.readOnly && writeCause === "move")
-        ) return;
-        const document = state.layoutRegistry?.layouts.find((layout) => layout.spec.id === layoutId);
-        const expected = writeAreaId === "root"
-          ? activeLayoutProjection
-          : dockAreas().find((area) => area.dock.id === writeAreaId)?.layout ?? null;
-        if (
-          !document || !expected ||
-          appliedLayoutKey !== `layout:${layoutId}` || document.hash !== appliedLayoutHash
-        ) return;
-
-        const snapshot = dock.toJSON();
-        if (writeCause === "resize") {
+      if (writeCause === "resize" && writeAreaId === null) {
+        for (const [areaId, areaApi] of Object.entries(areaApis())) {
+          const expected = areaId === "root"
+            ? activeLayoutProjection
+            : dockAreas().find((area) => area.dock.id === areaId)?.layout ?? null;
+          if (!expected) continue;
           const capture = captureLayoutWeights(
             document,
             expected,
-            snapshot,
-            writeAreaId,
+            areaApi.toJSON(),
+            areaId,
             untrack(splitWeightsByLayout)[layoutId] ?? {},
           );
           if (!capture.ok) {
             setState("notice", capture.diagnostic.message);
-            return;
+            continue;
           }
           if (capture.changed) {
             setSplitWeightsByLayout((current) => ({ ...current, [layoutId]: capture.weights }));
           }
-          return;
         }
+        return;
+      }
 
-        if (state.readOnly || document.read_only) return;
-
-        const capture = captureLayoutPanelMoves(document, expected, snapshot, writeAreaId);
+      const areaId = writeAreaId ?? "root";
+      const expected = areaId === "root"
+        ? activeLayoutProjection
+        : dockAreas().find((area) => area.dock.id === areaId)?.layout ?? null;
+      if (!expected) return;
+      const snapshot = dock.toJSON();
+      if (writeCause === "resize") {
+        const capture = captureLayoutWeights(
+          document,
+          expected,
+          snapshot,
+          areaId,
+          untrack(splitWeightsByLayout)[layoutId] ?? {},
+        );
         if (!capture.ok) {
           setState("notice", capture.diagnostic.message);
-          if (writeCause === "move") {
-            const restored = projectLayoutAreas(
-              document,
-              shellDimensions().width,
-              shellDimensions().height,
-              untrack(activeTabsByLayout)[layoutId] ?? {},
-              untrack(splitWeightsByLayout)[layoutId] ?? {},
-              untrack(dockSizesByLayout)[layoutId] ?? {},
-            );
-            if (restored.ok) {
-              const areaLayout = writeAreaId === "root"
-                ? restored.main
-                : restored.docks.find((area) => area.dock.id === writeAreaId)?.layout;
-              if (areaLayout) {
-                dock.fromJSON(areaLayout, { reuseExistingPanels: false });
-                if (writeAreaId === "root") activeLayoutProjection = areaLayout;
-              }
-            }
-          }
           return;
         }
-        if (!capture.changed) return;
+        if (capture.changed) {
+          setSplitWeightsByLayout((current) => ({ ...current, [layoutId]: capture.weights }));
+        }
+        return;
+      }
 
-        try {
-          const saved = await host.layoutSave({
-            id: document.spec.id,
-            raw: capture.raw,
-            expected_hash: document.hash,
-          });
-          if (state.vaultKey !== vaultKey || state.activeLayoutId !== layoutId) return;
-          const current = state.layoutRegistry;
-          const currentDocument = current?.layouts.find((layout) => layout.spec.id === layoutId);
-          if (!current || !currentDocument || currentDocument.hash !== document.hash) return;
-          appliedLayoutHash = saved.hash;
-          if (writeAreaId === "root") activeLayoutProjection = snapshot;
-          setState("layoutRegistry", {
-            ...current,
-            layouts: current.layouts.map((layout) => layout.spec.id === layoutId ? saved : layout),
-          });
-        } catch (error: unknown) {
-          if (state.vaultKey === vaultKey && state.activeLayoutId === layoutId) {
-            setState("notice", `The layout changed before its panel move could be saved: ${errorText(error)}`);
+      if (state.readOnly || document.read_only) return;
+
+      const capture = captureLayoutPanelMoves(document, expected, snapshot, areaId);
+      if (!capture.ok) {
+        setState("notice", capture.diagnostic.message);
+        const restored = projectLayoutAreas(
+          document,
+          shellDimensions().width,
+          shellDimensions().height,
+          untrack(activeTabsByLayout)[layoutId] ?? {},
+          untrack(splitWeightsByLayout)[layoutId] ?? {},
+          untrack(dockSizesByLayout)[layoutId] ?? {},
+        );
+        if (restored.ok) {
+          const areaLayout = areaId === "root"
+            ? restored.main
+            : restored.docks.find((area) => area.dock.id === areaId)?.layout;
+          if (areaLayout) {
+            dock.fromJSON(areaLayout, { reuseExistingPanels: false });
+            if (areaId === "root") activeLayoutProjection = areaLayout;
           }
         }
-      });
+        return;
+      }
+      if (!capture.changed) return;
+
+      try {
+        const saved = await host.layoutSave({
+          id: document.spec.id,
+          raw: capture.raw,
+          expected_hash: document.hash,
+        });
+        if (state.vaultKey !== vaultKey || state.activeLayoutId !== layoutId) return;
+        const current = state.layoutRegistry;
+        const currentDocument = current?.layouts.find((layout) => layout.spec.id === layoutId);
+        if (!current || !currentDocument || currentDocument.hash !== document.hash) return;
+        appliedLayoutHash = saved.hash;
+        if (areaId === "root") activeLayoutProjection = snapshot;
+        setState("layoutRegistry", {
+          ...current,
+          layouts: current.layouts.map((layout) => layout.spec.id === layoutId ? saved : layout),
+        });
+      } catch (error: unknown) {
+        if (state.vaultKey === vaultKey && state.activeLayoutId === layoutId) {
+          setState("notice", `The layout changed before its panel move could be saved: ${errorText(error)}`);
+        }
+      }
+    });
+  };
+
+  const scheduleLayoutWrite = (dock: DockviewApi, cause: "resize" | "move" = "resize", areaId = "root") => {
+    const layoutId = state.activeLayoutId;
+    const vaultKey = state.vaultKey;
+    if (!layoutId || !vaultKey || (state.readOnly && cause === "move")) {
+      return;
+    }
+
+    const write: PendingLayoutWrite = { dock, cause, areaId, layoutId, vaultKey };
+    if (cause === "move") {
+      layoutWriteMove = write;
+    } else if (layoutWriteResize) {
+      layoutWriteResize = {
+        ...write,
+        areaId: layoutWriteResize.areaId === areaId ? areaId : null,
+      };
+    } else {
+      layoutWriteResize = write;
+    }
+    if (layoutWriteTimer !== undefined) clearTimeout(layoutWriteTimer);
+    layoutWriteTimer = setTimeout(() => {
+      layoutWriteTimer = undefined;
+      const move = layoutWriteMove;
+      const resize = layoutWriteResize;
+      layoutWriteMove = undefined;
+      layoutWriteResize = undefined;
+      if (move) enqueueLayoutWrite(move);
+      if (resize) enqueueLayoutWrite(resize);
     }, 220);
   };
 
@@ -965,6 +1009,7 @@ export function Workspace() {
       createComponent: createComponentFor("root"),
       createGroupDragGhostComponent: createPanelGroupDragGhost,
     });
+    const detachSplitKeyboardResize = installSplitKeyboardResize(root, () => scheduleLayoutWrite(dock));
     registerAreaApi("root", dock);
     dock.addPanel({
       id: NOTE_PANEL,
@@ -1034,6 +1079,7 @@ export function Workspace() {
 
     onCleanup(() => {
       detachTransitionRoot();
+      detachSplitKeyboardResize();
       window.removeEventListener("workspace:toggle-dock", onToggleDock);
       cancelLayoutWrite();
       registerAreaApi("root", null);
