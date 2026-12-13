@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Runs several Codex agents at once, one per lane, each in its own git worktree.
 // Usage (from the repo root): node tools/lanes/run.mjs [--lanes A1,B,C] [--dry-run] [--once]
+//                            node tools/lanes/run.mjs --status   (where each lane stands; paste this when asking for help)
 //                            node tools/lanes/run.mjs --decide "D108"
 //                            node tools/lanes/run.mjs --stop A      (stop one lane, others keep going)
 //                            node tools/lanes/run.mjs --resume A    (let a stopped lane run again)
@@ -32,7 +33,31 @@ state.decisions ||= {};
 for (const [k, v] of Object.entries(state.slices)) if (/codex exited -1/.test(v.lastFailure || '') && v.status !== 'done') delete state.slices[k];
 // An attempt that was interrupted (Ctrl+C) never finished, so it doesn't count toward the retry limit.
 for (const v of Object.values(state.slices)) if (!v.status && !v.lastFailure) v.tries = 0;
+// Before the harness made the commit itself, Codex's sandbox could not write to git (a worktree's git
+// folder sits outside the worktree), so slices ended "no commit made". Those were not real failures:
+// let them run again, and reuse the work the last attempt left in its worktree (see salvage below).
+for (const v of Object.values(state.slices)) {
+  if (v.status !== 'done' && v.status !== 'pushed' && v.lastFailure === 'no commit made') {
+    v.status = undefined; v.reason = undefined; v.tries = 0; v.lastFailure = undefined; v.salvage = true;
+  }
+}
 const save = () => fs.writeFileSync(stateFile, JSON.stringify(state, null, 2));
+// --status: one line per lane with where it stands, then the last harness lines. Paste this when asking for help.
+if (flag('--status')) {
+  const lines = fs.existsSync(path.join(logs, 'harness.log')) ? fs.readFileSync(path.join(logs, 'harness.log'), 'utf8').trim().split('\n') : [];
+  console.log(`spent so far: $${(state.spent * cfg.dollarsPerCredit).toFixed(2)}`);
+  for (const [id, l] of Object.entries(cfg.lanes)) {
+    const names = l.queue.map((q) => (typeof q === 'string' ? q : q.slice));
+    const done = names.filter((n) => ['done', 'pushed'].includes(state.slices[`${id}:${n}`]?.status)).length;
+    const cur = names.find((n) => !['done', 'pushed'].includes(state.slices[`${id}:${n}`]?.status));
+    const st = cur ? state.slices[`${id}:${cur}`] || {} : {};
+    const where = !cur ? 'queue finished' : st.status === 'needs-you' ? `waiting on you: ${st.reason}` : st.lastFailure ? `last try failed: ${st.lastFailure}` : st.tries ? 'running or interrupted' : 'not started';
+    console.log(`${id}: ${done}/${names.length} done; ${cur ? `now: ${cur.slice(0, 60)}; ` : ''}${where}`);
+  }
+  console.log('--- last harness lines ---');
+  for (const line of lines.slice(-15)) console.log(line);
+  process.exit(0);
+}
 // --stop A (from a second terminal) stops lane A's current slice and that lane only.
 const stopDir = path.join(root, '_stop');
 if (opt('--stop')) {
@@ -175,10 +200,11 @@ function runCodex(id, dir, text, logBase) {
     const started = Date.now();
     const mins = () => Math.round((Date.now() - started) / 60e3);
     const timer = cfg.sliceTimeoutMinutes ? setTimeout(() => { log(id, 'slice timed out'); child.kill('SIGTERM'); }, cfg.sliceTimeoutMinutes * 60e3) : null;
-    // Every few minutes: how long this slice has run and what it has spent, so a stuck lane is easy to see.
+    // Every heartbeatMinutes: how long this slice has run and what it is doing, so a stuck lane is easy to see.
+    const every = cfg.heartbeatMinutes || 1;
     const beat = setInterval(() => {
       if (stopAsked(id)) { log(id, `stopped by you after ${mins()} min, $${dollars(spent).toFixed(2)}`); child.kill('SIGTERM'); return; }
-      if (Date.now() - started >= (cfg.heartbeatMinutes || 10) * 60e3 && mins() % (cfg.heartbeatMinutes || 10) === 0) {
+      if (mins() >= every && mins() % every === 0) {
         const changed = sh('git', ['status', '--porcelain'], dir, true).out.trim().split('\n').filter(Boolean).length;
         log(id, `still working: ${mins()} min, ${steps} steps, ${changed} files changed, last: ${last} (cost shows when the slice ends)`);
       }
@@ -198,6 +224,7 @@ function runCodex(id, dir, text, logBase) {
           const what = it.type === 'command_execution' ? `ran ${String(it.command || '').replace(/\s+/g, ' ').slice(0, 60)}`
             : it.type === 'file_change' ? `edited ${(it.changes || []).map((c) => c.path).filter(Boolean).slice(0, 2).join(', ') || 'files'}`
             : it.type === 'agent_message' ? 'wrote a note' : it.type === 'reasoning' ? 'thinking' : String(it.type || 'step').replace(/_/g, ' ');
+          if (steps === 1) log(id, `agent is running; first step: ${what}`);
           last = what;
         }
         if ((ev.type === 'error' || ev.type === 'turn.failed') && OUT_OF_CREDITS.test(JSON.stringify(ev))) outOfCredits(id);
@@ -247,7 +274,11 @@ async function lane(id) {
 
     // Every slice starts from the newest main, never from another unmerged branch.
     sh('git', ['fetch', '-q', 'origin', cfg.base]);
-    if (!fs.existsSync(dir)) sh('git', ['worktree', 'add', '-q', '-B', branch, dir, `origin/${cfg.base}`]);
+    const onBranch = fs.existsSync(dir) && sh('git', ['rev-parse', '--abbrev-ref', 'HEAD'], dir, true).out.trim() === branch;
+    const reuse = Boolean(st.salvage && onBranch && sh('git', ['status', '--porcelain'], dir, true).out.trim());
+    delete st.salvage;
+    if (reuse) { /* keep the worktree as it is: the earlier attempt's work is in it */ }
+    else if (!fs.existsSync(dir)) sh('git', ['worktree', 'add', '-q', '-B', branch, dir, `origin/${cfg.base}`]);
     else {
       sh('git', ['reset', '-q', '--hard'], dir);
       sh('git', ['clean', '-qfd'], dir);
@@ -258,11 +289,26 @@ async function lane(id) {
 
     st.tries += 1;
     save();
-    const logBase = path.join(logs, `${id}-${slug(slice)}-${st.tries}`);
-    const { code, spent, startFailed } = await runCodex(id, dir, prompt(id, l, slice), logBase);
+    let logBase = path.join(logs, `${id}-${slug(slice)}-${st.tries}`);
+    let code = 0, spent = 0, startFailed = false;
+    if (reuse) {
+      // An earlier attempt finished this slice but could not commit. Use its work instead of paying for a new run.
+      const prev = [3, 2, 1].map((n) => path.join(logs, `${id}-${slug(slice)}-${n}`)).find((b) => fs.existsSync(`${b}.md`));
+      if (prev) logBase = prev;
+      log(id, 'reusing the work an earlier attempt left in its worktree; no new Codex run');
+    } else {
+      ({ code, spent, startFailed } = await runCodex(id, dir, prompt(id, l, slice), logBase));
+    }
     if (startFailed) { st.tries -= 1; save(); stopAll = true; return log(id, 'stopping: the Codex CLI could not be started, so no slice was tried'); }
     st.spent = (st.spent || 0) + spent;
     if (stopAsked(id)) { st.tries -= 1; save(); return log(id, `stopped by you; this slice's unfinished work stays in ${dir}`); }
+    // Codex's sandbox cannot write to git, so the harness commits what the agent left, named after the slice.
+    if (code === 0 && sh('git', ['status', '--porcelain'], dir).out.trim()) {
+      const note = fs.existsSync(`${logBase}.md`) ? fs.readFileSync(`${logBase}.md`, 'utf8').trim().slice(0, 4000) : '';
+      sh('git', ['add', '-A'], dir);
+      sh('git', ['commit', '-q', '-m', slice.replace(/\s+/g, ' ').slice(0, 72), ...(note ? ['-m', note] : [])], dir);
+      log(id, 'committed the agent\'s changes');
+    }
 
     const fail = (why) => {
       st.lastFailure = why;
