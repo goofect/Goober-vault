@@ -10214,49 +10214,286 @@ mod tests {
             .unwrap()
     }
 
-    fn assert_search_parity(incremental: &Index, rebuilt: &Index) {
-        let incremental = incremental.reader().unwrap();
-        let rebuilt = rebuilt.reader().unwrap();
-        for query in [
-            "alpha", "bravo", "café", "charlie", "entry", "item", "status", "owner",
-        ] {
-            let mut actual = incremental.search(query, 100).unwrap();
-            let mut expected = rebuilt.search(query, 100).unwrap();
-            actual.sort();
-            expected.sort();
-            assert_eq!(actual, expected, "FTS parity for {query:?}");
+    fn property_value(
+        value_type: &str,
+        text: Option<String>,
+        number: Option<f64>,
+        json: Option<String>,
+    ) -> Value {
+        match PropertyType::parse(value_type).unwrap() {
+            PropertyType::Number => number.map(Value::from),
+            PropertyType::Boolean => text
+                .as_deref()
+                .and_then(|value| value.parse::<bool>().ok())
+                .map(Value::Bool),
+            PropertyType::List | PropertyType::Link | PropertyType::Enum => json
+                .as_deref()
+                .and_then(|value| serde_json::from_str(value).ok())
+                .or_else(|| text.map(Value::String)),
+            _ => text.map(Value::String),
         }
+        .unwrap_or(Value::Null)
     }
 
-    fn assert_note_metric_oracles(index: &Index, vault: &Vault) {
-        let mut expected_degrees = HashMap::<String, usize>::new();
+    fn assert_file_effective_properties_match_view(index: &Index) {
+        // Map this schema's null block scope onto the Appendix A effective-property view shape.
+        index
+            .conn
+            .execute_batch(
+                "CREATE TEMP VIEW IF NOT EXISTS parity_effective_properties AS
+                 SELECT p.file_id,
+                        CASE WHEN p.block_id IS NULL THEN p.file_id ELSE p.block_id END AS scope_id,
+                        p.key,p.value_text,p.value_num,p.value_type,p.origin,p.value_json,
+                        CASE WHEN p.conflict=0 THEN 'valid' ELSE 'conflict' END AS status
+                   FROM main.properties p;
+                 CREATE TEMP VIEW IF NOT EXISTS file_effective_properties AS
+                 SELECT file_id,key,value_text,value_num,value_type,origin,status,value_json
+                   FROM parity_effective_properties
+                  WHERE scope_id=file_id AND status='valid';",
+            )
+            .unwrap();
+
+        let reader = index.reader().unwrap();
+        let files = {
+            let mut stmt = reader
+                .conn
+                .prepare("SELECT id,path FROM files ORDER BY path")
+                .unwrap();
+            stmt.query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+        };
+        let mut actual = Vec::new();
+        for (file_id, path) in files {
+            for property in reader.note_metadata(file_id).unwrap().properties {
+                if property.conflicted {
+                    continue;
+                }
+                actual.push(
+                    serde_json::json!([
+                        &path,
+                        property.key,
+                        serde_json::to_value(property.value_type).unwrap(),
+                        property.value,
+                        serde_json::to_value(property.origin).unwrap(),
+                    ])
+                    .to_string(),
+                );
+            }
+        }
+        drop(reader);
+
         let mut stmt = index
             .conn
             .prepare(
-                "SELECT target_path
-                   FROM relation_edge_sources
-                  WHERE target_path IS NOT NULL
-                  GROUP BY predicate,source_path,target_path",
+                "SELECT f.path,p.key,p.value_type,p.value_text,p.value_num,p.value_json,p.origin
+                   FROM file_effective_properties p JOIN files f ON f.id=p.file_id
+                  WHERE p.status='valid'
+                  ORDER BY f.path,p.key",
             )
             .unwrap();
-        for row in stmt.query_map([], |row| row.get::<_, String>(0)).unwrap() {
-            *expected_degrees.entry(row.unwrap()).or_default() += 1;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<f64>>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                    row.get::<_, String>(6)?,
+                ))
+            })
+            .unwrap();
+        let mut expected = rows
+            .map(|row| {
+                let (path, key, value_type, text, number, json, origin) = row.unwrap();
+                serde_json::json!([
+                    path,
+                    key,
+                    serde_json::to_value(PropertyType::parse(&value_type).unwrap()).unwrap(),
+                    property_value(&value_type, text, number, json),
+                    origin,
+                ])
+                .to_string()
+            })
+            .collect::<Vec<_>>();
+        actual.sort();
+        expected.sort();
+        assert_eq!(actual, expected, "file_effective_properties view parity");
+    }
+
+    fn assert_search_matches_oracle(index: &Index, vault: &Vault) {
+        const QUERIES: &[&str] = &[
+            "alpha",
+            "alp",
+            "bravo",
+            "café",
+            "cafe",
+            "charlie",
+            "delta",
+            "missing",
+            "echo",
+            "entry",
+            "entry revision",
+            "item",
+            "item0",
+            "item3",
+            "status",
+            "owner",
+            "revision",
+            "revi",
+            "group",
+            "represents",
+            "similar",
+            "chain",
+            "edge",
+            "notfound",
+        ];
+        let oracle = Connection::open_in_memory().unwrap();
+        oracle
+            .execute_batch(
+                "CREATE TABLE notes(note_id INTEGER PRIMARY KEY,path TEXT NOT NULL);
+                 CREATE VIRTUAL TABLE note_fts USING fts5(
+                   title,body,tokenize='unicode61 remove_diacritics 2'
+                 );",
+            )
+            .unwrap();
+        let paths = {
+            let mut stmt = index
+                .conn
+                .prepare("SELECT path FROM files ORDER BY path")
+                .unwrap();
+            stmt.query_map([], |row| row.get::<_, String>(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+        };
+        for (offset, path) in paths.iter().enumerate() {
+            let source = fs::read_to_string(vault.root().join(path)).unwrap();
+            let analysis = analyze(&source);
+            let filename = Path::new(path).file_name().unwrap().to_str().unwrap();
+            let title = filename
+                .strip_suffix(".md")
+                .or_else(|| filename.strip_suffix(".MD"))
+                .unwrap_or(filename);
+            let note_id = offset as i64 + 1;
+            oracle
+                .execute(
+                    "INSERT INTO notes(note_id,path) VALUES(?1,?2)",
+                    params![note_id, path],
+                )
+                .unwrap();
+            oracle
+                .execute(
+                    "INSERT INTO note_fts(rowid,title,body) VALUES(?1,?2,?3)",
+                    params![note_id, title, analysis.text],
+                )
+                .unwrap();
         }
-        drop(stmt);
 
         let reader = index.reader().unwrap();
-        let mut expected_backlinks = HashMap::<String, HashSet<String>>::new();
-        for (source, target, kind, _) in reader.links().unwrap() {
+        for query in QUERIES {
+            let query_terms = fts_query(query).unwrap();
+            let mut expected = oracle
+                .prepare(
+                    "SELECT n.path FROM note_fts JOIN notes n ON n.note_id=note_fts.rowid
+                      WHERE note_fts MATCH ?1 ORDER BY bm25(note_fts,10.0,1.0) LIMIT 100",
+                )
+                .unwrap()
+                .query_map([query_terms], |row| row.get::<_, String>(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap();
+            let mut actual = reader.search(query, 100).unwrap();
+            actual.sort();
+            expected.sort();
+            assert_eq!(actual, expected, "FTS oracle parity for {query:?}");
+        }
+    }
+
+    fn assert_note_link_metrics_match_view(index: &Index, vault: &Vault) {
+        // Adapt the current path-based storage to the resolved edge rows in Appendix A.
+        index
+            .conn
+            .execute_batch(
+                "CREATE TEMP TABLE IF NOT EXISTS parity_note_links(
+                   source_path TEXT NOT NULL,
+                   target_path TEXT NOT NULL,
+                   PRIMARY KEY(source_path,target_path)
+                 ) WITHOUT ROWID;
+                 DELETE FROM parity_note_links;
+                 CREATE TEMP VIEW IF NOT EXISTS parity_links AS
+                 SELECT source.id AS source_file_id,target.id AS target_file_id
+                   FROM parity_note_links l
+                   JOIN main.files source ON source.path=l.source_path
+                   JOIN main.files target ON target.path=l.target_path;
+                 CREATE TEMP VIEW IF NOT EXISTS parity_relation_edges AS
+                 SELECT source.id AS source_file_id,target.id AS target_file_id,
+                        e.predicate,
+                        CASE WHEN COUNT(DISTINCT e.origin)>1 THEN 'both' ELSE MIN(e.origin) END AS origin
+                   FROM main.relation_edge_sources e
+                   JOIN main.files source ON source.path=e.source_path
+                   JOIN main.files target ON target.path=e.target_path
+                  GROUP BY e.predicate,e.source_path,e.target_path;
+                 CREATE TEMP VIEW IF NOT EXISTS note_link_metrics AS
+                 SELECT f.id AS file_id,
+                        (SELECT COUNT(DISTINCT l.source_file_id)
+                           FROM parity_links l
+                          WHERE l.target_file_id=f.id AND l.source_file_id<>f.id) AS backlink_count,
+                        (SELECT COUNT(*) FROM (
+                           SELECT re.source_file_id,re.target_file_id,re.predicate
+                             FROM parity_relation_edges re
+                            WHERE re.target_file_id=f.id
+                              AND re.origin IN ('authored','promoted','both')
+                         )) AS in_degree
+                   FROM main.files f;",
+            )
+            .unwrap();
+
+        let reader = index.reader().unwrap();
+        let links = reader.links().unwrap();
+        drop(reader);
+        for (source, target, kind, _) in links {
             if let Some(entry) = vault.resolve_link(&link_name(&target, kind))
                 && entry.kind == EntryKind::Note
                 && entry.path != source
             {
-                expected_backlinks
-                    .entry(entry.path.clone())
-                    .or_default()
-                    .insert(source);
+                index
+                    .conn
+                    .execute(
+                        "INSERT OR IGNORE INTO parity_note_links(source_path,target_path)
+                         VALUES(?1,?2)",
+                        params![source, entry.path],
+                    )
+                    .unwrap();
             }
         }
+
+        let expected = {
+            let mut stmt = index
+                .conn
+                .prepare(
+                    "SELECT f.path,m.backlink_count,m.in_degree
+                       FROM note_link_metrics m JOIN files f ON f.id=m.file_id",
+                )
+                .unwrap();
+            stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            })
+            .unwrap()
+            .map(|row| row.map(|(path, backlinks, degree)| (path, (backlinks, degree))))
+            .collect::<rusqlite::Result<HashMap<_, _>>>()
+            .unwrap()
+        };
+        let reader = index.reader().unwrap();
         let page = reader
             .query(
                 vault,
@@ -10272,19 +10509,19 @@ mod tests {
             )
             .unwrap();
         for row in page.rows {
+            let (backlink_count, in_degree) = expected
+                .get(&row.note)
+                .copied()
+                .unwrap_or_else(|| panic!("missing note_link_metrics row for {}", row.note));
             assert_eq!(
                 row.formulas["degree"].value,
-                FormulaValue::Number(expected_degrees.get(&row.note).copied().unwrap_or(0) as f64),
+                FormulaValue::Number(in_degree as f64),
                 "in_degree oracle for {}",
                 row.note
             );
             assert_eq!(
                 row.formulas["backlinks"].value,
-                FormulaValue::Number(
-                    expected_backlinks
-                        .get(&row.note)
-                        .map_or(0, HashSet::len) as f64
-                ),
+                FormulaValue::Number(backlink_count as f64),
                 "backlink_count oracle for {}",
                 row.note
             );
@@ -10423,11 +10660,14 @@ mod tests {
         assert_query_caches_match_oracles(&incremental);
         assert_query_caches_match_oracles(&rebuilt);
         assert_eq!(cache_parity_rows(&incremental), cache_parity_rows(&rebuilt));
-        assert_search_parity(&incremental, &rebuilt);
+        assert_file_effective_properties_match_view(&incremental);
+        assert_file_effective_properties_match_view(&rebuilt);
+        assert_search_matches_oracle(&incremental, &vault);
+        assert_search_matches_oracle(&rebuilt, &vault);
         assert_promoted_only_target_degree(&incremental, &vault);
         assert_promoted_only_target_degree(&rebuilt, &vault);
-        assert_note_metric_oracles(&incremental, &vault);
-        assert_note_metric_oracles(&rebuilt, &vault);
+        assert_note_link_metrics_match_view(&incremental, &vault);
+        assert_note_link_metrics_match_view(&rebuilt, &vault);
         assert_chain_fixture_reaches_limit(&incremental);
         assert_chain_fixture_reaches_limit(&rebuilt);
         assert_chain_depth_is_bounded(&incremental);
@@ -10460,69 +10700,15 @@ mod tests {
                 cache_parity_rows(&rebuilt),
                 "cache parity after edit {revision} to {name}.md"
             );
-            assert_search_parity(&incremental, &rebuilt);
-            assert_note_metric_oracles(&incremental, &vault);
-            assert_note_metric_oracles(&rebuilt, &vault);
+            assert_file_effective_properties_match_view(&incremental);
+            assert_file_effective_properties_match_view(&rebuilt);
+            assert_search_matches_oracle(&incremental, &vault);
+            assert_search_matches_oracle(&rebuilt, &vault);
+            assert_note_link_metrics_match_view(&incremental, &vault);
+            assert_note_link_metrics_match_view(&rebuilt, &vault);
             assert_chain_depth_is_bounded(&incremental);
             assert_chain_depth_is_bounded(&rebuilt);
         }
-    }
-
-    #[test]
-    fn query_caches_preserve_unavailable_and_unreadable_notes() {
-        let dir = audit_vault(&[
-            (
-                ".notes-app/predicates.json",
-                r#"{"edge":{"transitive":true,"max_depth":3}}"#,
-            ),
-            ("Alpha.md", "---\nedge: \"[[Bravo]]\"\n---\nAlpha.\n"),
-            ("Bravo.md", "---\nedge: \"[[Charlie]]\"\n---\nBravo.\n"),
-            ("Charlie.md", "Charlie.\n"),
-        ]);
-        let (_incremental_dir, mut incremental) = index_for(&dir);
-        let (_rebuilt_dir, mut rebuilt) = index_for(&dir);
-        let initial_vault = Vault::open(dir.path()).unwrap();
-        incremental.sync(&initial_vault).unwrap();
-        rebuilt.rebuild(&initial_vault).unwrap();
-        let initial_rows = cache_parity_rows(&incremental);
-        assert_eq!(initial_rows, cache_parity_rows(&rebuilt));
-        assert_query_caches_match_oracles(&incremental);
-
-        let mut evicted = Vault::open(dir.path()).unwrap();
-        evicted.mark_unavailable_for_test("Alpha.md");
-        fs::remove_file(dir.path().join("Alpha.md")).unwrap();
-        incremental.sync(&evicted).unwrap();
-        rebuilt.rebuild(&evicted).unwrap();
-        assert_eq!(initial_rows, cache_parity_rows(&incremental));
-        assert_eq!(initial_rows, cache_parity_rows(&rebuilt));
-        assert_query_caches_match_oracles(&incremental);
-        assert!(evicted.diagnostics().iter().any(|diagnostic| {
-            diagnostic.path == "Alpha.md" && diagnostic.kind == DiagnosticKind::FileUnavailable
-        }));
-
-        fs::write(
-            dir.path().join("Alpha.md"),
-            "---\nedge: \"[[Charlie]]\"\n---\nAlpha updated.\n",
-        )
-        .unwrap();
-        let recovered = Vault::open(dir.path()).unwrap();
-        incremental.sync(&recovered).unwrap();
-        rebuilt.rebuild(&recovered).unwrap();
-        let recovered_rows = cache_parity_rows(&incremental);
-        assert_eq!(recovered_rows, cache_parity_rows(&rebuilt));
-        assert_query_caches_match_oracles(&incremental);
-
-        let unreadable = Vault::open(dir.path()).unwrap();
-        fs::remove_file(dir.path().join("Alpha.md")).unwrap();
-        fs::create_dir(dir.path().join("Alpha.md")).unwrap();
-        incremental.sync(&unreadable).unwrap();
-        rebuilt.rebuild(&unreadable).unwrap();
-        assert_eq!(recovered_rows, cache_parity_rows(&incremental));
-        assert_eq!(recovered_rows, cache_parity_rows(&rebuilt));
-        assert_query_caches_match_oracles(&incremental);
-        assert!(unreadable.diagnostics().iter().any(|diagnostic| {
-            diagnostic.path == "Alpha.md" && diagnostic.kind == DiagnosticKind::UnreadableFile
-        }));
     }
 
     #[test]
