@@ -141,7 +141,8 @@ async function fullCheck(dir) {
   checksRunning += 1;
   try {
     return await new Promise((resolve) => {
-      const child = spawn('node', ['tools/work.mjs', 'check', ...(cfg.localCheck === 'quick' ? ['--quick'] : [])], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+      // Only the halves (Rust, UI) the slice's own changes can affect; GitHub runs everything.
+      const child = spawn('node', ['tools/work.mjs', 'check', ...(cfg.localCheck === 'quick' ? ['--quick'] : []), '--changed', `origin/${cfg.base}`], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
       let out = '';
       child.stdout.on('data', (d) => { out += d; });
       child.stderr.on('data', (d) => { out += d; });
@@ -151,14 +152,20 @@ async function fullCheck(dir) {
   } finally { checksRunning -= 1; }
 }
 // passed: a commit the full check already passed on; when merging main changes nothing, it is not run again.
-async function mergeMainAndCheck(id, dir, passed) {
+// optimistic: when main's new commits touch none of the slice's files, merge without a local check and
+// let the required GitHub check gate the merge, so a waiting pull request does not tie up this machine.
+async function mergeMainAndCheck(id, dir, passed, optimistic = false) {
   sh('git', ['fetch', '-q', 'origin', cfg.base], dir);
+  const names = (range) => new Set(sh('git', ['diff', '--name-only', range], dir, true).out.split('\n').filter(Boolean));
+  const mine = names(`origin/${cfg.base}...HEAD`);
+  const disjoint = optimistic && ![...names(`HEAD...origin/${cfg.base}`)].some((f) => mine.has(f));
   const r = sh('git', ['merge', '-q', '--no-edit', `origin/${cfg.base}`], dir, true);
   if (!r.ok) {
     const conflicted = sh('git', ['diff', '--name-only', '--diff-filter=U'], dir, true).out.trim().split('\n').filter(Boolean);
     sh('git', ['merge', '--abort'], dir, true);
     return `main changed under this slice and these files conflict: ${conflicted.join(', ') || 'unknown'}; start again from the newest main`;
   }
+  if (disjoint) return null;
   if (passed && sh('git', ['rev-parse', 'HEAD'], dir).out.trim() === passed) return null;
   const check = await fullCheck(dir);
   return check.ok ? null : `check failed after updating to the newest main: ${check.out.trim().split('\n').slice(-3).join(' | ')}`;
@@ -658,7 +665,7 @@ async function lane(id) {
         const behind = sh('git', ['rev-list', '--count', `HEAD..origin/${cfg.base}`], dir).out.trim();
         if (behind !== '0') {
           log(id, `main moved by ${behind} commit(s); updating the pull request`);
-          const again = await mergeMainAndCheck(id, dir);
+          const again = await mergeMainAndCheck(id, dir, undefined, true);
           if (again) { st.status = 'needs-you'; st.reason = `${again} (${url})`; break; }
           sh('git', ['push', '-q', 'origin', `HEAD:refs/heads/${remote}`], dir);
         }
