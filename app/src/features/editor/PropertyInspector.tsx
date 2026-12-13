@@ -1295,7 +1295,7 @@ export function PropertyInspector(props: Props) {
     if (slot) return slotControl(field, snapshot.target, snapshot.revision);
     const current = value?.value ?? null;
     const disabled = () => props.disabled() || busy() || field.storage === "app" && value?.conflicted === true;
-    const change = (next: unknown) => void writeField(field, value, next, snapshot.target, snapshot.revision);
+    const change = (next: unknown) => writeField(field, value, next, snapshot.target, snapshot.revision);
     const label = field.key;
 
     if (field.value_type === "list") return listControl(field, value, snapshot.target, snapshot.revision);

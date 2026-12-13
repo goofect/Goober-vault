@@ -9,6 +9,7 @@ const host = vi.hoisted(() => ({
   appProperty: vi.fn(),
   setAppProperty: vi.fn(),
   linkSuggestForProperty: vi.fn(),
+  linkSuggestForNote: vi.fn(),
 }));
 vi.mock("../../host", () => ({
   host,
@@ -81,6 +82,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   host.propertyInspector.mockResolvedValue(snapshot);
   applyMarkdownPatch.mockResolvedValue(true);
+  host.linkSuggestForNote.mockResolvedValue([]);
 });
 afterEach(() => {
   dispose?.();
@@ -276,6 +278,44 @@ describe("PropertyInspector empty slots", () => {
       revision,
     );
     expect(picker.value).toBe("");
+    expect(root.querySelector(".property-inspector-message")?.textContent)
+      .toContain("changed while this edit was prepared");
+  });
+
+  it("restores the saved link after a revision-checked replacement conflicts", async () => {
+    applyMarkdownPatch.mockResolvedValue(false);
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      fields: [ownerLinkField()],
+      properties: [{
+        ...defaultOwner(),
+        value: "[[Existing]]",
+        source_block_id: "entry",
+        origin: "line",
+        inheritance_depth: 0,
+      }],
+    });
+    host.linkSuggestForNote.mockResolvedValue([{
+      path: "topic/Alpha.md",
+      title: "Alpha",
+      alias: null,
+    }]);
+    await mount();
+
+    const picker = root.querySelector<HTMLInputElement>('[aria-label="owner"][role="combobox"]')!;
+    picker.value = "Alpha";
+    picker.dispatchEvent(new Event("input", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    root.querySelector<HTMLButtonElement>('[role="option"]')!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(applyMarkdownPatch).toHaveBeenCalledWith(
+      target,
+      "owner",
+      { kind: "set", value: "[[Alpha]]" },
+      revision,
+    );
+    expect(picker.value).toBe("[[Existing]]");
     expect(root.querySelector(".property-inspector-message")?.textContent)
       .toContain("changed while this edit was prepared");
   });
