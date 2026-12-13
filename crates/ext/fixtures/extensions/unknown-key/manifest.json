@@ -1,0 +1,10 @@
+{
+  "manifest_version": 1,
+  "id": "unknown-key",
+  "name": "Item",
+  "version": "1",
+  "module": "module.wasm",
+  "capabilities": [],
+  "entrypoints": [],
+  "extra": true
+}

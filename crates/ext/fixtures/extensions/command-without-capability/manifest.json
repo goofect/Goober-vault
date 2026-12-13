@@ -1,0 +1,11 @@
+{
+  "manifest_version": 1,
+  "id": "command-without-capability",
+  "name": "Item",
+  "version": "1",
+  "module": "module.wasm",
+  "capabilities": [],
+  "entrypoints": [
+    { "name": "run_item", "kind": "command", "title": "Run item" }
+  ]
+}

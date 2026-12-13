@@ -1,0 +1,12 @@
+{
+  "manifest_version": 1,
+  "id": "duplicate-entrypoint-name",
+  "name": "Item",
+  "version": "1",
+  "module": "module.wasm",
+  "capabilities": ["register_command"],
+  "entrypoints": [
+    { "name": "run_item", "kind": "command", "title": "Run item" },
+    { "name": "run_item", "kind": "command", "title": "Run again" }
+  ]
+}

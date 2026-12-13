@@ -1,0 +1,8 @@
+{
+  "id": "missing-manifest-version",
+  "name": "Item",
+  "version": "1",
+  "module": "module.wasm",
+  "capabilities": [],
+  "entrypoints": []
+}

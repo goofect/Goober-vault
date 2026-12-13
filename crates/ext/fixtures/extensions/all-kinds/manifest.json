@@ -1,0 +1,13 @@
+{
+  "manifest_version": 1,
+  "id": "all-kinds",
+  "name": "Item",
+  "version": "1",
+  "module": "module.wasm",
+  "capabilities": ["register_command", "register_importer", "register_exporter"],
+  "entrypoints": [
+    { "name": "run_item", "kind": "command", "title": "Run item", "category": "Tools", "when": "panel:editor && !dirty" },
+    { "name": "import_item", "kind": "importer", "title": "Import item", "accepts": ["txt"] },
+    { "name": "export_item", "kind": "exporter", "title": "Export item", "produces": "txt" }
+  ]
+}

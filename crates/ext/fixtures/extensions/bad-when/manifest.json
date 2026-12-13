@@ -1,0 +1,11 @@
+{
+  "manifest_version": 1,
+  "id": "bad-when",
+  "name": "Item",
+  "version": "1",
+  "module": "module.wasm",
+  "capabilities": ["register_command"],
+  "entrypoints": [
+    { "name": "run_item", "kind": "command", "title": "Run item", "when": "panel == editor" }
+  ]
+}
