@@ -185,7 +185,7 @@ describe("PropertyInspector empty slots", () => {
     picker.focus();
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(host.linkSuggestForProperty).toHaveBeenCalledWith("item.md", "owner", "", 200);
+    expect(host.linkSuggestForProperty).toHaveBeenCalledWith("item.md", "owner", "", 12);
     const options = [...root.querySelectorAll<HTMLButtonElement>('[role="option"]')];
     expect(options).toHaveLength(2);
     expect(options[0].tabIndex).toBe(-1);
@@ -205,13 +205,13 @@ describe("PropertyInspector empty slots", () => {
     );
   });
 
-  it("keeps range matches ranked after the first 30 global completion results", async () => {
+  it("keeps range matches after 201 out-of-range completion results", async () => {
     host.propertyInspector.mockResolvedValue({
       ...snapshot,
       properties: [],
       fields: [ownerLinkField()],
     });
-    const outOfRange = Array.from({ length: 30 }, (_, index) => ({
+    const outOfRange = Array.from({ length: 201 }, (_, index) => ({
       path: `other/Item ${index + 1}.md`,
       title: `Item ${index + 1}`,
       alias: null,
@@ -228,6 +228,8 @@ describe("PropertyInspector empty slots", () => {
 
     const options = [...root.querySelectorAll<HTMLButtonElement>('[role="option"]')];
     expect(options).toHaveLength(1);
+    expect(host.linkSuggest).not.toHaveBeenCalled();
+    expect(host.linkSuggestForProperty).toHaveBeenCalledWith("item.md", "owner", "", 12);
     expect(renderedLabels(options)).toEqual(await completionLabels([rangeMatch]));
   });
 
@@ -313,16 +315,15 @@ describe("PropertyInspector empty slots", () => {
       { path: "A/Alpha.md", title: "Alpha", alias: null },
       { path: "M/Alpha.md", title: "Alpha", alias: null },
     ];
-    host.linkSuggestForProperty.mockResolvedValue([...completionOrder].reverse());
-    host.linkSuggest.mockResolvedValue(completionOrder);
+    host.linkSuggestForProperty.mockResolvedValue(completionOrder);
     await mount();
 
     const picker = root.querySelector<HTMLInputElement>('[aria-label="owner"][role="combobox"]')!;
     picker.focus();
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(host.linkSuggestForProperty).toHaveBeenCalledWith("item.md", "owner", "", 200);
-    expect(host.linkSuggest).toHaveBeenCalledWith("", 200);
+    expect(host.linkSuggestForProperty).toHaveBeenCalledWith("item.md", "owner", "", 12);
+    expect(host.linkSuggest).not.toHaveBeenCalled();
     expect(host.linkSuggestForNote).not.toHaveBeenCalled();
     const options = [...root.querySelectorAll<HTMLButtonElement>('[role="option"]')];
     expect(renderedLabels(options)).toEqual(await completionLabels(completionOrder));
@@ -778,7 +779,7 @@ describe("PropertyInspector empty slots", () => {
     picker.focus();
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(host.linkSuggestForProperty).toHaveBeenCalledWith("item.md", "owner", "", 200);
+    expect(host.linkSuggestForProperty).toHaveBeenCalledWith("item.md", "owner", "", 12);
     expect(root.querySelector('[role="option"]')).toBeNull();
     expect(applyMarkdownPatch).not.toHaveBeenCalled();
   });
