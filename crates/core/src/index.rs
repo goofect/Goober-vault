@@ -10523,11 +10523,7 @@ mod tests {
             let start_index = seeded_pick(seed, boundaries.len());
             let start = boundaries[start_index];
             let can_replace = start_index + 1 < boundaries.len();
-            let kind = if can_replace {
-                seeded_pick(seed, 3)
-            } else {
-                0
-            };
+            let kind = if can_replace { seeded_pick(seed, 3) } else { 0 };
             kinds |= 1 << kind;
 
             if kind == 0 {
@@ -11125,7 +11121,10 @@ mod tests {
             assert_chain_depth_is_bounded(&incremental);
             assert_chain_depth_is_bounded(&rebuilt);
         }
-        assert_eq!(edit_kinds, 0b111, "seed must exercise insert, delete, and replace edits");
+        assert_eq!(
+            edit_kinds, 0b111,
+            "seed must exercise insert, delete, and replace edits"
+        );
     }
 
     #[test]
