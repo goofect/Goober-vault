@@ -208,7 +208,9 @@
             "override",
             "nearest",
             "union",
-            "intersect"
+            "intersect",
+            "min",
+            "max"
           ]
         },
         "widget": {

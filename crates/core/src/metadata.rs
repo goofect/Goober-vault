@@ -1349,6 +1349,25 @@ impl SchemaRegistry {
             resolved.transitions.extend(composed.transitions);
             resolved.diagnostics.extend(composed.diagnostics);
         }
+        // The index accepts only these, so anything else must not reach it.
+        for (key, field) in &mut resolved.fields {
+            if !matches!(
+                field.merge.as_str(),
+                "override" | "nearest" | "union" | "intersect" | "min" | "max"
+            ) {
+                resolved.diagnostics.push(SchemaDiagnostic {
+                    code: "unknown_merge_mode".into(),
+                    message: format!(
+                        "Field '{key}' declares unknown merge mode '{}'; 'override' is used.",
+                        field.merge
+                    ),
+                    schema_id: resolved.field_sources.get(key).cloned(),
+                    key: Some(key.clone()),
+                    span: None,
+                });
+                field.merge = "override".into();
+            }
+        }
         resolved.diagnostics.extend(
             self.diagnostics
                 .iter()
@@ -2691,11 +2710,10 @@ fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<SchemaDocument
                         .and_then(Value::as_str)
                         .unwrap_or("markdown")
                         .to_string(),
-                    merge: notes
-                        .and_then(|o| o.get("merge"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("override")
-                        .to_string(),
+                    merge: notes.and_then(|o| o.get("merge")).map_or_else(
+                        || "override".into(),
+                        |mode| mode.as_str().map_or_else(|| mode.to_string(), str::to_string),
+                    ),
                     default: field.get("default").cloned(),
                     placement: notes
                         .and_then(|o| o.get("placement"))

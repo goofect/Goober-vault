@@ -10329,6 +10329,37 @@ mod tests {
     }
 
     #[test]
+    fn an_unknown_merge_mode_falls_back_to_override_with_a_diagnostic() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/entry.schema.json"),
+            r#"{"$id":"entry","x-notes":{"match":[{"folder":"**"}]},"properties":{
+              "group":{"type":"array","x-notes":{"merge":"Union"}},
+              "owner":{"type":"string","x-notes":{"merge":1}}}}"#,
+        )
+        .unwrap();
+        fs::write(dir.path().join("Alpha.md"), "Entry.\n").unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+
+        let inspector = index
+            .reader()
+            .unwrap()
+            .property_inspector("Alpha.md", None, None)
+            .unwrap();
+        let mut keys = inspector
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == "unknown_merge_mode")
+            .filter_map(|d| d.key.as_deref())
+            .collect::<Vec<_>>();
+        keys.sort();
+        assert_eq!(keys, ["group", "owner"]);
+    }
+
+    #[test]
     fn derivation_rules_are_read_only_ordered_and_conflicting_rules_are_disabled_per_key() {
         let dir = tempfile::tempdir().unwrap();
         let rules_dir = dir.path().join(".notes-app/rules");
