@@ -63,11 +63,11 @@ describe("following a note's rule styles", () => {
     });
     await flush();
     expect(api.requests[0]).toMatchObject({ scope: "blocks", note: "Record.md" });
-    expect(applied.at(-1)).toEqual([{ from: 3, to: 4, variables: { "--note-accent": "red" } }]);
+    expect(applied.at(-1)).toEqual([{ from: 3, to: 4, variables: { "--rule-accent": "red" } }]);
 
     deliver!({ subscription_id: "sub-1", added: [], changed: [row("b2", "blue")], removed: ["b1"], refreshing: [], refreshed: [] });
     await flush();
-    expect(applied.at(-1)).toEqual([{ from: 6, to: 7, variables: { "--note-accent": "blue" } }]);
+    expect(applied.at(-1)).toEqual([{ from: 6, to: 7, variables: { "--rule-accent": "blue" } }]);
 
     stop();
     expect(deliver).toBeUndefined();
@@ -99,7 +99,7 @@ describe("following a note's rule styles", () => {
     });
     await flush();
 
-    expect(applied.at(-1)).toEqual([{ from: 3, to: 3, variables: { "--note-accent": "low" } }]);
+    expect(applied.at(-1)).toEqual([{ from: 3, to: 3, variables: { "--rule-accent": "low" } }]);
     stop();
   });
 
@@ -133,7 +133,7 @@ describe("following a note's rule styles", () => {
     });
     await flush();
 
-    expect(applied.at(-1)).toEqual([{ from: 3, to: 3, variables: { "--note-accent": "low" } }]);
+    expect(applied.at(-1)).toEqual([{ from: 3, to: 3, variables: { "--rule-accent": "low" } }]);
     deliver!({
       subscription_id: "sub-custom-race",
       added: [],
@@ -143,7 +143,7 @@ describe("following a note's rule styles", () => {
       refreshed: [],
     });
     await flush();
-    expect(applied.at(-1)).toEqual([{ from: 3, to: 3, variables: { "--note-accent": "later" } }]);
+    expect(applied.at(-1)).toEqual([{ from: 3, to: 3, variables: { "--rule-accent": "later" } }]);
     stop();
     expect(deliver).toBeUndefined();
   });
