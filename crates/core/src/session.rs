@@ -3586,6 +3586,7 @@ impl VaultSession {
                 rules: Vec::new(),
                 on_drop: None,
                 on_connect: None,
+                canvas: crate::graph::GraphCanvas::default(),
             }
         };
 
@@ -6297,6 +6298,7 @@ mod tests {
             rules: Vec::new(),
             on_drop: None,
             on_connect: None,
+            canvas: crate::graph::GraphCanvas::default(),
         };
         assert!(session.validate_saved_view(&view).valid);
         let created = session
@@ -6328,6 +6330,47 @@ mod tests {
             }),
             Err(Error::StalePlan(_))
         ));
+    }
+
+    #[test]
+    fn graph_view_positions_persist_through_saved_view_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "A generic note.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let view: crate::views::SavedViewSpec = serde_json::from_value(serde_json::json!({
+            "id": "spatial",
+            "name": "Spatial",
+            "kind": "graph",
+            "source": "notes",
+            "positions": {
+                "note-canonical": {"x": 12, "y": 24, "width": 320, "height": 180}
+            },
+            "nodes": [{
+                "id": "note-card",
+                "type": "file",
+                "x": 12,
+                "y": 24,
+                "width": 320,
+                "height": 180,
+                "file": "Alpha.md",
+                "canonical_id": "note-canonical"
+            }],
+            "edges": []
+        }))
+        .unwrap();
+        assert!(session.validate_saved_view(&view).valid);
+
+        let saved = session
+            .save_saved_view(crate::views::SavedViewSaveRequest {
+                view,
+                expected_hash: None,
+            })
+            .unwrap();
+        let bytes = fs::read(dir.path().join(".notes-app/views/spatial.json")).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(value["positions"]["note-canonical"]["x"], 12);
+        assert_eq!(value["nodes"][0]["canonical_id"], "note-canonical");
+        assert_eq!(session.read_saved_view("spatial").unwrap(), saved);
     }
 
     #[test]
@@ -6376,6 +6419,7 @@ mod tests {
             rules: Vec::new(),
             on_drop: None,
             on_connect: None,
+            canvas: crate::graph::GraphCanvas::default(),
         };
         session
             .save_saved_view(crate::views::SavedViewSaveRequest {
