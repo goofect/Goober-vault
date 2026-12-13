@@ -252,6 +252,17 @@ function runCodex(id, dir, text, logBase) {
   });
 }
 
+// The conductor's reply to a lane that needs help: a file _retry/<lane>. "done" skips the slice (you
+// finished or dropped it yourself); any other text is fed to a fresh attempt. null = stop the lane.
+async function reply(id) {
+  const file = path.join(root, '_retry', id);
+  while (!stopAll && !stopAsked(id)) {
+    if (fs.existsSync(file)) { const note = fs.readFileSync(file, 'utf8').trim(); fs.rmSync(file); return note; }
+    await new Promise((r) => setTimeout(r, 30e3));
+  }
+  return null;
+}
+
 async function lane(id) {
   const l = cfg.lanes[id];
   if (!l) return log(id, 'no such lane');
@@ -264,7 +275,15 @@ async function lane(id) {
     const key = `${id}:${slice}`;
     const st = state.slices[key] || (state.slices[key] = { tries: 0 });
     if (st.status === 'done' || st.status === 'pushed') continue;
-    if (st.status === 'needs-you') return log(id, `waiting on you: ${st.reason}`);
+    if (st.status === 'needs-you') {
+      log(id, `waiting on you: ${st.reason}`);
+      const note = once ? null : await reply(id);
+      if (note === null) return;
+      Object.assign(st, note === 'done' ? { status: 'done' } : { status: undefined, reason: undefined, tries: 0, lastFailure: note });
+      save();
+      qi--;
+      continue;
+    }
     if (typeof item === 'object' && item.waitFor && !state.decisions[item.waitFor]) {
       return log(id, `waiting on your decision: ${item.waitFor} (run with --decide "${item.waitFor}")`);
     }
@@ -321,41 +340,49 @@ async function lane(id) {
       if (creditsGone) { st.tries -= 1; save(); return log(id, 'credits ran out before this slice made a commit; it starts over next run'); }
       fail(code === 0 ? 'no commit made' : `codex exited ${code} with no commit`);
       if (st.status !== 'needs-you' && !once) { qi--; continue; }
-      return;
+      qi--;
+      continue;
     }
     if (sh('git', ['status', '--porcelain'], dir).out.trim()) {
       if (creditsGone) { st.tries -= 1; save(); return log(id, `credits ran out mid-slice; its unfinished work stays in ${dir}`); }
       fail('left uncommitted or untracked files');
-      return;
+      if (once) return;
+      qi--;
+      continue;
     }
     const files = sh('git', ['diff', '--name-only', `origin/${cfg.base}...HEAD`], dir).out.trim().split('\n').filter(Boolean);
     const ok = allowed(l);
     const outside = files.filter((f) => !ok.some((r) => r.test(f)));
-    if (outside.length) { fail(`changed files outside the lane: ${outside.join(', ')}`); return; }
+    if (outside.length) { fail(`changed files outside the lane: ${outside.join(', ')}`); if (once) return; qi--; continue; }
     // A slice that deletes a lot is far more likely a mistake than a feature.
     const deleted = sh('git', ['diff', '--name-only', '--diff-filter=D', `origin/${cfg.base}...HEAD`], dir).out.trim().split('\n').filter(Boolean);
     const stat = sh('git', ['diff', '--numstat', `origin/${cfg.base}...HEAD`], dir).out.trim().split('\n').filter(Boolean);
     const removedLines = stat.reduce((n, l) => n + (Number(l.split('\t')[1]) || 0), 0);
     if (deleted.length > (cfg.maxDeletedFiles ?? 3) || removedLines > (cfg.maxRemovedLines ?? 1500)) {
       fail(`deletes too much (${deleted.length} files, ${removedLines} lines); split it or explain why in the final message`);
-      return;
+      if (once) return;
+      qi--;
+      continue;
     }
     const sharedRes = [...cfg.shared, ...(cfg.sharedEdit || [])].map(toRe);
     const touchesShared = files.some((f) => sharedRes.some((r) => r.test(f)));
     if (touchesShared) await takeSharedLock(id);
     try {
       const why = mergeMainAndCheck(id, dir);
-      if (why) { fail(why); return; }
+      if (why) { fail(why); if (once) return; qi--; continue; }
 
-      if (sh('git', ['ls-remote', '--heads', 'origin', branch], dir).out.trim()) { fail(`branch ${branch} already exists on GitHub; the harness will not overwrite it`); return; }
-      sh('git', ['push', '-q', '-u', 'origin', `HEAD:refs/heads/${branch}`], dir);
+      const remote = sh('git', ['ls-remote', '--heads', 'origin', branch], dir).out.trim() ? `${branch}-${Date.now().toString(36)}` : branch;
+      sh('git', ['push', '-q', '-u', 'origin', `HEAD:refs/heads/${remote}`], dir);
       const body = fs.existsSync(`${logBase}.md`) ? fs.readFileSync(`${logBase}.md`, 'utf8') : slice;
-      const pr = sh('gh', ['pr', 'create', '--base', cfg.base, '--head', branch, '--title', slice.slice(0, 70), '--body', body], dir, true);
+      const pr = sh('gh', ['pr', 'create', '--base', cfg.base, '--head', remote, '--title', slice.slice(0, 70), '--body', body], dir, true);
       const url = pr.out.trim().split('\n').pop();
       log(id, `pull request: ${url}${touchesShared ? ' (holds the shared-files lock until it merges)' : ''}`);
       // Auto-merge if the repo allows it; otherwise the harness merges itself once checks pass.
-      const auto = cfg.autoMerge && sh('gh', ['pr', 'merge', url, '--auto', '--squash'], dir, true).ok;
-      if (cfg.autoMerge && !auto) log(id, 'auto-merge is not turned on for the repo; merging when checks pass instead');
+      // With "review": true nothing merges until the conductor writes _approved/<pull request number>.
+      const approval = path.join(root, '_approved', url.split('/').pop());
+      let asked = false;
+      const auto = cfg.autoMerge && !cfg.review && sh('gh', ['pr', 'merge', url, '--auto', '--squash'], dir, true).ok;
+      if (cfg.autoMerge && !cfg.review && !auto) log(id, 'auto-merge is not turned on for the repo; merging when checks pass instead');
       if (stopAll) { st.status = 'pushed'; st.pr = url; save(); return log(id, `pushed before stopping: ${url}`); }
 
       // Wait for the merge. If main moves first, update the branch, check again and push again.
@@ -367,20 +394,29 @@ async function lane(id) {
         if (s === 'CLOSED') break;
         if (!auto) {
           const c = spawnSync('gh', ['pr', 'checks', url], { cwd: dir, encoding: 'utf8' });
-          if (c.status === 0) { sh('gh', ['pr', 'merge', url, '--squash'], dir, true); continue; }
-          if (c.status === 1 && !/no checks reported/i.test((c.stdout || '') + (c.stderr || ''))) { st.status = 'needs-you'; st.reason = `checks failed on GitHub: ${url}`; save(); return log(id, st.reason); }
+          if (c.status === 0) {
+            if (!cfg.review || fs.existsSync(approval)) { if (sh('gh', ['pr', 'merge', url, '--squash'], dir, true).ok) continue; }
+            else if (!asked) { asked = true; log(id, `ready for review: ${url}`); }
+          }
+          if (c.status === 1 && !/no checks reported/i.test((c.stdout || '') + (c.stderr || ''))) { st.status = 'needs-you'; st.reason = `checks failed on GitHub: ${url}`; break; }
         }
         sh('git', ['fetch', '-q', 'origin', cfg.base], dir);
         const behind = sh('git', ['rev-list', '--count', `HEAD..origin/${cfg.base}`], dir).out.trim();
         if (behind !== '0') {
           log(id, `main moved by ${behind} commit(s); updating the pull request`);
           const again = mergeMainAndCheck(id, dir);
-          if (again) { st.status = 'needs-you'; st.reason = `${again} (${url})`; save(); return log(id, st.reason); }
-          sh('git', ['push', '-q', 'origin', `HEAD:refs/heads/${branch}`], dir);
+          if (again) { st.status = 'needs-you'; st.reason = `${again} (${url})`; break; }
+          sh('git', ['push', '-q', 'origin', `HEAD:refs/heads/${remote}`], dir);
         }
         await new Promise((r) => setTimeout(r, 60e3));
       }
-      if (!merged) { st.status = 'needs-you'; st.reason = `pull request not merged: ${url}`; save(); return log(id, st.reason); }
+      if (!merged) {
+        if (st.status !== 'needs-you') { st.status = 'needs-you'; st.reason = `pull request not merged: ${url}`; }
+        save();
+        if (once || stopAll || stopAsked(id)) return log(id, st.reason);
+        qi--;
+        continue;
+      }
       st.pr = url;
     } finally {
       if (touchesShared) dropSharedLock();

@@ -17,3 +17,5 @@ node tools/lanes/run.mjs --revert 12           # open a pull request that revert
 Safeguards: each lane may change only the files it owns plus the shared lists in lanes.json (add-only for bindings and manifests; small edits for the editor, styles and core index files); a slice that deletes more than 3 files or 1500 lines is refused; the harness refuses force pushes, pushes to main, rebases, branch deletion and tag deletion; slices that touch shared files land one at a time. State and logs live in `../gv-lanes`, outside the repo.
 
 Each running agent prints a progress line every minute (`heartbeatMinutes` in lanes.json); the cost shows when its slice ends.
+
+With `"review": true` in lanes.json nothing merges until someone writes `../gv-lanes/_approved/<pull request number>`. A lane that needs help waits for `../gv-lanes/_retry/<lane>`: `done` skips the slice, any other text is fed to a fresh attempt.
