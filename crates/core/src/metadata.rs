@@ -671,7 +671,19 @@ fn span_properties(slice: &str, base: usize) -> Vec<(usize, String, usize, usize
             continue;
         }
         let close = if open == '[' { b']' } else { b')' };
-        let Some(end_rel) = bytes[i + 1..].iter().position(|b| *b == close) else {
+        // Nested pairs belong to the value: `[key:: [[link]]]`.
+        let mut depth = 0usize;
+        let Some(end_rel) = bytes[i + 1..].iter().position(|&b| {
+            if b == bytes[i] {
+                depth += 1;
+            } else if b == close {
+                if depth == 0 {
+                    return true;
+                }
+                depth -= 1;
+            }
+            false
+        }) else {
             i += 1;
             continue;
         };
@@ -4906,6 +4918,19 @@ mod tests {
             key,
             &patch,
         )
+    }
+
+    #[test]
+    fn inline_span_brackets_are_balanced() {
+        for (source, value) in [
+            ("[group:: [[Beta]]]\n", "[[Beta]]"),
+            ("(group:: a (b) c)\n", "a (b) c"),
+        ] {
+            let metadata = extract_properties(source, &analyze(source), &[]);
+            assert_eq!(metadata.properties[0].value, Value::String(value.into()));
+            let span = metadata.properties[0].value_span.as_ref().unwrap();
+            assert_eq!(&source[span.start as usize..span.end as usize], value);
+        }
     }
 
     #[test]
