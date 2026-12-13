@@ -19,3 +19,4 @@ Safeguards: each lane may change only the files it owns plus the shared lists in
 Each running agent prints a progress line every minute (`heartbeatMinutes` in lanes.json); the cost shows when its slice ends.
 
 With `"review": true` in lanes.json nothing merges until someone writes `../gv-lanes/_approved/<pull request number>`. A lane that needs help waits for `../gv-lanes/_retry/<lane>`: `done` skips the slice, any other text is fed to a fresh attempt.
+A `_retry/<lane>` note that starts with `fix:` keeps the slice's branch and pull request and asks the agent for just those changes. At most `maxChecks` full checks run at once.
