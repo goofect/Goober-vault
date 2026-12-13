@@ -132,6 +132,31 @@ describe("PropertyInspector", () => {
     expect(root.querySelectorAll(".property-inspector-add")).toHaveLength(1);
   });
 
+  it("shows direct properties that no schema declares as untyped rows", async () => {
+    const direct = { source_block_id: "b2", inheritance_depth: 0, conflicted: false, diagnostics: [] };
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      fields: [],
+      properties: [
+        { ...direct, key: "owner", value_type: "text", value: "Alpha", origin: "line" },
+        { ...direct, key: "group", value_type: "text", value: { a: 1 }, origin: "line" },
+        { ...direct, key: "status", value_type: "text", value: "ready", origin: "catalog" },
+      ],
+    });
+    await mount();
+
+    const rows = root.querySelector(".property-inspector-list")!;
+    expect([...rows.querySelectorAll(".property-inspector-key")].map((key) => key.textContent)).toEqual(["owner", "group", "status"]);
+    // Maps and app values have no safe control without a declaration.
+    expect(rows.querySelectorAll("input, select")).toHaveLength(1);
+    expect(rows.querySelectorAll("button")).toHaveLength(0);
+    const input = rows.querySelector<HTMLInputElement>('[aria-label="owner"]')!;
+    input.value = "Bravo";
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(applyMarkdownPatch).toHaveBeenCalledWith(target, "owner", { kind: "set", value: "Bravo" }, revision);
+  });
+
   it("does not offer demote for a Markdown-stored field", async () => {
     await mount();
     expect(root.textContent).not.toContain("Demote to app");
