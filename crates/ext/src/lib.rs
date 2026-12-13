@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use notes_core::keymap::KeymapFile;
@@ -19,6 +20,7 @@ const ENTRYPOINT_KEYS: &[&str] = &[
     "name", "kind", "title", "export", "category", "when", "accepts", "produces",
 ];
 const LIMIT_KEYS: &[&str] = &["memory_mib", "fuel", "timeout_ms"];
+const MAX_MANIFEST_BYTES: u64 = 1_048_576;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExtensionDiagnostic {
@@ -118,8 +120,22 @@ pub fn load_manifest(extension_dir: &Path) -> Result<ExtensionManifest, Extensio
             "manifest.json must be a regular file.".into(),
         ));
     }
-    let bytes = fs::read(&manifest_path)
+    if metadata.len() > MAX_MANIFEST_BYTES {
+        return Err(manifest_invalid(format!(
+            "manifest.json exceeds the {MAX_MANIFEST_BYTES}-byte size limit."
+        )));
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(&manifest_path)
+        .map_err(|error| manifest_invalid(format!("Could not read manifest.json: {error}")))?
+        .take(MAX_MANIFEST_BYTES + 1)
+        .read_to_end(&mut bytes)
         .map_err(|error| manifest_invalid(format!("Could not read manifest.json: {error}")))?;
+    if bytes.len() as u64 > MAX_MANIFEST_BYTES {
+        return Err(manifest_invalid(format!(
+            "manifest.json exceeds the {MAX_MANIFEST_BYTES}-byte size limit."
+        )));
+    }
     let json_bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
     let value: Value = serde_json::from_slice(json_bytes)
         .map_err(|error| manifest_invalid(format!("Manifest JSON is invalid: {error}")))?;
@@ -637,9 +653,21 @@ mod tests {
         .into()
     }
 
+    fn module_cases() -> [&'static str; 6] {
+        [
+            "minimal",
+            "all-kinds",
+            "unknown-capability",
+            "view-kind",
+            "command-without-capability",
+            "example-ext",
+        ]
+    }
+
     fn copy_case_to_temp(case: &str) -> (tempfile::TempDir, PathBuf) {
         let temp = tempdir().expect("create temporary extension root");
-        let source = fixtures_dir().join(case).join("manifest.json");
+        let source_dir = fixtures_dir().join(case);
+        let source = source_dir.join("manifest.json");
         let extension_dir = temp.path().join(case);
         fs::create_dir_all(&extension_dir).expect("create temporary extension folder");
         fs::copy(source, extension_dir.join("manifest.json")).expect("copy fixture manifest");
@@ -648,8 +676,17 @@ mod tests {
             &fs::read(extension_dir.join("manifest.json")).expect("read copied manifest"),
         )
         .unwrap_or(Value::Null);
-        if manifest.get("module").and_then(Value::as_str) == Some("module.wasm") {
-            fs::write(extension_dir.join("module.wasm"), []).expect("create module path");
+        if module_cases().contains(&case) {
+            let wat_path = extension_dir.join("module.wat");
+            fs::copy(source_dir.join("module.wat"), &wat_path).expect("copy fixture module source");
+            let wat_source = fs::read_to_string(wat_path).expect("read fixture module source");
+            let wasm = wat::parse_str(&wat_source).expect("compile fixture module source");
+            let module_path = manifest
+                .get("module")
+                .and_then(Value::as_str)
+                .expect("module fixture has a module path");
+            fs::write(extension_dir.join(module_path), wasm)
+                .expect("write compiled fixture module");
         }
         (temp, extension_dir)
     }
@@ -719,6 +756,21 @@ mod tests {
     }
 
     #[test]
+    fn module_fixtures_use_wat_sources_without_committed_binaries() {
+        for case in module_cases() {
+            let case_dir = fixtures_dir().join(case);
+            assert!(
+                case_dir.join("module.wat").is_file(),
+                "{case} has no module.wat"
+            );
+            assert!(
+                !case_dir.join("module.wasm").exists(),
+                "{case} commits a compiled module"
+            );
+        }
+    }
+
+    #[test]
     fn appendix_b_example_manifest_loads_clean() {
         let (_temp, extension_dir) = copy_case_to_temp("example-ext");
         let manifest = load_manifest(&extension_dir).expect("Appendix B extension manifest");
@@ -759,6 +811,23 @@ mod tests {
                 "extension.manifest_invalid"
             );
         }
+    }
+
+    #[test]
+    fn oversized_manifests_are_rejected() {
+        let temp = tempdir().expect("create temporary extension root");
+        let extension_dir = temp.path().join("minimal");
+        fs::create_dir_all(&extension_dir).expect("create extension folder");
+        fs::write(extension_dir.join("module.wasm"), []).expect("create module path");
+
+        let mut contents = br#"{"manifest_version":1,"id":"minimal","name":"Item","version":"1","module":"module.wasm","capabilities":[],"entrypoints":[]}"#.to_vec();
+        contents.resize(super::MAX_MANIFEST_BYTES as usize + 1, b' ');
+        fs::write(extension_dir.join("manifest.json"), contents).expect("write manifest");
+
+        assert_eq!(
+            load_manifest(&extension_dir).unwrap_err().code,
+            "extension.manifest_invalid"
+        );
     }
 
     #[cfg(unix)]
