@@ -938,6 +938,42 @@ describe("fallback workspace", () => {
     }));
   });
 
+  it("persists a root pointer sash resize without a Dockview geometry event", async () => {
+    const layout = resizableLayout();
+    hostMock.workspaceStateRead.mockResolvedValue({ format_version: 4, sidebar_width: 280, sidebar_hidden: false, active_layout_id: layout.spec.id, active_tabs: {}, panel_views: {} });
+    setState({
+      vaultKey: "Alpha",
+      readOnly: false,
+      activeLayoutId: layout.spec.id,
+      layoutRegistry: { layouts: [layout], diagnostics: [] },
+    });
+    mount(1000, 600);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const snapshot = JSON.parse(JSON.stringify(dock.api.fromJSON.mock.calls[0][0])) as SerializedDockview;
+    const children = snapshot.grid.root.data as Array<{ size: number }>;
+    children[0]!.size = 600;
+    children[1]!.size = 400;
+    dock.api.toJSON.mockReturnValue(snapshot);
+
+    const split = globalThis.document.createElement("div");
+    split.className = "dv-split-view-container dv-horizontal";
+    const sash = globalThis.document.createElement("div");
+    sash.className = "dv-sash";
+    split.append(sash);
+    dock.workspaceElement!.append(split);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    sash.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 0 }));
+    document.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 24 }));
+    document.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 550));
+
+    expect(hostMock.workspaceStateWrite).toHaveBeenLastCalledWith("Alpha", expect.objectContaining({
+      split_weights: { alpha: { root: { left: expect.closeTo(0.6, 10), right: expect.closeTo(0.4, 10) } } },
+    }));
+  });
+
   it("keeps split resizes from separate areas when their debounce windows overlap", async () => {
     const layout = resizableLayout();
     layout.spec.root = { ...layout.spec.root, id: "α-root" };
