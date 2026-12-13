@@ -10,7 +10,20 @@ import { syntaxTree } from "@codemirror/language";
 import { type EditorState, type Extension, type Range, StateField, type Transaction } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
 import { renderInline } from "./inlineRender";
-import { compositionEnded, composing, focusChanged, previewHooks, revealingSelection, type Span, touches } from "./livePreview";
+import {
+  compositionEnded,
+  composing,
+  focusChanged,
+  mapSpans,
+  mergeSpans,
+  previewHooks,
+  replaceRanges,
+  revealingSelection,
+  syntaxSpans,
+  transactionSpans,
+  type Span,
+  touches,
+} from "./livePreview";
 import { requestClean } from "./sanitize";
 import { renderMath } from "./math";
 import { type FrontMatter, readFrontMatter } from "./properties";
@@ -93,19 +106,67 @@ function decorate(state: EditorState, blocks: Block[]): DecorationSet {
   return Decoration.set(out, true);
 }
 
-const blockField = StateField.define<{ blocks: Block[]; deco: DecorationSet }>({
+type BlockFieldState = { blocks: Block[]; deco: DecorationSet; pending: Span[] };
+
+function selectionSpans(state: EditorState): Span[] {
+  return revealingSelection(state).map(({ from, to }) => ({ from: state.doc.lineAt(from).from, to: state.doc.lineAt(to).to }));
+}
+
+function intersects(a: Span, b: Span): boolean {
+  return a.from <= b.to && a.to >= b.from;
+}
+
+function mapBlock(block: Block, tr: Transaction): Block {
+  const mapped = mapSpans([{ from: block.from, to: block.to }], tr)[0]!;
+  return { ...block, from: mapped.from, to: mapped.to };
+}
+
+function blockUpdateSpans(tr: Transaction, previous: Block[], next: Block[], pending: Span[]): Span[] {
+  const spans = [...mapSpans(pending, tr), ...transactionSpans(tr)];
+  if (tr.selection || focusChanged(tr)) {
+    spans.push(...mapSpans(selectionSpans(tr.startState), tr), ...selectionSpans(tr.state));
+  }
+  let expanded = syntaxSpans(tr.state, spans);
+  const mappedPrevious = previous.map((block) => mapBlock(block, tr));
+  for (const block of [...mappedPrevious, ...next]) {
+    if (expanded.some((span) => intersects(span, block))) expanded.push({ from: block.from, to: block.to });
+  }
+  for (const block of next) {
+    if (block.kind !== "view") continue;
+    const old = mappedPrevious.find((candidate) => candidate.kind === "view" && candidate.from === block.from);
+    if (!old || old.kind !== "view" || old.ordinal !== block.ordinal || old.body !== block.body) expanded.push({ from: block.from, to: block.to });
+  }
+  return syntaxSpans(tr.state, mergeSpans(expanded));
+}
+
+function fullBlockState(state: EditorState): BlockFieldState {
+  const blocks = findBlocks(state);
+  return { blocks, deco: decorate(state, blocks), pending: [] };
+}
+
+const blockField = StateField.define<BlockFieldState>({
   create(state) {
-    const blocks = findBlocks(state);
-    return { blocks, deco: decorate(state, blocks) };
+    return fullBlockState(state);
   },
   update(value, tr: Transaction) {
-    if (composing(tr.state)) return tr.docChanged ? { blocks: value.blocks, deco: value.deco.map(tr.changes) } : value;
-    if (tr.docChanged || syntaxTree(tr.startState) !== syntaxTree(tr.state) || compositionEnded(tr)) {
-      const blocks = findBlocks(tr.state);
-      return { blocks, deco: decorate(tr.state, blocks) };
+    if (tr.reconfigured || (!tr.docChanged && syntaxTree(tr.startState) !== syntaxTree(tr.state))) return fullBlockState(tr.state);
+    if (composing(tr.state)) {
+      const pending = mapSpans(value.pending, tr);
+      pending.push(...transactionSpans(tr));
+      if (tr.selection || focusChanged(tr)) pending.push(...mapSpans(selectionSpans(tr.startState), tr), ...selectionSpans(tr.state));
+      return {
+        blocks: value.blocks.map((block) => mapBlock(block, tr)),
+        deco: value.deco.map(tr.changes),
+        pending: mergeSpans(pending),
+      };
     }
-    if (tr.selection || focusChanged(tr)) return { blocks: value.blocks, deco: decorate(tr.state, value.blocks) };
-    return value;
+    if (!tr.docChanged && !tr.selection && !focusChanged(tr) && !compositionEnded(tr) && !value.pending.length) return value;
+    const blocks = tr.docChanged || compositionEnded(tr) ? findBlocks(tr.state) : value.blocks;
+    const spans = blockUpdateSpans(tr, value.blocks, blocks, value.pending);
+    if (!spans.length) return { blocks, deco: value.deco.map(tr.changes), pending: [] };
+    const affected = blocks.filter((block) => spans.some((span) => intersects(span, block)));
+    const additions = decorate(tr.state, affected);
+    return { blocks, deco: replaceRanges(value.deco.map(tr.changes), additions, spans, tr.state.doc.length), pending: [] };
   },
   provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
 });

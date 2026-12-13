@@ -1,21 +1,22 @@
 // @vitest-environment jsdom
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { cursorCharRight } from "@codemirror/commands";
-import { codeFolding, foldCode, foldedRanges } from "@codemirror/language";
-import { EditorSelection, EditorState } from "@codemirror/state";
+import { codeFolding, ensureSyntaxTree, foldCode, foldedRanges } from "@codemirror/language";
+import { Compartment, EditorSelection, EditorState, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { describe, expect, it, vi } from "vitest";
+import { blockDecorations, blockPreview } from "./blocks";
 import { obsidianMarkdown } from "./markdownSyntax";
 import { composing, composingField, focusEffect, livePreview, livePreviewPlugin, previewHooks, type PreviewHooks } from "./livePreview";
 
-function makeView(doc: string, hooks: PreviewHooks = {}) {
+function makeView(doc: string, hooks: PreviewHooks = {}, extra: Extension[] = []) {
   const parent = document.createElement("div");
   document.body.append(parent);
   const view = new EditorView({
     parent,
     state: EditorState.create({
       doc,
-      extensions: [markdown({ base: markdownLanguage, extensions: obsidianMarkdown }), previewHooks.of(hooks), codeFolding(), livePreview()],
+      extensions: [markdown({ base: markdownLanguage, extensions: obsidianMarkdown }), previewHooks.of(hooks), codeFolding(), ...extra, livePreview(), blockPreview()],
     }),
   });
   return { view, parent };
@@ -88,6 +89,96 @@ describe("live preview views", () => {
 
       expect(lineStyles()).toEqual(before);
       expect(view.state.doc.toString()).toBe(source);
+    } finally {
+      view.destroy();
+      parent.remove();
+    }
+  });
+
+  it("keeps distant decorations after a nearby edit and records build cost", () => {
+    const source = [
+      "**entry**",
+      ...Array.from({ length: 80 }, (_, index) => `line ${index}`),
+      "",
+      "```view",
+      "item",
+      "```",
+    ].join("\n");
+    const theme = new Compartment();
+    const { view, parent } = makeView(source, {}, [theme.of(EditorView.theme({}))]);
+    try {
+      ensureSyntaxTree(view.state, source.length, 5000);
+      view.dispatch({ effects: focusEffect(false) });
+      const fullStarted = performance.now();
+      view.dispatch({ effects: theme.reconfigure(EditorView.theme({ ".cm-content": { lineHeight: "2em" } })) });
+      const fullRebuild = performance.now() - fullStarted;
+      const from = source.lastIndexOf("```view");
+      let before: unknown;
+      blockDecorations(view.state).between(from, source.length, (_from, _to, deco) => {
+        if (deco.spec.widget) before = deco.spec.widget;
+      });
+      expect(before).toBeDefined();
+
+      view.dispatch({ changes: { from: source.indexOf("entry"), to: source.indexOf("entry") + 5, insert: "item" } });
+      const updatedFrom = view.state.doc.toString().lastIndexOf("```view");
+      let after: unknown;
+      blockDecorations(view.state).between(updatedFrom, view.state.doc.length, (_from, _to, deco) => {
+        if (deco.spec.widget) after = deco.spec.widget;
+      });
+
+      const buildTimes: number[] = [];
+      let word = "item";
+      for (let index = 0; index < 20; index++) {
+        const nextWord = word === "item" ? "entry" : "item";
+        const started = performance.now();
+        view.dispatch({ changes: { from: source.indexOf("entry"), to: source.indexOf("entry") + word.length, insert: nextWord } });
+        buildTimes.push(performance.now() - started);
+        word = nextWord;
+      }
+      const average = buildTimes.reduce((sum, value) => sum + value, 0) / buildTimes.length;
+      console.info(`D146 decoration build cost: full ${fullRebuild.toFixed(3)} ms; edit ${average.toFixed(3)} ms average; ${source.length} characters`);
+
+      expect(after).toBe(before);
+      expect(updatedFrom).toBe(from - 1);
+    } finally {
+      view.destroy();
+      parent.remove();
+    }
+  });
+
+  it("rebuilds decorations when the theme compartment changes", () => {
+    const source = "```view\nitem\n```";
+    const theme = new Compartment();
+    const parent = document.createElement("div");
+    document.body.append(parent);
+    const view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: source,
+        extensions: [
+          markdown({ base: markdownLanguage, extensions: obsidianMarkdown }),
+          previewHooks.of({}),
+          theme.of(EditorView.theme({})),
+          livePreview(),
+          blockPreview(),
+        ],
+      }),
+    });
+    try {
+      ensureSyntaxTree(view.state, source.length, 5000);
+      view.dispatch({ effects: focusEffect(false) });
+      const widget = () => {
+        let found: unknown;
+        blockDecorations(view.state).between(0, view.state.doc.length, (_from, _to, deco) => {
+          if (deco.spec.widget) found = deco.spec.widget;
+        });
+        return found;
+      };
+      const before = widget();
+
+      view.dispatch({ effects: theme.reconfigure(EditorView.theme({ ".cm-content": { lineHeight: "2em" } })) });
+
+      expect(widget()).not.toBe(before);
     } finally {
       view.destroy();
       parent.remove();
