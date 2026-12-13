@@ -603,6 +603,23 @@ async fn vault_diagnostics(state: State<'_, AppState>) -> HostResult<Vec<Diagnos
 }
 
 #[tauri::command]
+async fn workspace_problems(
+    today: String,
+    state: State<'_, AppState>,
+) -> HostResult<Vec<notes_core::metadata::WorkspaceProblem>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.workspace_problems(&today)).await??)
+}
+
+#[tauri::command]
+async fn workspace_conflicts(
+    state: State<'_, AppState>,
+) -> HostResult<Vec<notes_core::metadata::WorkspaceConflict>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.workspace_conflicts()).await??)
+}
+
+#[tauri::command]
 async fn note_identity_reviews(state: State<'_, AppState>) -> HostResult<Vec<NoteIdentityReview>> {
     let session = state.session()?;
     Ok(spawn_blocking(move || session.note_identity_reviews()).await??)
@@ -959,17 +976,16 @@ async fn property_app_restore(
 async fn property_app_resolve(
     entity: String,
     key: String,
+    present: bool,
     value: Value,
     competing_heads: Vec<String>,
     state: State<'_, AppState>,
 ) -> HostResult<AppPropertyState> {
     let session = state.session()?;
-    Ok(
-        spawn_blocking(move || {
-            session.resolve_app_property(&entity, &key, value, &competing_heads)
-        })
-        .await??,
-    )
+    Ok(spawn_blocking(move || {
+        session.resolve_app_property(&entity, &key, present, value, &competing_heads)
+    })
+    .await??)
 }
 
 #[tauri::command]
@@ -1977,6 +1993,8 @@ pub fn run(started: Instant) {
             tree_list,
             vault_info,
             vault_diagnostics,
+            workspace_problems,
+            workspace_conflicts,
             note_identity_reviews,
             note_identity_id,
             note_identity_path,

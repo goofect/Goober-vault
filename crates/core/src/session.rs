@@ -2337,6 +2337,129 @@ impl VaultSession {
         self.shared.diagnostics()
     }
 
+    /// Collects vault, indexed metadata, schema-file, and rule-runtime problems for W1.
+    pub fn workspace_problems(
+        &self,
+        today: &str,
+    ) -> Result<Vec<crate::metadata::WorkspaceProblem>> {
+        let _published = self.shared.published.read().unwrap();
+        let mut problems = self
+            .shared
+            .diagnostics()
+            .into_iter()
+            .map(|diagnostic| {
+                let code = serde_json::to_value(diagnostic.kind)
+                    .ok()
+                    .and_then(|value| value.as_str().map(str::to_string))
+                    .unwrap_or_else(|| "workspace_diagnostic".into());
+                crate::metadata::WorkspaceProblem {
+                    path: diagnostic.path,
+                    code,
+                    message: diagnostic.message,
+                    severity: None,
+                    key: None,
+                }
+            })
+            .collect::<Vec<_>>();
+
+        for schema in crate::metadata::schema_statuses(&self.shared.root, &self.shared.catalog)? {
+            for diagnostic in schema.diagnostics {
+                let severity = match diagnostic.severity {
+                    crate::metadata::SchemaSeverity::Error => {
+                        Some(crate::metadata::DiagnosticSeverity::Error)
+                    }
+                    crate::metadata::SchemaSeverity::Warning => {
+                        Some(crate::metadata::DiagnosticSeverity::Warning)
+                    }
+                    crate::metadata::SchemaSeverity::Info => {
+                        Some(crate::metadata::DiagnosticSeverity::Info)
+                    }
+                };
+                problems.push(crate::metadata::WorkspaceProblem {
+                    path: schema.path.clone(),
+                    code: diagnostic.code,
+                    message: diagnostic.message,
+                    severity,
+                    key: None,
+                });
+            }
+        }
+
+        let vault = self.vault();
+        let reader = self.shared.reader.lock().unwrap();
+        problems.extend(reader.workspace_metadata_problems()?);
+        for failure in reader.rule_failure_summaries(&vault, today)? {
+            problems.push(crate::metadata::WorkspaceProblem {
+                path: failure.path,
+                code: "rule_runtime_failure".into(),
+                message: format!(
+                    "Rule '{}' failed on {} notes (line {}).",
+                    failure.rule_id, failure.failed_notes, failure.line
+                ),
+                severity: Some(crate::metadata::DiagnosticSeverity::Warning),
+                key: None,
+            });
+        }
+        problems.sort_by(|left, right| {
+            left.path
+                .cmp(&right.path)
+                .then_with(|| left.code.cmp(&right.code))
+                .then_with(|| left.key.cmp(&right.key))
+                .then_with(|| left.message.cmp(&right.message))
+        });
+        Ok(problems)
+    }
+
+    /// Returns catalog, schema, and sync-copy conflicts for the W1 Conflicts panel.
+    pub fn workspace_conflicts(&self) -> Result<Vec<crate::metadata::WorkspaceConflict>> {
+        use crate::metadata::WorkspaceConflict;
+
+        let _published = self.shared.published.read().unwrap();
+        let mut conflicts = self
+            .shared
+            .catalog
+            .all_app_properties()
+            .into_iter()
+            .filter(|entry| entry.state.conflicted)
+            .map(|entry| WorkspaceConflict::AppProperty {
+                entity: entry.entity,
+                key: entry.key,
+                value: entry.state.value,
+                present: entry.state.present,
+                heads: entry.state.heads,
+            })
+            .collect::<Vec<_>>();
+
+        for schema in crate::metadata::schema_statuses(&self.shared.root, &self.shared.catalog)? {
+            if schema.state == crate::metadata::SchemaState::Conflict {
+                conflicts.push(WorkspaceConflict::Schema {
+                    schema_id: schema.schema_id,
+                    path: schema.path,
+                    working_hash: schema.working_hash,
+                    heads: schema.heads,
+                });
+            }
+        }
+
+        let candidates = self.vault().conflict_candidates().to_vec();
+        let reader = self.shared.reader.lock().unwrap();
+        for candidate in candidates {
+            let copy_hash = reader.indexed_hash(&candidate.copy).ok().flatten();
+            let original_hash = reader.indexed_hash(&candidate.original).ok().flatten();
+            if let (Some(copy_hash), Some(original_hash)) = (copy_hash, original_hash)
+                && copy_hash != original_hash
+            {
+                conflicts.push(WorkspaceConflict::SyncCopy {
+                    copy: candidate.copy,
+                    original: candidate.original,
+                    provider: candidate.provider,
+                });
+            }
+        }
+        conflicts.sort_by_key(|conflict| serde_json::to_string(conflict).unwrap_or_default());
+        Ok(conflicts)
+    }
+
     pub fn note_identity_reviews(&self) -> Result<Vec<NoteIdentityReview>> {
         let _published = self.shared.published.read().unwrap();
         let vault = self.vault();
@@ -2558,12 +2681,19 @@ impl VaultSession {
                 spec,
                 caption,
                 diagnostics,
-            }) => Ok(ResolvedViewBlock {
-                view: *spec,
-                inline: true,
-                caption,
-                diagnostics,
-            }),
+            }) => {
+                let mut view = *spec;
+                view.resolve_tree_defaults(
+                    &crate::predicates::PredicateRegistry::load(&self.shared.root)
+                        .unwrap_or_default(),
+                );
+                Ok(ResolvedViewBlock {
+                    view,
+                    inline: true,
+                    caption,
+                    diagnostics,
+                })
+            }
             Ok(ViewBlockBody::Saved(id)) => match self.saved_views()?.get(&id) {
                 Some(view) => Ok(ResolvedViewBlock {
                     view: view.clone(),
@@ -3061,26 +3191,33 @@ impl VaultSession {
     ) -> Result<crate::views::SavedViewDocument> {
         self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();
-        request.view.validate().map_err(Error::InvalidQuery)?;
+        let crate::views::SavedViewSaveRequest {
+            mut view,
+            expected_hash,
+        } = request;
+        view.resolve_tree_defaults(
+            &crate::predicates::PredicateRegistry::load(&self.shared.root).unwrap_or_default(),
+        );
+        view.validate().map_err(Error::InvalidQuery)?;
         let directory = saved_view_directory(&self.shared.root, true)?;
-        let path = crate::views::SavedViewSpec::path_in(&self.shared.root, &request.view.id)
+        let path = crate::views::SavedViewSpec::path_in(&self.shared.root, &view.id)
             .map_err(Error::InvalidQuery)?;
-        let bytes = serde_json::to_vec_pretty(&request.view)
+        let bytes = serde_json::to_vec_pretty(&view)
             .map_err(|error| Error::InvalidQuery(error.to_string()))?;
         let mut bytes = bytes;
         bytes.push(b'\n');
 
-        match request.expected_hash.as_deref() {
+        match expected_hash.as_deref() {
             None => {
                 if fs::symlink_metadata(&path).is_ok() {
                     return Err(Error::StalePlan(format!(
                         "saved view '{}' already exists",
-                        request.view.id
+                        view.id
                     )));
                 }
                 let temporary = directory.join(format!(
                     ".{}.{}.{}.tmp",
-                    request.view.id,
+                    view.id,
                     std::process::id(),
                     uuid::Uuid::new_v4()
                 ));
@@ -3105,7 +3242,7 @@ impl VaultSession {
                         if source.kind() == std::io::ErrorKind::AlreadyExists {
                             Error::StalePlan(format!(
                                 "saved view '{}' was created by another writer",
-                                request.view.id
+                                view.id
                             ))
                         } else {
                             Error::Io {
@@ -3131,7 +3268,7 @@ impl VaultSession {
                 if saved_view_hash(&old_bytes) != expected_hash {
                     return Err(Error::StalePlan(format!(
                         "saved view '{}' changed since it was read",
-                        request.view.id
+                        view.id
                     )));
                 }
                 if crate::note::write_atomic(&path, &bytes, expected_hash)
@@ -3143,14 +3280,14 @@ impl VaultSession {
                 {
                     return Err(Error::StalePlan(format!(
                         "saved view '{}' changed while it was being saved",
-                        request.view.id
+                        view.id
                     )));
                 }
             }
         }
 
         Ok(crate::views::SavedViewDocument {
-            view: request.view,
+            view,
             hash: saved_view_hash(&bytes),
         })
     }
@@ -4738,6 +4875,7 @@ impl VaultSession {
         &self,
         entity: &str,
         key: &str,
+        present: bool,
         value: serde_json::Value,
         competing_heads: &[String],
     ) -> Result<crate::catalog::AppPropertyState> {
@@ -4747,10 +4885,12 @@ impl VaultSession {
             Error::Catalog("note identity is missing for app-property resolution".into())
         })?;
         let expected = competing_heads.to_vec();
-        let state = self
-            .shared
-            .catalog
-            .resolve_app_property(&resolved, key, value, &expected)?;
+        let state = self.shared.catalog.resolve_app_property(
+            &resolved,
+            key,
+            present.then_some(value),
+            &expected,
+        )?;
         self.enqueue(Job::Reconcile);
         Ok(state)
     }
@@ -5421,6 +5561,7 @@ mod tests {
                 .resolve_app_property(
                     "item.md",
                     "status",
+                    true,
                     Value::String("ready".into()),
                     &["old-head".into()],
                 )
@@ -5658,7 +5799,7 @@ mod tests {
         fs::create_dir_all(dir.path().join(".notes-app/layouts")).unwrap();
         fs::write(
             dir.path().join(".notes-app/layouts/Alpha.json"),
-            r#"{"format":1,"id":"Alpha","root":{"id":"root","type":"tabs","panels":[{"id":"item","name":"item","kind":"list","source":"focus","scope":"follows_focus"}]}}"#,
+            r#"{"format":2,"id":"Alpha","root":{"tabs":[{"id":"item","name":"item","kind":"list","source":{"focus":true},"follow_focus":true}]}}"#,
         )
         .unwrap();
 
@@ -5687,10 +5828,10 @@ mod tests {
         fs::write(dir.path().join("Alpha.md"), "item\n").unwrap();
         let (_index_dir, session, _events) = open(&dir);
         let raw = serde_json::json!({
-            "format": 1,
+            "format": 2,
             "id": "Alpha",
-            "root": { "id": "root", "type": "tabs", "panels": [
-                { "id": "item", "name": "item", "kind": "list", "source": "focus", "scope": "follows_focus" }
+            "root": { "tabs": [
+                { "id": "item", "name": "item", "kind": "list", "source": { "focus": true }, "follow_focus": true }
             ] },
             "future_member": { "keep": true }
         });
@@ -5732,9 +5873,9 @@ mod tests {
         fs::write(dir.path().join("Alpha.md"), "item\n").unwrap();
         let (_index_dir, session, _events) = open(&dir);
         let raw_json = r#"{
-          "format": 1,
+          "format": 2,
           "id": "Alpha",
-          "root": { "id": "root", "type": "tabs", "panels": [] },
+          "root": { "tabs": [] },
           "future_member": { "keep": true }
         }"#;
         let saved = session
@@ -5748,7 +5889,7 @@ mod tests {
 
         let path = dir.path().join(".notes-app/layouts/Alpha.json");
         let before_duplicate = fs::read(&path).unwrap();
-        let duplicate = r#"{"format":1,"id":"Alpha","root":{"id":"root","type":"tabs","panels":[]},"root":{"id":"other","type":"tabs","panels":[]}}"#;
+        let duplicate = r#"{"format":2,"id":"Alpha","root":{"tabs":[]},"root":{"tabs":[]}}"#;
         let error = session.save_layout_text(crate::layouts::LayoutSaveTextRequest {
             id: "Alpha".into(),
             raw_json: duplicate.into(),
@@ -5763,17 +5904,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join(".notes-app/layouts")).unwrap();
         let raw = serde_json::json!({
-            "format": 1,
+            "format": 2,
             "id": "Alpha",
-            "root": { "id": "root", "type": "tabs", "panels": [
-                { "id": "item", "name": "item", "kind": "list", "source": "focus", "scope": "follows_focus" }
+            "root": { "tabs": [
+                { "id": "item", "name": "item", "kind": "list", "source": { "focus": true }, "follow_focus": true }
             ] }
         });
         let path = dir.path().join(".notes-app/layouts/Alpha.json");
         fs::write(
             &path,
             serde_json::to_vec(&serde_json::json!({
-                "format": 2,
+                "format": 3,
                 "id": "Alpha",
                 "root": raw["root"].clone()
             }))
@@ -6007,7 +6148,7 @@ mod tests {
             dir.path().join(".notes-app/views/tree.json"),
             r#"{
               "id":"tree","name":"Tree","kind":"tree","source":"notes",
-              "tree":{"predicate":"relation_a","direction":"down","depth":4}
+              "tree":{"predicate":"relation_a","dir":"outgoing","depth":4}
             }"#,
         )
         .unwrap();
@@ -6064,7 +6205,7 @@ mod tests {
             dir.path().join(".notes-app/views/tree.json"),
             r#"{
               "id":"tree","name":"Tree","kind":"tree","source":"notes",
-              "tree":{"predicate":"related","direction":"down","depth":4}
+              "tree":{"predicate":"related","dir":"outgoing","depth":4}
             }"#,
         )
         .unwrap();
@@ -6289,6 +6430,81 @@ mod tests {
     }
 
     #[test]
+    fn workspace_problems_aggregate_active_vault_schema_shape_and_rule_issues() {
+        let dir = tempfile::tempdir().unwrap();
+        let schemas = dir.path().join(".notes-app/schemas");
+        let rules = dir.path().join(".notes-app/rules");
+        fs::create_dir_all(&schemas).unwrap();
+        fs::create_dir_all(&rules).unwrap();
+        fs::write(
+            dir.path().join("A.md"),
+            "---\nfixture_class: fixture_value\nfixture_field: 1\nfixture_state: value_active\nfield_measure: text\n---\nEntry.\n",
+        )
+        .unwrap();
+        fs::write(dir.path().join("broken.md"), "---\nfield: [\n---\n").unwrap();
+        fs::write(
+            schemas.join("fixture.schema.json"),
+            r#"{
+              "$id":"fixture_schema",
+              "$defs":{"note":{"type":"object"}},
+              "x-notes":{
+                "match":[{"property":"fixture_class","equals":"fixture_value"}],
+                "shapes":[{
+                  "requires_if":{
+                    "when":"property(\"fixture_state\") == \"value_active\"",
+                    "require":["fixture_owner"]
+                  }
+                }]
+              },
+              "type":"object",
+              "required":["fixture_field"],
+              "properties":{"fixture_field":{"type":"number","minimum":10}}
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            rules.join("broken.toml"),
+            "[[derive]]\nid = 'broken_rule'\nwhen = 'incoming_count(\"absent\") > 0'\nset = { field_bad = 'ready' }\n",
+        )
+        .unwrap();
+        fs::write(
+            rules.join("runtime.toml"),
+            "[[derive]]\nid = 'measure_rule'\nwhen = 'property(\"field_measure\") + 1 > 2'\nset = { field_computed = 'ready' }\n",
+        )
+        .unwrap();
+
+        let (_index_dir, session, _events) = open(&dir);
+        let problems = session.workspace_problems("2026-12-12").unwrap();
+        let has = |code: &str, path: &str| {
+            problems
+                .iter()
+                .any(|problem| problem.code == code && problem.path == path)
+        };
+
+        assert!(has("invalid_frontmatter", "broken.md"), "{problems:?}");
+        assert!(has("shape_requires_if", "A.md"), "{problems:?}");
+        assert!(
+            has(
+                "unsupported_schema_keyword_info",
+                ".notes-app/schemas/fixture.schema.json"
+            ),
+            "{problems:?}"
+        );
+        assert!(
+            has("rule_compile_error", ".notes-app/rules/broken.toml"),
+            "{problems:?}"
+        );
+        assert!(
+            problems.iter().any(|problem| {
+                problem.code == "rule_runtime_failure"
+                    && problem.path == ".notes-app/rules/runtime.toml"
+                    && problem.severity == Some(crate::metadata::DiagnosticSeverity::Warning)
+            }),
+            "{problems:?}"
+        );
+    }
+
+    #[test]
     fn structured_property_writes_refuse_unrepresentable_placements_without_touching_text() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
@@ -6372,6 +6588,15 @@ mod tests {
             .map(|diagnostic| diagnostic.path)
             .collect::<Vec<_>>();
         assert_eq!(flagged, ["Note-PC.md"]);
+        let conflicts = session.workspace_conflicts().unwrap();
+        let sync_copies = conflicts
+            .into_iter()
+            .filter_map(|conflict| match conflict {
+                crate::metadata::WorkspaceConflict::SyncCopy { copy, .. } => Some(copy),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(sync_copies, ["Note-PC.md"]);
     }
 
     #[test]
@@ -6422,7 +6647,7 @@ mod tests {
             fs::write(
                 &path,
                 format!(
-                    r#"{{"format":1,"id":"Alpha","name":"{name}","root":{{"id":"root","type":"tabs","panels":[{{"id":"item","name":"item","kind":"list","source":"focus","scope":"follows_focus"}}]}}}}"#
+                    r#"{{"format":2,"id":"Alpha","name":"{name}","root":{{"tabs":[{{"id":"item","name":"item","kind":"list","source":{{"focus":true}},"follow_focus":true}}]}}}}"#
                 ),
             )
             .unwrap();

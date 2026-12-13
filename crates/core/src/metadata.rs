@@ -81,6 +81,42 @@ pub enum DiagnosticSeverity {
     Info,
 }
 
+/// One vault-wide problem for the W1 diagnostics panel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct WorkspaceProblem {
+    pub path: String,
+    pub code: String,
+    pub message: String,
+    pub severity: Option<DiagnosticSeverity>,
+    pub key: Option<String>,
+}
+
+/// Conflicts presented by the vault-global W1 panel. The renderer resolves each item
+/// through the existing revision-checked catalog operation or opens the sync copy.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WorkspaceConflict {
+    AppProperty {
+        entity: String,
+        key: String,
+        #[ts(type = "unknown | null")]
+        value: Option<Value>,
+        present: bool,
+        heads: Vec<String>,
+    },
+    Schema {
+        schema_id: String,
+        path: String,
+        working_hash: Option<String>,
+        heads: Vec<String>,
+    },
+    SyncCopy {
+        copy: String,
+        original: String,
+        provider: String,
+    },
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Metadata {
     pub properties: Vec<ExtractedProperty>,

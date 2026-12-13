@@ -25,7 +25,10 @@ const MAX_WINDOW_SIDE: u32 = 32_768;
 const MAX_WINDOW_COORDINATE: i32 = 65_536;
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub type DockSizesByLayout = BTreeMap<String, BTreeMap<String, f64>>;
+pub type SplitWeightsByLayout = BTreeMap<String, BTreeMap<String, BTreeMap<String, f64>>>;
+
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct WorkspaceState {
     pub format_version: u32,
     pub sidebar_width: u16,
@@ -33,10 +36,18 @@ pub struct WorkspaceState {
     pub active_layout_id: Option<String>,
     pub active_tabs: BTreeMap<String, BTreeMap<String, String>>,
     pub panel_views: BTreeMap<String, BTreeMap<String, PanelViewState>>,
-    /// Device-local collapsed dock state, keyed by layout ID then dock ID (D86).
+    /// Device-local collapsed dock state, keyed by layout ID then dock side.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub folded_docks: Option<BTreeMap<String, BTreeMap<String, bool>>>,
+    /// Device-local dock sizes, keyed by layout ID then dock side, as a workspace fraction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub dock_sizes: Option<DockSizesByLayout>,
+    /// Device-local split ratios, keyed by layout ID, split path, and child path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub split_weights: Option<SplitWeightsByLayout>,
     /// Host-owned (D31): the window's last normal frame on this device. The renderer
     /// cannot set it; a renderer write keeps the stored value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -98,6 +109,10 @@ struct WorkspaceStateWire {
     #[serde(default)]
     folded_docks: Option<BTreeMap<String, BTreeMap<String, bool>>>,
     #[serde(default)]
+    dock_sizes: Option<DockSizesByLayout>,
+    #[serde(default)]
+    split_weights: Option<SplitWeightsByLayout>,
+    #[serde(default)]
     window: Option<WindowGeometry>,
     #[serde(default)]
     zoom_percent: Option<u16>,
@@ -124,6 +139,8 @@ impl<'de> Deserialize<'de> for WorkspaceState {
             active_tabs: value.active_tabs,
             panel_views: value.panel_views,
             folded_docks: value.folded_docks,
+            dock_sizes: value.dock_sizes,
+            split_weights: value.split_weights,
             window: value.window,
             zoom_percent: value.zoom_percent,
         })
@@ -140,6 +157,8 @@ impl Default for WorkspaceState {
             active_tabs: BTreeMap::new(),
             panel_views: BTreeMap::new(),
             folded_docks: None,
+            dock_sizes: None,
+            split_weights: None,
             window: None,
             zoom_percent: None,
         }
@@ -189,10 +208,43 @@ impl WorkspaceState {
                                 .any(|dock_id| dock_id.is_empty() || dock_id.len() > 128)
                     })
             })
+            || self.dock_sizes.as_ref().is_some_and(|sizes| {
+                sizes.len() > 256
+                    || sizes.iter().any(|(layout_id, docks)| {
+                        layout_id.is_empty()
+                            || layout_id.len() > 128
+                            || docks.len() > 3
+                            || docks.iter().any(|(dock_id, size)| {
+                                !["left", "right", "bottom"].contains(&dock_id.as_str())
+                                    || !size.is_finite()
+                                    || !(0.05..=0.5).contains(size)
+                            })
+                    })
+            })
+            || self.split_weights.as_ref().is_some_and(|layouts| {
+                layouts.len() > 256
+                    || layouts.iter().any(|(layout_id, splits)| {
+                        layout_id.is_empty()
+                            || layout_id.len() > 128
+                            || splits.len() > 1024
+                            || splits.iter().any(|(split_id, children)| {
+                                split_id.is_empty()
+                                    || split_id.len() > 512
+                                    || children.is_empty()
+                                    || children.len() > 128
+                                    || children.iter().any(|(child_id, weight)| {
+                                        child_id.is_empty()
+                                            || child_id.len() > 512
+                                            || !weight.is_finite()
+                                            || *weight <= 0.0
+                                    })
+                            })
+                    })
+            })
         {
             return Err(workspace_error(
                 "invalid_workspace_state",
-                "Workspace state has invalid per-panel view settings.".into(),
+                "Workspace state has invalid per-panel or layout settings.".into(),
             ));
         }
         if self.window.is_some_and(|window| !valid_window(&window))
@@ -551,7 +603,7 @@ mod tests {
         let value = WorkspaceState {
             folded_docks: Some(BTreeMap::from([(
                 "layout-a".into(),
-                BTreeMap::from([("dock-left".into(), true), ("dock-bottom".into(), false)]),
+                BTreeMap::from([("left".into(), true), ("bottom".into(), false)]),
             )])),
             ..WorkspaceState::default()
         };
@@ -563,13 +615,47 @@ mod tests {
 
         let legacy = br#"{"format_version":4,"sidebar_width":280,"sidebar_hidden":false,"active_layout_id":null,"active_tabs":{},"panel_views":{}}"#;
         fs::write(&path, legacy).unwrap();
-        assert!(
-            WorkspaceStateStore::new(Some(path))
-                .read()
-                .unwrap()
-                .folded_docks
-                .is_none()
+        let legacy_state = WorkspaceStateStore::new(Some(path)).read().unwrap();
+        assert!(legacy_state.folded_docks.is_none());
+        assert!(legacy_state.dock_sizes.is_none());
+        assert!(legacy_state.split_weights.is_none());
+    }
+
+    #[test]
+    fn local_dock_sizes_and_split_weights_round_trip_and_validate() {
+        let root = tempdir().unwrap();
+        let path = root.path().join(FILE_NAME);
+        let store = WorkspaceStateStore::new(Some(path.clone()));
+        let value = WorkspaceState {
+            dock_sizes: Some(BTreeMap::from([(
+                "layout-a".into(),
+                BTreeMap::from([("left".into(), 0.24), ("bottom".into(), 0.3)]),
+            )])),
+            split_weights: Some(BTreeMap::from([(
+                "layout-a".into(),
+                BTreeMap::from([(
+                    "/root".into(),
+                    BTreeMap::from([("left-child".into(), 0.4), ("right-child".into(), 0.6)]),
+                )]),
+            )])),
+            ..WorkspaceState::default()
+        };
+        assert_eq!(store.write(value.clone()).unwrap(), value);
+        assert_eq!(store.read().unwrap(), value);
+
+        let original = fs::read(&path).unwrap();
+        let invalid = WorkspaceState {
+            dock_sizes: Some(BTreeMap::from([(
+                "layout-a".into(),
+                BTreeMap::from([("top".into(), 0.24)]),
+            )])),
+            ..WorkspaceState::default()
+        };
+        assert_eq!(
+            store.write(invalid).unwrap_err().code,
+            "invalid_workspace_state"
         );
+        assert_eq!(fs::read(path).unwrap(), original);
     }
 
     #[test]

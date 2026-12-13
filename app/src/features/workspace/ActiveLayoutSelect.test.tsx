@@ -7,7 +7,7 @@ import { ActiveLayoutSelect } from "./ActiveLayoutSelect";
 function layout(id: string, name: string | null): LayoutDocument {
   return {
     spec: {
-      format: 1,
+      format: 2,
       id,
       name,
       root: { node_type: "tabs", id: `${id}-root`, panels: [] },

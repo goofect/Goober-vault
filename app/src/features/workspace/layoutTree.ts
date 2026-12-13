@@ -27,29 +27,27 @@ function panelNode(value: unknown, key: string, targetPath: Array<string | numbe
 function layoutNode(value: unknown, key: string, targetPath: Array<string | number>, parentKey: string): LayoutOutlineNode {
   const node = object(value);
   const type = text(node?.type);
-  if (type === "split") {
-    const direction = text(node?.direction);
+  if (type === "row" || type === "column") {
     const children = Array.isArray(node?.children)
-      ? node.children.flatMap((child, index) => {
-        const childNode = object(child)?.node;
-        return childNode === undefined
-          ? []
-          : [layoutNode(childNode, `${key}/children/${index}`, [...targetPath, "children", index, "node"], key)];
-      })
+      ? node.children.map((child, index) => layoutNode(
+        child,
+        `${key}/children/${index}`,
+        [...targetPath, "children", index],
+        key,
+      ))
       : [];
     return {
       key,
-      label: direction ? `Split (${direction})` : "Split",
+      label: `Split (${type})`,
       kind: "split",
       targetPath,
       parentKey,
       children,
     };
   }
-  if (type === "tabs") {
-    const panels = Array.isArray(node?.panels)
-      ? node.panels.map((panel, index) => panelNode(panel, `${key}/panels/${index}`, [...targetPath, "panels", index], key))
-      : [];
+  if (Array.isArray(node?.tabs)) {
+    const panels = node.tabs
+      .map((panel, index) => panelNode(panel, `${key}/tabs/${index}`, [...targetPath, "tabs", index], key));
     return { key, label: "Tab group", kind: "tabs", targetPath, parentKey, children: panels };
   }
   return { key, label: type ? `Unknown node (${type})` : "Unknown node", kind: "unknown", targetPath, parentKey, children: [] };
@@ -62,18 +60,17 @@ export function layoutOutline(raw: unknown): LayoutOutlineNode[] {
 
   const root = layoutNode(document.root, "root/node", ["root"], "root");
   const result: LayoutOutlineNode[] = [{ key: "root", label: "Root", kind: "root", targetPath: ["root"], children: [root] }];
-  if (Array.isArray(document.docks)) {
-    document.docks.forEach((value, index) => {
+  if (document.docks && typeof document.docks === "object" && !Array.isArray(document.docks)) {
+    Object.entries(document.docks).forEach(([side, value]) => {
       const dock = object(value);
-      const id = text(dock?.id);
       result.push({
-        key: `docks/${index}`,
-        label: id ? `Dock: ${id}` : `Dock ${index + 1}`,
+        key: `docks/${side}`,
+        label: `Dock: ${side}`,
         kind: "dock",
-        targetPath: ["docks", index],
-        children: dock?.root === undefined
+        targetPath: ["docks", side],
+        children: dock === null
           ? []
-          : [layoutNode(dock.root, `docks/${index}/root`, ["docks", index, "root"], `docks/${index}`)],
+          : [layoutNode(dock, `docks/${side}/tabs`, ["docks", side], `docks/${side}`)],
       });
     });
   }

@@ -70,8 +70,12 @@ pub enum SavedViewField {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct SavedViewTree {
     pub predicate: String,
-    pub direction: String,
-    pub depth: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub depth: Option<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -235,6 +239,22 @@ pub struct SavedViewValidation {
 }
 
 impl SavedViewSpec {
+    /// Fills the declared defaults for a tree view using the predicate registry.
+    /// Call this after deserializing a view and before returning or running it.
+    pub fn resolve_tree_defaults(&mut self, predicates: &crate::predicates::PredicateRegistry) {
+        let Some(tree) = &mut self.tree else {
+            return;
+        };
+        tree.dir.get_or_insert_with(|| "incoming".into());
+        tree.depth.get_or_insert_with(|| {
+            predicates
+                .definitions
+                .get(&tree.predicate)
+                .and_then(|definition| definition.max_depth)
+                .unwrap_or(12)
+        });
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if !safe_view_id(&self.id) {
             return Err("view ID must be a simple file name".into());
@@ -299,11 +319,13 @@ impl SavedViewSpec {
         }
         if let Some(tree) = &self.tree
             && (tree.predicate.trim().is_empty()
-                || !["up", "down", "any"].contains(&tree.direction.as_str())
-                || tree.depth == 0
-                || tree.depth > 32)
+                || tree
+                    .dir
+                    .as_deref()
+                    .is_some_and(|dir| !["incoming", "outgoing"].contains(&dir))
+                || tree.depth.is_some_and(|depth| depth == 0 || depth > 32))
         {
-            return Err("tree views need a predicate, a direction, and depth from 1 to 32".into());
+            return Err("tree views need a predicate, an incoming/outgoing direction, and depth from 1 to 32".into());
         }
         if self.kind == SavedViewKind::Tree && self.tree.is_none() {
             return Err("tree views need tree options".into());
@@ -377,6 +399,7 @@ impl SavedViewSpec {
 
 impl SavedViewRegistry {
     pub fn load(root: &Path) -> Self {
+        let predicates = crate::predicates::PredicateRegistry::load(root).unwrap_or_default();
         let directory = root.join(".notes-app/views");
         match fs::symlink_metadata(&directory) {
             Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
@@ -476,7 +499,8 @@ impl SavedViewRegistry {
                     serde_json::from_slice::<SavedViewSpec>(&bytes).map_err(|e| e.to_string())
                 });
             match result {
-                Ok(view) => {
+                Ok(mut view) => {
+                    view.resolve_tree_defaults(&predicates);
                     let expected = path.file_stem().and_then(|name| name.to_str());
                     if expected != Some(view.id.as_str()) {
                         registry.diagnostics.push(SavedViewDiagnostic {
@@ -560,6 +584,36 @@ mod tests {
     }
 
     #[test]
+    fn saved_tree_defaults_use_predicate_depth_and_fall_back_to_twelve() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join(".notes-app/views");
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(
+            root.path().join(".notes-app/predicates.json"),
+            r#"{"contains":{"transitive":true,"max_depth":7}}"#,
+        )
+        .unwrap();
+        fs::write(
+            directory.join("bounded.json"),
+            r#"{"id":"bounded","name":"Bounded","kind":"tree","source":"focus","tree":{"predicate":"contains"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            directory.join("unbounded.json"),
+            r#"{"id":"unbounded","name":"Unbounded","kind":"tree","source":"focus","tree":{"predicate":"related"}}"#,
+        )
+        .unwrap();
+
+        let registry = SavedViewRegistry::load(root.path());
+        let bounded = registry.get("bounded").unwrap().tree.as_ref().unwrap();
+        assert_eq!(bounded.dir.as_deref(), Some("incoming"));
+        assert_eq!(bounded.depth, Some(7));
+        let unbounded = registry.get("unbounded").unwrap().tree.as_ref().unwrap();
+        assert_eq!(unbounded.dir.as_deref(), Some("incoming"));
+        assert_eq!(unbounded.depth, Some(12));
+    }
+
+    #[test]
     fn folder_selectors_reject_traversal_and_platform_separators() {
         for folder in [
             "../Alpha",
@@ -601,7 +655,7 @@ mod tests {
         assert_eq!(prompt.connect_predicates(), ["relation_a"]);
 
         let tree: SavedViewSpec = serde_json::from_str(
-            r#"{"id":"tree","name":"Tree","kind":"tree","source":"notes","tree":{"predicate":"relation_a","direction":"down","depth":4}}"#,
+            r#"{"id":"tree","name":"Tree","kind":"tree","source":"notes","tree":{"predicate":"relation_a","dir":"outgoing","depth":4}}"#,
         )
         .unwrap();
         tree.validate().unwrap();

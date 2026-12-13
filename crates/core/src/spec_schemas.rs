@@ -392,6 +392,49 @@ fn assert_vault_loads_cleanly(root: &Path, what: &str) {
     );
 }
 
+#[test]
+fn layouts_schema_accepts_unbound_builtin_panels_and_rejects_dead_bindings() {
+    let document = serde_json::json!({
+        "id": "main",
+        "root": {
+            "type": "row",
+            "children": [
+                { "tabs": [
+                    { "kind": "file_tree" },
+                    { "kind": "diagnostics" },
+                    { "kind": "conflicts" },
+                    { "kind": "editor" },
+                    { "kind": "record" },
+                    { "kind": "list", "source": { "folder": "/" } },
+                    { "kind": "table", "source": { "tag": "Alpha" } },
+                    { "kind": "board", "source": { "schema": "item" } },
+                    { "kind": "tree", "follow_focus": true, "predicate": "parent" },
+                    { "kind": "tree", "source": { "view": "saved-tree" } },
+                    { "kind": "graph", "source": { "expression": "true" } },
+                    { "kind": "canvas", "view": "saved" }
+                ] }
+            ]
+        }
+    });
+
+    assert!(errors("layouts", &document).is_empty());
+
+    let invalid = serde_json::json!({
+        "format": 2,
+        "id": "main",
+        "root": { "tabs": [
+            { "kind": "conflicts", "source": { "folder": "/" } },
+            { "kind": "list" },
+            { "kind": "canvas" },
+            { "kind": "tree", "follow_focus": false },
+            { "kind": "tree", "source": { "folder": "/" } },
+            { "kind": "tree", "source": { "view": "saved-tree" }, "predicate": "parent" },
+            { "kind": "view", "source": { "view": "saved" }, "scope": "whole_vault" }
+        ] }
+    });
+    assert!(!errors("layouts", &invalid).is_empty());
+}
+
 /// Writes every Appendix B example into a vault at its own path and loads it with the parsers
 /// that exist, so an example the schema accepts but a parser rejects is caught here.
 #[test]

@@ -38,9 +38,9 @@ use crate::formula::{
 };
 use crate::markdown::{Analysis, AnchorStatus, LinkKind, analyze, link_name};
 use crate::metadata::{
-    EffectiveProperty, ExtractedProperty, FieldSchema, Metadata, PropertyOrigin, PropertyType,
-    ResolvedSchema, SchemaRegistry, block_fingerprints, extract_properties,
-    resolve_effective_properties,
+    DiagnosticSeverity, EffectiveProperty, ExtractedProperty, FieldSchema, Metadata,
+    PropertyOrigin, PropertyType, ResolvedSchema, SchemaRegistry, WorkspaceProblem,
+    block_fingerprints, extract_properties, resolve_effective_properties,
 };
 use crate::note::{NoteFile, Revision};
 use crate::query::{QueryFilter, QueryOperator, QueryPage, QueryRequest, QueryRow, QueryScope};
@@ -3719,7 +3719,7 @@ where
             ));
         }
         let registry = crate::views::SavedViewRegistry::load(vault.root());
-        let view = match &request.view {
+        let mut view = match &request.view {
             Some(view) if view.id == request.id => view.clone(),
             Some(_) => {
                 return Err(Error::InvalidQuery(
@@ -3730,6 +3730,9 @@ where
                 Error::InvalidQuery(format!("saved view '{}' is missing or invalid", request.id))
             })?,
         };
+        view.resolve_tree_defaults(
+            &crate::predicates::PredicateRegistry::load(vault.root()).unwrap_or_default(),
+        );
         if view.tree.is_none()
             && matches!(&view.source, crate::views::SavedViewSource::Name(name) if name == "focus")
             && request.focused_note.is_none()
@@ -3883,8 +3886,8 @@ where
                 &metrics.relations.edges,
                 &tree.predicate,
                 focus,
-                &tree.direction,
-                tree.depth,
+                tree.dir.as_deref().unwrap_or("incoming"),
+                tree.depth.unwrap_or(12),
             );
             matches.retain(|row| reachable.contains(&row.note));
         }
@@ -6734,6 +6737,31 @@ where
         Ok(out)
     }
 
+    /// Returns indexed schema, shape, and metadata diagnostics for the workspace Problems panel.
+    pub fn workspace_metadata_problems(&self) -> Result<Vec<WorkspaceProblem>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT f.path,d.code,d.severity,d.message,d.key
+             FROM metadata_diagnostics d JOIN files f ON f.id=d.file_id
+             ORDER BY f.path,d.diagnostic_id",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let severity = match row.get::<_, String>(2)?.as_str() {
+                "error" => Some(DiagnosticSeverity::Error),
+                "warning" => Some(DiagnosticSeverity::Warning),
+                "info" => Some(DiagnosticSeverity::Info),
+                _ => None,
+            };
+            Ok(WorkspaceProblem {
+                path: row.get(0)?,
+                code: row.get(1)?,
+                severity,
+                message: row.get(3)?,
+                key: row.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     /// Counts notes with runtime derivation warnings. This is computed on request so
     /// failures stay attached to their note without being copied into the durable index.
     pub fn rule_failure_summaries(
@@ -7171,10 +7199,8 @@ fn relation_tree_reachable(
         }
         for edge in edges.iter().filter(|edge| edge.predicate == predicate) {
             let neighbor = match direction {
-                "down" if edge.source == current => Some(edge.target.as_str()),
-                "up" if edge.target == current => Some(edge.source.as_str()),
-                "any" if edge.source == current => Some(edge.target.as_str()),
-                "any" if edge.target == current => Some(edge.source.as_str()),
+                "outgoing" if edge.source == current => Some(edge.target.as_str()),
+                "incoming" if edge.target == current => Some(edge.source.as_str()),
                 _ => None,
             };
             if let Some(neighbor) = neighbor
@@ -8452,7 +8478,7 @@ mod tests {
             dir.path().join(".notes-app/views/tree.json"),
             r#"{
               "id":"tree","name":"Tree","kind":"tree","source":"focus",
-              "tree":{"predicate":"fixture_children","direction":"down","depth":2}
+              "tree":{"predicate":"fixture_children","dir":"outgoing","depth":2}
             }"#,
         )
         .unwrap();
