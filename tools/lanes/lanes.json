@@ -125,26 +125,21 @@
       ],
       "queue": [
         "FIX-B1 CLI tests assert only exit code 0 || FILES crates/cli (tests and main.rs). ROADMAP section 8 W5, section 10. REQUIRED: tests assert stable machine-readable output, deterministic ordering and each documented exit code: invalid input 1, revision conflict or partial migration 2 only. Fix any command that disagrees. || HOW: 1) Read docs/audit/roadmap-conformance.md and the named roadmap sections. 2) Confirm the problem in the code by name (line numbers move). 3) Write a failing test that reproduces it with neutral fixture names in a temp dir. 4) Make the smallest root-cause fix and check every caller. No new dependency, no refactor. If it does not reproduce, keep the passing test as your change and say so. If it needs a decision the roadmap does not make, or a new on-disk format, change no behaviour: commit a test marked ignored with the question, and say so. 5) Do not edit docs/audit/roadmap-conformance.md (other lanes share it); put the outcome in your final message. This slice may change existing lines of the shared files it names (not only add to them) where the fix requires it, and nothing else in them.",
-        "W5.2 local IPC and the app-running delegation path",
-        "W5.3 app-closed path with the per-vault lock",
-        "W5.4 safe single-note edits",
-        "W5.5 bulk edits, atomic per note",
-        "W5.6 notes migrate plan and apply (5.8)",
-        "W5.7 context slices",
-        "W5.8 optional MCP server, off by default",
+        "W5 step 2: notes validate, every check W5 lists, through the core only",
+        "W5 step 2: notes patch with --rev, revision conflict exits 2 (5.5, D63)",
+        "W5 step 2: notes index, transfer, catalog and doctor subcommands",
+        "W5 step 3: JSON output for every subcommand, stable bytes and documented exit codes",
+        "W5 step 4: migration runner, notes migrate plan and apply (5.8)",
+        "W5 step 5: notes context (D127), read-only, identical bytes on repeated runs",
         {
-          "slice": "W7.2 append-only Yrs update logs",
+          "slice": "W7 step 1: Yrs document binding to Stage 4 sessions (7.2)",
           "waitFor": "W7 design"
         },
-        {
-          "slice": "W7.3 remote updates applied to sessions",
-          "waitFor": "D108"
-        },
-        "W7.4 materialization with markers and quiescence",
-        "W7.5 checkpoints and acknowledged pruning",
-        "W7.6 block identity across remote updates",
-        "W7.7 unmarked external edits through three-way compare",
-        "W7.8 optional peer mode"
+        "W7 step 2: append-only Yrs update log writer and reader",
+        "W7 step 3: lease-based single-writer Markdown materializer with write tokens",
+        "W7 step 4: bounded backoff retry (D118)",
+        "W7 step 5: undo coordination (D108)",
+        "W7 step 6: conflict recovery (7.6)"
       ]
     },
     "C": {
@@ -169,21 +164,19 @@
         "crates/ext/**",
         "app/src/features/slots/**",
         "app/src/features/extensions/**",
-        "app/src-tauri/src/ext*.rs"
+        "app/src-tauri/src/ext*.rs",
+        "app/src/commands*",
+        "app/src/features/record/**"
       ],
       "queue": [
-        "W4.1 manifest schema",
-        "W4.2 default-deny capabilities, approval prompt and stored grants",
-        "W4.3 engine, module cache, per-plugin store and limits (D49)",
-        "W4.4 host API, one capability per slice, each with a timeout",
-        "W4.5 typed message channel",
-        "W4.6 slot host and the vetted primitives",
-        "W4.7 lifecycle with grants revoked on removal",
-        "W4.8 misbehavior tests for each limit"
+        "W4.2 Runtime wrapper (D123, D128)",
+        "W4.3 Host requests and capability gates (D128)",
+        "W4.4 Entrypoint kinds (D128)",
+        "W4.5 Enable state and misbehavior tests (D128)"
       ]
     },
     "E": {
-      "about": "spikes first, then W6 canvas and graph",
+      "about": "W6 canvas, then W3 styles on it",
       "owns": [
         "app/src/features/canvas/**",
         "app/src/features/graph/**",
@@ -191,21 +184,15 @@
         "app/spikes/w7*/**",
         "crates/core/src/graph*.rs",
         "docs/spikes/w6*.md",
-        "docs/spikes/w7*.md"
+        "docs/spikes/w7*.md",
+        "app/src/features/workspace/**"
       ],
       "queue": [
-        "W7.1 spike on recorded edit traces; report only",
-        "W6.1 renderer spike; report only",
-        {
-          "slice": "W6.2 local neighborhood graph with predicate toggles",
-          "waitFor": "renderer choice"
-        },
-        "W6.3 selection and navigation to canonical notes and blocks",
-        "W6.4 level-of-detail thresholds as tokens",
-        "W6.5 W3 typed rule styles on graph and canvas nodes (app/src/features/rules/canvasStyle.ts already maps rules to node styles)",
-        "W6.6 floating editor on a session",
-        "W6.7 whiteboard canvas and its storage format",
-        "W6.8 WebGPU with the WebGL fallback"
+        "W6 step 1: canvas data model and .notes-app/views canvas persistence, Obsidian .canvas import and export",
+        "W6 step 2: viewport-culled card host bound to Stage 4 sessions",
+        "W6 step 3: edge layer with on_connect write-back (6.3, D56, D63)",
+        "W6 step 4: optional WebGPU edge and minimap renderer with a Canvas2D and DOM fallback",
+        "W3 typed rule styles on graph and canvas nodes (app/src/features/rules/canvasStyle.ts already maps rules to node styles)"
       ]
     },
     "F": {

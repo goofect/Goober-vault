@@ -1,0 +1,9 @@
+{
+  "manifest_version": 1,
+  "id": "module-not-wasm-name",
+  "name": "Item",
+  "version": "1",
+  "module": "module.bin",
+  "capabilities": [],
+  "entrypoints": []
+}

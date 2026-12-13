@@ -33,38 +33,38 @@ export class CanvasStyleTable {
     probe.style.visibility = "hidden";
     probe.style.pointerEvents = "none";
     for (const [property, value] of Object.entries(variables)) probe.style.setProperty(property, value);
-    if (variables["--note-surface"] || variables["--note-accent"]) {
-      probe.style.backgroundColor = "var(--note-surface, var(--note-accent, transparent))";
+    if (variables["--rule-surface"] || variables["--rule-accent"]) {
+      probe.style.backgroundColor = "var(--rule-surface, var(--rule-accent, transparent))";
     }
-    if (variables["--note-ink"]) probe.style.color = "var(--note-ink)";
-    if (variables["--note-border"] || variables["--note-accent"]) {
+    if (variables["--rule-ink"]) probe.style.color = "var(--rule-ink)";
+    if (variables["--rule-border"] || variables["--rule-accent"]) {
       probe.style.borderTopStyle = "solid";
       probe.style.borderTopWidth = "1px";
-      probe.style.borderTopColor = "var(--note-border, var(--note-accent, transparent))";
+      probe.style.borderTopColor = "var(--rule-border, var(--rule-accent, transparent))";
     }
-    if (variables["--note-opacity"] !== undefined) probe.style.opacity = "var(--note-opacity)";
-    if (variables["--note-strikethrough"]) probe.style.textDecorationLine = "var(--note-strikethrough)";
+    if (variables["--rule-opacity"] !== undefined) probe.style.opacity = "var(--rule-opacity)";
+    if (variables["--rule-strikethrough"]) probe.style.textDecorationLine = "var(--rule-strikethrough)";
     this.root.append(probe);
     const computed = getComputedStyle(probe);
     const style: CanvasStyle = {};
     const surface = tokens.surface ?? tokens.accent;
-    if (surface && (variables["--note-surface"] || variables["--note-accent"])) {
+    if (surface && (variables["--rule-surface"] || variables["--rule-accent"])) {
       style.fill = computed.backgroundColor.startsWith("var(") ? surface : computed.backgroundColor;
     }
-    if (tokens.ink && variables["--note-ink"]) {
+    if (tokens.ink && variables["--rule-ink"]) {
       style.text = computed.color.startsWith("var(") ? tokens.ink : computed.color;
     }
-    if (variables["--note-border"] || variables["--note-accent"]) {
+    if (variables["--rule-border"] || variables["--rule-accent"]) {
       style.stroke = computed.borderTopColor.startsWith("var(") ? tokens.border ?? tokens.accent : computed.borderTopColor;
       style.strokeWidth = Number.parseFloat(computed.borderTopWidth);
     }
-    if (variables["--note-opacity"] !== undefined) {
+    if (variables["--rule-opacity"] !== undefined) {
       const opacity = Number.parseFloat(computed.opacity);
       style.opacity = Number.isFinite(opacity) ? opacity : tokens.opacity;
     }
     if (typeof tokens.strikethrough === "boolean") style.strikethrough = tokens.strikethrough;
     if (safeRuleStyleText(tokens.badge_text)) style.badgeText = tokens.badge_text;
-    if (variables["--note-badge-icon"]) style.badgeIcon = variables["--note-badge-icon"];
+    if (variables["--rule-badge-icon"]) style.badgeIcon = variables["--rule-badge-icon"];
     probe.remove();
 
     this.cache.set(key, style);

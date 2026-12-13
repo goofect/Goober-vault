@@ -352,7 +352,10 @@ async function reply(id) {
 const seed = path.join(root, '_seed-target');
 function freshTarget(id, dir) {
   const target = path.join(dir, 'target');
-  if (!fs.existsSync(dir)) return;
+  // A new worktree has no JavaScript packages, and the full check needs them: clone the harness's own.
+  const modules = path.join(dir, 'app', 'node_modules');
+  const installed = path.resolve(here, '../../app/node_modules');
+  if (fs.existsSync(path.dirname(modules)) && !fs.existsSync(modules) && fs.existsSync(installed)) sh('cp', ['-cR', installed, modules], repo, true);
   const gb = fs.existsSync(target) ? Number(sh('du', ['-sk', target], repo, true).out.split('\t')[0]) / 1048576 : 0;
   if (fs.existsSync(target) && !(gb > (cfg.maxTargetGB ?? 4))) return;
   fs.rmSync(target, { recursive: true, force: true });
@@ -378,6 +381,7 @@ async function build(id, l, slice, st, dir, branch, head, mine) {
   }
   delete st.fresh;
   st.branch = branch;
+  freshTarget(id, dir);
   sh('git', ['config', 'user.name', cfg.identity.name], dir);
   sh('git', ['config', 'user.email', cfg.identity.email], dir);
 
@@ -446,11 +450,19 @@ async function build(id, l, slice, st, dir, branch, head, mine) {
   return { logBase, keep };
 }
 
+// null while the file is missing or half written: keep the lane as it was.
+function readLane(id) {
+  try { return JSON.parse(fs.readFileSync(path.join(here, 'lanes.json'), 'utf8')).lanes[id] ?? null; } catch { return null; }
+}
+
 async function lane(id) {
-  const l = cfg.lanes[id];
+  let l = cfg.lanes[id];
   if (!l) return log(id, 'no such lane');
   const dir = path.join(root, id);
   for (let qi = 0; qi < l.queue.length; qi++) {
+    // A queue or ownership edit in lanes.json takes effect at the next slice, without a restart.
+    const edited = readLane(id);
+    if (edited && JSON.stringify(edited) !== JSON.stringify(l)) { l = edited; qi = -1; log(id, 'lanes.json changed; reading the queue again'); continue; }
     const item = l.queue[qi];
     if (stopAll) return;
     if (stopAsked(id)) return log(id, 'stopped by you; run with --resume to let it go on');
@@ -485,7 +497,6 @@ async function lane(id) {
     let logBase = '';
     let keep = false;
     if (!waiting) {
-      freshTarget(id, dir);
       const built = await build(id, l, slice, st, dir, branch, head, mine);
       if (built === 'stop') return;
       if (built === 'retry') { if (once) return; qi--; continue; }

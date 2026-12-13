@@ -1,0 +1,10 @@
+{
+  "manifest_version": 1,
+  "id": "limit-above-default",
+  "name": "Item",
+  "version": "1",
+  "module": "module.wasm",
+  "capabilities": [],
+  "entrypoints": [],
+  "limits": { "memory_mib": 33 }
+}
