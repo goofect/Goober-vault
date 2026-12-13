@@ -15,7 +15,7 @@ The index schema version moved from 19 to 20.
 
 ## Decisions needed
 
-1. Formats where the two roadmap copies disagree: view sort, keymap `when`, migration operations, theme bindings (D113, D120, 5.8, 6.3). The code follows the committed copy. The draft also adds D126 (cache names) and D127 (context slices).
+1. Settled for this change: view sort, keymap `when`, migration operations and theme bindings (D113, D120, 5.8, 6.3) follow the committed roadmap. The uncommitted draft differs on all four and adds D126 (cache names) and D127 (context slices); adopting it needs its own change to roadmap, schemas, parsers and fixtures.
 2. External delete then recreate at the same path: does the new note keep the old app values? Renaming onto such a path still fails halfway.
 3. Block app values on an unminted block follow identical content at the same path.
 4. An incomplete block move cannot be dismissed.
