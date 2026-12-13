@@ -8,3 +8,6 @@ Read roadmap section 8 W4 and D49.
 - One shared Engine, a disposable Store per plugin, epoch interruption for CPU limits, memory and host-call rate limits.
 - Slots render only vetted SolidJS primitives inside host-owned size limits. A malformed or oversized message fails closed and is reported against the plugin.
 - Every failure leaves the window, index and vault intact.
+Lane D: WebAssembly extensions (roadmap W4).
+
+Your sandbox has no network. wasmtime 51.0.1 and its dependencies are already in the Cargo package cache: add it with that version and build with --offline.
