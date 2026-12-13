@@ -236,5 +236,6 @@
   "heartbeatMinutes": 1,
   "maxDeletedFiles": 3,
   "maxRemovedLines": 1500,
-  "restorePoint": "restore/before-lanes-2026-12-11"
+  "restorePoint": "restore/before-lanes-2026-12-11",
+  "review": true
 }
