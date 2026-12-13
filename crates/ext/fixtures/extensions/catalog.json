@@ -2,6 +2,7 @@
   { "case": "minimal", "expect": "ok", "note": "An extension with no capabilities or entrypoints loads." },
   { "case": "all-kinds", "expect": "ok", "note": "Each supported entrypoint kind loads." },
   { "case": "version-2", "expect": "extension.manifest_version", "note": "Only manifest version one is supported." },
+  { "case": "missing-manifest-version", "expect": "extension.manifest_version", "note": "A missing manifest version has its own diagnostic." },
   { "case": "not-an-object", "expect": "extension.manifest_invalid", "note": "A non-object manifest is invalid." },
   { "case": "unknown-key", "expect": "extension.manifest_invalid", "note": "Unknown manifest keys are rejected." },
   { "case": "bad-id-pattern", "expect": "extension.manifest_invalid", "note": "Extension IDs follow the declared pattern." },

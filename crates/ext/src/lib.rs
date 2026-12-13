@@ -642,6 +642,7 @@ mod tests {
             "minimal",
             "all-kinds",
             "version-2",
+            "missing-manifest-version",
             "not-an-object",
             "unknown-key",
             "bad-id-pattern",
@@ -1044,6 +1045,28 @@ mod tests {
         fs::write(extension_dir.join("manifest.json"), br#"{"manifest_version":1,"id":"minimal","name":"Item","version":"1","module":"module.wasm","capabilities":[],"entrypoints":[]}"#).expect("write manifest");
         fs::write(extension_dir.join("actual.wasm"), []).expect("create target module");
         symlink("actual.wasm", extension_dir.join("module.wasm")).expect("symlink module");
+
+        let diagnostic = load_manifest(&extension_dir).unwrap_err();
+        assert_eq!(diagnostic.code, "extension.bad_module_path");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_module_reached_through_a_symlinked_subdirectory_is_bad() {
+        use std::os::unix::fs::symlink;
+
+        let temp = tempdir().expect("create temporary extension root");
+        let extension_dir = temp.path().join("minimal");
+        let target_dir = temp.path().join("module-storage");
+        fs::create_dir_all(&extension_dir).expect("create extension folder");
+        fs::create_dir_all(&target_dir).expect("create module target folder");
+        fs::write(
+            extension_dir.join("manifest.json"),
+            br#"{"manifest_version":1,"id":"minimal","name":"Item","version":"1","module":"nested/module.wasm","capabilities":[],"entrypoints":[]}"#,
+        )
+        .expect("write manifest");
+        fs::write(target_dir.join("module.wasm"), []).expect("write module");
+        symlink(&target_dir, extension_dir.join("nested")).expect("symlink module folder");
 
         let diagnostic = load_manifest(&extension_dir).unwrap_err();
         assert_eq!(diagnostic.code, "extension.bad_module_path");
