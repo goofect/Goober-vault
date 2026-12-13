@@ -2798,7 +2798,8 @@ fn parse_match_selectors(value: &Value) -> Vec<MatchSelector> {
 
 fn compatible_type(expected: PropertyType, actual: PropertyType) -> bool {
     expected == actual
-        || (expected == PropertyType::Enum && actual == PropertyType::Text)
+        // Membership is checked against the declared values, which may be of any scalar type.
+        || (expected == PropertyType::Enum && actual != PropertyType::List)
         || (expected == PropertyType::List && actual == PropertyType::Link)
 }
 

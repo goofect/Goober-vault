@@ -150,7 +150,7 @@ pub struct PropertyKey {
 }
 
 /// Bump when the schema changes; an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 19;
+const SCHEMA_VERSION: i64 = 20;
 /// Notes read and parsed in parallel per step, so only this many bodies are in memory.
 const CHUNK: usize = 16;
 const STATEMENT_CACHE_CAPACITY: usize = 128;
@@ -877,7 +877,7 @@ fn relation_property_value(
     json: Option<String>,
 ) -> Option<Value> {
     match PropertyType::parse(value_type)? {
-        PropertyType::List | PropertyType::Link => json
+        PropertyType::List | PropertyType::Link | PropertyType::Enum => json
             .as_deref()
             .and_then(|value| serde_json::from_str(value).ok())
             .or_else(|| text.map(Value::String)),
@@ -2224,8 +2224,10 @@ fn write_note(
                 .map(str::to_string)
                 .or_else(|| p.value.as_bool().map(|v| v.to_string()));
             let value_num = p.value.as_f64();
-            let value_json = matches!(property_type, PropertyType::List | PropertyType::Link)
-                .then(|| p.value.to_string());
+            // Non-text enum values keep their JSON type: text alone would drop numbers.
+            let value_json = (matches!(property_type, PropertyType::List | PropertyType::Link)
+                || (property_type == PropertyType::Enum && !p.value.is_string()))
+            .then(|| p.value.to_string());
             stmt.execute(params![
                 id,
                 p.block_id,
@@ -4533,9 +4535,10 @@ where
                     .as_deref()
                     .and_then(|value| value.parse::<bool>().ok())
                     .map(Value::Bool),
-                PropertyType::List | PropertyType::Link => json
+                PropertyType::List | PropertyType::Link | PropertyType::Enum => json
                     .as_deref()
-                    .and_then(|value| serde_json::from_str(value).ok()),
+                    .and_then(|value| serde_json::from_str(value).ok())
+                    .or_else(|| text.map(Value::String)),
                 _ => text.map(Value::String),
             }
             .unwrap_or(Value::Null);
@@ -4698,9 +4701,10 @@ where
                     .as_deref()
                     .and_then(|value| value.parse::<bool>().ok())
                     .map(Value::Bool),
-                PropertyType::List | PropertyType::Link => json
+                PropertyType::List | PropertyType::Link | PropertyType::Enum => json
                     .as_deref()
-                    .and_then(|value| serde_json::from_str(value).ok()),
+                    .and_then(|value| serde_json::from_str(value).ok())
+                    .or_else(|| text.map(Value::String)),
                 _ => text.map(Value::String),
             }
             .unwrap_or(Value::Null);
@@ -6068,9 +6072,10 @@ where
                     .as_deref()
                     .and_then(|value| value.parse::<bool>().ok())
                     .map(Value::Bool),
-                PropertyType::List | PropertyType::Link => json
+                PropertyType::List | PropertyType::Link | PropertyType::Enum => json
                     .as_deref()
-                    .and_then(|value| serde_json::from_str(value).ok()),
+                    .and_then(|value| serde_json::from_str(value).ok())
+                    .or_else(|| text.map(Value::String)),
                 _ => text.map(Value::String),
             }
             .unwrap_or(Value::Null);
@@ -10218,6 +10223,41 @@ mod tests {
                 diagnostic.code == "alias_collision"
                     && diagnostic.message.contains("fixture_attribute")
             }));
+        }
+    }
+
+    #[test]
+    fn non_string_enum_values_keep_their_type() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/entry.schema.json"),
+            r#"{"$id":"entry","x-notes":{"match":[{"folder":"**"}]},"properties":{
+              "rank":{"type":"integer","enum":[1,2]},"flag":{"type":"boolean","enum":[true]}}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Alpha.md"),
+            "---\nrank: 2\nflag: true\n---\nEntry.\n",
+        )
+        .unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+
+        let inspector = index
+            .reader()
+            .unwrap()
+            .property_inspector("Alpha.md", None, None)
+            .unwrap();
+        for (key, expected) in [("rank", Value::from(2)), ("flag", Value::from(true))] {
+            let property = inspector.properties.iter().find(|p| p.key == key).unwrap();
+            assert_eq!(property.value, Some(expected));
+            assert!(
+                property.diagnostics.is_empty(),
+                "{:?}",
+                property.diagnostics
+            );
         }
     }
 
