@@ -5,7 +5,9 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use clap::{Parser, Subcommand};
-use notes_core::{EntryKind, VaultSession, census::census};
+use notes_core::index::IndexReader;
+use notes_core::query::{QueryPage, QueryRequest};
+use notes_core::{EntryKind, Vault, census::census, search::search};
 
 #[derive(Parser)]
 #[command(
@@ -26,8 +28,24 @@ enum Command {
     Search {
         vault: PathBuf,
         query: String,
+        /// Existing per-user index file. This command never creates or updates an index.
+        #[arg(long)]
+        index: PathBuf,
         #[arg(long, default_value_t = 50)]
         limit: usize,
+    },
+    /// Run a typed metadata query from a JSON QueryRequest against an existing index.
+    Query {
+        vault: PathBuf,
+        /// Existing per-user index file.
+        #[arg(long)]
+        index: PathBuf,
+        /// Path to a JSON QueryRequest file.
+        #[arg(long = "request-file")]
+        request_file: PathBuf,
+        /// Print the stable QueryPage JSON shape instead of a readable table.
+        #[arg(long)]
+        json: bool,
     },
     /// Render one note to sanitised HTML.
     Render {
@@ -44,20 +62,86 @@ enum Command {
     },
 }
 
-fn open(path: &PathBuf) -> Result<VaultSession, String> {
-    let index_dir = std::env::temp_dir().join("notes-cli-index");
-    let v = VaultSession::open(path, &index_dir, |_| {}).map_err(|e| e.to_string())?;
+fn open(path: &std::path::Path) -> Result<Vault, String> {
+    let v = Vault::open(path).map_err(|e| e.to_string())?;
     let i = v.info();
     eprintln!(
-        "opened {}: {} notes, {} attachments, {} folders, {:.1} MB of notes in {:.1} ms",
-        i.root,
+        "opened vault: {} notes, {} attachments, {} folders, {:.1} MB of notes",
         i.note_count,
         i.attachment_count,
         i.folder_count,
-        i.note_bytes as f64 / 1e6,
-        i.scan_ms
+        i.note_bytes as f64 / 1e6
     );
     Ok(v)
+}
+
+fn open_index(vault: &Vault, path: &std::path::Path) -> Result<IndexReader, String> {
+    let path = path
+        .canonicalize()
+        .map_err(|_| "the existing index file is unavailable".to_string())?;
+    if path.starts_with(vault.root()) {
+        return Err("the index must be outside the vault".into());
+    }
+    IndexReader::open(&path).map_err(|e| e.to_string())
+}
+
+fn print_query_page(page: &QueryPage, json: bool) -> Result<(), String> {
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(page).map_err(|e| e.to_string())?
+        );
+        return Ok(());
+    }
+
+    println!("NOTE\tPROPERTIES\tFORMULAS");
+    for row in &page.rows {
+        let note = row
+            .block_id
+            .as_deref()
+            .map(|block_id| format!("{}#^{block_id}", row.note))
+            .unwrap_or_else(|| row.note.clone());
+        let properties = row
+            .properties
+            .iter()
+            .map(|property| {
+                let value = property
+                    .value
+                    .as_ref()
+                    .map(serde_json::to_string)
+                    .transpose()
+                    .map_err(|e| e.to_string())?
+                    .unwrap_or_else(|| "null".into());
+                Ok(format!("{}={value}", property.key))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let formulas = row
+            .formulas
+            .iter()
+            .map(|(key, value)| {
+                serde_json::to_string(value)
+                    .map(|value| format!("{key}={value}"))
+                    .map_err(|e| e.to_string())
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        println!(
+            "{note}\t{}\t{}",
+            if properties.is_empty() {
+                "-".into()
+            } else {
+                properties.join(", ")
+            },
+            if formulas.is_empty() {
+                "-".into()
+            } else {
+                formulas.join(", ")
+            }
+        );
+    }
+    if let Some(cursor) = &page.next_cursor {
+        println!("next_cursor\t{cursor}");
+    }
+    Ok(())
 }
 
 fn run(cli: Cli) -> Result<(), String> {
@@ -72,11 +156,13 @@ fn run(cli: Cli) -> Result<(), String> {
         Command::Search {
             vault,
             query,
+            index,
             limit,
         } => {
             let v = open(&vault)?;
+            let index = open_index(&v, &index)?;
             let t = Instant::now();
-            let hits = v.search(&query, limit).map_err(|e| e.to_string())?;
+            let hits = search(&v, &index, &query, limit).map_err(|e| e.to_string())?;
             eprintln!(
                 "{} hits in {:.2} ms",
                 hits.len(),
@@ -89,6 +175,21 @@ fn run(cli: Cli) -> Result<(), String> {
                 }
             }
         }
+        Command::Query {
+            vault,
+            index,
+            request_file,
+            json,
+        } => {
+            let v = open(&vault)?;
+            let index = open_index(&v, &index)?;
+            let request_bytes = std::fs::read(&request_file)
+                .map_err(|_| "cannot read the query request file".to_string())?;
+            let request: QueryRequest = serde_json::from_slice(&request_bytes)
+                .map_err(|e| format!("invalid QueryRequest JSON: {e}"))?;
+            let page = index.query(&v, &request).map_err(|e| e.to_string())?;
+            print_query_page(&page, json)?;
+        }
         Command::Render { vault, note } => {
             let v = open(&vault)?;
             let r = v.render_note(&note).map_err(|e| e.to_string())?;
@@ -97,8 +198,7 @@ fn run(cli: Cli) -> Result<(), String> {
         }
         Command::Census { vault, json } => {
             let v = open(&vault)?;
-            let vault = v.vault();
-            let c = census(&vault);
+            let c = census(&v);
             if json {
                 println!(
                     "{}",
