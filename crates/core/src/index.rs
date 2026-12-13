@@ -12723,4 +12723,282 @@ mod tests {
         assert!(!property.conflicted, "{:?}", property.diagnostics);
         assert_eq!(property.value, Some(serde_json::json!(["[[Bravo]]"])));
     }
+
+    #[test]
+    fn validation_reports_duplicate_schema_ids() {
+        let dir = audit_vault(&[
+            (
+                ".notes-app/schemas/one.schema.json",
+                r#"{"$id":"shared","x-notes":{"match":[{"folder":"**"}]}}"#,
+            ),
+            (
+                ".notes-app/schemas/two.schema.json",
+                r#"{"$id":"shared","x-notes":{"match":[{"folder":"other/**"}]}}"#,
+            ),
+        ]);
+
+        let report = super::validate_vault(&Vault::open(dir.path()).unwrap()).unwrap();
+        let duplicates = report
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "duplicate_schema_id")
+            .collect::<Vec<_>>();
+        assert_eq!(duplicates.len(), 1, "{:?}", report.diagnostics);
+        assert_eq!(duplicates[0].path, ".notes-app/schemas");
+        assert_eq!(duplicates[0].severity, Some(DiagnosticSeverity::Error));
+        assert_eq!(duplicates[0].key.as_deref(), Some("shared"));
+    }
+
+    #[test]
+    fn validation_reports_invalid_declarations_and_predicate_graph_limits() {
+        let invalid = audit_vault(&[
+            (".notes-app/schemas/broken.schema.json", "{"),
+            (".notes-app/predicates.json", "not JSON"),
+            ("Alpha.md", "A neutral entry.\n"),
+        ]);
+        let report = super::validate_vault(&Vault::open(invalid.path()).unwrap()).unwrap();
+        for code in ["invalid_schema", "predicates_invalid_json"] {
+            assert!(
+                report
+                    .diagnostics
+                    .iter()
+                    .any(|diagnostic| diagnostic.code == code),
+                "missing {code}: {:?}",
+                report.diagnostics
+            );
+        }
+
+        let graph = audit_vault(&[
+            (
+                ".notes-app/schemas/entry.schema.json",
+                r#"{"$id":"entry","x-notes":{"match":[{"folder":"**"}]},"properties":{"relation_a":{"type":"array","items":{"type":"string","x-notes":{"kind":"link"}}}}}"#,
+            ),
+            (
+                ".notes-app/predicates.json",
+                r#"{"relation_a":{"acyclic":true,"transitive":true,"max_depth":99}}"#,
+            ),
+            ("Alpha.md", "---\nrelation_a: [\"[[Bravo]]\"]\n---\n"),
+            ("Bravo.md", "---\nrelation_a: [\"[[Alpha]]\"]\n---\n"),
+        ]);
+        let report = super::validate_vault(&Vault::open(graph.path()).unwrap()).unwrap();
+        for code in ["predicate_depth_capped", "relation_cycle"] {
+            assert!(
+                report
+                    .diagnostics
+                    .iter()
+                    .any(|diagnostic| diagnostic.code == code),
+                "missing {code}: {:?}",
+                report.diagnostics
+            );
+        }
+    }
+
+    #[test]
+    fn validation_reports_missing_unreadable_and_evicted_notes_without_treating_them_as_empty() {
+        let dir = audit_vault(&[
+            ("Alpha.md", "A neutral entry.\n"),
+            ("Bravo.md", "Another entry.\n"),
+            ("Charlie.md", "A third entry.\n"),
+        ]);
+        let mut vault = Vault::open(dir.path()).unwrap();
+        vault.mark_unavailable_for_test("Bravo.md");
+        fs::remove_file(dir.path().join("Alpha.md")).unwrap();
+        fs::remove_file(dir.path().join("Bravo.md")).unwrap();
+        fs::remove_file(dir.path().join("Charlie.md")).unwrap();
+        fs::create_dir(dir.path().join("Charlie.md")).unwrap();
+
+        let report = super::validate_vault(&vault).unwrap();
+        assert!(
+            report.diagnostics.iter().any(|diagnostic| {
+                diagnostic.path == "Alpha.md" && diagnostic.code == "unreadable_file"
+            }),
+            "missing file diagnostic: {:?}",
+            report.diagnostics
+        );
+        assert!(
+            report.diagnostics.iter().any(|diagnostic| {
+                diagnostic.path == "Bravo.md" && diagnostic.code == "file_unavailable"
+            }),
+            "evicted file diagnostic: {:?}",
+            report.diagnostics
+        );
+        assert!(
+            report.diagnostics.iter().any(|diagnostic| {
+                diagnostic.path == "Charlie.md" && diagnostic.code == "unreadable_file"
+            }),
+            "unreadable file diagnostic: {:?}",
+            report.diagnostics
+        );
+    }
+
+    #[test]
+    fn validation_handles_empty_input_and_preserves_bom_crlf_and_unicode_concurrently() {
+        let empty = audit_vault(&[("Empty.md", "")]);
+        let report = super::validate_vault(&Vault::open(empty.path()).unwrap()).unwrap();
+        assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+
+        let dir = audit_vault(&[(
+            "資料/Δelta.md",
+            "\u{feff}A neutral note with café and 🌱.\r\n",
+        )]);
+        let path = dir.path().join("資料/Δelta.md");
+        let before = fs::read(&path).unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let (left, right) = std::thread::scope(|scope| {
+            let left = scope.spawn(|| super::validate_vault(&vault));
+            let right = scope.spawn(|| super::validate_vault(&vault));
+            (
+                left.join().unwrap().unwrap(),
+                right.join().unwrap().unwrap(),
+            )
+        });
+        assert_eq!(left, right);
+        assert!(left.diagnostics.is_empty(), "{:?}", left.diagnostics);
+        assert_eq!(fs::read(path).unwrap(), before);
+        assert!(!dir.path().join(".notes-app").exists());
+    }
+
+    #[test]
+    fn validation_checks_bom_crlf_frontmatter_and_unicode_schema_length_limits() {
+        let dir = audit_vault(&[
+            (
+                ".notes-app/schemas/entry.schema.json",
+                r#"{"$id":"entry","x-notes":{"match":[{"folder":"**"}]},"required":["field_label"],"properties":{"field_label":{"type":"string","maxLength":2}}}"#,
+            ),
+            (
+                "資料/Delta.md",
+                "\u{feff}---\r\nfield_label: \"é🌱\"\r\n---\r\nA neutral entry.\r\n",
+            ),
+            (
+                "Zeta.md",
+                "\u{feff}---\r\nfield_label: \"é🌱x\"\r\n---\r\nAnother entry.\r\n",
+            ),
+        ]);
+
+        let report = super::validate_vault(&Vault::open(dir.path()).unwrap()).unwrap();
+        assert_eq!(
+            report.diagnostics.len(),
+            1,
+            "unexpected validation diagnostics: {:?}",
+            report.diagnostics
+        );
+        assert_eq!(report.diagnostics[0].path, "Zeta.md");
+        assert_eq!(report.diagnostics[0].code, "property_length");
+        assert_eq!(report.diagnostics[0].key.as_deref(), Some("field_label"));
+    }
+
+    #[test]
+    fn validation_accepts_a_vault_with_no_notes_or_declarations() {
+        let dir = audit_vault(&[]);
+        let report = super::validate_vault(&Vault::open(dir.path()).unwrap()).unwrap();
+        assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+        assert!(!dir.path().join(".notes-app").exists());
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ValidationReport {
+    pub diagnostics: Vec<WorkspaceProblem>,
+}
+
+/// Validates the vault with the same parser, schema, predicate, and catalog paths used by
+/// the app. All index work is transient and the catalog is opened read-only.
+pub fn validate_vault(vault: &Vault) -> Result<ValidationReport> {
+    fn serialized_code<T: Serialize>(value: T) -> String {
+        serde_json::to_value(value)
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .unwrap_or_else(|| "validation".into())
+    }
+
+    fn diagnostic_problem(diagnostic: Diagnostic) -> WorkspaceProblem {
+        WorkspaceProblem {
+            path: diagnostic.path,
+            code: serialized_code(diagnostic.kind),
+            message: diagnostic.message,
+            severity: Some(DiagnosticSeverity::Warning),
+            key: None,
+        }
+    }
+
+    let catalog = Catalog::open_read_only(vault.root())?;
+    let mut index = Index::open_in_memory()?;
+    index.sync_with_catalog(vault, &catalog)?;
+    let reader = index.reader()?;
+    let duplicate_schema_ids = catalog.observe_schema_versions()?;
+    let mut diagnostics = vault
+        .diagnostics()
+        .into_iter()
+        .map(diagnostic_problem)
+        .chain(reader.diagnostics()?.into_iter().map(diagnostic_problem))
+        .collect::<Vec<_>>();
+    diagnostics.extend(reader.workspace_metadata_problems()?);
+
+    for diagnostic in SchemaRegistry::load(vault.root())?.diagnostics {
+        diagnostics.push(WorkspaceProblem {
+            path: ".notes-app/schemas".into(),
+            code: diagnostic.code.clone(),
+            message: diagnostic.message,
+            severity: Some(if diagnostic.code.ends_with("_info") {
+                DiagnosticSeverity::Info
+            } else {
+                DiagnosticSeverity::Warning
+            }),
+            key: diagnostic.key,
+        });
+    }
+    for schema_id in duplicate_schema_ids {
+        diagnostics.push(WorkspaceProblem {
+            path: ".notes-app/schemas".into(),
+            code: "duplicate_schema_id".into(),
+            message: format!("More than one schema file declares '{schema_id}'."),
+            severity: Some(DiagnosticSeverity::Error),
+            key: Some(schema_id),
+        });
+    }
+
+    let predicates = crate::predicates::PredicateRegistry::load(vault.root())
+        .map_err(|error| Error::Catalog(error.to_string()))?;
+    for diagnostic in predicates.diagnostics {
+        diagnostics.push(WorkspaceProblem {
+            path: ".notes-app/predicates.json".into(),
+            code: diagnostic.code.clone(),
+            message: diagnostic.message,
+            severity: Some(if diagnostic.code.ends_with("_info") {
+                DiagnosticSeverity::Info
+            } else {
+                DiagnosticSeverity::Warning
+            }),
+            key: diagnostic.predicate,
+        });
+    }
+
+    for (path, problems) in reader.relation_metrics(vault)?.diagnostics {
+        diagnostics.extend(problems.into_iter().map(|diagnostic| WorkspaceProblem {
+            path: path.clone(),
+            code: diagnostic.code,
+            message: diagnostic.message,
+            severity: Some(DiagnosticSeverity::Warning),
+            key: Some(diagnostic.key),
+        }));
+    }
+
+    diagnostics.sort_by(|a, b| {
+        (
+            &a.path,
+            &a.code,
+            &a.key,
+            &a.message,
+            a.severity.map(serialized_code),
+        )
+            .cmp(&(
+                &b.path,
+                &b.code,
+                &b.key,
+                &b.message,
+                b.severity.map(serialized_code),
+            ))
+    });
+    diagnostics.dedup();
+    Ok(ValidationReport { diagnostics })
 }
