@@ -10,7 +10,21 @@ import { syntaxTree } from "@codemirror/language";
 import { type EditorState, type Extension, type Range, StateField, type Transaction } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
 import { renderInline } from "./inlineRender";
-import { compositionEnded, composing, focusChanged, previewHooks, revealingSelection, type Span, touches } from "./livePreview";
+import {
+  compositionEnded,
+  composing,
+  decorationsNeedFullRebuild,
+  focusChanged,
+  mapSpans,
+  mergeSpans,
+  previewHooks,
+  replaceRanges,
+  revealingSelection,
+  syntaxSpans,
+  transactionSpans,
+  type Span,
+  touches,
+} from "./livePreview";
 import { requestClean } from "./sanitize";
 import { renderMath } from "./math";
 import { type FrontMatter, readFrontMatter } from "./properties";
@@ -18,7 +32,7 @@ import { type FrontMatter, readFrontMatter } from "./properties";
 type Block =
   | { kind: "properties"; from: number; to: number; fm: FrontMatter; firstLineEnd: number }
   | { kind: "table" | "math" | "html"; from: number; to: number }
-  | { kind: "view"; from: number; to: number; ordinal: number; body: string };
+  | { kind: "view"; from: number; to: number; body: string };
 
 /** The info word that marks a fenced block as a view; the core uses the same rule. */
 const VIEW_FENCE_INFO = "view";
@@ -28,7 +42,6 @@ function findBlocks(state: EditorState): Block[] {
   const blocks: Block[] = [];
   const fm = readFrontMatter(doc);
   if (fm) blocks.push({ kind: "properties", from: 0, to: fm.end, fm, firstLineEnd: doc.line(1).to });
-  let viewOrdinal = 0;
   syntaxTree(state).iterate({
     enter(n) {
       if (n.name === "Table" || n.name === "MathBlock") {
@@ -43,13 +56,13 @@ function findBlocks(state: EditorState): Block[] {
       }
       if (n.name === "FencedCode" && (!fm || n.from > fm.end)) {
         const info = n.node.getChild("CodeInfo");
-        if (info && doc.sliceString(info.from, info.to).trim().split(/\s+/)[0] === VIEW_FENCE_INFO) {
+        const firstInfoWord = info ? doc.sliceString(info.from, info.to).split(/\p{White_Space}+/u).find(Boolean) : undefined;
+        if (firstInfoWord === VIEW_FENCE_INFO) {
           const text = n.node.getChild("CodeText");
           blocks.push({
             kind: "view",
             from: doc.lineAt(n.from).from,
             to: doc.lineAt(n.to).to,
-            ordinal: viewOrdinal++,
             body: text ? doc.sliceString(text.from, text.to) : "",
           });
         }
@@ -86,26 +99,78 @@ function decorate(state: EditorState, blocks: Block[]): DecorationSet {
           : b.kind === "html"
             ? new HtmlBlockWidget(source)
             : b.kind === "view"
-              ? new ViewBlockWidget(b.ordinal, b.body)
+              ? new ViewBlockWidget(b.body)
               : new MathBlockWidget(source);
     out.push(Decoration.replace({ widget, block: true }).range(b.from, b.to));
   }
   return Decoration.set(out, true);
 }
 
-const blockField = StateField.define<{ blocks: Block[]; deco: DecorationSet }>({
+type BlockFieldState = { blocks: Block[]; deco: DecorationSet; pending: Span[]; fullRebuildPending: boolean };
+
+function selectionSpans(state: EditorState): Span[] {
+  return revealingSelection(state).map(({ from, to }) => ({ from: state.doc.lineAt(from).from, to: state.doc.lineAt(to).to }));
+}
+
+function intersects(a: Span, b: Span): boolean {
+  return a.from <= b.to && a.to >= b.from;
+}
+
+function mapBlock(block: Block, tr: Transaction): Block {
+  const mapped = mapSpans([{ from: block.from, to: block.to }], tr)[0]!;
+  return { ...block, from: mapped.from, to: mapped.to };
+}
+
+function blockUpdateSpans(tr: Transaction, previous: Block[], next: Block[], pending: Span[]): Span[] {
+  const spans = [...mapSpans(pending, tr), ...transactionSpans(tr)];
+  if (tr.selection || focusChanged(tr)) {
+    spans.push(...mapSpans(selectionSpans(tr.startState), tr), ...selectionSpans(tr.state));
+  }
+  let expanded = syntaxSpans(tr.state, spans);
+  const mappedPrevious = previous.map((block) => mapBlock(block, tr));
+  for (const block of [...mappedPrevious, ...next]) {
+    if (expanded.some((span) => intersects(span, block))) expanded.push({ from: block.from, to: block.to });
+  }
+  for (const block of next) {
+    if (block.kind !== "view") continue;
+    const old = mappedPrevious.find((candidate) => candidate.kind === "view" && candidate.from === block.from);
+    if (!old || old.kind !== "view" || old.body !== block.body) expanded.push({ from: block.from, to: block.to });
+  }
+  return syntaxSpans(tr.state, mergeSpans(expanded));
+}
+
+function fullBlockState(state: EditorState): BlockFieldState {
+  const blocks = findBlocks(state);
+  return { blocks, deco: decorate(state, blocks), pending: [], fullRebuildPending: false };
+}
+
+const blockField = StateField.define<BlockFieldState>({
   create(state) {
-    const blocks = findBlocks(state);
-    return { blocks, deco: decorate(state, blocks) };
+    return fullBlockState(state);
   },
   update(value, tr: Transaction) {
-    if (composing(tr.state)) return tr.docChanged ? { blocks: value.blocks, deco: value.deco.map(tr.changes) } : value;
-    if (tr.docChanged || syntaxTree(tr.startState) !== syntaxTree(tr.state) || compositionEnded(tr)) {
-      const blocks = findBlocks(tr.state);
-      return { blocks, deco: decorate(tr.state, blocks) };
+    if (composing(tr.state)) {
+      const pending = mapSpans(value.pending, tr);
+      pending.push(...transactionSpans(tr));
+      if (tr.selection || focusChanged(tr)) pending.push(...mapSpans(selectionSpans(tr.startState), tr), ...selectionSpans(tr.state));
+      return {
+        blocks: value.blocks.map((block) => mapBlock(block, tr)),
+        deco: value.deco.map(tr.changes),
+        pending: mergeSpans(pending),
+        fullRebuildPending: value.fullRebuildPending ||
+          decorationsNeedFullRebuild(tr) ||
+          (!tr.docChanged && syntaxTree(tr.startState) !== syntaxTree(tr.state)),
+      };
     }
-    if (tr.selection || focusChanged(tr)) return { blocks: value.blocks, deco: decorate(tr.state, value.blocks) };
-    return value;
+    const fullRebuild = decorationsNeedFullRebuild(tr) || (!tr.docChanged && syntaxTree(tr.startState) !== syntaxTree(tr.state));
+    if (fullRebuild || value.fullRebuildPending) return fullBlockState(tr.state);
+    if (!tr.docChanged && !tr.selection && !focusChanged(tr) && !compositionEnded(tr) && !value.pending.length) return value;
+    const blocks = tr.docChanged || compositionEnded(tr) ? findBlocks(tr.state) : value.blocks;
+    const spans = blockUpdateSpans(tr, value.blocks, blocks, value.pending);
+    if (!spans.length) return { blocks, deco: value.deco.map(tr.changes), pending: [], fullRebuildPending: false };
+    const affected = blocks.filter((block) => spans.some((span) => intersects(span, block)));
+    const additions = decorate(tr.state, affected);
+    return { blocks, deco: replaceRanges(value.deco.map(tr.changes), additions, spans, tr.state.doc.length), pending: [], fullRebuildPending: false };
   },
   provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
 });
@@ -335,9 +400,9 @@ class HtmlBlockWidget extends WidgetType {
 const viewBlockDisposers = new WeakMap<HTMLElement, () => void>();
 
 class ViewBlockWidget extends WidgetType {
-  constructor(readonly ordinal: number, readonly body: string) { super(); }
+  constructor(readonly body: string) { super(); }
   get text() { return `⟦view: ${this.body.trim()}⟧`; }
-  eq(other: ViewBlockWidget) { return other.ordinal === this.ordinal && other.body === this.body; }
+  eq(other: ViewBlockWidget) { return other.body === this.body; }
   ignoreEvent() { return true; }
   toDOM(view: EditorView) {
     const box = el("div", "cm-lp-view-block");
@@ -348,7 +413,7 @@ class ViewBlockWidget extends WidgetType {
     const body = el("div", "cm-lp-view-block-content");
     box.append(label, body);
     const draw = view.state.facet(previewHooks).viewBlock;
-    if (draw) viewBlockDisposers.set(box, draw(this.ordinal, this.body, body, () => view.requestMeasure()));
+    if (draw) viewBlockDisposers.set(box, draw(() => view.posAtDOM(box), this.body, body, () => view.requestMeasure()));
     else body.textContent = "Views are shown in an open note's editor.";
     return box;
   }

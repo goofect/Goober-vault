@@ -52,9 +52,9 @@ export interface PreviewHooks {
   /** The vault's task status map (D15); the core's fallback until it is known. */
   taskStatuses?(): readonly TaskStatusDefinition[] | undefined;
   /** A property's type from the vault's Obsidian settings (`multitext`, `date`…). */
-  /** Draws a fenced `view` block (6.3) into `container`. `ordinal` counts the note's
-   *  `view` fences from 0; `changed` asks the editor to measure again. Returns a disposer. */
-  viewBlock?(ordinal: number, body: string, container: HTMLElement, changed: () => void): () => void;
+  /** Draws a fenced `view` block (6.3) into `container`; `from` follows its widget as edits
+   *  map it. `changed` asks the editor to measure again. Returns a disposer. */
+  viewBlock?(from: () => number, body: string, container: HTMLElement, changed: () => void): () => void;
   /** Draws a fenced `view` block read-only from the saved file of `path`, by the source
    *  line where its fence opens, with at most `rowLimit` rows (D99). Returns a disposer. */
   staticViewBlock?(path: string, line: number, body: string, container: HTMLElement, rowLimit: number): () => void;
@@ -189,6 +189,8 @@ export function toggledStatus(statuses: readonly TaskStatusDefinition[], status:
 
 /** Dispatched when the status map changes. */
 export const redrawTasks = StateEffect.define<null>();
+export const readOnlyReconfigured = StateEffect.define<null>();
+export const themeChanged = StateEffect.define<null>();
 
 class CheckboxWidget extends WidgetType {
   constructor(readonly checked: boolean, readonly label: string) { super(); }
@@ -835,35 +837,90 @@ export function buildDecorations(
   return buildDecorationSets(state, selection, ranges, tree, unsanitized).decorations;
 }
 
-function stateFieldDecorations(state: EditorState, kind: "layout" | "multiline"): DecorationSet {
+function stateFieldDecorations(state: EditorState, kind: "layout" | "multiline", ranges?: readonly Span[]): DecorationSet {
   const tree = ensureSyntaxTree(state, state.doc.length, 5000) ?? syntaxTree(state);
-  return buildDecorationSets(state, revealingSelection(state), undefined, tree, [], kind).decorations;
+  return buildDecorationSets(state, revealingSelection(state), ranges, tree, [], kind).decorations;
+}
+
+// The read-only compartment changes editing behavior without changing decorations.
+export function decorationsNeedFullRebuild(tr: Transaction): boolean {
+  return tr.effects.some((effect) => effect.is(themeChanged)) ||
+    (tr.reconfigured && !tr.effects.some((effect) => effect.is(readOnlyReconfigured)));
+}
+
+type FieldDecorationState = { decorations: DecorationSet; pending: Span[]; fullRebuildPending: boolean };
+
+function syntaxChangeSpans(before: SyntaxNode, after: SyntaxNode): Span[] {
+  const changed: Span[] = [];
+  function compare(left: SyntaxNode, right: SyntaxNode, root = false) {
+    if (left.tree && left.tree === right.tree) return;
+    if (left.name !== right.name || left.from !== right.from || (!root && left.to !== right.to)) {
+      changed.push({ from: Math.min(left.from, right.from), to: Math.max(left.to, right.to) });
+      return;
+    }
+    let oldChild = left.firstChild;
+    let newChild = right.firstChild;
+    while (oldChild && newChild) {
+      if (oldChild.name !== newChild.name || oldChild.from !== newChild.from || oldChild.to !== newChild.to) {
+        changed.push({ from: Math.min(oldChild.from, newChild.from), to: Math.max(left.to, right.to) });
+        return;
+      }
+      compare(oldChild, newChild);
+      oldChild = oldChild.nextSibling;
+      newChild = newChild.nextSibling;
+    }
+    if (oldChild || newChild) changed.push({ from: (oldChild ?? newChild)!.from, to: Math.max(left.to, right.to) });
+  }
+  compare(before, after, true);
+  return mergeSpans(changed);
+}
+
+function updateFieldDecorations(value: FieldDecorationState, tr: Transaction, kind: "layout" | "multiline"): FieldDecorationState {
+  const mapped = value.decorations.map(tr.changes);
+  const startTree = syntaxTree(tr.startState);
+  const nextTree = syntaxTree(tr.state);
+  const parsed = !tr.docChanged && startTree !== nextTree
+    ? syntaxChangeSpans(startTree.topNode, nextTree.topNode)
+    : [];
+  const changed = [...transactionSpans(tr), ...parsed];
+  if (composing(tr.state)) {
+    const pending = mapSpans(value.pending, tr);
+    pending.push(...changed);
+    if (tr.selection || focusChanged(tr)) pending.push(...selectionChangeSpans(tr));
+    return {
+      decorations: mapped,
+      pending: mergeSpans(pending),
+      fullRebuildPending: value.fullRebuildPending || decorationsNeedFullRebuild(tr),
+    };
+  }
+  const fullRebuild = decorationsNeedFullRebuild(tr);
+  if (fullRebuild || value.fullRebuildPending) {
+    return { decorations: stateFieldDecorations(tr.state, kind), pending: [], fullRebuildPending: false };
+  }
+
+  const spans = [
+    ...(compositionEnded(tr) ? mapSpans(value.pending, tr) : []),
+    ...changed,
+    ...((tr.selection || focusChanged(tr)) ? selectionChangeSpans(tr) : []),
+  ];
+  if (!spans.length) return { decorations: mapped, pending: [], fullRebuildPending: false };
+  const rebuild = syntaxSpans(tr.state, spans);
+  const additions = stateFieldDecorations(tr.state, kind, rebuild);
+  return { decorations: replaceRanges(mapped, additions, rebuild, tr.state.doc.length), pending: [], fullRebuildPending: false };
 }
 
 /** Widgets and replacement ranges that can affect layout are computed in editor state. */
-const layoutField = StateField.define<DecorationSet>({
-  create: (state) => stateFieldDecorations(state, "layout"),
-  update(value, tr) {
-    if (composing(tr.state)) return tr.docChanged ? value.map(tr.changes) : value;
-    if (tr.docChanged || tr.selection || focusChanged(tr) || compositionEnded(tr)) {
-      return stateFieldDecorations(tr.state, "layout");
-    }
-    return value;
-  },
-  provide: (field) => EditorView.decorations.from(field),
+const layoutField = StateField.define<FieldDecorationState>({
+  create: (state) => ({ decorations: stateFieldDecorations(state, "layout"), pending: [], fullRebuildPending: false }),
+  update: (value, tr) => updateFieldDecorations(value, tr, "layout"),
+  provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
 });
 
 /** Multi-line marks are state-backed too; the viewport plugin only handles inline ranges. */
-const multilineField = StateField.define<DecorationSet>({
-  create: (state) => stateFieldDecorations(state, "multiline"),
-  update(value, tr) {
-    if (composing(tr.state)) return tr.docChanged ? value.map(tr.changes) : value;
-    if (tr.docChanged || tr.selection || focusChanged(tr) || compositionEnded(tr)) {
-      return stateFieldDecorations(tr.state, "multiline");
-    }
-    return value;
-  },
-  provide: (field) => EditorView.decorations.from(field),
+const multilineField = StateField.define<FieldDecorationState>({
+  create: (state) => ({ decorations: stateFieldDecorations(state, "multiline"), pending: [], fullRebuildPending: false }),
+  update: (value, tr) => updateFieldDecorations(value, tr, "multiline"),
+  provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
 });
 
 /** An inline tag's attributes, through the sanitiser's cache; while not yet cleaned, none
@@ -895,7 +952,7 @@ function rangesOf(set: DecorationSet, length: number): Range<Decoration>[] {
   return ranges;
 }
 
-function mergeSpans(spans: Span[]): Span[] {
+export function mergeSpans(spans: Span[]): Span[] {
   const sorted = spans.filter((s) => s.to >= s.from).sort((a, b) => a.from - b.from || a.to - b.to);
   const merged: { from: number; to: number }[] = [];
   for (const span of sorted) {
@@ -906,14 +963,66 @@ function mergeSpans(spans: Span[]): Span[] {
   return merged;
 }
 
+export function mapSpans(spans: readonly Span[], tr: Transaction): Span[] {
+  return spans.map(({ from, to }) => ({ from: tr.changes.mapPos(from, -1), to: tr.changes.mapPos(to, 1) }));
+}
+
+function lineSpan(state: EditorState, from: number, to: number): Span {
+  const doc = state.doc;
+  const first = doc.lineAt(Math.min(from, doc.length)).number;
+  const last = doc.lineAt(Math.min(to, doc.length)).number;
+  return {
+    from: doc.line(Math.max(1, first - 1)).from,
+    to: doc.line(Math.min(doc.lines, last + 1)).to,
+  };
+}
+
+export function syntaxSpans(state: EditorState, spans: readonly Span[]): Span[] {
+  const doc = state.doc;
+  const tree = ensureSyntaxTree(state, doc.length, 5000) ?? syntaxTree(state);
+  const out: Span[] = [];
+  for (const span of spans) {
+    const from = Math.min(span.from, doc.length);
+    const to = Math.min(span.to, doc.length);
+    let found = false;
+    tree.iterate({
+      from,
+      to,
+      enter(ref) {
+        if (ref.node.parent?.name === "Document") {
+          out.push({ from: ref.from, to: ref.to });
+          found = true;
+          return false;
+        }
+      },
+    });
+    if (!found) out.push({ from, to });
+  }
+  return mergeSpans(out);
+}
+
+export function transactionSpans(tr: Transaction): Span[] {
+  const out: Span[] = [];
+  tr.changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+    const before = syntaxSpans(tr.startState, [lineSpan(tr.startState, fromA, toA)]);
+    out.push(...mapSpans(before, tr));
+    out.push(...syntaxSpans(tr.state, [lineSpan(tr.state, fromB, toB)]));
+  });
+  return mergeSpans(out);
+}
+
+function selectionChangeSpans(tr: Transaction): Span[] {
+  const old = mapSpans(selectionSpans(tr.startState), tr);
+  return syntaxSpans(tr.state, [...old, ...selectionSpans(tr.state)]);
+}
+
 function visibleSpans(spans: Span[], view: EditorView): Span[] {
   const clipped: Span[] = [];
+  const viewport = view.viewport;
   for (const span of spans) {
-    for (const visible of view.visibleRanges) {
-      const from = Math.max(span.from, visible.from);
-      const to = Math.min(span.to, visible.to);
-      if (from <= to) clipped.push({ from, to });
-    }
+    const from = Math.max(span.from, viewport.from);
+    const to = Math.min(span.to, viewport.to);
+    if (from <= to) clipped.push({ from, to });
   }
   return mergeSpans(clipped);
 }
@@ -925,20 +1034,17 @@ function selectionSpans(state: EditorState): Span[] {
   }));
 }
 
-function changedLineSpans(update: ViewUpdate): Span[] {
-  const doc = update.state.doc;
-  const changed: Span[] = [];
-  update.changes.iterChangedRanges((_fromA, _toA, fromB, toB) => {
-    const first = doc.lineAt(Math.min(fromB, doc.length)).number;
-    const last = doc.lineAt(Math.min(toB, doc.length)).number;
-    const start = Math.max(1, first - 1);
-    const end = Math.min(doc.lines, last + 1);
-    changed.push({ from: doc.line(start).from, to: doc.line(end).to });
-  });
-  return changed;
+export function changedLineSpans(transactions: readonly Transaction[]): Span[] {
+  const spans: Span[] = [];
+  for (let i = 0; i < transactions.length; i++) {
+    let changed = transactionSpans(transactions[i]!);
+    for (let j = i + 1; j < transactions.length; j++) changed = mapSpans(changed, transactions[j]!);
+    spans.push(...changed);
+  }
+  return mergeSpans(spans);
 }
 
-function replaceRanges(current: DecorationSet, addition: DecorationSet, spans: Span[], length: number): DecorationSet {
+export function replaceRanges(current: DecorationSet, addition: DecorationSet, spans: Span[], length: number): DecorationSet {
   if (spans.length === 0) return current;
   const from = Math.min(...spans.map((s) => s.from));
   const to = Math.max(...spans.map((s) => s.to));
@@ -950,6 +1056,8 @@ function replaceRanges(current: DecorationSet, addition: DecorationSet, spans: S
   return kept.update({ add: rangesOf(addition, length), sort: true });
 }
 
+// Full rebuilds replace all decorations in this inline layer's view.viewport (including CodeMirror's
+// margin), not the whole document.
 class LivePreviewPlugin {
     decorations: DecorationSet;
     atomicRanges: DecorationSet;
@@ -958,7 +1066,7 @@ class LivePreviewPlugin {
     private destroyed = false;
 
     constructor(view: EditorView) {
-      const built = this.build(view, view.visibleRanges);
+      const built = this.build(view, [view.viewport]);
       this.decorations = built.decorations;
       this.atomicRanges = built.atomic;
     }
@@ -978,7 +1086,7 @@ class LivePreviewPlugin {
       }
       if (
         update.viewportChanged ||
-        update.transactions.some((tr) => tr.effects.some((effect) => effect.is(htmlCleaned) || effect.is(redrawTasks))) ||
+        update.transactions.some((tr) => decorationsNeedFullRebuild(tr) || tr.effects.some((effect) => effect.is(htmlCleaned) || effect.is(redrawTasks))) ||
         (!update.docChanged && syntaxTree(update.startState) !== syntaxTree(update.state))
       ) {
         this.refreshVisible(update.view);
@@ -989,7 +1097,7 @@ class LivePreviewPlugin {
         this.decorations = this.decorations.map(update.changes);
         this.atomicRanges = this.atomicRanges.map(update.changes);
       }
-      const spans = update.docChanged ? changedLineSpans(update) : [];
+      const spans = update.docChanged ? changedLineSpans(update.transactions) : [];
       if (update.selectionSet || update.transactions.some(focusChanged)) {
       const old = selectionSpans(update.startState).map(({ from, to }) => {
         const start = update.changes.mapPos(from, 1);
@@ -998,7 +1106,7 @@ class LivePreviewPlugin {
       });
       spans.push(...old, ...selectionSpans(update.state));
       }
-      this.refreshRanges(update.view, spans);
+      this.refreshRanges(update.view, spans, update.docChanged);
     }
 
     destroy() {
@@ -1006,13 +1114,16 @@ class LivePreviewPlugin {
     }
 
     private refreshVisible(view: EditorView) {
-      const built = this.build(view, view.visibleRanges);
+      const built = this.build(view, [view.viewport]);
       this.decorations = built.decorations;
       this.atomicRanges = built.atomic;
     }
 
-    private refreshRanges(view: EditorView, ranges: Span[]) {
-      const spans = visibleSpans(ranges, view);
+    private refreshRanges(view: EditorView, ranges: Span[], includeVisible = false) {
+      const changed = syntaxSpans(view.state, ranges);
+      const spans = includeVisible
+        ? mergeSpans([...changed, view.viewport])
+        : visibleSpans(changed, view);
       if (!spans.length) return;
       const built = this.build(view, spans);
       this.decorations = replaceRanges(this.decorations, built.decorations, spans, view.state.doc.length);
