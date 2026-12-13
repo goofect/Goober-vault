@@ -16,6 +16,12 @@ node tools/lanes/run.mjs --revert 12           # open a pull request that revert
 
 Safeguards: each lane may change only the files it owns plus the shared lists in lanes.json (add-only for bindings and manifests; small edits for the editor, styles and core index files); a slice that deletes more than 3 files or 1500 lines is refused; the harness refuses force pushes, pushes to main, rebases, branch deletion and tag deletion; slices that touch shared files land one at a time. State and logs live in `../gv-lanes`, outside the repo.
 
+With `council` in lanes.json, several agents work on each slice. After the builder commits, a tester tries to break the slice with new tests and fixes what it finds, then the reviewers (`prompts/council-<name>.md`) read the change side by side without write access. The builder fixes what they reject, for up to `rounds` review rounds; a slice still rejected waits for you, with the findings in `_state.json`. Anything but a final `VERDICT: PASS` line counts as a rejection. The council multiplies the cost of a slice; delete the `council` line to run builders alone.
+
+A slice's commits survive a failed check, a rejection, a timeout or a harness restart: the next run carries on from them, and an open pull request is picked up where it was. Only a merge conflict, or a `_retry` note without `fix:`, starts the slice over from main.
+
+Test the harness with stand-in `codex` and `gh` programs: `node tools/lanes/test.mjs`.
+
 Each running agent prints a progress line every minute (`heartbeatMinutes` in lanes.json); the cost shows when its slice ends.
 
 With `"review": true` in lanes.json nothing merges until someone writes `../gv-lanes/_approved/<pull request number>`. A lane that needs help waits for `../gv-lanes/_retry/<lane>`: `done` skips the slice, any other text is fed to a fresh attempt.
