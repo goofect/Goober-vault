@@ -7355,8 +7355,7 @@ where
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Ranks candidates against a note's declared link-field policy when no range is supplied.
-    /// Range-filtered candidates retain ordinary `[[` completion order.
+    /// Ranks candidates against a note's declared link-field policy.
     pub fn suggest_links_for_note(
         &self,
         current_note: &str,
@@ -7367,7 +7366,7 @@ where
         self.suggest_links_for_note_filtered(current_note, field, query, limit, &[])
     }
 
-    /// Filters notes to the predicate's declared range while preserving `[[` completion order.
+    /// Filters notes to the predicate's declared range while preserving field-specific ranking.
     pub fn suggest_links_for_note_in_range(
         &self,
         current_note: &str,
@@ -7376,11 +7375,7 @@ where
         limit: usize,
         range: &[String],
     ) -> Result<Vec<LinkSuggestion>> {
-        if range.is_empty() {
-            self.suggest_links(query, limit)
-        } else {
-            self.suggest_links_for_note_filtered(current_note, field, query, limit, range)
-        }
+        self.suggest_links_for_note_filtered(current_note, field, query, limit, range)
     }
 
     fn suggest_links_for_note_filtered(
@@ -7400,17 +7395,14 @@ where
             )
             .optional()?
             .ok_or_else(|| Error::NotANote(current_note.to_string()))?;
-        let disambiguate: Option<String> = if range.is_empty() {
-            self.conn
-                .query_row(
-                    "SELECT disambiguate_json FROM field_rules WHERE file_id=?1 AND key=?2",
-                    params![file_id, field],
-                    |row| row.get(0),
-                )
-                .optional()?
-        } else {
-            None
-        };
+        let disambiguate: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT disambiguate_json FROM field_rules WHERE file_id=?1 AND key=?2",
+                params![file_id, field],
+                |row| row.get(0),
+            )
+            .optional()?;
         let keys = disambiguate
             .as_deref()
             .map(serde_json::from_str::<Vec<String>>)
@@ -11673,7 +11665,7 @@ mod tests {
     }
 
     #[test]
-    fn range_filtered_link_suggestions_keep_completion_order_before_the_limit() {
+    fn range_filtered_link_suggestions_apply_field_disambiguation_before_the_limit() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
         fs::write(
@@ -11746,6 +11738,7 @@ mod tests {
             .iter()
             .map(|item| item.path.clone())
             .collect::<Vec<_>>();
+        assert_eq!(completion_order, ["0/Alpha.md", "A/Alpha.md", "M/Alpha.md"]);
         let in_range_completion_order = completion
             .into_iter()
             .filter(|item| item.path == "A/Alpha.md" || item.path == "M/Alpha.md")
@@ -11758,7 +11751,7 @@ mod tests {
             .into_iter()
             .map(|item| item.path)
             .collect::<Vec<_>>();
-        assert_eq!(unfiltered, completion_order);
+        assert_eq!(unfiltered, ["M/Alpha.md", "0/Alpha.md", "A/Alpha.md"]);
         let in_range = reader
             .suggest_links_for_note_in_range(
                 "Current.md",
@@ -11773,7 +11766,7 @@ mod tests {
                 .iter()
                 .map(|item| item.path.as_str())
                 .collect::<Vec<_>>(),
-            ["A/Alpha.md", "M/Alpha.md"]
+            ["M/Alpha.md", "A/Alpha.md"]
         );
         assert_eq!(
             reader
@@ -11786,7 +11779,7 @@ mod tests {
                 )
                 .unwrap()[0]
                 .path,
-            "A/Alpha.md"
+            "M/Alpha.md"
         );
     }
 

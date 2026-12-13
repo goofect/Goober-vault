@@ -5493,21 +5493,21 @@ mod tests {
                 .iter()
                 .map(|suggestion| suggestion.path.as_str())
                 .collect::<Vec<_>>(),
-            ["A/Alpha.md", "M/Alpha.md"]
+            ["M/Alpha.md", "A/Alpha.md"]
         );
         assert_eq!(
             session
                 .suggest_links_for_property("Current.md", "link_field", "alpha", 1)
                 .unwrap()[0]
                 .path,
-            "A/Alpha.md"
+            "M/Alpha.md"
         );
         assert_eq!(
             session
                 .suggest_links_for_property("Current.md", "link_field", "", 1)
                 .unwrap()[0]
                 .path,
-            "A/Alpha.md"
+            "M/Alpha.md"
         );
     }
 
