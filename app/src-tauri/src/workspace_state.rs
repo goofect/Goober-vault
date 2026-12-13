@@ -14,6 +14,8 @@ use crate::{HostError, HostResult};
 
 const FORMAT_VERSION: u32 = 4;
 const MAX_BYTES: u64 = 64 * 1024;
+/// Generated panel and split IDs carry the layout ID and a tree path up to 32 levels deep.
+const MAX_ID_BYTES: usize = 1024;
 const FILE_NAME: &str = "workspace-state.json";
 const MIN_SIDEBAR_WIDTH: u16 = 180;
 const MAX_SIDEBAR_WIDTH: u16 = 640;
@@ -209,7 +211,7 @@ impl WorkspaceState {
         if self.panel_views.len() > 256
             || self.panel_views.iter().any(|(layout_id, panels)| {
                 layout_id.is_empty()
-                    || layout_id.len() > 128
+                    || layout_id.len() > MAX_ID_BYTES
                     || panels.len() > 256
                     || panels
                         .iter()
@@ -219,18 +221,18 @@ impl WorkspaceState {
                 folded.len() > 256
                     || folded.iter().any(|(layout_id, docks)| {
                         layout_id.is_empty()
-                            || layout_id.len() > 128
+                            || layout_id.len() > MAX_ID_BYTES
                             || docks.len() > 4
                             || docks
                                 .keys()
-                                .any(|dock_id| dock_id.is_empty() || dock_id.len() > 128)
+                                .any(|dock_id| dock_id.is_empty() || dock_id.len() > MAX_ID_BYTES)
                     })
             })
             || self.dock_sizes.as_ref().is_some_and(|sizes| {
                 sizes.len() > 256
                     || sizes.iter().any(|(layout_id, docks)| {
                         layout_id.is_empty()
-                            || layout_id.len() > 128
+                            || layout_id.len() > MAX_ID_BYTES
                             || docks.len() > 3
                             || docks.iter().any(|(dock_id, size)| {
                                 !["left", "right", "bottom"].contains(&dock_id.as_str())
@@ -243,16 +245,16 @@ impl WorkspaceState {
                 layouts.len() > 256
                     || layouts.iter().any(|(layout_id, splits)| {
                         layout_id.is_empty()
-                            || layout_id.len() > 128
+                            || layout_id.len() > MAX_ID_BYTES
                             || splits.len() > 1024
                             || splits.iter().any(|(split_id, children)| {
                                 split_id.is_empty()
-                                    || split_id.len() > 512
+                                    || split_id.len() > MAX_ID_BYTES
                                     || children.is_empty()
                                     || children.len() > 128
                                     || children.iter().any(|(child_id, weight)| {
                                         child_id.is_empty()
-                                            || child_id.len() > 512
+                                            || child_id.len() > MAX_ID_BYTES
                                             || !weight.is_finite()
                                             || *weight <= 0.0
                                     })
@@ -350,7 +352,7 @@ pub fn restorable(window: &WindowGeometry, monitors: &[MonitorArea]) -> bool {
 
 fn valid_panel_view_state(panel_id: &str, state: &PanelViewState) -> bool {
     !panel_id.is_empty()
-        && panel_id.len() <= 128
+        && panel_id.len() <= MAX_ID_BYTES
         && state.panel_hash.len() == 16
         && state
             .panel_hash
@@ -400,12 +402,15 @@ impl WorkspaceStateStore {
     }
 
     /// A write from the renderer. The window frame and zoom are host-owned (D31), so
-    /// the stored ones are kept whatever the value carries.
+    /// the stored ones are kept whatever the value carries, as is an omitted theme.
     pub fn write(&self, mut value: WorkspaceState) -> HostResult<WorkspaceState> {
         let _disk = self.disk_lock.lock().unwrap();
         let existing = self.current_locked()?;
         value.window = existing.window;
         value.zoom_percent = existing.zoom_percent;
+        // The renderer does not send the override (D113), so absent means unchanged.
+        // shortcut: nothing can clear it through this call; a theme picker needs its own.
+        value.active_theme = value.active_theme.or(existing.active_theme);
         self.store_locked(value)
     }
 
@@ -670,6 +675,47 @@ mod tests {
                 .active_theme,
             None
         );
+    }
+
+    #[test]
+    fn a_renderer_write_without_a_theme_keeps_the_stored_override() {
+        let root = tempdir().unwrap();
+        let store = WorkspaceStateStore::new(Some(root.path().join(FILE_NAME)));
+        store
+            .write(WorkspaceState {
+                active_theme: Some("paper".into()),
+                ..WorkspaceState::default()
+            })
+            .unwrap();
+        store.write(WorkspaceState::default()).unwrap();
+        assert_eq!(store.read().unwrap().active_theme.as_deref(), Some("paper"));
+    }
+
+    #[test]
+    fn accepts_the_long_ids_the_layout_loader_generates() {
+        // `<layout-id>:<tree-path>:<kind>` for a panel nested near the depth limit.
+        let id = format!(
+            "{}:/root{}:diagnostics",
+            "l".repeat(200),
+            "/children/0".repeat(32)
+        );
+        let mut value = WorkspaceState::default();
+        value.panel_views.insert(
+            "l".repeat(200),
+            BTreeMap::from([(
+                id.clone(),
+                PanelViewState {
+                    panel_hash: "0123456789abcdef".into(),
+                    fields: Vec::new(),
+                    sort: Vec::new(),
+                },
+            )]),
+        );
+        value.split_weights = Some(BTreeMap::from([(
+            "l".repeat(200),
+            BTreeMap::from([(id.clone(), BTreeMap::from([(id, 1.0)]))]),
+        )]));
+        WorkspaceStateStore::new(None).write(value).unwrap();
     }
 
     #[test]

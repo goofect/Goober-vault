@@ -76,10 +76,10 @@ function statusLabel(s: EditorStatus): string {
   }
 }
 
-function publishCursor(view: EditorView) {
+function publishCursor(view: EditorView, path: string) {
   const head = view.state.selection.main.head;
   const line = view.state.doc.lineAt(head);
-  setCursorPosition({ line: line.number, column: head - line.from + 1 });
+  setCursorPosition({ path, line: line.number, column: head - line.from + 1 });
 }
 
 const crumbs = (path: string) => path.split("/").slice(0, -1);
@@ -198,7 +198,7 @@ export function Editor(props: EditorProps) {
 
   onMount(() => {
     const trackCursor = EditorView.updateListener.of((u) => {
-      if (u.selectionSet || u.docChanged || u.focusChanged) publishCursor(u.view);
+      if (u.selectionSet || u.docChanged || u.focusChanged) publishCursor(u.view, session()?.path() ?? props.path);
     });
     view = new EditorView({ parent: surface, state: EditorState.create({ extensions: [extensions, trackCursor] }) });
     buffer = makeBuffer();
@@ -326,6 +326,21 @@ export function Editor(props: EditorProps) {
     ),
   );
 
+  // The keymap's `schema` variable. shortcut: unset when a note matches several schemas,
+  // until the roadmap says which one is "active".
+  const [schemaId, setSchemaId] = createSignal<string>();
+  createEffect(
+    on(
+      () => [session()?.path(), props.indexVersion] as const,
+      ([path]) => {
+        if (!path) return setSchemaId(undefined);
+        void host.noteSchemaIds(path).then((ids) => {
+          if (session()?.path() === path) setSchemaId(ids.length === 1 ? ids[0] : undefined);
+        }).catch((error) => console.error("Unable to read the schemas of an open note", error));
+      },
+    ),
+  );
+
   // A new line in the note already open (another search hit, a link to a heading).
   createEffect(
     on(
@@ -381,7 +396,12 @@ export function Editor(props: EditorProps) {
   }
 
   return (
-    <section class="editor" aria-label="Editor">
+    <section
+      class="editor"
+      aria-label="Editor"
+      data-note-path={session()?.path() ?? props.path}
+      data-schema-id={schemaId()}
+    >
       <header class="editor-bar">
         <nav class="editor-path" aria-label="Location">
           <For each={crumbs(session()?.path() ?? props.path)}>

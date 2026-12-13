@@ -632,6 +632,12 @@ async fn note_identity_id(path: String, state: State<'_, AppState>) -> HostResul
 }
 
 #[tauri::command]
+async fn note_schema_ids(path: String, state: State<'_, AppState>) -> HostResult<Vec<String>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.note_schema_ids(&path)).await??)
+}
+
+#[tauri::command]
 async fn note_identity_path(
     note_id: String,
     state: State<'_, AppState>,
@@ -1997,6 +2003,7 @@ pub fn run(started: Instant) {
             workspace_conflicts,
             note_identity_reviews,
             note_identity_id,
+            note_schema_ids,
             note_identity_path,
             note_identity_relink,
             note_render,

@@ -98,6 +98,7 @@ export const host = {
   workspaceConflicts: () => read<WorkspaceConflict[]>("workspace_conflicts"),
   noteIdentityReviews: () => read<NoteIdentityReview[]>("note_identity_reviews"),
   noteIdentityId: (path: string) => read<string | null>("note_identity_id", { path }),
+  noteSchemaIds: (path: string) => read<string[]>("note_schema_ids", { path }),
   noteIdentityPath: (noteId: string) => read<string | null>("note_identity_path", { noteId }),
   noteIdentityRelink: (fromPath: string, toPath: string) =>
     invoke<string>("note_identity_relink", { fromPath, toPath }),

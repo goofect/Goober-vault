@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const hostMock = vi.hoisted(() => ({ windowZoom: vi.fn() }));
+const hostMock = vi.hoisted(() => ({ windowZoom: vi.fn(), noteBlocks: vi.fn(), blockMakePortable: vi.fn() }));
+const registryMock = vi.hoisted(() => ({ editorSessionFor: vi.fn() }));
+vi.mock("./features/editor/registry", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./features/editor/registry")>()),
+  editorSessionFor: registryMock.editorSessionFor,
+}));
 vi.mock("./host", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./host")>()),
   host: hostMock,
@@ -10,7 +15,7 @@ vi.mock("./host", async (importOriginal) => ({
 import { createRoot } from "solid-js";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { commands, commandsForCurrentWorkspace, installKeys } from "./commands";
+import { commands, commandsForCurrentWorkspace, installKeys, keyLabelsForCommand, unknownCommandDiagnostics } from "./commands";
 import type { LayoutDocument } from "./host";
 import { onAppearanceChange } from "./state/appearance";
 import { setState, state } from "./state/vault";
@@ -117,6 +122,38 @@ describe("zoom commands", () => {
     expect(hostMock.windowZoom).toHaveBeenCalledOnce();
     expect(hostMock.windowZoom).toHaveBeenCalledWith("out");
     uninstall();
+  });
+
+  it("unbinds built-in defaults with a null or minus-prefixed command", () => {
+    setState("keymapFile", {
+      bindings: [
+        { chord: "mod+=", command: null, when: null },
+        { chord: "mod+-", command: "-zoom-out", when: "panel == 'record'" },
+        { chord: "mod+0", command: "-zoom-in", when: null },
+      ],
+      diagnostics: [],
+    });
+    hostMock.windowZoom.mockResolvedValue(100);
+    const uninstall = installKeys();
+    const isMac = navigator.platform.toLowerCase().includes("mac");
+    const record = document.createElement("section");
+    record.dataset.panelKind = "record";
+    document.body.append(record);
+    const press = (target: EventTarget, key: string) => target.dispatchEvent(new KeyboardEvent("keydown", {
+      key, bubbles: true, cancelable: true, metaKey: isMac, ctrlKey: !isMac,
+    }));
+
+    press(window, "=");
+    press(record, "-");
+    expect(hostMock.windowZoom).not.toHaveBeenCalled();
+    press(window, "-");
+    press(window, "0");
+    expect(hostMock.windowZoom.mock.calls).toEqual([["out"], ["reset"]]);
+    expect(keyLabelsForCommand("zoom-in")).toEqual([]);
+    expect(keyLabelsForCommand("zoom-out")).toEqual(["Mod+-"]);
+
+    uninstall();
+    record.remove();
   });
 
   it("resolves keybindings for declared dock-toggle commands", () => {
@@ -247,7 +284,7 @@ describe("zoom commands", () => {
     setState("keymapFile", {
       bindings: [
         { chord: "mod+k", command: "zoom-in", when: "has_active_note" },
-        { chord: "mod+k", command: "zoom-out", when: "panel == 'note' && editor_mode == 'live_preview'" },
+        { chord: "mod+k", command: "zoom-out", when: "panel == 'editor' && editor_mode == 'live_preview'" },
       ],
       diagnostics: [],
     });
@@ -256,7 +293,7 @@ describe("zoom commands", () => {
     const uninstall = installKeys();
     const isMac = navigator.platform.toLowerCase().includes("mac");
     const panel = document.createElement("section");
-    panel.dataset.panelKind = "note";
+    panel.dataset.panelKind = "editor";
     const editor = new EditorView({ parent: panel, state: EditorState.create() });
     document.body.append(panel);
     editor.contentDOM.dispatchEvent(new KeyboardEvent("keydown", {
@@ -272,6 +309,61 @@ describe("zoom commands", () => {
     uninstall();
     editor.destroy();
     panel.remove();
+  });
+
+  it("reads dirty and schema from the focused note, wherever focus is", () => {
+    setState("keymapFile", {
+      bindings: [{ chord: "mod+k", command: "zoom-in", when: "is_dirty && schema == 'item'" }],
+      diagnostics: [],
+    });
+    setState("vaultKey", "vault");
+    setState("current", "Alpha.md");
+    registryMock.editorSessionFor.mockImplementation((_vault: string, path: string) =>
+      ({ status: () => ({ kind: path === "Alpha.md" ? "dirty" : "clean" }) }));
+    hostMock.windowZoom.mockResolvedValue(110);
+    const uninstall = installKeys();
+    const isMac = navigator.platform.toLowerCase().includes("mac");
+    const note = document.createElement("section");
+    note.dataset.notePath = "Alpha.md";
+    note.dataset.schemaId = "item";
+    const pinned = document.createElement("section");
+    pinned.dataset.notePath = "Beta.md";
+    const inPinned = document.createElement("button");
+    pinned.append(inPinned);
+    const elsewhere = document.createElement("button");
+    document.body.append(note, pinned, elsewhere);
+    const press = (target: Element) => target.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "k", bubbles: true, cancelable: true, metaKey: isMac, ctrlKey: !isMac,
+    }));
+
+    press(inPinned);
+    expect(hostMock.windowZoom).not.toHaveBeenCalled();
+    press(elsewhere);
+    expect(hostMock.windowZoom).toHaveBeenCalledOnce();
+
+    uninstall();
+    note.remove();
+    pinned.remove();
+    elsewhere.remove();
+    registryMock.editorSessionFor.mockReset();
+    setState("vaultKey", null);
+  });
+
+  it("applies Mod chords, but no plain keys, while typing in an input", () => {
+    setState("keymapFile", { bindings: [{ chord: "f2", command: "zoom-out", when: null }], diagnostics: [] });
+    hostMock.windowZoom.mockResolvedValue(110);
+    const uninstall = installKeys();
+    const isMac = navigator.platform.toLowerCase().includes("mac");
+    const input = document.createElement("input");
+    document.body.append(input);
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true, cancelable: true }));
+    input.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "=", bubbles: true, cancelable: true, metaKey: isMac, ctrlKey: !isMac,
+    }));
+
+    expect(hostMock.windowZoom.mock.calls).toEqual([["in"]]);
+    uninstall();
+    input.remove();
   });
 
   it("allows expression bindings while a text input has focus", () => {
@@ -340,5 +432,89 @@ describe("layout editor command", () => {
     expect(onEdit).toHaveBeenCalledOnce();
     expect((onEdit.mock.calls[0][0] as CustomEvent).detail).toEqual({ layoutId: "layout-main" });
     window.removeEventListener("workspace:layout-edit", onEdit);
+  });
+});
+
+describe("note commands", () => {
+  const run = (id: string) => commands.find((command) => command.id === id)!.run();
+
+  afterEach(() => {
+    document.body.replaceChildren();
+    registryMock.editorSessionFor.mockReset();
+    hostMock.noteBlocks.mockReset();
+    hostMock.blockMakePortable.mockReset();
+    setState({ current: null, vaultKey: null, notice: null, keymapFile: null });
+  });
+
+  it("fills properties in the open note's record panel", () => {
+    setState("current", "Alpha.md");
+    run("inspector.fill_properties");
+    expect(state.notice).toContain("No empty properties");
+
+    const panel = document.createElement("section");
+    panel.className = "record-panel";
+    panel.dataset.notePath = "Alpha.md";
+    const fill = document.createElement("button");
+    fill.className = "property-inspector-fill";
+    const clicked = vi.fn();
+    fill.addEventListener("click", clicked);
+    panel.append(fill);
+    document.body.append(panel);
+    run("inspector.fill_properties");
+    expect(clicked).toHaveBeenCalledOnce();
+  });
+
+  it("makes the block under the cursor of the focused editor portable", async () => {
+    setState("vaultKey", "vault");
+    const reloadFromDisk = vi.fn(async () => {});
+    registryMock.editorSessionFor.mockReturnValue({
+      save: vi.fn(async () => {}),
+      dirty: false,
+      status: () => ({ kind: "clean" }),
+      baseRevision: { hash: "a" },
+      live: null,
+      reloadFromDisk,
+    });
+    const block = (block_id: string, line: number) =>
+      ({ block: { note: "Alpha.md", block_id }, kind: "paragraph", line, can_make_portable: true });
+    hostMock.noteBlocks.mockResolvedValue({ revision: { hash: "a" }, blocks: [block("first", 1), block("second", 3)] });
+    hostMock.blockMakePortable.mockResolvedValue({ outcome: "saved" });
+
+    const pane = document.createElement("section");
+    pane.dataset.notePath = "Alpha.md";
+    const surface = document.createElement("div");
+    surface.className = "editor-surface";
+    pane.append(surface);
+    document.body.append(pane);
+    const view = new EditorView({ parent: surface, state: EditorState.create({ doc: "one\n\ntwo\n\nloose" }) });
+    view.focus();
+    view.dispatch({ selection: { anchor: 5 } });
+    run("block.make_portable");
+    await vi.waitFor(() => expect(reloadFromDisk).toHaveBeenCalledOnce());
+    expect(hostMock.blockMakePortable).toHaveBeenCalledWith("Alpha.md", { hash: "a" }, "second");
+
+    // A line no block is known to cover must not fall back to the block above it.
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
+    run("block.make_portable");
+    await vi.waitFor(() => expect(state.notice).toContain("first line of a block"));
+    expect(hostMock.blockMakePortable).toHaveBeenCalledOnce();
+    view.destroy();
+  });
+
+  it("reports keymap entries that name no command", () => {
+    setState("keymapFile", {
+      bindings: [
+        { chord: "mod+1", command: "zoom-in", when: null },
+        { chord: "mod+2", command: "-zoom-out", when: null },
+        { chord: "mod+3", command: null, when: null },
+        { chord: "mod+4", command: "item.missing", when: null },
+        { chord: "mod+5", command: "block.make_portable", when: null },
+      ],
+      diagnostics: [],
+    });
+    expect(unknownCommandDiagnostics()).toEqual([expect.objectContaining({
+      code: "keymap_command_unknown",
+      message: "'item.missing' (mod+4) is not a known command.",
+    })]);
   });
 });

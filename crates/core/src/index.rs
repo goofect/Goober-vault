@@ -3635,6 +3635,18 @@ where
             .optional()?)
     }
 
+    /// The IDs of the schemas a note matches, in matching order (D10).
+    pub fn note_schema_ids(&self, path: &str) -> Result<Vec<String>> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT m.schema_id FROM schema_matches m JOIN files f ON f.id=m.file_id
+             WHERE f.path=?1 ORDER BY m.ordinal",
+        )?;
+        let ids = statement
+            .query_map([path], |record| record.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(ids)
+    }
+
     /// Lists every indexed block in source order with the revision the IDs and locations
     /// belong to. Internal IDs are exposed as opaque strings; byte ranges are not.
     pub fn blocks(&self, path: &str) -> Result<NoteBlocks> {
@@ -4141,13 +4153,8 @@ where
 
         let mut common = None::<HashSet<String>>;
         for row in rows {
-            let mut statement = self.conn.prepare_cached(
-                "SELECT m.schema_id FROM schema_matches m JOIN files f ON f.id=m.file_id
-                 WHERE f.path=?1 ORDER BY m.ordinal",
-            )?;
-            let note_schemas = statement
-                .query_map([&row.note], |record| record.get::<_, String>(0))?
-                .collect::<rusqlite::Result<HashSet<_>>>()?;
+            let note_schemas: HashSet<String> =
+                self.note_schema_ids(&row.note)?.into_iter().collect();
             common = Some(match common {
                 None => note_schemas,
                 Some(previous) => previous.intersection(&note_schemas).cloned().collect(),
