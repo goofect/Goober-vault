@@ -115,9 +115,17 @@ function fieldFromKey(fields: readonly SavedViewField[], key: string): SavedView
 
 function defaultPanelSort(): SavedViewSort[] {
   return [
-    { field: intrinsicName(), dir: "asc" },
-    { field: { file: "path" }, dir: "asc" },
+    { file: "name", dir: "asc" },
+    { file: "path", dir: "asc" },
   ];
+}
+
+function sortEntry(field: SavedViewField, dir: "asc" | "desc"): SavedViewSort {
+  return typeof field === "string" ? { field, dir } : { file: field.file, dir };
+}
+
+function sortField(sort: SavedViewSort): SavedViewField {
+  return "field" in sort ? sort.field : { file: sort.file };
 }
 
 function safeViewId(name: string): string {
@@ -448,9 +456,9 @@ export function SavedViewPanel(props: {
     const direction = current.view.sort[0]?.dir ?? "asc";
     const sort = field
       ? [
-          { field, dir: direction },
+          sortEntry(field, direction),
           ...(typeof field !== "string" && field.file === "name"
-            ? [{ field: { file: "path" as const }, dir: "asc" as const }]
+            ? [{ file: "path" as const, dir: "asc" as const }]
             : []),
         ]
       : current.isInline ? defaultPanelSort() : [];
@@ -586,7 +594,7 @@ export function SavedViewPanel(props: {
                   Sort rows by
                   <select
                     aria-label="Sort rows by"
-                    value={current.view.sort[0] ? fieldKey(current.view.sort[0].field) : current.isInline ? "file:name" : ""}
+                    value={current.view.sort[0] ? fieldKey(sortField(current.view.sort[0])) : current.isInline ? "file:name" : ""}
                     disabled={current.updating}
                     onChange={(event) => updateSort(current, event.currentTarget.value)}
                   >

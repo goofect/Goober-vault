@@ -3830,12 +3830,15 @@ where
         let mut formula_ids = view
             .fields
             .iter()
-            .chain(view.sort.iter().map(|sort| &sort.field))
             .filter_map(|field| match field {
                 crate::views::SavedViewField::Property(key) => Some(key.clone()),
                 crate::views::SavedViewField::File { .. } => None,
             })
             .collect::<Vec<_>>();
+        formula_ids.extend(view.sort.iter().filter_map(|sort| match sort {
+            crate::views::SavedViewSort::Field { field, .. } => Some(field.clone()),
+            crate::views::SavedViewSort::File { .. } => None,
+        }));
         if let Some(group) = view.group_by.as_ref().or(view.column_field.as_ref()) {
             formula_ids.push(group.clone());
         }
@@ -3995,16 +3998,12 @@ where
         };
         let available_fields = self.declared_fields_for_rows(&matches)?;
         let default_sort = [
-            crate::views::SavedViewSort {
-                field: crate::views::SavedViewField::File {
-                    file: crate::views::IntrinsicFileField::Name,
-                },
+            crate::views::SavedViewSort::File {
+                file: crate::views::IntrinsicFileField::Name,
                 dir: crate::views::SavedViewSortDirection::Asc,
             },
-            crate::views::SavedViewSort {
-                field: crate::views::SavedViewField::File {
-                    file: crate::views::IntrinsicFileField::Path,
-                },
+            crate::views::SavedViewSort::File {
+                file: crate::views::IntrinsicFileField::Path,
                 dir: crate::views::SavedViewSortDirection::Asc,
             },
         ];
@@ -7425,32 +7424,42 @@ fn compare_saved_view_rows(
     sort: &[crate::views::SavedViewSort],
 ) -> std::cmp::Ordering {
     for selector in sort {
-        let left_value = saved_view_spec_field_value(left, &selector.field);
-        let right_value = saved_view_spec_field_value(right, &selector.field);
-        let missing_modified = matches!(
-            &selector.field,
-            crate::views::SavedViewField::File {
-                file: crate::views::IntrinsicFileField::Modified,
-            }
-        ) && (left.modified.is_none() || right.modified.is_none());
-        let ordering = match &selector.field {
-            crate::views::SavedViewField::File {
+        let target = selector.target();
+        let left_value = saved_view_spec_field_value(left, &target);
+        let right_value = saved_view_spec_field_value(right, &target);
+        let (ordering, missing_modified) = match selector {
+            crate::views::SavedViewSort::File {
                 file: crate::views::IntrinsicFileField::Name,
-            } => normalized_file_name(&left.note).cmp(&normalized_file_name(&right.note)),
-            crate::views::SavedViewField::File {
+                ..
+            } => (
+                normalized_file_name(&left.note).cmp(&normalized_file_name(&right.note)),
+                false,
+            ),
+            crate::views::SavedViewSort::File {
                 file: crate::views::IntrinsicFileField::Path,
-            } => left.note.cmp(&right.note),
-            crate::views::SavedViewField::File {
+                ..
+            } => (left.note.cmp(&right.note), false),
+            crate::views::SavedViewSort::File {
                 file: crate::views::IntrinsicFileField::Modified,
-            } => match (left.modified, right.modified) {
-                (None, None) => std::cmp::Ordering::Equal,
-                (None, Some(_)) => std::cmp::Ordering::Greater,
-                (Some(_), None) => std::cmp::Ordering::Less,
-                (Some(left), Some(right)) => left.cmp(&right),
-            },
-            _ => compare_saved_view_values(left_value.as_ref(), right_value.as_ref()),
+                ..
+            } => {
+                let ordering = match (left.modified, right.modified) {
+                    (None, None) => std::cmp::Ordering::Equal,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (Some(left), Some(right)) => left.cmp(&right),
+                };
+                (
+                    ordering,
+                    left.modified.is_none() || right.modified.is_none(),
+                )
+            }
+            crate::views::SavedViewSort::Field { .. } => (
+                compare_saved_view_values(left_value.as_ref(), right_value.as_ref()),
+                false,
+            ),
         };
-        let ordering = match (selector.dir, missing_modified) {
+        let ordering = match (selector.dir(), missing_modified) {
             (_, true) => ordering,
             (crate::views::SavedViewSortDirection::Asc, false) => ordering,
             (crate::views::SavedViewSortDirection::Desc, false) => ordering.reverse(),
