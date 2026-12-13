@@ -121,6 +121,8 @@ pub struct FormulaNearest {
     /// Notes on the walk that could not be read (D145).
     pub skipped_notes: Vec<String>,
     pub scan_limited: bool,
+    /// Set when the walk itself is over the limit.
+    pub candidate_count: usize,
     pub cycle: bool,
 }
 
@@ -1291,7 +1293,10 @@ impl EvalState<'_> {
                 if candidates.len() > MAX_CELL_SCAN {
                     self.diag(
                         "scan_limit",
-                        "collection filter exceeds the 10,000 candidate per-cell limit",
+                        format!(
+                            "collection filter has {} candidates, over the 10,000 per-cell limit",
+                            candidates.len()
+                        ),
                     );
                     return FormulaValue::Null;
                 }
@@ -1520,7 +1525,13 @@ impl EvalState<'_> {
                         if result.scan_limited {
                             self.diag(
                                 "scan_limit",
-                                "nearest() exceeds the 10,000 candidate per-cell limit",
+                                match result.candidate_count {
+                                    0 => "nearest() exceeds the 10,000 candidate per-cell limit"
+                                        .into(),
+                                    count => format!(
+                                        "nearest() has {count} candidates, over the 10,000 per-cell limit"
+                                    ),
+                                },
                             );
                             FormulaValue::Null
                         } else if result.cycle {
