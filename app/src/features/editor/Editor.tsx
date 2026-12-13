@@ -76,10 +76,10 @@ function statusLabel(s: EditorStatus): string {
   }
 }
 
-function publishCursor(view: EditorView) {
+function publishCursor(view: EditorView, path: string) {
   const head = view.state.selection.main.head;
   const line = view.state.doc.lineAt(head);
-  setCursorPosition({ line: line.number, column: head - line.from + 1 });
+  setCursorPosition({ path, line: line.number, column: head - line.from + 1 });
 }
 
 const crumbs = (path: string) => path.split("/").slice(0, -1);
@@ -204,7 +204,7 @@ export function Editor(props: EditorProps) {
 
   onMount(() => {
     const trackCursor = EditorView.updateListener.of((u) => {
-      if (u.selectionSet || u.docChanged || u.focusChanged) publishCursor(u.view);
+      if (u.selectionSet || u.docChanged || u.focusChanged) publishCursor(u.view, session()?.path() ?? props.path);
     });
     view = new EditorView({ parent: surface, state: EditorState.create({ extensions: [extensions, trackCursor] }) });
     buffer = makeBuffer();

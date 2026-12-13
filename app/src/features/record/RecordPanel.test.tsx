@@ -8,6 +8,7 @@ vi.mock("../../host", () => ({ host: hostMock, errorText: (error: unknown) => St
 vi.mock("../editor/registry", () => registryMock);
 
 import { setState } from "../../state/vault";
+import { setCursorPosition } from "../editor/cursor";
 import { RecordPanel } from "./RecordPanel";
 
 const revision = { size: 5, mtime_ms: 1, hash: "revision-a" };
@@ -84,6 +85,7 @@ beforeEach(() => {
 afterEach(() => {
   dispose?.();
   root?.remove();
+  setCursorPosition(null);
 });
 
 describe("RecordPanel", () => {
@@ -99,6 +101,16 @@ describe("RecordPanel", () => {
       "entry.md", revision, "entry", target, "status", { kind: "add", value: null },
     );
     expect(session.applySessionEditsIfCurrent).toHaveBeenCalledWith(edits, "inspector", "entry", 4);
+  });
+
+  it("uses a cursor line only when it belongs to the inspected note", async () => {
+    setCursorPosition({ path: "other.md", line: 7, column: 1 });
+    await mount();
+    expect(hostMock.propertyInspector).toHaveBeenLastCalledWith("entry.md", undefined, undefined);
+
+    setCursorPosition({ path: "entry.md", line: 3, column: 1 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(hostMock.propertyInspector).toHaveBeenLastCalledWith("entry.md", 3, undefined);
   });
 
   it("follows the focused note path", async () => {
