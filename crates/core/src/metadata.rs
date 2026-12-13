@@ -611,7 +611,8 @@ pub fn extract_properties(source: &str, analysis: &Analysis, block_ids: &[String
         };
         let (value_start, value_end) = (marker + value_start, marker + value_end);
         let block = block_for_offset(analysis, line_start + marker);
-        if block.is_some_and(|b| b.kind == "code") {
+        let key_at = line.len() - line[marker..].trim_start().len();
+        if analysis.in_code(line_start + key_at) {
             continue;
         }
         let (mut scope_id, mut ordinal) = block_id(block, block_ids);
@@ -673,7 +674,7 @@ pub fn extract_properties(source: &str, analysis: &Analysis, block_ids: &[String
         let Some(block) = block_for_offset(analysis, offset) else {
             continue;
         };
-        if block.kind == "code" {
+        if analysis.in_code(offset) {
             continue;
         }
         if line_property_offsets
@@ -5098,6 +5099,27 @@ mod tests {
             let add = PropertyPatch::Add(Value::String("z".into()));
             assert!(patched(source, key, add).is_err(), "{key} would be duplicated");
         }
+    }
+
+    #[test]
+    fn code_creates_no_properties() {
+        for source in [
+            "- item\n\n  ```\n  key:: v\n  [other:: v]\n  ```\n",
+            "- ```\n  key:: v\n  ```\n",
+            "> ```\n> [key:: v]\n> ```\n",
+            "Text `[key:: v]` here.\n",
+            "- a\n  - nested `(key:: v)` here\n",
+            "> quoted `[key:: v]`\n",
+            "Text `open\nkey:: v\nclose` end.\n",
+            "| a |\n| - |\n| `[key:: v]` |\n",
+        ] {
+            let metadata = extract_properties(source, &analyze(source), &[]);
+            assert!(metadata.properties.is_empty(), "{source:?}");
+        }
+        // Code in a value or beside a property does not hide it.
+        let source = "key:: `v`\n\n`x` [other:: y]\n";
+        let metadata = extract_properties(source, &analyze(source), &[]);
+        assert_eq!(metadata.properties.len(), 2);
     }
 
     #[test]
