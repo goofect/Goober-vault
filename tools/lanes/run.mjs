@@ -446,11 +446,19 @@ async function build(id, l, slice, st, dir, branch, head, mine) {
   return { logBase, keep };
 }
 
+// null while the file is missing or half written: keep the lane as it was.
+function readLane(id) {
+  try { return JSON.parse(fs.readFileSync(path.join(here, 'lanes.json'), 'utf8')).lanes[id] ?? null; } catch { return null; }
+}
+
 async function lane(id) {
-  const l = cfg.lanes[id];
+  let l = cfg.lanes[id];
   if (!l) return log(id, 'no such lane');
   const dir = path.join(root, id);
   for (let qi = 0; qi < l.queue.length; qi++) {
+    // A queue or ownership edit in lanes.json takes effect at the next slice, without a restart.
+    const edited = readLane(id);
+    if (edited && JSON.stringify(edited) !== JSON.stringify(l)) { l = edited; qi = -1; log(id, 'lanes.json changed; reading the queue again'); continue; }
     const item = l.queue[qi];
     if (stopAll) return;
     if (stopAsked(id)) return log(id, 'stopped by you; run with --resume to let it go on');
