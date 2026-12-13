@@ -10,7 +10,7 @@
 //! are never an incidental side effect of indexing.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,6 +18,20 @@ use std::sync::mpsc::{self, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+#[cfg(test)]
+thread_local! {
+    static PATCH_WINDOW_TEST_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn patch_window_test_hook() {
+    PATCH_WINDOW_TEST_HOOK.with(|hook| {
+        if let Some(hook) = hook.borrow_mut().take() {
+            hook();
+        }
+    });
+}
 
 use notify::{EventKind, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
@@ -450,9 +464,28 @@ enum Job {
     Rebuild,
     /// A caller waits for all touched paths observed before this queue position to publish.
     Barrier(mpsc::Sender<std::result::Result<(), String>>),
+    /// Hold the index connection's SQLite writer lock while a note write runs.
+    WriterLock(WriterLockRequest),
     /// Recover a journaled move, then sweep indexed leftovers when ready.
     BlockMoveSweep(String),
     Stop,
+}
+
+struct WriterLockRequest {
+    acquired: mpsc::Sender<std::result::Result<(), String>>,
+    release: mpsc::Receiver<()>,
+}
+
+struct WriterLockGuard(mpsc::Sender<()>);
+
+impl Drop for WriterLockGuard {
+    fn drop(&mut self) {
+        let _ = self.0.send(());
+    }
+}
+
+struct NoteAdvisoryLock {
+    _file: File,
 }
 
 type Sink = Arc<dyn Fn(Vec<VaultEvent>) + Send + Sync>;
@@ -584,7 +617,22 @@ pub struct VaultSession {
     /// Block moves replayed during open, including moves that still need a retry.
     pub recovered_block_moves: Vec<BlockMoveReport>,
     /// One live parse per open editor session, by the session's key (7.2). Memory only.
-    live: Mutex<HashMap<String, crate::live::LiveDoc>>,
+    live: Mutex<HashMap<String, LiveSession>>,
+}
+
+struct LiveSession {
+    path: String,
+    note_key: String,
+    doc: crate::live::LiveDoc,
+    base_source: String,
+    note_lock: Option<NoteAdvisoryLock>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PropertyPatchOutcome {
+    Saved { revision: Revision },
+    Conflict { disk: Revision },
+    ConfirmationRequired { existing: Value },
 }
 
 /// Where a session keeps its device-local state, outside the vault.
@@ -1266,6 +1314,7 @@ fn take_job(
     rebuild: &mut bool,
     stop: &mut bool,
     barriers: &mut Vec<mpsc::Sender<std::result::Result<(), String>>>,
+    writer_locks: &mut Vec<WriterLockRequest>,
     move_sweeps: &mut BTreeSet<String>,
 ) {
     match job {
@@ -1273,6 +1322,7 @@ fn take_job(
         Job::Rebuild => *rebuild = true,
         Job::Reconcile => shared.needs_reconcile.store(true, Ordering::SeqCst),
         Job::Barrier(reply) => barriers.push(reply),
+        Job::WriterLock(request) => writer_locks.push(request),
         Job::BlockMoveSweep(move_id) => {
             move_sweeps.insert(move_id);
         }
@@ -1350,6 +1400,7 @@ fn run_updater(shared: Arc<Shared>, mut index: Index, jobs: mpsc::Receiver<Job>)
         let mut rebuild = false;
         let mut stop = false;
         let mut barriers = Vec::new();
+        let mut writer_locks = Vec::new();
         let mut move_sweeps = BTreeSet::new();
         take_job(
             first,
@@ -1357,6 +1408,7 @@ fn run_updater(shared: Arc<Shared>, mut index: Index, jobs: mpsc::Receiver<Job>)
             &mut rebuild,
             &mut stop,
             &mut barriers,
+            &mut writer_locks,
             &mut move_sweeps,
         );
         let deadline = Instant::now() + MAX_DELAY;
@@ -1369,6 +1421,7 @@ fn run_updater(shared: Arc<Shared>, mut index: Index, jobs: mpsc::Receiver<Job>)
                     &mut rebuild,
                     &mut stop,
                     &mut barriers,
+                    &mut writer_locks,
                     &mut move_sweeps,
                 ),
                 Err(RecvTimeoutError::Timeout) => break,
@@ -1379,7 +1432,17 @@ fn run_updater(shared: Arc<Shared>, mut index: Index, jobs: mpsc::Receiver<Job>)
             for barrier in barriers {
                 let _ = barrier.send(Err("indexer stopped before the barrier".into()));
             }
+            for request in writer_locks {
+                let _ = request
+                    .acquired
+                    .send(Err("indexer stopped before the writer lock".into()));
+            }
             return;
+        }
+        for request in writer_locks {
+            let _ = request.acquired.send(Err(
+                "read-only updater cannot hold a persistent writer lock".into(),
+            ));
         }
         let _building = IndexBuildGuard::begin(&shared.index_building);
         let refreshing = publish_query_refreshing(&shared);
@@ -1391,6 +1454,20 @@ fn run_updater(shared: Arc<Shared>, mut index: Index, jobs: mpsc::Receiver<Job>)
             let _ = barrier.send(pass.clone());
         }
         publish_query_deltas(&shared, &refreshing);
+    }
+}
+
+fn hold_writer_lock(index: &mut Index, request: WriterLockRequest) {
+    match index.begin_writer_lock() {
+        Ok(transaction) => {
+            if request.acquired.send(Ok(())).is_ok() {
+                let _ = request.release.recv();
+            }
+            drop(transaction);
+        }
+        Err(error) => {
+            let _ = request.acquired.send(Err(error.to_string()));
+        }
     }
 }
 
@@ -1437,6 +1514,7 @@ fn run_worker(shared: Arc<Shared>, mut index: Index, jobs: mpsc::Receiver<Job>) 
         let mut rebuild = false;
         let mut stop = false;
         let mut barriers = Vec::new();
+        let mut writer_locks = Vec::new();
         let mut move_sweeps = BTreeSet::new();
         take_job(
             first,
@@ -1444,6 +1522,7 @@ fn run_worker(shared: Arc<Shared>, mut index: Index, jobs: mpsc::Receiver<Job>) 
             &mut rebuild,
             &mut stop,
             &mut barriers,
+            &mut writer_locks,
             &mut move_sweeps,
         );
         // Coalesce: keep taking jobs until the queue is quiet, within MAX_DELAY.
@@ -1457,6 +1536,7 @@ fn run_worker(shared: Arc<Shared>, mut index: Index, jobs: mpsc::Receiver<Job>) 
                     &mut rebuild,
                     &mut stop,
                     &mut barriers,
+                    &mut writer_locks,
                     &mut move_sweeps,
                 ),
                 Err(RecvTimeoutError::Timeout) => break,
@@ -1469,7 +1549,15 @@ fn run_worker(shared: Arc<Shared>, mut index: Index, jobs: mpsc::Receiver<Job>) 
             for barrier in barriers {
                 let _ = barrier.send(Err("indexer stopped before the barrier".into()));
             }
+            for request in writer_locks {
+                let _ = request
+                    .acquired
+                    .send(Err("indexer stopped before the writer lock".into()));
+            }
             return;
+        }
+        for request in writer_locks {
+            hold_writer_lock(&mut index, request);
         }
         for move_id in move_sweeps {
             let catalog_pending = shared
@@ -2172,6 +2260,69 @@ impl VaultSession {
         }
     }
 
+    fn writer_lock(&self) -> Result<WriterLockGuard> {
+        self.writable()?;
+        let (acquired, result) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        self.jobs
+            .send(Job::WriterLock(WriterLockRequest {
+                acquired,
+                release: wait,
+            }))
+            .map_err(|_| Error::Catalog("the index writer has stopped".into()))?;
+        result
+            .recv()
+            .map_err(|_| Error::Catalog("the index writer stopped before locking".into()))?
+            .map_err(|message| {
+                Error::Catalog(format!("could not lock the index writer: {message}"))
+            })?;
+        Ok(WriterLockGuard(release))
+    }
+
+    fn note_lock_key(&self, path: &str) -> Result<String> {
+        Ok(self
+            .note_identity_id(path)?
+            .unwrap_or_else(|| path.to_string()))
+    }
+
+    /// Takes an advisory lock for a note in this vault's local app-data folder. The open
+    /// file handle owns the lock, so closing or crashing the session releases it.
+    fn note_lock(&self, path: &str) -> Result<Option<NoteAdvisoryLock>> {
+        let key = self.note_lock_key(path)?;
+        self.note_lock_for_key(&key)
+    }
+
+    fn note_lock_for_key(&self, key: &str) -> Result<Option<NoteAdvisoryLock>> {
+        let Some(store_dir) = self.shared.storage.store_dir.as_ref() else {
+            return Ok(None);
+        };
+        let lock_dir = store_dir.join("note-locks");
+        fs::create_dir_all(&lock_dir).map_err(|source| Error::Io {
+            path: lock_dir.clone(),
+            source,
+        })?;
+        let name = blake3::hash(key.as_bytes()).to_hex();
+        let lock_path = lock_dir.join(format!("{name}.lock"));
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&lock_path)
+            .map_err(|source| Error::Io {
+                path: lock_path.clone(),
+                source,
+            })?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(NoteAdvisoryLock { _file: file })),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+            Err(std::fs::TryLockError::Error(source)) => Err(Error::Io {
+                path: lock_path,
+                source,
+            }),
+        }
+    }
+
     /// True when the vault is open read-only because no local folder can hold its stores.
     pub fn read_only(&self) -> bool {
         self.shared.read_only
@@ -2626,6 +2777,66 @@ impl VaultSession {
         Ok(source)
     }
 
+    /// Reads a direct Markdown property from the current note revision. The CLI uses the
+    /// returned revision to bind a `--replace` confirmation to the bytes it inspected.
+    fn direct_property_value(
+        &self,
+        path: &str,
+        target: &crate::metadata::PropertyTarget,
+        key: &str,
+    ) -> Result<(Revision, Option<Value>, Option<String>)> {
+        let file = self.vault().read_note(path)?;
+        let revision = file.revision.clone();
+        let source = file
+            .text()
+            .ok_or_else(|| Error::InvalidEncoding(path.to_string()))?;
+        self.shared.catalog.refresh()?;
+        let analysis = analyze(source);
+        let fingerprints = block_fingerprints(path, source, &analysis);
+        let block_ids = self
+            .shared
+            .catalog
+            .identities_or_provisional(&fingerprints)?;
+        let metadata = crate::metadata::extract_properties(source, &analysis, &block_ids);
+        let body_tags = analysis
+            .tags
+            .iter()
+            .map(|tag| tag.name.clone())
+            .collect::<Vec<_>>();
+        let schemas = crate::metadata::SchemaRegistry::load(&self.shared.root)?;
+        let resolved = schemas.resolve_with_tags(path, &metadata.properties, &body_tags);
+        let storage = resolved.fields.iter().find_map(|(field_key, field)| {
+            field_key
+                .eq_ignore_ascii_case(key)
+                .then_some(field.storage.clone())
+        });
+        let target_block = match target {
+            crate::metadata::PropertyTarget::File => None,
+            crate::metadata::PropertyTarget::Block(block_id) => {
+                Some(self.shared.catalog.resolve_identity(block_id)?)
+            }
+        };
+        let mut matches = metadata.properties.into_iter().filter(|property| {
+            property.key.eq_ignore_ascii_case(key)
+                && match (&target_block, &property.block_id) {
+                    (None, None) => true,
+                    (Some(target), Some(block_id)) => self
+                        .shared
+                        .catalog
+                        .resolve_identity(block_id)
+                        .is_ok_and(|block_id| &block_id == target),
+                    _ => false,
+                }
+        });
+        let value = matches.next().map(|property| property.value);
+        if matches.next().is_some() {
+            return Err(Error::UnsafePatch(format!(
+                "property '{key}' is duplicated in the requested scope"
+            )));
+        }
+        Ok((revision, value, storage))
+    }
+
     /// Returns the indexed catalog identity for a note without minting one. A note that
     /// has not reached the index yet uses its vault-relative path as a temporary session key.
     pub fn note_identity_id(&self, path: &str) -> Result<Option<String>> {
@@ -2667,7 +2878,7 @@ impl VaultSession {
 
     /// Opens (or restarts) the live parse for an editor session (7.2). `source` is the
     /// session's exact text when it is not the file on disk (a restored draft); otherwise
-    /// the note is read. Nothing is written, so this works in a read-only vault too.
+    /// the note is read. Dirty sources hold a local advisory lock, not note data.
     pub fn live_open(
         &self,
         key: &str,
@@ -2675,18 +2886,64 @@ impl VaultSession {
         source: Option<&str>,
         revision: u32,
     ) -> Result<crate::live::LiveParse> {
-        let doc = match source {
-            Some(source) => crate::live::LiveDoc::new(source, revision)?,
+        let (base_source, source) = match source {
+            Some(source) => {
+                let base = self
+                    .vault()
+                    .read_note(path)
+                    .ok()
+                    .and_then(|file| file.text().map(str::to_string))
+                    .unwrap_or_else(|| source.to_string());
+                (base, source.to_string())
+            }
             None => {
                 let note = self.read_note_source(path)?;
                 if note.lossy {
                     return Err(Error::InvalidEncoding(path.to_string()));
                 }
-                crate::live::LiveDoc::new(&note.text, revision)?
+                (note.text.clone(), note.text)
             }
         };
+        let doc = crate::live::LiveDoc::new(&source, revision)?;
+        let dirty = source != base_source;
+        let note_key = self.note_lock_key(path)?;
+        let _writer = if dirty && !self.shared.read_only && self.shared.storage.store_dir.is_some()
+        {
+            Some(self.writer_lock()?)
+        } else {
+            None
+        };
+        let _save = self.shared.save_lock.lock().unwrap();
+        let previous = self.live.lock().unwrap().remove(key);
+        let inherited_lock = previous
+            .filter(|previous| previous.note_key == note_key)
+            .and_then(|previous| previous.note_lock);
+        let note_lock = if dirty && inherited_lock.is_none() && !self.shared.read_only {
+            if self.shared.storage.store_dir.is_some() {
+                self.note_lock_for_key(&note_key)?
+                    .ok_or_else(|| {
+                        Error::Live("this note has unsaved edits in another session".into())
+                    })?
+                    .into()
+            } else {
+                None
+            }
+        } else if dirty {
+            inherited_lock
+        } else {
+            None
+        };
         let parse = doc.parse();
-        self.live.lock().unwrap().insert(key.to_string(), doc);
+        self.live.lock().unwrap().insert(
+            key.to_string(),
+            LiveSession {
+                path: path.to_string(),
+                note_key,
+                doc,
+                base_source,
+                note_lock,
+            },
+        );
         Ok(parse)
     }
 
@@ -2698,23 +2955,67 @@ impl VaultSession {
         revision: u32,
         batches: &[Vec<crate::source_offset::SourceEdit>],
     ) -> Result<crate::live::LiveParse> {
-        let mut docs = self.live.lock().unwrap();
-        let doc = docs
-            .get_mut(key)
-            .ok_or_else(|| Error::Live(format!("no live document is open for {key}")))?;
-        doc.apply(batches, revision)?;
-        Ok(doc.parse())
+        loop {
+            let needs_writer = {
+                let docs = self.live.lock().unwrap();
+                let session = docs
+                    .get(key)
+                    .ok_or_else(|| Error::Live(format!("no live document is open for {key}")))?;
+                let mut preview = session.doc.clone();
+                preview.apply(batches, revision)?;
+                preview.source() != session.base_source
+                    && session.note_lock.is_none()
+                    && !self.shared.read_only
+                    && self.shared.storage.store_dir.is_some()
+            };
+            let writer = if needs_writer {
+                Some(self.writer_lock()?)
+            } else {
+                None
+            };
+            let _save = self.shared.save_lock.lock().unwrap();
+            let mut docs = self.live.lock().unwrap();
+            let session = docs
+                .get_mut(key)
+                .ok_or_else(|| Error::Live(format!("no live document is open for {key}")))?;
+            let mut preview = session.doc.clone();
+            preview.apply(batches, revision)?;
+            let needs_note_lock = preview.source() != session.base_source
+                && session.note_lock.is_none()
+                && !self.shared.read_only
+                && self.shared.storage.store_dir.is_some();
+            if needs_note_lock && writer.is_none() {
+                drop(docs);
+                drop(_save);
+                continue;
+            }
+            let acquired_lock = if needs_note_lock {
+                Some(self.note_lock_for_key(&session.note_key)?.ok_or_else(|| {
+                    Error::Live("this note has unsaved edits in another session".into())
+                })?)
+            } else {
+                None
+            };
+            session.doc.apply(batches, revision)?;
+            if session.doc.source() == session.base_source {
+                session.note_lock = None;
+            } else if session.note_lock.is_none() {
+                session.note_lock = acquired_lock;
+            }
+            return Ok(session.doc.parse());
+        }
     }
 
     /// The live parse as it stands, without new edits.
     pub fn live_parse(&self, key: &str) -> Result<crate::live::LiveParse> {
         let docs = self.live.lock().unwrap();
         docs.get(key)
-            .map(crate::live::LiveDoc::parse)
+            .map(|session| session.doc.parse())
             .ok_or_else(|| Error::Live(format!("no live document is open for {key}")))
     }
 
     pub fn live_close(&self, key: &str) {
+        let _save = self.shared.save_lock.lock().unwrap();
         self.live.lock().unwrap().remove(key);
     }
 
@@ -2733,9 +3034,9 @@ impl VaultSession {
                     .get(key)
                     .ok_or_else(|| Error::Live(format!("no live document is open for {key}")))?;
                 Ok(
-                    crate::markdown::fenced_code_blocks(doc.source(), VIEW_FENCE_INFO)
+                    crate::markdown::fenced_code_blocks(doc.doc.source(), VIEW_FENCE_INFO)
                         .into_iter()
-                        .filter(|block| doc.editor_offset(block.byte_start as usize) >= *from)
+                        .filter(|block| doc.doc.editor_offset(block.byte_start as usize) >= *from)
                         .nth(*ordinal as usize)
                         .map(|block| block.body),
                 )
@@ -4047,6 +4348,7 @@ impl VaultSession {
     /// notice the app's own writes.
     pub fn save_note(&self, path: &str, text: &str, base: &Revision) -> Result<SaveOutcome> {
         self.writable()?;
+        let _writer = self.writer_lock()?;
         let _save = self.shared.save_lock.lock().unwrap();
         let vault = self.vault();
         let old_source = vault
@@ -4065,6 +4367,7 @@ impl VaultSession {
         let outcome = vault.save_note(path, text, base);
         match &outcome {
             Ok(SaveOutcome::Saved { revision }) if revision.hash != base.hash => {
+                self.mark_live_saved(path, text);
                 let identity_result = if let Some(old_source) = old_source {
                     self.shared.catalog.refresh().and_then(|_| {
                         crate::metadata::preserve_app_edit_identities(
@@ -4084,6 +4387,7 @@ impl VaultSession {
                     self.report_identity_failure(path, &error);
                 }
             }
+            Ok(SaveOutcome::Saved { .. }) => self.mark_live_saved(path, text),
             _ => {
                 let mut pending = self.shared.pending_saves.lock().unwrap();
                 if pending.get(path) == Some(&hash) {
@@ -4104,7 +4408,12 @@ impl VaultSession {
         patch: PropertyPatch,
     ) -> Result<SaveOutcome> {
         self.writable()?;
+        let _writer = self.writer_lock()?;
         let _save = self.shared.save_lock.lock().unwrap();
+        let disk = self.vault().read_note(path)?.revision;
+        let Some(_note_lock) = self.note_lock(path)? else {
+            return Ok(SaveOutcome::Conflict { disk });
+        };
         self.shared.touched.lock().unwrap().insert(path.to_string());
         let edit = crate::metadata::patch_property(
             &self.vault(),
@@ -4116,6 +4425,80 @@ impl VaultSession {
             patch,
         )?;
         self.finish_edit(path, base, edit)
+    }
+
+    /// Applies a revision-checked CLI property patch. Cardinality-one replacements require
+    /// a second call with the prior value, which is rechecked before the write (D63).
+    pub fn patch_property_confirmed(
+        &self,
+        path: &str,
+        expected_revision: &str,
+        target: PropertyTarget,
+        key: &str,
+        value: Value,
+        replace_of: Option<&Value>,
+    ) -> Result<PropertyPatchOutcome> {
+        self.writable()?;
+        let _writer = self.writer_lock()?;
+        let _save = self.shared.save_lock.lock().unwrap();
+        let (disk, existing, storage) = self.direct_property_value(path, &target, key)?;
+        if disk.hash != expected_revision {
+            return Ok(PropertyPatchOutcome::Conflict { disk });
+        }
+        if storage.as_deref() == Some("app") {
+            return Err(Error::UnsafePatch(format!(
+                "property '{key}' uses app storage and cannot be patched in Markdown"
+            )));
+        }
+        #[cfg(test)]
+        patch_window_test_hook();
+        let Some(_note_lock) = self.note_lock(path)? else {
+            return Ok(PropertyPatchOutcome::Conflict { disk });
+        };
+        let property_exists = existing.is_some();
+        let existing = existing.filter(|value| !value.is_null());
+        let predicates = crate::predicates::PredicateRegistry::load(&self.shared.root)
+            .map_err(|error| Error::Catalog(error.to_string()))?;
+        let is_cardinality_one = predicates
+            .definitions
+            .iter()
+            .find(|(predicate, _)| predicate.eq_ignore_ascii_case(key))
+            .is_some_and(|(_, definition)| {
+                definition.cardinality == Some(crate::predicates::PredicateCardinality::One)
+            });
+        if replace_of.is_some() && !is_cardinality_one {
+            return Err(Error::UnsafePatch(
+                "replace_of is only valid for a cardinality-one relation".into(),
+            ));
+        }
+        if let Some(replace_of) = replace_of {
+            if existing.as_ref() != Some(replace_of) {
+                return Ok(PropertyPatchOutcome::Conflict { disk });
+            }
+        } else if is_cardinality_one && existing.as_ref().is_some_and(|existing| existing != &value)
+        {
+            return Ok(PropertyPatchOutcome::ConfirmationRequired {
+                existing: existing.expect("checked above"),
+            });
+        }
+        self.shared.touched.lock().unwrap().insert(path.to_string());
+        let edit = crate::metadata::patch_property(
+            &self.vault(),
+            &self.shared.catalog,
+            path,
+            &disk,
+            target,
+            key,
+            if property_exists {
+                PropertyPatch::Set(value)
+            } else {
+                PropertyPatch::Add(value)
+            },
+        )?;
+        match self.finish_edit(path, &disk, edit)? {
+            SaveOutcome::Saved { revision } => Ok(PropertyPatchOutcome::Saved { revision }),
+            SaveOutcome::Conflict { disk } => Ok(PropertyPatchOutcome::Conflict { disk }),
+        }
     }
 
     /// Prepares a schema-backed property edit for an open editor draft. Structure and
@@ -4498,23 +4881,13 @@ impl VaultSession {
                             disk: current.revision,
                         });
                     }
-                    let outcome = {
-                        let _save = self.shared.save_lock.lock().unwrap();
-                        let edit = crate::metadata::patch_property(
-                            &vault,
-                            &self.shared.catalog,
-                            &request.destination_path,
-                            &request.destination_revision,
-                            request.destination_target.clone(),
-                            &request.key,
-                            crate::metadata::PropertyPatch::Add(journal.value.clone()),
-                        )?;
-                        self.finish_edit(
-                            &request.destination_path,
-                            &request.destination_revision,
-                            edit,
-                        )?
-                    };
+                    let outcome = self.patch_property(
+                        &request.destination_path,
+                        &request.destination_revision,
+                        request.destination_target.clone(),
+                        &request.key,
+                        crate::metadata::PropertyPatch::Add(journal.value.clone()),
+                    )?;
                     match outcome {
                         SaveOutcome::Saved { revision } => {
                             if journal.destination_hash.as_deref() != Some(revision.hash.as_str()) {
@@ -4684,19 +5057,13 @@ impl VaultSession {
                             disk: current.revision,
                         });
                     }
-                    let outcome = {
-                        let _save = self.shared.save_lock.lock().unwrap();
-                        let edit = crate::metadata::patch_property(
-                            &vault,
-                            &self.shared.catalog,
-                            &request.source_path,
-                            &current.revision,
-                            request.source_target.clone(),
-                            &request.key,
-                            crate::metadata::PropertyPatch::Remove,
-                        )?;
-                        self.finish_edit(&request.source_path, &current.revision, edit)?
-                    };
+                    let outcome = self.patch_property(
+                        &request.source_path,
+                        &current.revision,
+                        request.source_target.clone(),
+                        &request.key,
+                        crate::metadata::PropertyPatch::Remove,
+                    )?;
                     match outcome {
                         SaveOutcome::Saved { .. } => {}
                         SaveOutcome::Conflict { disk } => {
@@ -4740,7 +5107,12 @@ impl VaultSession {
 
     pub fn toggle_task(&self, path: &str, base: &Revision, block_id: &str) -> Result<SaveOutcome> {
         self.writable()?;
+        let _writer = self.writer_lock()?;
         let _save = self.shared.save_lock.lock().unwrap();
+        let disk = self.vault().read_note(path)?.revision;
+        let Some(_note_lock) = self.note_lock(path)? else {
+            return Ok(SaveOutcome::Conflict { disk });
+        };
         self.shared.touched.lock().unwrap().insert(path.to_string());
         let task_statuses = crate::metadata::TaskStatusMap::load(&self.shared.root);
         let edit = crate::metadata::toggle_task(
@@ -4756,7 +5128,12 @@ impl VaultSession {
 
     pub fn normalize_line_endings(&self, path: &str, base: &Revision) -> Result<SaveOutcome> {
         self.writable()?;
+        let _writer = self.writer_lock()?;
         let _save = self.shared.save_lock.lock().unwrap();
+        let disk = self.vault().read_note(path)?.revision;
+        let Some(_note_lock) = self.note_lock(path)? else {
+            return Ok(SaveOutcome::Conflict { disk });
+        };
         self.shared.touched.lock().unwrap().insert(path.to_string());
         let edit = crate::metadata::normalize_line_endings(&self.vault(), path, base)?;
         self.finish_edit(path, base, edit)
@@ -4771,7 +5148,12 @@ impl VaultSession {
         block_id: &str,
     ) -> Result<crate::metadata::PortableEdit> {
         self.writable()?;
+        let _writer = self.writer_lock()?;
         let _save = self.shared.save_lock.lock().unwrap();
+        let disk = self.vault().read_note(path)?.revision;
+        let Some(_note_lock) = self.note_lock(path)? else {
+            return Ok(crate::metadata::PortableEdit::Conflict { disk });
+        };
         self.shared.touched.lock().unwrap().insert(path.to_string());
         let edit = crate::metadata::make_block_portable(
             &self.vault(),
@@ -4861,6 +5243,7 @@ impl VaultSession {
                 ));
             }
         }
+        let _writer = self.writer_lock()?;
         let _save = self.shared.save_lock.lock().unwrap();
         let report = crate::block_ops::commit_block_move(
             &self.vault(),
@@ -4947,6 +5330,26 @@ impl VaultSession {
             self.report_identity_failure(path, error);
         }
         Ok(edit.outcome)
+    }
+
+    fn mark_live_saved(&self, path: &str, text: &str) {
+        let note_key = self.note_lock_key(path).ok();
+        for session in self.live.lock().unwrap().values_mut() {
+            if session.path == path
+                || note_key
+                    .as_ref()
+                    .is_some_and(|note_key| note_key == &session.note_key)
+            {
+                session.path = path.to_string();
+                if let Some(note_key) = &note_key {
+                    session.note_key = note_key.clone();
+                }
+                session.base_source = text.to_string();
+                if session.doc.source() == text {
+                    session.note_lock = None;
+                }
+            }
+        }
     }
 
     /// Applies editor changes through a map built from the exact current source revision.
@@ -5782,6 +6185,405 @@ mod tests {
     fn next(rx: &Receiver<Vec<VaultEvent>>) -> Vec<VaultEvent> {
         rx.recv_timeout(Duration::from_secs(5))
             .expect("an event batch")
+    }
+
+    fn set_patch_window_hook(hook: impl FnOnce() + 'static) {
+        PATCH_WINDOW_TEST_HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+    }
+
+    #[test]
+    fn revision_checked_patches_hold_the_writer_lock_through_replacement() {
+        let temp = tempfile::tempdir().unwrap();
+        let vault = temp.path().join("vault");
+        let data_dir = temp.path().join("app-data");
+        fs::create_dir_all(&vault).unwrap();
+        let source = "---\nstatus: old\n---\nEntry.\n";
+        fs::write(vault.join("Alpha.md"), source).unwrap();
+        let revision = Revision::of(source.as_bytes(), None).hash;
+        let first = VaultSession::open(&vault, &data_dir, |_| {}).unwrap();
+        let second = VaultSession::open(&vault, &data_dir, |_| {}).unwrap();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_first_tx, release_first_rx) = mpsc::channel();
+        let (release_second_tx, release_second_rx) = mpsc::channel();
+
+        let first_entered = entered_tx.clone();
+        let first_revision = revision.clone();
+        let first_thread = std::thread::spawn(move || {
+            set_patch_window_hook(move || {
+                first_entered.send(1).unwrap();
+                release_first_rx.recv().unwrap();
+            });
+            first.patch_property_confirmed(
+                "Alpha.md",
+                &first_revision,
+                PropertyTarget::File,
+                "status",
+                Value::String("first".into()),
+                None,
+            )
+        });
+        assert_eq!(entered_rx.recv_timeout(Duration::from_secs(5)).unwrap(), 1);
+
+        let second_entered = entered_tx.clone();
+        let second_revision = revision.clone();
+        let second_thread = std::thread::spawn(move || {
+            set_patch_window_hook(move || {
+                second_entered.send(2).unwrap();
+                release_second_rx.recv().unwrap();
+            });
+            second.patch_property_confirmed(
+                "Alpha.md",
+                &second_revision,
+                PropertyTarget::File,
+                "status",
+                Value::String("second".into()),
+                None,
+            )
+        });
+        let second_passed_revision_check =
+            entered_rx.recv_timeout(Duration::from_millis(250)).is_ok();
+        let _ = release_first_tx.send(());
+        let _ = release_second_tx.send(());
+
+        assert!(
+            !second_passed_revision_check,
+            "the second writer passed its revision check while the first was before replacement"
+        );
+        assert!(matches!(
+            first_thread.join().unwrap().unwrap(),
+            PropertyPatchOutcome::Saved { .. }
+        ));
+        assert!(matches!(
+            second_thread.join().unwrap().unwrap(),
+            PropertyPatchOutcome::Conflict { .. }
+        ));
+        assert!(
+            fs::read_to_string(vault.join("Alpha.md"))
+                .unwrap()
+                .contains("status: first")
+        );
+    }
+
+    #[test]
+    fn revision_checked_patch_does_not_create_an_evicted_note_as_empty() {
+        let temp = tempfile::tempdir().unwrap();
+        let vault = temp.path().join("vault");
+        let data_dir = temp.path().join("app-data");
+        fs::create_dir_all(&vault).unwrap();
+        let source = "---\nstatus: before\n---\nEntry.\n";
+        let note_path = vault.join("Alpha.md");
+        fs::write(&note_path, source).unwrap();
+        let session = VaultSession::open(&vault, &data_dir, |_| {}).unwrap();
+        let base = Revision::of(source.as_bytes(), None);
+        let mut unavailable = crate::vault::Vault::open(&vault).unwrap();
+        unavailable.mark_unavailable_for_test("Alpha.md");
+        fs::remove_file(&note_path).unwrap();
+        *session.shared.vault.write().unwrap() = Arc::new(unavailable);
+
+        let result = session.patch_property(
+            "Alpha.md",
+            &base,
+            PropertyTarget::File,
+            "status",
+            PropertyPatch::Set(Value::String("after".into())),
+        );
+
+        assert!(
+            matches!(result, Err(crate::Error::FileUnavailable(_))),
+            "an evicted note must stay unavailable, got {result:?}"
+        );
+        assert!(!note_path.exists());
+        assert_eq!(session.note_kind("Alpha.md"), Some(EntryKind::Note));
+    }
+
+    #[test]
+    fn dirty_note_lock_releases_on_discard_save_and_session_drop() {
+        let temp = tempfile::tempdir().unwrap();
+        let vault = temp.path().join("vault");
+        let data_dir = temp.path().join("app-data");
+        fs::create_dir_all(&vault).unwrap();
+        let source = "---\nstatus: old\n---\nEntry.\n";
+        fs::write(vault.join("Alpha.md"), source).unwrap();
+        let base = Revision::of(source.as_bytes(), None);
+        let session = VaultSession::open(&vault, &data_dir, |_| {}).unwrap();
+        session.live_open("editor", "Alpha.md", None, 1).unwrap();
+        let append = |text: &str, insert: &str| {
+            let end = text.encode_utf16().count() as u32;
+            vec![vec![crate::source_offset::SourceEdit {
+                from: end,
+                to: end,
+                insert: insert.into(),
+            }]]
+        };
+        let discarded_text = format!("{source}discarded\n");
+        session
+            .live_edit("editor", 2, &append(source, "discarded\n"))
+            .unwrap();
+        assert!(session.note_lock("Alpha.md").unwrap().is_none());
+        session
+            .live_edit(
+                "editor",
+                3,
+                &[vec![crate::source_offset::SourceEdit {
+                    from: 0,
+                    to: discarded_text.encode_utf16().count() as u32,
+                    insert: source.into(),
+                }]],
+            )
+            .unwrap();
+        assert_eq!(
+            session
+                .live
+                .lock()
+                .unwrap()
+                .get("editor")
+                .unwrap()
+                .doc
+                .source(),
+            source
+        );
+        assert!(session.note_lock("Alpha.md").unwrap().is_some());
+
+        let saved_text = format!("{source}saved\n");
+        session
+            .live_edit("editor", 4, &append(source, "saved\n"))
+            .unwrap();
+        assert!(matches!(
+            session.save_note("Alpha.md", &saved_text, &base).unwrap(),
+            SaveOutcome::Saved { .. }
+        ));
+        assert!(session.note_lock("Alpha.md").unwrap().is_some());
+
+        session
+            .live_edit("editor", 5, &append(&saved_text, "after save\n"))
+            .unwrap();
+        drop(session);
+        let reopened = VaultSession::open(&vault, &data_dir, |_| {}).unwrap();
+        assert!(reopened.note_lock("Alpha.md").unwrap().is_some());
+    }
+
+    #[test]
+    fn cross_store_property_conflict_waits_for_an_explicit_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/item.schema.json"),
+            r#"{"$id":"item_schema","x-notes":{"match":[{"folder":"**"}]},
+              "properties":{"status":{"type":"string","x-notes":{"storage":"app"}}}}"#,
+        )
+        .unwrap();
+        let original = "\u{feff}---\r\nstatus: \"markdown_é\"\r\n---\r\nEntry.\r\n";
+        fs::write(dir.path().join("item.md"), original).unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let initial_revision = session.vault().read_note("item.md").unwrap().revision;
+        session
+            .set_app_property("item.md", "status", Value::String(String::new()), &[])
+            .unwrap();
+        session.wait_for_index_barrier().unwrap();
+
+        let inspector = session
+            .property_inspector("item.md", None, None, "2026-12-13")
+            .unwrap();
+        let status = inspector
+            .properties
+            .iter()
+            .find(|property| property.key == "status")
+            .unwrap();
+        assert_eq!(status.value, None);
+        assert!(status.conflicted);
+        assert!(
+            status
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "storage_conflict")
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("item.md")).unwrap(),
+            original
+        );
+        assert_eq!(
+            session.app_property("item.md", "status").unwrap().value,
+            Some(Value::String(String::new()))
+        );
+
+        let unrelated_edit = format!("{original}Unrelated edit café.\r\n");
+        assert!(matches!(
+            session
+                .save_note("item.md", &unrelated_edit, &initial_revision)
+                .unwrap(),
+            SaveOutcome::Saved { .. }
+        ));
+        session.wait_for_index_barrier().unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.path().join("item.md")).unwrap(),
+            unrelated_edit
+        );
+
+        let inspector = session
+            .property_inspector("item.md", None, None, "2026-12-13")
+            .unwrap();
+        let status = inspector
+            .properties
+            .iter()
+            .find(|property| property.key == "status")
+            .unwrap();
+        assert_eq!(status.value, None);
+        assert!(status.conflicted);
+        assert!(
+            status
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "storage_conflict")
+        );
+
+        assert!(matches!(
+            session
+                .patch_property(
+                    "item.md",
+                    &initial_revision,
+                    PropertyTarget::File,
+                    "status",
+                    crate::metadata::PropertyPatch::Remove,
+                )
+                .unwrap(),
+            SaveOutcome::Conflict { .. }
+        ));
+        assert_eq!(
+            fs::read_to_string(dir.path().join("item.md")).unwrap(),
+            unrelated_edit
+        );
+        let inspector = session
+            .property_inspector("item.md", None, None, "2026-12-13")
+            .unwrap();
+        let status = inspector
+            .properties
+            .iter()
+            .find(|property| property.key == "status")
+            .unwrap();
+        assert!(status.conflicted);
+        assert!(
+            status
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "storage_conflict")
+        );
+
+        let current_revision = session.vault().read_note("item.md").unwrap().revision;
+        assert!(matches!(
+            session
+                .patch_property(
+                    "item.md",
+                    &current_revision,
+                    PropertyTarget::File,
+                    "status",
+                    crate::metadata::PropertyPatch::Remove,
+                )
+                .unwrap(),
+            SaveOutcome::Saved { .. }
+        ));
+        session.wait_for_index_barrier().unwrap();
+
+        let inspector = session
+            .property_inspector("item.md", None, None, "2026-12-13")
+            .unwrap();
+        let status = inspector
+            .properties
+            .iter()
+            .find(|property| property.key == "status")
+            .unwrap();
+        assert_eq!(status.value, Some(Value::String(String::new())));
+        assert!(!status.conflicted);
+        assert!(
+            !status
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "storage_conflict")
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("item.md")).unwrap(),
+            "\u{feff}---\r\n---\r\nEntry.\r\nUnrelated edit café.\r\n"
+        );
+    }
+
+    #[test]
+    fn racing_markdown_and_app_writes_report_the_cross_store_conflict() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/item.schema.json"),
+            r#"{"$id":"item_schema","x-notes":{"match":[{"folder":"**"}]},
+              "properties":{"status":{"type":"string","x-notes":{"storage":"app"}}}}"#,
+        )
+        .unwrap();
+        fs::write(dir.path().join("item.md"), "Entry.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        session.wait_for_index_barrier().unwrap();
+        let base = session.vault().read_note("item.md").unwrap().revision;
+        let barrier = std::sync::Barrier::new(3);
+
+        std::thread::scope(|scope| {
+            let markdown_barrier = &barrier;
+            let markdown_session = &session;
+            let markdown_base = &base;
+            let markdown = scope.spawn(move || {
+                markdown_barrier.wait();
+                markdown_session.patch_property(
+                    "item.md",
+                    markdown_base,
+                    PropertyTarget::File,
+                    "status",
+                    crate::metadata::PropertyPatch::Add(Value::String("markdown_é".into())),
+                )
+            });
+            let app_barrier = &barrier;
+            let app_session = &session;
+            let app = scope.spawn(move || {
+                app_barrier.wait();
+                app_session.set_app_property(
+                    "item.md",
+                    "status",
+                    Value::String("app_選択".into()),
+                    &[],
+                )
+            });
+
+            barrier.wait();
+            assert!(matches!(
+                markdown.join().unwrap().unwrap(),
+                SaveOutcome::Saved { .. }
+            ));
+            assert_eq!(
+                app.join().unwrap().unwrap().value,
+                Some(Value::String("app_選択".into()))
+            );
+        });
+
+        session.wait_for_index_barrier().unwrap();
+        let inspector = session
+            .property_inspector("item.md", None, None, "2026-12-13")
+            .unwrap();
+        let status = inspector
+            .properties
+            .iter()
+            .find(|property| property.key == "status")
+            .unwrap();
+        assert_eq!(status.value, None);
+        assert!(status.conflicted);
+        assert!(
+            status
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "storage_conflict")
+        );
+        assert!(
+            fs::read_to_string(dir.path().join("item.md"))
+                .unwrap()
+                .contains("markdown_é")
+        );
+        assert_eq!(
+            session.app_property("item.md", "status").unwrap().value,
+            Some(Value::String("app_選択".into()))
+        );
     }
 
     #[test]
