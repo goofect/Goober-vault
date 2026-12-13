@@ -5491,6 +5491,89 @@ mod tests {
     }
 
     #[test]
+    fn revision_checked_link_slot_patch_preserves_bom_and_crlf() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("item.md"),
+            b"\xef\xbb\xbf---\r\nfixture_class: item\r\n---\r\nEntry.\r\n",
+        )
+        .unwrap();
+        let (_index, session, _events) = open(&dir);
+        let base = session.vault().read_note("item.md").unwrap().revision;
+
+        let saved = session
+            .patch_property(
+                "item.md",
+                &base,
+                PropertyTarget::File,
+                "owner",
+                PropertyPatch::Add(Value::String("[[Alpha]]".into())),
+            )
+            .unwrap();
+        assert!(matches!(saved, SaveOutcome::Saved { .. }));
+        let after = fs::read(dir.path().join("item.md")).unwrap();
+        assert!(after.starts_with(b"\xef\xbb\xbf"));
+        assert!(after.windows(2).any(|pair| pair == b"\r\n"));
+        assert!(after
+            .iter()
+            .enumerate()
+            .all(|(index, byte)| *byte != b'\n' || index > 0 && after[index - 1] == b'\r'));
+        assert!(String::from_utf8(after.clone()).unwrap().contains("[[Alpha]]"));
+
+        let stale = session
+            .patch_property(
+                "item.md",
+                &base,
+                PropertyTarget::File,
+                "owner",
+                PropertyPatch::Set(Value::String("[[Bravo]]".into())),
+            )
+            .unwrap();
+        assert!(matches!(stale, SaveOutcome::Conflict { .. }));
+        assert_eq!(fs::read(dir.path().join("item.md")).unwrap(), after);
+    }
+
+    #[test]
+    fn property_patch_does_not_create_a_missing_or_evicted_note() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("item.md");
+        let original = b"Entry.\n";
+        fs::write(&path, original).unwrap();
+        let mut vault = Vault::open(dir.path()).unwrap();
+        let base = vault.read_note("item.md").unwrap().revision;
+        let local = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(dir.path(), &local.path().join("device.json")).unwrap();
+
+        fs::remove_file(&path).unwrap();
+        assert!(crate::metadata::patch_property(
+            &vault,
+            &catalog,
+            "item.md",
+            &base,
+            PropertyTarget::File,
+            "owner",
+            PropertyPatch::Add(Value::String("[[Alpha]]".into())),
+        )
+        .is_err());
+        assert!(!path.exists());
+
+        fs::write(&path, original).unwrap();
+        vault.mark_unavailable_for_test("item.md");
+        fs::remove_file(&path).unwrap();
+        assert!(crate::metadata::patch_property(
+            &vault,
+            &catalog,
+            "item.md",
+            &base,
+            PropertyTarget::File,
+            "owner",
+            PropertyPatch::Add(Value::String("[[Alpha]]".into())),
+        )
+        .is_err());
+        assert!(!path.exists());
+    }
+
+    #[test]
     #[ignore = "D143 does not decide whether an invalid range suppresses suggestions or falls back to unfiltered completion."]
     fn invalid_predicate_range_does_not_offer_unfiltered_link_suggestions() {
         let dir = tempfile::tempdir().unwrap();
