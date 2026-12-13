@@ -5,7 +5,7 @@
 @layer shell {
   .workspace-shell { @apply grid h-full; }
   .workspace-main { @apply min-h-0 min-w-0 overflow-hidden; grid-area: main; }
-  .workspace-main[data-fallback] .dv-tab .dv-default-tab-action { display: none; }
+  .workspace-shell[data-fallback] .dv-tab .dv-default-tab-action { display: none; }
   .workspace-dock { @apply relative flex min-h-0 min-w-0 overflow-hidden border-line bg-bg; }
   .workspace-dock-left, .workspace-dock-right { flex-direction: row; }
   .workspace-dock-top, .workspace-dock-bottom { flex-direction: column; }
@@ -111,18 +111,18 @@
   .query-tree-item,
   .view-block-static-list li,
   .view-block-static-table tbody tr {
-    background-color: var(--note-surface, transparent);
-    color: var(--note-ink, inherit);
-    border-inline-start: 2px solid var(--note-border, var(--note-accent, transparent));
-    opacity: var(--note-opacity, 1);
-    text-decoration-line: var(--note-strikethrough, none);
+    background-color: var(--rule-surface, transparent);
+    color: var(--rule-ink, inherit);
+    border-inline-start: 2px solid var(--rule-border, var(--rule-accent, transparent));
+    opacity: var(--rule-opacity, 1);
+    text-decoration-line: var(--rule-strikethrough, none);
   }
   .query-table-row::after,
   .query-list-option::after,
   .query-tree-item::after,
   .view-block-static-list li::after,
   .view-block-static-table tbody tr::after {
-    content: var(--note-badge-text, none);
+    content: var(--rule-badge-text, none);
     position: absolute;
     inset-block-start: var(--space);
     inset-inline-end: var(--space);
@@ -131,15 +131,15 @@
 
 @layer editor {
 /* Rule values arrive only as the fixed custom-property set from W3 descriptors. */
-.editor .cm-line[style*="--note-surface"],
-.editor .cm-line[style*="--note-accent"] {
-  background-color: var(--note-surface, transparent);
+.editor .cm-line[style*="--rule-surface"],
+.editor .cm-line[style*="--rule-accent"] {
+  background-color: var(--rule-surface, transparent);
 }
-.editor .cm-line[style*="--note-ink"] { color: var(--note-ink); }
-.editor .cm-line[style*="--note-border"],
-.editor .cm-line[style*="--note-accent"] { border-inline-start: 2px solid var(--note-border, var(--note-accent, transparent)); }
-.editor .cm-line[style*="--note-opacity"] { opacity: var(--note-opacity); }
-.editor .cm-line[style*="--note-strikethrough"] { text-decoration-line: var(--note-strikethrough); }
+.editor .cm-line[style*="--rule-ink"] { color: var(--rule-ink); }
+.editor .cm-line[style*="--rule-border"],
+.editor .cm-line[style*="--rule-accent"] { border-inline-start: 2px solid var(--rule-border, var(--rule-accent, transparent)); }
+.editor .cm-line[style*="--rule-opacity"] { opacity: var(--rule-opacity); }
+.editor .cm-line[style*="--rule-strikethrough"] { text-decoration-line: var(--rule-strikethrough); }
 .editor-rule-diagnostics { @apply px-6 py-2 border-b border-line bg-bg-raised text-fg; }
 .editor-rule-diagnostics ul { @apply m-0 p-0 flex flex-col gap-1 list-none; }
 .editor-rule-diagnostics li { @apply flex flex-wrap items-baseline gap-2; }

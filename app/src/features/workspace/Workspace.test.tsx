@@ -7,7 +7,7 @@ import { panelStateHash } from "./layoutProjection";
 
 const hostMock = vi.hoisted(() => ({ workspaceStateRead: vi.fn(), workspaceStateWrite: vi.fn(), layoutSave: vi.fn(), noteIdentityPath: vi.fn(), workspaceProblems: vi.fn() }));
 const savedViewPanelMock = vi.hoisted(() => ({ capture: vi.fn() }));
-const dock = vi.hoisted(() => ({ createDockview: vi.fn(), resizeCallback: undefined as ResizeObserverCallback | undefined, layoutCallback: undefined as ((event: { reasons: ReadonlySet<string> }) => void) | undefined, activePanelCallback: undefined as ((event: { panel: { id: string; group: { id: string } } | undefined; origin: "user" | "api" }) => void) | undefined, moveCallback: undefined as ((event: { panel: { id: string; title?: string }; to: { id: string } }) => void) | undefined, api: undefined as any, componentFactory: undefined as unknown, componentFactories: [] as unknown[], containerSize: { width: 0, height: 0 }, workspaceElement: undefined as HTMLElement | undefined }));
+const dock = vi.hoisted(() => ({ createDockview: vi.fn(), resizeCallback: undefined as ResizeObserverCallback | undefined, layoutCallback: undefined as ((event: { reasons: ReadonlySet<string> }) => void) | undefined, activePanelCallback: undefined as ((event: { panel: { id: string; group: { id: string } } | undefined; origin: "user" | "api" }) => void) | undefined, moveCallback: undefined as ((event: { panel: { id: string; title?: string }; to: { id: string } }) => void) | undefined, api: undefined as any, areaApis: [] as Array<{ element: HTMLElement; api: any }>, componentFactory: undefined as unknown, componentFactories: [] as unknown[], containerSize: { width: 0, height: 0 }, workspaceElement: undefined as HTMLElement | undefined }));
 
 vi.mock("dockview", () => ({
   createDockview: (...args: unknown[]) => dock.createDockview(...args),
@@ -39,16 +39,14 @@ import { setState, state } from "../../state/vault";
 let root: HTMLDivElement;
 let dispose: (() => void) | undefined;
 let fileWidth = 0;
-let setConstraints: ReturnType<typeof vi.fn>;
 
 function makeDock() {
   fileWidth = 0;
-  setConstraints = vi.fn();
+  dock.areaApis = [];
   dock.componentFactories = [];
   const panels = new Map<string, unknown>();
   const groupApi = {
     get width() { return fileWidth; },
-    setConstraints,
     setSize: vi.fn((size: { width?: number }) => {
       if (size.width !== undefined) fileWidth = size.width;
     }),
@@ -90,17 +88,31 @@ function makeDock() {
   };
   dock.api = api;
   dock.createDockview.mockImplementation((element: unknown, options: unknown) => {
-    dock.componentFactory = (options as { createComponent: unknown }).createComponent;
-    dock.componentFactories.push(dock.componentFactory);
-    dock.workspaceElement = element as HTMLElement;
-    Object.defineProperties(dock.workspaceElement, {
+    const hostElement = element as HTMLElement;
+    const componentFactory = (options as { createComponent: unknown }).createComponent;
+    dock.componentFactories.push(componentFactory);
+    Object.defineProperties(hostElement, {
       clientWidth: { configurable: true, value: dock.containerSize.width },
       clientHeight: { configurable: true, value: dock.containerSize.height },
     });
-    const sash = document.createElement("div");
-    sash.className = "dv-sash";
-    dock.workspaceElement.append(sash);
-    return api;
+    if (hostElement.classList.contains("workspace-main")) {
+      dock.componentFactory = componentFactory;
+      dock.workspaceElement = hostElement;
+      return api;
+    }
+    const areaApi = {
+      fromJSON: vi.fn(),
+      clear: vi.fn(),
+      getPanel: vi.fn(() => undefined),
+      getGroup: vi.fn(() => undefined),
+      layout: vi.fn(),
+      onDidLayoutChange: vi.fn(() => ({ dispose: vi.fn() })),
+      onDidMovePanel: vi.fn(() => ({ dispose: vi.fn() })),
+      onDidActivePanelChange: vi.fn(() => ({ dispose: vi.fn() })),
+      dispose: vi.fn(),
+    };
+    dock.areaApis.push({ element: hostElement, api: areaApi });
+    return areaApi;
   });
 }
 
@@ -109,6 +121,12 @@ function mount(width: number, height: number) {
   root = document.createElement("div");
   document.body.append(root);
   dispose = render(() => <Workspace />, root);
+}
+
+function projectedDockPanel(side: string, panelId: string) {
+  const area = dock.areaApis.find(({ element }) =>
+    element.closest("[data-dock-id]")?.getAttribute("data-dock-id") === side);
+  return area?.api.fromJSON.mock.calls.at(-1)?.[0].panels[panelId];
 }
 
 function declaredLayout(name: string, id = "alpha"): LayoutDocument {
@@ -295,7 +313,7 @@ beforeEach(() => {
   dock.activePanelCallback = undefined;
   dock.moveCallback = undefined;
   vi.stubGlobal("ResizeObserver", class {
-    constructor(callback: ResizeObserverCallback) { dock.resizeCallback = callback; }
+    constructor(callback: ResizeObserverCallback) { dock.resizeCallback ??= callback; }
     observe() {}
     unobserve() {}
     disconnect() {}
@@ -311,7 +329,106 @@ afterEach(() => {
 });
 
 describe("fallback workspace", () => {
-  it("mounts the file tree and note panels with an accessible, keyboard-resizable sash", () => {
+  it("renders three labeled regions when no layouts are declared", () => {
+    setState({ layoutRegistry: { layouts: [], diagnostics: [] }, activeLayoutId: null });
+    mount(480, 600);
+
+    expect([...root.querySelectorAll('[role="region"]')].map((region) => region.getAttribute("aria-label"))).toEqual([
+      "Dock left",
+      "Editor",
+      "Dock right",
+    ]);
+    const dockWidths = [...root.querySelector<HTMLElement>(".workspace-shell")!.style.gridTemplateColumns.matchAll(/([\d.]+)%/g)]
+      .map(([, width]) => Number(width));
+    expect(dockWidths).toHaveLength(2);
+    expect(dockWidths[0]! + dockWidths[1]!).toBeLessThan(100);
+  });
+
+  it("keeps a center editor share when both fallback docks are resized to their individual maximum", () => {
+    setState({ layoutRegistry: { layouts: [], diagnostics: [] }, activeLayoutId: null });
+    mount(1000, 600);
+
+    for (const [dockId, delta] of [["left", 220], ["right", -220]] as const) {
+      const sash = root.querySelector<HTMLElement>(`[data-dock-id="${dockId}"] .workspace-dock-sash`)!;
+      Object.defineProperty(sash, "setPointerCapture", { configurable: true, value: vi.fn() });
+      const pointerDown = new MouseEvent("pointerdown", { bubbles: true, clientX: 100 });
+      Object.defineProperty(pointerDown, "pointerId", { value: 1 });
+      sash.dispatchEvent(pointerDown);
+      sash.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 100 + delta }));
+      sash.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+    }
+
+    const tracks = root.querySelector<HTMLElement>(".workspace-shell")!.style.gridTemplateColumns;
+    const dockShares = [...tracks.matchAll(/([\d.]+)%/g)].map(([, width]) => Number(width));
+    expect(dockShares).toHaveLength(2);
+    const editorShare = 100 - dockShares[0]! - dockShares[1]!;
+    expect(editorShare).toBeGreaterThanOrEqual(100 / 3 - 0.01);
+
+    const sashes = ["left", "right"].map((dockId) => root.querySelector<HTMLElement>(`[data-dock-id="${dockId}"] .workspace-dock-sash`)!);
+    expect(sashes.every((sash) => Number(sash.getAttribute("aria-valuemax")) < 50)).toBe(true);
+    sashes[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    sashes[1]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    expect(sashes.every((sash) => Number(sash.getAttribute("aria-valuenow")) <= Number(sash.getAttribute("aria-valuemax")))).toBe(true);
+  });
+
+  it("keeps the left fallback sash movable at a narrow workspace width", () => {
+    mount(480, 600);
+
+    const sash = root.querySelector<HTMLElement>('[data-dock-id="left"] .workspace-dock-sash')!;
+    const startingSize = Number(sash.getAttribute("aria-valuenow"));
+    sash.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+
+    const smallerSize = Number(sash.getAttribute("aria-valuenow"));
+    expect(smallerSize).toBeLessThan(startingSize);
+    sash.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    expect(Number(sash.getAttribute("aria-valuenow"))).toBe(startingSize);
+  });
+
+  it("keeps the fallback available when every declared layout is invalid", () => {
+    setState({
+      layoutRegistry: {
+        layouts: [],
+        diagnostics: [{
+          path: ".notes-app/layouts/item.json",
+          code: "layout_file_invalid",
+          message: "The layout is invalid.",
+        }],
+      },
+      activeLayoutId: null,
+    });
+    mount(1000, 600);
+
+    expect([...root.querySelectorAll('[role="region"]')].map((region) => region.getAttribute("aria-label"))).toEqual([
+      "Dock left",
+      "Editor",
+      "Dock right",
+    ]);
+    expect(dock.api.addPanel).toHaveBeenCalledWith(expect.objectContaining({
+      id: "fallback-note",
+      component: "note",
+    }));
+    expect(projectedDockPanel("left", "fallback-file-tree")).toBeDefined();
+    expect(projectedDockPanel("right", "fallback-record")).toBeDefined();
+    expect(state.layoutRegistry?.diagnostics[0]?.path).toBe(".notes-app/layouts/item.json");
+  });
+
+  it("keeps fallback dock panels reachable while either dock is folded", () => {
+    setState({ layoutRegistry: { layouts: [], diagnostics: [] }, activeLayoutId: null });
+    mount(1000, 600);
+
+    for (const [dockId, panelName] of [["left", "Files"], ["right", "Record"]] as const) {
+      const dockRegion = root.querySelector<HTMLElement>(`[data-dock-id="${dockId}"]`)!;
+      const foldButton = dockRegion.querySelector<HTMLButtonElement>(".workspace-dock-fold")!;
+      foldButton.click();
+
+      expect(dockRegion.querySelector(".workspace-dock-strip-item")?.getAttribute("aria-label")).toBe(panelName);
+
+      foldButton.click();
+      expect(dockRegion.classList.contains("workspace-dock-folded")).toBe(false);
+    }
+  });
+
+  it("mounts fallback panels in their areas with accessible, keyboard-resizable docks", () => {
     mount(1000, 600);
 
     expect(dock.createDockview.mock.calls[0][1]).toEqual(expect.objectContaining({
@@ -319,46 +436,118 @@ describe("fallback workspace", () => {
     }));
     expect(sidebarHidden()).toBe(false);
     expect(dock.resizeCallback).toBeDefined();
-    expect(dock.api.addPanel).toHaveBeenNthCalledWith(1, expect.objectContaining({ id: "fallback-file-tree", component: "file-tree" }));
-    expect(dock.api.addPanel).toHaveBeenNthCalledWith(2, expect.objectContaining({ id: "fallback-note", component: "note" }));
-    expect(dock.api.addPanel).toHaveBeenNthCalledWith(3, expect.objectContaining({ id: "fallback-record", component: "record" }));
+    expect(dock.api.addPanel).toHaveBeenCalledOnce();
+    expect(dock.api.addPanel).toHaveBeenCalledWith(expect.objectContaining({
+      id: "fallback-note",
+      component: "note",
+      params: { followFocus: false },
+    }));
+    expect(projectedDockPanel("left", "fallback-file-tree")).toEqual(expect.objectContaining({ contentComponent: "file-tree" }));
+    expect(projectedDockPanel("right", "fallback-record")).toEqual(expect.objectContaining({ contentComponent: "record" }));
     expect(dock.api.layout).toHaveBeenCalledWith(1000, 600);
-    expect(fileWidth).toBe(280);
+    expect(sidebarWidth()).toBe(280);
 
-    const sash = root.querySelector<HTMLElement>(".dv-sash")!;
+    const sash = root.querySelector<HTMLElement>('[data-dock-id="left"] .workspace-dock-sash')!;
     expect(sash.getAttribute("role")).toBe("separator");
     expect(sash.getAttribute("aria-orientation")).toBe("vertical");
-    expect(sash.getAttribute("aria-valuenow")).toBe("280");
+    expect(sash.getAttribute("aria-valuenow")).toBe("28");
     sash.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
-    expect(fileWidth).toBe(296);
-    expect(sash.getAttribute("aria-valuenow")).toBe("296");
+    expect(sidebarWidth()).toBe(296);
+    expect(sash.getAttribute("aria-valuenow")).toBe("30");
 
     toggleSidebar();
-    expect(fileWidth).toBe(0);
-    expect(setConstraints).toHaveBeenLastCalledWith({ minimumWidth: 0, maximumWidth: 0 });
+    expect(root.querySelector('[data-dock-id="left"]')?.classList.contains("workspace-dock-folded")).toBe(true);
     toggleSidebar();
-    expect(fileWidth).toBe(296);
+    expect(root.querySelector('[data-dock-id="left"]')?.classList.contains("workspace-dock-folded")).toBe(false);
   });
 
-  it("cannot close a fallback panel, by button or by key", () => {
+  it("cannot close a fallback panel, by button or by key", async () => {
     mount(1000, 600);
+    const shell = root.querySelector<HTMLElement>(".workspace-shell")!;
     const main = root.querySelector<HTMLElement>(".workspace-main")!;
-    expect(main.hasAttribute("data-fallback")).toBe(true); // workspace.css hides the close button
+    expect(shell.hasAttribute("data-fallback")).toBe(true); // workspace.css hides close buttons in all fallback areas
+    const areas = [
+      main,
+      root.querySelector<HTMLElement>('[data-dock-id="left"] .workspace-dock-root')!,
+      root.querySelector<HTMLElement>('[data-dock-id="right"] .workspace-dock-root')!,
+    ];
+    const seen = areas.map((area) => {
+      const tab = document.createElement("div");
+      tab.className = "dv-tab";
+      const closeAction = document.createElement("div");
+      closeAction.className = "dv-default-tab-action";
+      tab.append(closeAction);
+      area.append(tab);
+      const listener = vi.fn();
+      tab.addEventListener("keydown", listener);
+      const press = (key: string) => tab.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      press("Delete");
+      press("Backspace");
+      return { listener, press };
+    });
+    expect(shell.querySelectorAll(".dv-tab .dv-default-tab-action")).toHaveLength(3);
+    expect(seen.every(({ listener }) => listener.mock.calls.length === 0)).toBe(true);
+    seen[0]!.press("ArrowRight");
+    expect(seen[0]!.listener).toHaveBeenCalledOnce();
+
+    const alphaLayout = declaredLayout("Alpha");
+    setState({ activeLayoutId: alphaLayout.spec.id, layoutRegistry: { layouts: [alphaLayout], diagnostics: [] } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(shell.hasAttribute("data-fallback")).toBe(false);
+    expect(main.hasAttribute("data-fallback")).toBe(false);
+  });
+
+  it("protects and rebuilds the fallback editor while a removed layout waits for the registry", async () => {
+    dock.api.toJSON.mockReturnValue({
+      grid: {
+        root: { type: "leaf", size: 600, data: { id: "fallback-group", views: ["fallback-note"] } },
+        width: 1000,
+        height: 600,
+        orientation: Orientation.HORIZONTAL,
+      },
+      panels: {
+        "fallback-note": { id: "fallback-note", contentComponent: "note", title: "Note", params: { followFocus: false } },
+      },
+    });
+    hostMock.workspaceStateRead.mockResolvedValue({
+      format_version: 4,
+      sidebar_width: 280,
+      sidebar_hidden: false,
+      active_layout_id: "removed-layout",
+      active_tabs: {},
+      panel_views: {},
+    });
+    setState({ vaultKey: "Alpha", layoutRegistry: null, activeLayoutId: null });
+    mount(1000, 600);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const shell = root.querySelector<HTMLElement>(".workspace-shell")!;
+    const main = root.querySelector<HTMLElement>(".workspace-main")!;
+    expect(state.activeLayoutId).toBe("removed-layout");
+    expect(shell.hasAttribute("data-fallback")).toBe(true);
+    expect([...root.querySelectorAll('[role="region"]')].map((region) => region.getAttribute("aria-label"))).toEqual([
+      "Dock left",
+      "Editor",
+      "Dock right",
+    ]);
     const tab = document.createElement("div");
     tab.className = "dv-tab";
+    const closeAction = document.createElement("button");
+    closeAction.className = "dv-default-tab-action";
+    tab.append(closeAction);
     main.append(tab);
-    const seen = vi.fn();
-    tab.addEventListener("keydown", seen);
-    const press = (key: string) => tab.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    const removeKey = new KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true });
+    tab.dispatchEvent(removeKey);
+    expect(removeKey.defaultPrevented).toBe(true);
 
-    press("Delete");
-    press("Backspace");
-    expect(seen).not.toHaveBeenCalled();
-    press("ArrowRight");
-    expect(seen).toHaveBeenCalledOnce();
+    // Model an editor removed before this startup guard was active.
+    dock.api.getPanel.mockReturnValue(undefined);
+    setState("layoutRegistry", { layouts: [], diagnostics: [] });
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
-    setState("activeLayoutId", "alpha");
-    expect(main.hasAttribute("data-fallback")).toBe(false);
+    expect(state.activeLayoutId).toBeNull();
+    expect(dock.api.fromJSON).toHaveBeenCalledTimes(1);
+    expect(dock.api.fromJSON.mock.calls[0]?.[0].panels["fallback-note"]?.contentComponent).toBe("note");
   });
 
   it("renders the existing file tree and note view in their fallback panels", async () => {
@@ -510,7 +699,7 @@ describe("fallback workspace", () => {
     });
     dock.resizeCallback?.([], {} as ResizeObserver);
     expect(dock.api.layout).toHaveBeenCalledWith(900, 500);
-    expect(fileWidth).toBe(280);
+    expect(projectedDockPanel("left", "fallback-file-tree")).toBeDefined();
   });
 
   it("loads and saves sidebar preferences for the active vault", async () => {
@@ -522,10 +711,11 @@ describe("fallback workspace", () => {
     expect(hostMock.workspaceStateRead).toHaveBeenCalledOnce();
     expect(sidebarWidth()).toBe(360);
     expect(sidebarHidden()).toBe(true);
-    expect(fileWidth).toBe(0);
+    expect(root.querySelector('[data-dock-id="left"]')?.classList.contains("workspace-dock-folded")).toBe(true);
 
     toggleSidebar();
     await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(root.querySelector('[data-dock-id="left"]')?.classList.contains("workspace-dock-folded")).toBe(false);
     expect(hostMock.workspaceStateWrite).toHaveBeenCalledWith("Alpha", {
       format_version: 4,
       sidebar_width: 360,
@@ -783,10 +973,12 @@ describe("fallback workspace", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     const targetGroup = { id: "dock-tabs" };
+    const leftDockApi = dock.areaApis.find(({ element }) =>
+      element.closest("[data-dock-id]")?.getAttribute("data-dock-id") === "left")?.api;
     dock.api.getPanel.mockImplementation((id: string) => id === "panel-note"
       ? { id, title: "Alpha", group: { id: "root" }, api: { moveTo: vi.fn() } }
       : undefined);
-    dock.api.getGroup.mockImplementation((id: string) => id === targetGroup.id ? targetGroup : undefined);
+    leftDockApi.getGroup.mockImplementation((id: string) => id === targetGroup.id ? targetGroup : undefined);
 
     const createComponent = dock.componentFactories[0] as (input: { id: string; name: string }) => {
       element: HTMLElement;
@@ -913,7 +1105,7 @@ describe("fallback workspace", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(state.activeLayoutId).toBeNull();
-    expect(dock.api.addPanel).toHaveBeenCalledWith(expect.objectContaining({ id: "fallback-file-tree" }));
+    expect(projectedDockPanel("left", "fallback-file-tree")).toBeDefined();
     expect(hostMock.workspaceStateWrite).not.toHaveBeenCalled();
   });
 
@@ -938,7 +1130,7 @@ describe("fallback workspace", () => {
 
     expect(state.activeLayoutId).toBeNull();
     expect(state.workspaceStateLoadedFor).toBe("Alpha");
-    expect(dock.api.addPanel).toHaveBeenCalledWith(expect.objectContaining({ id: "fallback-file-tree" }));
+    expect(projectedDockPanel("left", "fallback-file-tree")).toBeDefined();
   });
 
   it("persists layout selection with the per-vault workspace preferences", async () => {
@@ -1034,7 +1226,7 @@ describe("fallback workspace", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(state.activeLayoutId).toBeNull();
-    expect(dock.api.addPanel).toHaveBeenCalledWith(expect.objectContaining({ id: "fallback-file-tree" }));
+    expect(projectedDockPanel("left", "fallback-file-tree")).toBeDefined();
   });
 
   it("persists folded dock state in device-local workspace preferences", async () => {
