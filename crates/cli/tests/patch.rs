@@ -130,3 +130,201 @@ fn patch_requires_replace_confirmation_and_stale_revisions_exit_two() {
     );
     assert_eq!(fs::read_to_string(&note_path).unwrap(), after_save);
 }
+
+#[test]
+fn patch_adds_a_missing_property_to_an_empty_note_with_an_empty_value() {
+    let temp = TestDirectory::new();
+    let vault_path = temp.path().join("vault");
+    let data_dir = temp.path().join("app-data");
+    fs::create_dir_all(vault_path.join(".notes-app")).unwrap();
+    let note_path = vault_path.join("Alpha.md");
+    fs::write(&note_path, []).unwrap();
+    let revision = Revision::of(&[], None).hash;
+
+    let saved = invoke_patch(&vault_path, &data_dir, &revision, "", None);
+
+    assert_eq!(
+        saved.status.code(),
+        Some(0),
+        "patch failed: {}",
+        String::from_utf8_lossy(&saved.stderr)
+    );
+    assert_eq!(fs::read(&note_path).unwrap(), b"---\nparent: \"\"\n---\n");
+}
+
+#[test]
+fn patch_preserves_bom_crlf_and_unicode_bytes() {
+    let temp = TestDirectory::new();
+    let vault_path = temp.path().join("vault");
+    let data_dir = temp.path().join("app-data");
+    fs::create_dir_all(vault_path.join(".notes-app")).unwrap();
+    fs::write(
+        vault_path.join(".notes-app/predicates.json"),
+        r#"{"parent":{"cardinality":"one"}}"#,
+    )
+    .unwrap();
+    let source = "\u{feff}---\r\nparent: \"[[Beta]]\" # keep λ\r\n---\r\n🧭 Unicode note.\r\n";
+    let note_path = vault_path.join("Alpha.md");
+    fs::write(&note_path, source.as_bytes()).unwrap();
+    let revision = Revision::of(source.as_bytes(), None).hash;
+
+    let saved = invoke_patch(
+        &vault_path,
+        &data_dir,
+        &revision,
+        "[[雪]]",
+        Some("[[Beta]]"),
+    );
+
+    assert_eq!(
+        saved.status.code(),
+        Some(0),
+        "patch failed: {}",
+        String::from_utf8_lossy(&saved.stderr)
+    );
+    assert_eq!(
+        fs::read(&note_path).unwrap(),
+        source.replace("[[Beta]]", "[[雪]]").as_bytes()
+    );
+}
+
+#[test]
+fn missing_note_is_an_input_error_and_is_not_created() {
+    let temp = TestDirectory::new();
+    let vault_path = temp.path().join("vault");
+    let data_dir = temp.path().join("app-data");
+    fs::create_dir_all(vault_path.join(".notes-app")).unwrap();
+    let revision = Revision::of(b"", None).hash;
+
+    let missing = invoke_patch(&vault_path, &data_dir, &revision, "[[Beta]]", None);
+
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(!vault_path.join("Alpha.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_note_is_an_input_error_and_is_left_untouched() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = TestDirectory::new();
+    let vault_path = temp.path().join("vault");
+    let data_dir = temp.path().join("app-data");
+    fs::create_dir_all(vault_path.join(".notes-app")).unwrap();
+    let source = "---\nparent: \"[[Beta]]\"\n---\nEntry.\n";
+    let note_path = vault_path.join("Alpha.md");
+    fs::write(&note_path, source).unwrap();
+    fs::set_permissions(&note_path, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::File::open(&note_path).is_ok() {
+        fs::set_permissions(&note_path, fs::Permissions::from_mode(0o644)).unwrap();
+        return;
+    }
+    let revision = Revision::of(source.as_bytes(), None).hash;
+
+    let unreadable = invoke_patch(&vault_path, &data_dir, &revision, "[[Gamma]]", None);
+
+    fs::set_permissions(&note_path, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(unreadable.status.code(), Some(1));
+    assert_eq!(fs::read(&note_path).unwrap(), source.as_bytes());
+}
+
+#[test]
+fn invalid_utf8_note_is_read_only_to_the_patch_command() {
+    let temp = TestDirectory::new();
+    let vault_path = temp.path().join("vault");
+    let data_dir = temp.path().join("app-data");
+    fs::create_dir_all(vault_path.join(".notes-app")).unwrap();
+    let note_path = vault_path.join("Alpha.md");
+    let source = b"---\nparent: value\n---\n\xff\n";
+    fs::write(&note_path, source).unwrap();
+    let revision = Revision::of(source, None).hash;
+
+    let invalid = invoke_patch(&vault_path, &data_dir, &revision, "[[Beta]]", None);
+
+    assert_eq!(invalid.status.code(), Some(1));
+    assert_eq!(fs::read(&note_path).unwrap(), source);
+}
+
+#[test]
+fn invalid_schema_declaration_does_not_block_a_valid_revision_checked_patch() {
+    let temp = TestDirectory::new();
+    let vault_path = temp.path().join("vault");
+    let data_dir = temp.path().join("app-data");
+    let schema_dir = vault_path.join(".notes-app/schemas");
+    fs::create_dir_all(&schema_dir).unwrap();
+    let invalid_schema = schema_dir.join("invalid.schema.json");
+    let invalid_schema_bytes = b"{ invalid";
+    fs::write(&invalid_schema, invalid_schema_bytes).unwrap();
+    let source = "---\nparent: before\n---\nEntry.\n";
+    let note_path = vault_path.join("Alpha.md");
+    fs::write(&note_path, source).unwrap();
+    let revision = Revision::of(source.as_bytes(), None).hash;
+
+    let saved = invoke_patch(&vault_path, &data_dir, &revision, "after", None);
+
+    assert_eq!(
+        saved.status.code(),
+        Some(0),
+        "patch failed: {}",
+        String::from_utf8_lossy(&saved.stderr)
+    );
+    assert!(
+        fs::read_to_string(&note_path)
+            .unwrap()
+            .contains("parent: after")
+    );
+    assert_eq!(fs::read(invalid_schema).unwrap(), invalid_schema_bytes);
+}
+
+#[test]
+fn racing_patch_commands_with_one_revision_produce_one_save_and_one_conflict() {
+    let temp = TestDirectory::new();
+    let vault_path = temp.path().join("vault");
+    let data_dir = temp.path().join("app-data");
+    fs::create_dir_all(vault_path.join(".notes-app")).unwrap();
+    let source = "---\nparent: initial\n---\nEntry.\n";
+    let note_path = vault_path.join("Alpha.md");
+    fs::write(&note_path, source).unwrap();
+    let revision = Revision::of(source.as_bytes(), None).hash;
+    let start = std::sync::Arc::new(std::sync::Barrier::new(3));
+
+    let first = {
+        let vault = vault_path.clone();
+        let data = data_dir.clone();
+        let revision = revision.clone();
+        let start = start.clone();
+        std::thread::spawn(move || {
+            start.wait();
+            invoke_patch(&vault, &data, &revision, "[[Beta]]", None)
+        })
+    };
+    let second = {
+        let vault = vault_path.clone();
+        let data = data_dir.clone();
+        let revision = revision.clone();
+        let start = start.clone();
+        std::thread::spawn(move || {
+            start.wait();
+            invoke_patch(&vault, &data, &revision, "[[Gamma]]", None)
+        })
+    };
+    start.wait();
+    let first = first.join().unwrap();
+    let second = second.join().unwrap();
+    let codes = [first.status.code(), second.status.code()];
+
+    let outputs = [&first, &second];
+    let errors = outputs.map(|output| String::from_utf8_lossy(&output.stderr).into_owned());
+    assert_eq!(
+        codes.iter().filter(|code| **code == Some(0)).count(),
+        1,
+        "{codes:?}; stderr: {errors:?}"
+    );
+    assert_eq!(
+        codes.iter().filter(|code| **code == Some(2)).count(),
+        1,
+        "{codes:?}; stderr: {errors:?}"
+    );
+    let saved = fs::read_to_string(&note_path).unwrap();
+    assert!(saved.contains("[[Beta]]") ^ saved.contains("[[Gamma]]"));
+}

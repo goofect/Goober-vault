@@ -4171,6 +4171,7 @@ impl VaultSession {
         if disk.hash != expected_revision {
             return Ok(PropertyPatchOutcome::Conflict { disk });
         }
+        let property_exists = existing.is_some();
         let existing = existing.filter(|value| !value.is_null());
         let predicates = crate::predicates::PredicateRegistry::load(&self.shared.root)
             .map_err(|error| Error::Catalog(error.to_string()))?;
@@ -4204,7 +4205,11 @@ impl VaultSession {
             &disk,
             target,
             key,
-            PropertyPatch::Set(value),
+            if property_exists {
+                PropertyPatch::Set(value)
+            } else {
+                PropertyPatch::Add(value)
+            },
         )?;
         match self.finish_edit(path, &disk, edit)? {
             SaveOutcome::Saved { revision } => Ok(PropertyPatchOutcome::Saved { revision }),
