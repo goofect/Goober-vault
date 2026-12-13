@@ -10296,6 +10296,7 @@ mod tests {
             .unwrap()
         };
 
+        let today = local_today();
         let mut expected = BTreeSet::new();
         for (source, file_id, target_text, block_id, start, end, heading_path) in links {
             let mut properties = BTreeMap::new();
@@ -10371,7 +10372,7 @@ mod tests {
                                     &FormulaData {
                                         entity_id: block_id.clone(),
                                         properties: properties.clone(),
-                                        today: "2026-12-13".into(),
+                                        today: today.clone(),
                                         ..FormulaData::default()
                                     },
                                 )
@@ -11162,12 +11163,12 @@ mod tests {
               "edge":{"inverse":"reverse","transitive":true,"max_depth":3},
               "chain":{"transitive":true,"max_depth":2},
               "represents":{"promote":[{"heading":"Group"}]},
-              "selected":{"promote":[{"where":"property(\"owner\") == \"Alpha\""}]},
+              "selected":{"promote":[{"where":"property(\"owner\") == \"Alpha\" and today() == \"__today__\""}]},
               "similar":{"symmetric":true}
             }"#;
         fs::write(
             vault_dir.path().join(".notes-app/predicates.json"),
-            PREDICATES,
+            PREDICATES.replace("__today__", &local_today()),
         )
         .unwrap();
         fs::write(
