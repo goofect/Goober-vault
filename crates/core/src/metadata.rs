@@ -2275,62 +2275,13 @@ pub fn resolve_effective_properties(
                 .map(|(_, field)| field)
         });
         let storage = field.map(|f| f.storage.as_str()).unwrap_or("markdown");
-        let markdown = candidates
-            .iter()
-            .any(|p| p.origin != PropertyOrigin::Catalog);
-        let app = candidates
-            .iter()
-            .any(|p| p.origin == PropertyOrigin::Catalog);
-        let mixed = markdown && app;
         let scope_candidates = |scope: &Option<String>| {
             candidates
                 .iter()
-                .filter(|p| {
-                    &p.block_id == scope
-                        && (storage == "app" && p.origin == PropertyOrigin::Catalog
-                            || storage != "app" && p.origin != PropertyOrigin::Catalog)
-                })
+                .filter(|p| &p.block_id == scope)
                 .copied()
                 .collect::<Vec<_>>()
         };
-
-        if mixed
-            || (app && field.is_none())
-            || (app && storage != "app")
-            || (markdown && storage == "app")
-        {
-            let message = if app && field.is_none() {
-                format!("App-only property '{spelling}' has no schema storage declaration.")
-            } else {
-                format!("Property '{spelling}' conflicts with its declared storage.")
-            };
-            out.push(EffectiveProperty {
-                key: spelling,
-                value_type: field
-                    .and_then(|f| f.value_type)
-                    .unwrap_or(PropertyType::Text),
-                value: None,
-                source: None,
-                source_block_id: None,
-                origin: if app {
-                    PropertyOrigin::Catalog
-                } else {
-                    PropertyOrigin::Frontmatter
-                },
-                axis: None,
-                inheritance_depth: 0,
-                conflicted: true,
-                diagnostics: vec![MetadataDiagnostic {
-                    code: "storage_conflict".into(),
-                    message,
-                    block_id: None,
-                    span: None,
-                    source: None,
-                    severity: None,
-                }],
-            });
-            continue;
-        }
 
         let strategy = field
             .map(|field| field.merge.as_str())
@@ -2341,10 +2292,22 @@ pub fn resolve_effective_properties(
         let mut cleared = false;
         let combining = matches!(strategy, "union" | "intersect" | "min" | "max");
         let mut skipped: Option<(&ExtractedProperty, u32)> = None;
+        let mut misstored = false;
         for (scope, depth) in &scopes {
             let found = scope_candidates(scope);
             if found.is_empty() {
                 continue;
+            }
+            // A value in the undeclared store, alone or beside the declared one, conflicts
+            // at this scope only (D32).
+            if let Some(&wrong) = found
+                .iter()
+                .find(|p| (p.origin == PropertyOrigin::Catalog) != (storage == "app"))
+            {
+                let app = found.iter().find(|p| p.origin == PropertyOrigin::Catalog);
+                chosen = Some((app.copied().unwrap_or(wrong), *depth, true));
+                misstored = true;
+                break;
             }
             if found.len() > 1 || found.iter().any(|p| p.conflicted) {
                 // A conflicted scope contributes nothing to a combining mode (D103).
@@ -2449,7 +2412,21 @@ pub fn resolve_effective_properties(
         } else {
             Some(property.value.clone())
         };
-        let diagnostics = if conflicted {
+        let diagnostics = if misstored {
+            let app_only = property.origin == PropertyOrigin::Catalog && field.is_none();
+            vec![MetadataDiagnostic {
+                code: "storage_conflict".into(),
+                message: if app_only {
+                    format!("App-only property '{spelling}' has no schema storage declaration.")
+                } else {
+                    format!("Property '{spelling}' conflicts with its declared storage.")
+                },
+                block_id: property.block_id.clone(),
+                span: property.value_span.clone(),
+                source: None,
+                severity: None,
+            }]
+        } else if conflicted {
             vec![MetadataDiagnostic {
                 code: if blocked {
                     "property_merge_conflict".into()
@@ -6585,6 +6562,47 @@ mod tests {
         assert_eq!(effective[0].value, Some(serde_json::json!(["root"])));
         assert!(!effective[0].conflicted);
         assert_eq!(effective[0].diagnostics[0].code, "property_conflict");
+    }
+
+    #[test]
+    fn a_store_conflict_belongs_to_the_scope_that_holds_it() {
+        let parents = HashMap::from([("child".to_string(), None)]);
+        let schema = schema_with_field(
+            "field",
+            serde_json::json!({"type":"string","x-notes":{"storage":"app"}}),
+        );
+        let root = ExtractedProperty {
+            origin: PropertyOrigin::Catalog,
+            ..extracted(None, "field", Value::from("app"), PropertyType::Text)
+        };
+        let child = extracted(
+            Some("child"),
+            "field",
+            Value::from("note"),
+            PropertyType::Text,
+        );
+        let properties = [root.clone(), child];
+
+        let file = resolve_effective_properties(None, &parents, &properties, &schema);
+        assert_eq!(file[0].value, Some(Value::from("app")));
+        assert!(!file[0].conflicted);
+
+        let block = resolve_effective_properties(Some("child"), &parents, &properties, &schema);
+        assert!(block[0].conflicted);
+        assert_eq!(block[0].source_block_id.as_deref(), Some("child"));
+        assert_eq!(block[0].diagnostics[0].code, "storage_conflict");
+
+        // A nearer clean value wins over a conflicted parent.
+        let properties = [
+            extracted(None, "field", Value::from("note"), PropertyType::Text),
+            ExtractedProperty {
+                block_id: Some("child".into()),
+                ..root
+            },
+        ];
+        let block = resolve_effective_properties(Some("child"), &parents, &properties, &schema);
+        assert_eq!(block[0].value, Some(Value::from("app")));
+        assert!(!block[0].conflicted);
     }
 
     #[test]
