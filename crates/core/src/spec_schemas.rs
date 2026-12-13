@@ -289,6 +289,10 @@ fn schemas_reject_the_shapes_the_parsers_reject() {
         ),
         (
             "keymap",
+            serde_json::json!([{ "key": "Mod-p", "command": "-" }]),
+        ),
+        (
+            "keymap",
             serde_json::json!([{ "key": "Mod-p", "command": "palette.open", "when": "" }]),
         ),
         (

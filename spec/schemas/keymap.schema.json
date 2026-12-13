@@ -18,8 +18,10 @@
         "description": "Modifiers mod, shift, alt, then one key, joined by hyphens. No '+'."
       },
       "command": {
-        "type": "string",
-        "minLength": 1
+        "type": ["string", "null"],
+        "minLength": 1,
+        "not": { "const": "-" },
+        "description": "A command ID. null unbinds every built-in default on the key; \"-<id>\" unbinds that command's."
       },
       "when": {
         "type": "string",

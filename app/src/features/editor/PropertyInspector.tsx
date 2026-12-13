@@ -30,6 +30,7 @@ type DirectInspectorRow = {
   field: PropertyInspectorData["fields"][number];
   value?: EffectiveProperty;
   slot: boolean;
+  readonly?: boolean;
 };
 type TransitionListItem = { draftKey: string; originalIndex: number | null; value: unknown };
 type TransitionListDraft = { items: TransitionListItem[]; confirmed: boolean; adding: boolean; nextId: number };
@@ -46,6 +47,23 @@ function directAt(property: EffectiveProperty, target: PropertyTarget): boolean 
   return target.scope === "file"
     ? property.source_block_id === null
     : property.source_block_id === target.block_id;
+}
+
+/** The control description for a key that no schema declares (D43). */
+function untypedField(property: EffectiveProperty): PropertyInspectorData["fields"][number] {
+  return {
+    key: property.key,
+    value_type: property.value_type,
+    enum_values: [],
+    minimum: null,
+    maximum: null,
+    storage: "markdown",
+    placement: null,
+    widget: null,
+    required: false,
+    prompt: false,
+    computed: false,
+  };
 }
 
 function sourceLabel(property: EffectiveProperty, data: PropertyInspectorData): string {
@@ -262,11 +280,30 @@ export function PropertyInspector(props: Props) {
     );
   };
 
+  const localValue = (snapshot: PropertyInspectorData, key: string) =>
+    snapshot.local?.find((property) => property.key === key);
+  const combined = (snapshot: PropertyInspectorData, property: EffectiveProperty) => {
+    const local = localValue(snapshot, property.key);
+    return local !== undefined && JSON.stringify(local.value) !== JSON.stringify(property.value);
+  };
   const directRows = () => {
     const snapshot = data();
     if (!snapshot) return [];
+    const declared = new Set(snapshot.fields.map((field) => field.key));
+    const untyped = snapshot.properties
+      .filter((property) => !declared.has(property.key) && directAt(property, snapshot.target))
+      .map<DirectInspectorRow>((value) => ({
+        field: untypedField(value),
+        value,
+        slot: false,
+        // App values need a declaration, and a text box would flatten a map or a conflict.
+        readonly: value.origin === "catalog" || value.conflicted
+          || (value.value !== null && typeof value.value === "object" && !Array.isArray(value.value)),
+      }));
     return snapshot.fields.flatMap<DirectInspectorRow>((field) => {
-      const value = snapshot.properties.find((property) => property.key === field.key);
+      // A combining field is edited against this scope's own value, never the combined one.
+      const value = localValue(snapshot, field.key)
+        ?? snapshot.properties.find((property) => property.key === field.key);
       if (value && directAt(value, snapshot.target)) return [{ field, value, slot: false }];
       const placementFits = !(snapshot.target.scope === "block" && field.placement === "frontmatter")
         && !(snapshot.target.scope === "file" && field.placement === "inline");
@@ -276,7 +313,7 @@ export function PropertyInspector(props: Props) {
         return [{ field, value: undefined, slot: true }];
       }
       return [];
-    });
+    }).concat(untyped);
   };
   const availableTransitions = (snapshot: PropertyInspectorData) => {
     if (snapshot.target.scope !== "file") return [];
@@ -606,7 +643,7 @@ export function PropertyInspector(props: Props) {
   const indirectRows = () => {
     const snapshot = data();
     if (!snapshot) return [];
-    return snapshot.properties.filter((property) => !directAt(property, snapshot.target));
+    return snapshot.properties.filter((property) => !directAt(property, snapshot.target) || combined(snapshot, property));
   };
   const ruleFailures = () => {
     const snapshot = data();
@@ -619,6 +656,7 @@ export function PropertyInspector(props: Props) {
     const snapshot = data();
     if (!snapshot) return [];
     return snapshot.fields.filter((field) => {
+      if (localValue(snapshot, field.key)) return false;
       const value = snapshot.properties.find((property) => property.key === field.key);
       return !value || !directAt(value, snapshot.target);
     });
@@ -880,7 +918,7 @@ export function PropertyInspector(props: Props) {
     await writeField(field, undefined, initial, snapshot.target, snapshot.revision);
   }
 
-  async function transferField(field: PropertyInspectorData["fields"][number]) {
+  async function transferField(field: PropertyInspectorData["fields"][number], from: "app" | "markdown") {
     const snapshot = data();
     if (!snapshot || props.disabled() || busy()) return;
     const entity = targetId(snapshot.target) ?? props.path;
@@ -893,16 +931,16 @@ export function PropertyInspector(props: Props) {
           source_path: props.path,
           source_revision: snapshot.revision,
           source_target: snapshot.target,
-          source_storage: field.storage === "app" ? "app" : "markdown",
-          source_app_revision: field.storage === "app" ? state.heads : null,
+          source_storage: from,
+          source_app_revision: from === "app" ? state.heads : null,
           destination_path: props.path,
           destination_revision: snapshot.revision,
           destination_target: snapshot.target,
-          destination_storage: field.storage === "app" ? "markdown" : "app",
-          destination_app_revision: field.storage === "app" ? null : state.heads,
+          destination_storage: from === "app" ? "markdown" : "app",
+          destination_app_revision: from === "app" ? null : state.heads,
           key: field.key,
         })
-        : field.storage === "app"
+        : from === "app"
           ? await host.propertyPromote(props.path, snapshot.revision, snapshot.target, field.key, state.heads)
           : await host.propertyDemote(props.path, snapshot.revision, snapshot.target, field.key, state.heads);
       if (outcome.outcome === "conflict") setMessage("The note changed on disk. Reload it before moving this property.");
@@ -918,19 +956,7 @@ export function PropertyInspector(props: Props) {
     if (!snapshot || property.value === null || property.conflicted || property.origin === "default") return;
     const field = snapshot.fields.find((item) => item.key === property.key);
     if (field || property.origin === "catalog") return field;
-    return {
-      key: property.key,
-      value_type: property.value_type,
-      enum_values: [],
-      minimum: null,
-      maximum: null,
-      storage: "markdown",
-      placement: null,
-      widget: null,
-      required: false,
-      prompt: false,
-      computed: false,
-    };
+    return untypedField(property);
   }
 
   function commitSlot(
@@ -1352,16 +1378,16 @@ export function PropertyInspector(props: Props) {
               >Fill in properties</button>
             </Show>
             <div class="property-inspector-list">
-              <For each={directRows()}>{({ field, value, slot }) => (
+              <For each={directRows()}>{({ field, value, slot, readonly }) => (
                 <div class="property-inspector-row" data-origin={value?.origin ?? (slot ? "empty" : undefined)}>
                   <span class="property-inspector-key">{field.key}</span>
-                  {control(field, value, slot)}
+                  {readonly ? <span class="property-inspector-value">{textValue(value?.value)}</span> : control(field, value, slot)}
                   <span class="property-inspector-source">{value?.origin === "catalog" ? "App" : slot ? "Empty" : "Direct"}</span>
                   <Show when={!slot && field.storage === "app" && value?.origin === "catalog"}>
-                    <button class="property-inspector-transfer" disabled={props.disabled() || busy()} onClick={() => void transferField(field)}>Promote to note</button>
+                    <button class="property-inspector-transfer" disabled={props.disabled() || busy()} onClick={() => void transferField(field, "app")}>Promote to note</button>
                   </Show>
-                  <Show when={!slot && field.storage === "markdown" && value?.origin !== "catalog"}>
-                    <button class="property-inspector-transfer" disabled={props.disabled() || busy()} onClick={() => void transferField(field)}>Demote to app</button>
+                  <Show when={!slot && field.storage === "app" && value?.origin !== "catalog"}>
+                    <button class="property-inspector-transfer" disabled={props.disabled() || busy()} onClick={() => void transferField(field, "markdown")}>Demote to app</button>
                   </Show>
                 </div>
               )}</For>
@@ -1420,10 +1446,10 @@ export function PropertyInspector(props: Props) {
                     <span class="property-inspector-key">{property.key}</span>
                     <span class="property-inspector-value">{textValue(property.value)}</span>
                     <span class="property-inspector-source">
-                      {sourceLabel(property, snapshot())}
+                      {combined(snapshot(), property) ? "Combined" : sourceLabel(property, snapshot())}
                       {property.inheritance_depth > 0 && ` · depth ${property.inheritance_depth}`}
                     </span>
-                    <Show when={overrideField(property)}>
+                    <Show when={!localValue(snapshot(), property.key) && overrideField(property)}>
                       {(field) => (
                         <button
                           class="property-inspector-transfer"

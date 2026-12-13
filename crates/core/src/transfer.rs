@@ -275,9 +275,9 @@ fn destination_dir(source_root: &Path, path: &Path, must_be_new: bool) -> Result
         }
         Err(error) => return Err(io_error(path, error)),
     };
-    if candidate == source_root || candidate.starts_with(source_root) {
+    if candidate.starts_with(source_root) || source_root.starts_with(&candidate) {
         return Err(Error::Transfer(
-            "the destination cannot be inside the source vault".into(),
+            "the destination cannot be inside the source vault or contain it".into(),
         ));
     }
     Ok(candidate)
@@ -521,6 +521,8 @@ fn selected_backup_path(path: &str, options: BackupOptions) -> bool {
         match top {
             // The vault identity always goes with a backup (D67).
             crate::identity::VAULT_FILE => true,
+            // Part of `.notes-app/`, with no option of its own to turn it off (§4.6).
+            "extensions" => true,
             "schemas" | "predicates.json" | "tasks.json" => options.data_model,
             "catalog" => options.catalog,
             "themes" | "rules" => options.themes_and_rules,
@@ -896,6 +898,19 @@ mod tests {
     }
 
     #[test]
+    fn a_destination_that_contains_the_source_vault_is_refused() {
+        let parent = tempfile::tempdir().unwrap();
+        let source = parent.path().join("Alpha");
+        // A folder named like the vault maps a copy from the parent back into the vault.
+        fs::create_dir_all(source.join("Alpha")).unwrap();
+        fs::write(source.join("Alpha/entry.md"), "x").unwrap();
+        let before = snapshot(&source);
+        assert!(import_vault(&source, parent.path()).is_err());
+        assert!(export_obsidian(&source, parent.path()).is_err());
+        assert_eq!(snapshot(&source), before);
+    }
+
+    #[test]
     fn a_name_that_differs_only_by_case_is_a_collision_and_nothing_is_overwritten() {
         let source = tempfile::tempdir().unwrap();
         fs::create_dir(source.path().join("notes")).unwrap();
@@ -1131,6 +1146,7 @@ mod tests {
             "contexts/a.json",
             "materializations/a.json",
             "yrs/a.log",
+            "extensions/a/manifest.json",
         ] {
             let full = vault.path().join(".notes-app").join(path);
             fs::create_dir_all(full.parent().unwrap()).unwrap();
@@ -1143,7 +1159,7 @@ mod tests {
             BackupOptions::default(),
         )
         .unwrap();
-        assert_eq!(report.files.len(), 13);
+        assert_eq!(report.files.len(), 14);
     }
 
     #[test]

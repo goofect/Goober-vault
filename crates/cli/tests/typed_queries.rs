@@ -154,3 +154,17 @@ fn typed_query_cli_filters_orders_and_supports_parallel_read_only_formats() {
 
     assert_eq!(fs::read(&index_path).unwrap(), index_before);
 }
+
+#[test]
+fn bad_arguments_exit_1_and_help_exits_0() {
+    let run = |argument: &str| {
+        Command::new(env!("CARGO_BIN_EXE_notes-cli"))
+            .arg(argument)
+            .output()
+            .unwrap()
+    };
+    // 2 is reserved for revision conflicts and partial migrations.
+    assert_eq!(run("no-such-command").status.code(), Some(1));
+    assert_eq!(run("--help").status.code(), Some(0));
+    assert_eq!(run("--version").status.code(), Some(0));
+}

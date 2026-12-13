@@ -5,6 +5,7 @@
 @layer shell {
   .workspace-shell { @apply grid h-full; }
   .workspace-main { @apply min-h-0 min-w-0 overflow-hidden; grid-area: main; }
+  .workspace-main[data-fallback] .dv-tab .dv-default-tab-action { display: none; }
   .workspace-dock { @apply relative flex min-h-0 min-w-0 overflow-hidden border-line bg-bg; }
   .workspace-dock-left, .workspace-dock-right { flex-direction: row; }
   .workspace-dock-top, .workspace-dock-bottom { flex-direction: column; }

@@ -23,7 +23,8 @@ pub struct KeymapBinding {
     /// The canonical chord used for matching, with modifiers in stable order.
     pub chord: String,
     /// The command ID is opaque to core; the UI resolves it against its registry.
-    pub command: String,
+    /// `null` unbinds every built-in default on the chord, `-<id>` only that command's.
+    pub command: Option<String>,
     /// Retained for the UI to evaluate against focus and panel context.
     pub when: Option<String>,
 }
@@ -163,7 +164,8 @@ impl KeymapFile {
                     continue;
                 }
             };
-            if !seen.insert((chord.clone(), when.clone())) {
+            let unbinds = command.as_deref().is_none_or(|id| id.starts_with('-'));
+            if !unbinds && !seen.insert((chord.clone(), when.clone())) {
                 result.diagnostics.push(KeymapDiagnostic {
                     path,
                     code: "keymap_chord_conflict".into(),
@@ -193,7 +195,9 @@ fn file_diagnostic(code: &str, message: &str) -> KeymapFile {
     }
 }
 
-fn binding_value(value: Value) -> Result<(String, String, Option<String>), String> {
+type BindingValue = (String, Option<String>, Option<String>);
+
+fn binding_value(value: Value) -> Result<BindingValue, String> {
     let Value::Object(object) = value else {
         return Err("A keymap array entry must be an object.".into());
     };
@@ -201,17 +205,17 @@ fn binding_value(value: Value) -> Result<(String, String, Option<String>), Strin
         .get("key")
         .and_then(Value::as_str)
         .ok_or_else(|| "A binding needs a string key chord.".to_string())?;
-    let command = object
-        .get("command")
-        .and_then(Value::as_str)
-        .filter(|command| !command.trim().is_empty())
-        .ok_or_else(|| "A binding needs a non-empty command ID.".to_string())?;
+    let command = match object.get("command") {
+        Some(Value::Null) => None,
+        Some(Value::String(id)) if !matches!(id.trim(), "" | "-") => Some(id.clone()),
+        _ => return Err("A binding needs a command ID, or null to unbind.".into()),
+    };
     let when = match object.get("when") {
         None => None,
         Some(Value::String(when)) => Some(when.clone()),
         Some(_) => return Err("A binding when condition must be a string.".into()),
     };
-    Ok((key.to_string(), command.to_string(), when))
+    Ok((key.to_string(), command, when))
 }
 
 fn normalize_chord(chord: &str) -> Result<String, String> {
@@ -545,14 +549,41 @@ mod tests {
             vec![
                 KeymapBinding {
                     chord: "mod+p".into(),
-                    command: "command-a".into(),
+                    command: Some("command-a".into()),
                     when: None,
                 },
                 KeymapBinding {
                     chord: "mod+enter".into(),
-                    command: "command-b".into(),
+                    command: Some("command-b".into()),
                     when: Some("panel == 'editor'".into()),
                 },
+            ]
+        );
+    }
+
+    #[test]
+    fn null_and_minus_commands_are_unbindings_that_never_conflict() {
+        let keymap = KeymapFile::parse(
+            br#"[{"key":"Mod-p","command":null},{"key":"Mod-p","command":"-command-a"},{"key":"Mod-p","command":"command-b"},{"key":"Mod-b","command":"-"},{"key":"Mod-c"}]"#,
+        );
+
+        assert_eq!(
+            keymap
+                .bindings
+                .iter()
+                .map(|binding| binding.command.as_deref())
+                .collect::<Vec<_>>(),
+            [None, Some("-command-a"), Some("command-b")]
+        );
+        assert_eq!(
+            keymap
+                .diagnostics
+                .iter()
+                .map(|diagnostic| (diagnostic.path.as_str(), diagnostic.code.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("/3", "keymap_binding_invalid"),
+                ("/4", "keymap_binding_invalid")
             ]
         );
     }
@@ -614,7 +645,7 @@ mod tests {
         );
 
         assert_eq!(keymap.bindings.len(), 1);
-        assert_eq!(keymap.bindings[0].command, "command-b");
+        assert_eq!(keymap.bindings[0].command.as_deref(), Some("command-b"));
         assert_eq!(keymap.diagnostics[0].code, "keymap_when_invalid");
     }
 
@@ -678,7 +709,7 @@ mod tests {
         .unwrap();
         let loaded = KeymapFile::load(root.path());
         assert_eq!(loaded.bindings.len(), 1);
-        assert_eq!(loaded.bindings[0].command, "command-a");
+        assert_eq!(loaded.bindings[0].command.as_deref(), Some("command-a"));
         assert!(loaded.diagnostics.is_empty());
     }
 

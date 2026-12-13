@@ -1,10 +1,11 @@
 import { For, onCleanup, onMount, Show } from "solid-js";
 import { cursorPosition, parkedPaths } from "../editor";
+import { unknownCommandDiagnostics } from "../../commands";
 import { CatalogStatus } from "../catalog";
 import { UndoIcon } from "../icons";
 import { lastRename, undoRename } from "../file-tree/actions";
 import { backupAndRecreateVaultIdentity, chooseDataFolder, openUnsaved, refreshMetrics, refreshReadOnly, setState, state } from "../../state/vault";
-import type { Diagnostic, KeymapDiagnostic } from "../../host";
+import type { Diagnostic, KeymapDiagnostic, LayoutDiagnostic, LayoutRegistry } from "../../host";
 import { ActiveLayoutSelect } from "../workspace/ActiveLayoutSelect";
 
 const ms = (n: number) => `${n < 10 ? n.toFixed(1) : Math.round(n)} ms`;
@@ -34,12 +35,43 @@ export function keymapDiagnosticsSummary(diagnostics: readonly KeymapDiagnostic[
   return `${diagnostics.length} keymap ${diagnostics.length === 1 ? "diagnostic" : "diagnostics"}`;
 }
 
+/** Unreadable layout files, then the problems inside the layouts that did load. */
+export function layoutDiagnostics(registry: LayoutRegistry | null): LayoutDiagnostic[] {
+  if (!registry) return [];
+  return [
+    ...registry.diagnostics,
+    ...registry.layouts.flatMap((layout) => layout.diagnostics.map((issue) => ({
+      ...issue,
+      path: `.notes-app/layouts/${layout.spec.id}.json${issue.path}`,
+    }))),
+  ];
+}
+
+function FileDiagnostics(props: { summary: string; source: string; issues: readonly KeymapDiagnostic[] }) {
+  return (
+    <details class="status-diagnostics">
+      <summary>{props.summary}</summary>
+      <ul class="diagnostic-list">
+        <For each={props.issues}>
+          {(issue) => (
+            <li>
+              <strong>{issue.path || props.source}</strong>
+              <span>{issue.message}</span>
+            </li>
+          )}
+        </For>
+      </ul>
+    </details>
+  );
+}
+
 export function identityRecoveryIssue(readOnly: boolean, diagnostics: readonly Diagnostic[]): Diagnostic | null {
   return readOnly ? diagnostics.find((issue) => issue.kind === "invalid_vault_identity") ?? null : null;
 }
 
 export function StatusBar() {
   const identityIssue = () => identityRecoveryIssue(state.readOnly, state.diagnostics);
+  const keymapIssues = () => [...(state.keymapFile?.diagnostics ?? []), ...unknownCommandDiagnostics()];
 
   onMount(() => {
     void refreshMetrics();
@@ -80,20 +112,17 @@ export function StatusBar() {
       </Show>
       <Show when={state.error}>{(e) => <span class="status-error">{e()}</span>}</Show>
       <Show when={!state.error && state.notice}>{(n) => <span>{n()}</span>}</Show>
-      <Show when={(state.keymapFile?.diagnostics.length ?? 0) > 0}>
-        <details class="status-diagnostics">
-          <summary>{keymapDiagnosticsSummary(state.keymapFile!.diagnostics)}</summary>
-          <ul class="diagnostic-list">
-            <For each={state.keymapFile!.diagnostics}>
-              {(issue) => (
-                <li>
-                  <strong>{issue.path || "Keymap"}</strong>
-                  <span>{issue.message}</span>
-                </li>
-              )}
-            </For>
-          </ul>
-        </details>
+      <Show when={keymapIssues().length}>
+        <FileDiagnostics summary={keymapDiagnosticsSummary(keymapIssues())} source="Keymap" issues={keymapIssues()} />
+      </Show>
+      <Show when={layoutDiagnostics(state.layoutRegistry).length}>
+        {(count) => (
+          <FileDiagnostics
+            summary={`${count()} layout ${count() === 1 ? "diagnostic" : "diagnostics"}`}
+            source="Layouts"
+            issues={layoutDiagnostics(state.layoutRegistry)}
+          />
+        )}
       </Show>
       <Show when={lastRename()}>
         <button class="link-button" onClick={() => void undoRename()}>
