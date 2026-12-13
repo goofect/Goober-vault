@@ -395,11 +395,12 @@ export class EditorSession {
 
   /** Reads all three versions without changing the session or its buffers. */
   async conflictSnapshot(): Promise<ConflictSnapshot> {
-    if (!this.baseSource || !this.base || this.status().kind !== "conflict") {
+    if (this.baseSource === null || !this.base || this.status().kind !== "conflict") {
       throw new Error("There is no open note conflict to compare.");
     }
     const generation = this.editGen;
-    const base = editorTextOf(this.baseSource);
+    // A restored draft has no known ancestor: an empty base makes the person choose.
+    const base = this.restored ? "" : editorTextOf(this.baseSource);
     const draft = this.text;
     const doc = await this.backend.read(this.path());
     if (doc.lossy) throw new Error("The file on disk is not valid UTF-8 and cannot be compared safely.");
