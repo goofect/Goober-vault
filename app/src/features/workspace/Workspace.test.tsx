@@ -340,6 +340,34 @@ describe("fallback workspace", () => {
     ]);
   });
 
+  it("keeps the fallback available when every declared layout is invalid", () => {
+    setState({
+      layoutRegistry: {
+        layouts: [],
+        diagnostics: [{
+          path: ".notes-app/layouts/item.json",
+          code: "layout_file_invalid",
+          message: "The layout is invalid.",
+        }],
+      },
+      activeLayoutId: null,
+    });
+    mount(1000, 600);
+
+    expect([...root.querySelectorAll('[role="region"]')].map((region) => region.getAttribute("aria-label"))).toEqual([
+      "Dock left",
+      "Editor",
+      "Dock right",
+    ]);
+    expect(dock.api.addPanel).toHaveBeenCalledWith(expect.objectContaining({
+      id: "fallback-note",
+      component: "note",
+    }));
+    expect(projectedDockPanel("left", "fallback-file-tree")).toBeDefined();
+    expect(projectedDockPanel("right", "fallback-record")).toBeDefined();
+    expect(state.layoutRegistry?.diagnostics[0]?.path).toBe(".notes-app/layouts/item.json");
+  });
+
   it("keeps fallback dock panels reachable while either dock is folded", () => {
     setState({ layoutRegistry: { layouts: [], diagnostics: [] }, activeLayoutId: null });
     mount(1000, 600);
@@ -402,6 +430,9 @@ describe("fallback workspace", () => {
     const seen = areas.map((area) => {
       const tab = document.createElement("div");
       tab.className = "dv-tab";
+      const closeAction = document.createElement("div");
+      closeAction.className = "dv-default-tab-action";
+      tab.append(closeAction);
       area.append(tab);
       const listener = vi.fn();
       tab.addEventListener("keydown", listener);
@@ -410,6 +441,7 @@ describe("fallback workspace", () => {
       press("Backspace");
       return { listener, press };
     });
+    expect(shell.querySelectorAll(".dv-tab .dv-default-tab-action")).toHaveLength(3);
     expect(seen.every(({ listener }) => listener.mock.calls.length === 0)).toBe(true);
     seen[0]!.press("ArrowRight");
     expect(seen[0]!.listener).toHaveBeenCalledOnce();
