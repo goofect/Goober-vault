@@ -233,6 +233,51 @@ describe("mounted live mirrors", () => {
     }
   });
 
+  it("mirrors a block of the same note and stops only when that block recurs", async () => {
+    vi.stubGlobal("IntersectionObserver", ImmediateIntersectionObserver);
+    const source = "![[#^one]]\n\nsee ![[#^one]] ^one\n";
+    const block = "see ![[#^one]] ^one";
+    const { backend } = makeBackend({ "Self.md": source });
+    liveHost.liveOpen.mockImplementation(async (_key, _path, revision) => ({
+      revision,
+      blocks: [{
+        ordinal: 1, kind: "paragraph", parent: null, from: source.indexOf(block), to: source.indexOf(block) + block.length,
+        anchor: "one", heading_path: null, heading_level: null, section_to: null, task_status: null,
+      }],
+    }));
+    const embed = async (): Promise<EmbedContent> => ({ path: "Self.md", html: "<p>see</p>", line: null, anchor: "one" });
+    const root = document.createElement("div");
+    document.body.append(root);
+    const view = new EditorView({
+      parent: root,
+      state: EditorState.create({
+        doc: "![[#^one]]\n",
+        extensions: noteEditorExtensions({
+          onEdit: () => {},
+          undo: () => false,
+          redo: () => false,
+          onSave: () => {},
+          onBlur: () => {},
+          onFollowLink: () => {},
+          embed,
+          ancestorPaths: () => new Set(["Self.md"]),
+          mountMirror: (content, container, ancestors) => mountLiveMirror({
+            content, container, ancestors, vaultKey: "vault-self", scope: "/vault-self", backend, embed,
+          }),
+        }),
+      }),
+    });
+
+    try {
+      await vi.waitFor(() => expect(root.querySelector(".cm-lp-embed-live .cm-editor")).not.toBeNull());
+      await vi.waitFor(() => expect(root.querySelector(".cm-lp-embed-live .cm-lp-embed-static")?.textContent).toBe("Embed cycle stopped."));
+      expect(root.querySelectorAll(".cm-editor")).toHaveLength(2);
+    } finally {
+      view.destroy();
+      root.remove();
+    }
+  });
+
   it("keeps ten live views of one anchored block in sync and saves one source file", async () => {
     const { backend, files, saves } = makeBackend({ "Target.md": "- [ ] shared task ^shared\n\noutside\n" });
     liveHost.liveOpen.mockImplementation(async (key, path, revision, source) => {
