@@ -52,9 +52,9 @@ export interface PreviewHooks {
   /** The vault's task status map (D15); the core's fallback until it is known. */
   taskStatuses?(): readonly TaskStatusDefinition[] | undefined;
   /** A property's type from the vault's Obsidian settings (`multitext`, `date`…). */
-  /** Draws a fenced `view` block (6.3) into `container`; `ordinal` counts this editor
-   *  slice's `view` fences from 0. `changed` asks the editor to measure again. */
-  viewBlock?(ordinal: number, body: string, container: HTMLElement, changed: () => void): () => void;
+  /** Draws a fenced `view` block (6.3) into `container`; `from` follows its widget as edits
+   *  map it. `changed` asks the editor to measure again. Returns a disposer. */
+  viewBlock?(from: () => number, body: string, container: HTMLElement, changed: () => void): () => void;
   /** Draws a fenced `view` block read-only from the saved file of `path`, by the source
    *  line where its fence opens, with at most `rowLimit` rows (D99). Returns a disposer. */
   staticViewBlock?(path: string, line: number, body: string, container: HTMLElement, rowLimit: number): () => void;

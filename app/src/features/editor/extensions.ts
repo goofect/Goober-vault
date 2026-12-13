@@ -65,7 +65,7 @@ export interface EditorHooks {
   sanitize?: Sanitize;
   taskStatuses?: PreviewHooks["taskStatuses"];
   /** Draws a fenced `view` block (6.3); see `PreviewHooks.viewBlock`. */
-  viewBlock?(ordinal: number, body: string, container: HTMLElement, changed: () => void): () => void;
+  viewBlock?(from: () => number, body: string, container: HTMLElement, changed: () => void): () => void;
   /** Draws a fenced `view` block read-only from a saved file; see `PreviewHooks`. */
   staticViewBlock?(path: string, line: number, body: string, container: HTMLElement, rowLimit: number): () => void;
 }
