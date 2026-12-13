@@ -2,28 +2,35 @@ name: checks
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
+
+# A newer push to a pull request makes the older run useless.
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
-  checks:
+  rust:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: wasm32-unknown-unknown
           components: clippy, rustfmt
 
-      - uses: actions/setup-node@v7
+      # Caches are written on main only; pull requests restore them.
+      - uses: Swatinem/rust-cache@v2
         with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: app/package-lock.json
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Rust format
+        run: cargo fmt --all -- --check
 
       - name: Install Tauri Linux dependencies
         run: |
@@ -39,6 +46,35 @@ jobs:
             librsvg2-dev \
             wget
 
+      - name: Rust tests and bindings
+        run: node tools/work.mjs check --only 'rust tests'
+
+      - name: Clippy
+        run: node tools/work.mjs check --only clippy
+
+  ui:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      # Also keeps ~/.cargo/bin, so wasm-bindgen is installed once.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            app/wasm/comrak -> target
+            app/wasm/comrak -> ../../target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
       - name: Install wasm-bindgen-cli
         run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
 
@@ -46,11 +82,22 @@ jobs:
         working-directory: app
         run: npm ci
 
-      - name: Rust format
-        run: cargo fmt --all -- --check
+      - name: Typecheck
+        run: node tools/work.mjs check --only typecheck
 
-      - name: Rust, frontend, bindings, WASM, and bundle checks
-        run: node tools/work.mjs check --budget
+      - name: UI and WASM tests
+        run: node tools/work.mjs check --only 'ui tests'
+
+      - name: Bundle budget
+        run: node tools/work.mjs check --budget --only budget
+
+  # The required status check; it passes only when both halves did.
+  checks:
+    needs: [rust, ui]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - run: test "${{ needs.rust.result }}" = success && test "${{ needs.ui.result }}" = success
 
   windows-storage:
     runs-on: windows-latest
@@ -58,6 +105,10 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Exercise Windows filesystem and attribute checks
         run: cargo test -p notes-core storage::tests
