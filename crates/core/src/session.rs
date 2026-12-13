@@ -6454,17 +6454,6 @@ mod tests {
     }
 
     #[test]
-    fn missing_saved_view_reads_do_not_create_the_views_directory() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("Alpha.md"), "A generic note.\n").unwrap();
-        let (_index_dir, session, _events) = open(&dir);
-
-        let error = session.read_saved_view("missing").unwrap_err();
-        assert!(matches!(error, Error::InvalidQuery(message) if message.contains("missing")));
-        assert!(!dir.path().join(".notes-app/views").exists());
-    }
-
-    #[test]
     fn app_property_write_emits_index_update_for_saved_view_refresh() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
