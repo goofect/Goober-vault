@@ -157,6 +157,8 @@ export class EditorSession {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
   private sourceLineSeparator = "\n";
+  /** A restored draft not yet resolved: only an explicit choice may write it. */
+  private restored = false;
   private cliPatchPending = false;
   private noteEntityId: string | null = null;
   private noteIdentityRegistrar: ((id: string) => boolean) | null = null;
@@ -288,6 +290,11 @@ export class EditorSession {
     if (!this.base || !this.dirty || kind === "loading" || kind === "read_only" || kind === "conflict") {
       return Promise.resolve();
     }
+    // An error may have replaced the conflict; the draft still needs a choice.
+    if (this.restored) {
+      this.conflict("changed_on_disk", this.base);
+      return Promise.resolve();
+    }
     return this.runSave(this.base);
   }
 
@@ -333,7 +340,13 @@ export class EditorSession {
       const st = await this.backend.check(this.path(), this.base);
       if (st.state === "changed") await this.diskChanged(st.disk);
       else if (st.state === "missing") this.conflict("removed", null);
-      else if (this.status().kind === "conflict") this.setStatus({ kind: this.dirty ? "dirty" : "clean" });
+      else {
+        // The file is back as it was. Any other conflict stays until the person chooses.
+        const status = this.status();
+        if (status.kind !== "conflict" || status.reason !== "removed") return;
+        if (this.restored) this.conflict("changed_on_disk", this.base);
+        else this.setStatus({ kind: this.dirty ? "dirty" : "clean" });
+      }
     } catch (e) {
       this.fail(e);
     }
@@ -419,6 +432,7 @@ export class EditorSession {
     const edit = oneEditorEdit(diskText, mergedText);
     this.base = doc.revision;
     this.baseSource = doc.text;
+    this.restored = false;
     this.pendingEdits = [];
     this.untrackedEditGen = 0;
     this.sourceLineSeparator = lineSeparatorOf(doc.text);
@@ -508,7 +522,8 @@ export class EditorSession {
   restore(mine: string): boolean {
     const kind = this.status().kind;
     if (kind === "loading" || kind === "read_only") return false;
-    if (kind !== "conflict" && mine === this.text) return true;
+    if (kind !== "conflict" && (mine === this.text || mine === this.baseSource)) return true;
+    this.restored = true;
     this.baseSource = mine;
     this.pendingEdits = [];
     this.untrackedEditGen = 0;
@@ -532,6 +547,7 @@ export class EditorSession {
   ): void {
     const readOnly: ReadOnlyReason | null = !utf8 ? "not_utf8" : vaultReadOnly ? "vault_read_only" : null;
     this.baseSource = text;
+    this.restored = false;
     this.pendingEdits = [];
     this.untrackedEditGen = 0;
     this.sourceLineSeparator = lineSeparatorOf(text);
@@ -589,6 +605,7 @@ export class EditorSession {
         if (r.outcome === "saved") {
           this.base = r.revision;
           this.baseSource = exactSource;
+          this.restored = false;
           this.pendingEdits.splice(0, batchCount);
           if (untrackedAtSnapshot && this.untrackedEditGen <= gen) this.untrackedEditGen = 0;
           this.savedGen = gen;
