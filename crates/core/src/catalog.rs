@@ -705,11 +705,11 @@ fn compact_checkpoint_state(events: &[CatalogEvent]) -> Result<Vec<CatalogEvent>
             property_keys.insert((event.entity.clone(), key.to_string()));
         }
     }
-    // A head must keep citing what it superseded, directly or not: the events in between
-    // are dropped here, and an older one may be retained for another of its keys or by an
-    // incomparable checkpoint.
+    // Heads cite their full ancestry so merges can compare them after intermediate files
+    // have been pruned.
     // shortcut: parents grow by one ID per edit of a key; use per-key clocks if that bloats.
     let mut heads = BTreeMap::<String, CatalogEvent>::new();
+    let mut ancestor_ids = BTreeSet::<String>::new();
     for (entity, key) in property_keys {
         let mut parents = HashMap::<String, Vec<&str>>::new();
         for event in events.iter().filter(|event| event.entity == entity) {
@@ -731,6 +731,7 @@ fn compact_checkpoint_state(events: &[CatalogEvent]) -> Result<Vec<CatalogEvent>
                     }
                 }
             }
+            ancestor_ids.extend(ancestors.iter().map(|id| (*id).to_string()));
             let cited = serde_json::json!(ancestors);
             let head = heads.entry(id).or_insert(head);
             if let Some(property) = property_payload_for_mut(head, &key) {
@@ -738,7 +739,23 @@ fn compact_checkpoint_state(events: &[CatalogEvent]) -> Result<Vec<CatalogEvent>
             }
         }
     }
+    let head_ids = heads.keys().cloned().collect::<BTreeSet<_>>();
     state.extend(heads.into_values());
+    // A later retirement may hide a head that this device has not learned about yet.
+    // Keep its property ancestors in the checkpoint so the value before that head can
+    // become current again when the retirement is merged.
+    state.extend(
+        events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event.kind.as_str(),
+                    "property.set" | "property.resolve" | "property.retire"
+                ) && ancestor_ids.contains(&format!("{}:{}", event.device_id, event.sequence))
+                    && !head_ids.contains(&format!("{}:{}", event.device_id, event.sequence))
+            })
+            .cloned(),
+    );
 
     // These event kinds already represent compact current state or small immutable graphs.
     // Keeping them preserves device acknowledgements, schema ancestry and future event kinds.
@@ -1180,6 +1197,38 @@ fn property_heads_from_events(
         .into_iter()
         .filter_map(|(id, event)| (!superseded.contains(&id)).then_some(event))
         .collect()
+}
+
+fn checkpoint_retired_property_ancestors(
+    events: &[CatalogEvent],
+    cutoffs: &HashMap<String, u64>,
+) -> BTreeSet<String> {
+    let mut keys = BTreeSet::new();
+    for event in events.iter().filter(|event| {
+        matches!(
+            event.kind.as_str(),
+            "property.set" | "property.resolve" | "property.retire"
+        )
+    }) {
+        keys.extend(
+            property_keys_in_event(event)
+                .into_iter()
+                .map(|key| (event.entity.clone(), key.to_string())),
+        );
+    }
+    let mut ancestors = BTreeSet::new();
+    for (entity, key) in keys {
+        for head in property_heads_from_events(events, &entity, &key) {
+            if cutoffs
+                .get(&head.device_id)
+                .is_some_and(|cutoff| head.sequence > *cutoff)
+                && let Some(property) = property_payload_for(&head, &key)
+            {
+                ancestors.extend(property_parents(property).map(str::to_string));
+            }
+        }
+    }
+    ancestors
 }
 
 fn has_checkpoint_ack(events: &[CatalogEvent], device_id: &str, checkpoint_hash: &str) -> bool {
@@ -2182,6 +2231,8 @@ impl Catalog {
             if !acknowledged_by_all {
                 continue;
             }
+            let retired_ancestors =
+                checkpoint_retired_property_ancestors(&checkpoint.state, &cutoffs);
             for (device_id, covered) in checkpoint.vector_clock {
                 let Some(device_dir) =
                     checked_vault_dir(&self.vault_root, &Path::new(CATALOG_DIR).join(&device_id))?
@@ -2207,6 +2258,10 @@ impl Catalog {
                         continue;
                     };
                     if sequence <= covered.min(*cutoffs.get(&device_id).unwrap_or(&u64::MAX)) {
+                        let event_id = format!("{device_id}:{sequence}");
+                        if retired_ancestors.contains(&event_id) {
+                            continue;
+                        }
                         crate::write_token::issue_absent(&entry.path());
                         fs::remove_file(entry.path()).map_err(|e| io_error(&entry.path(), e))?;
                         removed = true;
@@ -4432,6 +4487,64 @@ mod tests {
         a.acknowledge_checkpoint(&hash).unwrap();
         a.checkpoint_now().unwrap();
         assert!(event_path(vault.path(), &b_id, 3).exists());
+    }
+
+    #[test]
+    fn checkpoint_from_a_device_that_missed_retirement_keeps_the_prior_property() {
+        let vault = tempfile::tempdir().unwrap();
+        let stale = tempfile::tempdir().unwrap();
+        let locals = [(); 3].map(|()| tempfile::tempdir().unwrap());
+        let [local_a, local_b, local_c] = &locals;
+        let a_state = local_a.path().join("device.json");
+        let b_state = local_b.path().join("device.json");
+        let c_state = local_c.path().join("device.json");
+        let a = Catalog::open(vault.path(), &a_state).unwrap();
+        let b = Catalog::open(vault.path(), &b_state).unwrap();
+        let c = Catalog::open(vault.path(), &c_state).unwrap();
+        let a_id = a.device_id();
+        let b_id = b.device_id();
+        let prior = a
+            .set_app_property("item", "status", Value::from("Alpha"), &[])
+            .unwrap();
+        let prior_sequence = prior.heads[0]
+            .rsplit(':')
+            .next()
+            .unwrap()
+            .parse::<u64>()
+            .unwrap();
+        b.set_app_property("item", "owner", Value::from("Alpha"), &[])
+            .unwrap();
+        c.set_app_property("item", "group", Value::from("Alpha"), &[])
+            .unwrap();
+        a.refresh().unwrap();
+        b.refresh().unwrap();
+        c.refresh().unwrap();
+        copy_tree(vault.path(), stale.path());
+        drop((a, b));
+
+        c.retire_device(&a_id, true).unwrap();
+
+        // A and B keep writing from a copy that has not received the retirement.
+        let a = Catalog::open(stale.path(), &a_state).unwrap();
+        let b = Catalog::open(stale.path(), &b_state).unwrap();
+        a.set_app_property("item", "status", Value::from("Bravo"), &prior.heads)
+            .unwrap();
+        let checkpoint = b.checkpoint_now().unwrap();
+        drop((a, b));
+
+        let b_dir = Path::new(CATALOG_DIR).join(&b_id);
+        copy_tree(&stale.path().join(&b_dir), &vault.path().join(&b_dir));
+        c.refresh().unwrap();
+
+        assert_eq!(
+            c.app_property("item", "status").value,
+            Some(Value::from("Alpha"))
+        );
+        assert!(
+            event_path(vault.path(), &a_id, prior_sequence).is_file(),
+            "the event that established the pre-retirement value must remain available"
+        );
+        assert!(c.checkpoints.lock().unwrap().contains_key(&checkpoint));
     }
 
     #[test]
