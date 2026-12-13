@@ -1,0 +1,71 @@
+// @vitest-environment jsdom
+import { EditorView } from "@codemirror/view";
+import { render } from "solid-js/web";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { SourceEdit } from "../../host/types";
+
+const host = vi.hoisted(() => ({
+  liveOpen: vi.fn(async (_k: string, _p: string, revision: number) => ({ revision, blocks: [] })),
+  liveEdit: vi.fn(async (_k: string, revision: number) => ({ revision, blocks: [] })),
+  liveClose: vi.fn(async () => {}),
+  noteIdentityId: vi.fn(async () => null),
+  propertyInspector: vi.fn(async () => ({ task_statuses: [{ character: "v", label: "Verified", counts: "complete" }] })),
+}));
+vi.mock("../../host", () => ({ host, errorText: (error: unknown) => String(error) }));
+vi.mock("../rules", () => ({
+  followNoteRuleStyles: () => () => {},
+  liveBlockEnd: () => null,
+  ruleLineStyles: () => [],
+  setRuleLineStyles: { of: () => [] },
+}));
+
+import type { EditorBackend } from "./contract";
+import { Editor } from "./Editor";
+
+let dispose: (() => void) | undefined;
+afterEach(() => {
+  dispose?.();
+  dispose = undefined;
+  document.body.replaceChildren();
+});
+
+async function open(path: string, text: string) {
+  const saved: SourceEdit[][][] = [];
+  const revision = { size: text.length, mtime_ms: 1, hash: "h0" };
+  const backend: EditorBackend = {
+    read: async () => ({ path, text, revision, note_entity_id: null, lossy: false, vault_read_only: false }),
+    save: async () => ({ outcome: "saved", revision }),
+    saveEdits: async (_path, batches) => (saved.push(batches), { outcome: "saved", revision }),
+    applyEdits: async (source) => source,
+    check: async () => ({ state: "unchanged" }),
+  };
+  const root = document.createElement("div");
+  document.body.append(root);
+  dispose = render(() => <Editor path={path} backend={backend} vaultKey={path} scope="/vault" />, root);
+  const view = EditorView.findFromDOM(root.querySelector<HTMLElement>(".cm-content")!)!;
+  await vi.waitFor(() => expect(view.state.doc.length).toBeGreaterThan(0));
+  return { view, saved };
+}
+
+describe("Editor line endings", () => {
+  it("shows a CRLF note as separate lines", async () => {
+    const { view } = await open("Crlf.md", "a\r\nb\r\nc");
+    expect(view.state.doc.lines).toBe(3);
+    expect(view.state.doc.toString()).toBe("a\nb\nc");
+  });
+
+  it("splits pasted CRLF into lines, so later offsets match the session", async () => {
+    const { view } = await open("Lf.md", "a\nb");
+    view.dispatch(view.state.replaceSelection("x\r\ny\r\n"));
+    expect(view.state.doc.toString()).toBe("x\ny\na\nb");
+    expect(view.state.doc.length).toBe(7);
+  });
+});
+
+describe("Editor task statuses", () => {
+  it("draws tasks by the vault's status map once it arrives", async () => {
+    await open("Tasks.md", "- [v] item\n");
+    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>(".cm-lp-task")?.title).toBe("Verified"));
+    expect(document.querySelector<HTMLInputElement>(".cm-lp-task")?.checked).toBe(true);
+  });
+});
