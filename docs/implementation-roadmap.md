@@ -38,22 +38,22 @@ This roadmap is a specification. It is complete, and it is dense. Two companion 
 
 **Where things are.**
 
-| Section | What it holds | Read it when | 
-| ----- | ----- | ----- | 
-| 1, 2 | Summary and the ten architecture invariants | Always, before the first slice | 
-| 3 | Stage 0 baseline | Starting the project or auditing what exists | 
-| 4 | Stage 1: app data, identity, transfer | Working on the catalog, IDs, import, export, backup | 
-| 5 | Stage 2: metadata and revision-checked editing | Working on properties, schemas, offsets, patching, the inspector, block moves | 
-| 6 | Stage 3: queries, formulas, relations | Working on expressions, predicates, views, caches | 
-| 7 | Stage 4: sessions, mirrors, Live Preview, undo | Working on the editor | 
-| 8 | Workstreams W1 to W7 | Working on layouts, themes, styling, extensions, the CLI, canvas, collaboration | 
-| 9 | Interfaces and data flow | Adding or changing a Host API request | 
-| 10 | Test plan | Deciding what to test for a slice | 
-| 11 | Defaults, decision log, open questions | Looking up a `D#` | 
-| Appendix A | Reference `schema.sql` | Working on the index tables and views | 
-| Appendix B | Example files | Writing a schema, layout, keymap, theme, or view | 
-| Appendix C | Traceability | Finding where a decision is used | 
-| Appendix D | Glossary | A word you do not know | 
+| Section | What it holds | Read it when |
+| --- | --- | --- |
+| 1, 2 | Summary and the ten architecture invariants | Always, before the first slice |
+| 3 | Stage 0 baseline | Starting the project or auditing what exists |
+| 4 | Stage 1: app data, identity, transfer | Working on the catalog, IDs, import, export, backup |
+| 5 | Stage 2: metadata and revision-checked editing | Working on properties, schemas, offsets, patching, the inspector, block moves |
+| 6 | Stage 3: queries, formulas, relations | Working on expressions, predicates, views, caches |
+| 7 | Stage 4: sessions, mirrors, Live Preview, undo | Working on the editor |
+| 8 | Workstreams W1 to W7 | Working on layouts, themes, styling, extensions, the CLI, canvas, collaboration |
+| 9 | Interfaces and data flow | Adding or changing a Host API request |
+| 10 | Test plan | Deciding what to test for a slice |
+| 11 | Defaults, decision log, open questions | Looking up a `D#` |
+| Appendix A | Reference `schema.sql` | Working on the index tables and views |
+| Appendix B | Example files | Writing a schema, layout, keymap, theme, or view |
+| Appendix C | Traceability | Finding where a decision is used |
+| Appendix D | Glossary | A word you do not know |
 
 ## 1. Summary
 
@@ -163,7 +163,7 @@ per-user app data (not synced):
 
 * **Spike gate.** Append-to-a-file is the pattern some providers handle worst (partial uploads, conflict copies, whole-file re-upload). Before this ships, a spike runs append, rollover, and interrupted-sync cases against iCloud Drive, Dropbox, OneDrive, Google Drive, and Syncthing. If a provider fails, that segment layout falls back to one immutable file per event (the previous layout), which the reader still accepts. The matrix also covers iCloud under load with dataless eviction (stalled uploads, refused deletes, numbered duplicates). No public benchmark of small-file sync latency across these providers was found, so the spike produces the numbers. **Results ledger (D51).** Results go in `docs/spikes/catalog-sync.md` as a matrix of provider (iCloud Drive, Dropbox, OneDrive, Google Drive, Syncthing) by OS by scenario (append, rollover, interrupted sync, second-device convergence, eviction, conflict naming), each cell `not run`, `pass`, or `fail` with the fallback used. Until every provider has a row, D40 stays proposed, writers keep one file per event, and Stage 1 does not depend on the outcome. A provider with no result is unsupported for segments.
 
-* The device ID and counters live outside the synced vault. Local event creation is serialized with the per-vault writer lock.
+* The device ID and counters live outside the synced vault. Local event creation is serialized with the counter lock (D151), never with the index writer lock.
 
 * Readers apply only the contiguous sequence prefix of each device. A gap shows "sync incomplete" and is retried; later events are held back, never applied out of order.
 
@@ -173,7 +173,7 @@ per-user app data (not synced):
 
 * App-only property values are catalog events.
 
-* A save carries an `app_revision`: the set of head event IDs for that `(entity_id, key)` pair, not a vault-global value. A `property.set` payload is `{ "key", "value", "value_type", "heads": [...] }` for a value write, or `{ "key", "unset": true, "heads": [...] }` to clear the app-stored value (distinct from setting `null`, which remains an ordinary empty value per D28). A mismatch against current heads returns a conflict.
+* A save carries an `app_revision`: the set of head event IDs for that `(entity_id, key)` pair, not a vault-global value. A `property.set` payload is `{ "key", "value", "value_type", "heads": [...] }` for a value write, or `{ "key", "unset": true, "heads": [...] }` to write the `!unset` sentinel (no value at this scope, and inheritance stops there, D28), or `{ "key", "remove": true, "heads": [...] }` to delete the stored value so the scope has no app entry and inheritance resumes (D147). Setting `null` remains an ordinary empty value per D28. A mismatch against current heads returns a conflict.
 
 * Concurrent heads are all preserved. The current value is the head with the greatest `(lamport, device_id)`. The conflict stays visible until a `property.resolve` event cites every competing head.
 
@@ -271,31 +271,31 @@ This explains the bullets above in one place. It adds no new rules. Where it sta
 
 * **What a property is.** A property is a named value that belongs to one scope. The roadmap names no property except the interop keys `tags` and `aliases` (D25). Every other key exists because a note, a schema, a predicate, or a rule declares it. A stored property has these parts:
 
-| Part | Meaning | 
-| ----- | ----- | 
-| Key | The name, compared as normalized text. A schema may declare it, but an undeclared key still works as a plain Markdown-backed property. | 
-| Scope | The entity that owns the value: the file root or one block (D52). | 
-| Value and type | One of text, number, boolean, date, datetime, link, enum, or list. A schema supplies the declared type, and without one the type is read from the text. | 
-| Origin | Where the text is written: `frontmatter`, `line` (`key:: value`), `span` (`[key:: value]` or `(key:: value)`), or `catalog` (app-only). | 
-| Span | The UTF-8 byte range of the value, which patching uses (5.4, 5.5). | 
-| Diagnostics | Parse, duplicate, storage, type, and shape findings attached to the key. They never block a save. | 
+| Part | Meaning |
+| --- | --- |
+| Key | The name, compared as normalized text. A schema may declare it, but an undeclared key still works as a plain Markdown-backed property. |
+| Scope | The entity that owns the value: the file root or one block (D52). |
+| Value and type | One of text, number, boolean, date, datetime, link, enum, or list. A schema supplies the declared type, and without one the type is read from the text. |
+| Origin | Where the text is written: `frontmatter`, `line` (`key:: value`), `span` (`[key:: value]` or `(key:: value)`), or `catalog` (app-only). |
+| Span | The UTF-8 byte range of the value, which patching uses (5.4, 5.5). |
+| Diagnostics | Parse, duplicate, storage, type, and shape findings attached to the key. They never block a save. |
 
 * **The four sources of a value.** An effective value can come from one of these, and the response names which one (`source`).
 
-| Source | Where it lives | Writable | Notes | 
-| ----- | ----- | ----- | ----- | 
-| Authored | Markdown: front matter, a `key:: value` line, or an inline span | Yes | The portable source of truth. | 
-| App | A catalog event keyed by `(entity_id, key)` | Yes | Only for a field that declares `storage: app`. It takes part in inheritance like a Markdown value (D52). | 
-| Derived | A derivation rule, source `rule:<id>` | No | Virtual, never written to Markdown. An authored value for the same key wins (D29). | 
-| Seed default | A schema field's `default` | No | Lowest precedence, used only while the field is unasserted. Only a constructor writes it into Markdown (D34). | 
+| Source | Where it lives | Writable | Notes |
+| --- | --- | --- | --- |
+| Authored | Markdown: front matter, a `key:: value` line, or an inline span | Yes | The portable source of truth. |
+| App | A catalog event keyed by `(entity_id, key)` | Yes | Only for a field that declares `storage: app`. It takes part in inheritance like a Markdown value (D52). |
+| Derived | A derivation rule, source `rule:<id>` | No | Virtual, never written to Markdown. An authored value for the same key wins (D29). |
+| Seed default | A schema field's `default` | No | Lowest precedence, used only while the field is unasserted. Only a constructor writes it into Markdown (D34). |
 
 * **Placement and scope are independent (D52).** Placement is the store, Markdown or app. Scope is the owner, file root or block. The valid combinations are:
 
-|  | File-root scope | Block scope | 
-| ----- | ----- | ----- | 
-| `frontmatter` | Yes (default at file scope) | Not representable (D70) | 
-| `inline` (`key:: value`) | Not representable (D70) | Yes (default at block scope) | 
-| `app` | Yes | Yes | 
+|  | File-root scope | Block scope |
+| --- | --- | --- |
+| `frontmatter` | Yes (default at file scope) | Not representable (D70) |
+| `inline` (`key:: value`) | Not representable (D70) | Yes (default at block scope) |
+| `app` | Yes | Yes |
 
 A field declared with a non-representable combination gets a non-blocking diagnostic on its declaration, and writes to it are refused. Moving a value between scopes or placements is the journaled **move value** action, not an edit.
 
@@ -335,17 +335,17 @@ status:: done
 
 With `status` declared `override`, the effective values are:
 
-| Scope | Key | Value | Source and origin | Depth | 
-| ----- | ----- | ----- | ----- | ----- | 
-| File root | `type` | `item` | authored, `frontmatter` | 0 | 
-| File root | `status` | `active` | authored, `frontmatter` | 0 | 
-| Heading "Phase one" | `group` | `[[Beta]]` | authored, `line` | 0 | 
-| Heading "Phase one" | `status` | `done` | authored, `line` (overrides the root) | 0 | 
-| Task one | `due` | `2026-01-15` | authored, `span` | 0 | 
-| Task one | `group` | `[[Beta]]` | inherited from the heading | 1 | 
-| Task one | `status` | `done` | inherited from the heading | 1 | 
-| Task one | `type` | `item` | inherited from the file root | 2 | 
-| Task two | `due` | none | no value on this scope or above | none | 
+| Scope | Key | Value | Source and origin | Depth |
+| --- | --- | --- | --- | --- |
+| File root | `type` | `item` | authored, `frontmatter` | 0 |
+| File root | `status` | `active` | authored, `frontmatter` | 0 |
+| Heading "Phase one" | `group` | `[[Beta]]` | authored, `line` | 0 |
+| Heading "Phase one" | `status` | `done` | authored, `line` (overrides the root) | 0 |
+| Task one | `due` | `2026-01-15` | authored, `span` | 0 |
+| Task one | `group` | `[[Beta]]` | inherited from the heading | 1 |
+| Task one | `status` | `done` | inherited from the heading | 1 |
+| Task one | `type` | `item` | inherited from the file root | 2 |
+| Task two | `due` | none | no value on this scope or above | none |
 
 A `[[Beta]]` value in `group` also makes an edge from this note to Beta, because it is a link-typed property (6.1). Writing `status:: !unset` on Task one would remove the inherited `done`, and the search would stop there without falling through to `active`.
 
@@ -357,39 +357,39 @@ A `[[Beta]]` value in `group` also makes an edge from this note to Beta, because
 
 * **The structural axis (built).** It starts at the block and goes up through `parent_id` to the file root.
 
-| Part | Rule | 
-| ----- | ----- | 
-| Starting point | The block the question is asked about, or the file root. | 
-| Places to look | Each ancestor scope in order: parent list item or heading, outer headings by level, the file root. | 
-| Stop rule | `override`: the first scope that holds the key, including a conflict or an `!unset`. A combining mode: the file root, or the first `!unset`. | 
-| Combination | The field's `merge` strategy: `override`, `union`, `intersect`, `min`, or `max`. | 
-| Conflict | Under `override`, a scope with a duplicate or a two-store value stops the walk with no effective value (D12). A combining mode skips that scope and reports a diagnostic (D103). | 
-| Limit | Bounded by the depth of the document, with no cycles, because scopes form a tree. | 
+| Part | Rule |
+| --- | --- |
+| Starting point | The block the question is asked about, or the file root. |
+| Places to look | Each ancestor scope in order: parent list item or heading, outer headings by level, the file root. |
+| Stop rule | `override`: the first scope that holds the key, including a conflict or an `!unset`. A combining mode: the file root, or the first `!unset`. |
+| Combination | The field's `merge` strategy: `override`, `union`, `intersect`, `min`, or `max`. |
+| Conflict | Under `override`, a scope with a duplicate or a two-store value stops the walk with no effective value (D12). A combining mode skips that scope and reports a diagnostic (D103). |
+| Limit | Bounded by the depth of the document, with no cycles, because scopes form a tree. |
 
 Because the walk stays inside one note, it needs only that note's rows. It is a query over `properties` and `parent_id`, with no link traversal.
 
 * **A second axis (deferred, D27 and D54).** A schema may set `inherit_from`, an ordered list of axes. The names allowed are `structural` and any predicate declared with `inherits: true`. After the structural walk finds nothing, the resolver continues through the notes that the predicate reaches, nearest first, up to that predicate's `max_depth`.
 
-| Part | Rule | 
-| ----- | ----- | 
-| Starting point | The note, after the structural walk found nothing. | 
-| Places to look | Notes reached through the predicate's closure, fewest hops first. Only each target note's file-root effective value counts (the same rule as D71). | 
-| Stop rule | The first distance at which any note holds the key. | 
-| Combination | The field's `merge` strategy, as for the structural axis. | 
-| Conflict | Under `override`, two notes at the same distance with different values: no effective value and a diagnostic naming both (D27). A combining mode combines them. | 
-| Limit | `max_depth`, the closure's cycle check, and the scan limit. | 
+| Part | Rule |
+| --- | --- |
+| Starting point | The note, after the structural walk found nothing. |
+| Places to look | Notes reached through the predicate's closure, fewest hops first. Only each target note's file-root effective value counts (the same rule as D71). |
+| Stop rule | The first distance at which any note holds the key. |
+| Combination | The field's `merge` strategy, as for the structural axis. |
+| Conflict | Under `override`, two notes at the same distance with different values: no effective value and a diagnostic naming both (D27). A combining mode combines them. |
+| Limit | `max_depth`, the closure's cycle check, and the scan limit. |
 
 An example, with `inherit_from: ["structural", "based_on"]`: Alpha has `based_on:: [[Gamma]]` and no `status` anywhere in its own scopes. Gamma has `status:: new` at its file root. Alpha's effective `status` is `new`, with axis `based_on`, source Gamma, and depth 1. This is **not built**. Until a decision builds it, files that set `inherit_from` or `inherits` load, are ignored, and report an info diagnostic, so nothing breaks when it is added.
 
 * **What stands in for it today.** `nearest("<predicate>", "key")` (D60, D71) reads the same kind of value through a predicate and returns it as a read-only formula result. Derivation rules (6.2) can set a virtual property from a condition. Neither changes how the structural walk behaves, and each shows its source.
 
-| Need | Use | Writes to Markdown | Appears as an inherited value in the inspector | 
-| ----- | ----- | ----- | ----- | 
-| A nested scope shares a value from its heading, list item, or note | Structural axis | Only when the person edits | Yes, with depth | 
-| A note takes a field from a class-like note it points to | `nearest` in a formula or view field | No | As a computed value | 
-| A value follows from a condition on other values | Derivation rule | No | In Computed | 
-| A new note starts with a value already filled in | Seed default, or a constructor property | A constructor does | As a default | 
-| A parent summarizes its children | A formula over `structural_children` or `relational_children` | No | As a computed value | 
+| Need | Use | Writes to Markdown | Appears as an inherited value in the inspector |
+| --- | --- | --- | --- |
+| A nested scope shares a value from its heading, list item, or note | Structural axis | Only when the person edits | Yes, with depth |
+| A note takes a field from a class-like note it points to | `nearest` in a formula or view field | No | As a computed value |
+| A value follows from a condition on other values | Derivation rule | No | In Computed |
+| A new note starts with a value already filled in | Seed default, or a constructor property | A constructor does | As a default |
+| A parent summarizes its children | A formula over `structural_children` or `relational_children` | No | As a computed value |
 
 * **What is not an axis.** Roll-ups go from children to parent, and axes go from parent to child. Relation mirrors give a note a virtual list of what points at it. Embeds show another note's text, but the values they carry belong to the note that holds the text. Seed defaults are a value source and not a place to look. Saved views and queries read effective values but never decide them.
 
@@ -403,22 +403,22 @@ An example, with `inherit_from: ["structural", "based_on"]`: Alpha has `based_on
 
 * **Annotation reference.** Where each `x-notes` member lives. The levels come from the sections cited, and where the text is silent they follow the Appendix B examples.
 
-| Member | Level | Meaning | 
-| ----- | ----- | ----- | 
-| `match` | schema | Selectors that say which notes the schema applies to (D59). | 
-| `extends` | schema | Parent schemas whose fields, required lists, annotations, and formulas are inherited. | 
-| `shapes`, `transitions` | schema | Cross-field constraints and allowed value changes (D33). | 
-| `constructor` | schema | The recipe for creating a note or block (5.9). | 
-| `children` | schema | The predicate that `relational_children` follows (D55). | 
-| `inherit_from` | schema | The ordered axis list. Only `structural` is built (D27, D54). | 
-| `storage`, `placement` | field | Where a value is stored and how it is written (5.1). | 
-| `merge` | field | How values combine along an axis (5.1). | 
-| `widget`, `kind` | field | The inspector control, and a marker such as `link` for link-valued fields or items. | 
-| `prompt` | field | Render an empty slot when the field has no value (D78). | 
-| `formula` | field | A computed field (Stage 3). | 
-| `mirror` | field | Shorthand for declaring an inverse predicate (6.1). | 
-| `auto_link`, `canonicalize_aliases` | field | Write policies for text the app is writing. | 
-| `disambiguate_by` | field | Completion ranking for link fields (6.4). | 
+| Member | Level | Meaning |
+| --- | --- | --- |
+| `match` | schema | Selectors that say which notes the schema applies to (D59). |
+| `extends` | schema | Parent schemas whose fields, required lists, annotations, and formulas are inherited. |
+| `shapes`, `transitions` | schema | Cross-field constraints and allowed value changes (D33). |
+| `constructor` | schema | The recipe for creating a note or block (5.9). |
+| `children` | schema | The predicate that `relational_children` follows (D55). |
+| `inherit_from` | schema | The ordered axis list. Only `structural` is built (D27, D54). |
+| `storage`, `placement` | field | Where a value is stored and how it is written (5.1). |
+| `merge` | field | How values combine along an axis (5.1). |
+| `widget`, `kind` | field | The inspector control, and a marker such as `link` for link-valued fields or items. |
+| `prompt` | field | Render an empty slot when the field has no value (D78). |
+| `formula` | field | A computed field (Stage 3). |
+| `mirror` | field | Shorthand for declaring an inverse predicate (6.1). |
+| `auto_link`, `canonicalize_aliases` | field | Write policies for text the app is writing. |
+| `disambiguate_by` | field | Completion ranking for link fields (6.4). |
 
 * **Matching order (D10):** property selectors first (sorted by property key, then matched value, then schema ID); then tag selectors (sorted by normalized tag, then schema ID); then folder globs (more literal path segments, then fewer wildcards, then schema ID). The selectors are declared by each schema (below), and the app names no property for matching. Distinct fields compose. For a field defined by several schemas, the first match wins and a diagnostic names the others. Required fields union across matches.
 
@@ -705,7 +705,7 @@ The two links under Summary become edges of the declared predicate. The link und
 
 ### 6.4 Link disambiguation
 
-* **Policy.** A link-type field may set `disambiguate_by`, a list of property keys such as `["group", "based_on"]`. While completing `[[Al`, candidates whose values for those keys match the current note's values rank first.
+* **Policy.** A link-type field may set `disambiguate_by`, a list of property keys such as `["group", "based_on"]`. While completing `[[Al` inside that field's value, candidates whose values for those keys match the current note's values rank first. Completion in prose has no field, so it has no such ranking (D150).
 
 * **No silent re-pointing (D36).** Bare-name link resolution follows the rules other Markdown tools use, so a vault resolves the same everywhere. `disambiguate_by` changes only completion ranking and the suggestion offered for an ambiguous link. Picking a candidate writes the link form that is unambiguous in other tools (the full note name or path).
 
@@ -713,7 +713,7 @@ The two links under Summary become edges of the declared predicate. The link und
 
 * **Alias links (D57).** A bare `[[X]]` resolves by file name or path, as other Markdown tools resolve it. An alias is not a link target. If `[[X]]` matches no file and exactly one note declares alias X, the link stays unresolved and gets a fix to use `[[Target|X]]`. Completion lists aliases and inserts that piped form, which is also what `canonicalize_aliases` writes. When a file name equals another note's alias, the file name wins and the alias still completes.
 
-* **Collisions across policies (D57).** Notes A and B share an alias. Each candidate's completion label uses its own schema's `disambiguate_by` keys. The pair is distinguishable when some key declared by either schema has a value on both notes and the values differ. Otherwise both notes get an alias-collision diagnostic that names the keys compared. If neither schema declares keys, any identical alias collides. The rule is symmetric and evaluated per pair, so changing one schema's keys only changes pairs that include its notes.
+* **Collisions across policies (D57).** Notes A and B share an alias. A schema's keys are the `disambiguate_by` keys of its link-type fields, in field declaration order with repeats dropped. Each candidate's completion label is its name followed by `key: value` for the candidate's own schema's keys that have a value, in that order (D150). The pair is distinguishable when some key declared by either schema has a value on both notes and the values differ. Otherwise both notes get an alias-collision diagnostic that names the keys compared. If neither schema declares keys, any identical alias collides. The rule is symmetric and evaluated per pair, so changing one schema's keys only changes pairs that include its notes.
 
 ## 7. Stage 4 — CodeMirror sessions, live mirrors, and Live Preview
 
@@ -771,7 +771,7 @@ Before building the rest of the stage, prototype two views of one note, one bloc
 
 * **Split rejection.** Reject an edit that would split a single-block slice into several structural blocks. Explain how to open the source note or convert to the containing section embed. Splitting from the source note is allowed. The check parses the post-edit slice text with the same Comrak build compiled to WASM (default; the spike decides, D16). Running it in the webview needs `'wasm-unsafe-eval'` in the content security policy (D110). Authoritative ranges still come from the core after the live parse.
 
-* **Mounting.** Mirrors mount an editor only while in or near the viewport and render static output otherwise (D7). The count of mirrors is not limited.
+* **Mounting.** Mirrors mount an editor only while in or near the viewport and render static output otherwise (D7). The count of mirrors is not limited. Canvas cards always mount on focus only (D7, `W6`).
 
 * **Static until focus (proposed, spike-validated).** Mounting a full `EditorView` for every mirror near the viewport can cause layout thrash while scrolling a dashboard. The alternative is to render every mirror as static output and mount an editor on pointer-down or focus, flushing and tearing it down on blur. Task checkboxes then dispatch the same revision-checked task patch without any editor. This depends on the static render matching Live Preview exactly, so it uses the same token set and the same decorations pipeline, and the spike (7.1) must show no visible jump or lost selection at the handoff. If it fails, keep viewport-bounded mounting.
 
@@ -805,7 +805,7 @@ Pass a path-scoped `Set<CanonicalNoteId>` down embed rendering. On re-entry (a n
 
   * **A step.** Each inspector, task, or transition action on an open note is one **step**. A step has a text part (a CodeMirror transaction, as now), an app part (for each changed app value: the entity, the key, the value before, the value after, and the head event IDs the action wrote), or both. Typing creates text-only steps. A transition batch (D95) is one step. The session keeps one ordered history, so undo and redo follow the order the person acted in. An implementation may keep CodeMirror's history for the text parts and a parallel list for the app parts if the order is the same.
 
-  * **Undoing an app part.** It appends a `property.set` that restores the value before the step, or `{ "key", "unset": true, "heads": [...] }` (4.3) when there was no value before. It is revision-checked against the head event IDs the step wrote (4.3). If another event for that key has landed since, from another device, the CLI, or a conflict resolution, the undo is refused. Nothing changes, the step is discarded from history with a notice naming the key, and the next Cmd+Z undoes the step before it, so a stale step never blocks the ones under it. Redo does the same in the other direction.
+  * **Undoing an app part.** It appends a `property.set` that restores the value before the step, or `{ "key", "remove": true, "heads": [...] }` (4.3, D147) when there was no value before. It is revision-checked against the head event IDs the step wrote (4.3). If another event for that key has landed since, from another device, the CLI, or a conflict resolution, the undo is refused. Nothing changes, the step is discarded from history with a notice naming the key, and the next Cmd+Z undoes the step before it, so a stale step never blocks the ones under it. Redo does the same in the other direction.
 
   * **All or nothing.** A step with both parts is undone whole or not at all. The app part is written when the step happened, not at save, so undoing it is a durable catalog write at once. The text part is a buffer change that the normal save writes. Undoing writes the app part first and applies the text part only if that write succeeded.
 
@@ -828,7 +828,7 @@ Workstreams have no fixed stage numbers after Milestone 1 and W2a/Stage 3/Stage 
 Every workstream lists the same fields in the same order: **In plain words**, **Depends on**, **Not in scope**, **Build order**, **Done when**, then detail bullets. Build orders are numbered so a step can be cited as "W4 step 3"; the build playbook names the matching slice W4.3.
 
 | Workstream | Starts after | Delivers | Files it reads or writes |
-| ----- | ----- | ----- | ----- |
+| --- | --- | --- | --- |
 | W1 | Stage 2 and W2a. Panels that show an editor also need Stage 4 sessions. | Layout reader, panes, docks, command registry, palette, keymap | `layouts/*.json`, `keymap.json` |
 | W2a | Stage 0 | Tokens, cascade layers, theme loader, editor styling probe | `themes/*.tokens.json`, `themes/bindings.json` |
 | W2b | W2a | Native window materials | none |
@@ -969,7 +969,7 @@ Every workstream lists the same fields in the same order: **In plain words**, **
 * **Manifest (D128).** `.notes-app/extensions/<id>/manifest.json` is one JSON object. Any key not listed here is rejected, so a typo cannot silently grant or drop something. A manifest that fails a rule disables that extension only; other extensions and the app are unaffected.
 
 | Field | Type | Required | Rule |
-| ----- | ----- | ----- | ----- |
+| --- | --- | --- | --- |
 | `manifest_version` | integer | yes | Must be `1`. |
 | `id` | string | yes | Matches `^[a-z][a-z0-9-]{0,47}$` and equals the extension's folder name. |
 | `name` | string | yes | Display name, 1 to 80 characters. |
@@ -982,7 +982,7 @@ Every workstream lists the same fields in the same order: **In plain words**, **
 Each entry of `entrypoints` is an object with these keys:
 
 | Field | Type | Required | Rule |
-| ----- | ----- | ----- | ----- |
+| --- | --- | --- | --- |
 | `name` | string | yes | Unique within the extension and matches `^[a-z][a-z0-9_]{0,47}$`. It is the `entrypoint` value of `extension.invoke`. |
 | `kind` | string | yes | `command`, `importer`, or `exporter`. `view` is reserved and rejected. |
 | `title` | string | yes | 1 to 80 characters, shown in the palette or the transfer menu. |
@@ -995,7 +995,7 @@ Each entry of `entrypoints` is an object with these keys:
 The closed capability list, and what each one allows:
 
 | Capability | Allows |
-| ----- | ----- |
+| --- | --- |
 | `read_notes` | Host request `note.read`: the Markdown text and block spans of one note. |
 | `read_index` | Host request `query.run`: a typed view spec (`6.3`) or a saved view ID, never SQL. |
 | `propose_patches` | A `command` result may carry `patches` (`5.5`). Extensions never write to disk or SQLite. |
@@ -1014,7 +1014,7 @@ The closed capability list, and what each one allows:
 * **Payload and result by kind.** The result is validated before anything is used. A result that is not valid UTF-8 JSON, points outside `memory`, exceeds 1 MiB, or has the wrong shape is `extension.bad_result`, and nothing from that invocation is applied.
 
 | Kind | Payload | Result |
-| ----- | ----- | ----- |
+| --- | --- | --- |
 | `command` | `{ "note"?: "<entity ID of the note that has focus>" }` | `{ "message"?: "<text>", "patches"?: [ { "note_id", "expected_rev", "ops": [...] } ] }`. Each patch is a `note.patch` request body (`5.5`). Patches are shown for confirmation and run only through `note.patch`, so a stale revision is a conflict and never an overwrite. `patches` without `propose_patches` is `extension.capability_denied`. |
 | `importer` | `{ "name": "<file name>", "text": "<file contents>" }` | `{ "notes": [ { "path": "<vault-relative .md path>", "markdown": "<text>" } ] }`. A path must not be absolute, contain `..`, or point into `.notes-app/` or `.obsidian/`. The host lists the paths for confirmation, then creates the files with the `4.6` collision rule: never overwrite, suffix on collision. |
 | `exporter` | `{ "note": "<note entity ID>" }` | `{ "files": [ { "name": "<file name>", "text": "<text>" } ] }`. The host writes them to a folder the user picks, never into the vault. An exporter reads the note itself through `note.read`. |
@@ -1022,7 +1022,7 @@ The closed capability list, and what each one allows:
 * **Diagnostics (D128).** Extension diagnostics use the codes below and appear in the W1 `diagnostics` panel against the extension's ID. When several load rules fail, the code reported is the first row that applies, so a fixture has exactly one expected code. A file that is not a JSON object has no readable version and reports `extension.manifest_invalid`.
 
 | Code | When |
-| ----- | ----- |
+| --- | --- |
 | `extension.manifest_version` | `manifest_version` is missing or is not `1`. |
 | `extension.manifest_invalid` | The file is not a JSON object, a required field is missing or has the wrong type, a key is unknown, a string breaks its pattern or length, an entrypoint `name` is duplicated, or a `limits` value is out of range. |
 | `extension.id_mismatch` | `id` differs from the folder name. |
@@ -1044,7 +1044,7 @@ The closed capability list, and what each one allows:
 * **Fixture catalog (D128, D117).** The crate that owns the manifest parser keeps its fixtures in `fixtures/extensions/` in its test tree: one folder per case, `fixtures/extensions/<case-id>/manifest.json`, and one file `fixtures/extensions/catalog.json`: `[ { "case": "<case-id>", "expect": "ok" | "<diagnostic code>", "invoke"?: { "entrypoint": "<name>", "payload": {} }, "note": "<one line>" } ]`. A case that needs a module commits `module.wat` and no binary: the test copies the case folder to a temporary directory, compiles the text with the `wat` crate, and writes the result as the file the manifest names. The test fails if a case folder is not in the catalog, a listed case has no folder, or the reported code differs from `expect`. An `invoke` entry runs the entrypoint after a clean load. The catalog holds at least these cases:
 
 | Case id | Expect |
-| ----- | ----- |
+| --- | --- |
 | `minimal` | `ok` |
 | `all-kinds` | `ok` |
 | `version-2` | `extension.manifest_version` |
@@ -1101,7 +1101,7 @@ The closed capability list, and what each one allows:
 
   * `notes query <view-id> | --expr "<expr>" [--json]`: run a saved view or typed expression against the index.
 
-  * `notes patch <note-path> --scope <id> --key <k> --value <v> --rev <rev> [--replace <old>]`: apply a revision-checked property or task patch (`5.5`, D63).
+  * `notes patch <note-path> --scope <id> --key <k> --value <v> --rev <rev> [--replace <old>]`: apply a revision-checked property or task patch (`5.5`, D63). It refuses a note that has an unsaved draft on this device (D148).
 
   * `notes migrate <migration-id> [--apply] [--json]`: plan (default dry-run) or execute a declared migration (`5.8`).
 
@@ -1113,9 +1113,9 @@ The closed capability list, and what each one allows:
 
   * `notes context <context-id> <note-path> [--json]`: compile a declared context slice (D127, below).
 
-* **Exit codes.** `0` on success (no errors), `1` on invalid input, I/O failure, or validation errors (when `--strict` is passed), `2` on revision conflict or partial migration (`5.8`).
+* **Exit codes.** `0` on success (no errors), `1` on invalid input, I/O failure, validation errors (when `--strict` is passed), or a note with an unsaved draft (D148), `2` on revision conflict or partial migration (`5.8`).
 
-* **Coordination with desktop app.** Both desktop and CLI share the per-vault SQLite writer lock (`busy_timeout`) and write tokens (`4.7`). A CLI patch to a clean open note reloads in the desktop session (`7.6`); a dirty open note causes the CLI patch to report a conflict and leave the file untouched.
+* **Coordination with desktop app.** The CLI never takes the index writer lock. It reads the index through the read-only connection and writes only Markdown and catalog events, using the same revision-checked atomic write and write tokens (`4.7`) as the app, and the note lock and counter lock of D151. A patch to a clean open note reloads in the desktop session (`7.6`). A patch to a note with an unsaved draft is refused with `note_has_unsaved_draft` and exit code `1`, and the file is untouched (D148). A stale `--rev` is a revision conflict and exits `2`.
 
 * **Context slices (D127).** A context slice is a bounded, read-only packet of text about one note and its neighborhood, meant for scripts and for models with a small context window. `.notes-app/contexts/<id>.json` declares `id`, `name`, `hops`, `include`, `max_chars`, and `format`:
 
@@ -1150,7 +1150,7 @@ The closed capability list, and what each one allows:
 
 * **Storage and interoperability.** Spatial layouts save as `.notes-app/views/<id>.json` (`kind: "graph"` with `positions` map keyed by canonical note/block ID so renames never break node coordinates) and can import/export Obsidian `.canvas` JSON (`4.6`).
 
-* **Cards and live editing.** Text cards store inline Markdown in the canvas view; note and block cards bind directly to the target note's Stage 4 session (`7.2`) using the same static-until-focus mounting and cycle guard (`7.3`, `7.4`).
+* **Cards and live editing.** Text cards store inline Markdown in the canvas view; note and block cards bind directly to the target note's Stage 4 session (`7.2`) using the cycle guard (`7.3`, `7.4`). A card mounts an editor only while it has focus (pointer-down or keyboard focus) and shows static output otherwise, flushing and tearing the editor down on blur (D7). Viewport culling still decides which cards are drawn at all.
 
 * **Edges and write-back (D56, D63).** Edges project live from declared predicates (`6.1`). Dragging a connector between cards invokes `on_connect` (`6.3`), checking `domain`, `range`, and `cardinality` (D63) before patching.
 
@@ -1217,55 +1217,56 @@ Every boundary between the Rust core and the TypeScript/SolidJS renderer (or CLI
 
 ### Core Host API contracts
 
-| Command / Event | Direction | Key fields | Rules | 
-| ----- | ----- | ----- | ----- | 
-| `vault.open` | UI → Core | `path` | Checks SQLite version (D45), `vault.json` (D67, D77), sync roots (D50), and fallback mode (D66, D69). | 
-| `note.get_effective_properties` | UI → Core | `entity_id`, `scope_id` | Returns `properties[]` with `value`, `type`, `source`, `axis` (`structural`), `depth`, `origin`, `span`, `diagnostics`, and `app_revision`. | 
-| `note.patch` | UI → Core | `note_id`, `expected_rev`, `ops[]` | Revision-checked Markdown patch (`5.5`). Returns `new_rev` + new `SourceOffsetMap` or `RevisionConflict`. | 
-| `catalog.set_property` | UI → Core | `entity_id`, `key`, `value \| unset`, `heads[]` | App-only property write (`4.3`, D17). Rejects head mismatch with `HeadConflict`. | 
-| `property.move_value` | UI → Core | `note_id`, `from_scope`, `to_scope`, `from_storage`, `to_storage`, `key`, `revs` | Same-note journaled move (`5.1`, D52, D62). Rejects `cross_note_move`. | 
-| `block.move` / `block.extract_to_note` | UI → Core | `source_block_id`, `target`, `revs`, `carry_over[]` | Journaled move with anchor & referrer healing (`5.7`, `5.9`, D80). | 
-| `session.apply_changeset` | UI → Core | `session_id`, `base_rev`, `changeset` | Translates via `SourceOffsetMap`, updates `LiveDoc`, emits `LiveDocRanges` event. | 
-| `query.subscribe` / `query.delta` | Bidirectional | `sub_id`, `view_spec \| view_id`, `params` | Live typed query subscription; never accepts SQL or raw formula execution (D3). | 
+| Command / Event | Direction | Key fields | Rules |
+| --- | --- | --- | --- |
+| `vault.open` | UI → Core | `path` | Checks SQLite version (D45), `vault.json` (D67, D77), sync roots (D50), and fallback mode (D66, D69). |
+| `note.get_effective_properties` | UI → Core | `entity_id`, `scope_id` | Returns `properties[]` with `value`, `type`, `source`, `axis` (`structural`), `depth`, `origin`, `span`, `diagnostics`, and `app_revision`. |
+| `note.patch` | UI → Core | `note_id`, `expected_rev`, `ops[]` | Revision-checked Markdown patch (`5.5`). Returns `new_rev` + new `SourceOffsetMap` or `RevisionConflict`. |
+| `catalog.set_property` | UI → Core | `entity_id`, `key`, `value \| unset \| remove`, `heads[]` | App-only property write (`4.3`, D17). Rejects head mismatch with `HeadConflict`. |
+| `property.move_value` | UI → Core | `note_id`, `from_scope`, `to_scope`, `from_storage`, `to_storage`, `key`, `revs` | Same-note journaled move (`5.1`, D52, D62). Rejects `cross_note_move`. |
+| `block.move` / `block.extract_to_note` | UI → Core | `source_block_id`, `target`, `revs`, `carry_over[]` | Journaled move with anchor & referrer healing (`5.7`, `5.9`, D80). |
+| `session.apply_changeset` | UI → Core | `session_id`, `base_rev`, `changeset` | Translates via `SourceOffsetMap`, updates `LiveDoc`, emits `LiveDocRanges` event. |
+| `query.subscribe` / `query.delta` | Bidirectional | `sub_id`, `view_spec \| view_id`, `params` | Live typed query subscription; never accepts SQL or raw formula execution (D3). |
 | `context.compile` | UI / CLI → Core | `context_id`, `note_id` | Compiles a context slice packet: read-only, deterministic, cut at `max_chars` (`W5`, D127). |
-| `extension.invoke` | Core → WASM | `ext_id`, `entrypoint` (a manifest entrypoint `name`), `payload` | Creates fresh Wasmtime `Store`, calls that entrypoint's export (ABI v1, D128), enforces fuel/memory/timeout, drops `Store` on exit (D123). | 
+| `extension.invoke` | Core → WASM | `ext_id`, `entrypoint` (a manifest entrypoint `name`), `payload` | Creates fresh Wasmtime `Store`, calls that entrypoint's export (ABI v1, D128), enforces fuel/memory/timeout, drops `Store` on exit (D123). |
 
 ## 10. Test plan
 
 Every stage and workstream ships with automated tests grouped by invariant. Differential and oracle tests run in CI on every commit.
 
-| Test group | Stage / WS | What it proves | 
-| ----- | ----- | ----- | 
-| **Baseline & SQLite safety** | Stage 0 | Writer thread serialization; parallel parse determinism; startup accepts only 3.51.3 and later 3.51 releases and 3.53.0 and later, and rejects everything else, including every 3.52 release (D45); index/drafts refuse paths inside vault (D50); read-only fallback stays live on watcher events (D66, D69). | 
-| **Transfer and safety** | Stage 1 | Import never modifies source (`4.6`), verifies BLAKE3, preserves `.obsidian/` byte-for-byte, skips symlinks, renames collisions; export omits `.notes-app/`; backup/restore detects device restore and mints new device ID (`4.2`). | 
-| **Identity and catalog** | Stage 1 | Block IDs survive edits, renames, and index deletion (D1); segment truncation/corrupt trailing line halts cleanly with `sync incomplete` (`4.2`); checkpoint pruning waits for all non-retired `device.ack`s (`4.4`); retired device returning re-emits anchored `identity.mint`/`alias.add` batch (D119). | 
-| **Eviction & conflict copies** | Stage 1 | Dataless/placeholder files hydrate on demand with bounded concurrency and never trigger deletion (D47); conflict copy patterns (D51) flag probable copies without auto-merging. | 
-| **Metadata and schema** | Stage 2 | Frontmatter, `key:: value`, and inline spans extract with exact byte spans (`5.1`); heading-adjacent `key:: value` paragraph with 0 or 1 blank line attaches to heading (D121); duplicate keys block inheritance (D12); `!unset` stops inheritance (D28); each `merge` mode equals its Appendix A view, including a conflicted scope that contributes nothing and an `!unset` that ends the walk (D103); cross-store (`markdown` + `catalog`) value raises conflict (D32); non-representable scope/placement is rejected (D70); unsupported JSON Schema keywords emit single info diagnostic (D122). | 
-| **Offsets and patching** | Stage 2 | `SourceOffsetMap` round-trips UTF-8/UTF-16 across LF, CRLF, lone CR, mixed endings, emoji, and BOM (`5.4`); no-op patch is byte-identical; value patch preserves YAML comments, quotes, key order, and tags (D46); stale revision rejects with zero writes. | 
-| **Block moves & extraction** | Stage 2 / W1 | `Make portable` derives deterministic 8-char base32 anchor (`5.6`); cross-note block move heals referrers and recovers cleanly from simulated crash at every journal step (`5.7`); `extract_to_note` preserves catalog `block_id`s and shifts heading levels (`5.9`, D80). | 
-| **Formulas & oracle parity** | Stage 3 | Expression parser rejects raw SQL and enforces byte/AST/depth/10k-row limits (`6`); `cache_effective_properties`, `cache_block_ancestry` (oracle `scope_ancestry`), `cache_relation_closure`, `cache_promoted_edges`, and `note_fts` each equal their oracle, and `file_effective_properties` and `note_link_metrics` (including promoted edges in `in_degree`, D39) match their Appendix A views (D42, D104, D126) across randomized edit sequences; `nearest` skips seed defaults (D71) and detects equidistant conflicts (D60). | 
-| **Editor & live mirrors** | Stage 4 | Spike gate (`7.1`) passes per platform (D107); two views of one note converge; nested cross-note block embed saves only target note (`7.2`, `7.3`); slice split rejected via WASM Comrak (D16); cycle placeholder stops recursive embed (`7.4`); `Cmd+Z` undoes mixed Markdown + catalog steps in order and skips stale catalog heads (`7.6`, D98). | 
-| **Workbench, themes & rules** | W1, W2, W3 | Deleting all `.notes-app/layouts/*.json` and `keymap.json` leaves working fallback app (D25, D89, D124); recursive `row`/`column` split trees, kind-specific panel descriptors (D124), and `tree` defaults (`dir = "incoming"`, `depth = predicate.max_depth ?? 12`, D125) parse and synthesize deterministic IDs; keymap `when` specificity & user-override precedence (D120); Live Preview line heights invariant across themes and cursor movement (D23, D102); `[[style]]` rules emit bounded CSS variables (`W3`). | 
+| Test group | Stage / WS | What it proves |
+| --- | --- | --- |
+| **Baseline & SQLite safety** | Stage 0 | Writer thread serialization; parallel parse determinism; startup accepts only 3.51.3 and later 3.51 releases and 3.53.0 and later, and rejects everything else, including every 3.52 release (D45); index/drafts refuse paths inside vault (D50); read-only fallback stays live on watcher events (D66, D69). |
+| **Transfer and safety** | Stage 1 | Import never modifies source (`4.6`), verifies BLAKE3, preserves `.obsidian/` byte-for-byte, skips symlinks, renames collisions; export omits `.notes-app/`; backup/restore detects device restore and mints new device ID (`4.2`). |
+| **Identity and catalog** | Stage 1 | Block IDs survive edits, renames, and index deletion (D1); segment truncation/corrupt trailing line halts cleanly with `sync incomplete` (`4.2`); checkpoint pruning waits for all non-retired `device.ack`s (`4.4`); retired device returning re-emits anchored `identity.mint`/`alias.add` batch (D119). |
+| **Eviction & conflict copies** | Stage 1 | Dataless/placeholder files hydrate on demand with bounded concurrency and never trigger deletion (D47); conflict copy patterns (D51) flag probable copies without auto-merging. |
+| **Metadata and schema** | Stage 2 | Frontmatter, `key:: value`, and inline spans extract with exact byte spans (`5.1`); heading-adjacent `key:: value` paragraph with 0 or 1 blank line attaches to heading (D121); duplicate keys block inheritance (D12); `!unset` stops inheritance (D28); each `merge` mode equals its Appendix A view, including a conflicted scope that contributes nothing and an `!unset` that ends the walk (D103); cross-store (`markdown` + `catalog`) value raises conflict (D32); non-representable scope/placement is rejected (D70); unsupported JSON Schema keywords emit single info diagnostic (D122). |
+| **Offsets and patching** | Stage 2 | `SourceOffsetMap` round-trips UTF-8/UTF-16 across LF, CRLF, lone CR, mixed endings, emoji, and BOM (`5.4`); no-op patch is byte-identical; value patch preserves YAML comments, quotes, key order, and tags (D46); stale revision rejects with zero writes. |
+| **Block moves & extraction** | Stage 2 / W1 | `Make portable` derives deterministic 8-char base32 anchor (`5.6`); cross-note block move heals referrers and recovers cleanly from simulated crash at every journal step (`5.7`); `extract_to_note` preserves catalog `block_id`s and shifts heading levels (`5.9`, D80). |
+| **Formulas & oracle parity** | Stage 3 | Expression parser rejects raw SQL and enforces byte/AST/depth/10k-row limits (`6`); `cache_effective_properties`, `cache_block_ancestry` (oracle `scope_ancestry`), `cache_relation_closure`, `cache_promoted_edges`, and `note_fts` each equal their oracle, and `file_effective_properties` and `note_link_metrics` (including promoted edges in `in_degree`, D39) match their Appendix A views (D42, D104, D126) across randomized edit sequences; `nearest` skips seed defaults (D71) and detects equidistant conflicts (D60). |
+| **Editor & live mirrors** | Stage 4 | Spike gate (`7.1`) passes per platform (D107); two views of one note converge; nested cross-note block embed saves only target note (`7.2`, `7.3`); slice split rejected via WASM Comrak (D16); cycle placeholder stops recursive embed (`7.4`); `Cmd+Z` undoes mixed Markdown + catalog steps in order and skips stale catalog heads (`7.6`, D98). |
+| **Workbench, themes & rules** | W1, W2, W3 | Deleting all `.notes-app/layouts/*.json` and `keymap.json` leaves working fallback app (D25, D89, D124); recursive `row`/`column` split trees, kind-specific panel descriptors (D124), and `tree` defaults (`dir = "incoming"`, `depth = predicate.max_depth ?? 12`, D125) parse and synthesize deterministic IDs; keymap `when` specificity & user-override precedence (D120); Live Preview line heights invariant across themes and cursor movement (D23, D102); `[[style]]` rules emit bounded CSS variables (`W3`). |
 | **Reported gaps (D129–D146)** | Stages 1–4, W1 | A note deleted and recreated keeps its old app values with the orphan, and a rename onto a taken path changes nothing (D129); setting a block app value mints an ID, and no value follows identical text (D130); an incomplete block move can be finished or dismissed without deleting text (D131); no request carries formula text, and a view block is requested by the core's ordinal (D132, D146); an app-value write updates a live view in the same tick (D133); one row over its limit gives a `null` cell while the other rows render (D134); a note matching two schemas satisfies both `schema:` atoms (D135); `in_degree` equals the Appendix A view and ignores virtual rows (D136); a vault with a retirement rejects a checkpoint that does not list it, and incomparable checkpoints never prune (D138, D139); orphan reviews survive a restart and a dismissal holds until the candidates change (D140); a rename interrupted at each journal step ends with the same catalog whether it finishes in a session or at open (D141); a property added to a block that ends in `^id` leaves the anchor last (D142). |
-| **Sandbox, CLI & collab** | W4, W5, W6, W7 | Wasmtime `Store` drops cleanly after fuel/memory/timeout trap with zero memory growth across 1,000 invocations (D123); every case in the extension fixture catalog reports its expected code (D128); CLI exit codes (`0`/`1`/`2`) and dry-run migrations (`W5`); `notes context` output is byte-identical across runs, follows the hop and depth limits, and ends with the omission marker when `max_chars` cuts it (D127); Yrs two-peer convergence, single-writer lease materialization, and bounded exponential backoff (`W7`, D118). | 
+| **Reported gaps, round 2 (D147–D151)** | Stages 1–4, W5, W6 | Undo of a first app-value write appends `remove` and an inherited value still shows (D147); `notes patch` on a note with a draft exits `1` with `note_has_unsaved_draft`, and a lock file is never created (D148); a save during the initial index of 10,000 notes returns before indexing ends (D149); completing `[[` inside a field ranks by that field's keys, and an alias collision label lists the candidate's own keys (D150); a canvas card mounts an editor only on focus (D7); two `notes patch` processes on one note leave exactly one success and one exit `2`, with no lock file created (D151). |
+| **Sandbox, CLI & collab** | W4, W5, W6, W7 | Wasmtime `Store` drops cleanly after fuel/memory/timeout trap with zero memory growth across 1,000 invocations (D123); every case in the extension fixture catalog reports its expected code (D128); CLI exit codes (`0`/`1`/`2`) and dry-run migrations (`W5`); `notes context` output is byte-identical across runs, follows the hop and depth limits, and ends with the omission marker when `max_chars` cuts it (D127); Yrs two-peer convergence, single-writer lease materialization, and bounded exponential backoff (`W7`, D118). |
 
 ## 11. Defaults, decision log, and open questions
 
 ### 11.1 Shipped defaults
 
-| Setting | Default | Override / Location | 
-| ----- | ----- | ----- | 
-| SQLite version rule | 3.51.3 and later 3.51 releases, and 3.53.0 and later; every 3.52 release refused | Hard startup assertion (D45) | 
-| Index & draft storage | OS local non-roaming app-data dir | `sync.json` chosen folder (D50, D66) | 
-| Catalog segment rollover | 500 events or 1 MiB | Internal (`4.2`, spike-gated D40) | 
-| Catalog checkpoint threshold | 1,000 events or 16 MiB | Internal (`4.4`) | 
-| Transitive predicate `max_depth` | 12 | `.notes-app/predicates.json` (`6.1`) | 
-| Tree view `dir` & `depth` | `dir: "incoming"`, `depth: predicate.max_depth ?? 12` | Panel/view/block `dir`, `depth` (`6.3`, `W1`, D125) | 
-| Expression limits | 4,096 B, 128 AST nodes, depth 16, 4 nested filters, 10,000 scan rows | Hard core limits (`6`) | 
-| `LiveDoc` sync debounce | 150 ms idle | Tuned in Stage 4 spike (`7.2`) | 
-| WASM sandbox caps | 32 MiB linear memory, 5M fuel, 250 ms timeout | Host runtime config (`W4`, D123); a manifest may lower them (D128) | 
-| Extension payload, request, response, result size | 1 MiB each | Internal (`W4`, D128) | 
-| Collaboration retry backoff | 250 ms base, 2x factor, 30 s cap, ±20% jitter | Internal (`W7`, D118) | 
+| Setting | Default | Override / Location |
+| --- | --- | --- |
+| SQLite version rule | 3.51.3 and later 3.51 releases, and 3.53.0 and later; every 3.52 release refused | Hard startup assertion (D45) |
+| Index & draft storage | OS local non-roaming app-data dir | `sync.json` chosen folder (D50, D66) |
+| Catalog segment rollover | 500 events or 1 MiB | Internal (`4.2`, spike-gated D40) |
+| Catalog checkpoint threshold | 1,000 events or 16 MiB | Internal (`4.4`) |
+| Transitive predicate `max_depth` | 12 | `.notes-app/predicates.json` (`6.1`) |
+| Tree view `dir` & `depth` | `dir: "incoming"`, `depth: predicate.max_depth ?? 12` | Panel/view/block `dir`, `depth` (`6.3`, `W1`, D125) |
+| Expression limits | 4,096 B, 128 AST nodes, depth 16, 4 nested filters, 10,000 scan rows | Hard core limits (`6`) |
+| `LiveDoc` sync debounce | 150 ms idle | Tuned in Stage 4 spike (`7.2`) |
+| WASM sandbox caps | 32 MiB linear memory, 5M fuel, 250 ms timeout | Host runtime config (`W4`, D123); a manifest may lower them (D128) |
+| Extension payload, request, response, result size | 1 MiB each | Internal (`W4`, D128) |
+| Collaboration retry backoff | 250 ms base, 2x factor, 30 s cap, ±20% jitter | Internal (`W7`, D118) |
 
 ### 11.2 Decision log
 
@@ -1281,7 +1282,7 @@ Every stage and workstream ships with automated tests grouped by invariant. Diff
 
 * **D6.** Live Preview hides Markdown syntax markers via `Decoration.replace` on lines without a selection while preserving line-level styling across all lines.
 
-* **D7.** Block mirrors mount live `EditorView` instances only near/inside the viewport (or on focus, pending Stage 4 spike) and render static output otherwise.
+* **D7.** Block mirrors mount live `EditorView` instances only near/inside the viewport (or on focus, pending Stage 4 spike) and render static output otherwise. Canvas cards (`W6`) are the exception: a card mounts an editor only while it has focus and is static output otherwise, whatever the spike decides for mirrors inside a document, because a canvas shows many cards at once.
 
 * **D8.** All UTF-16 ↔ UTF-8 and line-ending offset conversions go through `SourceOffsetMap` at the session/core boundary.
 
@@ -1323,7 +1324,7 @@ Every stage and workstream ships with automated tests grouped by invariant. Diff
 
 * **D27.** Multi-axis inheritance (`inherit_from` over predicates) is specified as deferred; until built, only the `structural` axis runs and `inherit_from` emits an info diagnostic.
 
-* **D28.** Clearing an inherited property uses the explicit sentinel `!unset` (`"!unset"` in YAML, `unset: true` in catalog); `null` or empty values remain ordinary empty values and do not clear inheritance.
+* **D28.** Clearing an inherited property uses the explicit sentinel `!unset` (`"!unset"` in YAML, `unset: true` in catalog); `null` or empty values remain ordinary empty values and do not clear inheritance. Deleting an app-stored value is a different operation, `remove: true` (D147).
 
 * **D29.** Derivation rules (`[[derive]]` in `rules/*.toml`) produce read-only virtual properties (`source: rule:<id>`); authored values always take precedence over derived values.
 
@@ -1363,9 +1364,9 @@ Every stage and workstream ships with automated tests grouped by invariant. Diff
 
 * **D47.** Sync-evicted / cloud-placeholder files are detected via platform attributes before reading, hydrated on demand with bounded concurrency, and never treated as deleted. Eviction is never treated as deletion until the platform confirms the path is gone, and a vault under a cloud-sync root that also carries another sync tool's marker (for example Syncthing's `.stfolder`) gets a first-run diagnostic warning.
 
-* **D48.** *(Reserved / merged into D47)* Eviction is never treated as deletion until platform confirmation.
+* **D48.** *(Reserved / merged into D47)*
 
-* **D49.** *(Reserved / merged into D47)* Layered sync engines (e.g. cloud sync + Syncthing `.stfolder`) trigger a first-run diagnostic warning.
+* **D49.** *(Reserved / merged into D47)*
 
 * **D50.** Every app-owned SQLite database (`index.sqlite`, `drafts.sqlite`) enforces the version rule (D45) and must reside outside vaults and sync-managed folders; `drafts.sqlite` uses `synchronous = FULL`.
 
@@ -1411,9 +1412,9 @@ Every stage and workstream ships with automated tests grouped by invariant. Diff
 
 * **D71.** `nearest()` considers asserted file-root values (authored Markdown, app catalog, derived rules, and virtual mirrors) and ignores block-scope values and unasserted seed defaults (D34).
 
-* **D72.** *(Reserved / merged into D52)* Moving a property value across two different notes is unsupported and rejected with `cross_note_move`.
+* **D72.** *(Reserved / merged into D52)*
 
-* **D73.** *(Reserved / merged into D33)* Transition guards may inspect `diagnostic_count` alongside note properties.
+* **D73.** *(Reserved / merged into D33)*
 
 * **D74.** `diagnostic_count` excludes formula/guard diagnostics (preventing self-reference) and excludes shape diagnostics when evaluated inside a `requires_if` shape condition.
 
@@ -1429,7 +1430,7 @@ Every stage and workstream ships with automated tests grouped by invariant. Diff
 
 * **D80.** `block.extract_to_note` extracts a block/section into a new note via a constructor, preserves catalog `block_id`s across the extracted subtree through owner-change `identity.transition` events, heals anchor and heading links, and replaces the source subtree with `![[New Title]]`.
 
-* **D81.** *(Reserved / merged into D80)* Extracted blocks retain their catalog `block_id`s via owner-change `identity.transition` events.
+* **D81.** *(Reserved / merged into D80)*
 
 * **D82.** Array fields in the inspector render type-aware per-item controls derived from the JSON Schema `items` subset (`type`, `enum`, `format`, `minimum`, `maximum`, `x-notes.widget`, `x-notes.kind`).
 
@@ -1439,9 +1440,9 @@ Every stage and workstream ships with automated tests grouped by invariant. Diff
 
 * **D85.** An authored property value (direct or inherited along the structural axis) always overrides a derivation rule (`6.2`), on every note, including the note being viewed. A view or the inspector shows the authored value and marks the derived one as overridden.
 
-* **D86.** *(Reserved / merged into D78)* Empty prompt/required slots never steal editor focus automatically on note open.
+* **D86.** *(Reserved / merged into D78)*
 
-* **D87.** *(Reserved / merged into D63)* Two-step `replace_of` confirmation is stateless on the core and shared between UI `on_connect` and CLI `--replace`.
+* **D87.** *(Reserved / merged into D63)*
 
 * **D88.** Panels support `follow_focus: true` to track the last-focused editor pane's note and cursor scope without stealing keyboard focus.
 
@@ -1451,11 +1452,11 @@ Every stage and workstream ships with automated tests grouped by invariant. Diff
 
 * **D91.** In a `tree` view, a node reachable via multiple parents renders once at its shallowest depth with an `"also under N"` indicator.
 
-* **D92.** *(Reserved / merged into D96)* In-memory `list` and `table` views derive default columns from intrinsic file fields and single-schema matches without hardcoding property names.
+* **D92.** *(Reserved / merged into D96)*
 
-* **D93.** *(Reserved / merged into D99)* Fenced `view` blocks inside notes resolve `"focus"` to the containing note rather than the active pane.
+* **D93.** *(Reserved / merged into D99)*
 
-* **D94.** *(Reserved / merged into D99)* Fenced `view` blocks render interactively in Live Preview and live transclusions, and statically (capped at 20 rows) in hover previews.
+* **D94.** *(Reserved / merged into D99)*
 
 * **D95.** Transition edges with `require_input` execute atomically only when all target fields share a single store (`markdown` or `app`); cross-store transitions are disabled with a diagnostic.
 
@@ -1477,27 +1478,27 @@ Every stage and workstream ships with automated tests grouped by invariant. Diff
 
 * **D104.** Caches without a pure SQL view (`cache_relation_closure`, `cache_promoted_edges`, `note_fts`) are validated in CI against named deterministic Rust reference oracles: `oracle_relation_closure` (a bounded breadth-first walk over `relation_edges` for each predicate, with the cycle check), `oracle_promoted_edges` (re-evaluates every predicate's `promote` selectors over `links` and the `effective_properties` view), and `oracle_note_fts` (rebuilds the text index from the files and compares the matches for a fixed query list) (D76).
 
-* **D105.** *(Reserved / merged into D107)* Platform-specific spike claims apply strictly to the tested OS/webview combinations.
+* **D105.** *(Reserved / merged into D107)*
 
-* **D106.** *(Reserved / merged into D107)* Simulated IME input counts as `partial` in the Stage 4 spike ledger; `pass` requires native IME verification on each OS.
+* **D106.** *(Reserved / merged into D107)*
 
 * **D107.** Test and spike completion claims are scoped per platform (macOS WKWebView, Windows WebView2, Linux WebKitGTK). A result applies only to the OS and webview combinations actually tested, and simulated IME input counts as `partial`; `pass` requires native IME verification on each OS.
 
 * **D108.** With W7 collaboration active, text undo uses client-scoped Yrs `UndoManager` while catalog property undo continues to append compensating `property.set` events (D98).
 
-* **D109.** *(Reserved / merged into D42)* `EXPLAIN QUERY PLAN` benchmarks at 50k–multi-million rows verify filter pushdown before enabling optional closure caches.
+* **D109.** *(Reserved / merged into D42)*
 
 * **D110.** The webview CSP includes `'wasm-unsafe-eval'` solely to run the core's WASM Comrak slice validator (`7.3`).
 
-* **D111.** *(Reserved / merged into D113)* Theme selection is declared via `.notes-app/themes/bindings.json` (with optional device-local override).
+* **D111.** *(Reserved / merged into D113)*
 
-* **D112.** *(Reserved / merged into D113)* Visual rules (`W3`) layer custom properties above theme tokens without mutating theme token files.
+* **D112.** *(Reserved / merged into D113)*
 
 * **D113.** Theme styling separates token definitions (`.notes-app/themes/*.tokens.json`) from active theme bindings (`.notes-app/themes/bindings.json`). A theme binding may also be overridden per device, and visual rules (`W3`) layer custom properties above theme tokens without editing theme token files.
 
-* **D114.** *(Reserved / merged into D116)* W1's layout reader, fallback host, docks, and command palette depend only on Stage 2 and W2a and may start before Stage 4.
+* **D114.** *(Reserved / merged into D116)*
 
-* **D115.** *(Reserved / merged into D116)* Stage 3 and W2a may execute in parallel after Milestone 1.
+* **D115.** *(Reserved / merged into D116)*
 
 * **D116.** Recommended execution sequence: Stage 0 → Milestone 1 (Stages 1–2) → Stage 3 ∥ W2a → Stage 4 (spike gate) → W1 → W5 → W2b → W4 → W3 → W6 → W7. W1's layout reader, fallback host, docks, and command palette depend only on Stage 2 and W2a and may start before Stage 4.
 
@@ -1549,9 +1550,9 @@ Every stage and workstream ships with automated tests grouped by invariant. Diff
 
 * **D140.** Block orphan reviews and note relink reviews are derived. The core recomputes them from the catalog and the files at every open and after each reconciliation, so a restart loses none. A dismissal is stored in `dismissed-reviews.json` in the per-vault app data, keyed by the identity and its candidate set, and the review returns only when its candidates change. Reviews appear in the built-in `diagnostics` panel (D89); each row has Confirm and Dismiss, and a note relink row works like a block one. No new panel kind is added.
 
-* **D141.** Finishing an interrupted rename or move journal when a vault opens runs the same completion code as a rename that finishes in a session: the same `identity.transition` events and the same `FileRenamed` report. A test interrupts a rename at each journal step and compares the catalog after completion in the session with the catalog after completion at open.
+* **D141.** Finishing an interrupted rename or move journal when a vault opens runs the same completion code as a rename that finishes in a session: the same `identity.transition` events and the same `FileRenamed` report.
 
-* **D142.** Adding a property to a block whose last line ends in a block anchor (`^id`) inserts the new text before the anchor, so the anchor stays the last token of the block. A test patches a paragraph, a list item, and a heading that each end in an anchor and checks that the anchor still resolves.
+* **D142.** Adding a property to a block whose last line ends in a block anchor (`^id`) inserts the new text before the anchor, so the anchor stays the last token of the block.
 
 * **D143.** An empty link slot opens a picker with the same suggestion ranking and labels as `[[` completion (D57), limited to the field's predicate `range` when one is declared. Choosing a note writes the link through the revision-checked patch path. A default shown muted has a "Set value" action that writes it as an authored value in the field's declared storage (D78, D82); a field with no default has no such action.
 
@@ -1560,6 +1561,16 @@ Every stage and workstream ships with automated tests grouped by invariant. Diff
 * **D145.** `nearest()` never skips an unreadable note silently. Each evaluation that skipped notes adds one `info` diagnostic that gives the count and the first five paths, so a result that came from a shorter walk can be traced.
 
 * **D146.** Live Preview decorations are rebuilt only for the ranges a transaction changed (mapped through it) and for the visible viewport plus a margin. A full rebuild happens on a theme change and on file load. No target number is set; the Stage 4 spike records the cost before and after. A fenced `view` block is identified by the core's ordinal (D132), never by a position in the Lezer tree.
+
+* **D147.** The catalog has two ways to clear an app-stored value, and they differ. `{ "key", "unset": true, "heads" }` writes the `!unset` sentinel: the scope holds "no value here" and the inheritance walk stops (D28). `{ "key", "remove": true, "heads" }` deletes the stored value: the scope has no app entry and inheritance resumes. Setting `null` is an ordinary empty value. Undo of a first write appends `remove`, never `unset`, because undoing must not start blocking an inherited value. `catalog.set_property` accepts `value`, `unset`, or `remove`, each revision-checked against the current heads.
+
+* **D148.** `notes patch` and every other CLI write refuse a note that has an unsaved draft in `drafts.sqlite` for this vault on this device, with code `note_has_unsaved_draft` and exit code `1`. The check opens the draft store read-only and never writes it. The CLI creates no lock files. A draft left by a crash also blocks the patch until the person restores or discards it in the app. An edit that is dirty but has no draft yet is covered by the revision check: when the session next sees the changed file, it shows the conflict of `7.6` and nothing is overwritten. A draft on another device is not visible, and the same revision check covers it.
+
+* **D149.** A save never waits for indexing. It completes on the revision-checked file write and the catalog identity step, and the index catches up through the bounded queue. While a large vault is still being indexed, a save takes the same time as on an idle one, and search and view results lag until `index_updated`.
+
+* **D150.** `disambiguate_by` is declared on link-type fields (`6.4`) and works in two places. Ranking: when `[[` is completed inside a link-type field's value, candidates whose values for that field's keys match the current note's values rank first; completion in prose has no field and no such ranking. Labels and collisions (D57): a schema's keys are the `disambiguate_by` keys of its link-type fields, in field declaration order with repeats dropped, and a candidate's label is its name followed by `key: value` for its own schema's keys that have a value, in that order.
+
+* **D151.** Writers are kept apart by two short-held OS advisory locks, never by lock files and never by the index writer lock. The note lock: while a write replaces a note's file, the writer locks the note file itself, confirms the path still names the file it locked, re-reads it, compares the revision, writes the temporary file, renames it over the note, and releases. The counter lock: allocating a device sequence number, bumping a counter, and appending a catalog event hold a lock on `device.json` (D67) for that step only. The OS releases both when a process exits, so neither can go stale. Indexing holds only the index writer lock, which saves and CLI writes never take, so a save never waits for indexing (D149). Where the OS or folder does not support the note lock, as on some network and cloud-provider folders, the revision check alone applies and the residual race stays a documented limit.
 
 ### 11.3 Open questions
 
@@ -2228,24 +2239,24 @@ The command registers as `ext.example-ext.run_alpha`. This file is the `all-kind
 
 ## Appendix C — Traceability
 
-| Topic | Primary section(s) | Key decisions | 
-| ----- | ----- | ----- | 
-| SQLite version rule, WAL settings, index & draft placement | §3, §9, Appendix A | D1, D45, D50, D65, D66, D69 | 
-| Vault identity, catalog segments, checkpoints, retirement | §4.1–§4.4 | D2, D17, D40, D51, D67, D77, D119 | 
-| Block identity, fingerprinting, aliasing, `^block-id` anchors | §4.5, §5.6, §5.7 | D1, D4, D18, D19 | 
-| Import, export, backup, sync eviction, conflict copies | §4.6, §4.7 | D38, D47, D51, D61, D68 | 
-| Scopes, inheritance, `!unset`, storage authority, move value | §5.1, Appendix A | D11, D12, D27, D28, D32, D52, D54, D62, D70, D103, D121 | 
-| Typed schemas, match selectors, shapes, transitions, defaults | §5.2, Appendix B | D10, D25, D26, D33, D34, D59, D95, D122 | 
-| Task statuses | §5.1, Appendix B | D15, D53 | 
-| Inspector controls, tiers, empty slots, Stage 2 host | §5.3 | D43, D78, D82, D83 | 
-| `SourceOffsetMap`, line endings, lossless YAML/Markdown patching | §5.4, §5.5 | D8, D9, D13, D41, D46 | 
-| Migrations and constructors (`extract_to_note`) | §5.8, §5.9, W1, W5 | D35, D37, D75, D79, D80 | 
-| Expression grammar, `nearest()`, caches, predicates, link promotion | §6, §6.1, Appendix A | D3, D14, D20, D21, D39, D42, D55, D58, D60, D71, D74, D76, D104, D126 | 
-| Derivation rules, saved views, `on_connect`, view blocks, disambiguation | §6.2–§6.4 | D29, D30, D36, D56, D57, D63, D64, D84, D85, D96, D97, D99, D100 | 
-| Stage 4 spike, sessions, live mirrors, Live Preview, cross-store undo | §7.1–§7.6 | D5, D6, D7, D16, D22, D23, D44, D98, D107, D110 | 
-| Workbench layouts, themes, rules, WASM sandbox, CLI, canvas, collab | §8 (W1–W7), §9, Appendix B | D24, D31, D88–D91, D102, D108, D113, D116, D118, D120, D123, D124, D125, D127, D128 | 
-| Companion guides, normative fixtures | §0, Appendix A, Appendix B | D101, D117 | 
-| Review fixes: identity, moves, merges, requests, checkpoints, reviews | §4.4, §5.1, §5.4, §5.7, §6, W1, W3 | D129–D146 | 
+| Topic | Primary section(s) | Key decisions |
+| --- | --- | --- |
+| SQLite version rule, WAL settings, index & draft placement | §3, §9, Appendix A | D1, D45, D50, D65, D66, D69 |
+| Vault identity, catalog segments, checkpoints, retirement | §4.1–§4.4 | D2, D17, D40, D51, D67, D77, D119 |
+| Block identity, fingerprinting, aliasing, `^block-id` anchors | §4.5, §5.6, §5.7 | D1, D4, D18, D19 |
+| Import, export, backup, sync eviction, conflict copies | §4.6, §4.7 | D38, D47, D51, D61, D68 |
+| Scopes, inheritance, `!unset`, storage authority, move value | §5.1, Appendix A | D11, D12, D27, D28, D32, D52, D54, D62, D70, D103, D121 |
+| Typed schemas, match selectors, shapes, transitions, defaults | §5.2, Appendix B | D10, D25, D26, D33, D34, D59, D95, D122 |
+| Task statuses | §5.1, Appendix B | D15, D53 |
+| Inspector controls, tiers, empty slots, Stage 2 host | §5.3 | D43, D78, D82, D83 |
+| `SourceOffsetMap`, line endings, lossless YAML/Markdown patching | §5.4, §5.5 | D8, D9, D13, D41, D46 |
+| Migrations and constructors (`extract_to_note`) | §5.8, §5.9, W1, W5 | D35, D37, D75, D79, D80 |
+| Expression grammar, `nearest()`, caches, predicates, link promotion | §6, §6.1, Appendix A | D3, D14, D20, D21, D39, D42, D55, D58, D60, D71, D74, D76, D104, D126 |
+| Derivation rules, saved views, `on_connect`, view blocks, disambiguation | §6.2–§6.4 | D29, D30, D36, D56, D57, D63, D64, D84, D85, D96, D97, D99, D100 |
+| Stage 4 spike, sessions, live mirrors, Live Preview, cross-store undo | §7.1–§7.6 | D5, D6, D7, D16, D22, D23, D44, D98, D107, D110 |
+| Workbench layouts, themes, rules, WASM sandbox, CLI, canvas, collab | §8 (W1–W7), §9, Appendix B | D24, D31, D88–D91, D102, D108, D113, D116, D118, D120, D123, D124, D125, D127, D128 |
+| Companion guides, normative fixtures | §0, Appendix A, Appendix B | D101, D117 |
+| Review fixes: identity, moves, merges, requests, checkpoints, reviews, clearing, CLI, saves, completion | §4.3, §4.4, §5.1, §5.4, §5.7, §6, W1, W3, W5, W6 | D129–D151 |
 
 ## Appendix D — Glossary
 

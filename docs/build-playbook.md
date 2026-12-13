@@ -482,7 +482,7 @@ Five slices, W4.1 to W4.5, matching the five steps of the roadmap's W4 Build ord
 
 **W4.5 Enable state and misbehavior tests (D128).** *Read:* W4 "Enable state" and "Diagnostics". *Build:* `extensions-enabled.json` in the per-vault app-data folder, empty by default; commands vanish when an extension is disabled or removed; every `extension.*` diagnostic shows in the `diagnostics` panel against the extension's ID. *Done when:* a vault that arrives with an extension never runs it until the user enables it on this device; disabling drops its commands at once; one test per limit (fuel, memory, wall clock) and per capability denial.
 
-### Fix slices (reported gaps, roadmap D129 to D146)
+### Fix slices (reported gaps, roadmap D129 to D151)
 
 Do these in order. Each is its own commit. They fix behavior the roadmap already decided, so none needs a question. F1 comes first because the later fixes are checked by its tests.
 
@@ -497,6 +497,8 @@ Do these in order. Each is its own commit. They fix behavior the roadmap already
 **F5 After the roadmap revision is committed.** The agent builds the committed roadmap. A roadmap draft with uncommitted changes is not approval: report what differs and wait. Once the person commits the revision, add one slice per difference, in this order: merge modes in `cache_effective_properties` and its Appendix A view, with a parity test (D103); the `cache_` rename (D126); the `when` grammar and `schema:` atom (D120, D135); `--rule-<token>` variables and theme bindings (D113, D137); view sort and migration operations as the revision words them (6.3, 5.8); `rules` kept in saved views (D137). Context slices (D127) come last and are optional.
 
 **F6 Gaps in the interface.** *Read:* W1, W2a, D83, D124, D140, D143, D144. *Build:* the W2a theme layer; the fallback layout as D83 and D124 say; review rows with Confirm and Dismiss in the `diagnostics` panel (D140); the link-slot picker and "Set value" (D143); the `on_connect` domain and range confirmation (D144). *Done when:* one test or screenshot per item.
+
+**F7 Second round.** *Read:* 4.3, 6.4, 7.3, W5, W6, D7, D147 to D151. *Build:* the catalog gets `remove` beside `unset`, and undo of a first write appends `remove` (D147); `notes patch` and every CLI write refuse a note with a draft in `drafts.sqlite`, opened read-only, and the lock file is deleted from the code, `notes patch` exits `1` with `note_has_unsaved_draft`, and a stale `--rev` exits `2` (D148); writers are kept apart by the OS note lock and the `device.json` counter lock, never by the index writer lock (D151); a save never waits for indexing, and the large-vault test proves it (D149); `[[` completion ranks by the field's `disambiguate_by` keys when it has a field, and alias labels list the candidate's own keys (D150); a canvas card mounts an editor only on focus (D7). *Done when:* one test per decision.
 
 ---
 
