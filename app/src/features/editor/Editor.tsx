@@ -10,12 +10,13 @@ import type { EmbedContent, ImageSource } from "./livePreview";
 import { acquireSession, dropDraft, park, registerEditorFocus, returnParked, takeParked } from "./registry";
 import { EditorSession, fromSession, sessionChange, type EditorBuffer, type EditorStatus } from "./session";
 import { LiveSync, type LiveBackend } from "./liveSync";
-import { host } from "../../host";
+import { host, type FormulaDiagnostic } from "../../host";
 import { mountLiveMirror } from "./mirror";
 import { mountLiveViewBlock, mountStaticViewBlock } from "./viewBlocks";
 import { ThreeWayCompare } from "./ThreeWayCompare";
 import { setCursorPosition } from "./cursor";
-import { followNoteRuleAttributes, liveBlockEnd, ruleLineAttributes, setRuleLineAttributes } from "../rules";
+import { followNoteRuleStyles, liveBlockEnd, ruleLineStyles, setRuleLineStyles } from "../rules";
+import { RuleDiagnostics } from "./RuleDiagnostics";
 
 export interface EditorProps {
   path: string;
@@ -88,10 +89,11 @@ export function Editor(props: EditorProps) {
   let surface!: HTMLDivElement;
   let view: EditorView | undefined;
   const [session, setSession] = createSignal<EditorSession | null>(null);
+  const [ruleDiagnostics, setRuleDiagnostics] = createSignal<FormulaDiagnostic[]>([]);
   let buffer!: EditorBuffer;
   let unregisterFocus: (() => void) | undefined;
 
-  const extensions = [ruleLineAttributes(), noteEditorExtensions({
+  const extensions = [ruleLineStyles(), noteEditorExtensions({
     onEdit: (edits, selection, userEvent) => session()?.noteEdit(edits, buffer, selection, userEvent),
     undo: () => session()?.undo() ?? false,
     redo: () => session()?.redo() ?? false,
@@ -223,16 +225,20 @@ export function Editor(props: EditorProps) {
     });
   });
 
-  // Visual rule attributes on this note's blocks, kept current by a live query (W3.3).
+  // Visual rule custom properties on this note's blocks, kept current by a live query (W3).
   createEffect(
     on(
       () => session()?.path() ?? null,
       (path) => {
-        if (!path) return;
-        const stop = followNoteRuleAttributes({
+        if (!path) {
+          setRuleDiagnostics([]);
+          return;
+        }
+        const stop = followNoteRuleStyles({
           backend: host,
           path,
-          apply: (entries) => view?.dispatch({ effects: setRuleLineAttributes.of(entries) }),
+          apply: (entries) => view?.dispatch({ effects: setRuleLineStyles.of(entries) }),
+          onDiagnostics: setRuleDiagnostics,
           blockEnd: (line, kind) => liveBlockEnd(session()?.live?.parse() ?? null, view?.state.doc, line, kind),
         });
         onCleanup(stop);
@@ -385,6 +391,8 @@ export function Editor(props: EditorProps) {
           {(notice) => <span class="editor-notice" role="status">{notice()}</span>}
         </Show>
       </header>
+
+      <RuleDiagnostics diagnostics={ruleDiagnostics()} />
 
       <Show when={conflict()}>
         {(c) => (

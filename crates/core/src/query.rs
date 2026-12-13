@@ -52,7 +52,7 @@ pub struct QueryRequest {
     /// The machine's local date for `today()`, formatted `YYYY-MM-DD`.
     pub today: String,
     /// Limits the page to one note's own entry or blocks, by vault-relative path. A note
-    /// pane uses this to follow the rule attributes of its blocks (W3.3).
+    /// pane uses this to follow every block's styles (W3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub note: Option<String>,
@@ -70,9 +70,8 @@ pub struct QueryRow {
     pub kind: Option<String>,
     pub properties: Vec<EffectiveProperty>,
     pub formulas: BTreeMap<String, FormulaResult>,
-    /// Attributes from visual rules in `.notes-app/rules` (W3.2), recomputed with the row,
-    /// so a live query's row delta carries attribute changes too. Absent when the vault
-    /// declares no visual rules.
+    /// Typed visual styles from `.notes-app/rules` (W3), recomputed with the row, so a live
+    /// query's row delta carries style changes too. Absent when the vault declares no styles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub rules: Option<RuleEvaluation>,

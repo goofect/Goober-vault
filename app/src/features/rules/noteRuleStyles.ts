@@ -1,51 +1,61 @@
-// Follows the rule attributes of one note's blocks through a live query (W3.3). The core
-// sends a row delta when an edit, a rules file change or local midnight changes what
-// applies; each delta redraws the attributes on the blocks' current lines.
+// Follows one note's block styles through live query deltas. Each update is mapped to the
+// block's current lines before CodeMirror receives the fixed custom properties.
 
-import type { NoteBlocks, QueryDelta, QueryRequest, QueryRow, QuerySubscription } from "../../host";
-import { ruleAttributes } from "./attributes";
-import type { LineAttributes } from "./lineAttributes";
-import { onQueryDelta } from "./queryDeltas";
+import type { FormulaDiagnostic, NoteBlocks, QueryDelta, QueryRequest, QueryRow, QuerySubscription } from "../../host";
+import { ruleStyleVariables } from "./styleTokens";
+import type { LineStyles } from "./lineStyles";
+import { captureQueryDeltas, onQueryDelta } from "./queryDeltas";
 
-export interface RuleAttributeBackend {
+export interface RuleStyleBackend {
   querySubscribe(request: Omit<QueryRequest, "today">): Promise<QuerySubscription>;
   queryUnsubscribe(subscriptionId: string): Promise<boolean>;
   noteBlocks(path: string): Promise<NoteBlocks>;
 }
 
 export interface FollowOptions {
-  backend: RuleAttributeBackend;
+  backend: RuleStyleBackend;
   path: string;
-  /** Receives every block's attributes whenever they change. */
-  apply: (entries: LineAttributes[]) => void;
-  /** The last line of the block of `kind` that starts on `line`, when the editor knows it. */
+  apply: (entries: LineStyles[]) => void;
+  onDiagnostics?: (diagnostics: FormulaDiagnostic[]) => void;
   blockEnd?: (line: number, kind: string) => number | null;
-  /** Live deltas for a subscription; the vault event router by default. */
   onDelta?: (subscriptionId: string, listener: (delta: QueryDelta) => void) => () => void;
 }
 
-/** The most blocks one note follows; the core's largest page. */
-const MAX_BLOCKS = 1000;
+/** The core returns note-scoped block queries across all pages. */
+const PAGE_SIZE = 1000;
 
-/** Starts following and returns the function that stops it. */
-export function followNoteRuleAttributes(options: FollowOptions): () => void {
+export function followNoteRuleStyles(options: FollowOptions): () => void {
   const { backend, path } = options;
   const rows = new Map<string, QueryRow>();
   let stopped = false;
   let subscriptionId: string | null = null;
   let stopDeltas: (() => void) | null = null;
   let generation = 0;
+  const capture = captureQueryDeltas();
 
   const redraw = async () => {
     if (stopped) return;
     const mine = ++generation;
-    const attributed = [...rows.values()]
-      .map((row) => ({ row, attributes: ruleAttributes(row.rules, "block") }))
-      .filter(({ attributes }) => Object.keys(attributes).length > 0);
-    if (!attributed.length) {
+    const currentRows = [...rows.values()];
+    const diagnostics = new Map<string, FormulaDiagnostic>();
+    for (const row of currentRows) {
+      for (const diagnostic of row.rules?.diagnostics ?? []) {
+        diagnostics.set(
+          JSON.stringify([diagnostic.code, diagnostic.severity, diagnostic.message]),
+          diagnostic,
+        );
+      }
+    }
+    options.onDiagnostics?.([...diagnostics.values()]);
+
+    const styled = currentRows
+      .map((row) => ({ row, variables: ruleStyleVariables(row.rules, "block") }))
+      .filter(({ variables }) => Object.keys(variables).length > 0);
+    if (!styled.length) {
       options.apply([]);
       return;
     }
+
     let listing: NoteBlocks;
     try {
       listing = await backend.noteBlocks(path);
@@ -54,12 +64,12 @@ export function followNoteRuleAttributes(options: FollowOptions): () => void {
     }
     if (stopped || mine !== generation) return;
     const lines = new Map(listing.blocks.map((block) => [block.block.block_id, block]));
-    const entries: LineAttributes[] = [];
-    for (const { row, attributes } of attributed) {
+    const entries: LineStyles[] = [];
+    for (const { row, variables } of styled) {
       const block = row.block_id ? lines.get(row.block_id) : undefined;
       if (!block) continue;
       const end = options.blockEnd?.(block.line, block.kind) ?? block.line;
-      entries.push({ from: block.line, to: Math.max(block.line, end), attributes });
+      entries.push({ from: block.line, to: Math.max(block.line, end), variables });
     }
     entries.sort((a, b) => a.from - b.from);
     options.apply(entries);
@@ -72,29 +82,47 @@ export function followNoteRuleAttributes(options: FollowOptions): () => void {
   };
 
   void Promise.resolve()
-    .then(() => backend.querySubscribe({ scope: "blocks", filters: [], formula_ids: [], cursor: null, page_size: MAX_BLOCKS, note: path }))
+    .then(() => backend.querySubscribe({
+      scope: "blocks",
+      filters: [],
+      formula_ids: [],
+      cursor: null,
+      page_size: PAGE_SIZE,
+      note: path,
+    }))
     .then((subscription) => {
       if (stopped) {
+        capture.cancel();
         void backend.queryUnsubscribe(subscription.subscription_id);
         return;
       }
       subscriptionId = subscription.subscription_id;
-      stopDeltas = (options.onDelta ?? onQueryDelta)(subscriptionId, onDelta);
       for (const row of subscription.initial.rows) rows.set(row.entity_id, row);
+      stopDeltas = capture.attach(
+        subscriptionId,
+        onDelta,
+        options.onDelta ?? onQueryDelta,
+      );
       void redraw();
     })
     .catch(() => {
-      // A read-only or closing vault answers no live query; the note simply has no rule attributes.
+      if (stopped) return;
+      capture.cancel();
+      options.onDiagnostics?.([]);
+      options.apply([]);
     });
 
   return () => {
     stopped = true;
+    capture.cancel();
     stopDeltas?.();
+    options.onDiagnostics?.([]);
+    options.apply([]);
     if (subscriptionId) void backend.queryUnsubscribe(subscriptionId);
   };
 }
 
-/** The last line of the live-parse block of `kind` that starts on `line`, or null when the
+/** The last line of the live-parse block of kind that starts on line, or null when the
  *  live parse has no such block (it may be a revision behind the editor). */
 export function liveBlockEnd(
   parse: { blocks: readonly { kind: string; from: number; to: number }[] } | null,

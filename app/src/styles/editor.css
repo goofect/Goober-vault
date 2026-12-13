@@ -1,6 +1,7 @@
 /* Note editor and live preview. App-owned classes are styled in the editor layer. */
 .editor { @apply flex flex-col min-h-0 min-w-0 h-full; }
 
+
 .editor-bar {
   @apply flex flex-wrap items-center gap-4 px-6 border-b border-line text-fg-muted;
   padding-block: calc(2.5 * var(--space));
