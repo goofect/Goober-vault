@@ -769,6 +769,7 @@ fn preserve_moved_note_ids(
     catalog: &Catalog,
     snapshots: HashMap<String, crate::metadata::BlockIdentitySnapshot>,
     moved: &[(String, String)],
+    rewritten: &[String],
 ) -> Result<()> {
     catalog.refresh()?;
     let vault = Vault::open(root)?;
@@ -779,16 +780,22 @@ fn preserve_moved_note_ids(
                 catalog.update_note_identity_hash(to, &file.revision.hash)?;
             }
         }
+    }
+    // Block identities follow both the moved notes and the notes whose links were rewritten.
+    let in_place = rewritten
+        .iter()
+        .filter(|path| !moved.iter().any(|(_, to)| to == *path))
+        .map(|path| (path, path));
+    for (from, to) in moved.iter().map(|(a, b)| (a, b)).chain(in_place) {
         let Some(snapshot) = snapshots.get(from) else {
             continue;
         };
-        let Ok(file) = vault.read_note(to) else {
+        // Read from disk: `to` may be in `.trash`, which the vault does not list. A snapshot
+        // exists only if the file was readable just before the move.
+        let Ok(source) = fs::read_to_string(root.join(to)) else {
             continue;
         };
-        let Some(source) = file.text() else {
-            continue;
-        };
-        crate::metadata::preserve_moved_note_identities(catalog, snapshot, to, source)?;
+        crate::metadata::preserve_moved_note_identities(catalog, snapshot, to, &source)?;
     }
     Ok(())
 }
@@ -3985,8 +3992,10 @@ impl VaultSession {
         if request.key.trim().is_empty() {
             return Err(Error::UnsafePatch("property key cannot be empty".into()));
         }
-        if request.source_path == request.destination_path
-            && request.source_target == request.destination_target
+        if request.source_path != request.destination_path {
+            return Err(Error::CrossNoteMove);
+        }
+        if request.source_target == request.destination_target
             && request.source_storage == request.destination_storage
         {
             return Err(Error::UnsafePatch(
@@ -4038,6 +4047,25 @@ impl VaultSession {
         {
             (path, journal, true)
         } else {
+            {
+                // A block ID that lives in another note is a cross-note move too.
+                let reader = self.shared.reader.lock().unwrap();
+                for target in [&request.source_target, &request.destination_target] {
+                    let PropertyTarget::Block(id) = target else {
+                        continue;
+                    };
+                    let id = self.shared.catalog.resolve_identity(id)?;
+                    if reader.contains_block_id(&id)?
+                        && !reader
+                            .blocks(&request.source_path)?
+                            .blocks
+                            .iter()
+                            .any(|indexed| indexed.block.block_id == id)
+                    {
+                        return Err(Error::CrossNoteMove);
+                    }
+                }
+            }
             let vault = self.vault();
             let source_file = vault.read_note(&request.source_path)?;
             if source_file.revision.hash != request.source_revision.hash {
@@ -4579,20 +4607,18 @@ impl VaultSession {
             let _published = self.shared.published.read().unwrap();
             let vault = self.vault();
             let reader = self.shared.reader.lock().unwrap();
-            let indexed = match plan.source_anchor() {
-                Some(anchor) => {
-                    reader.block_referrers(&vault, &plan.summary.source.note, anchor)?
-                }
-                None => Vec::new(),
-            };
-            let actual = indexed
-                .into_iter()
-                .filter(|referrer| {
-                    referrer.note != plan.summary.source.note
-                        && referrer.note != plan.summary.destination.note
-                })
-                .map(|referrer| (referrer.note, referrer.revision.hash))
-                .collect::<std::collections::BTreeMap<_, _>>();
+            let actual = crate::block_ops::indexed_referrers(
+                &reader,
+                &vault,
+                &plan.summary.source.note,
+                &plan.moved_anchors(),
+            )?
+            .into_iter()
+            .filter(|(note, _)| {
+                *note != plan.summary.source.note && *note != plan.summary.destination.note
+            })
+            .map(|(note, revision)| (note, revision.hash))
+            .collect::<std::collections::BTreeMap<_, _>>();
             let expected = plan
                 .summary
                 .referrers
@@ -5014,16 +5040,21 @@ impl VaultSession {
         self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();
         let vault = self.vault();
-        let snapshots = note_identity_snapshots(&vault, Some(from));
+        let mut snapshots = note_identity_snapshots(&vault, Some(from));
         let report = {
             let reader = self.shared.reader.lock().unwrap();
             ops::rename(&vault, &reader, &self.shared.journal_dir, from, to)?
         };
+        for (path, before) in ops::last_rewrites(&self.shared.journal_dir) {
+            let snapshot = crate::metadata::snapshot_block_identities(&path, &before);
+            snapshots.entry(path).or_insert(snapshot);
+        }
         let identity_result = preserve_moved_note_ids(
             &self.shared.root,
             &self.shared.catalog,
             snapshots,
             &report.moved,
+            &report.rewritten,
         );
         self.after_move(&report);
         identity_result?;
@@ -5042,22 +5073,52 @@ impl VaultSession {
             &self.shared.catalog,
             snapshots,
             &report.moved,
+            &report.rewritten,
         );
         self.after_move(&report);
         identity_result?;
         Ok(report)
     }
 
-    /// Moves a note, attachment or folder to the vault's `.trash` folder.
+    /// Moves a note, attachment or folder to the vault's `.trash` folder. Catalog
+    /// identities move with it, so a new file at the old path starts without its values.
     pub fn trash(&self, path: &str) -> Result<String> {
         self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();
-        let to = ops::trash(&self.vault(), path)?;
+        let vault = self.vault();
+        let snapshots = note_identity_snapshots(&vault, Some(path));
+        self.shared.catalog.refresh()?;
+        let claimed = self.shared.catalog.note_identity_records();
+        let to = ops::trash(&vault, path, |name| {
+            let below = format!("{name}/");
+            claimed
+                .iter()
+                .any(|identity| identity.path == name || identity.path.starts_with(&below))
+        })?;
+        let below = format!("{path}/");
+        let moved = vault
+            .notes()
+            .filter_map(|note| {
+                if note.path == path {
+                    return Some((note.path.clone(), to.clone()));
+                }
+                let rest = note.path.strip_prefix(&below)?;
+                Some((note.path.clone(), format!("{to}/{rest}")))
+            })
+            .collect::<Vec<_>>();
+        let identity_result = preserve_moved_note_ids(
+            &self.shared.root,
+            &self.shared.catalog,
+            snapshots,
+            &moved,
+            &[],
+        );
         crate::write_token::issue_absent(&self.shared.root.join(path));
         if let Ok(bytes) = std::fs::read(self.shared.root.join(&to)) {
             crate::write_token::issue_bytes(&self.shared.root.join(&to), &bytes);
         }
         self.enqueue(Job::Saved);
+        identity_result?;
         Ok(to)
     }
 
@@ -5337,16 +5398,13 @@ mod tests {
     }
 
     #[test]
-    fn general_property_move_changes_note_scope_and_storage_safely() {
+    fn property_move_to_another_note_is_rejected_without_writing() {
         let dir = tempfile::tempdir().unwrap();
-        fs::write(
-            dir.path().join("Alpha.md"),
-            "---\nstatus: ready\n---\nEntry.\n",
-        )
-        .unwrap();
-        fs::write(dir.path().join("Bravo.md"), "Entry.\n").unwrap();
+        let alpha = "---\nstatus: ready\n---\nEntry.\n";
+        fs::write(dir.path().join("Alpha.md"), alpha).unwrap();
+        fs::write(dir.path().join("Bravo.md"), "Other.\n").unwrap();
         let (_index_dir, session, _events) = open(&dir);
-        let destination_block = session
+        let other_block = session
             .shared
             .reader
             .lock()
@@ -5357,16 +5415,84 @@ mod tests {
             .block
             .block_id
             .clone();
+        let base = session.vault().read_note("Alpha.md").unwrap().revision;
+        let request = crate::metadata::PropertyMoveRequest {
+            source_path: "Alpha.md".into(),
+            source_revision: base.clone(),
+            source_target: PropertyTarget::File,
+            source_storage: crate::metadata::PropertyStorage::Markdown,
+            source_app_revision: None,
+            destination_path: "Bravo.md".into(),
+            destination_revision: session.vault().read_note("Bravo.md").unwrap().revision,
+            destination_target: PropertyTarget::File,
+            destination_storage: crate::metadata::PropertyStorage::Markdown,
+            destination_app_revision: None,
+            key: "status".into(),
+        };
+        // The same move, naming the other note's block while claiming to stay in Alpha.
+        let smuggled = crate::metadata::PropertyMoveRequest {
+            destination_path: "Alpha.md".into(),
+            destination_revision: base,
+            destination_target: PropertyTarget::Block(other_block.clone()),
+            destination_storage: crate::metadata::PropertyStorage::App,
+            destination_app_revision: Some(Vec::new()),
+            ..request.clone()
+        };
+        for request in [request, smuggled] {
+            assert_eq!(
+                session.move_property_value(request).unwrap_err().code(),
+                "cross_note_move"
+            );
+        }
+        assert_eq!(
+            fs::read_to_string(dir.path().join("Alpha.md")).unwrap(),
+            alpha
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("Bravo.md")).unwrap(),
+            "Other.\n"
+        );
+        assert_eq!(
+            session.app_property(&other_block, "status").unwrap().value,
+            None
+        );
+        assert!(
+            property_move_journals(&session.shared.journal_dir)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn general_property_move_changes_note_scope_and_storage_safely() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("Alpha.md"),
+            "---\nstatus: ready\n---\nEntry.\n",
+        )
+        .unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let destination_block = session
+            .shared
+            .reader
+            .lock()
+            .unwrap()
+            .blocks("Alpha.md")
+            .unwrap()
+            .blocks[0]
+            .block
+            .block_id
+            .clone();
         let destination_text = session
             .vault()
-            .read_note("Bravo.md")
+            .read_note("Alpha.md")
             .unwrap()
             .text()
             .unwrap()
             .to_string();
         let destination_analysis = crate::markdown::analyze(&destination_text);
         let destination_fingerprints = crate::metadata::block_fingerprints(
-            "Bravo.md",
+            "Alpha.md",
             &destination_text,
             &destination_analysis,
         );
@@ -5384,8 +5510,8 @@ mod tests {
             source_target: PropertyTarget::File,
             source_storage: crate::metadata::PropertyStorage::Markdown,
             source_app_revision: None,
-            destination_path: "Bravo.md".into(),
-            destination_revision: session.vault().read_note("Bravo.md").unwrap().revision,
+            destination_path: "Alpha.md".into(),
+            destination_revision: session.vault().read_note("Alpha.md").unwrap().revision,
             destination_target: PropertyTarget::Block(destination_block.clone()),
             destination_storage: crate::metadata::PropertyStorage::Markdown,
             destination_app_revision: None,
@@ -5395,7 +5521,7 @@ mod tests {
             crate::metadata::preview_property_patch_text(
                 &session.vault(),
                 &session.shared.catalog,
-                "Bravo.md",
+                "Alpha.md",
                 &request.destination_revision,
                 request.destination_target.clone(),
                 "status",
@@ -5432,24 +5558,13 @@ mod tests {
         assert_eq!(
             indexed_property_value(
                 &session.shared,
-                "Bravo.md",
+                "Alpha.md",
                 &PropertyTarget::Block(destination_block),
                 "status",
                 crate::metadata::PropertyStorage::Markdown,
             )
             .unwrap(),
             Some(Value::String("ready".into()))
-        );
-        assert_eq!(
-            indexed_property_value(
-                &session.shared,
-                "Bravo.md",
-                &PropertyTarget::File,
-                "status",
-                crate::metadata::PropertyStorage::Markdown,
-            )
-            .unwrap(),
-            None
         );
     }
 
@@ -5516,41 +5631,40 @@ mod tests {
     #[test]
     fn property_move_rejects_an_occupied_destination_without_writing() {
         let dir = tempfile::tempdir().unwrap();
-        fs::write(
-            dir.path().join("Alpha.md"),
-            "---\nstatus: ready\n---\nEntry.\n",
-        )
-        .unwrap();
-        fs::write(
-            dir.path().join("Bravo.md"),
-            "---\nstatus: waiting\n---\nEntry.\n",
-        )
-        .unwrap();
+        let original = "---\nstatus: ready\n---\nEntry.\nstatus:: waiting\n";
+        fs::write(dir.path().join("Alpha.md"), original).unwrap();
         let (_index_dir, session, _events) = open(&dir);
-        let source = session.vault().read_note("Alpha.md").unwrap();
-        let destination = session.vault().read_note("Bravo.md").unwrap();
+        let block_id = session
+            .shared
+            .reader
+            .lock()
+            .unwrap()
+            .blocks("Alpha.md")
+            .unwrap()
+            .blocks[0]
+            .block
+            .block_id
+            .clone();
+        let base = session.vault().read_note("Alpha.md").unwrap().revision;
         let request = crate::metadata::PropertyMoveRequest {
             source_path: "Alpha.md".into(),
-            source_revision: source.revision,
+            source_revision: base.clone(),
             source_target: PropertyTarget::File,
             source_storage: crate::metadata::PropertyStorage::Markdown,
             source_app_revision: None,
-            destination_path: "Bravo.md".into(),
-            destination_revision: destination.revision,
-            destination_target: PropertyTarget::File,
+            destination_path: "Alpha.md".into(),
+            destination_revision: base,
+            destination_target: PropertyTarget::Block(block_id),
             destination_storage: crate::metadata::PropertyStorage::Markdown,
             destination_app_revision: None,
             key: "status".into(),
         };
 
-        assert!(session.move_property_value(request).is_err());
+        let error = session.move_property_value(request).unwrap_err();
+        assert!(error.to_string().contains("already has a value"), "{error}");
         assert_eq!(
             fs::read_to_string(dir.path().join("Alpha.md")).unwrap(),
-            "---\nstatus: ready\n---\nEntry.\n"
-        );
-        assert_eq!(
-            fs::read_to_string(dir.path().join("Bravo.md")).unwrap(),
-            "---\nstatus: waiting\n---\nEntry.\n"
+            original
         );
         assert!(
             property_move_journals(&session.shared.journal_dir)
@@ -5719,6 +5833,100 @@ mod tests {
             fs::read_to_string(dir.path().join("Bravo.md")).unwrap(),
             "Entry.\n"
         );
+    }
+
+    #[test]
+    fn trashing_releases_the_path_so_a_new_note_inherits_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("group")).unwrap();
+        fs::write(dir.path().join("Alpha.md"), "Entry.\n").unwrap();
+        fs::write(dir.path().join("group/item.md"), "Item.\n").unwrap();
+        fs::write(dir.path().join("Bravo.md"), "Other.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let block = |session: &VaultSession, path: &str| {
+            let reader = session.shared.reader.lock().unwrap();
+            reader.blocks(path).unwrap().blocks[0]
+                .block
+                .block_id
+                .clone()
+        };
+        let value = |session: &VaultSession, entity: &str| {
+            session.app_property(entity, "status").unwrap().value
+        };
+        let ready = Value::String("ready".into());
+        for path in ["Alpha.md", "group/item.md"] {
+            session
+                .set_app_property(path, "status", ready.clone(), &[])
+                .unwrap();
+        }
+        let analysis = crate::markdown::analyze("Entry.\n");
+        let fingerprints = crate::metadata::block_fingerprints("Alpha.md", "Entry.\n", &analysis);
+        let old_block = session
+            .shared
+            .catalog
+            .mint_identity(&fingerprints[0])
+            .unwrap();
+        session
+            .set_app_property(&old_block, "status", ready.clone(), &[])
+            .unwrap();
+        session.wait_for_index_barrier().unwrap();
+
+        assert_eq!(session.trash("Alpha.md").unwrap(), ".trash/Alpha.md");
+        assert_eq!(value(&session, ".trash/Alpha.md"), Some(ready.clone()));
+        session.create_note("Alpha.md", "Entry.\n").unwrap();
+        session.wait_for_index_barrier().unwrap();
+        assert_eq!(value(&session, "Alpha.md"), None);
+        assert_eq!(value(&session, &block(&session, "Alpha.md")), None);
+
+        assert_eq!(session.trash("group").unwrap(), ".trash/group");
+        session.wait_for_index_barrier().unwrap();
+        assert_eq!(value(&session, ".trash/group/item.md"), Some(ready.clone()));
+        session.rename("Bravo.md", "group/item.md").unwrap();
+        session.wait_for_index_barrier().unwrap();
+        assert_eq!(value(&session, "group/item.md"), None);
+
+        // The trash was emptied outside the app: its names stay claimed by their values.
+        fs::remove_file(dir.path().join(".trash/Alpha.md")).unwrap();
+        assert_eq!(session.trash("Alpha.md").unwrap(), ".trash/Alpha 2.md");
+        assert_eq!(value(&session, ".trash/Alpha.md"), Some(ready));
+    }
+
+    #[test]
+    fn link_rewrites_from_rename_and_undo_keep_referrer_block_identities() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = "About [[Alpha]].\n";
+        fs::write(dir.path().join("Alpha.md"), "Entry.\n").unwrap();
+        fs::write(dir.path().join("Referrer.md"), text).unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let analysis = crate::markdown::analyze(text);
+        let fingerprints = crate::metadata::block_fingerprints("Referrer.md", text, &analysis);
+        let id = session
+            .shared
+            .catalog
+            .mint_identity(&fingerprints[0])
+            .unwrap();
+        let block = || {
+            session.wait_for_index_barrier().unwrap();
+            let reader = session.shared.reader.lock().unwrap();
+            reader.blocks("Referrer.md").unwrap().blocks[0]
+                .block
+                .block_id
+                .clone()
+        };
+
+        session.rename("Alpha.md", "Bravo.md").unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.path().join("Referrer.md")).unwrap(),
+            "About [[Bravo]].\n"
+        );
+        assert_eq!(block(), id);
+
+        session.undo_rename().unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.path().join("Referrer.md")).unwrap(),
+            text
+        );
+        assert_eq!(block(), id);
     }
 
     #[test]
