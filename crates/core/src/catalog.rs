@@ -3240,6 +3240,9 @@ impl Catalog {
             .filter(|(_, count)| **count > 1)
             .map(|(id, _)| id.to_string())
             .collect::<Vec<_>>();
+        if self.read_only {
+            return Ok(duplicated);
+        }
         for (id, bytes) in &versions {
             if !duplicated.contains(id) {
                 self.store_schema_version(id, bytes, &[])?;

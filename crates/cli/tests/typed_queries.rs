@@ -4,6 +4,7 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use notes_core::catalog::Catalog;
 use notes_core::index::Index;
 use notes_core::vault::Vault;
 
@@ -37,7 +38,7 @@ impl Drop for TestDirectory {
 }
 
 fn invoke_query(vault: &Path, index: &Path, request: &Path, json: bool) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_notes-cli"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_notes"));
     command
         .arg("query")
         .arg(vault)
@@ -47,6 +48,18 @@ fn invoke_query(vault: &Path, index: &Path, request: &Path, json: bool) -> Outpu
         .arg(request);
     if json {
         command.arg("--json");
+    }
+    command.output().unwrap()
+}
+
+fn invoke_validate(vault: &Path, json: bool, strict: bool) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_notes"));
+    command.arg("validate").arg(vault);
+    if json {
+        command.arg("--json");
+    }
+    if strict {
+        command.arg("--strict");
     }
     command.output().unwrap()
 }
@@ -197,7 +210,7 @@ fn typed_query_cli_filters_orders_and_supports_parallel_read_only_formats() {
 #[test]
 fn bad_arguments_exit_1_and_help_exits_0() {
     let run = |argument: &str| {
-        Command::new(env!("CARGO_BIN_EXE_notes-cli"))
+        Command::new(env!("CARGO_BIN_EXE_notes"))
             .arg(argument)
             .output()
             .unwrap()
@@ -230,4 +243,101 @@ fn runtime_invalid_input_exits_1_not_conflict_code_2() {
         "invalid query input must be exit 1; stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+#[test]
+fn validate_reports_core_diagnostics_deterministically_and_never_writes() {
+    let temp = TestDirectory::new();
+    let vault_path = temp.path().join("vault");
+    let state_path = temp.path().join("device.json");
+    fs::create_dir_all(vault_path.join(".notes-app/schemas")).unwrap();
+    fs::write(
+        vault_path.join(".notes-app/schemas/entry.schema.json"),
+        r#"{
+          "$id":"entry",
+          "x-notes":{
+            "match":[{"folder":"**"}],
+            "shapes":[{"requires_if":{"when":"property(\"field_status\") == \"value_ready\"","require":["field_owner"]}}]
+          },
+          "required":["field_text"],
+          "properties":{
+            "field_text":{"type":"string"},
+            "field_status":{"type":"string"},
+            "relation_a":{"type":"array","items":{"type":"string","x-notes":{"kind":"link"}}},
+            "app_value":{"type":"string","x-notes":{"storage":"app"}}
+          }
+        }"#,
+    )
+    .unwrap();
+    fs::write(
+        vault_path.join(".notes-app/predicates.json"),
+        r#"{"relation_a":{"cardinality":"one","acyclic":true}}"#,
+    )
+    .unwrap();
+    fs::write(
+        vault_path.join("Alpha.md"),
+        "---\nfield_text: 12\nfield_status: value_ready\nrelation_a: [\"[[Bravo]]\", \"[[Charlie]]\"]\napp_value: local\n---\n",
+    )
+    .unwrap();
+    fs::write(vault_path.join("Bravo.md"), "Bravo.\n").unwrap();
+    fs::write(vault_path.join("Charlie.md"), "Charlie.\n").unwrap();
+    fs::write(vault_path.join("Broken.md"), "---\nfield_text: [\n---\n").unwrap();
+
+    let catalog = Catalog::open(&vault_path, &state_path).unwrap();
+    let note_id = catalog.ensure_note_identity("Alpha.md").unwrap();
+    catalog
+        .set_app_property(&note_id, "app_value", serde_json::json!("stored"), &[])
+        .unwrap();
+    let event_count = catalog.events().len();
+    drop(catalog);
+    let alpha_before = fs::read(vault_path.join("Alpha.md")).unwrap();
+
+    let first = invoke_validate(&vault_path, true, false);
+    assert!(
+        first.status.success(),
+        "validate failed: {}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&first.stdout).unwrap();
+    let diagnostics = report["diagnostics"].as_array().unwrap();
+    for code in [
+        "invalid_frontmatter",
+        "property_type",
+        "shape_requires_if",
+        "relation_cardinality",
+        "storage_conflict",
+    ] {
+        assert!(
+            diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic["code"] == code),
+            "missing {code} in {report}"
+        );
+    }
+    let mut sorted = diagnostics.clone();
+    sorted.sort_by(|a, b| {
+        (
+            a["path"].as_str(),
+            a["code"].as_str(),
+            a["key"].as_str(),
+            a["message"].as_str(),
+        )
+            .cmp(&(
+                b["path"].as_str(),
+                b["code"].as_str(),
+                b["key"].as_str(),
+                b["message"].as_str(),
+            ))
+    });
+    assert_eq!(*diagnostics, sorted);
+    let second = invoke_validate(&vault_path, true, false);
+    assert!(second.status.success());
+    assert_eq!(first.stdout, second.stdout);
+
+    let strict = invoke_validate(&vault_path, true, true);
+    assert_eq!(strict.status.code(), Some(1));
+    assert_eq!(strict.stdout, first.stdout);
+    let catalog = Catalog::open_read_only(&vault_path).unwrap();
+    assert_eq!(catalog.events().len(), event_count);
+    assert_eq!(fs::read(vault_path.join("Alpha.md")).unwrap(), alpha_before);
 }
