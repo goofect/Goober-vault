@@ -6779,7 +6779,10 @@ mod tests {
         };
         write("command-a");
         let (_index_dir, session, events) = open(&dir);
-        assert_eq!(session.keymap().bindings[0].command, "command-a");
+        assert_eq!(
+            session.keymap().bindings[0].command.as_deref(),
+            Some("command-a")
+        );
         session.watch().unwrap();
         write("command-b");
 
@@ -6796,7 +6799,10 @@ mod tests {
             }
         }
         assert!(notified, "the changed keymap should request a reload");
-        assert_eq!(session.keymap().bindings[0].command, "command-b");
+        assert_eq!(
+            session.keymap().bindings[0].command.as_deref(),
+            Some("command-b")
+        );
     }
 
     #[test]

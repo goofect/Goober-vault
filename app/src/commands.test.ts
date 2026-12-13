@@ -15,7 +15,7 @@ vi.mock("./host", async (importOriginal) => ({
 import { createRoot } from "solid-js";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { commands, commandsForCurrentWorkspace, installKeys } from "./commands";
+import { commands, commandsForCurrentWorkspace, installKeys, keyLabelsForCommand } from "./commands";
 import type { LayoutDocument } from "./host";
 import { onAppearanceChange } from "./state/appearance";
 import { setState, state } from "./state/vault";
@@ -122,6 +122,38 @@ describe("zoom commands", () => {
     expect(hostMock.windowZoom).toHaveBeenCalledOnce();
     expect(hostMock.windowZoom).toHaveBeenCalledWith("out");
     uninstall();
+  });
+
+  it("unbinds built-in defaults with a null or minus-prefixed command", () => {
+    setState("keymapFile", {
+      bindings: [
+        { chord: "mod+=", command: null, when: null },
+        { chord: "mod+-", command: "-zoom-out", when: "panel == 'record'" },
+        { chord: "mod+0", command: "-zoom-in", when: null },
+      ],
+      diagnostics: [],
+    });
+    hostMock.windowZoom.mockResolvedValue(100);
+    const uninstall = installKeys();
+    const isMac = navigator.platform.toLowerCase().includes("mac");
+    const record = document.createElement("section");
+    record.dataset.panelKind = "record";
+    document.body.append(record);
+    const press = (target: EventTarget, key: string) => target.dispatchEvent(new KeyboardEvent("keydown", {
+      key, bubbles: true, cancelable: true, metaKey: isMac, ctrlKey: !isMac,
+    }));
+
+    press(window, "=");
+    press(record, "-");
+    expect(hostMock.windowZoom).not.toHaveBeenCalled();
+    press(window, "-");
+    press(window, "0");
+    expect(hostMock.windowZoom.mock.calls).toEqual([["out"], ["reset"]]);
+    expect(keyLabelsForCommand("zoom-in")).toEqual([]);
+    expect(keyLabelsForCommand("zoom-out")).toEqual(["Mod+-"]);
+
+    uninstall();
+    record.remove();
   });
 
   it("resolves keybindings for declared dock-toggle commands", () => {
