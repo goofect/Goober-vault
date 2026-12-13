@@ -74,6 +74,14 @@
     .workspace-panel-content { view-transition-scope: all; }
   }
   .workspace-theme {
+    --border-width: 1px;
+    --focus-inset: calc(-0.5 * var(--space));
+    --accessibility-proxy-size: calc(0.25 * var(--space));
+    --table-entry-column-min: calc(56 * var(--space));
+    --table-entry-column-max: calc(88 * var(--space));
+    --table-field-column-min: calc(48 * var(--space));
+    --table-cell-padding: calc(3 * var(--space));
+    --table-header-extra-height: calc(2 * var(--space));
     --dv-tabs-and-actions-container-height: var(--row-height);
     --dv-tabs-and-actions-container-font-size: var(--label-size);
     --dv-group-view-background-color: var(--surface-base);
