@@ -151,7 +151,7 @@ pub struct PropertyKey {
 }
 
 /// Bump when the schema changes; an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 19;
+const SCHEMA_VERSION: i64 = 20;
 /// Notes read and parsed in parallel per step, so only this many bodies are in memory.
 const CHUNK: usize = 16;
 const STATEMENT_CACHE_CAPACITY: usize = 128;
@@ -903,7 +903,7 @@ fn relation_property_value(
     json: Option<String>,
 ) -> Option<Value> {
     match PropertyType::parse(value_type)? {
-        PropertyType::List | PropertyType::Link => json
+        PropertyType::List | PropertyType::Link | PropertyType::Enum => json
             .as_deref()
             .and_then(|value| serde_json::from_str(value).ok())
             .or_else(|| text.map(Value::String)),
@@ -2180,9 +2180,13 @@ fn write_note(
                     });
             }
         }
-        let mut origins = HashMap::<String, (bool, bool)>::new();
+        // Both stores conflict only within one scope (D32).
+        let mut origins = HashMap::<(Option<String>, String), (bool, bool)>::new();
+        let scope_key = |property: &crate::metadata::ExtractedProperty| {
+            (property.block_id.clone(), property.key.to_lowercase())
+        };
         for property in &metadata.properties {
-            let seen = origins.entry(property.key.to_lowercase()).or_default();
+            let seen = origins.entry(scope_key(property)).or_default();
             if property.origin == PropertyOrigin::Catalog {
                 seen.1 = true;
             } else {
@@ -2191,7 +2195,7 @@ fn write_note(
         }
         for property in &mut metadata.properties {
             if origins
-                .get(&property.key.to_lowercase())
+                .get(&scope_key(property))
                 .is_some_and(|(markdown, catalog)| *markdown && *catalog)
             {
                 property.conflicted = true;
@@ -2255,8 +2259,10 @@ fn write_note(
                 .map(str::to_string)
                 .or_else(|| p.value.as_bool().map(|v| v.to_string()));
             let value_num = p.value.as_f64();
-            let value_json = matches!(property_type, PropertyType::List | PropertyType::Link)
-                .then(|| p.value.to_string());
+            // Non-text enum values keep their JSON type: text alone would drop numbers.
+            let value_json = (matches!(property_type, PropertyType::List | PropertyType::Link)
+                || (property_type == PropertyType::Enum && !p.value.is_string()))
+            .then(|| p.value.to_string());
             stmt.execute(params![
                 id,
                 p.block_id,
@@ -4576,9 +4582,10 @@ where
                     .as_deref()
                     .and_then(|value| value.parse::<bool>().ok())
                     .map(Value::Bool),
-                PropertyType::List | PropertyType::Link => json
+                PropertyType::List | PropertyType::Link | PropertyType::Enum => json
                     .as_deref()
-                    .and_then(|value| serde_json::from_str(value).ok()),
+                    .and_then(|value| serde_json::from_str(value).ok())
+                    .or_else(|| text.map(Value::String)),
                 _ => text.map(Value::String),
             }
             .unwrap_or(Value::Null);
@@ -4741,9 +4748,10 @@ where
                     .as_deref()
                     .and_then(|value| value.parse::<bool>().ok())
                     .map(Value::Bool),
-                PropertyType::List | PropertyType::Link => json
+                PropertyType::List | PropertyType::Link | PropertyType::Enum => json
                     .as_deref()
-                    .and_then(|value| serde_json::from_str(value).ok()),
+                    .and_then(|value| serde_json::from_str(value).ok())
+                    .or_else(|| text.map(Value::String)),
                 _ => text.map(Value::String),
             }
             .unwrap_or(Value::Null);
@@ -6272,6 +6280,16 @@ where
     /// Effective values for a block, nearest scope first. Duplicate conflicts are returned
     /// with no value and do not fall through to a parent.
     pub fn effective_properties(&self, block_id: &str) -> Result<Vec<EffectiveProperty>> {
+        self.resolve_block_properties(block_id, false)
+    }
+
+    /// `local_only` answers what the block itself holds for combining fields (D103), since
+    /// item edits must index that list and not the combined one.
+    fn resolve_block_properties(
+        &self,
+        block_id: &str,
+        local_only: bool,
+    ) -> Result<Vec<EffectiveProperty>> {
         let target: Option<(i64, String)> = self
             .conn
             .query_row(
@@ -6336,9 +6354,10 @@ where
                     .as_deref()
                     .and_then(|value| value.parse::<bool>().ok())
                     .map(Value::Bool),
-                PropertyType::List | PropertyType::Link => json
+                PropertyType::List | PropertyType::Link | PropertyType::Enum => json
                     .as_deref()
-                    .and_then(|value| serde_json::from_str(value).ok()),
+                    .and_then(|value| serde_json::from_str(value).ok())
+                    .or_else(|| text.map(Value::String)),
                 _ => text.map(Value::String),
             }
             .unwrap_or(Value::Null);
@@ -6456,12 +6475,25 @@ where
                 schema.field_sources.insert(key, source);
             }
         }
-        Ok(resolve_effective_properties(
-            Some(&canonical_id),
-            &parents,
-            &properties,
-            &schema,
-        ))
+        if local_only {
+            parents.clear();
+            schema
+                .fields
+                .retain(|_, field| !matches!(field.merge.as_str(), "override" | "nearest"));
+            properties.retain(|property| {
+                property.block_id.as_deref() == Some(canonical_id.as_str())
+                    && schema
+                        .fields
+                        .keys()
+                        .any(|key| key.eq_ignore_ascii_case(&property.key))
+            });
+        }
+        let mut resolved =
+            resolve_effective_properties(Some(&canonical_id), &parents, &properties, &schema);
+        if local_only {
+            resolved.retain(|property| property.origin != PropertyOrigin::Default);
+        }
+        Ok(resolved)
     }
 
     /// The schema fields and effective values for one selected note scope. With no explicit
@@ -6688,7 +6720,15 @@ where
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
 
+        let local = match &target {
+            crate::metadata::PropertyTarget::File => Vec::new(),
+            crate::metadata::PropertyTarget::Block(block_id) => {
+                self.resolve_block_properties(block_id, true)?
+            }
+        };
+
         Ok(crate::metadata::PropertyInspector {
+            local,
             revision,
             target,
             breadcrumb,
@@ -10522,6 +10562,129 @@ mod tests {
                     && diagnostic.message.contains("fixture_attribute")
             }));
         }
+    }
+
+    #[test]
+    fn non_string_enum_values_keep_their_type() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/entry.schema.json"),
+            r#"{"$id":"entry","x-notes":{"match":[{"folder":"**"}]},"properties":{
+              "rank":{"type":"integer","enum":[1,2]},"flag":{"type":"boolean","enum":[true]}}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Alpha.md"),
+            "---\nrank: 2\nflag: true\n---\nEntry.\n",
+        )
+        .unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+
+        let inspector = index
+            .reader()
+            .unwrap()
+            .property_inspector("Alpha.md", None, None)
+            .unwrap();
+        for (key, expected) in [("rank", Value::from(2)), ("flag", Value::from(true))] {
+            let property = inspector.properties.iter().find(|p| p.key == key).unwrap();
+            assert_eq!(property.value, Some(expected));
+            assert!(
+                property.diagnostics.is_empty(),
+                "{:?}",
+                property.diagnostics
+            );
+        }
+    }
+
+    #[test]
+    fn inspector_reports_the_local_value_of_a_combining_field() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/entry.schema.json"),
+            r#"{"$id":"entry","x-notes":{"match":[{"folder":"**"}]},"properties":{
+              "group":{"type":"array","x-notes":{"merge":"union"}}}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Alpha.md"),
+            "---\ngroup: [Alpha]\n---\n\n## Entry\ngroup:: [Beta]\n",
+        )
+        .unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+
+        let inspector = index
+            .reader()
+            .unwrap()
+            .property_inspector("Alpha.md", Some(5), None)
+            .unwrap();
+        let value = |list: &[EffectiveProperty]| {
+            list.iter()
+                .find(|p| p.key == "group")
+                .and_then(|p| p.value.clone())
+        };
+        assert_eq!(
+            value(&inspector.properties),
+            Some(serde_json::json!(["Beta", "Alpha"]))
+        );
+        assert_eq!(value(&inspector.local), Some(serde_json::json!(["Beta"])));
+    }
+
+    #[test]
+    fn an_unknown_merge_mode_falls_back_to_override_with_a_diagnostic() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/entry.schema.json"),
+            r#"{"$id":"entry","x-notes":{"match":[{"folder":"**"}]},"properties":{
+              "group":{"type":"array","x-notes":{"merge":"Union"}},
+              "owner":{"type":"string","x-notes":{"merge":1}}}}"#,
+        )
+        .unwrap();
+        fs::write(dir.path().join("Alpha.md"), "Entry.\n").unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+
+        let inspector = index
+            .reader()
+            .unwrap()
+            .property_inspector("Alpha.md", None, None)
+            .unwrap();
+        let mut keys = inspector
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == "unknown_merge_mode")
+            .filter_map(|d| d.key.as_deref())
+            .collect::<Vec<_>>();
+        keys.sort();
+        assert_eq!(keys, ["group", "owner"]);
+    }
+
+    #[test]
+    fn a_two_store_conflict_does_not_spread_to_other_scopes() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "## Entry\nstatus:: open\n").unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        let local = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(dir.path(), &local.path().join("device.json")).unwrap();
+        catalog
+            .set_app_property("Alpha.md", "status", Value::from("done"), &[])
+            .unwrap();
+        index.sync_with_catalog(&vault, &catalog).unwrap();
+
+        let count = |sql: &str| -> i64 { index.conn.query_row(sql, [], |row| row.get(0)).unwrap() };
+        assert_eq!(
+            count("SELECT count(*) FROM properties WHERE key='status'"),
+            2
+        );
+        assert_eq!(count("SELECT count(*) FROM properties WHERE conflict=1"), 0);
     }
 
     #[test]

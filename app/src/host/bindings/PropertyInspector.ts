@@ -8,4 +8,8 @@ import type { Revision } from "./Revision";
 import type { SchemaDiagnostic } from "./SchemaDiagnostic";
 import type { TaskStatusDefinition } from "./TaskStatusDefinition";
 
-export type PropertyInspector = { revision: Revision, target: PropertyTarget, breadcrumb: Array<PropertyScope>, fields: Array<InspectorField>, properties: Array<EffectiveProperty>, diagnostics: Array<SchemaDiagnostic>, task_statuses: Array<TaskStatusDefinition>, transitions: Array<InspectorTransition>, };
+export type PropertyInspector = { revision: Revision, target: PropertyTarget, breadcrumb: Array<PropertyScope>, fields: Array<InspectorField>, properties: Array<EffectiveProperty>,
+/**
+ * What a block target itself holds for fields that combine with farther scopes.
+ */
+local: Array<EffectiveProperty>, diagnostics: Array<SchemaDiagnostic>, task_statuses: Array<TaskStatusDefinition>, transitions: Array<InspectorTransition>, };
