@@ -311,6 +311,32 @@ describe("PropertyInspector empty slots", () => {
     );
   });
 
+  it("excludes completion candidates outside the field range", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      properties: [],
+      fields: [ownerLinkField()],
+    });
+    const inRange = { path: "topic/Bravo.md", title: "Bravo", alias: null };
+    host.linkSuggestForProperty.mockResolvedValue([inRange]);
+    host.linkSuggest.mockResolvedValue([
+      { path: "archive/Alpha.md", title: "Alpha", alias: null },
+      inRange,
+      { path: "other/Charlie.md", title: "Charlie", alias: null },
+    ]);
+    await mount();
+
+    const picker = root.querySelector<HTMLInputElement>('[aria-label="owner"][role="combobox"]')!;
+    picker.focus();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(renderedLabels([...root.querySelectorAll<HTMLButtonElement>('[role="option"]')]))
+      .toEqual(await completionLabels([inRange]));
+    expect(root.querySelector('[role="option"]')?.textContent).toContain("Bravo");
+    expect(root.textContent).not.toContain("Alpha");
+    expect(root.textContent).not.toContain("Charlie");
+  });
+
   it("keeps filled link picker labels in their existing full-path format", async () => {
     host.propertyInspector.mockResolvedValue({
       ...snapshot,
