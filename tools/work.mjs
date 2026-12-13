@@ -1,10 +1,12 @@
 // The routines of a change, each one call that prints a line or a few.
 //
-//   node tools/work.mjs check [--budget] [--quick] [--only <step>]
+//   node tools/work.mjs check [--budget] [--quick] [--only <step>] [--changed <ref>]
 //       the Rust tests (host-bindings check included), clippy with warnings denied, the UI
 //       type-check and the UI tests; --budget adds the bundle budget, --quick leaves out the
 //       UI tests (they build the comrak wasm first). Prints `pass: …` or
 //       `failed: <step>: <test> — <its first error line>`; the whole output in target/check.txt.
+//       --changed <ref>: only the halves the change since <ref> can affect (see affected()).
+//       CI on main always runs everything.
 //   node tools/work.mjs digest [--staged | <commit>]
 //       what changed, without the diff: each file's lines added and removed, and the functions,
 //       types and constants the change touched (tools/symbols.py). With no argument, the
@@ -82,6 +84,24 @@ function failures(step, out) {
   return [cut(last.find((l) => /error|refuse|fail|panick/i.test(l)) || last.at(-1) || 'no output')];
 }
 
+/**
+ * Which halves of the check a change can affect, from the files changed since `ref` (committed,
+ * staged, unstaged and untracked). Generated Host bindings belong to both halves: the Rust tests
+ * compare them with the Rust types. A file in no known place, or no change at all, runs everything.
+ */
+export function halves(files) {
+  const rust = /^(crates\/|app\/src-tauri\/|spec\/|Cargo\.(toml|lock)$|app\/src\/host\/(bindings\/|types\.ts$))/;
+  const ui = /^app\/(?!src-tauri\/)/;
+  const neither = /^(docs\/|tools\/lanes\/|graphify-out\/)|^[^/]+\.md$|^LICENSE$/;
+  if (!files.length) return { rust: true, ui: true };
+  const known = files.every((f) => rust.test(f) || ui.test(f) || neither.test(f));
+  return known ? { rust: files.some((f) => rust.test(f)), ui: files.some((f) => ui.test(f)) } : { rust: true, ui: true };
+}
+function affected(ref) {
+  const list = (...a) => git(...a).out.split('\n').map((s) => s.trim()).filter(Boolean);
+  return halves([...new Set([...list('diff', '--name-only', `${ref}...HEAD`), ...list('diff', '--name-only', 'HEAD'), ...list('ls-files', '--others', '--exclude-standard')])]);
+}
+
 function check(flags) {
   const app = path.join(root, 'app');
   const steps = [
@@ -98,6 +118,17 @@ function check(flags) {
     if (!steps.some((s) => s[0] === only) && only === 'ui tests') steps.push(['ui tests', 'npm', ['test'], app]);
     steps.splice(0, steps.length, ...steps.filter((s) => s[0] === only));
     if (!steps.length) return console.log(`no step ${only}`), false;
+  }
+  const ref = flags.includes('--changed') ? flags[flags.indexOf('--changed') + 1] : null;
+  const skipped = [];
+  if (ref) {
+    const scope = affected(ref);
+    const rustSteps = ['format', 'rust tests', 'clippy'];
+    for (const [half, names] of [['rust', rustSteps], ['ui', ['typecheck', 'ui tests', 'budget']]]) {
+      if (scope[half] || !steps.some((s) => names.includes(s[0]))) continue;
+      skipped.push(`${half} (nothing it covers changed)`);
+      steps.splice(0, steps.length, ...steps.filter((s) => !names.includes(s[0])));
+    }
   }
   const started = Date.now();
   const log = [];
@@ -120,7 +151,7 @@ function check(flags) {
     if (name === 'budget') said.push(cut(r.out.trim().split('\n').filter(Boolean).at(-1) || 'budget ok', 80));
   }
   save();
-  console.log(`pass: ${said.join(', ')} (${Math.round((Date.now() - started) / 1000)}s)`);
+  console.log(`pass: ${said.join(', ') || 'nothing to check'}${skipped.length ? `; skipped ${skipped.join(', ')}` : ''} (${Math.round((Date.now() - started) / 1000)}s)`);
   return true;
 }
 
@@ -214,6 +245,8 @@ function digest(args) {
 }
 
 const [cmd, ...rest] = process.argv.slice(2);
-if (cmd === 'check') process.exitCode = check(rest) ? 0 : 1;
+// Imported (by its test) rather than run: do nothing.
+if (process.argv[1] && path.resolve(process.argv[1]) !== fileURLToPath(import.meta.url)) { /* imported */ }
+else if (cmd === 'check') process.exitCode = check(rest) ? 0 : 1;
 else if (cmd === 'digest') digest(rest);
-else console.log('node tools/work.mjs check [--budget] [--quick] [--only <step>] | digest [--staged | <commit>]');
+else console.log('node tools/work.mjs check [--budget] [--quick] [--only <step>] [--changed <ref>] | digest [--staged | <commit>]');
