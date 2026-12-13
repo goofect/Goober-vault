@@ -247,7 +247,7 @@ describe("zoom commands", () => {
     setState("keymapFile", {
       bindings: [
         { chord: "mod+k", command: "zoom-in", when: "has_active_note" },
-        { chord: "mod+k", command: "zoom-out", when: "panel == 'note' && editor_mode == 'live_preview'" },
+        { chord: "mod+k", command: "zoom-out", when: "panel == 'editor' && editor_mode == 'live_preview'" },
       ],
       diagnostics: [],
     });
@@ -256,7 +256,7 @@ describe("zoom commands", () => {
     const uninstall = installKeys();
     const isMac = navigator.platform.toLowerCase().includes("mac");
     const panel = document.createElement("section");
-    panel.dataset.panelKind = "note";
+    panel.dataset.panelKind = "editor";
     const editor = new EditorView({ parent: panel, state: EditorState.create() });
     document.body.append(panel);
     editor.contentDOM.dispatchEvent(new KeyboardEvent("keydown", {
