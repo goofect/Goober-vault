@@ -4,17 +4,16 @@ import { render } from "solid-js/web";
 import "../../styles/workspace.css";
 import "../../styles/workspace-vendor.css";
 import { errorText, host } from "../../host";
-import type { LayoutDock, LayoutNode, PanelViewState, SavedViewTree, WorkspaceState } from "../../host";
+import type { LayoutDocument, LayoutDock, LayoutNode, PanelViewState, SavedViewTree, WorkspaceState } from "../../host";
 import { DockArea } from "./DockArea";
 import { setState, state } from "../../state/vault";
-import { restoreSidebarState, Sidebar, sidebarHidden, sidebarWidth, storeSidebarWidth, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from "../sidebar/Sidebar";
+import { restoreSidebarState, setSidebarHidden, Sidebar, sidebarHidden, sidebarWidth, storeSidebarWidth } from "../sidebar/Sidebar";
 import { NoteView } from "../note-view/NoteView";
 import { RecordPanel } from "../record/RecordPanel";
 import { ProblemsPanel } from "../problems/ProblemsPanel";
 import { ConflictsPanel } from "../conflicts/ConflictsPanel";
 import { SavedViewPanel } from "../views/SavedViewPanel";
 import { GripVerticalIcon } from "../icons";
-import { splitSizes } from "./splitWeights";
 import { panelStateHashes, projectLayoutAreas, type DockAreaProjection } from "./layoutProjection";
 import { captureLayoutWeights } from "./layoutWeights";
 import { captureLayoutPanelMoves, capturePanelMoveAcrossAreas, layoutMoveTargets } from "./layoutMovement";
@@ -24,9 +23,57 @@ import { acceptsPanelDrop, createPanelGroupDragGhost, draggedPanelId, setPanelDr
 const FILE_TREE_PANEL = "fallback-file-tree";
 const NOTE_PANEL = "fallback-note";
 const RECORD_PANEL = "fallback-record";
+const FALLBACK_LAYOUT_KEY = "fallback";
 const FILE_TREE_COMPONENT = "file-tree";
 const NOTE_COMPONENT = "note";
 const RECORD_COMPONENT = "record";
+
+function fallbackLayoutDocument(dockSize: number): LayoutDocument {
+  return {
+    spec: {
+      format: 2,
+      id: "fallback",
+      name: null,
+      root: {
+        node_type: "tabs",
+        id: "fallback-main-tabs",
+        panels: [{ id: NOTE_PANEL, name: "Note", kind: "editor", follow_focus: false, raw: { kind: "editor" } }],
+      },
+      docks: [
+        {
+          id: "left",
+          side: "left",
+          size: dockSize,
+          strip: "folded",
+          root: {
+            node_type: "tabs",
+            id: "fallback-left-tabs",
+            panels: [{ id: FILE_TREE_PANEL, name: "Files", kind: "file_tree", raw: { kind: "file_tree" } }],
+          },
+        },
+        {
+          id: "right",
+          side: "right",
+          size: dockSize,
+          strip: "folded",
+          root: {
+            node_type: "tabs",
+            id: "fallback-right-tabs",
+            panels: [{ id: RECORD_PANEL, name: "Record", kind: "record", follow_focus: true, raw: { kind: "record", follow_focus: true } }],
+          },
+        },
+      ],
+    },
+    hash: "fallback",
+    read_only: true,
+    diagnostics: [],
+    raw: {},
+  };
+}
+
+function fallbackDockSize(width: number): number {
+  return Math.max(0.05, Math.min(0.5, sidebarWidth() / Math.max(1, width)));
+}
 
 function firstDeclaredTabGroup(node: LayoutNode): string | null {
   if (node.node_type === "tabs") return node.panels.length > 0 ? node.id : null;
@@ -365,59 +412,7 @@ function pruneSplitWeights(
   return changed ? next : current;
 }
 
-function sashAttributes(root: HTMLElement, width: number) {
-  root.querySelectorAll<HTMLElement>(".dv-sash").forEach((sash) => {
-    sash.tabIndex = 0;
-    sash.setAttribute("role", "separator");
-    sash.setAttribute("aria-orientation", "vertical");
-    sash.setAttribute("aria-label", "Sidebar width");
-    sash.setAttribute("aria-valuemin", String(SIDEBAR_MIN_WIDTH));
-    sash.setAttribute("aria-valuemax", String(SIDEBAR_MAX_WIDTH));
-    sash.setAttribute("aria-valuenow", String(Math.round(width)));
-  });
-}
-
-function clearSidebarSashAttributes(root: HTMLElement) {
-  root.querySelectorAll<HTMLElement>(".dv-sash").forEach((sash) => {
-    if (sash.getAttribute("aria-label") !== "Sidebar width") return;
-    sash.removeAttribute("aria-label");
-    sash.removeAttribute("aria-orientation");
-    sash.removeAttribute("aria-valuemin");
-    sash.removeAttribute("aria-valuemax");
-    sash.removeAttribute("aria-valuenow");
-  });
-}
-
-function preferredWidth(availableWidth: number): number {
-  const stored = sidebarWidth();
-  const preferred = Number.isFinite(stored) ? stored : 280;
-  const requested = Math.round(splitSizes([preferred, Math.max(0, availableWidth - preferred)], availableWidth)[0]);
-  return clampWidth(requested, availableWidth);
-}
-
-function clampWidth(width: number, availableWidth: number): number {
-  const maximum = Math.max(0, Math.min(SIDEBAR_MAX_WIDTH, availableWidth));
-  const minimum = Math.min(SIDEBAR_MIN_WIDTH, maximum);
-  return Math.min(maximum, Math.max(minimum, width));
-}
-
-function applyFallbackSidebar(root: HTMLElement, dock: DockviewApi, hidden: boolean) {
-  if (root.clientWidth <= 0) return;
-  const panel = dock.getPanel(FILE_TREE_PANEL);
-  if (!panel) return;
-  const group = panel.group.api;
-  if (hidden) {
-    group.setConstraints({ minimumWidth: 0, maximumWidth: 0 });
-    group.setSize({ width: 0 });
-    sashAttributes(root, 0);
-  } else {
-    group.setConstraints({ minimumWidth: SIDEBAR_MIN_WIDTH, maximumWidth: SIDEBAR_MAX_WIDTH });
-    group.setSize({ width: preferredWidth(root.clientWidth) });
-    sashAttributes(root, group.width);
-  }
-}
-
-/** The code fallback workspace contains the file tree, open note, and record inspector. */
+/** The code fallback workspace has a file tree dock, editor, and record dock. */
 export function Workspace() {
   let shell!: HTMLDivElement;
   let root!: HTMLDivElement;
@@ -430,6 +425,8 @@ export function Workspace() {
   const [mainAreaVisible, setMainAreaVisible] = createSignal(true);
   const [dockAreas, setDockAreas] = createSignal<DockAreaProjection[]>([]);
   const [areaApis, setAreaApis] = createSignal<Record<string, DockviewApi>>({});
+  const [fallbackDockSizes, setFallbackDockSizes] = createSignal<Record<string, number>>({});
+  const [fallbackFoldedDocks, setFallbackFoldedDocks] = createSignal<Record<string, boolean>>({});
   const [foldedDocksByLayout, setFoldedDocksByLayout] = createSignal<NonNullable<WorkspaceState["folded_docks"]>>({});
   const [dockSizesByLayout, setDockSizesByLayout] = createSignal<NonNullable<WorkspaceState["dock_sizes"]>>({});
   const [splitWeightsByLayout, setSplitWeightsByLayout] = createSignal<NonNullable<WorkspaceState["split_weights"]>>({});
@@ -438,7 +435,7 @@ export function Workspace() {
   let lastSavedSignature: string | null = null;
   let saveQueue: Promise<void> = Promise.resolve();
   let fallbackLayout: SerializedDockview | null = null;
-  let appliedLayoutKey = "fallback";
+  let appliedLayoutKey = FALLBACK_LAYOUT_KEY;
   let appliedLayoutHash: string | null = null;
   let activeLayoutProjection: SerializedDockview | null = null;
   let layoutWriteTimer: ReturnType<typeof setTimeout> | undefined;
@@ -555,6 +552,7 @@ export function Workspace() {
     panelContent(id, name, readPanelPreferences, writePanelPreferences, areaId, movePanelTo);
 
   const recordActiveTab = (layoutId: string, groupId: string, panelId: string) => {
+    if (layoutId === FALLBACK_LAYOUT_KEY && state.activeLayoutId === null) return;
     setActiveTabsByLayout((current) => {
       const layoutTabs = current[layoutId] ?? {};
       if (layoutTabs[groupId] === panelId) return current;
@@ -562,10 +560,25 @@ export function Workspace() {
     });
   };
 
-  const isDockFolded = (layoutId: string, dockId: string) =>
-    foldedDocksByLayout()[layoutId]?.[dockId] ?? false;
+  const isDockFolded = (layoutId: string, dockId: string) => layoutId === FALLBACK_LAYOUT_KEY && state.activeLayoutId === null
+    ? dockId === "left" ? sidebarHidden() : fallbackFoldedDocks()[dockId] ?? false
+    : foldedDocksByLayout()[layoutId]?.[dockId] ?? false;
 
   const setDockFolded = (layoutId: string, dockId: string, folded: boolean) => {
+    if (layoutId === FALLBACK_LAYOUT_KEY && state.activeLayoutId === null) {
+      if (dockId === "left") {
+        setSidebarHidden(folded);
+        return;
+      }
+      setFallbackFoldedDocks((current) => {
+        if (current[dockId] === folded) return current;
+        const next = { ...current };
+        if (folded) next[dockId] = true;
+        else delete next[dockId];
+        return next;
+      });
+      return;
+    }
     setFoldedDocksByLayout((current) => {
       const layoutState = current[layoutId] ?? {};
       if (layoutState[dockId] === folded) return current;
@@ -576,8 +589,11 @@ export function Workspace() {
     });
   };
 
-  const effectiveDockSize = (layoutId: string, dock: LayoutDock) =>
-    dockSizesByLayout()[layoutId]?.[dock.id] ?? dock.size;
+  const effectiveDockSize = (layoutId: string, dock: LayoutDock) => layoutId === FALLBACK_LAYOUT_KEY && state.activeLayoutId === null
+    ? dock.side === "left"
+      ? fallbackDockSize(shellDimensions().width)
+      : fallbackDockSizes()[dock.id] ?? dock.size
+    : dockSizesByLayout()[layoutId]?.[dock.id] ?? dock.size;
 
   const setDockSize = (layoutId: string, dockId: string, size: number) => {
     setDockSizesByLayout((current) => ({
@@ -824,13 +840,6 @@ export function Workspace() {
 
   createEffect(() => {
     const dock = api();
-    if (!dock) return;
-    if (state.activeLayoutId !== null) return;
-    applyFallbackSidebar(root, dock, sidebarHidden());
-  });
-
-  createEffect(() => {
-    const dock = api();
     const selectedId = state.activeLayoutId;
     const registry = state.layoutRegistry;
     const dimensions = shellDimensions();
@@ -840,17 +849,26 @@ export function Workspace() {
       cancelLayoutWrite();
       activeLayoutProjection = null;
       setMainAreaVisible(true);
-      setDockAreas([]);
-      if (appliedLayoutKey !== "fallback" && fallbackLayout) {
-        try {
+      const projection = projectLayoutAreas(
+        fallbackLayoutDocument(untrack(() => fallbackDockSize(dimensions.width))),
+        dimensions.width,
+        dimensions.height,
+      );
+      if (!projection.ok) {
+        setDockAreas([]);
+        setState("error", `The code fallback could not be projected: ${projection.diagnostic.message}`);
+        return;
+      }
+      try {
+        if (appliedLayoutKey !== FALLBACK_LAYOUT_KEY && fallbackLayout) {
           dock.fromJSON(fallbackLayout, { reuseExistingPanels: false });
-          appliedLayoutKey = "fallback";
-          appliedLayoutHash = null;
-          clearSidebarSashAttributes(root);
-          applyFallbackSidebar(root, dock, sidebarHidden());
-        } catch (error: unknown) {
-          setState("error", `The code fallback could not be restored: ${errorText(error)}`);
         }
+        appliedLayoutKey = FALLBACK_LAYOUT_KEY;
+        appliedLayoutHash = null;
+        setDockAreas(projection.docks);
+      } catch (error: unknown) {
+        setDockAreas([]);
+        setState("error", `The code fallback could not be restored: ${errorText(error)}`);
       }
       return;
     }
@@ -897,7 +915,6 @@ export function Workspace() {
       appliedLayoutHash = document.hash;
       activeLayoutProjection = projection.main;
       setDockAreas(projection.docks);
-      clearSidebarSashAttributes(root);
       if (projection.diagnostics.length > 0) {
         setState("notice", projection.diagnostics[0].message);
       }
@@ -927,22 +944,11 @@ export function Workspace() {
       createGroupDragGhostComponent: createPanelGroupDragGhost,
     });
     registerAreaApi("root", dock);
-    const files = dock.addPanel({
-      id: FILE_TREE_PANEL,
-      component: FILE_TREE_COMPONENT,
-      title: "Files",
-    });
     dock.addPanel({
       id: NOTE_PANEL,
       component: NOTE_COMPONENT,
       title: "Note",
-      position: { referencePanel: FILE_TREE_PANEL, direction: "right" },
-    });
-    dock.addPanel({
-      id: RECORD_PANEL,
-      component: RECORD_COMPONENT,
-      title: "Record",
-      position: { referencePanel: NOTE_PANEL, direction: "right" },
+      params: { followFocus: false },
     });
     fallbackLayout = dock.toJSON();
 
@@ -960,15 +966,7 @@ export function Workspace() {
         return;
       }
       dock.layout(width, height);
-      if (sidebarHidden()) {
-        files.group.api.setConstraints({ minimumWidth: 0, maximumWidth: 0 });
-        files.group.api.setSize({ width: 0 });
-      } else {
-        files.group.api.setConstraints({ minimumWidth: SIDEBAR_MIN_WIDTH, maximumWidth: SIDEBAR_MAX_WIDTH });
-        files.group.api.setSize({ width: preferredWidth(width) });
-      }
       initialized = true;
-      sashAttributes(root, files.group.api.width);
       fallbackLayout = dock.toJSON();
       setWorkspaceSized(true);
     };
@@ -978,16 +976,8 @@ export function Workspace() {
 
     const updateWidth = (event: { reasons: ReadonlySet<string> }) => {
       if (!event.reasons.has("geometry")) return;
-      if (state.activeLayoutId !== null) {
-        scheduleLayoutWrite(dock);
-        return;
-      }
-      const panel = dock.getPanel(FILE_TREE_PANEL);
-      if (!panel) return;
-      const current = panel.group.api.width;
-      if (!sidebarHidden() && current > 0) storeSidebarWidth(current);
-      sashAttributes(root, current);
-      fallbackLayout = dock.toJSON();
+      if (state.activeLayoutId === null) return;
+      scheduleLayoutWrite(dock);
     };
     const layoutListener = dock.onDidLayoutChange(updateWidth);
     const panelMoveListener = dock.onDidMovePanel(({ panel, to }) => {
@@ -1010,30 +1000,14 @@ export function Workspace() {
       if (!document || !hasDeclaredTabPanel(document.spec.root, groupId, panel.id)) return;
       recordActiveTab(layoutId, groupId, panel.id);
     });
-    const onSashKeyDown = (event: KeyboardEvent) => {
-      const sash = (event.target as Element | null)?.closest(".dv-sash");
-      if (state.activeLayoutId !== null || !sash || sidebarHidden() || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
-      event.preventDefault();
-      const delta = event.key === "ArrowLeft" ? -16 : 16;
-      const panel = dock.getPanel(FILE_TREE_PANEL);
-      if (!panel) return;
-      const current = panel.group.api.width;
-      const next = clampWidth(current + delta, root.clientWidth);
-      panel.group.api.setSize({ width: next });
-      storeSidebarWidth(next);
-      sashAttributes(root, next);
-      fallbackLayout = dock.toJSON();
-    };
-    root.addEventListener("keydown", onSashKeyDown);
     // Dockview closes a focused tab on Delete, and the fallback cannot reopen a panel.
     const onTabCloseKey = (event: KeyboardEvent) => {
       if (state.activeLayoutId !== null || (event.key !== "Delete" && event.key !== "Backspace")) return;
-      if (!(event.target as Element).closest(".dv-tab")) return;
+      if (!(event.target instanceof Element) || !event.target.closest(".dv-tab")) return;
       event.preventDefault();
       event.stopPropagation();
     };
-    root.addEventListener("keydown", onTabCloseKey, true);
-    sashAttributes(root, files.group.api.width);
+    shell.addEventListener("keydown", onTabCloseKey, true);
     setApi(dock);
 
     onCleanup(() => {
@@ -1041,8 +1015,7 @@ export function Workspace() {
       window.removeEventListener("workspace:toggle-dock", onToggleDock);
       cancelLayoutWrite();
       registerAreaApi("root", null);
-      root.removeEventListener("keydown", onSashKeyDown);
-      root.removeEventListener("keydown", onTabCloseKey, true);
+      shell.removeEventListener("keydown", onTabCloseKey, true);
       resizeObserver.disconnect();
       layoutListener.dispose();
       panelMoveListener.dispose();
@@ -1053,17 +1026,57 @@ export function Workspace() {
 
   const activeDockDocument = () => state.layoutRegistry?.layouts.find((layout) => layout.spec.id === state.activeLayoutId);
   const dockTrack = (side: LayoutDock["side"]) => {
-    const layoutId = state.activeLayoutId;
+    const layoutId = state.activeLayoutId ?? FALLBACK_LAYOUT_KEY;
     const dock = dockAreas().find((area) => area.dock.side === side)?.dock;
-    if (!layoutId || !dock) return "0px";
+    if (!dock) return "0px";
     if (isDockFolded(layoutId, dock.id)) return "var(--dock-strip-size)";
     return `${effectiveDockSize(layoutId, dock) * 100}%`;
+  };
+  const renderDockArea = (area: DockAreaProjection) => {
+    const layoutId = state.activeLayoutId ?? FALLBACK_LAYOUT_KEY;
+    return (
+      <DockArea
+        dock={area.dock}
+        layout={area.layout}
+        folded={isDockFolded(layoutId, area.dock.id)}
+        size={effectiveDockSize(layoutId, area.dock)}
+        workspaceWidth={shellDimensions().width}
+        workspaceHeight={shellDimensions().height}
+        createComponent={createComponentFor(area.dock.id)}
+        onApi={registerAreaApi}
+        onFoldChange={(dockId, folded) => setDockFolded(layoutId, dockId, folded)}
+        onSizeChange={(dockId, size) => {
+          if (layoutId !== FALLBACK_LAYOUT_KEY || state.activeLayoutId !== null) {
+            setDockSize(layoutId, dockId, size);
+          } else if (dockId === "left") {
+            storeSidebarWidth(size * shellDimensions().width);
+          } else {
+            setFallbackDockSizes((current) => ({ ...current, [dockId]: size }));
+          }
+        }}
+        onActivePanel={(_, groupId, panelId) => recordActiveTab(layoutId, groupId, panelId)}
+        onDropPanel={(panelId, dockId, groupId) => moveDroppedPanel(panelId, dockId, groupId)}
+        onChanged={(dockId, areaApi, cause, movedPanel) => {
+          if (cause === "move" && movedPanel) {
+            const document = state.layoutRegistry?.layouts.find((layout) => layout.spec.id === state.activeLayoutId);
+            const targetLabel = document && layoutMoveTargets(document, movedPanel.id)
+              .find((target) => target.areaId === dockId && target.groupId === movedPanel.groupId)?.label;
+            setState("notice", targetLabel
+              ? `Moved ${movedPanel.name} to ${targetLabel}.`
+              : `Moved ${movedPanel.name}.`);
+          }
+          scheduleLayoutWrite(areaApi, cause, dockId);
+        }}
+        onDiagnostic={(message) => setState("notice", message)}
+      />
+    );
   };
 
   return (
     <div
       class="workspace workspace-shell"
       aria-label="Workspace"
+      data-fallback={state.activeLayoutId === null ? "" : undefined}
       ref={shell}
       style={{
         "grid-template-columns": `${dockTrack("left")} minmax(0, 1fr) ${dockTrack("right")}`,
@@ -1071,40 +1084,13 @@ export function Workspace() {
         "grid-template-areas": '"left top right" "left main right" "left bottom right"',
       }}
     >
-      <For each={dockAreas()}>{(area) => {
-        const layoutId = state.activeLayoutId ?? "";
-        return (
-          <DockArea
-            dock={area.dock}
-            layout={area.layout}
-            folded={isDockFolded(layoutId, area.dock.id)}
-            size={effectiveDockSize(layoutId, area.dock)}
-            workspaceWidth={shellDimensions().width}
-            workspaceHeight={shellDimensions().height}
-            createComponent={createComponentFor(area.dock.id)}
-            onApi={registerAreaApi}
-            onFoldChange={(dockId, folded) => setDockFolded(layoutId, dockId, folded)}
-            onSizeChange={(dockId, size) => setDockSize(layoutId, dockId, size)}
-            onActivePanel={(_, groupId, panelId) => recordActiveTab(layoutId, groupId, panelId)}
-            onDropPanel={(panelId, dockId, groupId) => moveDroppedPanel(panelId, dockId, groupId)}
-            onChanged={(dockId, areaApi, cause, movedPanel) => {
-              if (cause === "move" && movedPanel) {
-                const document = state.layoutRegistry?.layouts.find((layout) => layout.spec.id === state.activeLayoutId);
-                const targetLabel = document && layoutMoveTargets(document, movedPanel.id)
-                  .find((target) => target.areaId === dockId && target.groupId === movedPanel.groupId)?.label;
-                setState("notice", targetLabel
-                  ? `Moved ${movedPanel.name} to ${targetLabel}.`
-                  : `Moved ${movedPanel.name}.`);
-              }
-              scheduleLayoutWrite(areaApi, cause, dockId);
-            }}
-            onDiagnostic={(message) => setState("notice", message)}
-          />
-        );
-      }}</For>
+      <For each={dockAreas().filter(({ dock }) => dock.side === "top")}>{renderDockArea}</For>
+      <For each={dockAreas().filter(({ dock }) => dock.side === "left")}>{renderDockArea}</For>
       <div
         class="workspace-main"
         data-fallback={state.activeLayoutId === null ? "" : undefined}
+        role="region"
+        aria-label={state.activeLayoutId === null ? "Editor" : "Main workspace"}
         hidden={!mainAreaVisible()}
         ref={root}
         onDragOver={(event) => {
@@ -1122,6 +1108,8 @@ export function Workspace() {
           moveDroppedPanel(panelId, "root", groupId);
         }}
       />
+      <For each={dockAreas().filter(({ dock }) => dock.side === "right")}>{renderDockArea}</For>
+      <For each={dockAreas().filter(({ dock }) => dock.side === "bottom")}>{renderDockArea}</For>
     </div>
   );
 }

@@ -239,6 +239,7 @@ export function DockArea(props: DockAreaProps) {
     <section
       class={`workspace-dock workspace-dock-${props.dock.side}`}
       classList={{ "workspace-dock-folded": props.folded, "workspace-dock-strip-always": props.dock.strip === "always", "workspace-dock-drag-over": dragOver() }}
+      role="region"
       aria-label={`Dock ${props.dock.id}`}
       data-dock-id={props.dock.id}
       onDragOver={(event) => {
