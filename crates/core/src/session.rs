@@ -848,6 +848,30 @@ fn preserve_moved_note_ids(
     Ok(())
 }
 
+/// The identity half of a rename the app stopped before finishing. A note's text before
+/// the move is in the journal if the rename rewrote it, and unchanged at its new path if not.
+fn complete_recovered_rename(
+    root: &Path,
+    journal_dir: &Path,
+    catalog: &Catalog,
+    report: &RenameReport,
+) -> Result<()> {
+    let mut snapshots = report
+        .moved
+        .iter()
+        .filter_map(|(from, to)| {
+            let source = fs::read_to_string(root.join(to)).ok()?;
+            let snapshot = crate::metadata::snapshot_block_identities(from, &source);
+            Some((from.clone(), snapshot))
+        })
+        .collect::<HashMap<_, _>>();
+    for (path, before) in ops::pending_rewrites(journal_dir) {
+        let snapshot = crate::metadata::snapshot_block_identities(&path, &before);
+        snapshots.insert(path, snapshot);
+    }
+    preserve_moved_note_ids(root, catalog, snapshots, &report.moved, &report.rewritten)
+}
+
 fn is_hidden_below(root: &Path, path: &Path) -> bool {
     let Some(rel) = path.strip_prefix(root).ok() else {
         return false;
@@ -2043,6 +2067,19 @@ impl VaultSession {
         }
         let (mut index, rebuilt) = Index::open(&path)?;
         let catalog = Arc::new(Catalog::open(&root, &store_dir.join(DEVICE_FILE))?);
+        // A rename finished just now completes like one finished in a session (D141), before
+        // the index could read the move as someone else's.
+        if let Some(report) = &recovered {
+            match complete_recovered_rename(&root, &journal_dir, &catalog, report) {
+                Ok(()) => ops::finish(&journal_dir),
+                // The journal stays, so the next open tries again.
+                Err(error) => vault.record_diagnostic(
+                    report.moved.first().map_or("", |(_, to)| to),
+                    crate::vault::DiagnosticKind::OrphanedNoteProperties,
+                    format!("A finished rename could not move app values yet: {error}"),
+                ),
+            }
+        }
         let mut opened = index.sync_with_catalog(&vault, &catalog)?;
         opened.rebuilt = rebuilt.clone();
         let reader = index.reader()?;
@@ -5724,7 +5761,7 @@ impl VaultSession {
             let reader = self.shared.reader.lock().unwrap();
             ops::rename(&vault, &reader, &self.shared.journal_dir, from, to)?
         };
-        for (path, before) in ops::last_rewrites(&self.shared.journal_dir) {
+        for (path, before) in ops::pending_rewrites(&self.shared.journal_dir) {
             let snapshot = crate::metadata::snapshot_block_identities(&path, &before);
             snapshots.entry(path).or_insert(snapshot);
         }
@@ -5735,6 +5772,7 @@ impl VaultSession {
             &report.moved,
             &report.rewritten,
         );
+        ops::finish(&self.shared.journal_dir);
         self.after_move(&report);
         identity_result?;
         Ok(report)
@@ -7290,6 +7328,72 @@ mod tests {
             fs::read_to_string(dir.path().join("Bravo.md")).unwrap(),
             "Entry.\n"
         );
+    }
+
+    #[test]
+    fn a_rename_finished_at_open_moves_identities_like_one_finished_in_session() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "Entry.\n").unwrap();
+        fs::write(dir.path().join("Uses.md"), "Refers to [[Alpha]].\n").unwrap();
+        let (index_dir, session, _events) = open(&dir);
+        let block = |session: &VaultSession| {
+            let reader = session.shared.reader.lock().unwrap();
+            reader.blocks("Uses.md").unwrap().blocks[0]
+                .block
+                .block_id
+                .clone()
+        };
+        // Minted directly: whether writing a value mints an ID is D130's concern.
+        let text = "Refers to [[Alpha]].\n";
+        let fingerprints =
+            crate::metadata::block_fingerprints("Uses.md", text, &crate::markdown::analyze(text));
+        let referrer = session
+            .shared
+            .catalog
+            .mint_identity(&fingerprints[0])
+            .unwrap();
+        for entity in ["Alpha.md", referrer.as_str()] {
+            session
+                .set_app_property(entity, "status", Value::String("ready".into()), &[])
+                .unwrap();
+        }
+        session.wait_for_index_barrier().unwrap();
+        let journal_dir = session.shared.journal_dir.clone();
+        drop(session);
+
+        // The app stopped after moving the file and rewriting links, before identities followed.
+        let vault = Vault::open(dir.path()).unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let (mut index, _) = Index::open(&other.path().join("index.sqlite")).unwrap();
+        index.sync(&vault).unwrap();
+        ops::rename(
+            &vault,
+            &index.reader().unwrap(),
+            &journal_dir,
+            "Alpha.md",
+            "Bravo.md",
+        )
+        .unwrap();
+
+        let session = VaultSession::open(dir.path(), index_dir.path(), |_| {}).unwrap();
+        assert_eq!(
+            session.recovered.as_ref().unwrap().moved,
+            [("Alpha.md".to_string(), "Bravo.md".to_string())]
+        );
+        let ready = Some(Value::String("ready".into()));
+        assert_eq!(
+            session.app_property("Bravo.md", "status").unwrap().value,
+            ready
+        );
+        // The rewritten block's text changed, and its ID and value still follow it.
+        assert_eq!(block(&session), referrer);
+        assert_eq!(
+            session.app_property(&referrer, "status").unwrap().value,
+            ready
+        );
+        drop(session);
+        let again = VaultSession::open(dir.path(), index_dir.path(), |_| {}).unwrap();
+        assert!(again.recovered.is_none(), "the journal is finished");
     }
 
     #[test]
