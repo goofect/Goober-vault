@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const host = vi.hoisted(() => ({
   propertyInspector: vi.fn(),
+  linkSuggest: vi.fn(),
   linkSuggestForNote: vi.fn(),
   linkSuggestForProperty: vi.fn(),
   appProperty: vi.fn(),
@@ -75,6 +76,7 @@ function mount(onEditInSource = vi.fn()) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  host.linkSuggest.mockImplementation(() => host.linkSuggestForProperty.mock.results.at(-1)?.value ?? []);
   host.linkSuggestForNote.mockResolvedValue([]);
   host.linkSuggestForProperty.mockResolvedValue([]);
   host.appProperty.mockResolvedValue({ conflicted: false, heads: [] });
@@ -275,7 +277,7 @@ describe("PropertyInspector list items", () => {
     input.focus();
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(host.linkSuggestForProperty).toHaveBeenCalledWith("item.md", "group", "", 12);
+    expect(host.linkSuggestForProperty).toHaveBeenCalledWith("item.md", "group", "", 200);
     expect(host.linkSuggestForNote).not.toHaveBeenCalled();
     expect([...root.querySelector('[role="option"]')!.querySelectorAll("span")]
       .map((span) => span.textContent))

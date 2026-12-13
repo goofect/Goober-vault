@@ -1,5 +1,5 @@
 import { Show } from "solid-js";
-import { host } from "../../host";
+import { host, type LinkSuggestion } from "../../host";
 import { Editor, type EmbedContent, hostBackend, type ImageSource, type Suggestions } from "../editor";
 import { followLink, notePathChanged, pickAndOpenFolder, runSearch, state } from "../../state/vault";
 import { renameFromTitle, titleFocus } from "../file-tree/actions";
@@ -13,6 +13,16 @@ function linkTarget(raw: string): string {
   } catch {
     return raw;
   }
+}
+
+/** Preserves `[[` completion order while optionally restricting its candidates. */
+export function orderLinkSuggestions(
+  completionOrder: LinkSuggestion[],
+  rangeCandidates?: LinkSuggestion[],
+): LinkSuggestion[] {
+  if (!rangeCandidates) return completionOrder;
+  const inRange = new Set(rangeCandidates.map(({ path, alias }) => JSON.stringify([path, alias])));
+  return completionOrder.filter(({ path, alias }) => inRange.has(JSON.stringify([path, alias])));
 }
 
 /** `![[note]]` content: the host resolves the link and renders the note (sanitised), in
@@ -46,7 +56,7 @@ async function image(target: string): Promise<ImageSource> {
 
 /** Suggestions from the index. A refused read (another folder opened) offers nothing. */
 const suggest: Suggestions = {
-  notes: (q) => host.linkSuggest(q, 30).catch(() => []),
+  notes: (q) => host.linkSuggest(q, 30).then((notes) => orderLinkSuggestions(notes)).catch(() => []),
   async anchors(note) {
     try {
       const target = note.trim() ? await host.linkResolve(note) : state.current ? { path: state.current } : null;

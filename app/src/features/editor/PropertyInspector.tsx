@@ -2,6 +2,7 @@ import { createEffect, createResource, createSignal, For, on, Show } from "solid
 import { errorText, host, type AppPropertyState, type EffectiveProperty, type LinkSuggestion, type PropertyInspector as PropertyInspectorData, type PropertyMoveOutcome, type PropertyMoveRequest, type PropertyPatch, type PropertyPatchEntry, type PropertyTarget } from "../../host";
 import { collectPaneDiagnostics, diagnosticSeverityLabel, type PaneDiagnostic } from "./paneDiagnostics";
 import type { AppPart } from "./session";
+import { orderLinkSuggestions } from "../note-view/NoteView";
 
 interface Props {
   path: string;
@@ -161,7 +162,10 @@ function NoteLinkPicker(props: NoteLinkPickerProps) {
     () => [props.path, props.field, query()?.trim() ?? "", props.openOnEmpty === true && query() !== null] as const,
     ([path, field, search, open]) => search || open
       ? (props.openOnEmpty
-        ? host.linkSuggestForProperty(path, field, search, 12)
+        ? Promise.all([
+          host.linkSuggestForProperty(path, field, search, 200),
+          host.linkSuggest(search, 30),
+        ]).then(([rangeCandidates, completionOrder]) => orderLinkSuggestions(completionOrder, rangeCandidates).slice(0, 12))
         : host.linkSuggestForNote(path, field, search, 12)).catch(() => [] as LinkSuggestion[])
       : Promise.resolve([] as LinkSuggestion[]),
   );
