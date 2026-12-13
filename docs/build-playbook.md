@@ -6,8 +6,7 @@ to read for it, and **how to know it is done**.
 
 This playbook is guidance on order and size. It decides nothing. If it
 disagrees with `docs/implementation-roadmap.md`, the roadmap wins; note the
-disagreement in your report (D101). Read `docs/how-the-app-works.md` first once
-it is in the repository; until then, read `AGENTS.md` and roadmap section 0.
+disagreement in your report. Read `docs/how-the-app-works.md` first.
 
 ---
 
@@ -31,18 +30,14 @@ is too big. Split it.
    types you will use, the tests beside them.
 6. **Write the test first** when the slice has logic (Recipe R1). Watch it
    fail. Then write the code until it passes.
-7. **Run the full check** (`node tools/work.mjs check`, not `--quick`). It
-   must pass before you push. If it failed before your slice started, fixing
-   that failure is the first slice.
+7. **Run the check.** It must pass, or fail only what already failed at
+   the start.
 8. **Run the thing.** Execute it, call it, open it. For UI, take a
    screenshot in each theme.
 9. **Review your diff.** Only this slice. Nothing hardcoded. No secrets or
    stray files.
 10. **Commit** (one concern, short imperative message), then update your
     notes.
-11. **Branch and merge.** Each slice starts on a new branch from the latest
-    `main`. Push it, open a pull request, and merge once CI is green. Never
-    start a branch from another unmerged branch.
 
 ---
 
@@ -165,16 +160,6 @@ build it**. Add a line to your report's questions and pick another slice.
 Making a reasonable choice is fine for *small technical details* inside an
 approved feature (record it); it is not fine for adding features.
 
-### R10. Change a declared file format
-
-A declared file is anything a person writes in `.notes-app/`, plus
-`sync.json`. Its format is a contract. To change one: (1) record a decision
-in the roadmap and update the section that describes the format; (2) update
-its schema in `spec/schemas/` (D117); (3) update the Appendix B example;
-(4) change the parser; (5) find every test and fixture that writes the file
-with `git grep` on the file name and update them. Do all five in one commit,
-and run the full check. Never change a format only in code.
-
 ### R9. Report
 
 After each slice: what you built and where, what you ran and what passed,
@@ -193,13 +178,9 @@ Stage 0 baseline
   → Stage 2 metadata and safe editing        (Milestone 1 ends here)
   → Stage 3 queries/formulas   in parallel with   W2a tokens and layers
   → Stage 4 editor sessions   (starts with a spike; stop after the spike)
-  → W1 workspace → W5 CLI → W2b themes/shell → W4 extensions → W3 styling
-  → W6 canvas/graph → W7 collaboration                        (D116)
+  → W1 workspace → W5 CLI → W4 extensions → W3 styling → W2b themes/shell
+  → W6 canvas/graph → W7 collaboration
 ```
-
-Declared-file schemas (D117) are written as soon as a format has a
-reader: the slice below covers the files read today, and each later format
-gets its schema in the slice that adds its reader.
 
 W1's layout reader, fallback layout, pane host, docks, command registry and
 palette can begin before Stage 4. Only panels that need an editor session
@@ -233,24 +214,12 @@ sequentially and compare results (ignoring order). *Done when:* equal.
 holds only the visible rows plus overscan (a few dozen). *Done when:* the
 count is bounded and does not grow with the row count.
 
-**0.5 SQLite floor and settings (D45).** *Read:* 3. *Build:* at startup and
-in CI, assert the linked SQLite with the component predicate
-`(major == 3 && minor == 51 && patch >= 3) || (major == 3 && minor >= 53) || major > 3`;
-refuse every other release, including the full 3.52 line. Test 3.51.2,
-3.51.3, 3.51.4, 3.52.0, 3.52.1, 3.53.0, a later 3.x version, and 4.0.0.
-Keep builds deterministic against `Cargo.lock`. Adopt newer supported bundled
-patches with an explicit `cargo update -p libsqlite3-sys` (or `rusqlite`) change,
-then verify it in CI. Do not fetch or float SQLite during a build.
-
-Open connections with WAL, `synchronous = NORMAL`, `foreign_keys = ON`, a
-`busy_timeout`, and a `journal_size_limit`; add the idle-time
-`wal_checkpoint(TRUNCATE)`. Keep the measured 16,384-page writer
-`cache_size` selected in `docs/spikes/index-cache-benchmark.md` (D45, D111).
-Stage 2 benchmarks only need to evaluate the remaining unset pragmas:
-`mmap_size`, `temp_store`, and `page_size`; validate the durable draft-store
-profile as well. *Done when:* tests check the version predicate, each safe
-pragma, the selected writer cache size, the untuned read-only connection, and
-the draft-store profile.
+**0.5 SQLite version rule and settings (D45).** *Read:* 3. *Build:* at startup and
+in CI, assert the linked SQLite is 3.51.3 or a later 3.51 patch, or 3.53.0 and later, and refuse everything else, including every 3.52 release. Compare major, minor, and patch numbers, not one threshold, and test 3.51.2, 3.51.3, 3.51.4, 3.52.0, 3.52.1, 3.53.0 and a later 3.x version. Open connections with WAL,
+`synchronous = NORMAL`, `foreign_keys = ON`, a `busy_timeout`, and a
+`journal_size_limit`; add the idle-time `wal_checkpoint(TRUNCATE)`. Do not
+set `mmap_size`, `temp_store`, `cache_size`, or `page_size` yet. *Done
+when:* tests check each pragma and the refusal.
 
 **0.6 Where the index and drafts live (D50, D66).** *Build:* default to the
 OS per-user local data directory. Refuse any index or draft path inside the
@@ -363,7 +332,7 @@ rows marked conflict, no effective value, and inheritance is blocked (D12).
 `parent_id` to the file root, nearest wins; `merge` strategies (`override`, `union`, `intersect`, `min`, `max`; `nearest` is not a mode name, D103). A conflicted scope contributes nothing to a combining mode, and dates compare as ISO 8601 text. Appendix A has a view for each mode, so test against it; the `!unset` sentinel (YAML: the quoted
 string `"!unset"`); the response carries value, type, source, depth,
 origin, `axis`, diagnostics. Structural axis only (D27). *Done when:* the
-inheritance tests, including the cases in roadmap 5.1 "Properties in depth".
+inheritance tests (including 8.1 of the guide).
 
 **2.3 Task statuses (D15, D53).** *Build:* read `.notes-app/tasks.json`;
 fallback when absent: `x` or `X` complete, anything else open. *Done when:*
@@ -419,7 +388,7 @@ placements are diagnostics.
 **2.11 Make portable and block moves (5.6, 5.7).** *Build:* deterministic
 8-character anchor from BLAKE3 of the fingerprint (base32 `a-z2-7`),
 collision counter, placement rules, the commit protocol and recovery; then
-the move with the journal (roadmap 5.7). *Done when:* a crash
+the six-step move with the journal (guide 8.3). *Done when:* a crash
 injected at every journal step loses nothing.
 
 *(Migrations 5.8 and constructors 5.9 are built later, in W5 and W1.)*
@@ -438,11 +407,9 @@ over the derived views. **Never** run schema-provided SQL; the UI never
 sends SQL. *Done when:* a compiled formula equals a hand-evaluated result on
 the sample vault.
 
-**3.3 Index caches (D42).** *Build:* `block_ancestry`, `effective_properties`
-and an FTS5 table, maintained by the writer thread in the same transaction
-as the parse. Keep the Appendix A views as the oracle and test each cache against its view, on the sample vault and on random edits, with at least two different predicate keys (D104). Closure and relation edges have views in Appendix A. The FTS5 table and the schema-match table use code oracles: a plain text scan, and the selector evaluator run over the fixture.
+**3.3 Index caches (D42, D126).** *Build:* `cache_block_ancestry`, `cache_effective_properties` and the FTS5 table `note_fts`, maintained by the writer thread in the same transaction as the parse. Every cache table carries the `cache_` prefix, so it never shares a name with an Appendix A view. Test `cache_block_ancestry` against the `scope_ancestry` view and `cache_effective_properties` against the `effective_properties` view, on the sample vault and on random edits, with at least two different predicate keys. `note_fts` uses the code oracle `oracle_note_fts` (D104). *Done when:* each cache equals its oracle after every random edit.
 
-**3.4 Predicates.** *Read:* 6.1, D104. *Build:* `predicates.json`, edges, promoted links with their origin, closure tables bounded by `max_depth`, diagnostics. Build the promoted-edge oracle in this slice: an evaluator over the fixture that shares no code with the indexer. Then add promoted edges to the edge view's tests.
+**3.4 Predicates.** *Read:* 6.1, D104, D126. *Build:* `predicates.json`, edges, promoted links with their origin, `cache_relation_closure` and `cache_promoted_edges` bounded by `max_depth`, diagnostics. Build the two code oracles in this slice, `oracle_relation_closure` and `oracle_promoted_edges`, as evaluators over the fixture that share no code with the indexer. Then add promoted edges to the edge view's tests.
 
 **3.5 Collections, metrics, `nearest`.** *Build:* `structural_children`,
 `incoming(p)`, `outgoing(p)`, `ancestors`, `descendants`, `related`, `any`,
@@ -494,77 +461,29 @@ when:* every criterion has a result in at least one target webview and none is
 Do not work around it by styling CodeMirror's built-in classes. *Do not:*
 start Stage 3 UI work or style an editor panel before this is done.
 
-### Schemas for declared files (D117)
+### Workstreams W1 to W7 (roadmap section 8)
 
-**S.1 Schemas and the example check.** *Read:* section 9 "File format
-schemas", Appendix B, D112, D117. *Build:* `spec/schemas/<name>.schema.json`
-for each declared file that has a reader today, starting with the keymap
-(D112) and layouts (D81), and a test that validates every Appendix B example
-and every fixture of that kind against its schema. *Done when:* the test
-passes, and changing one field name in the keymap example makes it fail.
+The numbered **Build order** of each workstream is its slice list: step n of W4 is slice W4.n. Before the first step, read the workstream's **In plain words**, **Depends on**, **Not in scope**, and **Build order**, write the slice list in your notes, and show it in your report. The table at the start of roadmap section 8 says what each workstream starts after. If something **Depends on** names is not built, stop and report it. Slices for W4 are written out below because its decisions are new. The others follow the same rule.
 
-### W1. Workspace and interactions (roadmap W1)
+**W1 (roadmap W1).** Six steps, W1.1 to W1.6. Read W1 in full and Appendix B `workbench.json` before step 1. Anything unreadable becomes a **placeholder panel** with a diagnostic; one bad node never breaks the window. Decided, so build to it: panel kinds and descriptors (D124, D125), the fallback layout (D83, D89), `follow_focus` (D88), and the keymap `when` grammar and precedence (D120). Not specified, so do not build it: automatic layout switching.
 
-The keymap follows the keymap file contract (D112). The focus rule (D105) and the layout write timing (D106) are decided; build to them. Layout switch rules (`when`) are not decided, so do not build them.
+**W5.** Five steps. `notes context` is the last one (D127); it is read-only and prints identical bytes on repeated runs.
 
-W1 already has a numbered **Build order** (13 steps). Follow it. Read
-"Layouts in depth" before step 1, and the "Layout file contract (D81)"
-before writing the reader. Anything unreadable becomes a **placeholder
-panel** with a diagnostic; one bad node never breaks the window.
+**W7.** Step 5, undo coordination, follows D108, which is decided. W7 is last in the order (D116).
 
-### W5 and later
+### W4. Safe WASM extensions (roadmap W4)
 
-Each workstream below has one slice per step of its roadmap **Build
-order**, in that order. *Read* for every slice: the workstream's
-**Purpose**, **Depends on**, **Not in scope** and **Failure modes**, plus
-the decisions named. *Done when* for every slice: the roadmap's **Tests**
-for that step pass, its **Failure modes** that apply have a test, and the
-full check is green. A step that is too big for one sentence is split in
-your notes before you build it.
+Five slices, W4.1 to W4.5, matching the five steps of the roadmap's W4 Build order. The manifest and calling convention are decision D128; the sandbox limits are D123. Do not build custom view renderers or any extension UI: they are reserved (D128).
 
-**W5. CLI and headless tools.** W5.1 read-only typed queries over the
-read-only connection. W5.2 local IPC and the app-running delegation path.
-W5.3 the app-closed path with the per-vault lock. W5.4 safe single-note
-edits. W5.5 bulk edits, atomic per note. W5.6 `notes migrate` plan and apply
-(5.8). W5.7 context slices. W5.8 the optional MCP server, off by default.
-*Done when* (W5.3): the app and CLI cannot create competing writers.
+**W4.1 Manifest parser and fixture catalog (D128).** *Read:* W4 "Manifest", "Diagnostics", "Fixture catalog", D128, and the Appendix B `example-ext` manifest. *Build:* the manifest parser and the `extension.*` load diagnostics, with no Wasmtime. Create `fixtures/extensions/` in the parser crate's test tree with `catalog.json` and the manifest-only cases from the roadmap's table. A case that needs a module commits `module.wat` only, never a binary. *Done when:* one test walks `catalog.json` and every manifest-only case reports its expected code; a case folder missing from the catalog fails the test; the Appendix B manifest loads clean.
 
-**W2b. Themes, scopes and native shell.** W2b.1 token file loader with
-validation and contrast checking (D24). W2b.2 palette synthesis. W2b.3 pane
-roots, scope generation and the transclusion boundary. W2b.4 the
-no-`@scope` fallback compiler. W2b.5 theme bindings (D113); no `theme`
-property. W2b.6 theme studio. W2b.7 native shell adapters behind the
-platform trait. W2b.8 translucency as token defaults with opaque fallbacks
-(D115).
+**W4.2 Runtime wrapper (D123, D128).** *Read:* W4 "Calling convention", "Sandbox isolation (D123)". *Build:* the Wasmtime wrapper. Fuel is on. Each invocation gets a fresh `Store` with the memory cap, fuel cap, and wall-clock watchdog (a manifest may only lower them), and the `Store` is dropped afterwards. Check the module: it exports `memory`, `alloc`, and each declared entrypoint with the right signature, and imports nothing but `notes_host.request`. Write the payload, call the export, unpack the packed result, enforce the 1 MiB caps, and report `extension.bad_result`. Stub `notes_host.request` to return an error response. Add the catalog cases `wasi-import`, `unknown-import`, `missing-export`, `memory-above-cap`, and `runaway-loop`. *Done when:* those cases pass, 1,000 invocations show no memory growth, and a runaway module ends with `extension.fuel` while the UI thread stays responsive.
 
-**W4. Extension runtime and slots.** W4.1 manifest schema. W4.2
-default-deny capabilities with the approval prompt and stored grants. W4.3
-engine, module cache, per-plugin store and limits (D49). W4.4 host API, one
-capability per slice, each with a timeout. W4.5 typed message channel.
-W4.6 slot host and the vetted primitives. W4.7 lifecycle with grants revoked
-on removal. W4.8 misbehavior tests for each limit.
+**W4.3 Host requests and capability gates (D128).** *Read:* W4 "Host requests" and the capability table. *Build:* `note.read` and `query.run`. Check the manifest's capabilities before each request runs. A denied or malformed request returns the error response and records `extension.capability_denied` or `extension.bad_request`; it never traps. `query.run` takes a typed view spec and never SQL. Add the catalog case `read-without-capability`. *Done when:* a module without `read_notes` is denied on `note.read`, one with it reads a note from the sample vault, a `query.run` spec carrying SQL text is rejected, and the new case passes.
 
-**W3. Semantic styling and morphing.** W3.1 rule file loader and ordering.
-W3.2 evaluation with live-query deltas and the midnight refresh. W3.3
-attribute injection. W3.4 the shared attribute-to-style table (with W6).
-W3.5 morph bindings (D114) and the first morph kind; no `view` property.
-W3.6 morph editing through the shared session. W3.7 show-source toggle and
-the unknown-kind fallback.
+**W4.4 Entrypoint kinds (D128).** *Read:* W4 "Payload and result by kind", the W1 command registry and `when` grammar (D120), `5.5`, `4.6`. *Build:* `command` (register as `ext.<id>.<name>`, show returned patches for confirmation, run them only through `note.patch`), `importer` (path rules, a confirmation list, the `4.6` collision rule), and `exporter` (a folder the user picks, never the vault). *Done when:* there is one test per kind; a stale `expected_rev` becomes a conflict; `patches` without `propose_patches` is denied; an importer path into `.notes-app/` is `extension.bad_result`.
 
-**W6. Canvas, graph and whiteboard.** W6.1 renderer spike (stop and report
-results). W6.2 local neighborhood graph. W6.3 selection and navigation to
-canonical notes and blocks. W6.4 level-of-detail thresholds as tokens. W6.5
-W3 attribute styling on nodes. W6.6 floating editor on a session. W6.7
-whiteboard canvas and its storage format (schema per R10). W6.8 WebGPU with
-the WebGL fallback.
-
-**W7. Collaboration.** W7.1 the spike on recorded edit traces (stop and
-report). W7.2 append-only update logs. W7.3 remote updates applied to
-sessions: waits for decision D108 (undo in collaboration mode), so stop
-there and report. W7.4 materialization with markers and quiescence. W7.5
-checkpoints and acknowledged pruning. W7.6 block identity across remote
-updates. W7.7 unmarked external edits through three-way compare. W7.8 the
-optional peer mode.
+**W4.5 Enable state and misbehavior tests (D128).** *Read:* W4 "Enable state" and "Diagnostics". *Build:* `extensions-enabled.json` in the per-vault app-data folder, empty by default; commands vanish when an extension is disabled or removed; every `extension.*` diagnostic shows in the `diagnostics` panel against the extension's ID. *Done when:* a vault that arrives with an extension never runs it until the user enables it on this device; disabling drops its commands at once; one test per limit (fuel, memory, wall clock) and per capability denial.
 
 ---
 
@@ -573,7 +492,7 @@ optional peer mode.
 - The slice does only what it says, and only what the roadmap approves.
 - Tests exist for the normal case, the roadmap's named cases, one failure
   and one edge case.
-- The full check passes, and CI is green on the pull request.
+- The check passes (or fails only what already failed).
 - You ran it and looked at it. UI: screenshots in every theme.
 - No hardcoded names, no raw colors, no offset arithmetic outside the
   helper, no SQL or formula text from the UI, no secrets, no stray files.

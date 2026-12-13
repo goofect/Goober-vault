@@ -155,6 +155,28 @@ it knowingly:
     the rows in view plus overscan in the page (more than 15, fewer than 100), while its
     spacer still has the full height.
 
+## Planned parts and where they attach
+
+These are specified in `docs/implementation-roadmap.md` and are not built yet. Do not
+describe them as working in other docs.
+
+- **Extensions (W4, D123, D128).** The Wasmtime runtime and the manifest parser live in
+  `crates/core`, which keeps its no-Tauri rule; the host only forwards `extension.invoke`
+  and the enable list. An extension is a core WASM module with no WASI whose only import is
+  `notes_host.request`. Each invocation gets a fresh `Store` with fuel, memory and
+  wall-clock limits. Extensions never write to disk or SQLite: patches they propose go
+  through the revision-checked save path after the person confirms them. Whether an
+  extension runs is device-local. The enabled list is `extensions-enabled.json` in the
+  vault's per-user app data beside the index, never inside the vault, and the watcher gains
+  `.notes-app/extensions` when W4 lands.
+- **Caches (D42, D126).** Materialized caches that come with typed queries are named
+  `cache_<name>`. Each is checked in CI against an Appendix A view or a named code oracle
+  (D104). The derived tables above (`tags`, `aliases`, `blocks`) are not caches.
+- **Context slices (W5, D127).** `notes context <context-id> <note-path>` prints a bounded,
+  read-only text packet about a note and its neighbors, built by the core. The Host API
+  request is `context.compile`. It does not write anything, and the same input gives the
+  same bytes.
+
 ## Current limits
 
 - The host keeps one active vault session per app process.
@@ -163,5 +185,6 @@ it knowingly:
   still needs measurement.
 - The revision check narrows stale-save risk but cannot provide a portable filesystem
   compare-and-swap against an unrelated process that writes at exactly the same time.
-- Block-property writes, plugins, and live queries are not implemented. Renames do not
-  re-point links whose resolution changes because a new name now collides with theirs.
+- Block-property writes, extensions, and typed live queries are not implemented (roadmap
+  W4 and Stage 3; the UI will never send SQL). Renames do not re-point links whose
+  resolution changes because a new name now collides with theirs.
