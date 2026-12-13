@@ -769,6 +769,7 @@ fn preserve_moved_note_ids(
     catalog: &Catalog,
     snapshots: HashMap<String, crate::metadata::BlockIdentitySnapshot>,
     moved: &[(String, String)],
+    rewritten: &[String],
 ) -> Result<()> {
     catalog.refresh()?;
     let vault = Vault::open(root)?;
@@ -779,6 +780,13 @@ fn preserve_moved_note_ids(
                 catalog.update_note_identity_hash(to, &file.revision.hash)?;
             }
         }
+    }
+    // Block identities follow both the moved notes and the notes whose links were rewritten.
+    let in_place = rewritten
+        .iter()
+        .filter(|path| !moved.iter().any(|(_, to)| to == *path))
+        .map(|path| (path, path));
+    for (from, to) in moved.iter().map(|(a, b)| (a, b)).chain(in_place) {
         let Some(snapshot) = snapshots.get(from) else {
             continue;
         };
@@ -4982,16 +4990,21 @@ impl VaultSession {
         self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();
         let vault = self.vault();
-        let snapshots = note_identity_snapshots(&vault, Some(from));
+        let mut snapshots = note_identity_snapshots(&vault, Some(from));
         let report = {
             let reader = self.shared.reader.lock().unwrap();
             ops::rename(&vault, &reader, &self.shared.journal_dir, from, to)?
         };
+        for (path, before) in ops::last_rewrites(&self.shared.journal_dir) {
+            let snapshot = crate::metadata::snapshot_block_identities(&path, &before);
+            snapshots.entry(path).or_insert(snapshot);
+        }
         let identity_result = preserve_moved_note_ids(
             &self.shared.root,
             &self.shared.catalog,
             snapshots,
             &report.moved,
+            &report.rewritten,
         );
         self.after_move(&report);
         identity_result?;
@@ -5010,6 +5023,7 @@ impl VaultSession {
             &self.shared.catalog,
             snapshots,
             &report.moved,
+            &report.rewritten,
         );
         self.after_move(&report);
         identity_result?;
@@ -5042,8 +5056,13 @@ impl VaultSession {
                 Some((note.path.clone(), format!("{to}/{rest}")))
             })
             .collect::<Vec<_>>();
-        let identity_result =
-            preserve_moved_note_ids(&self.shared.root, &self.shared.catalog, snapshots, &moved);
+        let identity_result = preserve_moved_note_ids(
+            &self.shared.root,
+            &self.shared.catalog,
+            snapshots,
+            &moved,
+            &[],
+        );
         crate::write_token::issue_absent(&self.shared.root.join(path));
         if let Ok(bytes) = std::fs::read(self.shared.root.join(&to)) {
             crate::write_token::issue_bytes(&self.shared.root.join(&to), &bytes);
@@ -5767,6 +5786,44 @@ mod tests {
         fs::remove_file(dir.path().join(".trash/Alpha.md")).unwrap();
         assert_eq!(session.trash("Alpha.md").unwrap(), ".trash/Alpha 2.md");
         assert_eq!(value(&session, ".trash/Alpha.md"), Some(ready));
+    }
+
+    #[test]
+    fn link_rewrites_from_rename_and_undo_keep_referrer_block_identities() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = "About [[Alpha]].\n";
+        fs::write(dir.path().join("Alpha.md"), "Entry.\n").unwrap();
+        fs::write(dir.path().join("Referrer.md"), text).unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let analysis = crate::markdown::analyze(text);
+        let fingerprints = crate::metadata::block_fingerprints("Referrer.md", text, &analysis);
+        let id = session
+            .shared
+            .catalog
+            .mint_identity(&fingerprints[0])
+            .unwrap();
+        let block = || {
+            session.wait_for_index_barrier().unwrap();
+            let reader = session.shared.reader.lock().unwrap();
+            reader.blocks("Referrer.md").unwrap().blocks[0]
+                .block
+                .block_id
+                .clone()
+        };
+
+        session.rename("Alpha.md", "Bravo.md").unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.path().join("Referrer.md")).unwrap(),
+            "About [[Bravo]].\n"
+        );
+        assert_eq!(block(), id);
+
+        session.undo_rename().unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.path().join("Referrer.md")).unwrap(),
+            text
+        );
+        assert_eq!(block(), id);
     }
 
     #[test]
