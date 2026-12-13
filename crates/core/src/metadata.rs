@@ -1300,6 +1300,10 @@ impl SchemaRegistry {
                         .get(&key)
                         .cloned()
                         .unwrap_or_else(|| doc.id.clone());
+                    // One declaration reached twice through a shared parent is not a tie.
+                    if previous == source {
+                        continue;
+                    }
                     resolved.diagnostics.push(SchemaDiagnostic {
                         code: "schema_field_tie".into(),
                         message: format!(
@@ -2259,8 +2263,15 @@ pub fn resolve_effective_properties(
         let spelling = properties
             .iter()
             .find(|p| p.key.to_lowercase() == *normalized)
-            .map(|p| p.key.clone())
-            .unwrap_or_else(|| normalized.clone());
+            .map(|p| &p.key)
+            .or_else(|| {
+                schema
+                    .fields
+                    .keys()
+                    .find(|key| key.to_lowercase() == *normalized)
+            })
+            .unwrap_or(normalized)
+            .clone();
         let candidates = properties
             .iter()
             .filter(|p| {
@@ -6640,6 +6651,35 @@ mod tests {
         let block = resolve_effective_properties(Some("child"), &parents, &properties, &schema);
         assert_eq!(block[0].value, Some(Value::from("app")));
         assert!(!block[0].conflicted);
+    }
+
+    #[test]
+    fn a_default_only_field_keeps_its_declared_spelling() {
+        let schema = schema_with_field("myKey", serde_json::json!({"default":"v"}));
+        let effective = resolve_effective_properties(None, &HashMap::new(), &[], &schema);
+        assert_eq!(effective[0].key, "myKey");
+    }
+
+    #[test]
+    fn a_field_inherited_from_a_shared_parent_is_not_a_tie() {
+        let schema = |id: &str, body: Value| (id.to_string(), body);
+        let child = |id: &str| {
+            schema(
+                id,
+                serde_json::json!({"$id":id,"x-notes":{"match":[{"folder":"**"}],"extends":["base"]}}),
+            )
+        };
+        let registry = SchemaRegistry::from_json_documents([
+            schema(
+                "base",
+                serde_json::json!({"$id":"base","properties":{"shared":{"type":"string"}}}),
+            ),
+            child("left"),
+            child("right"),
+        ]);
+        let resolved = registry.resolve_with_tags("Alpha.md", &[], &[]);
+        assert!(resolved.fields.contains_key("shared"));
+        assert_eq!(resolved.diagnostics, []);
     }
 
     #[test]
