@@ -4,6 +4,7 @@ import type { NoteSource, NoteState, Revision, SaveOutcome, SourceEdit } from ".
 import type { EditorBackend } from "./contract";
 import { linkAt } from "./extensions";
 import { EditorSession, editorSessionKey, editorTextOf, type EditorBuffer } from "./session";
+import { resolveMerge, threeWayMerge } from "./threeWay";
 
 const rev = (hash: string): Revision => ({ size: hash.length, mtime_ms: 1, hash });
 
@@ -564,6 +565,22 @@ describe("EditorSession", () => {
     expect(s.restore("a\r\nb\r\n")).toBe(true);
     expect(s.status().kind).toBe("clean");
     expect(s.dirty).toBe(false);
+  });
+
+  it("makes the person choose between a restored draft and newer disk text", async () => {
+    const { disk, s } = setup();
+    disk.text = "newer on disk";
+    await s.load();
+    s.restore("kept draft");
+
+    const snapshot = await s.conflictSnapshot();
+    const plan = threeWayMerge(snapshot.base, snapshot.draft, snapshot.disk);
+    expect(snapshot.base).toBe("");
+    expect(plan.conflicts).toHaveLength(1);
+    expect(resolveMerge(plan, {})).toBeNull();
+
+    expect(await s.applyConflictCompare(snapshot, resolveMerge(plan, { 0: "draft" })!)).toBe("saved");
+    expect(disk.text).toBe("kept draft");
   });
 
   it("restores text for a note that is gone, as removed", async () => {
