@@ -6,8 +6,9 @@ import { Compartment, EditorSelection, EditorState, type Extension } from "@code
 import { EditorView } from "@codemirror/view";
 import { describe, expect, it, vi } from "vitest";
 import { blockDecorations, blockPreview } from "./blocks";
+import { readOnly } from "./extensions";
 import { obsidianMarkdown } from "./markdownSyntax";
-import { composing, composingField, focusEffect, livePreview, livePreviewPlugin, previewHooks, type PreviewHooks } from "./livePreview";
+import { composing, composingField, focusEffect, livePreview, livePreviewPlugin, previewHooks, readOnlyReconfigured, type PreviewHooks } from "./livePreview";
 
 function makeView(doc: string, hooks: PreviewHooks = {}, extra: Extension[] = []) {
   const parent = document.createElement("div");
@@ -179,6 +180,33 @@ describe("live preview views", () => {
       view.dispatch({ effects: theme.reconfigure(EditorView.theme({ ".cm-content": { lineHeight: "2em" } })) });
 
       expect(widget()).not.toBe(before);
+    } finally {
+      view.destroy();
+      parent.remove();
+    }
+  });
+
+  it("does not rebuild decorations when the read-only compartment changes", () => {
+    const source = ["**entry**", ...Array.from({ length: 80 }, (_, index) => `line ${index}`), "", "```view", "item", "```"].join("\n");
+    const { view, parent } = makeView(source, {}, [readOnly.of(EditorState.readOnly.of(false))]);
+    try {
+      ensureSyntaxTree(view.state, source.length, 5000);
+      view.dispatch({ effects: focusEffect(false) });
+      const inline = view.plugin(livePreviewPlugin)?.decorations;
+      const blocks = blockDecorations(view.state);
+
+      const reconfigureReadOnly = (value: boolean) => view.dispatch({
+        effects: [readOnly.reconfigure(EditorState.readOnly.of(value)), readOnlyReconfigured.of(null)],
+      });
+      reconfigureReadOnly(true);
+
+      expect(view.plugin(livePreviewPlugin)?.decorations).toBe(inline);
+      expect(blockDecorations(view.state)).toBe(blocks);
+
+      reconfigureReadOnly(true);
+
+      expect(view.plugin(livePreviewPlugin)?.decorations).toBe(inline);
+      expect(blockDecorations(view.state)).toBe(blocks);
     } finally {
       view.destroy();
       parent.remove();

@@ -189,6 +189,7 @@ export function toggledStatus(statuses: readonly TaskStatusDefinition[], status:
 
 /** Dispatched when the status map changes. */
 export const redrawTasks = StateEffect.define<null>();
+export const readOnlyReconfigured = StateEffect.define<null>();
 
 class CheckboxWidget extends WidgetType {
   constructor(readonly checked: boolean, readonly label: string) { super(); }
@@ -840,11 +841,16 @@ function stateFieldDecorations(state: EditorState, kind: "layout" | "multiline",
   return buildDecorationSets(state, revealingSelection(state), ranges, tree, [], kind).decorations;
 }
 
+// The read-only compartment changes editing behavior without changing decorations.
+export function decorationsNeedFullRebuild(tr: Transaction): boolean {
+  return tr.reconfigured && !tr.effects.some((effect) => effect.is(readOnlyReconfigured));
+}
+
 type FieldDecorationState = { decorations: DecorationSet; pending: Span[] };
 
 function updateFieldDecorations(value: FieldDecorationState, tr: Transaction, kind: "layout" | "multiline"): FieldDecorationState {
   const mapped = value.decorations.map(tr.changes);
-  if (tr.reconfigured) return { decorations: stateFieldDecorations(tr.state, kind), pending: [] };
+  if (decorationsNeedFullRebuild(tr)) return { decorations: stateFieldDecorations(tr.state, kind), pending: [] };
 
   const changed = transactionSpans(tr);
   if (composing(tr.state)) {
@@ -1041,7 +1047,7 @@ class LivePreviewPlugin {
       }
       if (
         update.viewportChanged ||
-        update.transactions.some((tr) => tr.reconfigured || tr.effects.some((effect) => effect.is(htmlCleaned) || effect.is(redrawTasks))) ||
+        update.transactions.some((tr) => decorationsNeedFullRebuild(tr) || tr.effects.some((effect) => effect.is(htmlCleaned) || effect.is(redrawTasks))) ||
         (!update.docChanged && syntaxTree(update.startState) !== syntaxTree(update.state))
       ) {
         this.refreshVisible(update.view);

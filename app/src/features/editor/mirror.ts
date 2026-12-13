@@ -1,7 +1,7 @@
 import { ChangeSet, EditorState, Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { createEffect, createRoot, on } from "solid-js";
-import { type EmbedContent, type PreviewHooks, redrawTasks } from "./livePreview";
+import { type EmbedContent, type PreviewHooks, readOnlyReconfigured, redrawTasks } from "./livePreview";
 import { noteEditorExtensions, readOnly as readOnlyCompartment } from "./extensions";
 import { hostBackend, type EditorBackend } from "./contract";
 import { acquireSession, dropDraft, park, returnParked, takeParked } from "./registry";
@@ -167,7 +167,7 @@ class SliceBuffer implements EditorBuffer {
   setReadOnly(value: boolean): void {
     if (!this.view) return;
     // An unbound slice drops typing, so it stays read-only whatever the session allows.
-    this.view.dispatch({ effects: readOnlyCompartment.reconfigure(EditorState.readOnly.of(value || !this.valid)) });
+    this.view.dispatch({ effects: [readOnlyCompartment.reconfigure(EditorState.readOnly.of(value || !this.valid)), readOnlyReconfigured.of(null)] });
   }
 
   refresh(parse: LiveParse): void {

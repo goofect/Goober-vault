@@ -97,6 +97,38 @@ describe("fenced view blocks", () => {
     }
   });
 
+  it("uses the core whitespace rule when assigning view block ordinals", () => {
+    const source = [
+      "```view",
+      "item",
+      "```",
+      "",
+      "```\uFEFFview",
+      "ignored",
+      "```",
+      "",
+      "```view",
+      "item",
+      "```",
+    ].join("\n");
+    const ordinals: number[] = [];
+    const { view, parent } = makeView(source, {
+      viewBlock(ordinal) {
+        ordinals.push(ordinal);
+        return () => {};
+      },
+    });
+    try {
+      ensureSyntaxTree(view.state, source.length, 5000);
+      view.dispatch({ effects: focusEffect(false) });
+
+      expect(ordinals).toEqual([0, 1]);
+    } finally {
+      view.destroy();
+      parent.remove();
+    }
+  });
+
   it("draws view blocks in rendered HTML as static blocks by source line, and disposes them", () => {
     const html = '<p data-sourcepos="1:1-1:5">Intro</p>\n<pre data-sourcepos="3:1-5:3"><code class="language-view">entries\n</code></pre>\n<pre data-sourcepos="7:1-9:3"><code class="language-js">view\n</code></pre>';
     const root = document.createElement("div");

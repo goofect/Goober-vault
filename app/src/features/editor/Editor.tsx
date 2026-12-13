@@ -6,7 +6,7 @@ import type { EditorBackend } from "./contract";
 import { fromDisk, readOnly, noteEditorExtensions } from "./extensions";
 import type { Suggestions } from "./completion";
 import type { Sanitize } from "./sanitize";
-import { type EmbedContent, type ImageSource, redrawTasks } from "./livePreview";
+import { type EmbedContent, type ImageSource, readOnlyReconfigured, redrawTasks } from "./livePreview";
 import { acquireSession, dropDraft, park, registerEditorFocus, returnParked, takeParked } from "./registry";
 import { EditorSession, fromSession, sessionChange, type EditorBuffer, type EditorStatus } from "./session";
 import { LiveSync, type LiveBackend } from "./liveSync";
@@ -169,7 +169,7 @@ export function Editor(props: EditorProps) {
         });
       },
       setReadOnly(ro) {
-        view!.dispatch({ effects: readOnly.reconfigure(EditorState.readOnly.of(ro)) });
+        view!.dispatch({ effects: [readOnly.reconfigure(EditorState.readOnly.of(ro)), readOnlyReconfigured.of(null)] });
       },
     };
   }

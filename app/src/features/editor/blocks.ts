@@ -13,6 +13,7 @@ import { renderInline } from "./inlineRender";
 import {
   compositionEnded,
   composing,
+  decorationsNeedFullRebuild,
   focusChanged,
   mapSpans,
   mergeSpans,
@@ -56,7 +57,8 @@ function findBlocks(state: EditorState): Block[] {
       }
       if (n.name === "FencedCode" && (!fm || n.from > fm.end)) {
         const info = n.node.getChild("CodeInfo");
-        if (info && doc.sliceString(info.from, info.to).trim().split(/\s+/)[0] === VIEW_FENCE_INFO) {
+        const firstInfoWord = info ? doc.sliceString(info.from, info.to).split(/\p{White_Space}+/u).find(Boolean) : undefined;
+        if (firstInfoWord === VIEW_FENCE_INFO) {
           const text = n.node.getChild("CodeText");
           blocks.push({
             kind: "view",
@@ -149,7 +151,7 @@ const blockField = StateField.define<BlockFieldState>({
     return fullBlockState(state);
   },
   update(value, tr: Transaction) {
-    if (tr.reconfigured || (!tr.docChanged && syntaxTree(tr.startState) !== syntaxTree(tr.state))) return fullBlockState(tr.state);
+    if (decorationsNeedFullRebuild(tr) || (!tr.docChanged && syntaxTree(tr.startState) !== syntaxTree(tr.state))) return fullBlockState(tr.state);
     if (composing(tr.state)) {
       const pending = mapSpans(value.pending, tr);
       pending.push(...transactionSpans(tr));
