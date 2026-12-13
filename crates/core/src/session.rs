@@ -4576,20 +4576,18 @@ impl VaultSession {
             let _published = self.shared.published.read().unwrap();
             let vault = self.vault();
             let reader = self.shared.reader.lock().unwrap();
-            let indexed = match plan.source_anchor() {
-                Some(anchor) => {
-                    reader.block_referrers(&vault, &plan.summary.source.note, anchor)?
-                }
-                None => Vec::new(),
-            };
-            let actual = indexed
-                .into_iter()
-                .filter(|referrer| {
-                    referrer.note != plan.summary.source.note
-                        && referrer.note != plan.summary.destination.note
-                })
-                .map(|referrer| (referrer.note, referrer.revision.hash))
-                .collect::<std::collections::BTreeMap<_, _>>();
+            let actual = crate::block_ops::indexed_referrers(
+                &reader,
+                &vault,
+                &plan.summary.source.note,
+                &plan.moved_anchors(),
+            )?
+            .into_iter()
+            .filter(|(note, _)| {
+                *note != plan.summary.source.note && *note != plan.summary.destination.note
+            })
+            .map(|(note, revision)| (note, revision.hash))
+            .collect::<std::collections::BTreeMap<_, _>>();
             let expected = plan
                 .summary
                 .referrers
