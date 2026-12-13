@@ -4,6 +4,7 @@ import { host, type LayoutDock, type LayoutNode, type LayoutPanelEntry } from ".
 import { state } from "../../state/vault";
 import { acceptsPanelDrop, createPanelGroupDragGhost, draggedPanelId } from "./workspaceDnd";
 import { runWorkspaceTransition } from "./workspaceTransition";
+import { installSplitKeyboardResize } from "./splitKeyboardResize";
 import { FileIcon, FilesIcon, FolderIcon, FolderOpenIcon, ImageIcon, NewFolderIcon, NewNoteIcon, NoteIcon, SearchIcon, TagIcon, TrashIcon } from "../icons";
 
 const theme: DockviewTheme = { name: "workspace", className: "workspace-theme", gap: 0, dndTabIndicator: "line" };
@@ -143,6 +144,7 @@ export function DockArea(props: DockAreaProps) {
       createComponent: props.createComponent,
       createGroupDragGhostComponent: createPanelGroupDragGhost,
     });
+    const detachSplitKeyboardResize = installSplitKeyboardResize(hostElement);
     const resize = () => {
       if (hostElement.clientWidth > 0 && hostElement.clientHeight > 0) {
         dock.layout(hostElement.clientWidth, hostElement.clientHeight);
@@ -164,6 +166,7 @@ export function DockArea(props: DockAreaProps) {
     setApi(dock);
     props.onApi(props.dock.id, dock);
     onCleanup(() => {
+      detachSplitKeyboardResize();
       observer.disconnect();
       moveListener.dispose();
       layoutListener.dispose();

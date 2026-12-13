@@ -17,6 +17,7 @@ import { GripVerticalIcon } from "../icons";
 import { panelStateHashes, projectLayoutAreas, type DockAreaProjection } from "./layoutProjection";
 import { captureLayoutWeights } from "./layoutWeights";
 import { captureLayoutPanelMoves, capturePanelMoveAcrossAreas, layoutMoveTargets } from "./layoutMovement";
+import { installSplitKeyboardResize } from "./splitKeyboardResize";
 import { attachWorkspaceTransitionRoot } from "./workspaceTransition";
 import { acceptsPanelDrop, createPanelGroupDragGhost, draggedPanelId, setPanelDragPayload } from "./workspaceDnd";
 
@@ -965,6 +966,7 @@ export function Workspace() {
       createComponent: createComponentFor("root"),
       createGroupDragGhostComponent: createPanelGroupDragGhost,
     });
+    const detachSplitKeyboardResize = installSplitKeyboardResize(root);
     registerAreaApi("root", dock);
     dock.addPanel({
       id: NOTE_PANEL,
@@ -1034,6 +1036,7 @@ export function Workspace() {
 
     onCleanup(() => {
       detachTransitionRoot();
+      detachSplitKeyboardResize();
       window.removeEventListener("workspace:toggle-dock", onToggleDock);
       cancelLayoutWrite();
       registerAreaApi("root", null);
