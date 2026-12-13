@@ -2806,6 +2806,26 @@ impl Index {
                 source,
             })?;
         }
+        // Opening can switch the journal mode or rebuild the schema; serialize that work
+        // with syncs so concurrent first CLI opens cannot race SQLite initialization.
+        let parent = path.parent().unwrap_or_else(|| Path::new("."));
+        let mut lock_name = path.file_name().unwrap_or_default().to_os_string();
+        lock_name.push(".sync.lock");
+        let lock_path = parent.join(lock_name);
+        let open_lock = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)
+            .map_err(|source| crate::Error::Io {
+                path: lock_path.clone(),
+                source,
+            })?;
+        open_lock.lock().map_err(|source| crate::Error::Io {
+            path: lock_path,
+            source,
+        })?;
         let existed = path.exists();
         match try_open(path) {
             Ok(conn) => Ok((

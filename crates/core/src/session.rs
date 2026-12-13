@@ -5878,6 +5878,38 @@ mod tests {
     }
 
     #[test]
+    fn revision_checked_patch_does_not_create_an_evicted_note_as_empty() {
+        let temp = tempfile::tempdir().unwrap();
+        let vault = temp.path().join("vault");
+        let data_dir = temp.path().join("app-data");
+        fs::create_dir_all(&vault).unwrap();
+        let source = "---\nstatus: before\n---\nEntry.\n";
+        let note_path = vault.join("Alpha.md");
+        fs::write(&note_path, source).unwrap();
+        let session = VaultSession::open(&vault, &data_dir, |_| {}).unwrap();
+        let base = Revision::of(source.as_bytes(), None);
+        let mut unavailable = crate::vault::Vault::open(&vault).unwrap();
+        unavailable.mark_unavailable_for_test("Alpha.md");
+        fs::remove_file(&note_path).unwrap();
+        *session.shared.vault.write().unwrap() = Arc::new(unavailable);
+
+        let result = session.patch_property(
+            "Alpha.md",
+            &base,
+            PropertyTarget::File,
+            "status",
+            PropertyPatch::Set(Value::String("after".into())),
+        );
+
+        assert!(
+            matches!(result, Err(crate::Error::FileUnavailable(_))),
+            "an evicted note must stay unavailable, got {result:?}"
+        );
+        assert!(!note_path.exists());
+        assert_eq!(session.note_kind("Alpha.md"), Some(EntryKind::Note));
+    }
+
+    #[test]
     fn dirty_note_lock_releases_on_discard_save_and_session_drop() {
         let temp = tempfile::tempdir().unwrap();
         let vault = temp.path().join("vault");

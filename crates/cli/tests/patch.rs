@@ -200,6 +200,51 @@ fn patch_toggles_a_task_through_the_revision_checked_core_path() {
 }
 
 #[test]
+fn patch_adds_a_property_to_a_stable_block_scope() {
+    let temp = TestDirectory::new();
+    let vault_path = temp.path().join("vault");
+    let data_dir = temp.path().join("app-data");
+    fs::create_dir_all(vault_path.join(".notes-app")).unwrap();
+    let source = "Entry paragraph.\n";
+    let note_path = vault_path.join("Alpha.md");
+    fs::write(&note_path, source).unwrap();
+    let session = VaultSession::open(&vault_path, &data_dir, |_| {}).unwrap();
+    let block_id = session
+        .blocks("Alpha.md")
+        .unwrap()
+        .blocks
+        .into_iter()
+        .find(|block| block.kind == "paragraph")
+        .expect("paragraph block is indexed")
+        .block
+        .block_id;
+    drop(session);
+    let revision = Revision::of(source.as_bytes(), None).hash;
+
+    let saved = invoke_patch_mode(
+        &vault_path,
+        &data_dir,
+        &revision,
+        &block_id,
+        Some("status"),
+        Some("ready"),
+        None,
+        None,
+    );
+
+    assert_eq!(
+        saved.status.code(),
+        Some(0),
+        "patch failed: {}",
+        String::from_utf8_lossy(&saved.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(&note_path).unwrap(),
+        "Entry paragraph.\nstatus:: ready\n"
+    );
+}
+
+#[test]
 fn patch_requires_replace_confirmation_and_stale_revisions_exit_two() {
     let temp = TestDirectory::new();
     let vault_path = temp.path().join("vault");
@@ -265,6 +310,66 @@ fn patch_requires_replace_confirmation_and_stale_revisions_exit_two() {
         String::from_utf8_lossy(&conflict.stderr)
     );
     assert_eq!(fs::read_to_string(&note_path).unwrap(), after_save);
+}
+
+#[test]
+fn stale_revision_conflicts_exit_two_for_remove_and_task_toggle() {
+    let temp = TestDirectory::new();
+    let vault_path = temp.path().join("vault");
+    let data_dir = temp.path().join("app-data");
+    fs::create_dir_all(vault_path.join(".notes-app")).unwrap();
+    let source = "---\nparent: before\n---\n- [ ] Entry task.\n";
+    let note_path = vault_path.join("Alpha.md");
+    fs::write(&note_path, source).unwrap();
+    let revision = Revision::of(source.as_bytes(), None).hash;
+    let session = VaultSession::open(&vault_path, &data_dir, |_| {}).unwrap();
+    let task_id = session
+        .blocks("Alpha.md")
+        .unwrap()
+        .blocks
+        .into_iter()
+        .find(|block| block.kind == "task")
+        .expect("task block is indexed")
+        .block
+        .block_id;
+    drop(session);
+    let current = "---\nparent: after\n---\n- [ ] Entry task.\n";
+    fs::write(&note_path, current).unwrap();
+
+    let removed = invoke_patch_mode(
+        &vault_path,
+        &data_dir,
+        &revision,
+        "file",
+        Some("parent"),
+        None,
+        Some("remove"),
+        None,
+    );
+    let toggled = invoke_patch_mode(
+        &vault_path,
+        &data_dir,
+        &revision,
+        &task_id,
+        None,
+        None,
+        Some("toggle-task"),
+        None,
+    );
+
+    assert_eq!(
+        removed.status.code(),
+        Some(2),
+        "stale remove must use conflict exit code 2; stderr: {}",
+        String::from_utf8_lossy(&removed.stderr)
+    );
+    assert_eq!(
+        toggled.status.code(),
+        Some(2),
+        "stale task toggle must use conflict exit code 2; stderr: {}",
+        String::from_utf8_lossy(&toggled.stderr)
+    );
+    assert_eq!(fs::read_to_string(&note_path).unwrap(), current);
 }
 
 #[test]
@@ -338,6 +443,33 @@ fn patch_adds_a_missing_property_to_an_empty_note_with_an_empty_value() {
         String::from_utf8_lossy(&saved.stderr)
     );
     assert_eq!(fs::read(&note_path).unwrap(), b"---\nparent: \"\"\n---\n");
+}
+
+#[test]
+fn patch_rejects_revision_hashes_outside_the_64_hex_byte_limit_without_writing() {
+    let temp = TestDirectory::new();
+    let vault_path = temp.path().join("vault");
+    let data_dir = temp.path().join("app-data");
+    fs::create_dir_all(vault_path.join(".notes-app")).unwrap();
+    let source = "---\nparent: before\n---\nEntry.\n";
+    let note_path = vault_path.join("Alpha.md");
+    fs::write(&note_path, source).unwrap();
+
+    for invalid_revision in [
+        String::new(),
+        "a".repeat(63),
+        "a".repeat(65),
+        format!("{}g", "a".repeat(63)),
+    ] {
+        let rejected = invoke_patch(&vault_path, &data_dir, &invalid_revision, "after", None);
+        assert_eq!(
+            rejected.status.code(),
+            Some(1),
+            "invalid revision {invalid_revision:?} was accepted"
+        );
+        assert!(String::from_utf8_lossy(&rejected.stderr).contains("64-character BLAKE3 hash"));
+        assert_eq!(fs::read_to_string(&note_path).unwrap(), source);
+    }
 }
 
 #[test]
@@ -434,7 +566,7 @@ fn invalid_utf8_note_is_read_only_to_the_patch_command() {
 }
 
 #[test]
-fn invalid_schema_declaration_does_not_block_a_valid_revision_checked_patch() {
+fn invalid_schema_and_predicate_declarations_do_not_block_a_valid_revision_checked_patch() {
     let temp = TestDirectory::new();
     let vault_path = temp.path().join("vault");
     let data_dir = temp.path().join("app-data");
@@ -443,6 +575,9 @@ fn invalid_schema_declaration_does_not_block_a_valid_revision_checked_patch() {
     let invalid_schema = schema_dir.join("invalid.schema.json");
     let invalid_schema_bytes = b"{ invalid";
     fs::write(&invalid_schema, invalid_schema_bytes).unwrap();
+    let invalid_predicates = vault_path.join(".notes-app/predicates.json");
+    let invalid_predicate_bytes = b"{ invalid";
+    fs::write(&invalid_predicates, invalid_predicate_bytes).unwrap();
     let source = "---\nparent: before\n---\nEntry.\n";
     let note_path = vault_path.join("Alpha.md");
     fs::write(&note_path, source).unwrap();
@@ -462,6 +597,10 @@ fn invalid_schema_declaration_does_not_block_a_valid_revision_checked_patch() {
             .contains("parent: after")
     );
     assert_eq!(fs::read(invalid_schema).unwrap(), invalid_schema_bytes);
+    assert_eq!(
+        fs::read(invalid_predicates).unwrap(),
+        invalid_predicate_bytes
+    );
 }
 
 #[test]
