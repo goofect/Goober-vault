@@ -1,4 +1,4 @@
-//! notes: the core without a window. Read-only: no subcommand writes to the vault.
+//! notes: the core without a window. Patches use the core's revision-checked save path.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -6,12 +6,15 @@ use std::time::Instant;
 
 use clap::{Parser, Subcommand};
 use notes_core::index::IndexReader;
-use notes_core::metadata::{DiagnosticSeverity, WorkspaceProblem};
+use notes_core::metadata::{DiagnosticSeverity, PropertyPatch, PropertyTarget, WorkspaceProblem};
 use notes_core::query::{QueryPage, QueryRequest};
-use notes_core::{EntryKind, Vault, census::census, search::search};
+use notes_core::session::PropertyPatchOutcome;
+use notes_core::{
+    EntryKind, Revision, SaveOutcome, Vault, VaultSession, census::census, search::search,
+};
 
 #[derive(Parser)]
-#[command(name = "notes", version, about = "Read-only tools over a vault folder")]
+#[command(name = "notes", version, about = "Tools over a vault folder")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -53,6 +56,40 @@ enum Command {
         /// Print the stable QueryPage JSON shape instead of a readable table.
         #[arg(long)]
         json: bool,
+    },
+    /// Patch a Markdown property or task using the core's revision-checked path.
+    Patch {
+        vault: PathBuf,
+        /// Path relative to the vault, e.g. "Group/Entry.md".
+        note: String,
+        /// Per-user data folder shared with the desktop app; it must be outside the vault.
+        #[arg(long, value_name = "DIR")]
+        data_dir: PathBuf,
+        /// "file" for frontmatter, or a stable block ID.
+        #[arg(long)]
+        scope: String,
+        /// Property key; omitted only for --toggle-task.
+        #[arg(
+            long,
+            required_unless_present = "toggle_task",
+            conflicts_with = "toggle_task"
+        )]
+        key: Option<String>,
+        /// Set a property value (the default patch kind).
+        #[arg(long, required_unless_present_any = ["remove", "toggle_task"], conflicts_with_all = ["remove", "toggle_task"])]
+        value: Option<String>,
+        /// Remove the property named by --key.
+        #[arg(long, conflicts_with_all = ["toggle_task", "value", "replace"])]
+        remove: bool,
+        /// Toggle the task identified by --scope.
+        #[arg(long = "toggle-task", conflicts_with_all = ["remove", "key", "value", "replace"])]
+        toggle_task: bool,
+        /// Expected BLAKE3 revision hash of the note.
+        #[arg(long)]
+        rev: String,
+        /// Prior value confirmed for replacing a cardinality-one predicate.
+        #[arg(long, conflicts_with_all = ["remove", "toggle_task"])]
+        replace: Option<String>,
     },
     /// Render one note to sanitised HTML.
     Render {
@@ -182,7 +219,142 @@ fn print_validation_report(diagnostics: &[WorkspaceProblem], json: bool) -> Resu
     Ok(())
 }
 
-fn run(cli: Cli) -> Result<(), String> {
+enum CliError {
+    Failure(String),
+    Conflict(String),
+}
+
+impl From<String> for CliError {
+    fn from(message: String) -> Self {
+        Self::Failure(message)
+    }
+}
+
+impl From<&str> for CliError {
+    fn from(message: &str) -> Self {
+        Self::Failure(message.to_string())
+    }
+}
+
+struct PatchOptions {
+    vault: PathBuf,
+    note: String,
+    data_dir: PathBuf,
+    scope: String,
+    key: Option<String>,
+    value: Option<String>,
+    remove: bool,
+    toggle_task: bool,
+    expected_revision: String,
+    replace: Option<String>,
+}
+
+fn report_save_outcome(outcome: SaveOutcome, expected_revision: &str) -> Result<(), CliError> {
+    match outcome {
+        SaveOutcome::Saved { revision } => println!("revision\t{}", revision.hash),
+        SaveOutcome::Conflict { disk } => {
+            return Err(CliError::Conflict(format!(
+                "patch conflict: expected {expected_revision}, current {}",
+                disk.hash
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn patch_note(options: PatchOptions) -> Result<(), CliError> {
+    let PatchOptions {
+        vault,
+        note,
+        data_dir,
+        scope,
+        key,
+        value,
+        remove,
+        toggle_task,
+        expected_revision,
+        replace,
+    } = options;
+    if expected_revision.len() != 64
+        || !expected_revision
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err("--rev must be a 64-character BLAKE3 hash".into());
+    }
+    let expected_revision = expected_revision.to_ascii_lowercase();
+    let base = Revision {
+        size: 0,
+        mtime_ms: None,
+        hash: expected_revision.clone(),
+    };
+    if toggle_task && (scope.is_empty() || scope == "file") {
+        return Err("--toggle-task requires --scope <task-block-id>".into());
+    }
+    let target = if scope == "file" {
+        PropertyTarget::File
+    } else if scope.is_empty() {
+        return Err("--scope cannot be empty".into());
+    } else {
+        PropertyTarget::Block(scope)
+    };
+    let session =
+        VaultSession::open(&vault, &data_dir, |_| {}).map_err(|error| error.to_string())?;
+    if toggle_task {
+        return report_save_outcome(
+            session
+                .toggle_task(
+                    &note,
+                    &base,
+                    match &target {
+                        PropertyTarget::Block(block_id) => block_id,
+                        PropertyTarget::File => unreachable!("task scope was checked above"),
+                    },
+                )
+                .map_err(|error| error.to_string())?,
+            &expected_revision,
+        );
+    }
+    let key = key.ok_or("--key is required for a property patch")?;
+    if remove {
+        return report_save_outcome(
+            session
+                .patch_property(&note, &base, target, &key, PropertyPatch::Remove)
+                .map_err(|error| error.to_string())?,
+            &expected_revision,
+        );
+    }
+    let value = serde_json::Value::String(value.ok_or("--value is required for a property patch")?);
+    let replace = replace.map(serde_json::Value::String);
+    let outcome = session
+        .patch_property_confirmed(
+            &note,
+            &expected_revision,
+            target,
+            &key,
+            value,
+            replace.as_ref(),
+        )
+        .map_err(|error| error.to_string())?;
+    match outcome {
+        PropertyPatchOutcome::Saved { revision } => println!("revision\t{}", revision.hash),
+        PropertyPatchOutcome::Conflict { disk } => {
+            return Err(CliError::Conflict(format!(
+                "patch conflict: the patch was not applied; expected revision {expected_revision}, current disk revision {}",
+                disk.hash
+            )));
+        }
+        PropertyPatchOutcome::ConfirmationRequired { .. } => {
+            return Err(
+                "confirmation required; repeat with --replace set to the current value from the note"
+                    .into(),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn run(cli: Cli) -> Result<(), CliError> {
     match cli.command {
         Command::Validate {
             vault,
@@ -245,6 +417,29 @@ fn run(cli: Cli) -> Result<(), String> {
             let page = index.query(&v, &request).map_err(|e| e.to_string())?;
             print_query_page(&page, json)?;
         }
+        Command::Patch {
+            vault,
+            note,
+            data_dir,
+            scope,
+            key,
+            value,
+            remove,
+            toggle_task,
+            rev,
+            replace,
+        } => patch_note(PatchOptions {
+            vault,
+            note,
+            data_dir,
+            scope,
+            key,
+            value,
+            remove,
+            toggle_task,
+            expected_revision: rev,
+            replace,
+        })?,
         Command::Render { vault, note } => {
             let v = open(&vault)?;
             let r = v.render_note(&note).map_err(|e| e.to_string())?;
@@ -292,7 +487,7 @@ fn run(cli: Cli) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
-    // Not `parse()`: clap exits 2 on bad arguments, and 2 means a conflict here.
+    // Map bad arguments to invalid input (1); exit code 2 is reserved for conflicts.
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(error) => {
@@ -307,9 +502,13 @@ fn main() -> ExitCode {
     };
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
+        Err(CliError::Failure(e)) => {
             eprintln!("error: {e}");
             ExitCode::FAILURE
+        }
+        Err(CliError::Conflict(e)) => {
+            eprintln!("error: {e}");
+            ExitCode::from(2)
         }
     }
 }
