@@ -32,6 +32,7 @@ let dispose: (() => void) | undefined;
 const originalRect = HTMLElement.prototype.getBoundingClientRect;
 const clientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
 const clientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+const originalRowHeight = document.documentElement.style.getPropertyValue("--row-height");
 
 beforeEach(() => {
   const rect = {
@@ -39,6 +40,7 @@ beforeEach(() => {
     toJSON() {},
   };
   HTMLElement.prototype.getBoundingClientRect = () => rect as DOMRect;
+  document.documentElement.style.setProperty("--row-height", "28px");
   Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 240 });
   Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 720 });
   root = document.createElement("div");
@@ -54,6 +56,8 @@ afterEach(() => {
   else Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
   if (clientWidth) Object.defineProperty(HTMLElement.prototype, "clientWidth", clientWidth);
   else Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
+  if (originalRowHeight) document.documentElement.style.setProperty("--row-height", originalRowHeight);
+  else document.documentElement.style.removeProperty("--row-height");
 });
 
 describe("QueryTable", () => {
@@ -129,6 +133,62 @@ describe("QueryTable", () => {
     expect(edit).toHaveBeenCalledWith(second, "status");
     expect(open).not.toHaveBeenCalled();
     expect(document.getElementById(activeId!)).not.toBeNull();
+  });
+
+  it("keeps the active cell name and ARIA position with its row through reorder and recycling", async () => {
+    const rows = Array.from({ length: 10_000 }, (_, index) => row(index));
+    const [result, setResult] = createSignal(rows);
+    dispose = render(() => <QueryTable view={view} rows={result()} />, root);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const grid = root.querySelector<HTMLElement>("[role='grid']")!;
+    grid.focus();
+    grid.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const activeId = grid.getAttribute("aria-activedescendant")!;
+    const activeName = "entry-0.md, status: Alpha";
+    const activeCell = document.getElementById(activeId);
+    expect(activeCell?.getAttribute("role")).toBe("gridcell");
+    expect(activeCell?.getAttribute("aria-label")).toBe(activeName);
+    expect(activeCell?.getAttribute("aria-colindex")).toBe("2");
+    expect(activeCell?.closest("[role='row']")?.getAttribute("role")).toBe("row");
+    expect(activeCell?.closest("[role='row']")?.getAttribute("aria-rowindex")).toBe("2");
+
+    setResult([rows[1], rows[0], ...rows.slice(2)]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(grid.getAttribute("aria-activedescendant")).toBe(activeId);
+    expect(document.getElementById(activeId)?.getAttribute("aria-label")).toBe(activeName);
+    expect(document.getElementById(activeId)?.closest("[role='row']")?.getAttribute("aria-rowindex")).toBe("3");
+
+    grid.scrollTop = 50_000;
+    grid.dispatchEvent(new Event("scroll"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const recycled = document.getElementById(activeId);
+    expect(grid.scrollTop).toBeGreaterThan(0);
+    expect(recycled?.getAttribute("aria-label")).toBe(activeName);
+    expect(recycled?.closest("[role='row']")?.getAttribute("aria-rowindex")).toBe("3");
+    expect(root.querySelectorAll("[role='row']").length).toBeLessThan(100);
+  });
+
+  it("sizes virtual rows from the semantic row-height token", async () => {
+    document.documentElement.style.setProperty("--row-height", "40px");
+    const rows = Array.from({ length: 1_000 }, (_, index) => row(index));
+    dispose = render(() => <QueryTable view={view} rows={rows} />, root);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const canvas = root.querySelector<HTMLElement>(".query-table-canvas")!;
+    expect(parseFloat(canvas.style.height)).toBe(40_000);
+  });
+
+  it("uses a finite fallback when the row-height token is unavailable", async () => {
+    document.documentElement.style.removeProperty("--row-height");
+    const rows = Array.from({ length: 1_000 }, (_, index) => row(index));
+    dispose = render(() => <QueryTable view={view} rows={rows} />, root);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const canvas = root.querySelector<HTMLElement>(".query-table-canvas")!;
+    expect(parseFloat(canvas.style.height)).toBe(28_000);
   });
 
   it("opens the focused entry only on Enter and keeps an empty view explicit", async () => {
