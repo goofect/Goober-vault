@@ -1,4 +1,4 @@
-//! notes: the core without a window. Read-only: no subcommand writes to the vault.
+//! notes: the core without a window. Patches use the core's revision-checked save path.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -6,12 +6,13 @@ use std::time::Instant;
 
 use clap::{Parser, Subcommand};
 use notes_core::index::IndexReader;
-use notes_core::metadata::{DiagnosticSeverity, WorkspaceProblem};
+use notes_core::metadata::{DiagnosticSeverity, PropertyTarget, WorkspaceProblem};
 use notes_core::query::{QueryPage, QueryRequest};
-use notes_core::{EntryKind, Vault, census::census, search::search};
+use notes_core::session::PropertyPatchOutcome;
+use notes_core::{EntryKind, Vault, VaultSession, census::census, search::search};
 
 #[derive(Parser)]
-#[command(name = "notes", version, about = "Read-only tools over a vault folder")]
+#[command(name = "notes", version, about = "Tools over a vault folder")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -53,6 +54,28 @@ enum Command {
         /// Print the stable QueryPage JSON shape instead of a readable table.
         #[arg(long)]
         json: bool,
+    },
+    /// Set a Markdown property using the core's revision-checked patch path.
+    Patch {
+        vault: PathBuf,
+        /// Path relative to the vault, e.g. "Group/Entry.md".
+        note: String,
+        /// Per-user data folder shared with the desktop app; it must be outside the vault.
+        #[arg(long, value_name = "DIR")]
+        data_dir: PathBuf,
+        /// "file" for frontmatter, or a stable block ID.
+        #[arg(long)]
+        scope: String,
+        #[arg(long)]
+        key: String,
+        #[arg(long)]
+        value: String,
+        /// Expected BLAKE3 revision hash of the note.
+        #[arg(long)]
+        rev: String,
+        /// Prior value confirmed for replacing a cardinality-one predicate.
+        #[arg(long)]
+        replace: Option<String>,
     },
     /// Render one note to sanitised HTML.
     Render {
@@ -182,7 +205,94 @@ fn print_validation_report(diagnostics: &[WorkspaceProblem], json: bool) -> Resu
     Ok(())
 }
 
-fn run(cli: Cli) -> Result<(), String> {
+enum CliError {
+    Failure(String),
+    Conflict(String),
+}
+
+impl From<String> for CliError {
+    fn from(message: String) -> Self {
+        Self::Failure(message)
+    }
+}
+
+impl From<&str> for CliError {
+    fn from(message: &str) -> Self {
+        Self::Failure(message.to_string())
+    }
+}
+
+struct PatchOptions {
+    vault: PathBuf,
+    note: String,
+    data_dir: PathBuf,
+    scope: String,
+    key: String,
+    value: String,
+    expected_revision: String,
+    replace: Option<String>,
+}
+
+fn patch_note(options: PatchOptions) -> Result<(), CliError> {
+    let PatchOptions {
+        vault,
+        note,
+        data_dir,
+        scope,
+        key,
+        value,
+        expected_revision,
+        replace,
+    } = options;
+    if expected_revision.len() != 64
+        || !expected_revision
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err("--rev must be a 64-character BLAKE3 hash".into());
+    }
+    let expected_revision = expected_revision.to_ascii_lowercase();
+    let target = if scope == "file" {
+        PropertyTarget::File
+    } else if scope.is_empty() {
+        return Err("--scope cannot be empty".into());
+    } else {
+        PropertyTarget::Block(scope)
+    };
+    let value = serde_json::Value::String(value);
+    let replace = replace.map(serde_json::Value::String);
+    let session =
+        VaultSession::open(&vault, &data_dir, |_| {}).map_err(|error| error.to_string())?;
+    let outcome = session
+        .patch_property_confirmed(
+            &note,
+            &expected_revision,
+            target,
+            &key,
+            value,
+            replace.as_ref(),
+        )
+        .map_err(|error| error.to_string())?;
+    match outcome {
+        PropertyPatchOutcome::Saved { revision } => println!("revision\t{}", revision.hash),
+        PropertyPatchOutcome::Conflict { disk } => {
+            return Err(CliError::Conflict(format!(
+                "patch conflict: revision or confirmed prior value changed; expected {expected_revision}, current {}",
+                disk.hash
+            )));
+        }
+        PropertyPatchOutcome::ConfirmationRequired { existing } => {
+            let prior = serde_json::to_string(&existing).map_err(|error| error.to_string())?;
+            return Err(format!(
+                "confirmation required; current value is {prior}; repeat with --replace {prior}"
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
+fn run(cli: Cli) -> Result<(), CliError> {
     match cli.command {
         Command::Validate {
             vault,
@@ -245,6 +355,25 @@ fn run(cli: Cli) -> Result<(), String> {
             let page = index.query(&v, &request).map_err(|e| e.to_string())?;
             print_query_page(&page, json)?;
         }
+        Command::Patch {
+            vault,
+            note,
+            data_dir,
+            scope,
+            key,
+            value,
+            rev,
+            replace,
+        } => patch_note(PatchOptions {
+            vault,
+            note,
+            data_dir,
+            scope,
+            key,
+            value,
+            expected_revision: rev,
+            replace,
+        })?,
         Command::Render { vault, note } => {
             let v = open(&vault)?;
             let r = v.render_note(&note).map_err(|e| e.to_string())?;
@@ -292,7 +421,7 @@ fn run(cli: Cli) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
-    // Not `parse()`: clap exits 2 on bad arguments, and 2 means a conflict here.
+    // Map bad arguments to invalid input (1); exit code 2 is reserved for conflicts.
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(error) => {
@@ -307,9 +436,13 @@ fn main() -> ExitCode {
     };
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
+        Err(CliError::Failure(e)) => {
             eprintln!("error: {e}");
             ExitCode::FAILURE
+        }
+        Err(CliError::Conflict(e)) => {
+            eprintln!("error: {e}");
+            ExitCode::from(2)
         }
     }
 }

@@ -587,6 +587,13 @@ pub struct VaultSession {
     live: Mutex<HashMap<String, crate::live::LiveDoc>>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub enum PropertyPatchOutcome {
+    Saved { revision: Revision },
+    Conflict { disk: Revision },
+    ConfirmationRequired { existing: Value },
+}
+
 /// Where a session keeps its device-local state, outside the vault.
 #[derive(Debug, Clone, Default)]
 pub struct SessionStorage {
@@ -2626,6 +2633,54 @@ impl VaultSession {
         Ok(source)
     }
 
+    /// Reads a direct Markdown property from the current note revision. The CLI uses the
+    /// returned revision to bind a `--replace` confirmation to the bytes it inspected.
+    fn direct_property_value(
+        &self,
+        path: &str,
+        target: &crate::metadata::PropertyTarget,
+        key: &str,
+    ) -> Result<(Revision, Option<Value>)> {
+        let file = self.vault().read_note(path)?;
+        let revision = file.revision.clone();
+        let source = file
+            .text()
+            .ok_or_else(|| Error::InvalidEncoding(path.to_string()))?;
+        self.shared.catalog.refresh()?;
+        let analysis = analyze(source);
+        let fingerprints = block_fingerprints(path, source, &analysis);
+        let block_ids = self
+            .shared
+            .catalog
+            .identities_or_provisional(&fingerprints)?;
+        let metadata = crate::metadata::extract_properties(source, &analysis, &block_ids);
+        let target_block = match target {
+            crate::metadata::PropertyTarget::File => None,
+            crate::metadata::PropertyTarget::Block(block_id) => {
+                Some(self.shared.catalog.resolve_identity(block_id)?)
+            }
+        };
+        let mut matches = metadata.properties.into_iter().filter(|property| {
+            property.key.eq_ignore_ascii_case(key)
+                && match (&target_block, &property.block_id) {
+                    (None, None) => true,
+                    (Some(target), Some(block_id)) => self
+                        .shared
+                        .catalog
+                        .resolve_identity(block_id)
+                        .is_ok_and(|block_id| &block_id == target),
+                    _ => false,
+                }
+        });
+        let value = matches.next().map(|property| property.value);
+        if matches.next().is_some() {
+            return Err(Error::UnsafePatch(format!(
+                "property '{key}' is duplicated in the requested scope"
+            )));
+        }
+        Ok((revision, value))
+    }
+
     /// Returns the indexed catalog identity for a note without minting one. A note that
     /// has not reached the index yet uses its vault-relative path as a temporary session key.
     pub fn note_identity_id(&self, path: &str) -> Result<Option<String>> {
@@ -4097,6 +4152,64 @@ impl VaultSession {
             patch,
         )?;
         self.finish_edit(path, base, edit)
+    }
+
+    /// Applies a revision-checked CLI property patch. Cardinality-one replacements require
+    /// a second call with the prior value, which is rechecked before the write (D63).
+    pub fn patch_property_confirmed(
+        &self,
+        path: &str,
+        expected_revision: &str,
+        target: PropertyTarget,
+        key: &str,
+        value: Value,
+        replace_of: Option<&Value>,
+    ) -> Result<PropertyPatchOutcome> {
+        self.writable()?;
+        let _save = self.shared.save_lock.lock().unwrap();
+        let (disk, existing) = self.direct_property_value(path, &target, key)?;
+        if disk.hash != expected_revision {
+            return Ok(PropertyPatchOutcome::Conflict { disk });
+        }
+        let existing = existing.filter(|value| !value.is_null());
+        let predicates = crate::predicates::PredicateRegistry::load(&self.shared.root)
+            .map_err(|error| Error::Catalog(error.to_string()))?;
+        let is_cardinality_one = predicates
+            .definitions
+            .iter()
+            .find(|(predicate, _)| predicate.eq_ignore_ascii_case(key))
+            .is_some_and(|(_, definition)| {
+                definition.cardinality == Some(crate::predicates::PredicateCardinality::One)
+            });
+        if replace_of.is_some() && !is_cardinality_one {
+            return Err(Error::UnsafePatch(
+                "replace_of is only valid for a cardinality-one relation".into(),
+            ));
+        }
+        if let Some(replace_of) = replace_of {
+            if existing.as_ref() != Some(replace_of) {
+                return Ok(PropertyPatchOutcome::Conflict { disk });
+            }
+        } else if is_cardinality_one && existing.as_ref().is_some_and(|existing| existing != &value)
+        {
+            return Ok(PropertyPatchOutcome::ConfirmationRequired {
+                existing: existing.expect("checked above"),
+            });
+        }
+        self.shared.touched.lock().unwrap().insert(path.to_string());
+        let edit = crate::metadata::patch_property(
+            &self.vault(),
+            &self.shared.catalog,
+            path,
+            &disk,
+            target,
+            key,
+            PropertyPatch::Set(value),
+        )?;
+        match self.finish_edit(path, &disk, edit)? {
+            SaveOutcome::Saved { revision } => Ok(PropertyPatchOutcome::Saved { revision }),
+            SaveOutcome::Conflict { disk } => Ok(PropertyPatchOutcome::Conflict { disk }),
+        }
     }
 
     /// Prepares a schema-backed property edit for an open editor draft. Structure and
