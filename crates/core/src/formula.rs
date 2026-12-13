@@ -66,6 +66,9 @@ pub struct FormulaCandidate {
     pub metrics: BTreeMap<String, FormulaValue>,
     pub collections: FormulaCollections,
     pub task_complete: Option<bool>,
+    /// Why this candidate cannot be evaluated. A filter that meets one is null with this
+    /// diagnostic, never a count over the rest.
+    pub blocked: Option<FormulaDiagnostic>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1212,6 +1215,10 @@ impl EvalState<'_> {
                 let mut count = 0usize;
                 let mut saw_null = false;
                 for candidate in candidates {
+                    if let Some(diagnostic) = &candidate.blocked {
+                        self.diagnostics.push(diagnostic.clone());
+                        return FormulaValue::Null;
+                    }
                     match self.eval(
                         predicate,
                         &candidate.entity_id,

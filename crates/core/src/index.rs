@@ -5812,11 +5812,24 @@ where
     }
 
     fn formula_candidate_for_note(&self, path: &str) -> Result<FormulaCandidate> {
-        let file_id: i64 =
-            self.conn
-                .query_row("SELECT id FROM files WHERE path=?1", [path], |row| {
-                    row.get(0)
-                })?;
+        let file_id: Option<i64> = self
+            .conn
+            .query_row("SELECT id FROM files WHERE path=?1", [path], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        // A linked note can be evicted or unreadable and so have no index rows.
+        let Some(file_id) = file_id else {
+            return Ok(FormulaCandidate {
+                entity_id: path.to_string(),
+                blocked: Some(crate::formula::FormulaDiagnostic {
+                    code: "candidate_unavailable".into(),
+                    message: format!("'{path}' is linked but not available to read."),
+                    severity: FormulaSeverity::Warning,
+                }),
+                ..FormulaCandidate::default()
+            });
+        };
         let properties = self.note_properties(file_id)?;
         Ok(FormulaCandidate {
             entity_id: path.to_string(),
@@ -5836,6 +5849,7 @@ where
             metrics: BTreeMap::new(),
             collections: FormulaCollections::default(),
             task_complete: None,
+            blocked: None,
         })
     }
 
@@ -5859,6 +5873,7 @@ where
             metrics: BTreeMap::new(),
             collections: FormulaCollections::default(),
             task_complete: None,
+            blocked: None,
         })
     }
 
@@ -10762,5 +10777,64 @@ mod tests {
                 .map(|location| location.path),
             Some("B.md".into())
         );
+    }
+
+    fn audit_vault(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, contents) in files {
+            let path = dir.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, contents).unwrap();
+        }
+        dir
+    }
+
+    fn audit_query(dir: &tempfile::TempDir, vault: &Vault, formulas: &[&str]) -> QueryPage {
+        let (_index_dir, mut index) = index_for(dir);
+        index.sync(vault).unwrap();
+        index
+            .reader()
+            .unwrap()
+            .query(
+                vault,
+                &QueryRequest {
+                    scope: QueryScope::Notes,
+                    filters: Vec::new(),
+                    formula_ids: formulas.iter().map(|id| id.to_string()).collect(),
+                    cursor: None,
+                    page_size: 100,
+                    today: "2026-12-12".into(),
+                    note: None,
+                },
+            )
+            .unwrap()
+    }
+
+    fn audit_row<'a>(page: &'a QueryPage, note: &str) -> &'a QueryRow {
+        page.rows.iter().find(|row| row.note == note).unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_note_that_is_not_indexed_nulls_the_rollup_instead_of_failing_the_query() {
+        let dir = audit_vault(&[
+            (
+                ".notes-app/schemas/fixture.schema.json",
+                r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{
+                  "relation_a":{"type":"string","x-notes":{"kind":"link"}},
+                  "ready":{"type":"number","x-notes":{"formula":"count(outgoing(\"relation_a\") where true)"}}
+                }}"#,
+            ),
+            (".notes-app/predicates.json", r#"{"relation_a":{}}"#),
+            ("Alpha.md", "---\nrelation_a: \"[[Evicted]]\"\n---\n"),
+            ("Evicted.md", "evicted\n"),
+        ]);
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir.path().join("Evicted.md"), fs::Permissions::from_mode(0)).unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let page = audit_query(&dir, &vault, &["ready"]);
+        let cell = &audit_row(&page, "Alpha.md").formulas["ready"];
+        assert_eq!(cell.value, FormulaValue::Null);
+        assert_eq!(cell.diagnostics[0].code, "candidate_unavailable");
     }
 }
