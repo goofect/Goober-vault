@@ -8854,6 +8854,7 @@ mod tests {
             rules: Vec::new(),
             on_drop: None,
             on_connect: None,
+            canvas: crate::graph::GraphCanvas::default(),
         };
         let request = |view| crate::views::SavedViewRequest {
             id: "panel".into(),

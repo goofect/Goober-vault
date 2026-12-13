@@ -9,6 +9,7 @@ pub mod census;
 pub mod derivations;
 pub mod error;
 pub mod formula;
+pub mod graph;
 pub mod identity;
 pub mod index;
 pub mod keymap;
