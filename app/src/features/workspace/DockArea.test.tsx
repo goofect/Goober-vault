@@ -13,6 +13,7 @@ vi.mock("dockview", () => ({
 
 import { DockArea } from "./DockArea";
 import { projectLayoutAreas } from "./layoutProjection";
+import { setState } from "../../state/vault";
 
 let dispose: (() => void) | undefined;
 let root: HTMLDivElement;
@@ -122,6 +123,17 @@ describe("D86 dock area", () => {
     expect(dockMock.createDockview.mock.calls[0][1]).toEqual(expect.objectContaining({
       createGroupDragGhostComponent: expect.any(Function),
     }));
+  });
+
+  it("counts a badge again after an index pass, sending only the view ID", async () => {
+    mount(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    hostMock.savedViewRun.mockResolvedValue({ total: 6, page: { rows: [] } });
+    setState("indexVersion", (version) => version + 1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(root.querySelector(".workspace-dock-badge")?.textContent).toBe("6");
+    expect(hostMock.savedViewRun.mock.calls.at(-1)?.[0]).not.toHaveProperty("view");
   });
 
   it("shows panel strip entries when folded and activates/unfolds the selected panel", async () => {

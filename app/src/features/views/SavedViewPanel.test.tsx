@@ -277,6 +277,45 @@ describe("SavedViewPanel", () => {
     expect(root.textContent).toContain("Saved entries.json");
   });
 
+  it("sends only column and sort changes for a saved view, and reset reads the view again", async () => {
+    hostMock.savedViewRun.mockImplementation(async (request: { id: string; overrides?: { fields: SavedViewResult["fields"] } }) =>
+      resultFor(request.id, [row("item.md")], null, [], request.overrides?.fields ?? ["status"], ["group"], ["status"]));
+    const onPanelPreferencesChange = vi.fn();
+    dispose = render(() => (
+      <SavedViewPanel
+        source={{ view: "Alpha" }}
+        followFocus={false}
+        getPanelPreferences={() => ({ fields: [{ file: "name" }, "group"], sort: [] })}
+        onPanelPreferencesChange={onPanelPreferencesChange}
+      />
+    ), root);
+    await settle();
+
+    const request = { id: "Alpha", focused_note: null, cursor: null, page_size: 100 };
+    expect(hostMock.savedViewRun).toHaveBeenLastCalledWith({
+      ...request,
+      overrides: { fields: [{ file: "name" }, "group"], sort: [] },
+    });
+    [...root.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "Reset columns")!.click();
+    await settle();
+    expect(hostMock.savedViewRun).toHaveBeenLastCalledWith(request);
+    expect(onPanelPreferencesChange).toHaveBeenLastCalledWith(null);
+  });
+
+  it("runs again after an index pass, keeping the panel on screen", async () => {
+    dispose = render(() => <SavedViewPanel source={{ view: "Alpha" }} followFocus={false} />, root);
+    await settle();
+    hostMock.savedViewRun.mockResolvedValue(resultFor("Alpha", [row("item.md")]));
+
+    setState("indexVersion", (version) => version + 1);
+    expect(root.textContent).not.toContain("Loading view");
+    await settle();
+
+    expect(hostMock.savedViewRun).toHaveBeenCalledTimes(2);
+    expect(root.querySelector(".query-table-cell[title='item.md']")).not.toBeNull();
+  });
+
   it("restores panel preferences and clears them when columns are reset", async () => {
     const defaultFields: SavedViewResult["default_fields"] = [{ file: "name" }, { file: "path" }, { file: "modified" }, "status"];
     const [panelPreferences, setPanelPreferences] = createSignal<Pick<PanelViewState, "fields" | "sort"> | null>({
