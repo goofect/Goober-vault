@@ -632,6 +632,16 @@ pub fn extract_properties(source: &str, analysis: &Analysis, block_ids: &[String
         {
             (scope_id, ordinal) = block_id(Some(heading), block_ids);
         }
+        // A block anchor ending the line is the block's identity, not part of the value.
+        let anchor_at = block.and_then(|b| b.anchor.as_deref()).and_then(|anchor| {
+            let before = line[..value_end]
+                .trim_end()
+                .strip_suffix(&format!("^{anchor}"))?;
+            before
+                .ends_with([' ', '\t'])
+                .then(|| before.trim_end().len().max(value_start))
+        });
+        let value_end = anchor_at.unwrap_or(value_end);
         let value = parse_value(&line[value_start..value_end]);
         let index = metadata.properties.len();
         if let Some(id) = &scope_id {
@@ -656,7 +666,19 @@ pub fn extract_properties(source: &str, analysis: &Analysis, block_ids: &[String
                         let next = &source[start..end];
                         !next.trim().is_empty() && indent(next) > indent(line)
                     });
-                let (start, end) = if nests {
+                let (start, end) = if anchor_at.is_some() {
+                    // Removing the line must leave the anchor on the block: the text
+                    // above takes it back, or it stays alone where the property was.
+                    let continues = block.is_some_and(|b| {
+                        lines
+                            .get(b.line_start.saturating_sub(1) as usize)
+                            .is_some_and(|&(start, _, _)| start < line_start)
+                    });
+                    match line_index.checked_sub(1).filter(|_| continues) {
+                        Some(previous) => (lines[previous].1, line_start + value_end),
+                        None => (line_start + marker, line_start + value_end),
+                    }
+                } else if nests {
                     (line_start + marker, line_end)
                 } else {
                     (line_start, after.max(line_end))
@@ -4403,7 +4425,8 @@ fn patch_source(
             if start > 0 && bytes[start - 1] == b':' {
                 serialized.insert(0, ' ');
             }
-            if start == end && bytes.get(end) == Some(&b'#') {
+            // `#` starts a comment and `^` a block anchor: both need the space.
+            if start == end && matches!(bytes.get(end), Some(b'#' | b'^')) {
                 serialized.push(' ');
             }
             replace_source_span(&offsets, start..end, &serialized)
@@ -4480,7 +4503,7 @@ fn patch_source(
                                 p.block_id.as_deref() == Some(id.as_str())
                                     && matches!(p.origin, PropertyOrigin::Line)
                             })
-                            .map(|p| p.remove_span.start as usize)
+                            .filter_map(|p| p.value_span.as_ref().map(|span| span.start as usize))
                             .max();
                         if let Some(start) = last_property {
                             at = lines
@@ -4521,7 +4544,22 @@ fn patch_source(
                             "target block ends inside a UTF-8 character".into(),
                         ));
                     }
-                    let patched = replace_source_span(&offsets, at..at, &insertion)?;
+                    // An anchor stays the last token of its block (D142), so the new line goes
+                    // before one that ends it. A heading's own line keeps its anchor.
+                    let from = block
+                        .anchor
+                        .as_deref()
+                        .filter(|_| block.kind != "heading")
+                        .and_then(|anchor| {
+                            let text = source[..at].trim_end_matches([' ', '\t']);
+                            let before = text.strip_suffix(&format!("^{anchor}"))?;
+                            before
+                                .ends_with([' ', '\t'])
+                                .then(|| before.trim_end_matches([' ', '\t']).len())
+                        })
+                        .unwrap_or(at);
+                    let insertion = format!("{insertion}{}", &source[from..at]);
+                    let patched = replace_source_span(&offsets, from..at, &insertion)?;
                     // A nested fence, or a key that lines cannot spell, leaves it unread.
                     let analysis = analyze(&patched);
                     if !extract_properties(&patched, &analysis, block_ids)
@@ -6861,6 +6899,91 @@ mod tests {
             portable_anchor_edit(source, &offsets, &analysis, &analysis.blocks[0], "id").unwrap();
         assert_eq!(edited, "```\nx\n```\n\n^id\n\nNext\n");
         assert_eq!(analyze(&edited).blocks[0].anchor.as_deref(), Some("id"));
+    }
+
+    #[test]
+    fn an_added_property_goes_before_the_blocks_anchor() {
+        for (source, kind, expected) in [
+            (
+                "A paragraph ^id\n",
+                "paragraph",
+                "A paragraph\nkey:: v ^id\n",
+            ),
+            (
+                "- item ^id\n- other\n",
+                "list_item",
+                "- item\nkey:: v ^id\n- other\n",
+            ),
+            (
+                "## Title ^id\n\nText\n",
+                "heading",
+                "## Title ^id\nkey:: v\n\nText\n",
+            ),
+            (
+                "Caf\u{e9} ^id\r\nmore ^id\r\n",
+                "paragraph",
+                "Caf\u{e9} ^id\r\nmore\r\nkey:: v ^id\r\n",
+            ),
+        ] {
+            let analysis = analyze(source);
+            let ids = (0..analysis.blocks.len())
+                .map(|i| format!("b{i}"))
+                .collect::<Vec<_>>();
+            let block = analysis.blocks.iter().find(|b| b.kind == kind).unwrap();
+            let id = &ids[block.ordinal as usize];
+            let edited = patch_source(
+                source,
+                &analysis,
+                &ids,
+                &extract_properties(source, &analysis, &ids),
+                &PropertyTarget::Block(id.clone()),
+                "key",
+                &PropertyPatch::Add(Value::String("v".into())),
+            )
+            .unwrap();
+            assert_eq!(edited, expected);
+
+            let after = analyze(&edited);
+            assert!(
+                after
+                    .blocks
+                    .iter()
+                    .any(|b| b.kind == kind && b.anchor.as_deref() == Some("id")),
+                "{kind}: the anchor no longer resolves in {edited:?}"
+            );
+            let properties = extract_properties(&edited, &after, &ids).properties;
+            let added = properties.iter().find(|p| p.key == "key").unwrap();
+            assert_eq!(added.value, Value::String("v".into()), "{kind}");
+
+            // Removing it again leaves the anchor on the block.
+            let removed = patch_source(
+                &edited,
+                &after,
+                &ids,
+                &extract_properties(&edited, &after, &ids),
+                &PropertyTarget::Block(id.clone()),
+                "key",
+                &PropertyPatch::Remove,
+            )
+            .unwrap();
+            assert_eq!(removed, source, "{kind}");
+        }
+
+        // Setting an empty value keeps it apart from the anchor.
+        let source = "key:: ^id\n";
+        let analysis = analyze(source);
+        let ids = vec!["block-1".to_string(); analysis.blocks.len()];
+        let edited = patch_source(
+            source,
+            &analysis,
+            &ids,
+            &extract_properties(source, &analysis, &ids),
+            &PropertyTarget::Block("block-1".into()),
+            "key",
+            &PropertyPatch::Set(Value::String("v".into())),
+        )
+        .unwrap();
+        assert_eq!(edited, "key:: v ^id\n");
     }
 
     #[test]
