@@ -2,6 +2,7 @@
 
 pub mod bindings;
 mod drafts;
+mod property_links;
 mod workspace_state;
 
 use std::collections::HashMap;
@@ -2074,6 +2075,7 @@ pub fn run(started: Instant) {
             link_backlinks,
             link_suggest,
             link_suggest_for_note,
+            property_links::link_suggest_for_property,
             note_create,
             vault_import,
             vault_export_obsidian,

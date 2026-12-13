@@ -8,6 +8,7 @@ const host = vi.hoisted(() => ({
   propertyDemote: vi.fn(),
   appProperty: vi.fn(),
   setAppProperty: vi.fn(),
+  linkSuggestForProperty: vi.fn(),
 }));
 vi.mock("../../host", () => ({
   host,
@@ -122,5 +123,118 @@ describe("PropertyInspector empty slots", () => {
       { kind: "add", value: "Alpha" },
       revision,
     );
+  });
+
+  it("opens a range-filtered link picker and writes the choice through the revision-checked patch", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      properties: [],
+      fields: [{
+        key: "owner",
+        value_type: "link",
+        enum_values: [],
+        minimum: null,
+        maximum: null,
+        storage: "markdown",
+        placement: "inline",
+        widget: null,
+        required: true,
+        prompt: false,
+        computed: false,
+        relation_cardinality: "one",
+      }],
+    });
+    host.linkSuggestForProperty.mockResolvedValue([{
+      path: "topic/Alpha.md",
+      title: "Alpha",
+      alias: "Alpha alias",
+    }]);
+    await mount();
+
+    const picker = root.querySelector<HTMLInputElement>('[aria-label="owner"][role="combobox"]')!;
+    picker.focus();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(host.linkSuggestForProperty).toHaveBeenCalledWith("item.md", "owner", "", 12);
+    const option = root.querySelector<HTMLButtonElement>('[role="option"]')!;
+    expect(option.textContent).toContain("Alpha alias");
+    expect(option.textContent).toContain("topic/Alpha.md");
+    option.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(applyMarkdownPatch).toHaveBeenCalledWith(
+      target,
+      "owner",
+      { kind: "add", value: "[[Alpha|Alpha alias]]" },
+      revision,
+    );
+  });
+
+  it("offers Set value for a default and writes it as a Markdown property", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      fields: [{
+        key: "owner",
+        value_type: "link",
+        enum_values: [],
+        minimum: null,
+        maximum: null,
+        storage: "markdown",
+        placement: "inline",
+        widget: null,
+        required: false,
+        prompt: false,
+        computed: false,
+        relation_cardinality: "one",
+      }],
+      properties: [{
+        key: "owner",
+        value_type: "link",
+        value: "[[Alpha]]",
+        source_block_id: null,
+        origin: "default",
+        inheritance_depth: 0,
+        conflicted: false,
+        diagnostics: [],
+      }],
+    });
+    await mount();
+
+    const action = root.querySelector<HTMLButtonElement>('[aria-label="Set owner value"]')!;
+    expect(action.textContent).toBe("Set value");
+    action.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(applyMarkdownPatch).toHaveBeenCalledWith(
+      target,
+      "owner",
+      { kind: "add", value: "[[Alpha]]" },
+      revision,
+    );
+  });
+
+  it("does not offer Set value when a field has no default", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      properties: [],
+      fields: [{
+        key: "owner",
+        value_type: "link",
+        enum_values: [],
+        minimum: null,
+        maximum: null,
+        storage: "markdown",
+        placement: "inline",
+        widget: null,
+        required: true,
+        prompt: false,
+        computed: false,
+        relation_cardinality: "one",
+      }],
+    });
+    await mount();
+
+    expect(root.textContent).not.toContain("Set value");
+    expect(root.querySelector('[aria-label="Set owner value"]')).toBeNull();
   });
 });

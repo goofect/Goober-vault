@@ -137,6 +137,7 @@ interface NoteLinkPickerProps {
   label: string;
   inputId: string;
   disabled: boolean;
+  openOnEmpty?: boolean;
   onChoose: (value: string) => void;
 }
 
@@ -144,9 +145,11 @@ function NoteLinkPicker(props: NoteLinkPickerProps) {
   const [query, setQuery] = createSignal<string | null>(null);
   const [selected, setSelected] = createSignal<string | null>(null);
   const [suggestions] = createResource(
-    () => [props.path, props.field, query()?.trim() ?? ""] as const,
-    ([path, field, search]) => search
-      ? host.linkSuggestForNote(path, field, search, 12).catch(() => [] as LinkSuggestion[])
+    () => [props.path, props.field, query()?.trim() ?? "", props.openOnEmpty === true && query() !== null] as const,
+    ([path, field, search, open]) => search || open
+      ? (props.openOnEmpty
+        ? host.linkSuggestForProperty(path, field, search, 12)
+        : host.linkSuggestForNote(path, field, search, 12)).catch(() => [] as LinkSuggestion[])
       : Promise.resolve([] as LinkSuggestion[]),
   );
   const listId = `property-link-options-${props.inputId}`;
@@ -176,8 +179,12 @@ function NoteLinkPicker(props: NoteLinkPickerProps) {
         aria-autocomplete="list"
         aria-expanded={(suggestions()?.length ?? 0) > 0}
         aria-controls={listId}
+        data-empty-slot={props.openOnEmpty ? "true" : undefined}
         value={query() ?? selected() ?? props.value}
         disabled={props.disabled}
+        onFocus={() => {
+          if (props.openOnEmpty && query() === null && props.value === "") setQuery("");
+        }}
         onInput={(event) => {
           setSelected(null);
           setQuery(event.currentTarget.value);
@@ -953,7 +960,7 @@ export function PropertyInspector(props: Props) {
 
   function overrideField(property: EffectiveProperty): PropertyInspectorData["fields"][number] | undefined {
     const snapshot = data();
-    if (!snapshot || property.value === null || property.conflicted || property.origin === "default") return;
+    if (!snapshot || property.value === null || property.conflicted) return;
     const field = snapshot.fields.find((item) => item.key === property.key);
     if (field || property.origin === "catalog") return field;
     return untypedField(property);
@@ -984,6 +991,20 @@ export function PropertyInspector(props: Props) {
         event.currentTarget.blur();
       }
     };
+    if (field.value_type === "link" || field.relation_cardinality === "one") {
+      return (
+        <NoteLinkPicker
+          path={props.path}
+          field={field.key}
+          value=""
+          label={field.key}
+          inputId={`property-link-${field.key.replace(/[^a-zA-Z0-9_-]/g, "-")}`}
+          disabled={disabled()}
+          openOnEmpty
+          onChoose={(value) => void writeField(field, undefined, value, target, revision)}
+        />
+      );
+    }
     if (field.enum_values.length) {
       return (
         <select
@@ -1453,10 +1474,10 @@ export function PropertyInspector(props: Props) {
                       {(field) => (
                         <button
                           class="property-inspector-transfer"
-                          aria-label={`Override ${property.key} here`}
+                          aria-label={property.origin === "default" ? `Set ${property.key} value` : `Override ${property.key} here`}
                           disabled={props.disabled() || busy()}
                           onClick={() => void writeField(field(), property, property.value, snapshot().target, snapshot().revision)}
-                        >Override here</button>
+                        >{property.origin === "default" ? "Set value" : "Override here"}</button>
                       )}
                     </Show>
                   </div>

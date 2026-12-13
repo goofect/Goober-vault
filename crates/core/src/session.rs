@@ -3015,6 +3015,29 @@ impl VaultSession {
             .suggest_links_for_note(current_note, field, query, limit)
     }
 
+    pub fn suggest_links_for_property(
+        &self,
+        current_note: &str,
+        field: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<LinkSuggestion>> {
+        let _published = self.shared.published.read().unwrap();
+        let predicates = crate::predicates::PredicateRegistry::load(&self.shared.root)
+            .map_err(|error| crate::Error::Catalog(error.to_string()))?;
+        let range = predicates
+            .definitions
+            .get(field)
+            .map(|predicate| predicate.range.clone())
+            .unwrap_or_default();
+        let reader = self.shared.reader.lock().unwrap();
+        if range.is_empty() {
+            reader.suggest_links_for_note(current_note, field, query, limit)
+        } else {
+            reader.suggest_links_for_note_in_range(current_note, field, query, limit, &range)
+        }
+    }
+
     pub fn anchors(&self, path: &str) -> Result<NoteAnchors> {
         self.shared.reader.lock().unwrap().anchors(path)
     }
@@ -5406,6 +5429,69 @@ mod tests {
         })
         .unwrap();
         (idx, s, rx)
+    }
+
+    #[test]
+    fn property_link_suggestions_use_the_declared_predicate_range() {
+        let dir = tempfile::tempdir().unwrap();
+        let schemas = dir.path().join(".notes-app/schemas");
+        fs::create_dir_all(&schemas).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            r#"{"link_field":{"range":["fixture_target"]}}"#,
+        )
+        .unwrap();
+        fs::write(
+            schemas.join("current.schema.json"),
+            r#"{
+              "$id":"fixture_schema",
+              "x-notes":{"match":[{"property":"fixture_class","equals":"current"}]},
+              "properties":{
+                "fixture_class":{"type":"string"},
+                "attribute_a":{"type":"string"},
+                "link_field":{"type":"string","x-notes":{"kind":"link","disambiguate_by":["attribute_a"]}}
+              }
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            schemas.join("target.schema.json"),
+            r#"{
+              "$id":"fixture_target",
+              "x-notes":{"match":[{"property":"fixture_class","equals":"target"}]},
+              "properties":{"fixture_class":{"type":"string"}}
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Current.md"),
+            "---\nfixture_class: current\nattribute_a: local\n---\n",
+        )
+        .unwrap();
+        fs::create_dir_all(dir.path().join("A")).unwrap();
+        fs::create_dir_all(dir.path().join("M")).unwrap();
+        fs::write(
+            dir.path().join("A/Alpha.md"),
+            "---\nfixture_class: other\nattribute_a: local\n---\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("M/Alpha.md"),
+            "---\nfixture_class: target\nattribute_a: different\n---\n",
+        )
+        .unwrap();
+        let (_index, session, _events) = open(&dir);
+
+        let suggestions = session
+            .suggest_links_for_property("Current.md", "link_field", "alpha", 1)
+            .unwrap();
+        assert_eq!(
+            suggestions
+                .iter()
+                .map(|suggestion| suggestion.path.as_str())
+                .collect::<Vec<_>>(),
+            ["M/Alpha.md"]
+        );
     }
 
     fn next(rx: &Receiver<Vec<VaultEvent>>) -> Vec<VaultEvent> {

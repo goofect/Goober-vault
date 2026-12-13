@@ -7368,6 +7368,30 @@ where
         query: &str,
         limit: usize,
     ) -> Result<Vec<LinkSuggestion>> {
+        self.suggest_links_for_note_filtered(current_note, field, query, limit, &[])
+    }
+
+    /// Ranks completion candidates for a link field and, when supplied, keeps only notes
+    /// matching one of the predicate's declared range schemas.
+    pub fn suggest_links_for_note_in_range(
+        &self,
+        current_note: &str,
+        field: &str,
+        query: &str,
+        limit: usize,
+        range: &[String],
+    ) -> Result<Vec<LinkSuggestion>> {
+        self.suggest_links_for_note_filtered(current_note, field, query, limit, range)
+    }
+
+    fn suggest_links_for_note_filtered(
+        &self,
+        current_note: &str,
+        field: &str,
+        query: &str,
+        limit: usize,
+        range: &[String],
+    ) -> Result<Vec<LinkSuggestion>> {
         let file_id: i64 = self
             .conn
             .query_row(
@@ -7391,7 +7415,7 @@ where
             .transpose()
             .map_err(|error| Error::Catalog(error.to_string()))?
             .unwrap_or_default();
-        if keys.is_empty() {
+        if keys.is_empty() && range.is_empty() {
             return self.suggest_links(query, limit);
         }
 
@@ -7424,7 +7448,29 @@ where
                      AND candidate_value.value_json IS current_value.value_json)"
             ));
         }
-        let policy_match = policy_terms.join(" AND ");
+        let policy_match = if policy_terms.is_empty() {
+            "1".to_string()
+        } else {
+            policy_terms.join(" AND ")
+        };
+        let range_filter = if range.is_empty() {
+            String::new()
+        } else {
+            let mut positions = Vec::with_capacity(range.len());
+            for schema in range {
+                let position = arguments.len() + 1;
+                arguments.push(rusqlite::types::Value::Text(schema.clone()));
+                positions.push(format!("?{position}"));
+            }
+            format!(
+                "WHERE EXISTS (
+                   SELECT 1 FROM schema_matches candidate_schema
+                   WHERE candidate_schema.file_id=candidate.id
+                     AND candidate_schema.schema_id IN ({})
+                 )",
+                positions.join(",")
+            )
+        };
         let limit_position = arguments.len() + 1;
         arguments.push(rusqlite::types::Value::Integer(limit as i64));
         let sql = format!(
@@ -7438,6 +7484,7 @@ where
              ) suggestions
              JOIN files candidate ON candidate.path=suggestions.path
              JOIN files current ON current.path=?3
+             {range_filter}
              ORDER BY CASE WHEN ({policy_match}) THEN 1 ELSE 0 END DESC,
                       suggestions.key LIKE ?2 ESCAPE '\\' DESC,
                       length(suggestions.key),suggestions.key,suggestions.path
@@ -10421,6 +10468,80 @@ mod tests {
         assert_eq!(
             vault.resolve_link("Real").map(|entry| entry.path.clone()),
             before
+        );
+    }
+
+    #[test]
+    fn link_suggestions_apply_predicate_range_before_the_result_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/current.schema.json"),
+            r#"{
+              "$id":"fixture_schema",
+              "x-notes":{"match":[{"property":"fixture_class","equals":"current"}]},
+              "properties":{
+                "fixture_class":{"type":"string"},
+                "attribute_a":{"type":"string"},
+                "link_field":{"type":"string","x-notes":{"kind":"link","disambiguate_by":["attribute_a"]}}
+              }
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/target.schema.json"),
+            r#"{
+              "$id":"fixture_target",
+              "x-notes":{"match":[{"property":"fixture_class","equals":"target"}]},
+              "properties":{"fixture_class":{"type":"string"}}
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Current.md"),
+            "---\nfixture_class: current\nattribute_a: local\n---\n",
+        )
+        .unwrap();
+        fs::create_dir_all(dir.path().join("A")).unwrap();
+        fs::create_dir_all(dir.path().join("M")).unwrap();
+        fs::write(
+            dir.path().join("A/Alpha.md"),
+            "---\nfixture_class: other\nattribute_a: local\n---\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("M/Alpha.md"),
+            "---\nfixture_class: target\nattribute_a: different\n---\n",
+        )
+        .unwrap();
+
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+        let reader = index.reader().unwrap();
+
+        assert_eq!(
+            reader
+                .suggest_links_for_note("Current.md", "link_field", "alpha", 1)
+                .unwrap()[0]
+                .path,
+            "A/Alpha.md"
+        );
+        let in_range = reader
+            .suggest_links_for_note_in_range(
+                "Current.md",
+                "link_field",
+                "alpha",
+                1,
+                &["fixture_target".into()],
+            )
+            .unwrap();
+        assert_eq!(
+            in_range
+                .iter()
+                .map(|item| item.path.as_str())
+                .collect::<Vec<_>>(),
+            ["M/Alpha.md"]
         );
     }
 
