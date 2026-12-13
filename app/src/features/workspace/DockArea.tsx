@@ -36,6 +36,7 @@ export interface DockAreaProps {
   layout: SerializedDockview;
   folded: boolean;
   size: number;
+  maximumSize?: number;
   workspaceWidth: number;
   workspaceHeight: number;
   createComponent: ComponentFactory;
@@ -125,7 +126,7 @@ function resizedSize(props: DockAreaProps, event: PointerEvent, start: { coordin
   const delta = horizontal ? event.clientX - start.coordinate : event.clientY - start.coordinate;
   const inward = props.dock.side === "right" || props.dock.side === "bottom" ? -delta : delta;
   const extent = horizontal ? props.workspaceWidth : props.workspaceHeight;
-  return Math.max(0.05, Math.min(0.5, start.size + inward / Math.max(1, extent)));
+  return Math.max(0.05, Math.min(props.maximumSize ?? 0.5, start.size + inward / Math.max(1, extent)));
 }
 
 export function DockArea(props: DockAreaProps) {
@@ -232,13 +233,14 @@ export function DockArea(props: DockAreaProps) {
     const stepPixels = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--dock-resize-step"));
     if (!Number.isFinite(stepPixels) || stepPixels <= 0) return;
     const step = stepPixels / Math.max(1, extent);
-    props.onSizeChange(props.dock.id, Math.max(0.05, Math.min(0.5, props.size + (event.key === inwardKey ? step : -step))));
+    props.onSizeChange(props.dock.id, Math.max(0.05, Math.min(props.maximumSize ?? 0.5, props.size + (event.key === inwardKey ? step : -step))));
   };
 
   return (
     <section
       class={`workspace-dock workspace-dock-${props.dock.side}`}
       classList={{ "workspace-dock-folded": props.folded, "workspace-dock-strip-always": props.dock.strip === "always", "workspace-dock-drag-over": dragOver() }}
+      role="region"
       aria-label={`Dock ${props.dock.id}`}
       data-dock-id={props.dock.id}
       onDragOver={(event) => {
@@ -287,7 +289,7 @@ export function DockArea(props: DockAreaProps) {
         aria-label={`Resize dock ${props.dock.id}`}
         aria-orientation={props.dock.side === "left" || props.dock.side === "right" ? "vertical" : "horizontal"}
         aria-valuemin={5}
-        aria-valuemax={50}
+        aria-valuemax={Math.round((props.maximumSize ?? 0.5) * 100)}
         aria-valuenow={Math.round(props.size * 100)}
         onPointerDown={startResize}
         onKeyDown={onResizeKey}

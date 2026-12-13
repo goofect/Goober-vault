@@ -17,6 +17,10 @@ export function toggleSidebar() {
   runWorkspaceTransition(() => setHidden(!hidden()));
 }
 
+export function setSidebarHidden(value: boolean) {
+  setHidden(value);
+}
+
 export function storeSidebarWidth(px: number) {
   const w = Math.round(Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, px)));
   setWidth(w);
