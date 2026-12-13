@@ -11081,6 +11081,80 @@ mod tests {
     }
 
     #[test]
+    fn relation_oracles_match_after_predicate_declarations_change() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/fixture.schema.json"),
+            r#"{
+              "$id":"fixture_schema",
+              "x-notes":{"match":[{"folder":"**"}]},
+              "properties":{"edge":{"type":"array","items":{"type":"string","x-notes":{"kind":"link"}}}}
+            }"#,
+        )
+        .unwrap();
+        let predicates_path = dir.path().join(".notes-app/predicates.json");
+        fs::write(
+            &predicates_path,
+            r#"{
+              "edge":{"transitive":true,"max_depth":1},
+              "promoted":{"promote":[{"heading":"Group"}]}
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("A.md"),
+            "---\nedge: [\"[[B]]\"]\n---\n## Group\n\n[[B]]\n\n## Other\n\n[[C]]\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("B.md"),
+            "---\nedge: [\"[[C]]\"]\n---\nEntry.\n",
+        )
+        .unwrap();
+        fs::write(dir.path().join("C.md"), "Entry.\n").unwrap();
+
+        let (_index_dir, mut index) = index_for(&dir);
+        let vault = Vault::open(dir.path()).unwrap();
+        index.sync(&vault).unwrap();
+        assert_relation_closure_cache_matches_oracle(&index);
+        assert_promoted_edges_cache_matches_oracle(&index, &vault);
+        assert!(!oracle_relation_closure(&index).contains(&(
+            "edge".into(),
+            "A.md".into(),
+            "C.md".into(),
+            2
+        )));
+
+        fs::write(
+            &predicates_path,
+            r#"{
+              "edge":{"transitive":true,"max_depth":2},
+              "promoted":{"promote":[{"heading":"Other"}]}
+            }"#,
+        )
+        .unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        index.sync(&vault).unwrap();
+        assert_relation_closure_cache_matches_oracle(&index);
+        assert_promoted_edges_cache_matches_oracle(&index, &vault);
+
+        let closure = oracle_relation_closure(&index);
+        assert!(closure.contains(&("edge".into(), "A.md".into(), "C.md".into(), 2)));
+        let promoted = oracle_promoted_edges(&index, &vault);
+        assert!(
+            promoted
+                .iter()
+                .any(|edge| { edge.0 == "promoted" && edge.2 == "A.md" && edge.4 == "C" })
+        );
+        assert!(
+            !promoted
+                .iter()
+                .any(|edge| { edge.0 == "promoted" && edge.2 == "A.md" && edge.4 == "B" })
+        );
+    }
+
+    #[test]
     fn randomized_edits_match_full_reparse_for_index_caches() {
         let vault_dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(vault_dir.path().join(".notes-app/schemas")).unwrap();
