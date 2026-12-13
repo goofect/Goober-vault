@@ -5,6 +5,7 @@ import type { EditorBackend } from "./contract";
 import { linkAt } from "./extensions";
 import { EditorSession, editorSessionKey, editorTextOf, type EditorBuffer } from "./session";
 import { resolveMerge, threeWayMerge } from "./threeWay";
+import { LiveSync } from "./liveSync";
 
 const rev = (hash: string): Revision => ({ size: hash.length, mtime_ms: 1, hash });
 
@@ -490,6 +491,28 @@ describe("EditorSession", () => {
     expect(disk.text).toBe("\uFEFFA\r\nβ\r\nrow\r\nc\nD\rE");
     expect(disk.saves).toEqual(["\uFEFFA\r\nβ\r\nrow\r\nc\nD\rE"]);
     expect(s.status().kind).toBe("clean");
+  });
+
+  it("never shows a view new text with the previous text's live parse", async () => {
+    const disk = new FakeDisk();
+    const live = new LiveSync("key", "Note.md", {
+      open: async (_key, _path, revision) => ({ revision, blocks: [] }),
+      edit: async (_key, revision) => ({ revision, blocks: [] }),
+      close: async () => {},
+    });
+    const s = new EditorSession("vault-a", "Note.md", disk, 1000, live);
+    await s.load();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(live.parse()).not.toBeNull();
+
+    const seen: unknown[] = [];
+    const buf = new FakeBuffer(() => s);
+    s.attachBuffer(buf);
+    buf.replaceText = () => { seen.push(live.parse()); };
+    await s.handleEvent({ type: "file_changed", path: "Note.md", revision: disk.external("new") });
+    await vi.advanceTimersByTimeAsync(0);
+    s.restore("draft");
+    expect(seen).toEqual([null, null]);
   });
 
   it("detects changes missed by the watcher when checked directly", async () => {

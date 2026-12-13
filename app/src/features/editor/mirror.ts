@@ -111,7 +111,14 @@ class SliceBuffer implements EditorBuffer {
 
   replaceText(text: string, origin: "cli" | "external" = "external"): void {
     this.sourceLength = text.length;
-    const range = resolveMirrorRange(this.content, this.session.live?.parse() ?? null, text);
+    const parse = this.session.live?.parse() ?? null;
+    if (!parse) {
+      // The new text is not parsed yet; refresh() binds it when it is.
+      this.valid = false;
+      this.setReadOnly(true);
+      return;
+    }
+    const range = resolveMirrorRange(this.content, parse, text);
     if (!range) {
       this.valid = false;
       this.setReadOnly(true);
@@ -154,7 +161,8 @@ class SliceBuffer implements EditorBuffer {
 
   setReadOnly(value: boolean): void {
     if (!this.view) return;
-    this.view.dispatch({ effects: readOnlyCompartment.reconfigure(EditorState.readOnly.of(value)) });
+    // An unbound slice drops typing, so it stays read-only whatever the session allows.
+    this.view.dispatch({ effects: readOnlyCompartment.reconfigure(EditorState.readOnly.of(value || !this.valid)) });
   }
 
   refresh(parse: LiveParse): void {
