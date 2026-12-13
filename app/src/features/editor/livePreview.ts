@@ -14,6 +14,7 @@ import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { type EditorState, type Extension, Facet, type Range, StateEffect, StateField, Transaction } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
 import type { SyntaxNode, Tree } from "@lezer/common";
+import type { TaskStatusDefinition } from "../../host/types";
 import { renderMath } from "./math";
 import { readFrontMatter } from "./properties";
 import { cleaned, openingAttributes, requestClean, type Sanitize } from "./sanitize";
@@ -48,6 +49,8 @@ export interface PreviewHooks {
   image?(target: string): Promise<ImageSource>;
   /** The Rust HTML sanitiser: note HTML is drawn only once it has been through it. */
   sanitize?: Sanitize;
+  /** The vault's task status map (D15); the core's fallback until it is known. */
+  taskStatuses?(): readonly TaskStatusDefinition[] | undefined;
   /** A property's type from the vault's Obsidian settings (`multitext`, `date`…). */
   /** Draws a fenced `view` block (6.3) into `container`. `ordinal` counts the note's
    *  `view` fences from 0; `changed` asks the editor to measure again. Returns a disposer. */
@@ -172,25 +175,42 @@ export function touches(selection: readonly Span[], from: number, to: number): b
 // ---------------------------------------------------------------------------------------
 // Widgets. Each has `text`, what it stands for, so tests can read the preview as text.
 
+const FALLBACK_STATUSES: readonly TaskStatusDefinition[] = ["x", "X"].map((character) => ({ character, label: "Done", counts: "complete" }));
+
+const statusesOf = (state: EditorState) => state.facet(previewHooks).taskStatuses?.() ?? FALLBACK_STATUSES;
+
+/** The core's toggle rule (`toggle_task`): a complete task reopens; any other takes `x`,
+ *  else the first complete status declared. Null when none is declared. */
+export function toggledStatus(statuses: readonly TaskStatusDefinition[], status: string): string | null {
+  const complete = statuses.filter((s) => s.counts === "complete");
+  if (complete.some((s) => s.character === status)) return " ";
+  return (complete.find((s) => s.character === "x") ?? complete[0])?.character ?? null;
+}
+
+/** Dispatched when the status map changes. */
+export const redrawTasks = StateEffect.define<null>();
+
 class CheckboxWidget extends WidgetType {
-  constructor(readonly checked: boolean) { super(); }
+  constructor(readonly checked: boolean, readonly label: string) { super(); }
   get text() { return this.checked ? "☑ " : "☐ "; }
-  eq(other: CheckboxWidget) { return other.checked === this.checked; }
+  eq(other: CheckboxWidget) { return other.checked === this.checked && other.label === this.label; }
   toDOM(view: EditorView) {
     const box = document.createElement("input");
     box.type = "checkbox";
     box.className = "cm-lp-task";
     box.checked = this.checked;
-    box.setAttribute("aria-label", this.checked ? "Done" : "Not done");
+    box.setAttribute("aria-label", this.label);
+    box.title = this.label;
     box.addEventListener("mousedown", (e) => e.preventDefault()); // keep the cursor where it is
     box.addEventListener("click", (e) => {
       e.preventDefault();
       if (view.state.readOnly) return;
       const at = view.posAtDOM(box);
-      const marker = view.state.sliceDoc(at, at + 3);
-      if (!/^\[[ xX]\]$/.test(marker)) return;
+      const status = /^\[([^\n])\]/u.exec(view.state.sliceDoc(at, at + 4))?.[1];
+      const next = status === undefined ? null : toggledStatus(statusesOf(view.state), status);
+      if (status === undefined || next === null) return;
       view.dispatch({
-        changes: { from: at + 1, to: at + 2, insert: marker[1] === " " ? "x" : " " },
+        changes: { from: at + 1, to: at + 1 + status.length, insert: next },
         annotations: Transaction.userEvent.of("task.toggle"),
       });
     });
@@ -632,10 +652,12 @@ function buildDecorationSets(
           case "TaskMarker": {
             // `- [ ] ` is one unit: the cursor anywhere on it shows all of it.
             const mark = node.parent?.parent?.getChild("ListMark");
-            const checked = /x/i.test(doc.sliceString(node.from, node.to));
+            const status = doc.sliceString(node.from + 1, node.to - 1);
+            const declared = statusesOf(state).find((s) => s.character === status);
+            const checked = declared?.counts === "complete";
             if (checked) addLine(node.from, "cm-lp-task-done");
             if (!isActive(mark ? mark.from : node.from, node.to)) {
-              add(node.from, spacesAfter(node.to), Decoration.replace({ widget: new CheckboxWidget(checked) }));
+              add(node.from, spacesAfter(node.to), Decoration.replace({ widget: new CheckboxWidget(checked, declared?.label ?? (status === " " ? "Not done" : `Status ${status}`)) }));
             }
             return;
           }
@@ -956,7 +978,7 @@ class LivePreviewPlugin {
       }
       if (
         update.viewportChanged ||
-        update.transactions.some((tr) => tr.effects.some((effect) => effect.is(htmlCleaned))) ||
+        update.transactions.some((tr) => tr.effects.some((effect) => effect.is(htmlCleaned) || effect.is(redrawTasks))) ||
         (!update.docChanged && syntaxTree(update.startState) !== syntaxTree(update.state))
       ) {
         this.refreshVisible(update.view);

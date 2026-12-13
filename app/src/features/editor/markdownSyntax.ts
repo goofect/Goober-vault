@@ -248,5 +248,32 @@ export const BlockId: MarkdownConfig = {
   ],
 };
 
+/** A task with any status character (`- [/] …`), as the core's relaxed matching reads it;
+ *  the GFM parser alone knows only space, `x` and `X`. */
+export const TaskStatus: MarkdownConfig = {
+  parseBlock: [
+    {
+      name: "TaskStatus",
+      after: "SetextHeading",
+      before: "TaskList",
+      leaf(cx, leaf) {
+        const m = /^(\[[^\n]\])[ \t]/u.exec(leaf.content);
+        if (!m || cx.parentType().name !== "ListItem") return null;
+        const end = m[1].length;
+        return {
+          nextLine: () => false,
+          finish(cx, leaf) {
+            cx.addLeafElement(leaf, cx.elt("Task", leaf.start, leaf.start + leaf.content.length, [
+              cx.elt("TaskMarker", leaf.start, leaf.start + end),
+              ...cx.parser.parseInline(leaf.content.slice(end), leaf.start + end),
+            ]));
+            return true;
+          },
+        };
+      },
+    },
+  ],
+};
+
 /** Everything above, for `markdown({ extensions })`. */
-export const obsidianMarkdown: MarkdownConfig[] = [Wikilink, Highlight, Tag, Comment, InlineMath, MathBlock, FootnoteRef, BlockId];
+export const obsidianMarkdown: MarkdownConfig[] = [Wikilink, Highlight, Tag, Comment, InlineMath, MathBlock, FootnoteRef, BlockId, TaskStatus];
