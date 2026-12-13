@@ -3,7 +3,7 @@ import { EditorView } from "@codemirror/view";
 import { createEffect, createSignal, For, type JSX, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
 import { AlertIcon } from "../icons";
 import type { EditorBackend } from "./contract";
-import { fromDisk, lineSeparator, readOnly, noteEditorExtensions } from "./extensions";
+import { fromDisk, readOnly, noteEditorExtensions } from "./extensions";
 import type { Suggestions } from "./completion";
 import type { Sanitize } from "./sanitize";
 import type { EmbedContent, ImageSource } from "./livePreview";
@@ -149,10 +149,8 @@ export function Editor(props: EditorProps) {
   function makeBuffer(): EditorBuffer {
     return {
       getText: () => view!.state.doc.toString(),
-      replaceText(text, separator, origin = "external") {
+      replaceText(text, origin = "external") {
         const v = view!;
-        // CodeMirror sees normalized LF text; Rust preserves the source's actual endings.
-        v.dispatch({ effects: lineSeparator.reconfigure(EditorState.lineSeparator.of(separator)) });
         const head = Math.min(v.state.selection.main.head, text.length);
         v.dispatch({
           changes: { from: 0, to: v.state.doc.length, insert: text },

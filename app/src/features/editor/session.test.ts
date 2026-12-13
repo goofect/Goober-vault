@@ -101,10 +101,9 @@ class FakeDisk implements EditorBackend {
 class FakeBuffer implements EditorBuffer {
   text = "";
   readOnly = false;
-  separator = "";
   constructor(private session: () => EditorSession) {}
   getText() { return this.text; }
-  replaceText(t: string, sep: string) { this.text = editorTextOf(t); this.separator = sep; }
+  replaceText(t: string) { this.text = editorTextOf(t); }
   setReadOnly(ro: boolean) { this.readOnly = ro; }
   applyEdits(edits: SourceEdit[]) {
     for (const edit of [...edits].sort((a, b) => b.from - a.from)) {
@@ -452,7 +451,6 @@ describe("EditorSession", () => {
     const { disk, buf, s } = setup();
     disk.text = "\uFEFFa\r\nb\r\nc\nd\re";
     await s.load();
-    expect(buf.separator).toBe("\r\n");
     expect(buf.text).toBe("a\nb\nc\nd\ne");
     expect(s.status().kind).toBe("clean");
     expect(disk.saves).toEqual([]);

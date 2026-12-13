@@ -41,8 +41,9 @@ export type EditorStatus =
 
 export interface EditorBuffer {
   getText(): string;
-  /** Replaces the LF-normalized editor document. Must not be reported through noteEdit(). */
-  replaceText(text: string, lineSeparator: string, origin?: "cli" | "external"): void;
+  /** Replaces the LF-normalized editor document. Must not be reported through noteEdit().
+   *  Views never set a line separator: Rust alone maps LF edits to the file's endings. */
+  replaceText(text: string, origin?: "cli" | "external"): void;
   /** Applies a session transaction to this view without recording view-local history. */
   applyEdits(edits: SourceEdit[], change?: { source: string; origin: SessionTransactionOrigin }): void;
   setReadOnly(readOnly: boolean): void;
@@ -156,7 +157,6 @@ export class EditorSession {
   private deferred: VaultEvent[] = [];
   private timer: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
-  private sourceLineSeparator = "\n";
   /** A restored draft not yet resolved: only an explicit choice may write it. */
   private restored = false;
   private cliPatchPending = false;
@@ -207,7 +207,7 @@ export class EditorSession {
   /** Adds a pane to this note's canonical session. The returned function detaches it. */
   attachBuffer(buffer: EditorBuffer): () => void {
     this.buffers.add(buffer);
-    buffer.replaceText(this.text, this.sourceLineSeparator);
+    buffer.replaceText(this.text);
     buffer.setReadOnly(this.status().kind === "read_only");
     return () => this.buffers.delete(buffer);
   }
@@ -436,7 +436,6 @@ export class EditorSession {
     this.restored = false;
     this.pendingEdits = [];
     this.untrackedEditGen = 0;
-    this.sourceLineSeparator = lineSeparatorOf(doc.text);
     this.resetState(diskText);
     this.broadcastText("external");
     for (const buffer of this.buffers) buffer.setReadOnly(false);
@@ -551,7 +550,6 @@ export class EditorSession {
     this.restored = false;
     this.pendingEdits = [];
     this.untrackedEditGen = 0;
-    this.sourceLineSeparator = lineSeparatorOf(text);
     this.resetState(text);
     this.broadcastText(origin);
     for (const buffer of this.buffers) buffer.setReadOnly(readOnly !== null);
@@ -902,7 +900,6 @@ export class EditorSession {
     this.baseSource = doc.text;
     this.pendingEdits = [];
     this.untrackedEditGen = 0;
-    this.sourceLineSeparator = lineSeparatorOf(doc.text);
     this.savedGen = this.editGen;
     this.setStatus({ kind: "clean" });
     void this.live?.reset(doc.text);
@@ -935,7 +932,7 @@ export class EditorSession {
   }
 
   private broadcastText(origin: "cli" | "external" = "external"): void {
-    for (const buffer of this.buffers) buffer.replaceText(this.text, this.sourceLineSeparator, origin);
+    for (const buffer of this.buffers) buffer.replaceText(this.text, origin);
   }
 }
 
@@ -961,9 +958,4 @@ function oneEditorEdit(before: string, after: string): SourceEdit | null {
 
 function verb(to: "after" | "before"): string {
   return to === "before" ? "Undo" : "Redo";
-}
-
-function lineSeparatorOf(source: string): string {
-  const match = source.match(/\r\n|\r|\n/);
-  return match?.[0] ?? "\n";
 }

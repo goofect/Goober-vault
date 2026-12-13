@@ -104,7 +104,7 @@ class SliceBuffer implements EditorBuffer {
 
   getText() { return this.view?.state.doc.toString() ?? ""; }
 
-  replaceText(text: string, _lineSeparator?: string, origin: "cli" | "external" = "external"): void {
+  replaceText(text: string, origin: "cli" | "external" = "external"): void {
     this.sourceLength = text.length;
     const range = resolveMirrorRange(this.content, this.session.live?.parse() ?? null, text);
     if (!range) {

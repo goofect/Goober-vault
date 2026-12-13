@@ -21,8 +21,6 @@ export { linkAt } from "./linkTarget";
 export const fromDisk = Annotation.define<boolean>();
 
 export const readOnly = new Compartment();
-/** The file's own line separator, so the text saved back has the same line endings. */
-export const lineSeparator = new Compartment();
 
 /** Markdown syntax as `tok-*` classes, so the look lives in CSS tokens, not inline colours. */
 const markdownClasses = tagHighlighter([
@@ -229,7 +227,6 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
       indentWithTab,
     ]),
     readOnly.of(EditorState.readOnly.of(false)),
-    lineSeparator.of(EditorState.lineSeparator.of("\n")),
     EditorView.contentAttributes.of({
       "aria-label": "Note source",
       spellcheck: "true",
