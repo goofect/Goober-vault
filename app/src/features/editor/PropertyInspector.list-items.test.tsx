@@ -289,6 +289,35 @@ describe("PropertyInspector list items", () => {
     );
   });
 
+  it("clears a list link choice when its revision-checked patch conflicts", async () => {
+    const data = snapshot("group", { type: "string", "x-notes": { kind: "link" } }, []);
+    data.fields[0].required = true;
+    data.properties = [];
+    host.propertyInspector.mockResolvedValue(data);
+    host.linkSuggestForProperty.mockResolvedValue([
+      { path: "topic/Alpha.md", title: "Alpha", alias: null },
+    ]);
+    applyMarkdownPatch.mockResolvedValue(false);
+    mount();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const picker = root.querySelector<HTMLInputElement>('[aria-label="group item 1"][role="combobox"]')!;
+    picker.focus();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    root.querySelector<HTMLButtonElement>('[role="option"]')!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(applyMarkdownPatch).toHaveBeenCalledWith(
+      target,
+      "group",
+      { kind: "add", value: ["[[topic/Alpha]]"] },
+      revision,
+    );
+    expect(picker.value).toBe("");
+    expect(root.querySelector(".property-inspector-message")?.textContent)
+      .toContain("changed while this edit was prepared");
+  });
+
   it("keeps unsupported item schemas read-only and offers source editing", async () => {
     host.propertyInspector.mockResolvedValue(snapshot("entry", { oneOf: [{ type: "string" }, { type: "number" }] }, ["Alpha"]));
     const onEditInSource = mount();

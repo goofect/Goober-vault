@@ -1181,9 +1181,10 @@ export function PropertyInspector(props: Props) {
           inputId={`property-link-${field.key.replace(/[^a-zA-Z0-9_-]/g, "-")}-${(draftKeyPrefix ?? String(index)).replace(/[^a-zA-Z0-9_-]/g, "-")}`}
           disabled={disabled()}
           openOnEmpty={draft}
-          onChoose={(next) => {
-            void commit(next).then(finishDraft);
-          }}
+          onChoose={(next) => commit(next).then((saved) => {
+            finishDraft(saved);
+            return saved;
+          })}
         />
       );
     }
