@@ -35,6 +35,13 @@ type DirectInspectorRow = {
 type TransitionListItem = { draftKey: string; originalIndex: number | null; value: unknown };
 type TransitionListDraft = { items: TransitionListItem[]; confirmed: boolean; adding: boolean; nextId: number };
 
+function propertyLinkInputId(field: string, item?: string): string {
+  const idSegment = (value: string) => Array.from(value, (character) =>
+    character.codePointAt(0)!.toString(16).padStart(6, "0"),
+  ).join("");
+  return `property-link-${idSegment(field)}${item === undefined ? "" : `-${idSegment(item)}`}`;
+}
+
 function textValue(value: unknown): string {
   if (value == null) return "";
   if (Array.isArray(value)) return value.map(String).join(", ");
@@ -983,7 +990,7 @@ export function PropertyInspector(props: Props) {
 
   function overrideField(property: EffectiveProperty): PropertyInspectorData["fields"][number] | undefined {
     const snapshot = data();
-    if (!snapshot || property.value === null || property.conflicted) return;
+    if (!snapshot || (property.value === null && property.origin !== "default") || property.conflicted) return;
     const field = snapshot.fields.find((item) => item.key === property.key);
     if (field || property.origin === "catalog") return field;
     return untypedField(property);
@@ -1021,7 +1028,7 @@ export function PropertyInspector(props: Props) {
           field={field.key}
           value=""
           label={field.key}
-          inputId={`property-link-${field.key.replace(/[^a-zA-Z0-9_-]/g, "-")}`}
+          inputId={propertyLinkInputId(field.key)}
           disabled={disabled()}
           openOnEmpty
           onChoose={(value) => writeField(field, undefined, value, target, revision)}
@@ -1186,7 +1193,7 @@ export function PropertyInspector(props: Props) {
           field={field.key}
           value={draft ? "" : typeof item === "string" ? item : ""}
           label={label}
-          inputId={`property-link-${field.key.replace(/[^a-zA-Z0-9_-]/g, "-")}-${(draftKeyPrefix ?? String(index)).replace(/[^a-zA-Z0-9_-]/g, "-")}`}
+          inputId={propertyLinkInputId(field.key, draftKeyPrefix ?? String(index))}
           disabled={disabled()}
           openOnEmpty={draft}
           onChoose={(next) => commit(next).then((saved) => {
@@ -1315,7 +1322,7 @@ export function PropertyInspector(props: Props) {
           field={field.key}
           value={textValue(current)}
           label={field.key}
-          inputId={`property-link-${field.key.replace(/[^a-zA-Z0-9_-]/g, "-")}`}
+          inputId={propertyLinkInputId(field.key)}
           disabled={disabled()}
           onChoose={change}
         />

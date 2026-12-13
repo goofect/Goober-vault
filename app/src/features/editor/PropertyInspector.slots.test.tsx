@@ -189,6 +189,42 @@ describe("PropertyInspector empty slots", () => {
     );
   });
 
+  it("keeps keyboard selection in the focused link slot when field keys contain different punctuation", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      properties: [],
+      fields: [
+        { ...ownerLinkField(), key: "owner.name" },
+        { ...ownerLinkField(), key: "owner/name" },
+      ],
+    });
+    host.linkSuggestForProperty.mockImplementation((_path: string, field: string) => Promise.resolve([
+      field === "owner.name"
+        ? { path: "first/Alpha.md", title: "Alpha", alias: null }
+        : { path: "second/Bravo.md", title: "Bravo", alias: null },
+    ]));
+    await mount();
+
+    const pickers = [...root.querySelectorAll<HTMLInputElement>('[role="combobox"]')];
+    pickers[0].focus();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    pickers[1].focus();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const options = [...root.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+    pickers[1].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(document.activeElement).toBe(options[1]);
+    (document.activeElement as HTMLButtonElement).click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(applyMarkdownPatch).toHaveBeenCalledWith(
+      target,
+      "owner/name",
+      { kind: "add", value: "[[second/Bravo]]" },
+      revision,
+    );
+  });
+
   it("keeps empty-slot labels in completion order instead of field-policy order", async () => {
     host.propertyInspector.mockResolvedValue({
       ...snapshot,
@@ -269,6 +305,28 @@ describe("PropertyInspector empty slots", () => {
       target,
       "owner",
       { kind: "add", value: "[[Alpha]]" },
+      revision,
+    );
+  });
+
+  it("offers Set value for an explicit null default", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      fields: [ownerLinkField("markdown", false)],
+      properties: [{ ...defaultOwner(), value: null }],
+    });
+    await mount();
+
+    const action = root.querySelector<HTMLButtonElement>('[aria-label="Set owner value"]')!;
+    expect(root.querySelector('[data-origin="default"] .property-inspector-value')?.classList)
+      .toContain("property-inspector-muted");
+    action.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(applyMarkdownPatch).toHaveBeenCalledWith(
+      target,
+      "owner",
+      { kind: "add", value: null },
       revision,
     );
   });
