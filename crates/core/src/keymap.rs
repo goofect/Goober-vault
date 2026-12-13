@@ -251,36 +251,281 @@ fn normalize_when(when: Option<&str>) -> Result<Option<String>, String> {
     let Some(when) = when else {
         return Ok(None);
     };
-    if when.trim().is_empty() {
+    parse_when_expression(when)?;
+    Ok(Some(when.to_owned()))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WhenValueKind {
+    Boolean,
+    String,
+}
+
+#[derive(Clone, Copy)]
+struct WhenExprInfo {
+    kind: WhenValueKind,
+    terms: usize,
+    nodes: usize,
+    depth: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum WhenToken {
+    Identifier(String),
+    String,
+    Boolean,
+    Equal,
+    NotEqual,
+    Not,
+    And,
+    Or,
+    LeftParen,
+    RightParen,
+    End,
+}
+
+const MAX_WHEN_BYTES: usize = 4096;
+const MAX_WHEN_NODES: usize = 128;
+const MAX_WHEN_DEPTH: usize = 16;
+
+fn parse_when_expression(source: &str) -> Result<WhenExprInfo, String> {
+    if source.trim().is_empty() {
         return Err("A when condition cannot be empty.".into());
     }
+    if source.len() > MAX_WHEN_BYTES {
+        return Err("A when condition exceeds 4,096 bytes.".into());
+    }
+    let mut parser = WhenParser {
+        tokens: lex_when(source)?,
+        at: 0,
+    };
+    let expression = parser.parse_or(0)?;
+    if parser.peek() != &WhenToken::End {
+        return Err("Unexpected token after the when expression.".into());
+    }
+    if expression.kind != WhenValueKind::Boolean {
+        return Err("A when expression must evaluate to a boolean.".into());
+    }
+    if expression.nodes > MAX_WHEN_NODES {
+        return Err("A when expression exceeds 128 AST nodes.".into());
+    }
+    if expression.depth > MAX_WHEN_DEPTH {
+        return Err("A when expression exceeds depth 16.".into());
+    }
+    Ok(expression)
+}
 
-    let mut conditions = Vec::new();
-    for condition in when.split("&&") {
-        let condition = condition.trim();
-        if condition.is_empty() {
-            return Err("A when conjunction cannot contain an empty condition.".into());
-        }
-        if condition == "global" {
+fn lex_when(source: &str) -> Result<Vec<WhenToken>, String> {
+    let characters = source.chars().collect::<Vec<_>>();
+    let mut tokens = Vec::new();
+    let mut at = 0;
+    while at < characters.len() {
+        let character = characters[at];
+        if character.is_whitespace() {
+            at += 1;
             continue;
         }
-        if matches!(condition, "editor" | "modal" | "palette") {
-            conditions.push(condition.to_string());
-        } else if let Some(kind) = condition.strip_prefix("panel:") {
-            if kind.is_empty() {
-                return Err("A panel condition needs a non-empty kind.".into());
-            }
-            conditions.push(format!("panel:{kind}"));
-        } else {
-            return Err(format!("Unsupported keymap condition '{condition}'."));
+        let pair = characters.get(at..at + 2);
+        let paired = match pair {
+            Some(['=', '=']) => Some(WhenToken::Equal),
+            Some(['!', '=']) => Some(WhenToken::NotEqual),
+            Some(['&', '&']) => Some(WhenToken::And),
+            Some(['|', '|']) => Some(WhenToken::Or),
+            _ => None,
+        };
+        if let Some(token) = paired {
+            tokens.push(token);
+            at += 2;
+            continue;
         }
+        match character {
+            '!' => tokens.push(WhenToken::Not),
+            '(' => tokens.push(WhenToken::LeftParen),
+            ')' => tokens.push(WhenToken::RightParen),
+            '\'' | '"' => {
+                let quote = character;
+                at += 1;
+                let mut closed = false;
+                while at < characters.len() {
+                    match characters[at] {
+                        value if value == quote => {
+                            closed = true;
+                            break;
+                        }
+                        '\\' => {
+                            at += 1;
+                            match characters.get(at) {
+                                Some(value) if *value == quote || *value == '\\' => {}
+                                Some('n') | Some('r') | Some('t') => {}
+                                Some(_) => {
+                                    return Err("Unsupported escape in a when string.".into());
+                                }
+                                None => return Err("Unterminated escape in a when string.".into()),
+                            }
+                        }
+                        _ => {}
+                    }
+                    at += 1;
+                }
+                if !closed {
+                    return Err("Unterminated string in a when expression.".into());
+                }
+                tokens.push(WhenToken::String);
+            }
+            value if value.is_ascii_alphabetic() || value == '_' => {
+                let start = at;
+                at += 1;
+                while at < characters.len()
+                    && (characters[at].is_ascii_alphanumeric() || characters[at] == '_')
+                {
+                    at += 1;
+                }
+                let identifier = characters[start..at].iter().collect::<String>();
+                match identifier.as_str() {
+                    "true" | "false" => tokens.push(WhenToken::Boolean),
+                    "panel" | "editor_mode" | "schema" => {
+                        tokens.push(WhenToken::Identifier(identifier));
+                    }
+                    "has_active_note" | "is_dirty" | "has_selection" => {
+                        tokens.push(WhenToken::Identifier(identifier));
+                    }
+                    _ => return Err(format!("Unsupported keymap variable '{identifier}'.")),
+                }
+                continue;
+            }
+            _ => {
+                return Err(format!(
+                    "Unsupported character '{character}' in a when expression."
+                ));
+            }
+        }
+        at += 1;
     }
-    conditions.sort();
-    conditions.dedup();
-    if conditions.is_empty() {
-        Ok(None)
+    tokens.push(WhenToken::End);
+    Ok(tokens)
+}
+
+struct WhenParser {
+    tokens: Vec<WhenToken>,
+    at: usize,
+}
+
+impl WhenParser {
+    fn peek(&self) -> &WhenToken {
+        self.tokens.get(self.at).unwrap_or(&WhenToken::End)
+    }
+
+    fn take(&mut self) -> WhenToken {
+        let token = self.peek().clone();
+        if token != WhenToken::End {
+            self.at += 1;
+        }
+        token
+    }
+
+    fn parse_or(&mut self, depth: usize) -> Result<WhenExprInfo, String> {
+        let mut left = self.parse_and(depth)?;
+        while self.peek() == &WhenToken::Or {
+            self.take();
+            let right = self.parse_and(depth)?;
+            ensure_boolean(left)?;
+            ensure_boolean(right)?;
+            left = WhenExprInfo {
+                kind: WhenValueKind::Boolean,
+                terms: left.terms + right.terms,
+                nodes: left.nodes + right.nodes + 1,
+                depth: left.depth.max(right.depth) + 1,
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_and(&mut self, depth: usize) -> Result<WhenExprInfo, String> {
+        let mut left = self.parse_unary(depth)?;
+        while self.peek() == &WhenToken::And {
+            self.take();
+            let right = self.parse_unary(depth)?;
+            ensure_boolean(left)?;
+            ensure_boolean(right)?;
+            left = WhenExprInfo {
+                kind: WhenValueKind::Boolean,
+                terms: left.terms + right.terms,
+                nodes: left.nodes + right.nodes + 1,
+                depth: left.depth.max(right.depth) + 1,
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_unary(&mut self, depth: usize) -> Result<WhenExprInfo, String> {
+        if depth > MAX_WHEN_DEPTH {
+            return Err("A when expression exceeds depth 16.".into());
+        }
+        if self.peek() == &WhenToken::Not {
+            self.take();
+            let value = self.parse_unary(depth + 1)?;
+            ensure_boolean(value)?;
+            return Ok(WhenExprInfo {
+                nodes: value.nodes + 1,
+                depth: value.depth + 1,
+                ..value
+            });
+        }
+        if self.peek() == &WhenToken::LeftParen {
+            self.take();
+            let value = self.parse_or(depth + 1)?;
+            if self.take() != WhenToken::RightParen {
+                return Err("A when expression is missing a closing parenthesis.".into());
+            }
+            return Ok(value);
+        }
+        self.parse_comparison()
+    }
+
+    fn parse_comparison(&mut self) -> Result<WhenExprInfo, String> {
+        let left = self.parse_value()?;
+        if matches!(self.peek(), WhenToken::Equal | WhenToken::NotEqual) {
+            self.take();
+            let right = self.parse_value()?;
+            if left.kind != right.kind {
+                return Err("A when comparison must compare values of the same type.".into());
+            }
+            return Ok(WhenExprInfo {
+                kind: WhenValueKind::Boolean,
+                terms: 1,
+                nodes: left.nodes + right.nodes + 1,
+                depth: left.depth.max(right.depth) + 1,
+            });
+        }
+        Ok(left)
+    }
+
+    fn parse_value(&mut self) -> Result<WhenExprInfo, String> {
+        let kind = match self.take() {
+            WhenToken::String => WhenValueKind::String,
+            WhenToken::Boolean => WhenValueKind::Boolean,
+            WhenToken::Identifier(name)
+                if matches!(name.as_str(), "panel" | "editor_mode" | "schema") =>
+            {
+                WhenValueKind::String
+            }
+            WhenToken::Identifier(_) => WhenValueKind::Boolean,
+            _ => return Err("Expected a keymap variable or literal.".into()),
+        };
+        Ok(WhenExprInfo {
+            kind,
+            terms: usize::from(kind == WhenValueKind::Boolean),
+            nodes: 1,
+            depth: 1,
+        })
+    }
+}
+
+fn ensure_boolean(expression: WhenExprInfo) -> Result<(), String> {
+    if expression.kind == WhenValueKind::Boolean {
+        Ok(())
     } else {
-        Ok(Some(conditions.join(" && ")))
+        Err("A when boolean operator needs a boolean expression.".into())
     }
 }
 
@@ -291,7 +536,7 @@ mod tests {
     #[test]
     fn parses_bindings_in_source_order_and_keeps_when_contexts() {
         let keymap = KeymapFile::parse(
-            br#"[{"key":"Mod-p","command":"command-a"},{"key":"Mod-Enter","command":"command-b","when":"editor"}]"#,
+            br#"[{"key":"Mod-p","command":"command-a"},{"key":"Mod-Enter","command":"command-b","when":"panel == 'editor'"}]"#,
         );
 
         assert_eq!(keymap.diagnostics, []);
@@ -306,7 +551,7 @@ mod tests {
                 KeymapBinding {
                     chord: "mod+enter".into(),
                     command: "command-b".into(),
-                    when: Some("editor".into()),
+                    when: Some("panel == 'editor'".into()),
                 },
             ]
         );
@@ -315,13 +560,13 @@ mod tests {
     #[test]
     fn normalizes_modifier_order_and_reports_same_context_chord_conflicts() {
         let keymap = KeymapFile::parse(
-            br#"[{"key":"Mod-Shift-p","command":"command-a"},{"key":"Shift-Mod-P","command":"command-b"},{"key":"Mod-p","command":"command-c","when":"editor"}]"#,
+            br#"[{"key":"Mod-Shift-p","command":"command-a"},{"key":"Shift-Mod-P","command":"command-b"},{"key":"Mod-p","command":"command-c","when":"has_active_note"}]"#,
         );
 
         assert_eq!(keymap.bindings.len(), 3);
         assert_eq!(keymap.bindings[0].chord, "mod+shift+p");
         assert_eq!(keymap.bindings[1].chord, "mod+shift+p");
-        assert_eq!(keymap.bindings[2].when.as_deref(), Some("editor"));
+        assert_eq!(keymap.bindings[2].when.as_deref(), Some("has_active_note"));
         assert_eq!(
             keymap
                 .diagnostics
@@ -333,44 +578,59 @@ mod tests {
     }
 
     #[test]
-    fn parses_panel_kind_conditions_and_conjunctions_without_normalizing_kind_names() {
+    fn parses_expression_conditions_without_changing_the_authored_text() {
         let keymap = KeymapFile::parse(
-            br#"[{"key":"Mod-b","command":"command-a","when":"panel:Item && editor"},{"key":"f","command":"command-b","when":"panel:unregistered"}]"#,
+            br#"[{"key":"Mod-b","command":"command-a","when":"panel == 'Item' && editor_mode == 'live_preview'"},{"key":"f","command":"command-b","when":"schema != 'unknown'"}]"#,
         );
 
         assert!(keymap.diagnostics.is_empty());
         assert_eq!(keymap.bindings[0].chord, "mod+b");
         assert_eq!(
             keymap.bindings[0].when.as_deref(),
-            Some("editor && panel:Item")
+            Some("panel == 'Item' && editor_mode == 'live_preview'")
         );
         assert_eq!(
             keymap.bindings[1].when.as_deref(),
-            Some("panel:unregistered")
+            Some("schema != 'unknown'")
         );
     }
 
     #[test]
-    fn normalizes_global_and_accepts_modal_and_palette_contexts() {
+    fn accepts_boolean_focus_variables_and_rejects_the_old_context_tokens() {
         let keymap = KeymapFile::parse(
-            br#"[{"key":"Mod-a","command":"command-a","when":"global"},{"key":"Mod-b","command":"command-b","when":"modal"},{"key":"Mod-c","command":"command-c","when":"palette"}]"#,
+            br#"[{"key":"Mod-a","command":"command-a"},{"key":"Mod-b","command":"command-b","when":"!is_dirty"},{"key":"Mod-c","command":"command-c","when":"editor"}]"#,
         );
 
-        assert!(keymap.diagnostics.is_empty());
+        assert_eq!(keymap.diagnostics.len(), 1);
         assert_eq!(keymap.bindings[0].when, None);
-        assert_eq!(keymap.bindings[1].when.as_deref(), Some("modal"));
-        assert_eq!(keymap.bindings[2].when.as_deref(), Some("palette"));
+        assert_eq!(keymap.bindings[1].when.as_deref(), Some("!is_dirty"));
+        assert_eq!(keymap.diagnostics[0].code, "keymap_when_invalid");
     }
 
     #[test]
-    fn rejects_an_empty_panel_kind_and_keeps_later_entries() {
+    fn rejects_unknown_variables_and_keeps_later_entries() {
         let keymap = KeymapFile::parse(
-            br#"[{"key":"Mod-b","command":"command-a","when":"panel:"},{"key":"f","command":"command-b"}]"#,
+            br#"[{"key":"Mod-b","command":"command-a","when":"panel == 'editor' && modal"},{"key":"f","command":"command-b"}]"#,
         );
 
         assert_eq!(keymap.bindings.len(), 1);
         assert_eq!(keymap.bindings[0].command, "command-b");
         assert_eq!(keymap.diagnostics[0].code, "keymap_when_invalid");
+    }
+
+    #[test]
+    fn keymap_specificity_counts_atomic_terms_and_enforces_expression_limits() {
+        assert_eq!(
+            parse_when_expression("!(panel == 'editor') || has_selection && !is_dirty")
+                .unwrap()
+                .terms,
+            3
+        );
+        assert!(parse_when_expression("panel == true").is_err());
+        assert!(parse_when_expression("panel == 'editor' &&").is_err());
+        assert!(parse_when_expression(&" ".repeat(MAX_WHEN_BYTES + 1)).is_err());
+        assert!(parse_when_expression(&format!("{}true", "!".repeat(17))).is_err());
+        assert!(parse_when_expression(&["has_active_note"; 17].join(" && ")).is_err());
     }
 
     #[test]

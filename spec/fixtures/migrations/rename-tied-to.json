@@ -1,9 +1,11 @@
 {
   "id": "rename-tied-to",
+  "description": "Rename a predicate and migrate declared fields.",
   "steps": [
-    { "rename_predicate": { "from": "tied_to", "to": "linked_with" } },
-    { "remap_value": { "field": "status", "map": { "wip": "new" } } },
-    { "split_slot": { "field": "owner_text", "into": "owner", "as": "links", "separator": "," } },
-    { "change_storage": { "field": "score", "from": "frontmatter", "to": "app" } }
+    { "op": "rename_predicate", "from": "tied_to", "to": "linked_with" },
+    { "op": "rename_field", "from": "owner_text", "to": "owner", "schema": "item" },
+    { "op": "remap_value", "field": "status", "map": { "wip": "new" } },
+    { "op": "split_slot", "field": "owner_text", "delimiter": ",", "schema": "item" },
+    { "op": "change_storage", "field": "score", "from": "markdown", "to": "app", "placement": "frontmatter" }
   ]
 }
