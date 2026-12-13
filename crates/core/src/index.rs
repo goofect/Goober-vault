@@ -10122,6 +10122,167 @@ mod tests {
         assert!(!mismatch, "query cache rows differ from Appendix A views");
     }
 
+    fn seeded_pick(seed: &mut u64, len: usize) -> usize {
+        *seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (*seed >> 33) as usize % len
+    }
+
+    fn randomized_note(note: usize, revision: usize, seed: &mut u64) -> String {
+        let values = ["Alpha", "Bravo", "café", "😀 entry"];
+        let targets = ["Alpha", "Bravo", "Charlie", "Missing"];
+        let value = values[seeded_pick(seed, values.len())];
+        let target = targets[seeded_pick(seed, targets.len())];
+        let body_target = targets[seeded_pick(seed, targets.len())];
+        let has_child = seeded_pick(seed, 2) == 0;
+        let mut lines = vec![
+            "---".to_string(),
+            format!("status: '{value}'"),
+            format!("edge: \"[[{target}]]\""),
+            "---".to_string(),
+            String::new(),
+            "# Group".to_string(),
+            String::new(),
+            format!("status:: {value}"),
+            format!("item{note} revision{revision} Alpha é😀 [[{body_target}]]"),
+        ];
+        if has_child {
+            lines.extend([
+                String::new(),
+                "## Entry".to_string(),
+                String::new(),
+                format!("owner:: {value}"),
+                format!("entry revision{revision} Bravo [[{target}]]"),
+            ]);
+        }
+
+        let mut source = String::new();
+        if note == 1 {
+            source.push('\u{feff}');
+        }
+        for (line, text) in lines.iter().enumerate() {
+            source.push_str(text);
+            let newline = match note {
+                0 => "\n",
+                1 => "\r\n",
+                _ if (line + revision).is_multiple_of(2) => "\r\n",
+                _ => "\n",
+            };
+            source.push_str(newline);
+        }
+        source
+    }
+
+    fn cache_parity_rows(index: &Index) -> Vec<String> {
+        let mut stmt = index
+            .conn
+            .prepare(
+                "SELECT json_array('ancestry',f.path,b.ordinal,a.ordinal,c.depth)
+                   FROM block_ancestry_cache c
+                   JOIN blocks b ON b.block_id=c.block_id
+                   JOIN blocks a ON a.block_id=c.ancestor_id
+                   JOIN files f ON f.id=b.file_id
+                 UNION ALL
+                 SELECT json_array('property',f.path,t.ordinal,c.key,c.value_type,c.value_text,
+                                   c.value_num,c.value_json,s.ordinal,c.origin,c.inheritance_depth,
+                                   c.has_conflict)
+                   FROM effective_properties_cache c
+                   JOIN blocks t ON t.block_id=c.target_id
+                   JOIN files f ON f.id=t.file_id
+                   LEFT JOIN blocks s ON s.block_id=c.source_block_id
+                 UNION ALL
+                 SELECT json_array('edge',e.predicate,e.origin_key,e.source_path,e.target_path,
+                                   e.target_text,e.origin,owner.path,b.ordinal,e.span_start,e.span_end)
+                   FROM relation_edges_cache e
+                   LEFT JOIN blocks b ON b.block_id=e.block_id
+                   LEFT JOIN files owner ON owner.id=b.file_id
+                 UNION ALL
+                 SELECT json_array('promoted',e.predicate,e.origin_key,e.source_path,e.target_path,
+                                   e.target_text,e.origin,owner.path,b.ordinal,e.span_start,e.span_end)
+                   FROM promoted_edges_cache e
+                   LEFT JOIN blocks b ON b.block_id=e.block_id
+                   LEFT JOIN files owner ON owner.id=b.file_id
+                 UNION ALL
+                 SELECT json_array('closure',predicate,source_path,target_path,depth)
+                   FROM relation_closure_cache
+                 ORDER BY 1",
+            )
+            .unwrap();
+        stmt.query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+    }
+
+    fn assert_search_parity(incremental: &Index, rebuilt: &Index) {
+        let incremental = incremental.reader().unwrap();
+        let rebuilt = rebuilt.reader().unwrap();
+        for query in ["alpha", "bravo", "charlie", "entry", "item", "status", "owner"] {
+            let mut actual = incremental.search(query, 100).unwrap();
+            let mut expected = rebuilt.search(query, 100).unwrap();
+            actual.sort();
+            expected.sort();
+            assert_eq!(actual, expected, "FTS parity for {query:?}");
+        }
+    }
+
+    #[test]
+    fn randomized_edits_match_full_reparse_for_index_caches() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(vault_dir.path().join(".notes-app")).unwrap();
+        fs::write(
+            vault_dir.path().join(".notes-app/predicates.json"),
+            r#"{
+              "edge":{"inverse":"reverse","transitive":true,"max_depth":3},
+              "represents":{"promote":[{"heading":"Group"}]},
+              "similar":{"symmetric":true}
+            }"#,
+        )
+        .unwrap();
+
+        let mut seed = 42u64;
+        for note in 0..3 {
+            fs::write(
+                vault_dir.path().join(format!("{}.md", ["Alpha", "Bravo", "Charlie"][note])),
+                randomized_note(note, 0, &mut seed),
+            )
+            .unwrap();
+        }
+
+        let (_incremental_dir, mut incremental) = index_for(&vault_dir);
+        let (_rebuilt_dir, mut rebuilt) = index_for(&vault_dir);
+        let vault = Vault::open(vault_dir.path()).unwrap();
+        incremental.sync(&vault).unwrap();
+        rebuilt.rebuild(&vault).unwrap();
+        assert_query_caches_match_oracles(&incremental);
+        assert_query_caches_match_oracles(&rebuilt);
+        assert_eq!(cache_parity_rows(&incremental), cache_parity_rows(&rebuilt));
+        assert_search_parity(&incremental, &rebuilt);
+
+        for revision in 1..=96 {
+            let note = seeded_pick(&mut seed, 3);
+            let name = ["Alpha", "Bravo", "Charlie"][note];
+            fs::write(
+                vault_dir.path().join(format!("{name}.md")),
+                randomized_note(note, revision, &mut seed),
+            )
+            .unwrap();
+            let vault = Vault::open(vault_dir.path()).unwrap();
+            incremental.sync(&vault).unwrap();
+            rebuilt.rebuild(&vault).unwrap();
+
+            assert_query_caches_match_oracles(&incremental);
+            assert_query_caches_match_oracles(&rebuilt);
+            assert_eq!(
+                cache_parity_rows(&incremental),
+                cache_parity_rows(&rebuilt),
+                "cache parity after edit {revision} to {name}.md"
+            );
+            assert_search_parity(&incremental, &rebuilt);
+        }
+    }
+
     #[test]
     fn full_relation_refresh_clears_stale_rows_when_no_predicates_are_declared() {
         let dir = sample();
