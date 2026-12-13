@@ -103,6 +103,15 @@ function makeDock() {
     const areaApi = {
       fromJSON: vi.fn(),
       clear: vi.fn(),
+      toJSON: vi.fn(() => ({
+        grid: {
+          root: { type: "leaf", size: 600, data: { id: "dock-group", views: [] } },
+          width: 1000,
+          height: 600,
+          orientation: Orientation.HORIZONTAL,
+        },
+        panels: {},
+      })),
       getPanel: vi.fn(() => undefined),
       getGroup: vi.fn(() => undefined),
       layout: vi.fn(),
@@ -926,6 +935,77 @@ describe("fallback workspace", () => {
 
     expect(hostMock.workspaceStateWrite).toHaveBeenLastCalledWith("Alpha", expect.objectContaining({
       split_weights: { alpha: { root: { left: expect.closeTo(0.6, 10), right: expect.closeTo(0.4, 10) } } },
+    }));
+  });
+
+  it("keeps split resizes from separate areas when their debounce windows overlap", async () => {
+    const layout = resizableLayout();
+    layout.spec.root = { ...layout.spec.root, id: "α-root" };
+    layout.spec.docks = [{
+      id: "left",
+      side: "left",
+      size: 0.2,
+      strip: "folded",
+      root: {
+        node_type: "split",
+        id: "β-dock",
+        direction: "column",
+        children: [
+          { weight: 0.5, node: { node_type: "tabs", id: "item-group", panels: [{ id: "item-panel", name: "item", kind: "editor", follow_focus: true, raw: {} }] } },
+          { weight: 0.5, node: { node_type: "tabs", id: "entry-group", panels: [{ id: "entry-panel", name: "entry", kind: "editor", follow_focus: true, raw: {} }] } },
+        ],
+      },
+    }];
+    hostMock.workspaceStateRead.mockResolvedValue({ format_version: 4, sidebar_width: 280, sidebar_hidden: false, active_layout_id: layout.spec.id, active_tabs: {}, panel_views: {} });
+    setState({
+      vaultKey: "Alpha",
+      readOnly: false,
+      activeLayoutId: layout.spec.id,
+      layoutRegistry: { layouts: [layout], diagnostics: [] },
+    });
+    mount(1000, 600);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const rootSnapshot = JSON.parse(JSON.stringify(dock.api.fromJSON.mock.calls[0][0])) as SerializedDockview;
+    const rootChildren = rootSnapshot.grid.root.data as Array<{ size: number }>;
+    rootChildren[0]!.size = 600;
+    rootChildren[1]!.size = 400;
+    dock.api.toJSON.mockReturnValue(rootSnapshot);
+
+    const dockArea = dock.areaApis[0];
+    if (!dockArea) throw new Error("Expected a declared dock area.");
+    const dockSnapshot = JSON.parse(JSON.stringify(dockArea.api.fromJSON.mock.calls[0][0])) as SerializedDockview;
+    const dockChildren = dockSnapshot.grid.root.data as Array<{ size: number }>;
+    dockChildren[0]!.size = 750;
+    dockChildren[1]!.size = 250;
+    dockArea.api.toJSON.mockReturnValue(dockSnapshot);
+
+    const addSash = (container: HTMLElement) => {
+      const split = globalThis.document.createElement("div");
+      split.className = "dv-split-view-container dv-horizontal";
+      const sash = globalThis.document.createElement("div");
+      sash.className = "dv-sash";
+      split.append(sash);
+      container.append(split);
+      return sash;
+    };
+    const rootSash = addSash(dock.workspaceElement!);
+    const dockSash = addSash(dockArea.element);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    for (const sash of [rootSash, dockSash]) {
+      sash.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+      document.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 550));
+
+    expect(hostMock.workspaceStateWrite).toHaveBeenLastCalledWith("Alpha", expect.objectContaining({
+      split_weights: {
+        alpha: {
+          "α-root": { left: expect.closeTo(0.6, 10), right: expect.closeTo(0.4, 10) },
+          "β-dock": { "item-group": expect.closeTo(0.75, 10), "entry-group": expect.closeTo(0.25, 10) },
+        },
+      },
     }));
   });
 
