@@ -36,3 +36,5 @@ A `_retry/<lane>` note that starts with `fix:` keeps the slice's branch and pull
 Build files: before a slice, a lane's `target` folder over `maxTargetGB` (default 4) is replaced with a clone of `../gv-lanes/_seed-target`, which shares its disk space. Rebuild the seed after dependencies change: `CARGO_TARGET_DIR=../gv-lanes/_seed-target node tools/work.mjs check` from a checkout of main.
 
 A worktree without `app/node_modules` gets a clone of the harness checkout's, so run `npm ci` in `app/` there once.
+
+`node tools/lanes/watch.mjs` is a live view: each lane's queue, what its agent is doing now, what it has cost, total spend today and in the last hour, and recent events. It only reads the harness's files. Cost shows when each agent run ends.
