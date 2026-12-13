@@ -26,7 +26,9 @@ use std::time::Instant;
 
 use std::time::Duration;
 
-use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
@@ -1834,7 +1836,7 @@ fn memory_flags() -> OpenFlags {
 }
 
 fn try_open(path: &Path) -> std::result::Result<Connection, OpenFailure> {
-    let conn = Connection::open(path).map_err(OpenFailure::from_sql)?;
+    let mut conn = Connection::open(path).map_err(OpenFailure::from_sql)?;
     conn.set_prepared_statement_cache_capacity(STATEMENT_CACHE_CAPACITY);
     let setup = || -> rusqlite::Result<i64> {
         // The index can always be rebuilt, so durability is traded for speed.
@@ -1848,9 +1850,22 @@ fn try_open(path: &Path) -> std::result::Result<Connection, OpenFailure> {
     };
     match setup().map_err(OpenFailure::from_sql)? {
         0 => {
-            conn.execute_batch(SCHEMA).map_err(OpenFailure::from_sql)?;
-            conn.pragma_update(None, "user_version", SCHEMA_VERSION)
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(OpenFailure::from_sql)?;
+            let version = tx
+                .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+                .map_err(OpenFailure::from_sql)?;
+            if version == 0 {
+                tx.execute_batch(SCHEMA).map_err(OpenFailure::from_sql)?;
+                tx.pragma_update(None, "user_version", SCHEMA_VERSION)
+                    .map_err(OpenFailure::from_sql)?;
+            } else if version != SCHEMA_VERSION {
+                return Err(OpenFailure::Rebuild(format!(
+                    "schema version {version}, expected {SCHEMA_VERSION}"
+                )));
+            }
+            tx.commit().map_err(OpenFailure::from_sql)?;
         }
         SCHEMA_VERSION => {
             let check: String = conn
@@ -2791,6 +2806,26 @@ impl Index {
                 source,
             })?;
         }
+        // Opening can switch the journal mode or rebuild the schema; serialize that work
+        // with syncs so concurrent first CLI opens cannot race SQLite initialization.
+        let parent = path.parent().unwrap_or_else(|| Path::new("."));
+        let mut lock_name = path.file_name().unwrap_or_default().to_os_string();
+        lock_name.push(".sync.lock");
+        let lock_path = parent.join(lock_name);
+        let open_lock = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)
+            .map_err(|source| crate::Error::Io {
+                path: lock_path.clone(),
+                source,
+            })?;
+        open_lock.lock().map_err(|source| crate::Error::Io {
+            path: lock_path,
+            source,
+        })?;
         let existed = path.exists();
         match try_open(path) {
             Ok(conn) => Ok((
@@ -2841,6 +2876,14 @@ impl Index {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Starts a write transaction that holds SQLite's per-index writer lock until the
+    /// returned transaction is dropped. Note-file writes use it to coordinate sessions.
+    pub(crate) fn begin_writer_lock(&mut self) -> Result<Transaction<'_>> {
+        Ok(self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?)
     }
 
     /// A read-only connection for queries. Any number may exist beside the one writer.
@@ -2935,6 +2978,33 @@ impl Index {
         clear: bool,
         catalog: Option<&Catalog>,
     ) -> Result<PendingSync<'_>> {
+        let sync_lock = if self.memory {
+            None
+        } else {
+            let parent = self.path.parent().unwrap_or_else(|| Path::new("."));
+            fs::create_dir_all(parent).map_err(|source| Error::Io {
+                path: parent.to_path_buf(),
+                source,
+            })?;
+            let mut lock_name = self.path.file_name().unwrap_or_default().to_os_string();
+            lock_name.push(".sync.lock");
+            let lock_path = parent.join(lock_name);
+            let file = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(&lock_path)
+                .map_err(|source| Error::Io {
+                    path: lock_path.clone(),
+                    source,
+                })?;
+            file.lock().map_err(|source| Error::Io {
+                path: lock_path,
+                source,
+            })?;
+            Some(file)
+        };
         if let Some(catalog) = catalog {
             catalog.refresh()?;
             catalog.observe_schema_versions()?;
@@ -3528,6 +3598,7 @@ impl Index {
             tx,
             report,
             started,
+            _sync_lock: sync_lock,
         })
     }
 }
@@ -3537,6 +3608,7 @@ pub struct PendingSync<'a> {
     tx: Transaction<'a>,
     pub report: SyncReport,
     started: Instant,
+    _sync_lock: Option<fs::File>,
 }
 
 impl PendingSync<'_> {

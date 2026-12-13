@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -26,20 +26,63 @@ pub const PROVISIONAL_PREFIX: &str = "provisional:";
 const CATALOG_DIR: &str = ".notes-app/catalog";
 static CATALOG_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
 
-fn operation_lock(state_path: &Path) -> Arc<Mutex<()>> {
+#[derive(Debug, Clone)]
+struct CatalogOperationLock {
+    state_path: Option<PathBuf>,
+    local: Arc<Mutex<()>>,
+}
+
+struct CatalogOperationGuard<'a> {
+    _local: MutexGuard<'a, ()>,
+    _file: Option<fs::File>,
+}
+
+impl CatalogOperationLock {
+    fn lock(&self) -> Result<CatalogOperationGuard<'_>> {
+        let local = self.local.lock().unwrap();
+        let file = if let Some(state_path) = &self.state_path {
+            let parent = state_path.parent().unwrap_or_else(|| Path::new("."));
+            fs::create_dir_all(parent).map_err(|error| io_error(parent, error))?;
+            let mut lock_name = state_path.file_name().unwrap_or_default().to_os_string();
+            lock_name.push(".lock");
+            let path = parent.join(lock_name);
+            let file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(&path)
+                .map_err(|error| io_error(&path, error))?;
+            file.lock().map_err(|error| io_error(&path, error))?;
+            Some(file)
+        } else {
+            None
+        };
+        Ok(CatalogOperationGuard {
+            _local: local,
+            _file: file,
+        })
+    }
+}
+
+fn operation_lock(state_path: &Path) -> CatalogOperationLock {
     let filename = state_path.file_name().unwrap_or_default();
     let parent = state_path.parent().unwrap_or_else(|| Path::new("."));
     let parent = parent
         .canonicalize()
         .unwrap_or_else(|_| parent.to_path_buf());
     let key = parent.join(filename);
-    CATALOG_LOCKS
+    let local = CATALOG_LOCKS
         .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()
         .unwrap()
         .entry(key)
         .or_insert_with(|| Arc::new(Mutex::new(())))
-        .clone()
+        .clone();
+    CatalogOperationLock {
+        state_path: Some(state_path.to_path_buf()),
+        local,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -250,7 +293,7 @@ pub struct Catalog {
     lamport: Mutex<u64>,
     checkpoints: Mutex<BTreeMap<String, CatalogCheckpoint>>,
     tail_stats: Mutex<HashMap<String, (u64, u64)>>,
-    operation: Arc<Mutex<()>>,
+    operation: CatalogOperationLock,
     /// (events, bytes) since the last checkpoint that trigger the next one.
     checkpoint_limits: (u64, u64),
     /// Opened for a read-only vault (D66): events are kept in memory and nothing is
@@ -1439,7 +1482,7 @@ impl Catalog {
         state_path: &Path,
         state: DeviceState,
         read: CatalogRead,
-        operation: Arc<Mutex<()>>,
+        operation: CatalogOperationLock,
     ) -> Self {
         let identities = identity_map_from_events(&read.events);
         let ambiguous_identities = ambiguous_identity_keys(&read.events);
@@ -1480,7 +1523,10 @@ impl Catalog {
             Path::new(""),
             state,
             read,
-            Arc::new(Mutex::new(())),
+            CatalogOperationLock {
+                state_path: None,
+                local: Arc::new(Mutex::new(())),
+            },
         );
         catalog.read_only = true;
         Ok(catalog)
@@ -1500,8 +1546,9 @@ impl Catalog {
     /// Opens the synced catalog and local device state. `state_path` belongs beside the
     /// per-user index, outside the vault.
     pub fn open(vault_root: &Path, state_path: &Path) -> Result<Self> {
+        checked_vault_dir(vault_root, Path::new(CATALOG_DIR))?;
         let operation = operation_lock(state_path);
-        let _writer = operation.lock().unwrap();
+        let _writer = operation.lock()?;
         let read = read_catalog(vault_root)?;
         let stored: Option<DeviceState> = match fs::read(state_path) {
             Ok(bytes) => Some(serde_json::from_slice(&bytes).map_err(|e| {
@@ -1663,7 +1710,7 @@ impl Catalog {
     /// Returns an existing identity or mints one for this vault-relative path.
     pub fn ensure_note_identity(&self, path: &str) -> Result<String> {
         let id = {
-            let _operation = self.operation.lock().unwrap();
+            let _operation = self.operation.lock()?;
             self.refresh_locked()?;
             let events = self.events.lock().unwrap().clone();
             if let Some(identity) = note_identity_records_from_events(&events)
@@ -1697,7 +1744,7 @@ impl Catalog {
     /// note would repeatedly rescan the complete synced catalog.
     pub fn ensure_note_identities(&self, paths: &[String]) -> Result<HashMap<String, String>> {
         let identities_by_path = {
-            let _operation = self.operation.lock().unwrap();
+            let _operation = self.operation.lock()?;
             self.refresh_locked()?;
             let events = self.events.lock().unwrap().clone();
             let mut identities_by_path = BTreeMap::<String, String>::new();
@@ -1763,7 +1810,7 @@ impl Catalog {
     /// Persists the latest content hash for external-move review. Repeated scans with the
     /// same hash add no catalog event.
     pub fn update_note_identity_hash(&self, path: &str, content_hash: &str) -> Result<()> {
-        let _operation = self.operation.lock().unwrap();
+        let _operation = self.operation.lock()?;
         self.refresh_locked()?;
         let identity = note_identity_records_from_events(&self.events.lock().unwrap().clone())
             .into_values()
@@ -1786,7 +1833,7 @@ impl Catalog {
         if hashes.is_empty() {
             return Ok(());
         }
-        let _operation = self.operation.lock().unwrap();
+        let _operation = self.operation.lock()?;
         self.refresh_locked()?;
         let records = note_identity_records_from_events(&self.events.lock().unwrap().clone());
         let identities_by_path = records
@@ -1821,7 +1868,7 @@ impl Catalog {
 
     /// Moves a stable note ID to a path changed by an in-app rename.
     pub fn transition_note_identity(&self, from: &str, to: &str) -> Result<String> {
-        let _operation = self.operation.lock().unwrap();
+        let _operation = self.operation.lock()?;
         self.refresh_locked()?;
         let events = self.events.lock().unwrap().clone();
         let records = note_identity_records_from_events(&events);
@@ -1854,7 +1901,7 @@ impl Catalog {
     /// Relinks an orphaned note identity after the caller confirms a unique content match.
     /// A candidate's newly minted ID must not already own app values.
     pub fn relink_note_identity(&self, from: &str, to: &str) -> Result<String> {
-        let _operation = self.operation.lock().unwrap();
+        let _operation = self.operation.lock()?;
         self.refresh_locked()?;
         let events = self.events.lock().unwrap().clone();
         let records = note_identity_records_from_events(&events);
@@ -2020,7 +2067,7 @@ impl Catalog {
         if !confirmed {
             return Err(Error::Catalog("device retirement was not confirmed".into()));
         }
-        let _operation = self.operation.lock().unwrap();
+        let _operation = self.operation.lock()?;
         self.refresh_locked()?;
         let local = self.device_id();
         if local == device_id {
@@ -2052,12 +2099,12 @@ impl Catalog {
     /// Creates a checkpoint immediately. Normal writes checkpoint after 1,000 local
     /// events or 16 MiB since the last checkpoint, whichever comes first.
     pub fn checkpoint_now(&self) -> Result<String> {
-        let _operation = self.operation.lock().unwrap();
+        let _operation = self.operation.lock()?;
         self.create_checkpoint_locked()
     }
 
     pub fn acknowledge_checkpoint(&self, checkpoint_hash: &str) -> Result<()> {
-        let _operation = self.operation.lock().unwrap();
+        let _operation = self.operation.lock()?;
         self.refresh_locked()?;
         if !self
             .checkpoints
@@ -2231,7 +2278,7 @@ impl Catalog {
 
     /// Reloads synced event files. Each device contributes only its contiguous prefix.
     pub fn refresh(&self) -> Result<CatalogSyncState> {
-        let _operation = self.operation.lock().unwrap();
+        let _operation = self.operation.lock()?;
         self.refresh_locked()
     }
 
@@ -2463,7 +2510,7 @@ impl Catalog {
 
     /// Mints all missing IDs and persists them in one immutable event.
     pub fn mint_identities(&self, fingerprints: &[BlockFingerprint]) -> Result<Vec<String>> {
-        let _operation = self.operation.lock().unwrap();
+        let _operation = self.operation.lock()?;
         self.refresh_locked()?;
         let ids = self.reserve_identities(fingerprints)?;
         self.flush_identity_mints_locked()?;
@@ -2477,12 +2524,12 @@ impl Catalog {
         &self,
         fingerprints: &[BlockFingerprint],
     ) -> Result<Vec<String>> {
-        let _operation = self.operation.lock().unwrap();
+        let _operation = self.operation.lock()?;
         self.reserve_identities(fingerprints)
     }
 
     pub fn flush_identity_mints(&self) -> Result<()> {
-        let _operation = self.operation.lock().unwrap();
+        let _operation = self.operation.lock()?;
         self.flush_identity_mints_locked()
     }
 
@@ -2563,7 +2610,7 @@ impl Catalog {
         if transitions.is_empty() {
             return Ok(());
         }
-        let _operation = self.operation.lock().unwrap();
+        let _operation = self.operation.lock()?;
         self.refresh_locked()?;
         let transitions = transitions
             .iter()
@@ -2588,7 +2635,7 @@ impl Catalog {
 
     /// Adds an immutable alias after the caller has established the relationship.
     pub fn add_alias(&self, alias_id: &str, canonical_id: &str) -> Result<()> {
-        let _operation = self.operation.lock().unwrap();
+        let _operation = self.operation.lock()?;
         self.refresh_locked()?;
         self.append_alias_locked(alias_id, canonical_id)?;
         let events = self.events.lock().unwrap().clone();
@@ -2670,7 +2717,7 @@ impl Catalog {
         from: &BlockFingerprint,
         to: &BlockFingerprint,
     ) -> Result<String> {
-        let _operation = self.operation.lock().unwrap();
+        let _operation = self.operation.lock()?;
         self.refresh_locked()?;
         let from_key = from.key()?;
         let to_key = to.key()?;
@@ -2807,7 +2854,7 @@ impl Catalog {
         if writes.is_empty() {
             return Err(Error::Catalog("app-property batch is empty".into()));
         }
-        let _operation = self.operation.lock().unwrap();
+        let _operation = self.operation.lock()?;
         self.refresh_locked()?;
         let mut seen = BTreeSet::new();
         let mut properties = Vec::with_capacity(writes.len());
@@ -2853,7 +2900,7 @@ impl Catalog {
         value: Option<Value>,
         competing_heads: &[String],
     ) -> Result<AppPropertyState> {
-        let _operation = self.operation.lock().unwrap();
+        let _operation = self.operation.lock()?;
         self.refresh_locked()?;
         let current = self.app_property(entity, key);
         let mut expected = competing_heads.to_vec();
@@ -2883,7 +2930,7 @@ impl Catalog {
         key: &str,
         expected_heads: &[String],
     ) -> Result<AppPropertyState> {
-        let _operation = self.operation.lock().unwrap();
+        let _operation = self.operation.lock()?;
         self.refresh_locked()?;
         let current = self.app_property(entity, key);
         let mut expected = expected_heads.to_vec();
@@ -2913,7 +2960,7 @@ impl Catalog {
         if restores.is_empty() {
             return Err(Error::Catalog("app-property restore is empty".into()));
         }
-        let _operation = self.operation.lock().unwrap();
+        let _operation = self.operation.lock()?;
         self.refresh_locked()?;
         let mut seen = BTreeSet::new();
         let mut properties = Vec::new();
@@ -3062,7 +3109,7 @@ impl Catalog {
         relative_path: &str,
         expected_working_hash: Option<&str>,
     ) -> Result<bool> {
-        let _operation = self.operation.lock().unwrap();
+        let _operation = self.operation.lock()?;
         self.refresh_locked()?;
         if active_schema_hash_from(&self.events.lock().unwrap(), schema_id).as_deref()
             != Some(expected_active_hash)
@@ -3135,7 +3182,7 @@ impl Catalog {
         bytes: &[u8],
         parents: &[String],
     ) -> Result<String> {
-        let _operation = self.operation.lock().unwrap();
+        let _operation = self.operation.lock()?;
         self.refresh_locked()?;
         let hash = self.store_schema_blob(bytes)?;
         let known = self.events.lock().unwrap().iter().any(|event| {
@@ -3174,7 +3221,7 @@ impl Catalog {
         bytes: &[u8],
         cited_heads: &[String],
     ) -> Result<SchemaResolution> {
-        let _operation = self.operation.lock().unwrap();
+        let _operation = self.operation.lock()?;
         self.refresh_locked()?;
         let current = schema_heads_from(&self.events.lock().unwrap(), schema_id);
         let mut cited = cited_heads.to_vec();
