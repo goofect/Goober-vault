@@ -238,5 +238,6 @@
   "maxRemovedLines": 1500,
   "restorePoint": "restore/before-lanes-2026-12-11",
   "review": true,
+  "council": { "tester": true, "reviewers": ["correctness", "scope"], "rounds": 2 },
   "maxChecks": 3
 }

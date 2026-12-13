@@ -1,0 +1,101 @@
+#!/usr/bin/env node
+// Runs the harness on a throwaway repo with stand-in codex and gh programs: node tools/lanes/test.mjs
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lanes-test-'));
+const repo = path.join(tmp, 'repo');
+const wt = path.join(tmp, 'wt');
+const bin = path.join(tmp, 'bin');
+const calls = path.join(tmp, 'calls');
+const write = (file, text, mode) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text, { mode }); };
+const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
+const git = (cwd, ...a) => { const r = spawnSync('git', a, { cwd, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout; };
+
+write(path.join(bin, 'codex'), `#!/usr/bin/env node
+const fs = require('fs'), path = require('path');
+const a = process.argv.slice(2);
+if (a[0] === '--version') process.exit(0);
+const dir = a[a.indexOf('-C') + 1], sandbox = a[a.indexOf('--sandbox') + 1], out = a[a.indexOf('--output-last-message') + 1], text = a.at(-1);
+const role = /reviewers reject/.test(text) ? 'fix' : /You are the tester/.test(text) ? 'tester' : /correctness reviewer/.test(text) ? 'correctness' : /scope reviewer/.test(text) ? 'scope' : 'builder';
+fs.appendFileSync(${JSON.stringify(calls)}, role + ' ' + sandbox + '\\n');
+const name = /Never good/.test(text) ? 'bad' : 'good';
+const put = (f) => { fs.mkdirSync(path.join(dir, 'src'), { recursive: true }); fs.writeFileSync(path.join(dir, 'src', f), f + role); };
+let note = role;
+if (role === 'builder') put(name);
+if (role === 'tester') put(name + '.test');
+if (role === 'fix') put(name + '.fixed');
+if (role === 'scope') note = 'fine\\nVERDICT: PASS';
+if (role === 'correctness') note = fs.existsSync(path.join(dir, 'src', name + '.fixed')) && name === 'good' ? 'VERDICT: PASS' : 'src/' + name + ':1 is wrong\\nVERDICT: FAIL';
+fs.writeFileSync(out, note);
+`, 0o755);
+write(path.join(bin, 'gh'), `#!/usr/bin/env node
+const fs = require('fs');
+const a = process.argv.slice(2), merged = ${JSON.stringify(path.join(tmp, 'merged'))};
+if (a[1] === 'view') console.log(fs.existsSync(merged) ? 'MERGED' : 'OPEN');
+if (a[1] === 'create') console.log('https://example.invalid/pull/1');
+if (a[1] === 'merge') fs.writeFileSync(merged, '');
+`, 0o755);
+
+git(tmp, 'init', '-q', '--bare', '-b', 'main', 'origin.git');
+git(tmp, 'clone', '-q', 'origin.git', 'repo');
+for (const f of ['run.mjs', 'prompts/common.md', 'prompts/council-tester.md', 'prompts/council-correctness.md', 'prompts/council-scope.md']) write(path.join(repo, 'tools/lanes', f), read(path.join(here, f)));
+write(path.join(repo, 'tools/work.mjs'), '');
+write(path.join(repo, 'tools/lanes/lanes.json'), JSON.stringify({
+  base: 'main', worktrees: '../wt', identity: { name: 'Test', email: 'test@example.invalid' },
+  creditsPerMillion: { input: 0, cachedInput: 0, output: 0 }, dollarsPerCredit: 0, pollSeconds: 0.2,
+  autoMerge: true, review: true, shared: [], sharedEdit: ['src/**'],
+  council: { tester: true, reviewers: ['correctness', 'scope'], rounds: 2 },
+  lanes: { T: { about: 'the test lane', owns: ['src/**'], queue: ['Add one file', 'Never good'] } },
+}));
+git(repo, 'add', '-A');
+git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '-m', 'start');
+git(repo, 'push', '-q', 'origin', 'HEAD:main');
+
+const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+const log = () => read(path.join(wt, '_logs/harness.log'));
+const state = () => JSON.parse(read(path.join(wt, '_state.json')));
+const harness = (...a) => spawn('node', ['tools/lanes/run.mjs', ...a], { cwd: repo, env, stdio: 'ignore' });
+const exit = (child) => new Promise((r) => child.on('close', r));
+const until = async (ok) => { for (let i = 0; i < 300; i++) { if (ok()) return; await new Promise((r) => setTimeout(r, 100)); } throw new Error(`timed out:\n${log()}`); };
+
+let child;
+try {
+  // Build, test, reject, fix, pass, then wait for review. Kill it hard so its lock is left behind.
+  child = harness();
+  await until(() => log().includes('ready for review'));
+  child.kill('SIGKILL');
+  await exit(child);
+  assert.deepEqual(read(calls).trim().split('\n').sort(), [
+    'builder workspace-write', 'correctness read-only', 'correctness read-only', 'fix workspace-write',
+    'scope read-only', 'scope read-only', 'tester workspace-write',
+  ]);
+  assert.ok(fs.existsSync(path.join(wt, '_locks/shared')), 'the killed harness left its lock');
+
+  // The restart takes over the dead lock and only waits for the open pull request.
+  write(calls, '');
+  write(path.join(wt, '_approved/1'), '');
+  child = harness('--once');
+  await exit(child);
+  assert.equal(read(calls), '', log());
+  assert.equal(state().slices['T:Add one file'].status, 'done', log());
+
+  // A slice the reviewers never pass waits for the conductor, with the findings kept.
+  fs.rmSync(path.join(tmp, 'merged'));
+  child = harness('--once');
+  await exit(child);
+  const bad = state().slices['T:Never good'];
+  assert.equal(bad.status, 'needs-you', log());
+  assert.match(bad.feedback, /src\/bad:1 is wrong/);
+  assert.equal(read(calls).split('\n').filter((l) => l.startsWith('fix ')).length, 1);
+  assert.match(git(path.join(wt, 'T'), 'log', '--format=%s', 'origin/main..HEAD'), /Review fixes: Never good\nTests: Never good\nNever good/);
+  console.log('harness test passed');
+} finally {
+  child?.kill('SIGKILL');
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
