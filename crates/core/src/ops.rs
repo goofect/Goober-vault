@@ -215,8 +215,9 @@ pub fn create_folder(root: &Path, path: &str) -> Result<()> {
 }
 
 /// A free name in `dir` for `name`: itself, or with " 2", " 3"… before the extension.
-fn free_name(dir: &Path, name: &str) -> String {
-    if !exists(&dir.join(name)) {
+fn free_name(dir: &Path, name: &str, claimed: impl Fn(&str) -> bool) -> String {
+    let free = |name: &str| !exists(&dir.join(name)) && !claimed(name);
+    if free(name) {
         return name.to_string();
     }
     let p = Path::new(name);
@@ -230,19 +231,19 @@ fn free_name(dir: &Path, name: &str) -> String {
         .unwrap_or_default();
     (2..)
         .map(|n| format!("{stem} {n}{ext}"))
-        .find(|candidate| !exists(&dir.join(candidate)))
+        .find(|candidate| free(candidate))
         .unwrap()
 }
 
 /// Moves a note, attachment or folder into the vault's `.trash` folder, as Obsidian's
 /// "move to Obsidian trash" does. Links to it are left as they are. Returns its path in
-/// the trash, relative to the vault.
-pub fn trash(vault: &Vault, path: &str) -> Result<String> {
+/// the trash, relative to the vault. A trash path `claimed` by the catalog is not reused.
+pub fn trash(vault: &Vault, path: &str, claimed: impl Fn(&str) -> bool) -> Result<String> {
     let entry = vault.lookup(path)?;
     let root = vault.root();
     let bin = root.join(".trash");
     fs::create_dir_all(&bin).map_err(io_err(&bin))?;
-    let name = free_name(&bin, &entry.name);
+    let name = free_name(&bin, &entry.name, |name| claimed(&format!(".trash/{name}")));
     let from = root.join(&entry.path);
     let to = bin.join(&name);
     fs::rename(&from, &to).map_err(io_err(&from))?;
@@ -906,14 +907,20 @@ mod tests {
         ));
 
         let v = f.vault();
-        assert_eq!(trash(&v, "A.md").unwrap(), ".trash/A.md");
+        assert_eq!(trash(&v, "A.md", |_| false).unwrap(), ".trash/A.md");
         fs::write(root.join("A.md"), "again").unwrap();
-        assert_eq!(trash(&f.vault(), "A.md").unwrap(), ".trash/A 2.md");
+        assert_eq!(
+            trash(&f.vault(), "A.md", |_| false).unwrap(),
+            ".trash/A 2.md"
+        );
         assert_eq!(
             fs::read_to_string(root.join(".trash/A 2.md")).unwrap(),
             "again"
         );
-        assert_eq!(trash(&f.vault(), "Folder").unwrap(), ".trash/Folder");
+        assert_eq!(
+            trash(&f.vault(), "Folder", |_| false).unwrap(),
+            ".trash/Folder"
+        );
         assert!(!root.join("Folder").exists());
     }
 
