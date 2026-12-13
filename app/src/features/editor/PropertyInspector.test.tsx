@@ -132,6 +132,55 @@ describe("PropertyInspector", () => {
     expect(root.querySelectorAll(".property-inspector-add")).toHaveLength(1);
   });
 
+  it("shows direct properties that no schema declares as untyped rows", async () => {
+    const direct = { source_block_id: "b2", inheritance_depth: 0, conflicted: false, diagnostics: [] };
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      fields: [],
+      properties: [
+        { ...direct, key: "owner", value_type: "text", value: "Alpha", origin: "line" },
+        { ...direct, key: "group", value_type: "text", value: { a: 1 }, origin: "line" },
+        { ...direct, key: "status", value_type: "text", value: "ready", origin: "catalog" },
+      ],
+    });
+    await mount();
+
+    const rows = root.querySelector(".property-inspector-list")!;
+    expect([...rows.querySelectorAll(".property-inspector-key")].map((key) => key.textContent)).toEqual(["owner", "group", "status"]);
+    // Maps and app values have no safe control without a declaration.
+    expect(rows.querySelectorAll("input, select")).toHaveLength(1);
+    expect(rows.querySelectorAll("button")).toHaveLength(0);
+    const input = rows.querySelector<HTMLInputElement>('[aria-label="owner"]')!;
+    input.value = "Bravo";
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(applyMarkdownPatch).toHaveBeenCalledWith(target, "owner", { kind: "set", value: "Bravo" }, revision);
+  });
+
+  it("edits the local list of a combining field, not the combined one", async () => {
+    const list = { key: "group", value_type: "list", source_block_id: "b2", origin: "line", inheritance_depth: 0, conflicted: false, diagnostics: [] };
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      fields: [{ ...snapshot.fields[0], key: "group", value_type: "list", items: { type: "string" } }],
+      properties: [{ ...list, value: ["Alpha", "Beta"] }],
+      local: [{ ...list, value: ["Beta"] }],
+    });
+    await mount();
+
+    const rows = root.querySelector(".property-inspector-list")!;
+    expect(rows.querySelectorAll(".property-inspector-list-item")).toHaveLength(1);
+    expect(rows.querySelector<HTMLInputElement>('[aria-label="group item 1"]')!.value).toBe("Beta");
+    expect(root.querySelector(".property-inspector-inherited")!.textContent).toContain("Alpha, BetaCombined");
+    rows.querySelector<HTMLButtonElement>('[aria-label="Remove group item 1"]')!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(applyMarkdownPatch).toHaveBeenCalledWith(target, "group", { kind: "remove_list_item", value: 0 }, revision);
+  });
+
+  it("does not offer demote for a Markdown-stored field", async () => {
+    await mount();
+    expect(root.textContent).not.toContain("Demote to app");
+  });
+
   it("keeps five inherited values expanded", async () => {
     host.propertyInspector.mockResolvedValue({
       ...snapshot,
@@ -536,6 +585,10 @@ describe("PropertyInspector undo steps (D98)", () => {
   it("runs a demote through the open note's session so it becomes one step", async () => {
     host.appProperty.mockResolvedValue({ value: null, heads: ["app-head"], conflicted: false, present: false });
     const moveProperty = vi.fn().mockResolvedValue({ outcome: "saved", source_revision: revision, destination_revision: revision });
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      fields: snapshot.fields.map((field) => ({ ...field, storage: "app" })),
+    });
     await mountWithSession(vi.fn(), moveProperty);
 
     [...root.querySelectorAll<HTMLButtonElement>(".property-inspector-transfer")]
