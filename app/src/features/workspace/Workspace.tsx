@@ -966,7 +966,7 @@ export function Workspace() {
       createComponent: createComponentFor("root"),
       createGroupDragGhostComponent: createPanelGroupDragGhost,
     });
-    const detachSplitKeyboardResize = installSplitKeyboardResize(root);
+    const detachSplitKeyboardResize = installSplitKeyboardResize(root, () => scheduleLayoutWrite(dock));
     registerAreaApi("root", dock);
     dock.addPanel({
       id: NOTE_PANEL,

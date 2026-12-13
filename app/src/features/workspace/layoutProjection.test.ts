@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createDockview, Orientation, type SerializedDockview, type SerializedGridObject } from "dockview";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { LayoutDocument, LayoutNode, LayoutPanelEntry } from "../../host";
 import { panelStateHash, panelStateHashes, projectLayoutToDockview } from "./layoutProjection";
 import { captureLayoutPanelMoves } from "./layoutMovement";
@@ -170,7 +170,8 @@ describe("declared layout projection", () => {
       proportionalLayout: true,
       createComponent: () => ({ element: document.createElement("div"), init() {}, dispose() {} }),
     });
-    const detachSplitters = installSplitKeyboardResize(root);
+    const resizeReported = vi.fn();
+    const detachSplitters = installSplitKeyboardResize(root, resizeReported);
 
     try {
       api.fromJSON(projection.layout, { reuseExistingPanels: false });
@@ -193,16 +194,18 @@ describe("declared layout projection", () => {
       document.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
       const pointerRoot = branch(api.toJSON().grid.root).data.map((child) => child.size ?? 0);
       expect(pointerRoot[0]).toBeGreaterThan(initialRoot[0]);
-
+      expect(resizeReported).toHaveBeenCalledTimes(1);
       document.documentElement.style.setProperty("--dock-resize-step", "16px");
       horizontal.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "ArrowLeft" }));
       const keyboardRoot = branch(api.toJSON().grid.root).data.map((child) => child.size ?? 0);
       expect(keyboardRoot[0]).toBeLessThan(pointerRoot[0]);
+      expect(resizeReported).toHaveBeenCalledTimes(2);
 
       const initialVertical = branch(branch(api.toJSON().grid.root).data[2]!).data.map((child) => child.size ?? 0);
       vertical.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "ArrowDown" }));
       const keyboardVertical = branch(branch(api.toJSON().grid.root).data[2]!).data.map((child) => child.size ?? 0);
       expect(keyboardVertical[0]).toBeGreaterThan(initialVertical[0]);
+      expect(resizeReported).toHaveBeenCalledTimes(3);
     } finally {
       detachSplitters();
       api.dispose();

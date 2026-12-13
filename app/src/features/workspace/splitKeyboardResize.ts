@@ -60,10 +60,21 @@ function addKeyboardResize(sash: HTMLElement, onResize: () => void): (event: Key
   };
 }
 
-export function installSplitKeyboardResize(container: HTMLElement): () => void {
+export function installSplitKeyboardResize(container: HTMLElement, onResize?: () => void): () => void {
   const handlers = new Map<HTMLElement, (event: KeyboardEvent) => void>();
+  let resizing = false;
   const updateValues = () => {
     for (const sash of handlers.keys()) updateValue(sash);
+  };
+  const onPointerDown = (event: PointerEvent) => {
+    const target = event.target;
+    if (target instanceof Element && container.contains(target) && target.closest(sashSelector)) resizing = true;
+  };
+  const onPointerEnd = () => {
+    updateValues();
+    if (!resizing) return;
+    resizing = false;
+    onResize?.();
   };
 
   const sync = () => {
@@ -87,15 +98,17 @@ export function installSplitKeyboardResize(container: HTMLElement): () => void {
   mutationObserver.observe(container, { childList: true, subtree: true });
   const document = container.ownerDocument;
   const view = document.defaultView;
-  document.addEventListener("pointerup", updateValues);
-  document.addEventListener("pointercancel", updateValues);
+  container.addEventListener("pointerdown", onPointerDown);
+  document.addEventListener("pointerup", onPointerEnd);
+  document.addEventListener("pointercancel", onPointerEnd);
   view?.addEventListener("resize", updateValues);
   sync();
 
   return () => {
     mutationObserver.disconnect();
-    document.removeEventListener("pointerup", updateValues);
-    document.removeEventListener("pointercancel", updateValues);
+    container.removeEventListener("pointerdown", onPointerDown);
+    document.removeEventListener("pointerup", onPointerEnd);
+    document.removeEventListener("pointercancel", onPointerEnd);
     view?.removeEventListener("resize", updateValues);
     for (const [sash, handler] of handlers) sash.removeEventListener("keydown", handler);
     handlers.clear();

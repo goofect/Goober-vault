@@ -895,6 +895,40 @@ describe("fallback workspace", () => {
     }
   });
 
+  it("persists a keyboard sash resize without a Dockview geometry event", async () => {
+    const document = resizableLayout();
+    hostMock.workspaceStateRead.mockResolvedValue({ format_version: 4, sidebar_width: 280, sidebar_hidden: false, active_layout_id: document.spec.id, active_tabs: {}, panel_views: {} });
+    setState({
+      vaultKey: "Alpha",
+      readOnly: false,
+      activeLayoutId: document.spec.id,
+      layoutRegistry: { layouts: [document], diagnostics: [] },
+    });
+    mount(1000, 600);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const snapshot = JSON.parse(JSON.stringify(dock.api.fromJSON.mock.calls[0][0])) as SerializedDockview;
+    const children = snapshot.grid.root.data as Array<{ size: number }>;
+    children[0].size = 600;
+    children[1].size = 400;
+    dock.api.toJSON.mockReturnValue(snapshot);
+
+    const split = globalThis.document.createElement("div");
+    split.className = "dv-split-view-container dv-horizontal";
+    const sash = globalThis.document.createElement("div");
+    sash.className = "dv-sash";
+    split.append(sash);
+    dock.workspaceElement!.append(split);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    sash.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "ArrowRight" }));
+    await new Promise((resolve) => setTimeout(resolve, 550));
+
+    expect(hostMock.workspaceStateWrite).toHaveBeenLastCalledWith("Alpha", expect.objectContaining({
+      split_weights: { alpha: { root: { left: expect.closeTo(0.6, 10), right: expect.closeTo(0.4, 10) } } },
+    }));
+  });
+
   it("moves a panel to another declared group by keyboard and saves the revision-checked layout", async () => {
     const document = resizableLayout();
     hostMock.workspaceStateRead.mockResolvedValue({ format_version: 4, sidebar_width: 280, sidebar_hidden: false, active_layout_id: document.spec.id, active_tabs: {}, panel_views: {} });

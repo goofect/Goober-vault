@@ -144,7 +144,10 @@ export function DockArea(props: DockAreaProps) {
       createComponent: props.createComponent,
       createGroupDragGhostComponent: createPanelGroupDragGhost,
     });
-    const detachSplitKeyboardResize = installSplitKeyboardResize(hostElement);
+    const detachSplitKeyboardResize = installSplitKeyboardResize(
+      hostElement,
+      () => props.onChanged(props.dock.id, dock, "resize"),
+    );
     const resize = () => {
       if (hostElement.clientWidth > 0 && hostElement.clientHeight > 0) {
         dock.layout(hostElement.clientWidth, hostElement.clientHeight);
