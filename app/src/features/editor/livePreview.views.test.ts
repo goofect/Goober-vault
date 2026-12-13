@@ -296,6 +296,35 @@ describe("live preview views", () => {
     }
   });
 
+  it("keeps distant block decorations across mapped transactions", () => {
+    const source = ["**entry**", ...Array.from({ length: 80 }, (_, index) => `line ${index}`), "", "```view", "item", "```"].join("\n");
+    const { view, parent } = makeView(source);
+    try {
+      ensureSyntaxTree(view.state, source.length, 5000);
+      view.dispatch({ effects: focusEffect(false) });
+      const findFar = () => {
+        let widget: unknown;
+        const from = view.state.doc.toString().lastIndexOf("```view");
+        blockDecorations(view.state).between(from, view.state.doc.length, (_at, _to, value) => {
+          if (value.spec.widget) widget = value.spec.widget;
+        });
+        return widget;
+      };
+      const before = findFar();
+      expect(before).toBeDefined();
+
+      const first = view.state.update({ changes: { from: source.indexOf("entry"), to: source.indexOf("entry") + 5, insert: "topic" } });
+      const prefix = `😀${"item ".repeat(30)}\n\n`;
+      const second = first.state.update({ changes: { from: 0, insert: prefix } });
+      view.update([first, second]);
+
+      expect(findFar()).toBe(before);
+    } finally {
+      view.destroy();
+      parent.remove();
+    }
+  });
+
   it("rebuilds decorations when the theme compartment changes", () => {
     const source = "```view\nitem\n```";
     const theme = new Compartment();
