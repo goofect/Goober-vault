@@ -150,6 +150,7 @@ interface NoteLinkPickerProps {
   inputId: string;
   disabled: boolean;
   openOnEmpty?: boolean;
+  suggestionLimit?: number;
   onChoose: (value: string) => unknown;
 }
 
@@ -161,8 +162,8 @@ function NoteLinkPicker(props: NoteLinkPickerProps) {
     () => [props.path, props.field, query()?.trim() ?? "", props.openOnEmpty === true && query() !== null] as const,
     ([path, field, search, open]) => search || open
       ? (props.openOnEmpty
-        ? host.linkSuggestForProperty(path, field, search, 12)
-        : host.linkSuggestForNote(path, field, search, 12)).catch(() => [] as LinkSuggestion[])
+        ? host.linkSuggestForProperty(path, field, search, props.suggestionLimit ?? 12)
+        : host.linkSuggestForNote(path, field, search, props.suggestionLimit ?? 12)).catch(() => [] as LinkSuggestion[])
       : Promise.resolve([] as LinkSuggestion[]),
   );
   const listId = `property-link-options-${props.inputId}`;
@@ -1209,6 +1210,7 @@ export function PropertyInspector(props: Props) {
           inputId={propertyLinkInputId(field.key, draftKeyPrefix ?? String(index))}
           disabled={disabled()}
           openOnEmpty={draft}
+          suggestionLimit={draft ? 200 : undefined}
           onChoose={(next) => commit(next).then((saved) => {
             finishDraft(saved);
             return saved;

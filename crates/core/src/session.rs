@@ -5512,6 +5512,104 @@ mod tests {
     }
 
     #[test]
+    fn property_link_suggestions_apply_the_range_before_the_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let schemas = dir.path().join(".notes-app/schemas");
+        fs::create_dir_all(&schemas).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            r#"{"link_field":{"range":["fixture_target"]}}"#,
+        )
+        .unwrap();
+        fs::write(
+            schemas.join("current.schema.json"),
+            r#"{
+              "$id":"fixture_current",
+              "x-notes":{"match":[{"property":"fixture_class","equals":"current"}]},
+              "properties":{"link_field":{"type":"string","x-notes":{"kind":"link"}}}
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            schemas.join("target.schema.json"),
+            r#"{
+              "$id":"fixture_target",
+              "x-notes":{"match":[{"property":"fixture_class","equals":"target"}]},
+              "properties":{"fixture_class":{"type":"string"}}
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Current.md"),
+            "---\nfixture_class: current\n---\n",
+        )
+        .unwrap();
+        for index in 0..13 {
+            let path = dir.path().join(format!("other/Alpha{index:02}.md"));
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "---\nfixture_class: other\n---\n").unwrap();
+        }
+        let target = dir.path().join("target/ZZZZZZZZ.md");
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(target, "---\nfixture_class: target\n---\n").unwrap();
+        let (_index, session, _events) = open(&dir);
+
+        let suggestions = session
+            .suggest_links_for_property("Current.md", "link_field", "", 1)
+            .unwrap();
+        assert_eq!(suggestions.len(), 1);
+        assert_eq!(suggestions[0].path, "target/ZZZZZZZZ.md");
+    }
+
+    #[test]
+    fn property_link_suggestions_do_not_include_notes_when_the_range_schema_is_invalid() {
+        let dir = tempfile::tempdir().unwrap();
+        let schemas = dir.path().join(".notes-app/schemas");
+        fs::create_dir_all(&schemas).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            r#"{"link_field":{"range":["fixture_target"]}}"#,
+        )
+        .unwrap();
+        fs::write(
+            schemas.join("current.schema.json"),
+            r#"{
+              "$id":"fixture_current",
+              "x-notes":{"match":[{"property":"fixture_class","equals":"current"}]},
+              "properties":{"link_field":{"type":"string","x-notes":{"kind":"link"}}}
+            }"#,
+        )
+        .unwrap();
+        fs::write(schemas.join("target.schema.json"), "not JSON").unwrap();
+        fs::write(
+            dir.path().join("Current.md"),
+            "---\nfixture_class: current\n---\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Alpha.md"),
+            "---\nfixture_class: target\n---\n",
+        )
+        .unwrap();
+        let (_index, session, _events) = open(&dir);
+
+        assert_eq!(
+            session
+                .suggest_links_for_note("Current.md", "link_field", "alpha", 12)
+                .unwrap()
+                .len(),
+            1,
+            "the note remains available to unfiltered completion"
+        );
+        assert!(
+            session
+                .suggest_links_for_property("Current.md", "link_field", "alpha", 12)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn revision_checked_link_slot_patch_preserves_bom_and_crlf() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(
