@@ -12759,7 +12759,10 @@ mod tests {
         let report = super::validate_vault(&Vault::open(invalid.path()).unwrap()).unwrap();
         for code in ["invalid_schema", "predicates_invalid_json"] {
             assert!(
-                report.diagnostics.iter().any(|diagnostic| diagnostic.code == code),
+                report
+                    .diagnostics
+                    .iter()
+                    .any(|diagnostic| diagnostic.code == code),
                 "missing {code}: {:?}",
                 report.diagnostics
             );
@@ -12780,7 +12783,10 @@ mod tests {
         let report = super::validate_vault(&Vault::open(graph.path()).unwrap()).unwrap();
         for code in ["predicate_depth_capped", "relation_cycle"] {
             assert!(
-                report.diagnostics.iter().any(|diagnostic| diagnostic.code == code),
+                report
+                    .diagnostics
+                    .iter()
+                    .any(|diagnostic| diagnostic.code == code),
                 "missing {code}: {:?}",
                 report.diagnostics
             );
@@ -12802,15 +12808,27 @@ mod tests {
         fs::create_dir(dir.path().join("Charlie.md")).unwrap();
 
         let report = super::validate_vault(&vault).unwrap();
-        assert!(report.diagnostics.iter().any(|diagnostic| {
-            diagnostic.path == "Alpha.md" && diagnostic.code == "unreadable_file"
-        }), "missing file diagnostic: {:?}", report.diagnostics);
-        assert!(report.diagnostics.iter().any(|diagnostic| {
-            diagnostic.path == "Bravo.md" && diagnostic.code == "file_unavailable"
-        }), "evicted file diagnostic: {:?}", report.diagnostics);
-        assert!(report.diagnostics.iter().any(|diagnostic| {
-            diagnostic.path == "Charlie.md" && diagnostic.code == "unreadable_file"
-        }), "unreadable file diagnostic: {:?}", report.diagnostics);
+        assert!(
+            report.diagnostics.iter().any(|diagnostic| {
+                diagnostic.path == "Alpha.md" && diagnostic.code == "unreadable_file"
+            }),
+            "missing file diagnostic: {:?}",
+            report.diagnostics
+        );
+        assert!(
+            report.diagnostics.iter().any(|diagnostic| {
+                diagnostic.path == "Bravo.md" && diagnostic.code == "file_unavailable"
+            }),
+            "evicted file diagnostic: {:?}",
+            report.diagnostics
+        );
+        assert!(
+            report.diagnostics.iter().any(|diagnostic| {
+                diagnostic.path == "Charlie.md" && diagnostic.code == "unreadable_file"
+            }),
+            "unreadable file diagnostic: {:?}",
+            report.diagnostics
+        );
     }
 
     #[test]
@@ -12819,14 +12837,20 @@ mod tests {
         let report = super::validate_vault(&Vault::open(empty.path()).unwrap()).unwrap();
         assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
 
-        let dir = audit_vault(&[("資料/Δelta.md", "\u{feff}A neutral note with café and 🌱.\r\n")]);
+        let dir = audit_vault(&[(
+            "資料/Δelta.md",
+            "\u{feff}A neutral note with café and 🌱.\r\n",
+        )]);
         let path = dir.path().join("資料/Δelta.md");
         let before = fs::read(&path).unwrap();
         let vault = Vault::open(dir.path()).unwrap();
         let (left, right) = std::thread::scope(|scope| {
             let left = scope.spawn(|| super::validate_vault(&vault));
             let right = scope.spawn(|| super::validate_vault(&vault));
-            (left.join().unwrap().unwrap(), right.join().unwrap().unwrap())
+            (
+                left.join().unwrap().unwrap(),
+                right.join().unwrap().unwrap(),
+            )
         });
         assert_eq!(left, right);
         assert!(left.diagnostics.is_empty(), "{:?}", left.diagnostics);
