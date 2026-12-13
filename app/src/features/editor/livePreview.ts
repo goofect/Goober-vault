@@ -1026,6 +1026,8 @@ export function replaceRanges(current: DecorationSet, addition: DecorationSet, s
   return kept.update({ add: rangesOf(addition, length), sort: true });
 }
 
+// Full rebuilds replace all decorations in this inline layer's view.viewport (including CodeMirror's
+// margin), not the whole document.
 class LivePreviewPlugin {
     decorations: DecorationSet;
     atomicRanges: DecorationSet;

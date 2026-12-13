@@ -37,6 +37,30 @@ function hasRange(view: EditorView, from: number, to: number): boolean {
   return found;
 }
 
+function inlineDecorations(view: EditorView) {
+  const decorations: Array<{ from: number; to: number; value: unknown }> = [];
+  view.plugin(livePreviewPlugin)?.decorations.between(0, view.state.doc.length, (from, to, value) => {
+    decorations.push({ from, to, value });
+  });
+  return decorations;
+}
+
+function expectNoInlineDecorationsReused(
+  before: ReturnType<typeof inlineDecorations>,
+  after: ReturnType<typeof inlineDecorations>,
+) {
+  const previous = new Set(before.map(({ value }) => value));
+  expect(after.every(({ value }) => !previous.has(value))).toBe(true);
+}
+
+function expectInlineDecorationsRebuilt(
+  before: ReturnType<typeof inlineDecorations>,
+  after: ReturnType<typeof inlineDecorations>,
+) {
+  expect(after.map(({ from, to }) => [from, to])).toEqual(before.map(({ from, to }) => [from, to]));
+  expectNoInlineDecorationsReused(before, after);
+}
+
 describe("live preview views", () => {
   it("keeps line decorations steady during composition, then applies the pending selection", async () => {
     const source = "**bold**\nplain";
@@ -205,6 +229,24 @@ describe("live preview views", () => {
     }
   });
 
+  it("rebuilds every inline viewport decoration when the theme changes", () => {
+    const source = "#alpha\n\n#beta";
+    const theme = new Compartment();
+    const { view, parent } = makeView(source, {}, [theme.of(EditorView.theme({}))]);
+    try {
+      const before = inlineDecorations(view);
+      expect(before).toHaveLength(2);
+
+      view.dispatch({ effects: theme.reconfigure(EditorView.theme({ ".cm-content": { lineHeight: "2em" } })) });
+
+      const after = inlineDecorations(view);
+      expectInlineDecorationsRebuilt(before, after);
+    } finally {
+      view.destroy();
+      parent.remove();
+    }
+  });
+
   it("maps changed decorations through later transactions in one view update", () => {
     const source = ["entry", ...Array.from({ length: 80 }, (_, index) => `line ${index}`), "", "```view", "item", "```"].join("\n");
     const { view, parent } = makeView(source);
@@ -330,9 +372,12 @@ describe("live preview views", () => {
   });
 
   it("builds decorations for a newly loaded file", () => {
-    const loaded = "```view\nitem\n```";
-    const { view, parent } = makeView("plain entry");
+    const initial = "#alpha\n\n#beta";
+    const loaded = `${initial}\n\n\`\`\`view\nitem\n\`\`\``;
+    const { view, parent } = makeView(initial);
     try {
+      const beforeInline = inlineDecorations(view);
+      expect(beforeInline).toHaveLength(2);
       const widget = () => {
         let found: unknown;
         blockDecorations(view.state).between(0, view.state.doc.length, (_from, _to, deco) => {
@@ -354,6 +399,11 @@ describe("live preview views", () => {
       }));
 
       expect(widget()).toBeDefined();
+      const afterInline = inlineDecorations(view);
+      expect(afterInline.length).toBeGreaterThan(beforeInline.length);
+      const loadedInline = afterInline.filter(({ to }) => to <= initial.length);
+      expectInlineDecorationsRebuilt(beforeInline, loadedInline);
+      expectNoInlineDecorationsReused(beforeInline, afterInline);
     } finally {
       view.destroy();
       parent.remove();
