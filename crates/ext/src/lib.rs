@@ -399,9 +399,20 @@ fn parse_entrypoint_kind(entrypoint: RawEntrypoint) -> Result<Entrypoint, Extens
 fn validate_module_path(extension_dir: &Path, module: &str) -> Result<(), ExtensionDiagnostic> {
     let components = module_components(module).ok_or_else(bad_module_path)?;
     let extensions_dir = extension_dir.parent().ok_or_else(bad_module_path)?;
-    let extensions_metadata = fs::symlink_metadata(extensions_dir).map_err(|_| bad_module_path())?;
+    let extensions_metadata =
+        fs::symlink_metadata(extensions_dir).map_err(|_| bad_module_path())?;
     if extensions_metadata.file_type().is_symlink() || !extensions_metadata.is_dir() {
         return Err(bad_module_path());
+    }
+    if let Some(app_state_dir) = extensions_dir
+        .parent()
+        .filter(|path| path.file_name().and_then(|name| name.to_str()) == Some(".notes-app"))
+    {
+        let app_state_metadata =
+            fs::symlink_metadata(app_state_dir).map_err(|_| bad_module_path())?;
+        if app_state_metadata.file_type().is_symlink() || !app_state_metadata.is_dir() {
+            return Err(bad_module_path());
+        }
     }
     let root_metadata = fs::symlink_metadata(extension_dir).map_err(|_| bad_module_path())?;
     if root_metadata.file_type().is_symlink() || !root_metadata.is_dir() {
@@ -608,7 +619,7 @@ fn bad_module_path() -> ExtensionDiagnostic {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -659,7 +670,49 @@ mod tests {
         .into()
     }
 
-    fn module_cases() -> [&'static str; 6] {
+    fn runtime_cases() -> BTreeSet<&'static str> {
+        [
+            "wasi-import",
+            "unknown-import",
+            "missing-export",
+            "memory-above-cap",
+            "runaway-loop",
+            "read-without-capability",
+        ]
+        .into()
+    }
+
+    fn required_catalog_cases() -> BTreeMap<&'static str, &'static str> {
+        [
+            ("minimal", "ok"),
+            ("all-kinds", "ok"),
+            ("version-2", "extension.manifest_version"),
+            ("not-an-object", "extension.manifest_invalid"),
+            ("unknown-key", "extension.manifest_invalid"),
+            ("bad-id-pattern", "extension.manifest_invalid"),
+            ("duplicate-entrypoint-name", "extension.manifest_invalid"),
+            ("limit-above-default", "extension.manifest_invalid"),
+            ("id-differs-from-folder", "extension.id_mismatch"),
+            ("module-parent-path", "extension.bad_module_path"),
+            ("module-absolute", "extension.bad_module_path"),
+            ("module-not-wasm-name", "extension.bad_module_path"),
+            ("unknown-capability", "extension.unknown_capability"),
+            ("view-kind", "extension.unsupported_kind"),
+            (
+                "command-without-capability",
+                "extension.kind_without_capability",
+            ),
+            ("wasi-import", "extension.bad_module"),
+            ("unknown-import", "extension.bad_module"),
+            ("missing-export", "extension.bad_module"),
+            ("memory-above-cap", "extension.memory"),
+            ("runaway-loop", "extension.fuel"),
+            ("read-without-capability", "extension.capability_denied"),
+        ]
+        .into()
+    }
+
+    fn module_cases() -> [&'static str; 12] {
         [
             "minimal",
             "all-kinds",
@@ -667,6 +720,12 @@ mod tests {
             "view-kind",
             "command-without-capability",
             "example-ext",
+            "wasi-import",
+            "unknown-import",
+            "missing-export",
+            "memory-above-cap",
+            "runaway-loop",
+            "read-without-capability",
         ]
     }
 
@@ -712,11 +771,13 @@ mod tests {
     #[test]
     fn fixture_catalog_covers_manifest_cases_and_reports_the_expected_code() {
         let catalog = catalog();
+        let manifest_cases = manifest_only_cases();
+        let runtime_cases = runtime_cases();
         let catalog_cases = catalog
             .iter()
             .map(|fixture| fixture.case.as_str())
             .collect::<BTreeSet<_>>();
-        assert!(manifest_only_cases().is_subset(&catalog_cases));
+        assert!(manifest_cases.is_subset(&catalog_cases));
 
         let fixture_dirs = fs::read_dir(fixtures_dir())
             .expect("read extension fixtures")
@@ -750,6 +811,14 @@ mod tests {
                 fixture.case
             );
             let (_temp, extension_dir) = copy_case_to_temp(&fixture.case);
+            if runtime_cases.contains(fixture.case.as_str()) {
+                assert!(
+                    load_manifest(&extension_dir).is_ok(),
+                    "{} has an invalid manifest",
+                    fixture.case
+                );
+                continue;
+            }
             match load_manifest(&extension_dir) {
                 Ok(_) => assert_eq!(fixture.expect, "ok", "{}: {}", fixture.case, fixture.note),
                 Err(diagnostic) => assert_eq!(
@@ -762,6 +831,22 @@ mod tests {
     }
 
     #[test]
+    fn fixture_catalog_includes_all_roadmap_cases() {
+        let catalog = catalog()
+            .into_iter()
+            .map(|fixture| (fixture.case, fixture.expect))
+            .collect::<BTreeMap<_, _>>();
+
+        for (case, expect) in required_catalog_cases() {
+            assert_eq!(
+                catalog.get(case).map(String::as_str),
+                Some(expect),
+                "{case} is missing or has the wrong expectation"
+            );
+        }
+    }
+
+    #[test]
     fn module_fixtures_use_wat_sources_without_committed_binaries() {
         for case in module_cases() {
             let case_dir = fixtures_dir().join(case);
@@ -769,6 +854,9 @@ mod tests {
                 case_dir.join("module.wat").is_file(),
                 "{case} has no module.wat"
             );
+            let wat_source = fs::read_to_string(case_dir.join("module.wat"))
+                .expect("read fixture module source");
+            wat::parse_str(&wat_source).unwrap_or_else(|error| panic!("{case}: {error}"));
             assert!(
                 !case_dir.join("module.wasm").exists(),
                 "{case} commits a compiled module"
@@ -1092,6 +1180,30 @@ mod tests {
         symlink(&target_extensions, &vault_extensions).expect("symlink extensions folder");
 
         let diagnostic = load_manifest(&vault_extensions.join("item")).unwrap_err();
+        assert_eq!(diagnostic.code, "extension.bad_module_path");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_module_reached_through_a_symlinked_notes_app_directory_is_bad() {
+        use std::os::unix::fs::symlink;
+
+        let temp = tempdir().expect("create temporary vault");
+        let vault = temp.path().join("vault");
+        let vault_notes_app = vault.join(".notes-app");
+        let target_notes_app = temp.path().join("extension-storage");
+        let target_extension = target_notes_app.join("extensions/item");
+        fs::create_dir_all(&vault).expect("create vault folder");
+        fs::create_dir_all(&target_extension).expect("create extension folder");
+        fs::write(
+            target_extension.join("manifest.json"),
+            br#"{"manifest_version":1,"id":"item","name":"Item","version":"1","module":"module.wasm","capabilities":[],"entrypoints":[]}"#,
+        )
+        .expect("write manifest");
+        fs::write(target_extension.join("module.wasm"), []).expect("write module");
+        symlink(&target_notes_app, &vault_notes_app).expect("symlink app state folder");
+
+        let diagnostic = load_manifest(&vault_notes_app.join("extensions/item")).unwrap_err();
         assert_eq!(diagnostic.code, "extension.bad_module_path");
     }
 

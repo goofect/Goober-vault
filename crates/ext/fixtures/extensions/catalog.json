@@ -17,6 +17,12 @@
   { "case": "unknown-capability", "expect": "extension.unknown_capability", "note": "Only the closed capability list is accepted." },
   { "case": "view-kind", "expect": "extension.unsupported_kind", "note": "Custom view entrypoints are reserved." },
   { "case": "command-without-capability", "expect": "extension.kind_without_capability", "note": "Command entrypoints require their registration capability." },
+  { "case": "wasi-import", "expect": "extension.bad_module", "note": "WASI imports are rejected." },
+  { "case": "unknown-import", "expect": "extension.bad_module", "note": "Imports other than the host request are rejected." },
+  { "case": "missing-export", "expect": "extension.bad_module", "note": "Every declared entrypoint must have an export." },
+  { "case": "memory-above-cap", "expect": "extension.memory", "note": "A module cannot exceed its memory limit." },
+  { "case": "runaway-loop", "expect": "extension.fuel", "note": "An infinite loop is stopped by the fuel limit." },
+  { "case": "read-without-capability", "expect": "extension.capability_denied", "note": "Reading a note requires the read capability." },
   { "case": "bad-when", "expect": "extension.manifest_invalid", "note": "Command conditions use the host when grammar." },
   { "case": "example-ext", "expect": "ok", "note": "The Appendix B example manifest loads." }
 ]
