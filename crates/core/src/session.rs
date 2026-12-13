@@ -3031,11 +3031,7 @@ impl VaultSession {
             .map(|predicate| predicate.range.clone())
             .unwrap_or_default();
         let reader = self.shared.reader.lock().unwrap();
-        if range.is_empty() {
-            reader.suggest_links_for_note(current_note, field, query, limit)
-        } else {
-            reader.suggest_links_for_note_in_range(current_note, field, query, limit, &range)
-        }
+        reader.suggest_links_for_note_in_range(current_note, field, query, limit, &range)
     }
 
     pub fn anchors(&self, path: &str) -> Result<NoteAnchors> {

@@ -180,7 +180,34 @@ describe("PropertyInspector empty slots", () => {
     expect(applyMarkdownPatch).toHaveBeenCalledWith(
       target,
       "owner",
-      { kind: "add", value: "[[Alpha|Alpha alias]]" },
+      { kind: "add", value: "[[topic/Alpha|Alpha alias]]" },
+      revision,
+    );
+  });
+
+  it("writes a path when range filtering can hide a duplicate title", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      properties: [],
+      fields: [ownerLinkField()],
+    });
+    host.linkSuggestForProperty.mockResolvedValue([{
+      path: "topic/Alpha.md",
+      title: "Alpha",
+      alias: null,
+    }]);
+    await mount();
+
+    const picker = root.querySelector<HTMLInputElement>('[aria-label="owner"][role="combobox"]')!;
+    picker.focus();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    root.querySelector<HTMLButtonElement>('[role="option"]')!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(applyMarkdownPatch).toHaveBeenCalledWith(
+      target,
+      "owner",
+      { kind: "add", value: "[[topic/Alpha]]" },
       revision,
     );
   });
@@ -243,7 +270,7 @@ describe("PropertyInspector empty slots", () => {
     expect(applyMarkdownPatch).toHaveBeenCalledWith(
       target,
       "owner",
-      { kind: "add", value: "[[Alpha]]" },
+      { kind: "add", value: "[[topic/Alpha]]" },
       revision,
     );
     expect(picker.value).toBe("");

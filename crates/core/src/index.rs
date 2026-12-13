@@ -7359,8 +7359,8 @@ where
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Ranks completion candidates against a note's declared link-field policy. Existing
-    /// Markdown link resolution is intentionally untouched; this only changes suggestions.
+    /// Ranks candidates against a note's declared link-field policy when no range is supplied.
+    /// Range-filtered candidates retain ordinary `[[` completion order.
     pub fn suggest_links_for_note(
         &self,
         current_note: &str,
@@ -7371,8 +7371,7 @@ where
         self.suggest_links_for_note_filtered(current_note, field, query, limit, &[])
     }
 
-    /// Ranks completion candidates for a link field and, when supplied, keeps only notes
-    /// matching one of the predicate's declared range schemas.
+    /// Keeps notes matching the predicate's declared range in ordinary `[[` completion order.
     pub fn suggest_links_for_note_in_range(
         &self,
         current_note: &str,
@@ -7381,7 +7380,11 @@ where
         limit: usize,
         range: &[String],
     ) -> Result<Vec<LinkSuggestion>> {
-        self.suggest_links_for_note_filtered(current_note, field, query, limit, range)
+        if range.is_empty() {
+            self.suggest_links(query, limit)
+        } else {
+            self.suggest_links_for_note_filtered(current_note, field, query, limit, range)
+        }
     }
 
     fn suggest_links_for_note_filtered(
@@ -7453,6 +7456,11 @@ where
         } else {
             policy_terms.join(" AND ")
         };
+        let policy_order = if range.is_empty() {
+            format!("CASE WHEN ({policy_match}) THEN 1 ELSE 0 END DESC,")
+        } else {
+            String::new()
+        };
         let range_filter = if range.is_empty() {
             String::new()
         } else {
@@ -7485,7 +7493,7 @@ where
              JOIN files candidate ON candidate.path=suggestions.path
              JOIN files current ON current.path=?3
              {range_filter}
-             ORDER BY CASE WHEN ({policy_match}) THEN 1 ELSE 0 END DESC,
+             ORDER BY {policy_order}
                       suggestions.key LIKE ?2 ESCAPE '\\' DESC,
                       length(suggestions.key),suggestions.key,suggestions.path
              LIMIT ?{limit_position}"
@@ -10472,7 +10480,7 @@ mod tests {
     }
 
     #[test]
-    fn link_suggestions_apply_predicate_range_before_the_result_limit() {
+    fn range_filtered_link_suggestions_keep_completion_order_before_the_limit() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
         fs::write(
@@ -10502,16 +10510,22 @@ mod tests {
             "---\nfixture_class: current\nattribute_a: local\n---\n",
         )
         .unwrap();
+        fs::create_dir_all(dir.path().join("0")).unwrap();
         fs::create_dir_all(dir.path().join("A")).unwrap();
         fs::create_dir_all(dir.path().join("M")).unwrap();
         fs::write(
-            dir.path().join("A/Alpha.md"),
-            "---\nfixture_class: other\nattribute_a: local\n---\n",
+            dir.path().join("0/Alpha.md"),
+            "---\nfixture_class: other\nattribute_a: different\n---\n",
         )
         .unwrap();
         fs::write(
-            dir.path().join("M/Alpha.md"),
+            dir.path().join("A/Alpha.md"),
             "---\nfixture_class: target\nattribute_a: different\n---\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("M/Alpha Beta.md"),
+            "---\nfixture_class: target\nattribute_a: local\n---\n",
         )
         .unwrap();
 
@@ -10525,14 +10539,36 @@ mod tests {
                 .suggest_links_for_note("Current.md", "link_field", "alpha", 1)
                 .unwrap()[0]
                 .path,
-            "A/Alpha.md"
+            "M/Alpha Beta.md"
         );
+        let completion = reader.suggest_links("alpha", 10).unwrap();
+        assert_eq!(
+            completion.iter().filter(|item| item.title == "Alpha").count(),
+            2
+        );
+        let completion_order = completion
+            .iter()
+            .map(|item| item.path.clone())
+            .collect::<Vec<_>>();
+        let in_range_completion_order = completion
+            .into_iter()
+            .filter(|item| item.path == "A/Alpha.md" || item.path == "M/Alpha Beta.md")
+            .map(|item| item.path)
+            .collect::<Vec<_>>();
+        assert_eq!(in_range_completion_order, ["A/Alpha.md", "M/Alpha Beta.md"]);
+        let unfiltered = reader
+            .suggest_links_for_note_in_range("Current.md", "link_field", "alpha", 10, &[])
+            .unwrap()
+            .into_iter()
+            .map(|item| item.path)
+            .collect::<Vec<_>>();
+        assert_eq!(unfiltered, completion_order);
         let in_range = reader
             .suggest_links_for_note_in_range(
                 "Current.md",
                 "link_field",
                 "alpha",
-                1,
+                2,
                 &["fixture_target".into()],
             )
             .unwrap();
@@ -10541,7 +10577,7 @@ mod tests {
                 .iter()
                 .map(|item| item.path.as_str())
                 .collect::<Vec<_>>(),
-            ["M/Alpha.md"]
+            in_range_completion_order
         );
     }
 

@@ -156,7 +156,7 @@ function NoteLinkPicker(props: NoteLinkPickerProps) {
 
   function wikilink(suggestion: LinkSuggestion, matches: LinkSuggestion[]): string {
     const sameTitle = matches.filter((match) => match.title.toLocaleLowerCase() === suggestion.title.toLocaleLowerCase()).length;
-    const name = sameTitle > 1 ? suggestion.path.replace(/\.md$/i, "") : suggestion.title;
+    const name = props.openOnEmpty || sameTitle > 1 ? suggestion.path.replace(/\.md$/i, "") : suggestion.title;
     return `[[${name}${suggestion.alias ? `|${suggestion.alias}` : ""}]]`;
   }
 
