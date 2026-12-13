@@ -694,7 +694,11 @@ mod tests {
     #[test]
     fn accepts_the_long_ids_the_layout_loader_generates() {
         // `<layout-id>:<tree-path>:<kind>` for a panel nested near the depth limit.
-        let id = format!("{}:/root{}:diagnostics", "l".repeat(200), "/children/0".repeat(32));
+        let id = format!(
+            "{}:/root{}:diagnostics",
+            "l".repeat(200),
+            "/children/0".repeat(32)
+        );
         let mut value = WorkspaceState::default();
         value.panel_views.insert(
             "l".repeat(200),
