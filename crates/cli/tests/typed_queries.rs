@@ -120,6 +120,45 @@ fn typed_query_cli_filters_orders_and_supports_parallel_read_only_formats() {
     assert_eq!(rows[0]["note"], "Alpha.md");
     assert_eq!(rows[1]["note"], "Zulu.md");
     assert!(rows.iter().all(|row| row["properties"].is_array()));
+    assert_eq!(
+        rows[0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>(),
+        vec![
+            "block_id",
+            "entity_id",
+            "formulas",
+            "kind",
+            "modified",
+            "note",
+            "properties"
+        ]
+    );
+    assert_eq!(
+        rows[0]["properties"][0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>(),
+        vec![
+            "axis",
+            "conflicted",
+            "diagnostics",
+            "inheritance_depth",
+            "key",
+            "origin",
+            "source",
+            "source_block_id",
+            "value",
+            "value_type"
+        ]
+    );
+    assert_eq!(rows[0]["properties"][0]["key"], "status");
+    assert_eq!(rows[0]["properties"][0]["value"], "active");
 
     let parallel_a = {
         let vault = vault_path.clone();
@@ -167,4 +206,28 @@ fn bad_arguments_exit_1_and_help_exits_0() {
     assert_eq!(run("no-such-command").status.code(), Some(1));
     assert_eq!(run("--help").status.code(), Some(0));
     assert_eq!(run("--version").status.code(), Some(0));
+}
+
+#[test]
+fn runtime_invalid_input_exits_1_not_conflict_code_2() {
+    let temp = TestDirectory::new();
+    let vault_path = temp.path().join("vault");
+    let index_path = temp.path().join("index.sqlite");
+    let request_path = temp.path().join("request.json");
+    fs::create_dir_all(&vault_path).unwrap();
+    fs::write(vault_path.join("Alpha.md"), "A neutral entry.\n").unwrap();
+
+    let vault = Vault::open(&vault_path).unwrap();
+    let (mut index, _) = Index::open(&index_path).unwrap();
+    index.sync(&vault).unwrap();
+    drop(index);
+
+    fs::write(&request_path, "not JSON").unwrap();
+    let output = invoke_query(&vault_path, &index_path, &request_path, true);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "invalid query input must be exit 1; stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
