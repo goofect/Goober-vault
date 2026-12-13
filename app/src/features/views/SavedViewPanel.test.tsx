@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { render } from "solid-js/web";
-import { createSignal } from "solid-js";
+import { createMemo, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PanelViewState, QueryRow, SavedViewDocument, SavedViewEdge, SavedViewResult, SavedViewSpec } from "../../host";
 
 const hostMock = vi.hoisted(() => ({
   savedViewRead: vi.fn(),
-  savedViewRun: vi.fn(),
+  layoutPanelViewRun: vi.fn(),
   noteIdentityPath: vi.fn(),
   savedViewSave: vi.fn(),
   savedViewWriteBack: vi.fn(),
@@ -18,6 +18,19 @@ vi.mock("../../host", () => ({
 }));
 import { SavedViewPanel } from "./SavedViewPanel";
 import { setState } from "../../state/vault";
+
+type TestPanelProps = Omit<Parameters<typeof SavedViewPanel>[0], "layoutId" | "panelId">;
+
+function TestSavedViewPanel(props: TestPanelProps) {
+  const panelId = createMemo(() => {
+    const source = props.source;
+    return source && typeof source === "object" && !Array.isArray(source)
+      && typeof (source as Record<string, unknown>).view === "string"
+      ? (source as Record<string, string>).view
+      : "item-panel";
+  });
+  return <SavedViewPanel {...props} layoutId="main" panelId={panelId()} />;
+}
 
 const makeView = (id: string, kind: SavedViewSpec["kind"] = "table"): SavedViewSpec => ({
   id,
@@ -99,7 +112,7 @@ beforeEach(() => {
   setState({ vaultKey: "Alpha", current: null, readOnly: false });
   hostMock.noteIdentityPath.mockResolvedValue(null);
   hostMock.savedViewRead.mockImplementation(async (id: string) => documentFor(id));
-  hostMock.savedViewRun.mockImplementation(async (request: { id: string }) => resultFor(request.id, [row("entry.md")]));
+  hostMock.layoutPanelViewRun.mockImplementation(async (request: { panel_id: string }) => resultFor(request.panel_id, [row("entry.md")]));
 });
 
 afterEach(() => {
@@ -115,12 +128,13 @@ afterEach(() => {
 
 describe("SavedViewPanel", () => {
   it("loads the saved view by ID and renders its first table page read-only", async () => {
-    dispose = render(() => <SavedViewPanel source={{ view: "Alpha" }} followFocus={false} />, root);
+    dispose = render(() => <TestSavedViewPanel source={{ view: "Alpha" }} followFocus={false} />, root);
     await settle();
 
     expect(hostMock.savedViewRead).toHaveBeenCalledWith("Alpha");
-    expect(hostMock.savedViewRun).toHaveBeenCalledWith({
-      id: "Alpha",
+    expect(hostMock.layoutPanelViewRun).toHaveBeenCalledWith({
+      layout_id: "main",
+      panel_id: "Alpha",
       focused_note: null,
       cursor: null,
       page_size: 100,
@@ -134,14 +148,15 @@ describe("SavedViewPanel", () => {
 
   it("uses the same typed rows in the declared list renderer", async () => {
     hostMock.savedViewRead.mockResolvedValueOnce(documentFor("Bravo", "list"));
-    hostMock.savedViewRun.mockResolvedValueOnce(resultFor("Bravo", [row("item.md")]));
-    dispose = render(() => <SavedViewPanel source={{ view: "Bravo" }} followFocus={false} />, root);
+    hostMock.layoutPanelViewRun.mockResolvedValueOnce(resultFor("Bravo", [row("item.md")]));
+    dispose = render(() => <TestSavedViewPanel source={{ view: "Bravo" }} followFocus={false} />, root);
     await settle();
 
     expect(root.querySelector("[role='listbox']")?.getAttribute("aria-label")).toBe("View Bravo");
     expect(root.querySelector("[role='option']")?.getAttribute("aria-label")).toContain("item.md");
-    expect(hostMock.savedViewRun).toHaveBeenCalledWith({
-      id: "Bravo",
+    expect(hostMock.layoutPanelViewRun).toHaveBeenCalledWith({
+      layout_id: "main",
+      panel_id: "Bravo",
       focused_note: null,
       cursor: null,
       page_size: 100,
@@ -151,16 +166,17 @@ describe("SavedViewPanel", () => {
   it("renders a focused tree in a follows-focus panel and adds edges as pages load", async () => {
     setState("current", "entry.md");
     hostMock.savedViewRead.mockResolvedValueOnce(documentFor("Bravo", "tree"));
-    hostMock.savedViewRun
+    hostMock.layoutPanelViewRun
       .mockResolvedValueOnce(resultFor("Bravo", [row("entry.md"), row("item.md")], "next", [edge("entry.md", "item.md")]))
       .mockResolvedValueOnce(resultFor("Bravo", [row("group.md")], null, [edge("item.md", "group.md")]));
-    dispose = render(() => <SavedViewPanel source={{ view: "Bravo" }} followFocus={true} />, root);
+    dispose = render(() => <TestSavedViewPanel source={{ view: "Bravo" }} followFocus={true} />, root);
     await settle();
 
     expect(root.querySelector("[role='tree']")?.getAttribute("aria-label")).toBe("View Bravo");
     expect(root.querySelectorAll("[role='treeitem']")).toHaveLength(2);
-    expect(hostMock.savedViewRun).toHaveBeenCalledWith({
-      id: "Bravo",
+    expect(hostMock.layoutPanelViewRun).toHaveBeenCalledWith({
+      layout_id: "main",
+      panel_id: "Bravo",
       focused_note: "entry.md",
       cursor: null,
       page_size: 100,
@@ -172,59 +188,55 @@ describe("SavedViewPanel", () => {
     expect(root.textContent).toContain("group");
   });
 
-  it("runs an in-memory list source through the saved-view renderer with explicit defaults", async () => {
-    hostMock.savedViewRun.mockResolvedValueOnce(
-      resultFor("panel", [row("entry.md")], null, [], [{ field: { file: "name" } }]),
+  it("runs an in-memory list source through its layout panel ID", async () => {
+    hostMock.layoutPanelViewRun.mockResolvedValueOnce(
+      resultFor("item-panel", [row("entry.md")], null, [], [{ file: "name" }]),
     );
     dispose = render(() => (
-      <SavedViewPanel kind="list" name="Entries" source={{ folder: "/" }} followFocus={false} />
+      <TestSavedViewPanel kind="list" name="Entries" source={{ folder: "/" }} followFocus={false} />
     ), root);
     await settle();
 
     expect(hostMock.savedViewRead).not.toHaveBeenCalled();
-    expect(hostMock.savedViewRun).toHaveBeenCalledWith({
-      id: "panel",
+    expect(hostMock.layoutPanelViewRun).toHaveBeenCalledWith({
+      layout_id: "main",
+      panel_id: "item-panel",
       focused_note: null,
       cursor: null,
       page_size: 100,
-      view: {
-        id: "panel",
-        name: "Entries",
-        kind: "list",
-        source: {
-          scope: "notes",
-          schema: null,
-          folder: "/",
-          tag: null,
-          links_to: null,
-          links_from: null,
-          where: null,
-        },
-        fields: [],
-        sort: [],
-        group_by: null,
-        column_field: null,
-        tree: null,
-        edge_predicates: [],
-        rules: [],
-        on_drop: null,
-        on_connect: null,
-      },
     });
     expect(root.querySelector("[role='listbox']")?.getAttribute("aria-label")).toBe("Entries");
     expect(root.querySelector("[role='option']")?.textContent).toContain("entry");
     expect(root.querySelector("[role='option']")?.textContent).toContain("entry.md");
   });
 
+  it("does not send a layout expression with the panel query", async () => {
+    const expression = 'property("status") == "ready"';
+    dispose = render(() => (
+      <TestSavedViewPanel kind="list" name="Entries" source={{ expression }} followFocus={false} />
+    ), root);
+    await settle();
+
+    const request = hostMock.layoutPanelViewRun.mock.calls[0][0];
+    expect(request).toEqual({
+      layout_id: "main",
+      panel_id: "item-panel",
+      focused_note: null,
+      cursor: null,
+      page_size: 100,
+    });
+    expect(JSON.stringify(request)).not.toContain(expression);
+  });
+
   it("edits local columns and sorting, then saves an explicit view", async () => {
     const defaultFields: SavedViewResult["default_fields"] = [{ file: "name" }, { file: "path" }, { file: "modified" }, "status"];
-    hostMock.savedViewRun.mockImplementation(async (request: { id: string; view?: SavedViewSpec }) =>
+    hostMock.layoutPanelViewRun.mockImplementation(async (request: { panel_id: string; overrides?: { fields: SavedViewResult["fields"] } }) =>
       resultFor(
-        request.id,
+        request.panel_id,
         [row("item.md")],
         null,
         [],
-        request.view?.fields.length ? request.view.fields : [...defaultFields],
+        request.overrides?.fields.length ? request.overrides.fields : [...defaultFields],
         ["status", "group"],
         defaultFields,
       ));
@@ -234,7 +246,7 @@ describe("SavedViewPanel", () => {
     }));
     const onPanelPreferencesChange = vi.fn();
     dispose = render(() => (
-      <SavedViewPanel
+      <TestSavedViewPanel
         kind="table"
         name="Entries"
         source={{ folder: "/" }}
@@ -278,11 +290,11 @@ describe("SavedViewPanel", () => {
   });
 
   it("sends only column and sort changes for a saved view, and reset reads the view again", async () => {
-    hostMock.savedViewRun.mockImplementation(async (request: { id: string; overrides?: { fields: SavedViewResult["fields"] } }) =>
-      resultFor(request.id, [row("item.md")], null, [], request.overrides?.fields ?? ["status"], ["group"], ["status"]));
+    hostMock.layoutPanelViewRun.mockImplementation(async (request: { panel_id: string; overrides?: { fields: SavedViewResult["fields"] } }) =>
+      resultFor(request.panel_id, [row("item.md")], null, [], request.overrides?.fields ?? ["status"], ["group"], ["status"]));
     const onPanelPreferencesChange = vi.fn();
     dispose = render(() => (
-      <SavedViewPanel
+      <TestSavedViewPanel
         source={{ view: "Alpha" }}
         followFocus={false}
         getPanelPreferences={() => ({ fields: [{ file: "name" }, "group"], sort: [] })}
@@ -291,28 +303,28 @@ describe("SavedViewPanel", () => {
     ), root);
     await settle();
 
-    const request = { id: "Alpha", focused_note: null, cursor: null, page_size: 100 };
-    expect(hostMock.savedViewRun).toHaveBeenLastCalledWith({
+    const request = { layout_id: "main", panel_id: "Alpha", focused_note: null, cursor: null, page_size: 100 };
+    expect(hostMock.layoutPanelViewRun).toHaveBeenLastCalledWith({
       ...request,
       overrides: { fields: [{ file: "name" }, "group"], sort: [] },
     });
     [...root.querySelectorAll<HTMLButtonElement>("button")]
       .find((button) => button.textContent === "Reset columns")!.click();
     await settle();
-    expect(hostMock.savedViewRun).toHaveBeenLastCalledWith(request);
+    expect(hostMock.layoutPanelViewRun).toHaveBeenLastCalledWith(request);
     expect(onPanelPreferencesChange).toHaveBeenLastCalledWith(null);
   });
 
   it("runs again after an index pass, keeping the panel on screen", async () => {
-    dispose = render(() => <SavedViewPanel source={{ view: "Alpha" }} followFocus={false} />, root);
+    dispose = render(() => <TestSavedViewPanel source={{ view: "Alpha" }} followFocus={false} />, root);
     await settle();
-    hostMock.savedViewRun.mockResolvedValue(resultFor("Alpha", [row("item.md")]));
+    hostMock.layoutPanelViewRun.mockResolvedValue(resultFor("Alpha", [row("item.md")]));
 
     setState("indexVersion", (version) => version + 1);
     expect(root.textContent).not.toContain("Loading view");
     await settle();
 
-    expect(hostMock.savedViewRun).toHaveBeenCalledTimes(2);
+    expect(hostMock.layoutPanelViewRun).toHaveBeenCalledTimes(2);
     expect(root.querySelector(".query-table-cell[title='item.md']")).not.toBeNull();
   });
 
@@ -322,12 +334,12 @@ describe("SavedViewPanel", () => {
       fields: [...defaultFields, "group"],
       sort: [{ field: "group", dir: "desc" }],
     });
-    hostMock.savedViewRun.mockImplementation(async (request: { id: string; view?: SavedViewSpec }) => resultFor(
-      request.id,
+    hostMock.layoutPanelViewRun.mockImplementation(async (request: { panel_id: string; overrides?: { fields: SavedViewResult["fields"] } }) => resultFor(
+      request.panel_id,
       [row("item.md")],
       null,
       [],
-      request.view?.fields.length ? request.view.fields : [...defaultFields],
+      request.overrides?.fields.length ? request.overrides.fields : [...defaultFields],
       ["status", "group"],
       defaultFields,
     ));
@@ -335,7 +347,7 @@ describe("SavedViewPanel", () => {
       setPanelPreferences(value);
     });
     dispose = render(() => (
-      <SavedViewPanel
+      <TestSavedViewPanel
         kind="table"
         name="Entries"
         source={{ folder: "/" }}
@@ -346,8 +358,10 @@ describe("SavedViewPanel", () => {
     ), root);
     await settle();
 
-    expect(hostMock.savedViewRun).toHaveBeenCalledWith(expect.objectContaining({
-      view: expect.objectContaining({ fields: panelPreferences()?.fields, sort: panelPreferences()?.sort }),
+    expect(hostMock.layoutPanelViewRun).toHaveBeenCalledWith(expect.objectContaining({
+      layout_id: "main",
+      panel_id: "item-panel",
+      overrides: { fields: panelPreferences()?.fields, sort: panelPreferences()?.sort },
     }));
     const groupCheckbox = [...root.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
       .find((input) => input.parentElement?.textContent?.trim() === "group")!;
@@ -358,28 +372,30 @@ describe("SavedViewPanel", () => {
     await settle();
 
     expect(onPanelPreferencesChange).toHaveBeenLastCalledWith(null);
-    expect(hostMock.savedViewRun.mock.calls.at(-1)?.[0]).toMatchObject({
-      view: {
-        fields: defaultFields,
-        sort: [{ field: { file: "name" }, dir: "asc" }, { field: { file: "path" }, dir: "asc" }],
-      },
+    expect(root.querySelector<HTMLSelectElement>('[aria-label="Sort rows by"]')?.value).toBe("file:name");
+    expect(hostMock.layoutPanelViewRun.mock.calls.at(-1)?.[0]).toEqual({
+      layout_id: "main",
+      panel_id: "item-panel",
+      focused_note: null,
+      cursor: null,
+      page_size: 100,
     });
   });
 
   it("applies restored preferences when workspace state arrives after the panel", async () => {
     const defaultFields: SavedViewResult["default_fields"] = [{ file: "name" }, { file: "path" }, { file: "modified" }, "status"];
     const [panelPreferences, setPanelPreferences] = createSignal<Pick<PanelViewState, "fields" | "sort"> | null>(null);
-    hostMock.savedViewRun.mockImplementation(async (request: { id: string; view?: SavedViewSpec }) => resultFor(
-      request.id,
+    hostMock.layoutPanelViewRun.mockImplementation(async (request: { panel_id: string; overrides?: { fields: SavedViewResult["fields"] } }) => resultFor(
+      request.panel_id,
       [row("item.md")],
       null,
       [],
-      request.view?.fields.length ? request.view.fields : defaultFields,
+      request.overrides?.fields.length ? request.overrides.fields : defaultFields,
       ["status", "group"],
       defaultFields,
     ));
     dispose = render(() => (
-      <SavedViewPanel
+      <TestSavedViewPanel
         kind="table"
         name="Entries"
         source={{ folder: "/" }}
@@ -388,7 +404,7 @@ describe("SavedViewPanel", () => {
       />
     ), root);
     await settle();
-    expect(hostMock.savedViewRun).toHaveBeenCalledTimes(1);
+    expect(hostMock.layoutPanelViewRun).toHaveBeenCalledTimes(1);
 
     setPanelPreferences({
       fields: [...defaultFields, "group"],
@@ -396,9 +412,11 @@ describe("SavedViewPanel", () => {
     });
     await settle();
 
-    expect(hostMock.savedViewRun).toHaveBeenCalledTimes(2);
-    expect(hostMock.savedViewRun.mock.calls[1]?.[0]).toMatchObject({
-      view: {
+    expect(hostMock.layoutPanelViewRun).toHaveBeenCalledTimes(2);
+    expect(hostMock.layoutPanelViewRun.mock.calls[1]?.[0]).toMatchObject({
+      layout_id: "main",
+      panel_id: "item-panel",
+      overrides: {
         fields: [...defaultFields, "group"],
         sort: [{ field: "group", dir: "desc" }],
       },
@@ -420,8 +438,8 @@ describe("SavedViewPanel", () => {
     const onPanelPreferencesChange = vi.fn((value: Pick<PanelViewState, "fields" | "sort"> | null) => {
       setPanelPreferences(value);
     });
-    hostMock.savedViewRun.mockResolvedValueOnce(resultFor(
-      "panel",
+    hostMock.layoutPanelViewRun.mockResolvedValueOnce(resultFor(
+      "item-panel",
       [row("item.md")],
       null,
       [],
@@ -430,7 +448,7 @@ describe("SavedViewPanel", () => {
       defaultFields,
     ));
     dispose = render(() => (
-      <SavedViewPanel
+      <TestSavedViewPanel
         kind="table"
         name="Entries"
         source={{ folder: "/" }}
@@ -448,19 +466,20 @@ describe("SavedViewPanel", () => {
 
     expect(onPanelPreferencesChange).toHaveBeenLastCalledWith(null);
     expect(panelPreferences()).toBeNull();
-    expect(hostMock.savedViewRun).toHaveBeenCalledTimes(1);
+    expect(hostMock.layoutPanelViewRun).toHaveBeenCalledTimes(1);
   });
 
   it("uses the focused note for a focused source", async () => {
     setState("current", "entry.md");
     dispose = render(() => (
-      <SavedViewPanel kind="table" name="Entries" source={{ focus: true }} followFocus={true} />
+      <TestSavedViewPanel kind="table" name="Entries" source={{ focus: true }} followFocus={true} />
     ), root);
     await settle();
 
-    expect(hostMock.savedViewRun).toHaveBeenCalledWith(expect.objectContaining({
+    expect(hostMock.layoutPanelViewRun).toHaveBeenCalledWith(expect.objectContaining({
+      layout_id: "main",
+      panel_id: "item-panel",
       focused_note: "entry.md",
-      view: expect.objectContaining({ kind: "table", source: "focus" }),
     }));
   });
 
@@ -468,11 +487,11 @@ describe("SavedViewPanel", () => {
     setState("current", "entry.md");
     hostMock.savedViewRead.mockResolvedValueOnce(documentFor("Alpha", "tree"));
     dispose = render(() => (
-      <SavedViewPanel source={{ view: "Alpha" }} followFocus={true} />
+      <TestSavedViewPanel source={{ view: "Alpha" }} followFocus={true} />
     ), root);
     await settle();
 
-    expect(hostMock.savedViewRun).toHaveBeenCalledWith(expect.objectContaining({
+    expect(hostMock.layoutPanelViewRun).toHaveBeenCalledWith(expect.objectContaining({
       focused_note: "entry.md",
     }));
     expect(root.querySelector("[role='tree']")).not.toBeNull();
@@ -480,37 +499,39 @@ describe("SavedViewPanel", () => {
 
   it("requires a focused note in a follows-focus panel for tree views", async () => {
     hostMock.savedViewRead.mockResolvedValueOnce(documentFor("Alpha", "tree"));
-    dispose = render(() => <SavedViewPanel source={{ view: "Alpha" }} followFocus={true} />, root);
+    dispose = render(() => <TestSavedViewPanel source={{ view: "Alpha" }} followFocus={true} />, root);
     await settle();
 
     expect(root.textContent).toContain("This tree view needs a reference note.");
-    expect(hostMock.savedViewRun).not.toHaveBeenCalled();
+    expect(hostMock.layoutPanelViewRun).not.toHaveBeenCalled();
 
     dispose?.();
     setState("current", "entry.md");
     hostMock.savedViewRead.mockResolvedValueOnce(documentFor("Bravo", "tree"));
-    dispose = render(() => <SavedViewPanel source={{ view: "Bravo" }} followFocus={false} />, root);
+    dispose = render(() => <TestSavedViewPanel source={{ view: "Bravo" }} followFocus={false} />, root);
     await settle();
 
     expect(root.textContent).toContain("This tree view needs a reference note.");
-    expect(hostMock.savedViewRun).not.toHaveBeenCalled();
+    expect(hostMock.layoutPanelViewRun).not.toHaveBeenCalled();
   });
 
   it("uses the focused note for a follow-focus view and reloads when focus changes", async () => {
     setState("current", "entry.md");
-    dispose = render(() => <SavedViewPanel source={{ view: "Alpha" }} followFocus={true} />, root);
+    dispose = render(() => <TestSavedViewPanel source={{ view: "Alpha" }} followFocus={true} />, root);
     await settle();
     setState("current", "item.md");
     await settle();
 
-    expect(hostMock.savedViewRun).toHaveBeenNthCalledWith(1, {
-      id: "Alpha",
+    expect(hostMock.layoutPanelViewRun).toHaveBeenNthCalledWith(1, {
+      layout_id: "main",
+      panel_id: "Alpha",
       focused_note: "entry.md",
       cursor: null,
       page_size: 100,
     });
-    expect(hostMock.savedViewRun).toHaveBeenNthCalledWith(2, {
-      id: "Alpha",
+    expect(hostMock.layoutPanelViewRun).toHaveBeenNthCalledWith(2, {
+      layout_id: "main",
+      panel_id: "Alpha",
       focused_note: "item.md",
       cursor: null,
       page_size: 100,
@@ -523,11 +544,11 @@ describe("SavedViewPanel", () => {
       view: { ...makeView("Alpha"), source: "focus" as const },
     };
     hostMock.savedViewRead.mockResolvedValueOnce(focusedView);
-    dispose = render(() => <SavedViewPanel source={{ view: "Alpha" }} followFocus={false} />, root);
+    dispose = render(() => <TestSavedViewPanel source={{ view: "Alpha" }} followFocus={false} />, root);
     await settle();
 
     expect(root.textContent).toContain("This saved view needs a reference note.");
-    expect(hostMock.savedViewRun).not.toHaveBeenCalled();
+    expect(hostMock.layoutPanelViewRun).not.toHaveBeenCalled();
 
     dispose?.();
     setState("current", "entry.md");
@@ -535,11 +556,12 @@ describe("SavedViewPanel", () => {
       ...documentFor("Bravo"),
       view: { ...makeView("Bravo"), source: "focus" as const },
     });
-    dispose = render(() => <SavedViewPanel source={{ view: "Bravo" }} followFocus={true} />, root);
+    dispose = render(() => <TestSavedViewPanel source={{ view: "Bravo" }} followFocus={true} />, root);
     await settle();
 
-    expect(hostMock.savedViewRun).toHaveBeenCalledWith({
-      id: "Bravo",
+    expect(hostMock.layoutPanelViewRun).toHaveBeenCalledWith({
+      layout_id: "main",
+      panel_id: "Bravo",
       focused_note: "entry.md",
       cursor: null,
       page_size: 100,
@@ -547,10 +569,10 @@ describe("SavedViewPanel", () => {
   });
 
   it("appends pages and keeps the next-page control available until exhausted", async () => {
-    hostMock.savedViewRun
+    hostMock.layoutPanelViewRun
       .mockResolvedValueOnce(resultFor("Alpha", [row("entry.md")], "next"))
       .mockResolvedValueOnce(resultFor("Alpha", [row("item.md")], null));
-    dispose = render(() => <SavedViewPanel source={{ view: "Alpha" }} followFocus={false} />, root);
+    dispose = render(() => <TestSavedViewPanel source={{ view: "Alpha" }} followFocus={false} />, root);
     await settle();
 
     const loadMore = root.querySelector<HTMLButtonElement>(".saved-view-load-more");
@@ -558,8 +580,9 @@ describe("SavedViewPanel", () => {
     loadMore?.click();
     await settle();
 
-    expect(hostMock.savedViewRun).toHaveBeenNthCalledWith(2, {
-      id: "Alpha",
+    expect(hostMock.layoutPanelViewRun).toHaveBeenNthCalledWith(2, {
+      layout_id: "main",
+      panel_id: "Alpha",
       focused_note: null,
       cursor: "next",
       page_size: 100,
@@ -571,21 +594,21 @@ describe("SavedViewPanel", () => {
 
   it("shows missing, unsupported, and invalid focused-source states without writing", async () => {
     hostMock.savedViewRead.mockRejectedValueOnce(new Error("view is missing"));
-    dispose = render(() => <SavedViewPanel source={{ view: "Alpha" }} followFocus={false} />, root);
+    dispose = render(() => <TestSavedViewPanel source={{ view: "Alpha" }} followFocus={false} />, root);
     await settle();
     expect(root.textContent).toContain("View could not be loaded: view is missing");
-    expect(hostMock.savedViewRun).not.toHaveBeenCalled();
+    expect(hostMock.layoutPanelViewRun).not.toHaveBeenCalled();
 
     dispose?.();
     hostMock.savedViewRead.mockResolvedValueOnce(documentFor("Bravo", "board"));
-    dispose = render(() => <SavedViewPanel source={{ view: "Bravo" }} followFocus={false} />, root);
+    dispose = render(() => <TestSavedViewPanel source={{ view: "Bravo" }} followFocus={false} />, root);
     await settle();
     expect(root.textContent).toContain("The board view renderer is not available yet.");
     expect(root.querySelector(".saved-view-panel-host")?.getAttribute("data-view-kind")).toBe("board");
-    expect(hostMock.savedViewRun).not.toHaveBeenCalled();
+    expect(hostMock.layoutPanelViewRun).not.toHaveBeenCalled();
 
     dispose?.();
-    dispose = render(() => <SavedViewPanel source={{ focus: true }} followFocus={false} />, root);
+    dispose = render(() => <TestSavedViewPanel source={{ focus: true }} followFocus={false} />, root);
     await settle();
     expect(root.textContent).toContain("This source needs a reference note.");
     expect(hostMock.savedViewRead).toHaveBeenCalledTimes(2);
@@ -596,18 +619,19 @@ describe("SavedViewPanel", () => {
     hostMock.savedViewRead
       .mockImplementationOnce(() => new Promise((resolve) => { finishFirst = resolve; }))
       .mockResolvedValueOnce(documentFor("Bravo"));
-    hostMock.savedViewRun.mockImplementation(async (request: { id: string }) => resultFor(request.id, [row("item.md")]));
+    hostMock.layoutPanelViewRun.mockImplementation(async (request: { panel_id: string }) => resultFor(request.panel_id, [row("item.md")]));
     const [source, setSource] = createSignal({ view: "Alpha" });
-    dispose = render(() => <SavedViewPanel source={source()} followFocus={false} />, root);
+    dispose = render(() => <TestSavedViewPanel source={source()} followFocus={false} />, root);
     setSource({ view: "Bravo" });
     await settle();
     finishFirst(documentFor("Alpha"));
     await settle();
 
     expect(root.querySelector("[role='grid']")?.getAttribute("aria-label")).toBe("View Bravo");
-    expect(hostMock.savedViewRun).toHaveBeenCalledTimes(1);
-    expect(hostMock.savedViewRun).toHaveBeenCalledWith({
-      id: "Bravo",
+    expect(hostMock.layoutPanelViewRun).toHaveBeenCalledTimes(1);
+    expect(hostMock.layoutPanelViewRun).toHaveBeenCalledWith({
+      layout_id: "main",
+      panel_id: "Bravo",
       focused_note: null,
       cursor: null,
       page_size: 100,

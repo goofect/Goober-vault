@@ -148,8 +148,9 @@ pub struct SavedViewRequest {
     pub cursor: Option<String>,
     pub page_size: u32,
     pub today: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    /// Internal only: view blocks are resolved from Markdown by the core before execution.
+    #[serde(default, skip_deserializing, skip_serializing)]
+    #[ts(skip)]
     pub view: Option<SavedViewSpec>,
     /// A panel's kept column and sort changes to a saved view (D100). The rest of the view,
     /// its `where` included, is read from disk, so no formula text comes from the renderer.
@@ -162,6 +163,23 @@ pub struct SavedViewRequest {
 pub struct SavedViewOverrides {
     pub fields: Vec<SavedViewField>,
     pub sort: Vec<SavedViewSort>,
+}
+
+/// Runs a view panel from its on-disk layout declaration. The renderer sends stable IDs and
+/// local column/sort overrides; the core reads the panel source, including any expression, from
+/// the layout file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutPanelViewRequest {
+    pub layout_id: String,
+    pub panel_id: String,
+    pub focused_note: Option<String>,
+    pub cursor: Option<String>,
+    pub page_size: u32,
+    pub today: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub overrides: Option<SavedViewOverrides>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
