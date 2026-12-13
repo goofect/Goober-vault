@@ -12,10 +12,11 @@ import { readFrontMatter } from "./properties";
 let hooks: PreviewHooks = {};
 
 /** A parsed state; with `cursor`, focused with the cursor there. */
-function stateOf(doc: string, cursor?: number) {
+function stateOf(doc: string, cursor?: number, lineSeparator?: string) {
   let state = EditorState.create({
     doc,
     extensions: [
+      ...(lineSeparator ? [EditorState.lineSeparator.of(lineSeparator)] : []),
       markdown({ base: markdownLanguage, extensions: obsidianMarkdown }),
       previewHooks.of(hooks),
       focusedField,
@@ -80,16 +81,16 @@ function markClasses(doc: string): string[] {
 describe("live preview", () => {
   it("maps earlier changed spans through later transactions with BOM, CRLF, and Unicode", () => {
     const source = "\uFEFF😀 first\r\n\r\n**entry**\r\n\r\nlast **text**";
-    const state = stateOf(source);
-    const target = source.indexOf("**entry**");
+    const state = stateOf(source, undefined, "\r\n");
+    const target = state.doc.toString().indexOf("**entry**");
     const first = state.update({ changes: { from: target, to: target + 9, insert: "entry    " } });
     const prefix = `😀${"preface ".repeat(30)}\r\n\r\n`;
     const second = first.state.update({ changes: { from: 0, insert: prefix } });
-    const finalTarget = prefix.length + target;
+    const finalTarget = state.toText(prefix).length + target;
     const spans = changedLineSpans([first, second]);
 
     expect(second.state.doc.toString()).toContain("\uFEFF");
-    expect(second.state.doc.toString()).toContain("\r\n");
+    expect(second.state.lineBreak).toBe("\r\n");
     expect(spans.some(({ from, to }) => from <= finalTarget && to >= finalTarget + 5)).toBe(true);
   });
 

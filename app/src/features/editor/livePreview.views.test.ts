@@ -2,8 +2,8 @@
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { cursorCharRight } from "@codemirror/commands";
 import { codeFolding, ensureSyntaxTree, foldCode, foldedRanges } from "@codemirror/language";
-import { Compartment, EditorSelection, EditorState, type Extension } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { ChangeSet, Compartment, EditorSelection, EditorState, type Extension } from "@codemirror/state";
+import { EditorView, type ViewUpdate } from "@codemirror/view";
 import { describe, expect, it, vi } from "vitest";
 import { blockDecorations, blockPreview } from "./blocks";
 import { readOnly } from "./extensions";
@@ -235,7 +235,21 @@ describe("live preview views", () => {
       Object.defineProperty(view, "visibleRanges", { configurable: true, value: [{ from: 0, to: 1 }] });
       Object.defineProperty(view, "viewport", { configurable: true, value: { from, to: from + 9 } });
 
-      plugin.update({ view, state: view.state, transactions: [], viewportChanged: true } as Parameters<typeof plugin.update>[0]);
+      const update: ViewUpdate = {
+        view,
+        state: view.state,
+        startState: view.state,
+        transactions: [],
+        changes: ChangeSet.empty(view.state.doc.length),
+        viewportChanged: true,
+        viewportMoved: true,
+        heightChanged: false,
+        geometryChanged: false,
+        focusChanged: false,
+        docChanged: false,
+        selectionSet: false,
+      };
+      plugin.update(update);
 
       expect(hasRange(view, from, from + 2)).toBe(true);
     } finally {

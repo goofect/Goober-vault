@@ -95,7 +95,7 @@ describe("Editor theme changes", () => {
       return found;
     };
     const before = widget();
-    const beforeInline = livePreviewPlugin(view)?.decorations;
+    const beforeInline = view.plugin(livePreviewPlugin)?.decorations;
     expect(before).toBeDefined();
     expect(beforeInline).toBeDefined();
 
@@ -103,7 +103,7 @@ describe("Editor theme changes", () => {
 
     await vi.waitFor(() => {
       expect(widget()).not.toBe(before);
-      expect(livePreviewPlugin(view)?.decorations).not.toBe(beforeInline);
+      expect(view.plugin(livePreviewPlugin)?.decorations).not.toBe(beforeInline);
     });
   });
 });

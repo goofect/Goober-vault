@@ -244,6 +244,7 @@ describe("mounted live mirrors", () => {
         ordinal: 1, kind: "paragraph", parent: null, from: source.indexOf(block), to: source.indexOf(block) + block.length,
         anchor: "one", heading_path: null, heading_level: null, section_to: null, task_status: null,
       }],
+      view_blocks: [],
     }));
     const embed = async (): Promise<EmbedContent> => ({ path: "Self.md", html: "<p>see</p>", line: null, anchor: "one" });
     const root = document.createElement("div");
