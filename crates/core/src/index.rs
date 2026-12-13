@@ -11681,6 +11681,31 @@ mod tests {
     }
 
     #[test]
+    fn validation_reports_duplicate_schema_ids() {
+        let dir = audit_vault(&[
+            (
+                ".notes-app/schemas/one.schema.json",
+                r#"{"$id":"shared","x-notes":{"match":[{"folder":"**"}]}}"#,
+            ),
+            (
+                ".notes-app/schemas/two.schema.json",
+                r#"{"$id":"shared","x-notes":{"match":[{"folder":"other/**"}]}}"#,
+            ),
+        ]);
+
+        let report = super::validate_vault(&Vault::open(dir.path()).unwrap()).unwrap();
+        let duplicates = report
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "duplicate_schema_id")
+            .collect::<Vec<_>>();
+        assert_eq!(duplicates.len(), 1, "{:?}", report.diagnostics);
+        assert_eq!(duplicates[0].path, ".notes-app/schemas");
+        assert_eq!(duplicates[0].severity, Some(DiagnosticSeverity::Error));
+        assert_eq!(duplicates[0].key.as_deref(), Some("shared"));
+    }
+
+    #[test]
     fn validation_reports_invalid_declarations_and_predicate_graph_limits() {
         let invalid = audit_vault(&[
             (".notes-app/schemas/broken.schema.json", "{"),
@@ -11803,6 +11828,7 @@ pub fn validate_vault(vault: &Vault) -> Result<ValidationReport> {
     let mut index = Index::open_in_memory()?;
     index.sync_with_catalog(vault, &catalog)?;
     let reader = index.reader()?;
+    let duplicate_schema_ids = catalog.observe_schema_versions()?;
     let mut diagnostics = vault
         .diagnostics()
         .into_iter()
@@ -11822,6 +11848,15 @@ pub fn validate_vault(vault: &Vault) -> Result<ValidationReport> {
                 DiagnosticSeverity::Warning
             }),
             key: diagnostic.key,
+        });
+    }
+    for schema_id in duplicate_schema_ids {
+        diagnostics.push(WorkspaceProblem {
+            path: ".notes-app/schemas".into(),
+            code: "duplicate_schema_id".into(),
+            message: format!("More than one schema file declares '{schema_id}'."),
+            severity: Some(DiagnosticSeverity::Error),
+            key: Some(schema_id),
         });
     }
 
