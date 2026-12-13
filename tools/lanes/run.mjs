@@ -409,7 +409,12 @@ async function council(id, l, slice, dir, logBase, st) {
       if (r.code !== 0 || verdict !== 'VERDICT: FAIL') return { why: `the ${reviewers[i]} reviewer gave no verdict` };
       rejected.push(`From the ${reviewers[i]} reviewer:\n${r.note}`);
     }
-    if (!rejected.length) { log(id, `council passed the slice in round ${round}`); return null; }
+    if (!rejected.length) {
+      // Their notes go into the pull request, where the conductor reads them before approving.
+      st.reviewNotes = results.map((r, i) => `From the ${reviewers[i]} reviewer:\n${r.note.replace(/\n?VERDICT: PASS$/, '').trim().slice(0, 3000)}`).join('\n\n');
+      log(id, `council passed the slice in round ${round}`);
+      return null;
+    }
     const findings = rejected.join('\n\n');
     log(id, `council rejected the slice in round ${round}`);
     if (round >= (c.rounds || 2)) return { why: `the reviewers still reject it after ${round} rounds`, findings, stuck: true };
@@ -630,7 +635,7 @@ async function lane(id) {
         const open = keep && st.pr && sh('gh', ['pr', 'view', st.pr, '--json', 'state', '--jq', '.state'], dir, true).out.trim() === 'OPEN';
         remote = open ? st.remote : sh('git', ['ls-remote', '--heads', 'origin', branch], dir).out.trim() ? `${branch}-${Date.now().toString(36)}` : branch;
         sh('git', ['push', '-q', '-u', 'origin', `HEAD:refs/heads/${remote}`], dir);
-        const body = fs.existsSync(`${logBase}.md`) ? fs.readFileSync(`${logBase}.md`, 'utf8') : slice;
+        const body = [fs.existsSync(`${logBase}.md`) ? fs.readFileSync(`${logBase}.md`, 'utf8') : slice, st.reviewNotes ? `## Council notes\n\n${st.reviewNotes}` : ''].filter(Boolean).join('\n\n');
         url = open ? st.pr : sh('gh', ['pr', 'create', '--base', cfg.base, '--head', remote, '--title', slice.slice(0, 70), '--body', body], dir, true).out.trim().split('\n').pop();
         Object.assign(st, { remote, pr: url, feedback: undefined, lastFailure: undefined });
         save();

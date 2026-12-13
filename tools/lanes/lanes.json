@@ -305,7 +305,7 @@
       "correctness",
       "scope"
     ],
-    "rounds": 3
+    "rounds": 2
   },
   "maxChecks": 3
 }
