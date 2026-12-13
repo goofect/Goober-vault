@@ -920,7 +920,8 @@ mod tests {
         let (_temp, extension_dir) = copy_case_to_temp("runaway-loop");
         let manifest = load_manifest(&extension_dir).expect("runaway fixture manifest");
         let wasm = fs::read(extension_dir.join(&manifest.module)).expect("read fixture module");
-        let runtime = ExtensionRuntime::new(&manifest, &wasm).expect("load runaway module");
+        let runtime = ExtensionRuntime::new_with_test_fuel(&manifest, &wasm, 1_000)
+            .expect("load runaway module");
         let diagnostic = runtime.invoke("run_item", b"{}").unwrap_err();
         assert_eq!(diagnostic.code, catalog["runaway-loop"]);
     }
@@ -1035,6 +1036,7 @@ mod tests {
                     timeout_ms: Some(250),
                 },
                 "extension.fuel",
+                None,
             ),
             (
                 "memory",
@@ -1045,6 +1047,7 @@ mod tests {
                     timeout_ms: Some(250),
                 },
                 "extension.memory",
+                None,
             ),
             (
                 "timeout",
@@ -1055,14 +1058,17 @@ mod tests {
                     timeout_ms: Some(1),
                 },
                 "extension.timeout",
+                Some(u64::MAX),
             ),
         ];
 
-        for (case, trap_body, limits, expected) in cases {
-            let runtime = ExtensionRuntime::new(
-                &runtime_manifest(Some(limits)),
-                &runtime_cleanup_module(trap_body),
-            )
+        for (case, trap_body, limits, expected, test_fuel) in cases {
+            let manifest = runtime_manifest(Some(limits));
+            let wasm = runtime_cleanup_module(trap_body);
+            let runtime = match test_fuel {
+                Some(fuel) => ExtensionRuntime::new_with_test_fuel(&manifest, &wasm, fuel),
+                None => ExtensionRuntime::new(&manifest, &wasm),
+            }
             .unwrap_or_else(|_| panic!("load {case} cleanup module"));
             assert_eq!(
                 runtime
@@ -1280,13 +1286,14 @@ mod tests {
                     (i64.const 0)))"#,
         )
         .expect("compile slow module");
-        let runtime = ExtensionRuntime::new(
+        let runtime = ExtensionRuntime::new_with_test_fuel(
             &runtime_manifest(Some(Limits {
                 memory_mib: None,
-                fuel: Some(5_000_000),
+                fuel: None,
                 timeout_ms: Some(1),
             })),
             &wasm,
+            u64::MAX,
         )
         .expect("load slow module");
         assert_eq!(

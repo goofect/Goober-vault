@@ -88,6 +88,23 @@ pub struct ExtensionRuntime {
 impl ExtensionRuntime {
     /// Compiles and validates a module against its parsed manifest.
     pub fn new(manifest: &ExtensionManifest, wasm: &[u8]) -> Result<Self, ExtensionDiagnostic> {
+        Self::new_with_fuel_cap(manifest, wasm, None)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_with_test_fuel(
+        manifest: &ExtensionManifest,
+        wasm: &[u8],
+        fuel: u64,
+    ) -> Result<Self, ExtensionDiagnostic> {
+        Self::new_with_fuel_cap(manifest, wasm, Some(fuel))
+    }
+
+    fn new_with_fuel_cap(
+        manifest: &ExtensionManifest,
+        wasm: &[u8],
+        test_fuel: Option<u64>,
+    ) -> Result<Self, ExtensionDiagnostic> {
         let memory_mib = checked_limit(
             manifest
                 .limits
@@ -96,11 +113,10 @@ impl ExtensionRuntime {
             DEFAULT_MEMORY_MIB,
             "memory_mib",
         )?;
-        let fuel = checked_limit(
-            manifest.limits.as_ref().and_then(|limits| limits.fuel),
-            DEFAULT_FUEL,
-            "fuel",
-        )?;
+        let fuel = match manifest.limits.as_ref().and_then(|limits| limits.fuel) {
+            Some(fuel) => u64::from(checked_limit(Some(fuel), DEFAULT_FUEL, "fuel")?),
+            None => test_fuel.unwrap_or(u64::from(DEFAULT_FUEL)),
+        };
         let timeout_ms = checked_limit(
             manifest
                 .limits
@@ -137,7 +153,7 @@ impl ExtensionRuntime {
             module,
             entrypoints,
             memory_bytes,
-            fuel: u64::from(fuel),
+            fuel,
             timeout: Duration::from_millis(u64::from(timeout_ms)),
             invocation: Mutex::new(()),
         })
