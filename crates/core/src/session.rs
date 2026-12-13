@@ -5547,6 +5547,26 @@ mod tests {
     }
 
     #[test]
+    fn link_slot_patch_does_not_recreate_a_note_that_disappeared() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("item.md"), "Entry.\n").unwrap();
+        let (_index, session, _events) = open(&dir);
+        let base = session.vault().read_note("item.md").unwrap().revision;
+        fs::remove_file(dir.path().join("item.md")).unwrap();
+
+        assert!(session
+            .patch_property(
+                "item.md",
+                &base,
+                PropertyTarget::File,
+                "owner",
+                PropertyPatch::Add(Value::String("[[Alpha]]".into())),
+            )
+            .is_err());
+        assert!(!dir.path().join("item.md").exists());
+    }
+
+    #[test]
     #[ignore = "D143 does not decide whether an invalid range suppresses suggestions or falls back to unfiltered completion."]
     fn invalid_predicate_range_does_not_offer_unfiltered_link_suggestions() {
         let dir = tempfile::tempdir().unwrap();

@@ -225,6 +225,42 @@ describe("PropertyInspector empty slots", () => {
     );
   });
 
+  it("keeps keyboard selection in the focused link slot when field keys contain Unicode", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      properties: [],
+      fields: [
+        { ...ownerLinkField(), key: "owner.é" },
+        { ...ownerLinkField(), key: "owner/é" },
+      ],
+    });
+    host.linkSuggestForProperty.mockImplementation((_path: string, field: string) => Promise.resolve([
+      field === "owner.é"
+        ? { path: "first/Alpha.md", title: "Alpha", alias: null }
+        : { path: "second/Bravo.md", title: "Bravo", alias: null },
+    ]));
+    await mount();
+
+    const pickers = [...root.querySelectorAll<HTMLInputElement>('[role="combobox"]')];
+    pickers[0].focus();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    pickers[1].focus();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const options = [...root.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+    pickers[1].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(document.activeElement).toBe(options[1]);
+    (document.activeElement as HTMLButtonElement).click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(applyMarkdownPatch).toHaveBeenCalledWith(
+      target,
+      "owner/é",
+      { kind: "add", value: "[[second/Bravo]]" },
+      revision,
+    );
+  });
+
   it("keeps empty-slot labels in completion order instead of field-policy order", async () => {
     host.propertyInspector.mockResolvedValue({
       ...snapshot,
@@ -307,6 +343,46 @@ describe("PropertyInspector empty slots", () => {
       { kind: "add", value: "[[Alpha]]" },
       revision,
     );
+  });
+
+  it("writes a Set value default through the app storage declared by the field", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      fields: [ownerLinkField("app", false)],
+      properties: [defaultOwner()],
+    });
+    host.appProperty.mockResolvedValue({ present: false, value: null, heads: ["head-a"], conflicted: false });
+    host.setAppProperty.mockResolvedValue({ heads: ["head-b"] });
+    await mount();
+
+    root.querySelector<HTMLButtonElement>('[aria-label="Set owner value"]')!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(host.setAppProperty).toHaveBeenCalledWith("entry", "owner", "[[Alpha]]", ["head-a"]);
+    expect(applyMarkdownPatch).not.toHaveBeenCalled();
+  });
+
+  it("does not overwrite an app value written after its default was displayed", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      fields: [ownerLinkField("app", false)],
+      properties: [defaultOwner()],
+    });
+    host.appProperty.mockResolvedValue({
+      present: true,
+      value: "[[Bravo]]",
+      heads: ["head-new"],
+      conflicted: false,
+    });
+    await mount();
+
+    root.querySelector<HTMLButtonElement>('[aria-label="Set owner value"]')!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(host.appProperty).toHaveBeenCalledWith("entry", "owner");
+    expect(host.setAppProperty).not.toHaveBeenCalled();
+    expect(root.querySelector(".property-inspector-message")?.textContent)
+      .toContain("app value changed while this default was open");
   });
 
   it("offers Set value for an explicit null default", async () => {
