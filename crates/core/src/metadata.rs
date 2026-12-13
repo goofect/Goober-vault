@@ -3560,6 +3560,16 @@ fn serialize_patch_value(value: &Value, origin: PropertyOrigin) -> String {
     }
 }
 
+/// A scalar inside a list. Every list is YAML, `key::` lines included, so a link or a
+/// comma has to be quoted to stay one item.
+fn serialize_list_item(value: &Value) -> String {
+    match value {
+        Value::String(s) if s.contains([',', '[', ']', '{', '}']) => value.to_string(),
+        Value::String(s) => yaml_string(s),
+        _ => value.to_string(),
+    }
+}
+
 /// A YAML scalar for `s`: plain when that reads back as exactly the same string,
 /// double-quoted otherwise (empty, reserved words, numbers, `: `, ` #`, links...).
 fn yaml_string(s: &str) -> String {
@@ -3667,14 +3677,13 @@ fn append_list_item(
     span: &ByteSpan,
     item_spans: &[std::ops::Range<usize>],
     value: &Value,
-    origin: PropertyOrigin,
 ) -> Result<String> {
     let start = span.start as usize;
     let end = span.end as usize;
     let raw = source
         .get(start..end)
         .ok_or_else(|| Error::UnsafePatch("list value span is outside the source".into()))?;
-    let serialized = serialize_patch_value(value, origin);
+    let serialized = serialize_list_item(value);
     let (token_start, token) = line_table(raw)
         .into_iter()
         .find_map(|(line_start, line_end, _)| {
@@ -4303,7 +4312,6 @@ fn patch_source(
                     span,
                     &item_spans,
                     &item.value,
-                    property.origin,
                 );
             }
             let current = items.get(item.index).ok_or_else(|| {
@@ -4333,7 +4341,7 @@ fn patch_source(
                     "anchored or tagged list items cannot be edited safely".into(),
                 ));
             }
-            let mut serialized = serialize_patch_value(&item.value, property.origin);
+            let mut serialized = serialize_list_item(&item.value);
             if range.start > 0 && source.as_bytes().get(range.start - 1) == Some(&b'-') {
                 serialized.insert(0, ' ');
             }
@@ -5142,6 +5150,35 @@ mod tests {
         assert_eq!(owner.kind, "list_item");
         let parent = &analysis.blocks[owner.parent_ordinal.unwrap() as usize];
         assert_eq!(parent.kind, "heading");
+    }
+
+    #[test]
+    fn a_list_item_is_written_so_it_reads_back_as_itself() {
+        for source in [
+            "- a\n  key:: [\"[[Alpha]]\"]\n",
+            "---\nkey: [\"[[Alpha]]\"]\n---\n",
+        ] {
+            for (index, item) in [(1, "[[Beta]]"), (1, "a, b"), (0, "[[Beta]]")] {
+                let analysis = analyze(source);
+                let ids = (0..analysis.blocks.len())
+                    .map(|i| format!("b{i}"))
+                    .collect::<Vec<_>>();
+                let metadata = extract_properties(source, &analysis, &ids);
+                let target = metadata.properties[0]
+                    .block_id
+                    .clone()
+                    .map_or(PropertyTarget::File, PropertyTarget::Block);
+                let patch = PropertyPatch::SetListItem(ListItemPatch {
+                    index,
+                    value: Value::from(item),
+                });
+                let output =
+                    patch_source(source, &analysis, &ids, &metadata, &target, "key", &patch)
+                        .unwrap();
+                let value = &extract_properties(&output, &analyze(&output), &[]).properties[0].value;
+                assert_eq!(value[index], Value::from(item), "{output:?}");
+            }
+        }
     }
 
     #[test]
