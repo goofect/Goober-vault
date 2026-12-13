@@ -139,9 +139,9 @@ function panelContent(
 ) {
   const element = document.createElement("div");
   element.className = "workspace-panel-content";
-  const panelKind = name === FILE_TREE_COMPONENT ? "list" : name;
-  if (["note", "record", "list", "table", "view", "canvas"].includes(panelKind)) {
-    element.dataset.panelKind = panelKind;
+  // The keymap's `panel` variable is the declared kind (D31), not the component name.
+  if (name !== "layout-placeholder") {
+    element.dataset.panelKind = name === FILE_TREE_COMPONENT ? "file_tree" : name === NOTE_COMPONENT ? "editor" : name;
   }
   let dispose: (() => void) | undefined;
   return {
