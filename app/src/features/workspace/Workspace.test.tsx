@@ -344,6 +344,33 @@ describe("fallback workspace", () => {
     expect(dockWidths[0]! + dockWidths[1]!).toBeLessThan(100);
   });
 
+  it("keeps a center editor share when both fallback docks are resized to their individual maximum", () => {
+    setState({ layoutRegistry: { layouts: [], diagnostics: [] }, activeLayoutId: null });
+    mount(1000, 600);
+
+    for (const [dockId, delta] of [["left", 220], ["right", -220]] as const) {
+      const sash = root.querySelector<HTMLElement>(`[data-dock-id="${dockId}"] .workspace-dock-sash`)!;
+      Object.defineProperty(sash, "setPointerCapture", { configurable: true, value: vi.fn() });
+      const pointerDown = new MouseEvent("pointerdown", { bubbles: true, clientX: 100 });
+      Object.defineProperty(pointerDown, "pointerId", { value: 1 });
+      sash.dispatchEvent(pointerDown);
+      sash.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 100 + delta }));
+      sash.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+    }
+
+    const tracks = root.querySelector<HTMLElement>(".workspace-shell")!.style.gridTemplateColumns;
+    const dockShares = [...tracks.matchAll(/([\d.]+)%/g)].map(([, width]) => Number(width));
+    expect(dockShares).toHaveLength(2);
+    const editorShare = 100 - dockShares[0]! - dockShares[1]!;
+    expect(editorShare).toBeGreaterThanOrEqual(100 / 3 - 0.01);
+
+    const sashes = ["left", "right"].map((dockId) => root.querySelector<HTMLElement>(`[data-dock-id="${dockId}"] .workspace-dock-sash`)!);
+    expect(sashes.every((sash) => Number(sash.getAttribute("aria-valuemax")) < 50)).toBe(true);
+    sashes[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    sashes[1]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    expect(sashes.every((sash) => Number(sash.getAttribute("aria-valuenow")) <= Number(sash.getAttribute("aria-valuemax")))).toBe(true);
+  });
+
   it("keeps the left fallback sash movable at a narrow workspace width", () => {
     mount(480, 600);
 

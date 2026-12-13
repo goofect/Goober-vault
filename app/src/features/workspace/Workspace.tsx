@@ -24,6 +24,7 @@ const FILE_TREE_PANEL = "fallback-file-tree";
 const NOTE_PANEL = "fallback-note";
 const RECORD_PANEL = "fallback-record";
 const FALLBACK_LAYOUT_KEY = "fallback";
+const FALLBACK_EDITOR_MINIMUM_SHARE = 1 / 3;
 const FILE_TREE_COMPONENT = "file-tree";
 const NOTE_COMPONENT = "note";
 const RECORD_COMPONENT = "record";
@@ -445,6 +446,25 @@ export function Workspace() {
 
   const fallbackProtected = () => state.activeLayoutId === null || appliedLayoutKey === FALLBACK_LAYOUT_KEY;
 
+  const fallbackDockTrackSizes = () => {
+    const leftDock = dockAreas().find(({ dock }) => dock.side === "left")?.dock;
+    const rightDock = dockAreas().find(({ dock }) => dock.side === "right")?.dock;
+    const left = leftDock ? fallbackDockSize(shellDimensions().width, 0.5) : 0;
+    const right = rightDock ? fallbackDockSizes()[rightDock.id] ?? rightDock.size : 0;
+    const total = left + right;
+    const scale = total > 1 - FALLBACK_EDITOR_MINIMUM_SHARE
+      ? (1 - FALLBACK_EDITOR_MINIMUM_SHARE) / total
+      : 1;
+    return { left: left * scale, right: right * scale };
+  };
+
+  const maximumDockSize = (layoutId: string, dock: LayoutDock) => {
+    if (layoutId !== FALLBACK_LAYOUT_KEY || state.activeLayoutId !== null || (dock.side !== "left" && dock.side !== "right")) return 0.5;
+    const sizes = fallbackDockTrackSizes();
+    const otherSize = dock.side === "left" ? sizes.right : sizes.left;
+    return Math.min(0.5, 1 - FALLBACK_EDITOR_MINIMUM_SHARE - otherSize);
+  };
+
   const readPanelPreferences: PanelPreferenceReader = (params) => {
     const key = panelPreferenceKey(params);
     if (!key) return null;
@@ -592,9 +612,9 @@ export function Workspace() {
   };
 
   const effectiveDockSize = (layoutId: string, dock: LayoutDock) => layoutId === FALLBACK_LAYOUT_KEY && state.activeLayoutId === null
-    ? dock.side === "left"
-      ? fallbackDockSize(shellDimensions().width, 0.5)
-      : fallbackDockSizes()[dock.id] ?? dock.size
+    ? dock.side === "left" || dock.side === "right"
+      ? fallbackDockTrackSizes()[dock.side]
+      : dock.size
     : dockSizesByLayout()[layoutId]?.[dock.id] ?? dock.size;
 
   const setDockSize = (layoutId: string, dockId: string, size: number) => {
@@ -1042,6 +1062,7 @@ export function Workspace() {
         layout={area.layout}
         folded={isDockFolded(layoutId, area.dock.id)}
         size={effectiveDockSize(layoutId, area.dock)}
+        maximumSize={maximumDockSize(layoutId, area.dock)}
         workspaceWidth={shellDimensions().width}
         workspaceHeight={shellDimensions().height}
         createComponent={createComponentFor(area.dock.id)}
@@ -1050,10 +1071,17 @@ export function Workspace() {
         onSizeChange={(dockId, size) => {
           if (layoutId !== FALLBACK_LAYOUT_KEY || state.activeLayoutId !== null) {
             setDockSize(layoutId, dockId, size);
-          } else if (dockId === "left") {
-            storeSidebarWidth(size * shellDimensions().width);
           } else {
-            setFallbackDockSizes((current) => ({ ...current, [dockId]: size }));
+            const currentSizes = fallbackDockTrackSizes();
+            const maximumCombinedShare = 1 - FALLBACK_EDITOR_MINIMUM_SHARE;
+            const nextSizes = dockId === "left"
+              ? { left: Math.min(size, maximumCombinedShare - currentSizes.right), right: currentSizes.right }
+              : { left: currentSizes.left, right: Math.min(size, maximumCombinedShare - currentSizes.left) };
+            storeSidebarWidth(nextSizes.left * shellDimensions().width);
+            const rightDock = dockAreas().find(({ dock }) => dock.side === "right")?.dock;
+            if (rightDock) {
+              setFallbackDockSizes((current) => ({ ...current, [rightDock.id]: nextSizes.right }));
+            }
           }
         }}
         onActivePanel={(_, groupId, panelId) => recordActiveTab(layoutId, groupId, panelId)}
