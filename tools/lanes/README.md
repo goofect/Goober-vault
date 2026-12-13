@@ -26,3 +26,5 @@ Each running agent prints a progress line every minute (`heartbeatMinutes` in la
 
 With `"review": true` in lanes.json nothing merges until someone writes `../gv-lanes/_approved/<pull request number>`. A lane that needs help waits for `../gv-lanes/_retry/<lane>`: `done` skips the slice, any other text is fed to a fresh attempt.
 A `_retry/<lane>` note that starts with `fix:` keeps the slice's branch and pull request and asks the agent for just those changes. At most `maxChecks` full checks run at once.
+
+Build files: before a slice, a lane's `target` folder over `maxTargetGB` (default 4) is replaced with a clone of `../gv-lanes/_seed-target`, which shares its disk space. Rebuild the seed after dependencies change: `CARGO_TARGET_DIR=../gv-lanes/_seed-target node tools/work.mjs check` from a checkout of main.
