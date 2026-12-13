@@ -56,6 +56,11 @@ function directAt(property: EffectiveProperty, target: PropertyTarget): boolean 
     : property.source_block_id === target.block_id;
 }
 
+function fieldPlacementFits(field: PropertyInspectorData["fields"][number], target: PropertyTarget): boolean {
+  return !(target.scope === "block" && field.placement === "frontmatter")
+    && !(target.scope === "file" && field.placement === "inline");
+}
+
 /** The control description for a key that no schema declares (D43). */
 function untypedField(property: EffectiveProperty): PropertyInspectorData["fields"][number] {
   return {
@@ -240,11 +245,13 @@ function NoteLinkPicker(props: NoteLinkPickerProps) {
                 onClick={() => choose(suggestion)}
               >
                 <span>{suggestion.alias ?? suggestion.title}</span>
-                {suggestion.alias
-                  ? <span class="property-inspector-muted">{suggestion.title}</span>
-                  : suggestion.path.includes("/")
-                    ? <span class="property-inspector-muted">{suggestion.path.slice(0, suggestion.path.lastIndexOf("/"))}</span>
-                    : null}
+                {props.openOnEmpty
+                  ? suggestion.alias
+                    ? <span class="property-inspector-muted">{suggestion.title}</span>
+                    : suggestion.path.includes("/")
+                      ? <span class="property-inspector-muted">{suggestion.path.slice(0, suggestion.path.lastIndexOf("/"))}</span>
+                      : null
+                  : <span class="property-inspector-muted">{suggestion.path}</span>}
               </button>
             </li>
           )}</For>
@@ -343,8 +350,7 @@ export function PropertyInspector(props: Props) {
       const value = localValue(snapshot, field.key)
         ?? snapshot.properties.find((property) => property.key === field.key);
       if (value && directAt(value, snapshot.target)) return [{ field, value, slot: false }];
-      const placementFits = !(snapshot.target.scope === "block" && field.placement === "frontmatter")
-        && !(snapshot.target.scope === "file" && field.placement === "inline");
+      const placementFits = fieldPlacementFits(field, snapshot.target);
       const shouldPrompt = field.required || field.prompt;
       const hasValue = value?.value !== null && value?.value !== undefined;
       if (shouldPrompt && placementFits && !field.computed && !hasValue && !value?.conflicted) {
@@ -997,6 +1003,7 @@ export function PropertyInspector(props: Props) {
     const snapshot = data();
     if (!snapshot || (property.value === null && property.origin !== "default") || property.conflicted) return;
     const field = snapshot.fields.find((item) => item.key === property.key);
+    if (property.origin === "default" && field && !fieldPlacementFits(field, snapshot.target)) return;
     if (field || property.origin === "catalog") return field;
     return untypedField(property);
   }

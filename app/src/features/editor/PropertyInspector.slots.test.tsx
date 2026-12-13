@@ -308,6 +308,53 @@ describe("PropertyInspector empty slots", () => {
     );
   });
 
+  it("keeps filled link picker labels in their existing full-path format", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      fields: [ownerLinkField()],
+      properties: [{
+        ...defaultOwner(),
+        value: "[[Existing]]",
+        source_block_id: "entry",
+        origin: "line",
+      }],
+    });
+    host.linkSuggestForNote.mockResolvedValue([
+      { path: "topic/Alpha.md", title: "Alpha", alias: "Alpha alias" },
+      { path: "topic/Bravo.md", title: "Bravo", alias: null },
+    ]);
+    await mount();
+
+    const picker = root.querySelector<HTMLInputElement>('[aria-label="owner"][role="combobox"]')!;
+    picker.value = "Alpha";
+    picker.dispatchEvent(new Event("input", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(renderedLabels([...root.querySelectorAll<HTMLButtonElement>('[role="option"]')])).toEqual([
+      ["Alpha alias", "topic/Alpha.md"],
+      ["Bravo", "topic/Bravo.md"],
+    ]);
+  });
+
+  it.each([
+    { name: "inline placement in the file inspector", target: { scope: "file" } as const, placement: "inline" },
+    { name: "frontmatter placement in the block inspector", target, placement: "frontmatter" },
+  ])("does not offer Set value for $name", async ({ target: scope, placement }) => {
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      target: scope,
+      breadcrumb: scope.scope === "file"
+        ? [{ target: scope, label: "item.md" }]
+        : snapshot.breadcrumb,
+      fields: [{ ...ownerLinkField("markdown", false), placement }],
+      properties: [defaultOwner()],
+    });
+    await mount();
+
+    expect(root.querySelector('[aria-label="Set owner value"]')).toBeNull();
+    expect(applyMarkdownPatch).not.toHaveBeenCalled();
+  });
+
   it("writes a path when range filtering can hide a duplicate title", async () => {
     host.propertyInspector.mockResolvedValue({
       ...snapshot,
