@@ -23,11 +23,12 @@ const a = process.argv.slice(2);
 if (a[0] === '--version') process.exit(0);
 const dir = a[a.indexOf('-C') + 1], sandbox = a[a.indexOf('--sandbox') + 1], out = a[a.indexOf('--output-last-message') + 1], text = a.at(-1);
 const role = /reviewers reject/.test(text) ? 'fix' : /check\` fails/.test(text) ? 'check' : /You are the tester/.test(text) ? 'tester' : /You are the correctness reviewer/.test(text) ? 'correctness' : /You are the scope reviewer/.test(text) ? 'scope' : 'builder';
-fs.appendFileSync(${JSON.stringify(calls)}, role + ' ' + sandbox + (text.includes('keep the Z file') ? ' told' : '') + '\\n');
+fs.appendFileSync(${JSON.stringify(calls)}, role + ' ' + sandbox + (/removes or renames these existing tests: stays\\./.test(text) ? ' removed' : '') + (text.includes('keep the Z file') ? ' told' : '') + '\\n');
 const name = /Never good/.test(text) ? 'bad' : 'good';
 const put = (f) => { fs.mkdirSync(path.join(dir, 'src'), { recursive: true }); fs.writeFileSync(path.join(dir, 'src', f), f + role); };
 let note = role;
 if (role === 'builder') put(name);
+if (role === 'builder' && name === 'bad') fs.rmSync(path.join(dir, 'src', 'keep.test.ts'), { force: true });
 if (role === 'tester') put(name + '.test');
 if (role === 'fix') put(name + '.fixed');
 if (role === 'check') put(name + '.checked');
@@ -47,6 +48,7 @@ git(tmp, 'init', '-q', '--bare', '-b', 'main', 'origin.git');
 git(tmp, 'clone', '-q', 'origin.git', 'repo');
 for (const f of ['run.mjs', 'prompts/common.md', 'prompts/council-tester.md', 'prompts/council-correctness.md', 'prompts/council-scope.md']) write(path.join(repo, 'tools/lanes', f), read(path.join(here, f)));
 // The full check fails on the bad slice until a check fix has run.
+write(path.join(repo, 'src/keep.test.ts'), 'it("stays", () => {});\n');
 write(path.join(repo, 'tools/work.mjs'), "import fs from 'node:fs';\nprocess.exit(fs.existsSync('src/bad') && !fs.existsSync('src/bad.checked') ? 1 : 0);\n");
 write(path.join(repo, 'tools/lanes/lanes.json'), JSON.stringify({
   base: 'main', worktrees: '../wt', identity: { name: 'Test', email: 'test@example.invalid' },
@@ -97,6 +99,7 @@ try {
   assert.equal(read(calls).split('\n').filter((l) => l.startsWith('fix ')).length, 1);
   assert.equal(read(calls).split('\n').filter((l) => l.startsWith('check ')).length, 1, 'a failing check goes to the builder before any reviewer');
   assert.ok(read(calls).indexOf('check ') < read(calls).indexOf('correctness '), read(calls));
+  assert.ok(read(calls).includes('correctness read-only removed') && !read(calls).includes('tester workspace-write removed'), 'reviewers are told which tests the slice removed');
   const trace = read(path.join(wt, '_logs/trace.jsonl')).trim().split('\n').map((l) => JSON.parse(l));
   assert.ok(trace.some((r) => r.role === 'correctness' && r.verdict === 'FAIL') && trace.some((r) => r.role === 'scope' && r.verdict === 'PASS'), JSON.stringify(trace));
   assert.match(git(path.join(wt, 'T'), 'log', '--format=%s', 'origin/main..HEAD'), /Review fixes: Never good\nCheck fixes: Never good\nTests: Never good\nNever good/);
@@ -111,6 +114,22 @@ try {
   assert.ok(!again.some((l) => l.startsWith('tester')), log());
   assert.ok(again.every((l) => l.endsWith(' told')), again.join());
   assert.deepEqual(state().slices['T:Never good'].notes, ['keep the Z file']);
+  // A slice that builds on another one waits until that one is done.
+  const config = JSON.parse(read(path.join(repo, 'tools/lanes/lanes.json')));
+  config.lanes.U = { about: 'a dependent lane', owns: ['src/**'], queue: [{ slice: 'Uses it', after: 'Not built yet' }] };
+  write(path.join(repo, 'tools/lanes/lanes.json'), JSON.stringify(config));
+  write(calls, '');
+  child = harness('--once', '--lanes', 'U');
+  await exit(child);
+  assert.match(log(), /\[U\] waiting for Not built yet to reach main/);
+  assert.equal(read(calls), '');
+  config.lanes.U.queue[0].after = 'Add one file';
+  write(path.join(repo, 'tools/lanes/lanes.json'), JSON.stringify(config));
+  child = harness('--lanes', 'U');
+  await until(() => read(calls).startsWith('builder'));
+  child.kill('SIGKILL');
+  await exit(child);
+  assert.match(log(), /\[U\] start: Uses it/);
   console.log('harness test passed');
 } finally {
   child?.kill('SIGKILL');

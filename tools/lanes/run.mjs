@@ -220,13 +220,34 @@ function outOfCredits(id) {
 // The conductor's replies on a slice, for every agent that works on or judges it afterwards.
 const decisions = (st) => (st?.notes?.length ? `Conductor decisions for this slice. They are binding, and a later one overrides an earlier one:\n${st.notes.join('\n\n')}` : '');
 
+// Tests that exist at the branch point and are gone from the slice's files: a later slice must not
+// weaken an earlier one's tests to pass. Renamed tests show up too; the reviewers judge them.
+const TEST_NAMES = [/#\[test\]\s*(?:#\[[^\]]*\]\s*)*(?:async\s+)?fn\s+(\w+)/g, /\b(?:it|test)\(\s*(["'`])(.+?)\1/g];
+function removedTests(dir) {
+  const base = sh('git', ['merge-base', `origin/${cfg.base}`, 'HEAD'], dir, true).out.trim();
+  const files = sh('git', ['diff', '--name-only', `${base}...HEAD`], dir, true).out.trim().split('\n').filter((f) => /\.(rs|tsx?)$/.test(f));
+  const names = (text) => new Set(TEST_NAMES.flatMap((re) => [...text.matchAll(re)].map((m) => m.at(-1))));
+  const before = new Set(), after = new Set();
+  for (const f of files) {
+    for (const n of names(sh('git', ['show', `${base}:${f}`], dir, true).out)) before.add(n);
+    for (const n of names(fs.existsSync(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f), 'utf8') : '')) after.add(n);
+  }
+  return [...before].filter((n) => !after.has(n));
+}
+
+// What landed on main lately, so a builder reuses it instead of writing it again.
+const recentMain = () => {
+  const lines = sh('git', ['log', '-n', String(cfg.recentCommits ?? 12), '--format=- %s', `origin/${cfg.base}`], repo, true).out.trim();
+  return lines ? `Recently merged on main, newest first. Reuse what they added; do not write it again:\n${lines}` : '';
+};
+
 function prompt(id, lane, slice) {
   const common = fs.readFileSync(path.join(here, 'prompts', 'common.md'), 'utf8').replace('{{SHARED}}', cfg.shared.join(', ')).replace('{{SHARED_EDIT}}', (cfg.sharedEdit || []).join(', '));
   const laneFile = path.join(here, 'prompts', `${id}.md`);
   const extra = fs.existsSync(laneFile) ? fs.readFileSync(laneFile, 'utf8') : '';
   const retry = state.slices[`${id}:${slice}`]?.lastFailure;
   const settled = decisions(state.slices[`${id}:${slice}`]);
-  return [common, `Your lane: ${id}, ${lane.about}.`, `Files your lane owns: ${lane.owns.join(', ')}.`, extra, settled,
+  return [common, `Your lane: ${id}, ${lane.about}.`, `Files your lane owns: ${lane.owns.join(', ')}.`, extra, recentMain(), settled,
     retry ? `A previous attempt failed: ${retry}. Fix that first.` : '', `Your slice: ${slice}`].filter(Boolean).join('\n\n');
 }
 
@@ -332,7 +353,9 @@ async function council(id, l, slice, dir, logBase, st) {
   // Each pass is a fresh agent: without this it can ask to undo what an earlier pass or the conductor asked for.
   let previous = '';
   const checked = 'The full check (formatting, Rust tests, clippy, typecheck, UI tests) passes on this commit. Do not run it again: spend your time reading the change.';
-  const brief = (role) => [fs.readFileSync(path.join(here, 'prompts', `council-${role}.md`), 'utf8').replace('{{OWNS}}', () => owns).replace('{{SLICE}}', () => slice), decisions(st), c.check && role !== 'tester' ? checked : '', previous].filter(Boolean).join('\n\n');
+  let gone = [];
+  const removed = (role) => (gone.length && role !== 'tester' ? `This change removes or renames these existing tests: ${gone.join(', ')}. Reject it unless the slice requires that and the change keeps equal coverage; a test weakened to make the slice pass is a failure.` : '');
+  const brief = (role) => [fs.readFileSync(path.join(here, 'prompts', `council-${role}.md`), 'utf8').replace('{{OWNS}}', () => owns).replace('{{SLICE}}', () => slice), decisions(st), c.check && role !== 'tester' ? checked : '', removed(role), previous].filter(Boolean).join('\n\n');
   const agent = async (role, text, sandbox) => {
     const base = `${logBase}-${role}`;
     const { code } = await runCodex(id, dir, text, base, sandbox, role);
@@ -365,6 +388,8 @@ async function council(id, l, slice, dir, logBase, st) {
   };
   const reviewers = c.reviewers || [];
   for (let round = 1; reviewers.length; round++) {
+    gone = removedTests(dir);
+    if (gone.length) log(id, `removes or renames tests: ${gone.join(', ').slice(0, 160)}`);
     const broken = c.check ? await verify(round) : null;
     if (broken === 'stopped') return { why: 'stopped' };
     if (broken) return { why: broken.split('\n')[0], findings: broken };
@@ -541,6 +566,16 @@ async function lane(id) {
     }
     if (typeof item === 'object' && item.waitFor && !state.decisions[item.waitFor]) {
       return log(id, `waiting on your decision: ${item.waitFor} (run with --decide "${item.waitFor}")`);
+    }
+    // A slice that builds on another lane's slice starts once that one is on main.
+    if (typeof item === 'object' && item.after) {
+      const landed = () => Object.entries(state.slices).some(([k, v]) => v.status === 'done' && k.slice(k.indexOf(':') + 1).startsWith(item.after))
+        || sh('git', ['log', '--format=%s', `origin/${cfg.base}`], repo, true).out.split('\n').some((s) => s.startsWith(item.after));
+      if (!landed()) {
+        log(id, `waiting for ${item.after} to reach main`);
+        if (once) return;
+        while (!landed()) { if (stopAll || stopAsked(id)) return; await pause(60); sh('git', ['fetch', '-q', 'origin', cfg.base], repo, true); }
+      }
     }
     const branch = `lane/${id}/${slug(slice)}`;
     log(id, `start: ${slice}`);
