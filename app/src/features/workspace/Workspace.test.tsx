@@ -498,6 +498,11 @@ describe("fallback workspace", () => {
     const main = root.querySelector<HTMLElement>(".workspace-main")!;
     expect(state.activeLayoutId).toBe("removed-layout");
     expect(shell.hasAttribute("data-fallback")).toBe(true);
+    expect([...root.querySelectorAll('[role="region"]')].map((region) => region.getAttribute("aria-label"))).toEqual([
+      "Dock left",
+      "Editor",
+      "Dock right",
+    ]);
     const tab = document.createElement("div");
     tab.className = "dv-tab";
     const closeAction = document.createElement("button");

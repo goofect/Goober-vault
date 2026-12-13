@@ -1092,7 +1092,7 @@ export function Workspace() {
         class="workspace-main"
         data-fallback={fallbackProtected() ? "" : undefined}
         role="region"
-        aria-label={state.activeLayoutId === null ? "Editor" : "Main workspace"}
+        aria-label={fallbackProtected() ? "Editor" : "Main workspace"}
         hidden={!mainAreaVisible()}
         ref={root}
         onDragOver={(event) => {
