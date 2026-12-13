@@ -3,7 +3,7 @@ import { fromSession } from "./session";
 
 interface ComrakWasm {
   default(): Promise<unknown>;
-  is_single_block(text: string): boolean;
+  is_single_block(text: string, listItem: boolean): boolean;
 }
 
 let validator: ComrakWasm["is_single_block"] | null = null;
@@ -33,8 +33,8 @@ export function loadSplitCheck(): Promise<boolean> {
 }
 
 /** `null` means the validator is not available, so an editable slice must stay read-only. */
-export function acceptsSliceText(text: string): boolean | null {
-  return validator ? validator(text) : null;
+export function acceptsSliceText(text: string, listItem = false): boolean | null {
+  return validator ? validator(text, listItem) : null;
 }
 
 export function allowsSliceChange(text: string, check: (text: string) => boolean | null): boolean {
@@ -43,7 +43,7 @@ export function allowsSliceChange(text: string, check: (text: string) => boolean
 
 /** Synchronous CodeMirror filter used by a single-block mirror. */
 export function singleBlockChangeFilter(
-  check: (text: string) => boolean | null = acceptsSliceText,
+  check: (text: string) => boolean | null,
   onReject?: () => void,
 ) {
   return EditorState.changeFilter.of((transaction) => {
