@@ -142,6 +142,9 @@ struct MoveJournal {
     source_anchor: Option<String>,
     will_make_portable: bool,
     source_fingerprint: BlockFingerprint,
+    /// The moved block's exact text. Empty in journals written before it was recorded.
+    #[serde(default)]
+    source_block_hash: String,
     destination_before_hash: String,
     destination_after_hash: String,
     destination_after: String,
@@ -1433,7 +1436,33 @@ fn refresh_referrers(vault: &Vault, reader: &IndexReader, journal: &mut MoveJour
     Ok(())
 }
 
-fn refresh_source_steps(vault: &Vault, catalog: &Catalog, journal: &mut MoveJournal) -> Result<()> {
+/// Leaves the source block where it is: no planned write can match this hash.
+fn keep_source_block(journal: &mut MoveJournal, reason: &str) {
+    journal.source_after_refs_hash = "source-block-kept".into();
+    journal.source_refs_written = false;
+    journal.source_refs_skipped = Some(reason.into());
+}
+
+/// Whether every non-blank line of `current` is also a line of `kept`, so `current` holds
+/// nothing the planned removal would not have left.
+fn only_removals(kept: &str, current: &str) -> bool {
+    let mut unused = std::collections::HashMap::<&str, usize>::new();
+    for line in kept.lines() {
+        *unused.entry(line).or_default() += 1;
+    }
+    current
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .all(|line| match unused.get_mut(line) {
+            Some(count) if *count > 0 => {
+                *count -= 1;
+                true
+            }
+            _ => false,
+        })
+}
+
+fn refresh_source_steps(vault: &Vault, journal: &mut MoveJournal) -> Result<()> {
     let file = match vault.read_note(&journal.source) {
         Ok(file) => file,
         Err(Error::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
@@ -1470,14 +1499,46 @@ fn refresh_source_steps(vault: &Vault, catalog: &Catalog, journal: &mut MoveJour
         .collect::<Vec<_>>();
     match candidates.as_slice() {
         [] => {
-            // The destination already contains the committed copy. If the source block
-            // disappeared independently, treating the source step as done cannot lose it.
-            journal.source_removed = true;
+            // Gone only if nothing here is new: an edited block that no longer matches
+            // must not pass for a removed one.
+            let patches = journal
+                .source_anchor
+                .as_deref()
+                .map(|anchor| {
+                    matching_link_patches(
+                        vault,
+                        &journal.source,
+                        source,
+                        &journal.source,
+                        &journal.destination,
+                        anchor,
+                        None,
+                    )
+                })
+                .unwrap_or_default();
+            if only_removals(
+                &journal.source_after_remove,
+                &apply_patches(source, &patches)?,
+            ) {
+                journal.source_removed = true;
+            } else {
+                keep_source_block(journal, "the source block changed after the move commit");
+            }
             return Ok(());
         }
         [ordinal] => {
             let block = &analysis.blocks[*ordinal];
             let span = block_span(source, block, true)?;
+            let unchanged = if journal.source_block_hash.is_empty() {
+                fingerprints[*ordinal].content_hash == journal.source_fingerprint.content_hash
+            } else {
+                hash(source[span.clone()].trim_end()) == journal.source_block_hash
+            };
+            if !unchanged {
+                // Removing it now would delete the edit: the destination has the old text.
+                keep_source_block(journal, "the source block changed after the move commit");
+                return Ok(());
+            }
             let patches = journal
                 .source_anchor
                 .as_deref()
@@ -1511,17 +1572,12 @@ fn refresh_source_steps(vault: &Vault, catalog: &Catalog, journal: &mut MoveJour
             journal.source_refs_written = false;
             journal.source_refs_skipped = None;
             journal.source_removed = false;
-            // Refreshing the exact current source fingerprint lets the identity transition
-            // follow a block that was edited while a previous recovery was incomplete.
-            let _ = catalog.resolve_identity(&journal.source_block_id)?;
         }
         _ => {
-            journal.source_refs_skipped = Some(
-                "the source block is ambiguous after the move commit; it was left in place".into(),
+            keep_source_block(
+                journal,
+                "the source block is ambiguous after the move commit; it was left in place",
             );
-            // Ensure `drive_journal` cannot apply stale removal bytes to either candidate.
-            journal.source_after_refs_hash = "ambiguous-source-block".into();
-            return Ok(());
         }
     }
     Ok(())
@@ -1539,7 +1595,7 @@ fn resume_journal(
     if journal.destination_written {
         refresh_referrers(vault, reader, journal)?;
         if !journal.source_removed {
-            refresh_source_steps(vault, catalog, journal)?;
+            refresh_source_steps(vault, journal)?;
         }
         if journal.source_removed
             && journal.referrers.iter().all(|edit| edit.done)
@@ -2122,6 +2178,7 @@ pub fn plan_block_move(
         source_anchor: existing_anchor.clone(),
         will_make_portable,
         source_fingerprint: fingerprint.clone(),
+        source_block_hash: hash(source_text[source_span.clone()].trim_end()),
         destination_before_hash: destination_file.revision.hash.clone(),
         destination_after_hash: hash(&destination_after),
         destination_after,
@@ -2634,6 +2691,65 @@ mod tests {
         assert_eq!(reports[0].state, BlockMoveState::Incomplete);
         assert_eq!(fs::read(&source).unwrap(), b"Moved text ^block-a \xff\n");
         assert!(journal_path(&fixture.journal_dir, &journal.move_id).exists());
+    }
+
+    #[test]
+    fn recovery_never_removes_a_block_edited_after_the_commit() {
+        let fixture = fixture(false);
+        committed_destination(&fixture);
+        let source = fixture.vault.root().join("Source.md");
+        let edited = "Before.\n\nMoved text, now longer ^block-a\n\nSee [[Source#^block-a]].\n";
+        fs::write(&source, edited).unwrap();
+
+        let reports = recover(&fixture);
+        assert_eq!(reports[0].state, BlockMoveState::Incomplete);
+        assert_eq!(fs::read_to_string(&source).unwrap(), edited);
+
+        // Deleting the leftover block is how a person settles it.
+        fs::write(&source, "Before.\n\nSee [[Source#^block-a]].\n").unwrap();
+        assert_eq!(recover(&fixture)[0].state, BlockMoveState::Completed);
+    }
+
+    #[test]
+    fn recovery_reports_an_edited_unanchored_block_instead_of_completing() {
+        let mut fixture = fixture(false);
+        let source = fixture.vault.root().join("Source.md");
+        fs::write(&source, "Before.\n\nPlain text.\n").unwrap();
+        fixture.vault = Vault::open(fixture.vault.root()).unwrap();
+        let file = fixture.vault.read_note("Source.md").unwrap();
+        let text = file.text().unwrap();
+        let fingerprints = crate::metadata::block_fingerprints("Source.md", text, &analyze(text));
+        fixture.source.block_id = fixture.catalog.mint_identity(&fingerprints[1]).unwrap();
+        fixture.source_revision = file.revision;
+        fixture
+            .index
+            .sync_with_catalog(&fixture.vault, &fixture.catalog)
+            .unwrap();
+        committed_destination(&fixture);
+        let edited = "Before.\n\nPlain text, now longer.\n";
+        fs::write(&source, edited).unwrap();
+
+        let reports = recover(&fixture);
+        assert_eq!(reports[0].state, BlockMoveState::Incomplete);
+        assert_eq!(fs::read_to_string(&source).unwrap(), edited);
+
+        fs::write(&source, "Before.\n").unwrap();
+        assert_eq!(recover(&fixture)[0].state, BlockMoveState::Completed);
+    }
+
+    #[test]
+    fn recovery_still_removes_an_untouched_block_after_edits_elsewhere() {
+        let fixture = fixture(false);
+        committed_destination(&fixture);
+        let source = fixture.vault.root().join("Source.md");
+        fs::write(
+            &source,
+            "Changed.\n\nMoved text with [[#^block-a]] ^block-a\n\nAdded.\n",
+        )
+        .unwrap();
+
+        assert_eq!(recover(&fixture)[0].state, BlockMoveState::Completed);
+        assert_eq!(fs::read_to_string(&source).unwrap(), "Changed.\n\nAdded.\n");
     }
 
     #[test]
