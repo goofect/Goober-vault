@@ -10,7 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Number, Value};
 use ts_rs::TS;
 
-pub const CURRENT_LAYOUT_FORMAT: u64 = 1;
+pub const CURRENT_LAYOUT_FORMAT: u64 = 2;
 pub const MAX_LAYOUT_BYTES: u64 = 1_048_576;
 pub const MAX_LAYOUT_DEPTH: usize = 32;
 
@@ -170,6 +170,9 @@ pub enum LayoutPanelEntry {
         #[ts(type = "unknown")]
         source: Value,
         follow_focus: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        tree: Option<crate::views::SavedViewTree>,
         #[ts(type = "unknown")]
         raw: Value,
     },
@@ -523,7 +526,18 @@ pub fn read_layout(root: &Path, id: &str) -> Result<LayoutDocument, String> {
             "layout file exceeds the {MAX_LAYOUT_BYTES}-byte size limit"
         ));
     }
-    parse_layout(&bytes, id)
+    let predicates = crate::predicates::PredicateRegistry::load(root).unwrap_or_default();
+    let mut layout = parse_layout_with_predicates(&bytes, id, &predicates)?;
+    let view_names = crate::views::SavedViewRegistry::load(root)
+        .views
+        .into_iter()
+        .map(|view| (view.id, view.name))
+        .collect::<std::collections::HashMap<_, _>>();
+    apply_saved_view_names(&mut layout.spec.root, &view_names);
+    for dock in &mut layout.spec.docks {
+        apply_saved_view_names(&mut dock.root, &view_names);
+    }
+    Ok(layout)
 }
 
 pub fn encode_layout_for_save(id: &str, raw: &Value) -> Result<(LayoutDocument, Vec<u8>), String> {
@@ -640,6 +654,18 @@ fn layout_path_diagnostic(root: &Path, path: &Path, code: &str, message: &str) -
 /// Parses a layout while retaining its raw JSON for lossless unknown-member handling.
 /// `expected_id` is the layout file name without its `.json` extension.
 pub fn parse_layout(bytes: &[u8], expected_id: &str) -> Result<LayoutDocument, String> {
+    parse_layout_with_predicates(
+        bytes,
+        expected_id,
+        &crate::predicates::PredicateRegistry::default(),
+    )
+}
+
+fn parse_layout_with_predicates(
+    bytes: &[u8],
+    expected_id: &str,
+    predicates: &crate::predicates::PredicateRegistry,
+) -> Result<LayoutDocument, String> {
     if bytes.len() as u64 > MAX_LAYOUT_BYTES {
         return Err(format!(
             "layout file exceeds the {MAX_LAYOUT_BYTES}-byte size limit"
@@ -656,11 +682,19 @@ pub fn parse_layout(bytes: &[u8], expected_id: &str) -> Result<LayoutDocument, S
         .as_object()
         .ok_or_else(|| "layout must be a JSON object".to_string())?;
 
-    let format = object
-        .get("format")
-        .and_then(Value::as_u64)
-        .filter(|format| *format > 0)
-        .ok_or_else(|| "layout format must be a positive integer".to_string())?;
+    let format = match object.get("format") {
+        None => CURRENT_LAYOUT_FORMAT,
+        Some(Value::Number(number)) => number
+            .as_u64()
+            .filter(|format| *format > 0)
+            .ok_or_else(|| "layout format must be a positive integer".to_string())?,
+        Some(_) => return Err("layout format must be a positive integer".into()),
+    };
+    if format < CURRENT_LAYOUT_FORMAT {
+        return Err(format!(
+            "layout format {format} is no longer supported; expected format {CURRENT_LAYOUT_FORMAT}"
+        ));
+    }
     let id = object
         .get("id")
         .and_then(Value::as_str)
@@ -692,8 +726,21 @@ pub fn parse_layout(bytes: &[u8], expected_id: &str) -> Result<LayoutDocument, S
     }
 
     let mut node_ids = HashSet::new();
-    let root = parse_node(root_value, "/root", &id, &mut node_ids, &mut diagnostics);
-    let docks = parse_docks(object.get("docks"), &id, &mut node_ids, &mut diagnostics);
+    let root = parse_node(
+        root_value,
+        "/root",
+        &id,
+        predicates,
+        &mut node_ids,
+        &mut diagnostics,
+    );
+    let docks = parse_docks(
+        object.get("docks"),
+        &id,
+        predicates,
+        &mut node_ids,
+        &mut diagnostics,
+    );
     Ok(LayoutDocument {
         spec: LayoutSpec {
             format,
@@ -712,25 +759,37 @@ pub fn parse_layout(bytes: &[u8], expected_id: &str) -> Result<LayoutDocument, S
 fn parse_docks(
     value: Option<&Value>,
     layout_id: &str,
+    predicates: &crate::predicates::PredicateRegistry,
     node_ids: &mut HashSet<String>,
     diagnostics: &mut Vec<LayoutDiagnostic>,
 ) -> Vec<LayoutDock> {
     let Some(value) = value else {
         return Vec::new();
     };
-    let Some(docks) = value.as_array() else {
+    let Some(docks) = value.as_object() else {
         diagnostics.push(LayoutDiagnostic {
             path: "/docks".into(),
             code: "layout_docks_invalid".into(),
-            message: "Docks must be an array.".into(),
+            message: "Docks must be an object keyed by side.".into(),
         });
         return Vec::new();
     };
-
-    let mut sides = HashSet::new();
     let mut parsed = Vec::new();
-    for (index, value) in docks.iter().enumerate() {
-        let path = format!("/docks/{index}");
+    for (side_key, value) in docks {
+        let path = format!("/docks/{side_key}");
+        let side = match side_key.as_str() {
+            "left" => LayoutDockSide::Left,
+            "right" => LayoutDockSide::Right,
+            "bottom" => LayoutDockSide::Bottom,
+            _ => {
+                diagnostics.push(LayoutDiagnostic {
+                    path,
+                    code: "layout_dock_side_invalid".into(),
+                    message: "Dock keys must be left, right, or bottom.".into(),
+                });
+                continue;
+            }
+        };
         let Some(object) = value.as_object() else {
             diagnostics.push(LayoutDiagnostic {
                 path,
@@ -739,131 +798,38 @@ fn parse_docks(
             });
             continue;
         };
-        let Some(id) = object
-            .get("id")
-            .and_then(Value::as_str)
-            .filter(|id| !id.is_empty())
-        else {
+        let Some(panels) = object.get("tabs").and_then(Value::as_array) else {
             diagnostics.push(LayoutDiagnostic {
-                path: format!("{path}/id"),
-                code: "layout_dock_id_invalid".into(),
-                message: "A dock needs a non-empty string ID.".into(),
+                path: format!("{path}/tabs"),
+                code: "layout_dock_tabs_invalid".into(),
+                message: "A dock needs a tabs array.".into(),
             });
             continue;
         };
-        if !node_ids.insert(id.to_string()) {
-            diagnostics.push(LayoutDiagnostic {
-                path: format!("{path}/id"),
-                code: "layout_dock_id_duplicate".into(),
-                message: "This dock ID is already used in the layout.".into(),
-            });
-            continue;
-        }
-        let side = match object.get("side").and_then(Value::as_str) {
-            Some("left") => LayoutDockSide::Left,
-            Some("right") => LayoutDockSide::Right,
-            Some("top") => LayoutDockSide::Top,
-            Some("bottom") => LayoutDockSide::Bottom,
-            _ => {
-                diagnostics.push(LayoutDiagnostic {
-                    path: format!("{path}/side"),
-                    code: "layout_dock_side_invalid".into(),
-                    message: "Dock side must be left, right, top, or bottom.".into(),
-                });
-                continue;
-            }
+        let panels = panels
+            .iter()
+            .enumerate()
+            .map(|(index, panel)| {
+                parse_panel(
+                    panel,
+                    layout_id,
+                    &format!("{path}/tabs/{index}"),
+                    predicates,
+                    node_ids,
+                    diagnostics,
+                )
+            })
+            .collect();
+        let id = side_key.to_string();
+        let root = LayoutNode::Tabs {
+            id: format!("{layout_id}:{path}"),
+            panels,
         };
-        let side_key = match side {
-            LayoutDockSide::Left => "left",
-            LayoutDockSide::Right => "right",
-            LayoutDockSide::Top => "top",
-            LayoutDockSide::Bottom => "bottom",
-        };
-        if sides.contains(side_key) {
-            diagnostics.push(LayoutDiagnostic {
-                path: format!("{path}/side"),
-                code: "layout_dock_side_duplicate".into(),
-                message: format!("Only one dock may use the {side_key} side."),
-            });
-            continue;
-        }
-        let size = match object.get("size") {
-            None => 0.2,
-            Some(Value::Number(number)) => match number.as_f64().filter(|size| size.is_finite()) {
-                Some(size) => {
-                    let clamped = size.clamp(0.05, 0.5);
-                    if clamped != size {
-                        diagnostics.push(LayoutDiagnostic {
-                            path: format!("{path}/size"),
-                            code: "layout_dock_size_clamped".into(),
-                            message: "Dock size was clamped to the supported range 0.05–0.5."
-                                .into(),
-                        });
-                    }
-                    clamped
-                }
-                None => {
-                    diagnostics.push(LayoutDiagnostic {
-                        path: format!("{path}/size"),
-                        code: "layout_dock_size_invalid".into(),
-                        message: "Dock size must be a finite number; using 0.2.".into(),
-                    });
-                    0.2
-                }
-            },
-            Some(_) => {
-                diagnostics.push(LayoutDiagnostic {
-                    path: format!("{path}/size"),
-                    code: "layout_dock_size_invalid".into(),
-                    message: "Dock size must be a number; using 0.2.".into(),
-                });
-                0.2
-            }
-        };
-        let strip = match object.get("strip") {
-            None => LayoutDockStrip::Folded,
-            Some(Value::String(value)) if value == "folded" => LayoutDockStrip::Folded,
-            Some(Value::String(value)) if value == "always" => LayoutDockStrip::Always,
-            Some(_) => {
-                diagnostics.push(LayoutDiagnostic {
-                    path: format!("{path}/strip"),
-                    code: "layout_dock_strip_invalid".into(),
-                    message: "Dock strip must be folded or always; using folded.".into(),
-                });
-                LayoutDockStrip::Folded
-            }
-        };
-        let Some(root_value) = object.get("root") else {
-            diagnostics.push(LayoutDiagnostic {
-                path: format!("{path}/root"),
-                code: "layout_dock_root_missing".into(),
-                message: "A dock needs a split or tabs root.".into(),
-            });
-            continue;
-        };
-        if root_value.as_object().is_some_and(|root| {
-            root.get("type").and_then(Value::as_str) == Some("dock") || root.contains_key("docks")
-        }) {
-            diagnostics.push(LayoutDiagnostic {
-                path: format!("{path}/root"),
-                code: "layout_dock_nested".into(),
-                message: "A dock cannot contain another dock.".into(),
-            });
-            continue;
-        }
-        let root = parse_node(
-            root_value,
-            &format!("{path}/root"),
-            layout_id,
-            node_ids,
-            diagnostics,
-        );
-        sides.insert(side_key);
         parsed.push(LayoutDock {
-            id: id.to_string(),
+            id,
             side,
-            size,
-            strip,
+            size: 0.2,
+            strip: LayoutDockStrip::Folded,
             root,
         });
     }
@@ -885,10 +851,10 @@ pub fn safe_layout_id(id: &str) -> bool {
 
 fn validate_layout_depth(root: &Value, layout: &Map<String, Value>) -> Result<(), String> {
     validate_node_depth(root, 1)?;
-    if let Some(docks) = layout.get("docks").and_then(Value::as_array) {
-        for dock in docks {
-            if let Some(root) = dock.as_object().and_then(|object| object.get("root")) {
-                validate_node_depth(root, 1)?;
+    if let Some(docks) = layout.get("docks").and_then(Value::as_object) {
+        for dock in docks.values() {
+            if let Some(tabs) = dock.as_object().and_then(|object| object.get("tabs")) {
+                validate_node_depth(tabs, 1)?;
             }
         }
     }
@@ -905,7 +871,7 @@ fn validate_node_depth(node: &Value, depth: usize) -> Result<(), String> {
         return Ok(());
     };
     let children = match object.get("type").and_then(Value::as_str) {
-        Some("split") => object.get("children").and_then(Value::as_array),
+        Some("row" | "column") => object.get("children").and_then(Value::as_array),
         _ => None,
     };
     if let Some(children) = children {
@@ -920,39 +886,42 @@ fn parse_node(
     raw: &Value,
     path: &str,
     layout_id: &str,
+    predicates: &crate::predicates::PredicateRegistry,
     node_ids: &mut HashSet<String>,
     diagnostics: &mut Vec<LayoutDiagnostic>,
 ) -> LayoutNode {
     let Some(object) = raw.as_object() else {
-        return node_placeholder(None, None, raw, path, "layout_node_invalid", diagnostics);
-    };
-    let id = object
-        .get("id")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
-        .map(str::to_string);
-    let Some(id) = id else {
         return node_placeholder(
+            Some(format!("{layout_id}:{path}")),
             None,
-            object.get("type").and_then(Value::as_str),
             raw,
             path,
-            "layout_node_id_invalid",
+            "layout_node_invalid",
             diagnostics,
         );
     };
-    if !node_ids.insert(id.clone()) {
-        return node_placeholder(
-            Some(id),
-            object.get("type").and_then(Value::as_str),
-            raw,
-            path,
-            "layout_node_id_duplicate",
-            diagnostics,
-        );
+    let id = format!("{layout_id}:{path}");
+    let type_name = object.get("type").and_then(Value::as_str);
+    if type_name.is_none() && object.get("tabs").and_then(Value::as_array).is_some() {
+        let panels = object["tabs"]
+            .as_array()
+            .expect("checked above")
+            .iter()
+            .enumerate()
+            .map(|(index, panel)| {
+                parse_panel(
+                    panel,
+                    layout_id,
+                    &format!("{path}/tabs/{index}"),
+                    predicates,
+                    node_ids,
+                    diagnostics,
+                )
+            })
+            .collect();
+        return LayoutNode::Tabs { id, panels };
     }
-
-    let Some(type_name) = object.get("type").and_then(Value::as_str) else {
+    let Some(type_name) = type_name else {
         return node_placeholder(
             Some(id),
             None,
@@ -963,24 +932,17 @@ fn parse_node(
         );
     };
     match type_name {
-        "split" => {
-            let direction = match object.get("direction").and_then(Value::as_str) {
-                Some("row") => LayoutDirection::Row,
-                Some("column") => LayoutDirection::Column,
+        "row" | "column" => {
+            let direction = match type_name {
+                "row" => LayoutDirection::Row,
+                "column" => LayoutDirection::Column,
                 _ => {
-                    return node_placeholder(
-                        Some(id),
-                        Some(type_name),
-                        raw,
-                        path,
-                        "layout_split_direction_invalid",
-                        diagnostics,
-                    );
+                    unreachable!();
                 }
             };
             let Some(children) = object.get("children").and_then(Value::as_array) else {
                 return node_placeholder(
-                    Some(id),
+                    Some(id.clone()),
                     Some(type_name),
                     raw,
                     path,
@@ -990,7 +952,7 @@ fn parse_node(
             };
             if children.is_empty() {
                 return node_placeholder(
-                    Some(id),
+                    Some(id.clone()),
                     Some(type_name),
                     raw,
                     path,
@@ -998,13 +960,32 @@ fn parse_node(
                     diagnostics,
                 );
             }
+            let weights = object.get("weights").and_then(Value::as_array);
+            if weights.is_some_and(|weights| weights.len() != children.len()) {
+                diagnostics.push(LayoutDiagnostic {
+                    path: format!("{path}/weights"),
+                    code: "layout_weights_length_invalid".into(),
+                    message: "Split weights must have one entry per child; unmatched entries use equal shares.".into(),
+                });
+            }
             let children = children
                 .iter()
                 .enumerate()
                 .map(|(index, child)| {
                     let child_path = format!("{path}/children/{index}");
-                    let weight = parse_weight(child, &child_path, diagnostics);
-                    let node = parse_node(child, &child_path, layout_id, node_ids, diagnostics);
+                    let weight = parse_weight(
+                        weights.and_then(|values| values.get(index)),
+                        &child_path,
+                        diagnostics,
+                    );
+                    let node = parse_node(
+                        child,
+                        &child_path,
+                        layout_id,
+                        predicates,
+                        node_ids,
+                        diagnostics,
+                    );
                     LayoutChild { weight, node }
                 })
                 .collect();
@@ -1013,32 +994,6 @@ fn parse_node(
                 direction,
                 children,
             }
-        }
-        "tabs" => {
-            let Some(panels) = object.get("panels").and_then(Value::as_array) else {
-                return node_placeholder(
-                    Some(id),
-                    Some(type_name),
-                    raw,
-                    path,
-                    "layout_tabs_panels_invalid",
-                    diagnostics,
-                );
-            };
-            let panels = panels
-                .iter()
-                .enumerate()
-                .map(|(index, panel)| {
-                    parse_panel(
-                        panel,
-                        layout_id,
-                        &format!("{path}/panels/{index}"),
-                        node_ids,
-                        diagnostics,
-                    )
-                })
-                .collect();
-            LayoutNode::Tabs { id, panels }
         }
         _ => node_placeholder(
             Some(id),
@@ -1051,15 +1006,17 @@ fn parse_node(
     }
 }
 
-fn parse_weight(node: &Value, path: &str, diagnostics: &mut Vec<LayoutDiagnostic>) -> Option<f64> {
-    let weight = node
-        .as_object()
-        .and_then(|object| object.get("weight"))
+fn parse_weight(
+    value: Option<&Value>,
+    path: &str,
+    diagnostics: &mut Vec<LayoutDiagnostic>,
+) -> Option<f64> {
+    let weight = value
         .and_then(Value::as_f64)
         .filter(|weight| weight.is_finite() && *weight > 0.0);
-    if weight.is_none() {
+    if value.is_some() && weight.is_none() {
         diagnostics.push(LayoutDiagnostic {
-            path: format!("{path}/weight"),
+            path: format!("{path}/weights"),
             code: "layout_weight_invalid".into(),
             message: "An invalid child weight uses the split's fallback allocation.".into(),
         });
@@ -1071,6 +1028,7 @@ fn parse_panel(
     raw: &Value,
     layout_id: &str,
     path: &str,
+    predicates: &crate::predicates::PredicateRegistry,
     ids: &mut HashSet<String>,
     diagnostics: &mut Vec<LayoutDiagnostic>,
 ) -> LayoutPanelEntry {
@@ -1265,6 +1223,69 @@ fn parse_panel(
             if needs_focus && !follow_focus {
                 return binding_invalid();
             }
+            let tree = if kind == "tree" {
+                let option_present = ["predicate", "dir", "depth"]
+                    .iter()
+                    .any(|field| object.contains_key(*field));
+                if option_present {
+                    if source
+                        .as_object()
+                        .is_some_and(|source| source.contains_key("view"))
+                    {
+                        return binding_invalid();
+                    }
+                    let Some(predicate) = object
+                        .get("predicate")
+                        .and_then(Value::as_str)
+                        .filter(|predicate| !predicate.trim().is_empty())
+                    else {
+                        return binding_invalid();
+                    };
+                    let dir = match object.get("dir") {
+                        None => "incoming",
+                        Some(Value::String(dir))
+                            if ["incoming", "outgoing"].contains(&dir.as_str()) =>
+                        {
+                            dir.as_str()
+                        }
+                        Some(_) => return binding_invalid(),
+                    };
+                    let depth = match object.get("depth") {
+                        None => predicates
+                            .definitions
+                            .get(predicate)
+                            .and_then(|definition| definition.max_depth)
+                            .unwrap_or(12),
+                        Some(Value::Number(depth)) => {
+                            match depth.as_u64().filter(|depth| (1..=32).contains(depth)) {
+                                Some(depth) => depth as u8,
+                                None => return binding_invalid(),
+                            }
+                        }
+                        Some(_) => return binding_invalid(),
+                    };
+                    Some(crate::views::SavedViewTree {
+                        predicate: predicate.to_string(),
+                        dir: Some(dir.to_string()),
+                        depth: Some(depth),
+                    })
+                } else if source
+                    .as_object()
+                    .is_some_and(|source| source.contains_key("view"))
+                {
+                    None
+                } else {
+                    return binding_invalid();
+                }
+            } else {
+                if ["predicate", "dir", "depth"]
+                    .iter()
+                    .any(|field| object.contains_key(*field))
+                {
+                    return binding_invalid();
+                }
+                None
+            };
             match kind {
                 "list" => LayoutPanelEntry::List {
                     id,
@@ -1292,6 +1313,7 @@ fn parse_panel(
                     name,
                     source,
                     follow_focus,
+                    tree,
                     raw,
                 },
                 "graph" => LayoutPanelEntry::Graph {
@@ -1549,9 +1571,9 @@ mod tests {
 
     fn layout_file(id: &str) -> Value {
         json!({
-            "format": 1,
+            "format": 2,
             "id": id,
-            "root": { "id": "root", "type": "tabs", "panels": [panel("item")] }
+            "root": { "tabs": [panel("item")] }
         })
     }
 
@@ -1580,18 +1602,12 @@ mod tests {
 
     fn nested_layout_node(levels: usize) -> Value {
         let mut node = json!({
-            "id": "leaf",
-            "type": "tabs",
-            "panels": [panel("item")]
+            "tabs": [panel("item")]
         });
         for level in 1..levels {
-            node.as_object_mut()
-                .unwrap()
-                .insert("weight".into(), json!(1));
             node = json!({
-                "id": format!("node_{level}"),
-                "type": "split",
-                "direction": "row",
+                "type": if level % 2 == 0 { "row" } else { "column" },
+                "weights": [1],
                 "children": [node]
             });
         }
@@ -1599,60 +1615,25 @@ mod tests {
     }
 
     #[test]
-    fn parses_docks_and_validates_ids_sides_sizes_and_nested_docks() {
+    fn parses_side_docks_and_rejects_unknown_sides_or_invalid_tabs() {
         let mut raw = layout_file("main");
-        raw["docks"] = json!([
-            {
-                "id": "dock-left",
-                "side": "left",
-                "size": 0.3,
-                "strip": "always",
-                "root": { "id": "dock-tabs", "type": "tabs", "panels": [panel("dock-panel")] },
-                "future_dock_member": "keep"
-            },
-            {
-                "id": "dock-duplicate-side",
-                "side": "left",
-                "root": { "id": "duplicate-root", "type": "tabs", "panels": [] }
-            },
-            {
-                "id": "dock-unknown-side",
-                "side": "middle",
-                "root": { "id": "unknown-root", "type": "tabs", "panels": [] }
-            },
-            {
-                "id": "dock-too-large",
-                "side": "right",
-                "size": 0.8,
-                "root": { "id": "right-root", "type": "tabs", "panels": [] }
-            },
-            {
-                "id": "dock-nested",
-                "side": "top",
-                "root": { "id": "nested-root", "type": "dock", "root": {} }
-            },
-            {
-                "id": "root",
-                "side": "bottom",
-                "root": { "id": "bottom-root", "type": "tabs", "panels": [] }
-            }
-        ]);
+        raw["docks"] = json!({
+            "left": { "tabs": [panel("dock-panel")], "future_dock_member": "keep" },
+            "right": { "tabs": [] },
+            "middle": { "tabs": [] },
+            "bottom": { "tabs": "invalid" }
+        });
 
         let document = parse(raw.clone());
         assert_eq!(document.spec.docks.len(), 2);
-        assert_eq!(document.spec.docks[0].id, "dock-left");
+        assert_eq!(document.spec.docks[0].id, "left");
         assert_eq!(document.spec.docks[0].side, LayoutDockSide::Left);
-        assert_eq!(document.spec.docks[0].size, 0.3);
-        assert_eq!(document.spec.docks[0].strip, LayoutDockStrip::Always);
-        assert_eq!(document.spec.docks[1].size, 0.5);
+        assert_eq!(document.spec.docks[0].size, 0.2);
+        assert_eq!(document.spec.docks[0].strip, LayoutDockStrip::Folded);
+        assert_eq!(document.spec.docks[1].id, "right");
+        assert_eq!(document.spec.docks[1].size, 0.2);
         assert_eq!(document.spec.docks[1].strip, LayoutDockStrip::Folded);
         assert_eq!(document.raw, raw);
-        assert!(
-            document
-                .diagnostics
-                .iter()
-                .any(|item| item.code == "layout_dock_side_duplicate")
-        );
         assert!(
             document
                 .diagnostics
@@ -1663,40 +1644,24 @@ mod tests {
             document
                 .diagnostics
                 .iter()
-                .any(|item| item.code == "layout_dock_size_clamped")
-        );
-        assert!(
-            document
-                .diagnostics
-                .iter()
-                .any(|item| item.code == "layout_dock_nested")
-        );
-        assert!(
-            document
-                .diagnostics
-                .iter()
-                .any(|item| item.code == "layout_dock_id_duplicate")
+                .any(|item| item.code == "layout_dock_tabs_invalid")
         );
     }
 
     #[test]
     fn parses_nested_layouts_and_retains_unknown_members() {
         let raw = json!({
-            "format": 1,
+            "format": 2,
             "id": "main",
             "name": "Alpha",
             "future_layout_member": { "keep": true },
             "root": {
-                "id": "root",
-                "type": "split",
-                "direction": "row",
+                "type": "row",
+                "weights": [2, 1],
                 "future_node_member": "keep",
                 "children": [
                     {
-                        "id": "group",
-                        "type": "tabs",
-                        "weight": 2,
-                        "panels": [{
+                        "tabs": [{
                             "id": "item",
                             "name": "item",
                             "kind": "list",
@@ -1705,15 +1670,10 @@ mod tests {
                         }]
                     },
                     {
-                        "id": "inner",
-                        "type": "split",
-                        "direction": "column",
-                        "weight": 1,
+                        "type": "column",
+                        "weights": [1],
                         "children": [{
-                            "id": "entry_group",
-                            "type": "tabs",
-                            "weight": 1,
-                            "panels": [{
+                            "tabs": [{
                                 "id": "entry",
                                 "name": "entry",
                                 "kind": "editor"
@@ -1742,15 +1702,14 @@ mod tests {
     #[test]
     fn empty_tabs_nodes_are_retained_without_a_parse_diagnostic() {
         let raw = json!({
-            "format": 1,
+            "format": 2,
             "id": "main",
             "root": {
-                "id": "root",
-                "type": "split",
-                "direction": "row",
+                "type": "row",
+                "weights": [1, 1],
                 "children": [
-                    { "id": "empty", "type": "tabs", "weight": 1, "panels": [], "future": "keep" },
-                    { "id": "active", "type": "tabs", "weight": 1, "panels": [panel("item")] }
+                    { "tabs": [], "future": "keep" },
+                    { "tabs": [panel("item")] }
                 ]
             }
         });
@@ -1770,12 +1729,10 @@ mod tests {
     #[test]
     fn panel_kinds_validate_kind_specific_bindings() {
         let raw = json!({
-            "format": 1,
+            "format": 2,
             "id": "main",
             "root": {
-                "id": "root",
-                "type": "tabs",
-                "panels": [
+                "tabs": [
                     panel("item"),
                     { "id": "entry", "name": "entry", "kind": "list", "source": { "focus": true }, "follow_focus": true },
                     { "id": "owner", "name": "owner", "kind": "list", "source": { "where": "true" } },
@@ -1806,12 +1763,10 @@ mod tests {
     #[test]
     fn diagnostics_panel_is_a_supported_builtin_panel_kind() {
         let raw = json!({
-            "format": 1,
+            "format": 2,
             "id": "main",
             "root": {
-                "id": "root",
-                "type": "tabs",
-                "panels": [{
+                "tabs": [{
                     "kind": "diagnostics"
                 }]
             }
@@ -1824,7 +1779,7 @@ mod tests {
         assert!(matches!(
             &panels[0],
             LayoutPanelEntry::Diagnostics { id, name, .. }
-                if id == "main:/root/panels/0:diagnostics" && name == "Diagnostics"
+                if id == "main:/root/tabs/0:diagnostics" && name == "Diagnostics"
         ));
         assert!(document.diagnostics.is_empty());
     }
@@ -1832,18 +1787,16 @@ mod tests {
     #[test]
     fn optional_panel_defaults_and_kind_specific_bindings_are_stable() {
         let raw = json!({
-            "format": 1,
+            "format": 2,
             "id": "main",
             "root": {
-                "id": "root",
-                "type": "tabs",
-                "panels": [
+                "tabs": [
                     { "kind": "file_tree" },
                     { "kind": "conflicts" },
                     { "kind": "editor" },
                     { "kind": "record" },
                     { "kind": "record", "target": { "note": "note-id", "scope": "block-id" } },
-                    { "kind": "tree", "follow_focus": true },
+                    { "kind": "tree", "follow_focus": true, "predicate": "parent" },
                     { "kind": "list", "source": { "view": "saved" } },
                     { "kind": "table", "source": { "tag": "Alpha" } },
                     { "kind": "board", "source": { "schema": "item" } },
@@ -1859,12 +1812,12 @@ mod tests {
         assert!(matches!(
             &panels[0],
             LayoutPanelEntry::FileTree { id, name, .. }
-                if id == "main:/root/panels/0:file_tree" && name == "File Tree"
+                if id == "main:/root/tabs/0:file_tree" && name == "File Tree"
         ));
         assert!(matches!(
             &panels[1],
             LayoutPanelEntry::Conflicts { id, name, .. }
-                if id == "main:/root/panels/1:conflicts" && name == "Conflicts"
+                if id == "main:/root/tabs/1:conflicts" && name == "Conflicts"
         ));
         assert!(matches!(
             &panels[2],
@@ -1892,8 +1845,10 @@ mod tests {
         ));
         assert!(matches!(
             &panels[5],
-            LayoutPanelEntry::Tree { source, follow_focus: true, .. }
+            LayoutPanelEntry::Tree { source, follow_focus: true, tree: Some(tree), .. }
                 if source == &json!({ "focus": true })
+                    && tree.dir.as_deref() == Some("incoming")
+                    && tree.depth == Some(12)
         ));
         assert!(matches!(
             &panels[6],
@@ -1924,14 +1879,45 @@ mod tests {
     }
 
     #[test]
+    fn tree_panel_depth_defaults_to_the_predicate_limit() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join(".notes-app");
+        fs::create_dir_all(directory.join("layouts")).unwrap();
+        fs::write(
+            directory.join("predicates.json"),
+            br#"{"parent":{"transitive":true,"max_depth":5}}"#,
+        )
+        .unwrap();
+        write_layout(
+            root.path(),
+            "main",
+            &json!({
+                "id": "main",
+                "root": { "tabs": [
+                    { "kind": "tree", "follow_focus": true, "predicate": "parent" }
+                ] }
+            }),
+        );
+
+        let registry = LayoutRegistry::load(root.path());
+        let LayoutNode::Tabs { panels, .. } = &registry.layouts[0].spec.root else {
+            panic!("root should be tabs");
+        };
+        assert!(matches!(
+            &panels[0],
+            LayoutPanelEntry::Tree { tree: Some(tree), .. }
+                if tree.dir.as_deref() == Some("incoming") && tree.depth == Some(5)
+        ));
+        assert!(registry.diagnostics.is_empty());
+    }
+
+    #[test]
     fn panel_folder_source_rejects_traversal_and_keeps_root() {
         let raw = json!({
-            "format": 1,
+            "format": 2,
             "id": "main",
             "root": {
-                "id": "root",
-                "type": "tabs",
-                "panels": [
+                "tabs": [
                     { "id": "item", "name": "item", "kind": "list", "source": { "folder": "../Alpha" } },
                     { "id": "entry", "name": "entry", "kind": "list", "source": { "folder": "Alpha/../Bravo" } },
                     { "id": "group", "name": "group", "kind": "list", "source": { "folder": "/" } }
@@ -1951,12 +1937,10 @@ mod tests {
     #[test]
     fn unknown_node_type_becomes_a_placeholder_and_keeps_its_data() {
         let raw = json!({
-            "format": 1,
+            "format": 2,
             "id": "main",
             "root": {
-                "id": "root",
                 "type": "future",
-                "weight": 2,
                 "future_member": true
             }
         });
@@ -1969,13 +1953,9 @@ mod tests {
     #[test]
     fn newer_layout_format_is_read_only_and_malformed_nodes_are_placeholders() {
         let mut raw = json!({
-            "format": 2,
+            "format": 3,
             "id": "main",
-            "root": {
-                "id": "root",
-                "type": "tabs",
-                "panels": [panel("item")]
-            }
+            "root": { "tabs": [panel("item")] }
         });
         let document = parse(raw.clone());
         assert!(document.read_only);
@@ -1986,8 +1966,8 @@ mod tests {
                 .any(|item| item.code == "layout_newer_format")
         );
 
-        raw["format"] = json!(1);
-        raw["root"]["panels"][0]
+        raw["format"] = json!(2);
+        raw["root"]["tabs"][0]
             .as_object_mut()
             .unwrap()
             .remove("source");
@@ -2005,17 +1985,16 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_node_ids_and_invalid_weights_report_diagnostics() {
+    fn duplicate_panel_ids_and_invalid_weights_report_diagnostics() {
         let raw = json!({
-            "format": 1,
+            "format": 2,
             "id": "main",
             "root": {
-                "id": "root",
-                "type": "split",
-                "direction": "row",
+                "type": "row",
+                "weights": [0, "bad"],
                 "children": [
-                    { "id": "group", "type": "tabs", "weight": 0, "panels": [panel("item")] },
-                    { "id": "group", "type": "tabs", "weight": "bad", "panels": [panel("entry")] }
+                    { "tabs": [panel("item")] },
+                    { "tabs": [panel("item")] }
                 ]
             }
         });
@@ -2024,7 +2003,10 @@ mod tests {
             panic!("root should be a split");
         };
         assert_eq!(children[0].weight, None);
-        assert!(matches!(children[1].node, LayoutNode::Placeholder { .. }));
+        let LayoutNode::Tabs { panels, .. } = &children[1].node else {
+            panic!("duplicate panel remains inside its tab group");
+        };
+        assert!(matches!(panels[0], LayoutPanelEntry::Placeholder { .. }));
         assert!(
             document
                 .diagnostics
@@ -2035,23 +2017,22 @@ mod tests {
             document
                 .diagnostics
                 .iter()
-                .any(|item| item.code == "layout_node_id_duplicate")
+                .any(|item| item.code == "layout_panel_id_duplicate")
         );
     }
 
     #[test]
     fn invalid_child_weights_keep_valid_siblings_and_report_each_invalid_weight() {
         let raw = json!({
-            "format": 1,
+            "format": 2,
             "id": "main",
             "root": {
-                "id": "root",
-                "type": "split",
-                "direction": "row",
+                "type": "row",
+                "weights": [0.2, 0.3, "bad"],
                 "children": [
-                    { "id": "left", "type": "tabs", "weight": 0.2, "panels": [panel("item")] },
-                    { "id": "middle", "type": "tabs", "weight": 0.3, "panels": [panel("entry")] },
-                    { "id": "right", "type": "tabs", "panels": [panel("owner")] }
+                    { "tabs": [panel("item")] },
+                    { "tabs": [panel("entry")] },
+                    { "tabs": [panel("owner")] }
                 ]
             }
         });
@@ -2072,16 +2053,15 @@ mod tests {
             .filter(|item| item.code == "layout_weight_invalid")
             .collect::<Vec<_>>();
         assert_eq!(invalid.len(), 1);
-        assert_eq!(invalid[0].path, "/root/children/2/weight");
-        let raw_children = document.raw["root"]["children"].as_array().unwrap();
-        assert_eq!(raw_children[0]["weight"], 0.2);
-        assert_eq!(raw_children[1]["weight"], 0.3);
-        assert!(raw_children[2].get("weight").is_none());
+        assert_eq!(invalid[0].path, "/root/children/2/weights");
+        assert_eq!(document.raw["root"]["weights"][0], 0.2);
+        assert_eq!(document.raw["root"]["weights"][1], 0.3);
+        assert_eq!(document.raw["root"]["weights"][2], "bad");
     }
 
     #[test]
     fn duplicate_json_members_are_rejected_before_a_rewrite_can_drop_them() {
-        let bytes = br#"{"format":1,"id":"main","id":"Alpha","root":{"id":"root","type":"tabs","panels":[]}}"#;
+        let bytes = br#"{"format":2,"id":"main","id":"Alpha","root":{"tabs":[]}}"#;
         assert!(
             parse_layout(bytes, "main")
                 .unwrap_err()
@@ -2092,13 +2072,13 @@ mod tests {
     #[test]
     fn appendix_b_layout_tree_loads_with_required_panel_members() {
         let roadmap = include_str!("../../../docs/implementation-roadmap.md");
-        let marker = "`.notes-app/layouts/main.json`";
+        let marker = "`.notes-app/layouts/workbench.json`";
         let start = roadmap.find(marker).expect("Appendix B layout example") + marker.len();
         let example = &roadmap[start..];
-        let fence = example.find("```json").expect("JSON fence") + "```json".len();
+        let fence = example.find("```").expect("code fence") + "```".len();
         let end = example[fence..].find("```").expect("end JSON fence") + fence;
         let bytes = example[fence..end].trim().as_bytes();
-        let document = parse_layout(bytes, "main").unwrap();
+        let document = parse_layout(bytes, "workbench").unwrap();
         assert!(matches!(document.spec.root, LayoutNode::Split { .. }));
         assert_eq!(
             document
@@ -2118,9 +2098,9 @@ mod tests {
         assert!(!safe_layout_id("Alpha:stream"));
         assert!(parse_layout(b"{}", "../outside").is_err());
         let raw = json!({
-            "format": 1,
+            "format": 2,
             "id": "other",
-            "root": { "id": "root", "type": "tabs", "panels": [panel("item")] }
+            "root": { "tabs": [panel("item")] }
         });
         assert!(
             parse_layout(&serde_json::to_vec(&raw).unwrap(), "main")
@@ -2173,9 +2153,9 @@ mod tests {
             root.path(),
             "main",
             &json!({
-                "format": 1,
+                "format": 2,
                 "id": "main",
-                "root": { "id": "root", "type": "tabs", "panels": [
+                "root": { "tabs": [
                     { "kind": "list", "source": { "view": "saved" } },
                     { "kind": "canvas", "view": "saved" }
                 ] }
@@ -2229,7 +2209,7 @@ mod tests {
     }
 
     #[test]
-    fn layout_depth_limit_rejects_root_and_dock_trees_without_truncation() {
+    fn layout_depth_limit_rejects_root_trees_without_truncation() {
         let mut at_limit = layout_file("main");
         at_limit["root"] = nested_layout_node(MAX_LAYOUT_DEPTH);
         assert!(parse_layout(&serde_json::to_vec(&at_limit).unwrap(), "main").is_ok());
@@ -2249,14 +2229,6 @@ mod tests {
         assert!(registry.layouts.is_empty());
         assert_eq!(registry.diagnostics[0].code, "layout_file_invalid");
         assert!(registry.diagnostics[0].message.contains("32-level limit"));
-
-        let mut dock_too_deep = layout_file("main");
-        dock_too_deep["docks"] = json!([{
-            "id": "dock",
-            "root": nested_layout_node(MAX_LAYOUT_DEPTH + 1)
-        }]);
-        let error = parse_layout(&serde_json::to_vec(&dock_too_deep).unwrap(), "main").unwrap_err();
-        assert!(error.contains("32-level limit"));
     }
 
     #[test]

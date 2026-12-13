@@ -2681,12 +2681,19 @@ impl VaultSession {
                 spec,
                 caption,
                 diagnostics,
-            }) => Ok(ResolvedViewBlock {
-                view: *spec,
-                inline: true,
-                caption,
-                diagnostics,
-            }),
+            }) => {
+                let mut view = *spec;
+                view.resolve_tree_defaults(
+                    &crate::predicates::PredicateRegistry::load(&self.shared.root)
+                        .unwrap_or_default(),
+                );
+                Ok(ResolvedViewBlock {
+                    view,
+                    inline: true,
+                    caption,
+                    diagnostics,
+                })
+            }
             Ok(ViewBlockBody::Saved(id)) => match self.saved_views()?.get(&id) {
                 Some(view) => Ok(ResolvedViewBlock {
                     view: view.clone(),
@@ -3184,26 +3191,33 @@ impl VaultSession {
     ) -> Result<crate::views::SavedViewDocument> {
         self.writable()?;
         let _save = self.shared.save_lock.lock().unwrap();
-        request.view.validate().map_err(Error::InvalidQuery)?;
+        let crate::views::SavedViewSaveRequest {
+            mut view,
+            expected_hash,
+        } = request;
+        view.resolve_tree_defaults(
+            &crate::predicates::PredicateRegistry::load(&self.shared.root).unwrap_or_default(),
+        );
+        view.validate().map_err(Error::InvalidQuery)?;
         let directory = saved_view_directory(&self.shared.root, true)?;
-        let path = crate::views::SavedViewSpec::path_in(&self.shared.root, &request.view.id)
+        let path = crate::views::SavedViewSpec::path_in(&self.shared.root, &view.id)
             .map_err(Error::InvalidQuery)?;
-        let bytes = serde_json::to_vec_pretty(&request.view)
+        let bytes = serde_json::to_vec_pretty(&view)
             .map_err(|error| Error::InvalidQuery(error.to_string()))?;
         let mut bytes = bytes;
         bytes.push(b'\n');
 
-        match request.expected_hash.as_deref() {
+        match expected_hash.as_deref() {
             None => {
                 if fs::symlink_metadata(&path).is_ok() {
                     return Err(Error::StalePlan(format!(
                         "saved view '{}' already exists",
-                        request.view.id
+                        view.id
                     )));
                 }
                 let temporary = directory.join(format!(
                     ".{}.{}.{}.tmp",
-                    request.view.id,
+                    view.id,
                     std::process::id(),
                     uuid::Uuid::new_v4()
                 ));
@@ -3228,7 +3242,7 @@ impl VaultSession {
                         if source.kind() == std::io::ErrorKind::AlreadyExists {
                             Error::StalePlan(format!(
                                 "saved view '{}' was created by another writer",
-                                request.view.id
+                                view.id
                             ))
                         } else {
                             Error::Io {
@@ -3254,7 +3268,7 @@ impl VaultSession {
                 if saved_view_hash(&old_bytes) != expected_hash {
                     return Err(Error::StalePlan(format!(
                         "saved view '{}' changed since it was read",
-                        request.view.id
+                        view.id
                     )));
                 }
                 if crate::note::write_atomic(&path, &bytes, expected_hash)
@@ -3266,14 +3280,14 @@ impl VaultSession {
                 {
                     return Err(Error::StalePlan(format!(
                         "saved view '{}' changed while it was being saved",
-                        request.view.id
+                        view.id
                     )));
                 }
             }
         }
 
         Ok(crate::views::SavedViewDocument {
-            view: request.view,
+            view,
             hash: saved_view_hash(&bytes),
         })
     }
@@ -5785,7 +5799,7 @@ mod tests {
         fs::create_dir_all(dir.path().join(".notes-app/layouts")).unwrap();
         fs::write(
             dir.path().join(".notes-app/layouts/Alpha.json"),
-            r#"{"format":1,"id":"Alpha","root":{"id":"root","type":"tabs","panels":[{"id":"item","name":"item","kind":"list","source":{"focus":true},"follow_focus":true}]}}"#,
+            r#"{"format":2,"id":"Alpha","root":{"tabs":[{"id":"item","name":"item","kind":"list","source":{"focus":true},"follow_focus":true}]}}"#,
         )
         .unwrap();
 
@@ -5814,9 +5828,9 @@ mod tests {
         fs::write(dir.path().join("Alpha.md"), "item\n").unwrap();
         let (_index_dir, session, _events) = open(&dir);
         let raw = serde_json::json!({
-            "format": 1,
+            "format": 2,
             "id": "Alpha",
-            "root": { "id": "root", "type": "tabs", "panels": [
+            "root": { "tabs": [
                 { "id": "item", "name": "item", "kind": "list", "source": { "focus": true }, "follow_focus": true }
             ] },
             "future_member": { "keep": true }
@@ -5859,9 +5873,9 @@ mod tests {
         fs::write(dir.path().join("Alpha.md"), "item\n").unwrap();
         let (_index_dir, session, _events) = open(&dir);
         let raw_json = r#"{
-          "format": 1,
+          "format": 2,
           "id": "Alpha",
-          "root": { "id": "root", "type": "tabs", "panels": [] },
+          "root": { "tabs": [] },
           "future_member": { "keep": true }
         }"#;
         let saved = session
@@ -5875,7 +5889,7 @@ mod tests {
 
         let path = dir.path().join(".notes-app/layouts/Alpha.json");
         let before_duplicate = fs::read(&path).unwrap();
-        let duplicate = r#"{"format":1,"id":"Alpha","root":{"id":"root","type":"tabs","panels":[]},"root":{"id":"other","type":"tabs","panels":[]}}"#;
+        let duplicate = r#"{"format":2,"id":"Alpha","root":{"tabs":[]},"root":{"tabs":[]}}"#;
         let error = session.save_layout_text(crate::layouts::LayoutSaveTextRequest {
             id: "Alpha".into(),
             raw_json: duplicate.into(),
@@ -5890,9 +5904,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join(".notes-app/layouts")).unwrap();
         let raw = serde_json::json!({
-            "format": 1,
+            "format": 2,
             "id": "Alpha",
-            "root": { "id": "root", "type": "tabs", "panels": [
+            "root": { "tabs": [
                 { "id": "item", "name": "item", "kind": "list", "source": { "focus": true }, "follow_focus": true }
             ] }
         });
@@ -5900,7 +5914,7 @@ mod tests {
         fs::write(
             &path,
             serde_json::to_vec(&serde_json::json!({
-                "format": 2,
+                "format": 3,
                 "id": "Alpha",
                 "root": raw["root"].clone()
             }))
@@ -6134,7 +6148,7 @@ mod tests {
             dir.path().join(".notes-app/views/tree.json"),
             r#"{
               "id":"tree","name":"Tree","kind":"tree","source":"notes",
-              "tree":{"predicate":"relation_a","direction":"down","depth":4}
+              "tree":{"predicate":"relation_a","dir":"outgoing","depth":4}
             }"#,
         )
         .unwrap();
@@ -6191,7 +6205,7 @@ mod tests {
             dir.path().join(".notes-app/views/tree.json"),
             r#"{
               "id":"tree","name":"Tree","kind":"tree","source":"notes",
-              "tree":{"predicate":"related","direction":"down","depth":4}
+              "tree":{"predicate":"related","dir":"outgoing","depth":4}
             }"#,
         )
         .unwrap();
@@ -6633,7 +6647,7 @@ mod tests {
             fs::write(
                 &path,
                 format!(
-                    r#"{{"format":1,"id":"Alpha","name":"{name}","root":{{"id":"root","type":"tabs","panels":[{{"id":"item","name":"item","kind":"list","source":{{"focus":true}},"follow_focus":true}}]}}}}"#
+                    r#"{{"format":2,"id":"Alpha","name":"{name}","root":{{"tabs":[{{"id":"item","name":"item","kind":"list","source":{{"focus":true}},"follow_focus":true}}]}}}}"#
                 ),
             )
             .unwrap();

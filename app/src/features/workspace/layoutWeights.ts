@@ -1,12 +1,13 @@
 import type { SerializedDockview } from "dockview";
 import type { LayoutDiagnostic, LayoutDocument, LayoutNode } from "../../host";
 import { normalizeWeights, resolveSplitWeights } from "./splitWeights";
+import type { LayoutSplitWeights } from "./layoutProjection";
 
 type RuntimeNode = { type: string; size?: number; data?: unknown };
 type RuntimeBranch = RuntimeNode & { type: "branch"; data: RuntimeNode[] };
 
 export type LayoutWeightCapture =
-  | { ok: true; changed: boolean; raw: unknown }
+  | { ok: true; changed: boolean; weights: LayoutSplitWeights }
   | { ok: false; diagnostic: LayoutDiagnostic };
 
 function diagnostic(path: string, code: string, message: string): LayoutDiagnostic {
@@ -58,32 +59,34 @@ function declaredWeights(weights: Array<number | null>): number[] | undefined {
   return resolveSplitWeights(weights);
 }
 
-type CaptureContext = { changed: boolean };
+type CaptureContext = { changed: boolean; weights: LayoutSplitWeights };
 
 function captureSplit(
   node: Extract<LayoutNode, { node_type: "split" }>,
-  rawNode: Record<string, unknown>,
   runtime: unknown,
   startIndex: number,
   path: string,
+  current: Readonly<LayoutSplitWeights>,
   context: CaptureContext,
 ): LayoutDiagnostic | undefined {
   const runtimeBranch = branch(runtime);
   if (!runtimeBranch) {
     return diagnostic(path, "layout_snapshot_mismatch", "The resized split no longer matches the declared layout tree.");
   }
-  const rawChildren = rawNode.children;
-  if (!Array.isArray(rawChildren) || rawChildren.length !== node.children.length) {
-    return diagnostic(path, "layout_raw_mismatch", "The retained layout data no longer matches the parsed split.");
-  }
 
-  const visibleChildren: Array<{ index: number; node: LayoutNode; span: number }> = [];
+  const visibleChildren: Array<{ node: LayoutNode; span: number; weight: number | null; weightKey: string; index: number }> = [];
   let totalSpan = 0;
   for (const [index, child] of node.children.entries()) {
     const span = flattenedCount(child.node, node.direction);
     if (span === 0) continue;
     if (span < 0) return diagnostic(path, "layout_split_empty", "An empty split cannot save resized weights.");
-    visibleChildren.push({ index, node: child.node, span });
+    visibleChildren.push({
+      node: child.node,
+      span,
+      weight: child.weight,
+      weightKey: child.node.id ?? `${path}/children/${index}`,
+      index,
+    });
     totalSpan += span;
   }
   if (visibleChildren.length === 0) {
@@ -97,31 +100,29 @@ function captureSplit(
   let offset = startIndex;
   const sizes: number[] = [];
   for (const child of visibleChildren) {
-    const span = child.span;
-    const segment = runtimeBranch.data.slice(offset, offset + span);
-    if (segment.length !== span || segment.some((child) => !Number.isFinite(child.size) || (child.size ?? 0) <= 0)) {
-      return diagnostic(path, "layout_snapshot_size_invalid", "A split with a zero or invalid size cannot update declared weights.");
+    const segment = runtimeBranch.data.slice(offset, offset + child.span);
+    if (segment.length !== child.span || segment.some((item) => !Number.isFinite(item.size) || (item.size ?? 0) <= 0)) {
+      return diagnostic(path, "layout_snapshot_size_invalid", "A split with a zero or invalid size cannot update workspace weights.");
     }
     segments.push(segment);
-    sizes.push(segment.reduce((sum, child) => sum + (child.size as number), 0));
-    offset += span;
+    sizes.push(segment.reduce((sum, item) => sum + (item.size as number), 0));
+    offset += child.span;
   }
 
-  const currentWeights = declaredWeights(visibleChildren.map(({ index }) => node.children[index].weight));
+  const overrides = current[node.id] ?? {};
+  const currentWeights = declaredWeights(visibleChildren.map(({ weight, weightKey }) => overrides[weightKey] ?? weight));
   if (!currentWeights) {
     return diagnostic(path, "layout_split_empty", "A split without children cannot save resized weights.");
   }
-  if (node.children.length > 1) {
+  if (visibleChildren.length > 1) {
     const liveWeights = normalizeWeights(sizes);
     const totalSize = sizes.reduce((sum, size) => sum + size, 0);
     const onePixel = 1 / totalSize;
     const wasResized = liveWeights.some((weight, index) => Math.abs(weight - currentWeights[index]) > onePixel + Number.EPSILON);
     if (wasResized) {
-      for (const [visibleIndex, child] of visibleChildren.entries()) {
-        const rawChild = record(rawChildren[child.index]);
-        if (!rawChild) return diagnostic(`${path}/children/${child.index}`, "layout_raw_mismatch", "The retained layout child is invalid.");
-        rawChild.weight = liveWeights[visibleIndex];
-      }
+      const next = { ...overrides };
+      visibleChildren.forEach(({ weightKey }, index) => { next[weightKey] = liveWeights[index]; });
+      context.weights[node.id] = next;
       context.changed = true;
     }
   }
@@ -132,29 +133,24 @@ function captureSplit(
       offset += child.span;
       continue;
     }
-    const rawChild = record(rawChildren[child.index]);
-    if (!rawChild) {
-      return diagnostic(`${path}/children/${child.index}/node`, "layout_raw_mismatch", "The retained nested layout node is invalid.");
-    }
-    const nestedPath = `${path}/children/${child.index}/node`;
+    const nestedPath = `${path}/children/${child.index}`;
     const nestedRuntime = child.node.direction === node.direction ? runtimeBranch : segments[visibleIndex][0];
     const nestedStart = child.node.direction === node.direction ? offset : 0;
-    const nestedError = captureSplit(child.node, rawChild, nestedRuntime, nestedStart, nestedPath, context);
+    const nestedError = captureSplit(child.node, nestedRuntime, nestedStart, nestedPath, current, context);
     if (nestedError) return nestedError;
     offset += child.span;
   }
+  return undefined;
 }
 
-/** Captures user-resized Dockview proportions into the retained D81 JSON tree. */
+/** Captures user-resized Dockview proportions into device-local workspace state. */
 export function captureLayoutWeights(
   document: LayoutDocument,
   expected: SerializedDockview,
   snapshot: SerializedDockview,
   areaId = "root",
+  current: Readonly<LayoutSplitWeights> = {},
 ): LayoutWeightCapture {
-  if (document.read_only) {
-    return { ok: false, diagnostic: diagnostic("/", "layout_read_only", "A newer layout format cannot be rewritten.") };
-  }
   if (expected.grid.orientation !== snapshot.grid.orientation || !sameTopology(expected.grid.root, snapshot.grid.root)) {
     return {
       ok: false,
@@ -162,38 +158,15 @@ export function captureLayoutWeights(
     };
   }
   const node = areaId === "root" ? document.spec.root : document.spec.docks.find((dock) => dock.id === areaId)?.root;
-  const path = areaId === "root" ? "/root" : `/docks/${areaId}/root`;
+  const path = areaId === "root" ? "/root" : `/docks/${areaId}`;
+  const weights = Object.fromEntries(
+    Object.entries(current).map(([splitId, children]) => [splitId, { ...children }]),
+  );
   if (!node) return { ok: false, diagnostic: diagnostic(path, "layout_raw_mismatch", "The retained layout area is missing.") };
-  if (node.node_type !== "split") {
-    return { ok: true, changed: false, raw: document.raw };
-  }
+  if (node.node_type !== "split") return { ok: true, changed: false, weights };
 
-  const rawRoot = findRawAreaRoot(document.raw, areaId);
-  if (!rawRoot) {
-    return { ok: false, diagnostic: diagnostic(path, "layout_raw_mismatch", "The retained layout area is invalid.") };
-  }
-  let copied: unknown;
-  try {
-    copied = JSON.parse(JSON.stringify(document.raw)) as unknown;
-  } catch {
-    return { ok: false, diagnostic: diagnostic("/", "layout_raw_mismatch", "The retained layout data cannot be copied safely.") };
-  }
-  const copiedRoot = findRawAreaRoot(copied, areaId);
-  if (!copiedRoot) {
-    return { ok: false, diagnostic: diagnostic(path, "layout_raw_mismatch", "The retained layout area is invalid.") };
-  }
-
-  const context = { changed: false };
-  const error = captureSplit(node, copiedRoot, snapshot.grid.root, 0, path, context);
+  const context: CaptureContext = { changed: false, weights };
+  const error = captureSplit(node, snapshot.grid.root, 0, path, current, context);
   if (error) return { ok: false, diagnostic: error };
-  return { ok: true, changed: context.changed, raw: context.changed ? copied : document.raw };
-}
-
-function findRawAreaRoot(rawValue: unknown, areaId: string): Record<string, unknown> | undefined {
-  const raw = record(rawValue);
-  if (!raw) return undefined;
-  if (areaId === "root") return record(raw.root);
-  if (!Array.isArray(raw.docks)) return undefined;
-  const dock = record(raw.docks.find((entry) => record(entry)?.id === areaId));
-  return dock ? record(dock.root) : undefined;
+  return { ok: true, changed: context.changed, weights: context.weights };
 }

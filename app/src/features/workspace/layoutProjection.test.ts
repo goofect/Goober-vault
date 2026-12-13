@@ -16,27 +16,23 @@ function panel(id: string, kind: "editor" | "record" | "list" | "table" | "diagn
 
 function layoutDocument(root: LayoutNode, diagnostics: LayoutDocument["diagnostics"] = []): LayoutDocument {
   return {
-    spec: { format: 1, id: "main", name: null, root, docks: [] },
+    spec: { format: 2, id: "main", name: null, root, docks: [] },
     hash: "hash",
     read_only: false,
     diagnostics,
-    raw: { format: 1, id: "main", root: rawNode(root) },
+    raw: { format: 2, id: "main", root: rawNode(root) },
   };
 }
 
 function rawNode(node: LayoutNode): unknown {
   if (node.node_type === "placeholder") return node.raw;
   if (node.node_type === "tabs") {
-    return { id: node.id, type: "tabs", panels: node.panels.map((entry) => entry.raw) };
+    return { tabs: node.panels.map((entry) => entry.raw) };
   }
   return {
-    id: node.id,
-    type: "split",
-    direction: node.direction,
-    children: node.children.map((child) => ({
-      ...(rawNode(child.node) as Record<string, unknown>),
-      weight: child.weight,
-    })),
+    type: node.direction,
+    weights: node.children.map((child) => child.weight),
+    children: node.children.map((child) => rawNode(child.node)),
   };
 }
 
@@ -174,7 +170,7 @@ describe("declared layout projection", () => {
     expect(children[0].size).toBe(800);
     expect((children[0].data as { id: string; views: string[] })).toMatchObject({ id: "active", views: ["item"] });
     expect(result.diagnostics).toEqual([]);
-    expect((document.raw as { root: { children: Array<{ panels: unknown[] }> } }).root.children[0].panels).toEqual([]);
+    expect((document.raw as { root: { children: Array<{ tabs: unknown[] }> } }).root.children[0].tabs).toEqual([]);
   });
 
   it("projects the built-in diagnostics panel to its workspace renderer", () => {
@@ -213,8 +209,7 @@ describe("declared layout projection", () => {
     expect(captured).toMatchObject({ ok: true, changed: true });
     if (!captured.ok) return;
 
-    const children = (captured.raw as { root: { children: Array<{ weight: number }> } }).root.children;
-    expect(children.map((child) => child.weight)).toEqual([2, expect.closeTo(0.3, 10), expect.closeTo(0.7, 10)]);
+    expect(captured.weights.root).toEqual({ left: expect.closeTo(0.3, 10), right: expect.closeTo(0.7, 10) });
   });
 
   it("inspects Dockview's serialized shape after a panel is moved to a group edge", () => {
@@ -295,12 +290,11 @@ describe("declared layout projection", () => {
     expect(mixedChildren.map((child) => child.size)).toEqual([200, 300, 250, 250]);
     expect(mixedResult.diagnostics).toEqual(mixed.diagnostics);
 
-    const rawChildren = (mixed.raw as { root: { children: Array<{ weight: number | null }> } }).root.children;
-    expect(rawChildren.map((child) => child.weight)).toEqual([0.2, 0.3, null, null]);
+    expect((mixed.raw as { root: { weights: Array<number | null> } }).root.weights).toEqual([0.2, 0.3, null, null]);
     expect(captureLayoutWeights(mixed, mixedResult.layout, mixedResult.layout)).toEqual({
       ok: true,
       changed: false,
-      raw: mixed.raw,
+      weights: {},
     });
 
     const resized = JSON.parse(JSON.stringify(mixedResult.layout)) as SerializedDockview;
@@ -312,13 +306,12 @@ describe("declared layout projection", () => {
     const captured = captureLayoutWeights(mixed, mixedResult.layout, resized);
     expect(captured).toMatchObject({ ok: true, changed: true });
     if (!captured.ok) return;
-    const savedChildren = (captured.raw as { root: { children: Array<{ weight: number }> } }).root.children;
-    expect(savedChildren.map((child) => child.weight)).toEqual([
-      expect.closeTo(0.4, 10),
-      expect.closeTo(0.3, 10),
-      expect.closeTo(0.15, 10),
-      expect.closeTo(0.15, 10),
-    ]);
+    expect(captured.weights.root).toEqual({
+      left: expect.closeTo(0.4, 10),
+      middle: expect.closeTo(0.3, 10),
+      right: expect.closeTo(0.15, 10),
+      bottom: expect.closeTo(0.15, 10),
+    });
   });
 
   it("projects single tab roots and unknown entries as readable placeholders", () => {
@@ -441,6 +434,7 @@ describe("declared layout projection", () => {
     rootChildren[1].future_child = "keep";
     const innerNode = rootChildren[1];
     innerNode.future_nested = "keep";
+    const beforeResize = JSON.stringify(doc.raw);
 
     const projection = projectLayoutToDockview(doc, 1000, 600);
     expect(projection.ok).toBe(true);
@@ -467,32 +461,16 @@ describe("declared layout projection", () => {
       api.fromJSON(projection.layout, { reuseExistingPanels: false });
       api.layout(1000, 600);
       const unchanged = captureLayoutWeights(doc, projection.layout, api.toJSON() as SerializedDockview);
-      expect(unchanged).toEqual({ ok: true, changed: false, raw: doc.raw });
+      expect(unchanged).toEqual({ ok: true, changed: false, weights: {} });
 
       api.getPanel("item")!.group.api.setSize({ width: 600 });
       const captured = captureLayoutWeights(doc, projection.layout, api.toJSON() as SerializedDockview);
       expect(captured.ok).toBe(true);
       if (!captured.ok) return;
       expect(captured.changed).toBe(true);
-      type SavedNode = {
-        future_node?: string;
-        future_nested?: string;
-        weight?: number;
-        future_child?: string;
-        children?: Array<SavedNode>;
-      };
-      const saved = captured.raw as { future_root: string; root: SavedNode & { children: NonNullable<SavedNode["children"]> } };
-      expect(saved.future_root).toBe("keep");
-      expect(saved.root.future_node).toBe("keep");
-      expect(saved.root.children[0].weight).toBeCloseTo(0.6, 10);
-      expect(saved.root.children[0].future_child).toBe("keep");
-      expect(saved.root.children[1].weight).toBeCloseTo(0.4, 10);
-      expect(saved.root.children[1].future_child).toBe("keep");
-      expect(saved.root.children[1].future_nested).toBe("keep");
-      expect(saved.root.children[1].children?.[0].weight).toBeCloseTo(0.3125, 10);
-      expect(saved.root.children[1].children?.[1].weight).toBeCloseTo(0.6875, 10);
-      expect(saved.root.children[1].children?.[1].children?.map((child) => child.weight)).toEqual([3, 1]);
-      expect((doc.raw as { root: { children: Array<{ weight: number }> } }).root.children.map((child) => child.weight)).toEqual([2, 2]);
+      expect(captured.weights.root).toEqual({ left: expect.closeTo(0.6, 10), "inner-row": expect.closeTo(0.4, 10) });
+      expect(captured.weights["inner-row"]).toEqual({ middle: expect.closeTo(0.3125, 10), "right-stack": expect.closeTo(0.6875, 10) });
+      expect(JSON.stringify(doc.raw)).toBe(beforeResize);
 
       const changedStructure = api.toJSON() as SerializedDockview;
       (changedStructure.grid.root as unknown as { data: Array<{ data: { id: string } }> }).data[0].data.id = "moved-group";
@@ -508,11 +486,8 @@ describe("declared layout projection", () => {
         ok: false,
         diagnostic: { code: "layout_snapshot_size_invalid" },
       });
-      expect((doc.raw as { root: { children: Array<{ weight: number }> } }).root.children.map((child) => child.weight)).toEqual([2, 2]);
-      expect(captureLayoutWeights({ ...doc, read_only: true }, projection.layout, api.toJSON() as SerializedDockview)).toMatchObject({
-        ok: false,
-        diagnostic: { code: "layout_read_only" },
-      });
+      expect(JSON.stringify(doc.raw)).toBe(beforeResize);
+      expect(captureLayoutWeights({ ...doc, read_only: true }, projection.layout, api.toJSON() as SerializedDockview).ok).toBe(true);
     } finally {
       api.dispose();
       root.remove();

@@ -10,7 +10,7 @@ const view: Pick<SavedViewSpec, "name" | "fields" | "tree"> & {
 } = {
   name: "Declared tree",
   fields: ["status"],
-  tree: { predicate: "owner", direction: "down", depth: 4 },
+  tree: { predicate: "owner", dir: "outgoing", depth: 4 },
 };
 
 const row = (note: string): QueryRow => ({
@@ -78,13 +78,13 @@ describe("QueryTree", () => {
     expect(nodes[0].getAttribute("aria-expanded")).toBe("true");
   });
 
-  it("reverses declared up edges and navigates and collapses with the keyboard", async () => {
-    const upView = { ...view, tree: { ...view.tree, direction: "up" } };
+  it("follows incoming edges and navigates and collapses with the keyboard", async () => {
+    const incomingView = { ...view, tree: { ...view.tree, dir: "incoming" } };
     const rows = [row("entry.md"), row("item.md"), row("group.md")];
     const edges = [edge("item.md", "entry.md"), edge("group.md", "item.md")];
     const open = vi.fn();
     dispose = render(() => (
-      <QueryTree view={upView} rows={rows} edges={edges} focusedNote="entry.md" onOpenEntry={open} />
+      <QueryTree view={incomingView} rows={rows} edges={edges} focusedNote="entry.md" onOpenEntry={open} />
     ), root);
     await new Promise((resolve) => setTimeout(resolve, 0));
 

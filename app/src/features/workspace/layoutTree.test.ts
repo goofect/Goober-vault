@@ -2,18 +2,21 @@ import { describe, expect, it } from "vitest";
 import { layoutOutline, removeLayoutPanel } from "./layoutTree";
 
 describe("layout JSON outline", () => {
-  it("shows the root, nested splits, tab groups, panels, and docks in declaration order", () => {
+  it("shows row and column containers, tab groups, panels, and side docks in declaration order", () => {
     const outline = layoutOutline({
       root: {
-        id: "root-node",
-        type: "split",
-        direction: "row",
+        type: "row",
+        weights: [1, 2],
         children: [
-          { weight: 1, node: { id: "group-a", type: "tabs", panels: [{ id: "item", name: "Alpha", kind: "list" }] } },
-          { weight: 2, node: { id: "group-b", type: "tabs", panels: [{ id: "entry", name: "Bravo", kind: "table" }] } },
+          { tabs: [{ id: "item", name: "Alpha", kind: "list" }] },
+          {
+            type: "column",
+            weights: [1],
+            children: [{ tabs: [{ id: "entry", name: "Bravo", kind: "table" }] }],
+          },
         ],
       },
-      docks: [{ id: "dock-alpha", side: "left", root: { id: "dock-group", type: "tabs", panels: [] } }],
+      docks: { left: { tabs: [] } },
     });
 
     expect(outline).toMatchObject([
@@ -27,20 +30,24 @@ describe("layout JSON outline", () => {
             {
               key: "root/node/children/0",
               label: "Tab group",
-              children: [{ key: "root/node/children/0/panels/0", label: "Alpha (list)", children: [] }],
+              children: [{ key: "root/node/children/0/tabs/0", label: "Alpha (list)", children: [] }],
             },
             {
               key: "root/node/children/1",
-              label: "Tab group",
-              children: [{ key: "root/node/children/1/panels/0", label: "Bravo (table)", children: [] }],
+              label: "Split (column)",
+              children: [{
+                key: "root/node/children/1/children/0",
+                label: "Tab group",
+                children: [{ key: "root/node/children/1/children/0/tabs/0", label: "Bravo (table)", children: [] }],
+              }],
             },
           ],
         }],
       },
       {
-        key: "docks/0",
-        label: "Dock: dock-alpha",
-        children: [{ key: "docks/0/root", label: "Tab group", children: [] }],
+        key: "docks/left",
+        label: "Dock: left",
+        children: [{ key: "docks/left/tabs", label: "Tab group", children: [] }],
       },
     ]);
   });
@@ -53,26 +60,24 @@ describe("layout JSON outline", () => {
 
   it("removes only the selected panel and retains its unknown siblings and parent", () => {
     const raw = {
-      format: 1,
+      format: 2,
       id: "Alpha",
       root: {
-        id: "root",
-        type: "tabs",
-        panels: [
+        tabs: [
           { id: "item", name: "Alpha", kind: "list", extension: { keep: true } },
           { id: "entry", name: "Bravo", kind: "table" },
         ],
       },
       future_member: { keep: true },
     };
-    const result = removeLayoutPanel(raw, "root/node/panels/1");
+    const result = removeLayoutPanel(raw, "root/node/tabs/1");
 
     expect(result?.parentKey).toBe("root/node");
     expect(result?.raw).toMatchObject({
-      root: { panels: [{ id: "item", extension: { keep: true } }] },
+      root: { tabs: [{ id: "item", extension: { keep: true } }] },
       future_member: { keep: true },
     });
-    expect(raw.root.panels).toHaveLength(2);
+    expect(raw.root.tabs).toHaveLength(2);
     expect(removeLayoutPanel(raw, "root")).toBeNull();
   });
 });

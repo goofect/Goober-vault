@@ -81,7 +81,8 @@ pub fn default_view_sort() -> Vec<SavedViewSort> {
 /// Reads a block body: a saved view's ID alone on one line, or a JSON object that needs
 /// only `kind` and `source` (D99). An `id` in an inline spec is ignored with an info
 /// diagnostic, and `name` becomes the caption. A kind option with no sensible default
-/// (a board's column field, a graph's edge predicates, a tree's options) is required.
+/// (a board's column field, a graph's edge predicates, or a tree's predicate) is required.
+/// Tree direction and depth use D125 defaults.
 pub fn parse_view_block(body: &str) -> Result<ViewBlockBody, ViewBlockDiagnostic> {
     let trimmed = body.trim();
     if trimmed.is_empty() {

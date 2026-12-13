@@ -49,10 +49,12 @@ function treeBranches(
     parents.add(parent);
     parentsByChild.set(child, parents);
   };
+  const direction = view.tree.dir ?? "incoming";
+  const maxDepth = view.tree.depth ?? 12;
   for (const edge of edges) {
     if (edge.predicate !== view.tree.predicate) continue;
-    if (view.tree.direction === "down" || view.tree.direction === "any") addEdge(edge.source, edge.target);
-    if (view.tree.direction === "up" || view.tree.direction === "any") addEdge(edge.target, edge.source);
+    if (direction === "outgoing") addEdge(edge.source, edge.target);
+    if (direction === "incoming") addEdge(edge.target, edge.source);
   }
 
   const comparePaths = (left: string, right: string) =>
@@ -73,7 +75,7 @@ function treeBranches(
   const queue = [root];
   for (let offset = 0; offset < queue.length; offset += 1) {
     const parent = queue[offset];
-    if (parent.depth >= view.tree.depth) continue;
+    if (parent.depth >= maxDepth) continue;
     const candidates = [...(adjacency.get(parent.row.note) ?? [])]
       .filter((path) => rowsByPath.has(path) && !branchesByPath.has(path))
       .sort(comparePaths);

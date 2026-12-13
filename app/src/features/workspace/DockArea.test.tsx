@@ -21,7 +21,7 @@ let resizeObserver: typeof ResizeObserver | undefined;
 function layout(strip: LayoutDock["strip"] = "folded"): LayoutDocument {
   return {
     spec: {
-      format: 1,
+      format: 2,
       id: "main",
       name: null,
       root: { node_type: "tabs", id: "main-tabs", panels: [{

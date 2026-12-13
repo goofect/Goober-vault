@@ -28,7 +28,7 @@ const makeView = (id: string, kind: SavedViewSpec["kind"] = "table"): SavedViewS
   sort: [],
   group_by: null,
   column_field: null,
-  tree: kind === "tree" ? { predicate: "owner", direction: "down", depth: 4 } : null,
+  tree: kind === "tree" ? { predicate: "owner", dir: "outgoing", depth: 4 } : null,
   edge_predicates: [],
   rules: [],
   on_drop: null,

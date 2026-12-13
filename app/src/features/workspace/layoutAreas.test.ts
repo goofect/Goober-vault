@@ -24,11 +24,11 @@ function dock(id: string, side: LayoutDock["side"], size: number, root: LayoutNo
 function document(docks: LayoutDock[]): LayoutDocument {
   const root = tabs("main-tabs", ["item"]);
   return {
-    spec: { format: 1, id: "main", name: null, root, docks },
+    spec: { format: 2, id: "main", name: null, root, docks },
     hash: "hash",
     read_only: false,
     diagnostics: [],
-    raw: { format: 1, id: "main", root: {}, docks: [] },
+    raw: { format: 2, id: "main", root: {}, docks: {} },
   };
 }
 

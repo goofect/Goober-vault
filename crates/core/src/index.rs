@@ -3719,7 +3719,7 @@ where
             ));
         }
         let registry = crate::views::SavedViewRegistry::load(vault.root());
-        let view = match &request.view {
+        let mut view = match &request.view {
             Some(view) if view.id == request.id => view.clone(),
             Some(_) => {
                 return Err(Error::InvalidQuery(
@@ -3730,6 +3730,9 @@ where
                 Error::InvalidQuery(format!("saved view '{}' is missing or invalid", request.id))
             })?,
         };
+        view.resolve_tree_defaults(
+            &crate::predicates::PredicateRegistry::load(vault.root()).unwrap_or_default(),
+        );
         if view.tree.is_none()
             && matches!(&view.source, crate::views::SavedViewSource::Name(name) if name == "focus")
             && request.focused_note.is_none()
@@ -3883,8 +3886,8 @@ where
                 &metrics.relations.edges,
                 &tree.predicate,
                 focus,
-                &tree.direction,
-                tree.depth,
+                tree.dir.as_deref().unwrap_or("incoming"),
+                tree.depth.unwrap_or(12),
             );
             matches.retain(|row| reachable.contains(&row.note));
         }
@@ -7196,10 +7199,8 @@ fn relation_tree_reachable(
         }
         for edge in edges.iter().filter(|edge| edge.predicate == predicate) {
             let neighbor = match direction {
-                "down" if edge.source == current => Some(edge.target.as_str()),
-                "up" if edge.target == current => Some(edge.source.as_str()),
-                "any" if edge.source == current => Some(edge.target.as_str()),
-                "any" if edge.target == current => Some(edge.source.as_str()),
+                "outgoing" if edge.source == current => Some(edge.target.as_str()),
+                "incoming" if edge.target == current => Some(edge.source.as_str()),
                 _ => None,
             };
             if let Some(neighbor) = neighbor
@@ -8477,7 +8478,7 @@ mod tests {
             dir.path().join(".notes-app/views/tree.json"),
             r#"{
               "id":"tree","name":"Tree","kind":"tree","source":"focus",
-              "tree":{"predicate":"fixture_children","direction":"down","depth":2}
+              "tree":{"predicate":"fixture_children","dir":"outgoing","depth":2}
             }"#,
         )
         .unwrap();

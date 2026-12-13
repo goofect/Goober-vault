@@ -4,7 +4,7 @@ import { render } from "solid-js/web";
 import "../../styles/workspace.css";
 import "../../styles/workspace-vendor.css";
 import { errorText, host } from "../../host";
-import type { LayoutDock, LayoutNode, PanelViewState, WorkspaceState } from "../../host";
+import type { LayoutDock, LayoutNode, PanelViewState, SavedViewTree, WorkspaceState } from "../../host";
 import { DockArea } from "./DockArea";
 import { setState, state } from "../../state/vault";
 import { restoreSidebarState, Sidebar, sidebarHidden, sidebarWidth, storeSidebarWidth, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from "../sidebar/Sidebar";
@@ -179,7 +179,7 @@ function panelContent(
         }
         if (name === "list" || name === "table" || name === "board" || name === "tree" || name === "graph") {
           const panel = params && typeof params === "object"
-            ? params as { source?: unknown; followFocus?: unknown; panelName?: unknown }
+            ? params as { source?: unknown; followFocus?: unknown; panelName?: unknown; tree?: SavedViewTree }
             : {};
           return (
             <SavedViewPanel
@@ -187,6 +187,7 @@ function panelContent(
               followFocus={panel.followFocus === true}
               kind={name}
               name={typeof panel.panelName === "string" ? panel.panelName : name}
+              tree={panel.tree}
               getPanelPreferences={() => {
                 const preferences = readPanelPreferences(params);
                 return preferences ? { fields: preferences.fields, sort: preferences.sort } : null;
@@ -294,6 +295,70 @@ function prunePanelPreferences(
   return changed ? next : current;
 }
 
+function pruneDockSizes(
+  current: NonNullable<WorkspaceState["dock_sizes"]>,
+  registry: NonNullable<typeof state.layoutRegistry>,
+): NonNullable<WorkspaceState["dock_sizes"]> {
+  let changed = false;
+  const next: NonNullable<WorkspaceState["dock_sizes"]> = {};
+  const docks = new Map(registry.layouts.map((layout) => [
+    layout.spec.id,
+    new Set(layout.spec.docks.map((dock) => dock.id)),
+  ]));
+  for (const [layoutId, sizes] of Object.entries(current)) {
+    const declared = docks.get(layoutId);
+    if (!declared) {
+      changed = true;
+      continue;
+    }
+    const retained = Object.fromEntries(Object.entries(sizes).filter(([dockId]) => declared.has(dockId)));
+    if (Object.keys(retained).length !== Object.keys(sizes).length) changed = true;
+    if (Object.keys(retained).length) next[layoutId] = retained;
+  }
+  return changed ? next : current;
+}
+
+function pruneSplitWeights(
+  current: NonNullable<WorkspaceState["split_weights"]>,
+  registry: NonNullable<typeof state.layoutRegistry>,
+): NonNullable<WorkspaceState["split_weights"]> {
+  let changed = false;
+  const next: NonNullable<WorkspaceState["split_weights"]> = {};
+  const declaredByLayout = new Map<string, Map<string, Set<string>>>();
+  for (const layout of registry.layouts) {
+    const splits = new Map<string, Set<string>>();
+    const visit = (node: LayoutNode, path: string) => {
+      if (node.node_type !== "split") return;
+      splits.set(node.id, new Set(node.children.map((child, index) => child.node.id ?? `${path}/children/${index}`)));
+      node.children.forEach((child, index) => visit(child.node, `${path}/children/${index}`));
+    };
+    visit(layout.spec.root, "/root");
+    layout.spec.docks.forEach((dock) => visit(dock.root, "/root"));
+    declaredByLayout.set(layout.spec.id, splits);
+  }
+
+  for (const [layoutId, splitStates] of Object.entries(current)) {
+    const declaredSplits = declaredByLayout.get(layoutId);
+    if (!declaredSplits) {
+      changed = true;
+      continue;
+    }
+    const retainedSplits: Record<string, Record<string, number>> = {};
+    for (const [splitId, weights] of Object.entries(splitStates)) {
+      const declaredChildren = declaredSplits.get(splitId);
+      if (!declaredChildren) {
+        changed = true;
+        continue;
+      }
+      const retained = Object.fromEntries(Object.entries(weights).filter(([childId]) => declaredChildren.has(childId)));
+      if (Object.keys(retained).length !== Object.keys(weights).length) changed = true;
+      if (Object.keys(retained).length) retainedSplits[splitId] = retained;
+    }
+    if (Object.keys(retainedSplits).length) next[layoutId] = retainedSplits;
+  }
+  return changed ? next : current;
+}
+
 function sashAttributes(root: HTMLElement, width: number) {
   root.querySelectorAll<HTMLElement>(".dv-sash").forEach((sash) => {
     sash.tabIndex = 0;
@@ -360,7 +425,8 @@ export function Workspace() {
   const [dockAreas, setDockAreas] = createSignal<DockAreaProjection[]>([]);
   const [areaApis, setAreaApis] = createSignal<Record<string, DockviewApi>>({});
   const [foldedDocksByLayout, setFoldedDocksByLayout] = createSignal<NonNullable<WorkspaceState["folded_docks"]>>({});
-  const [dockSizesByLayout, setDockSizesByLayout] = createSignal<Record<string, Record<string, number>>>({});
+  const [dockSizesByLayout, setDockSizesByLayout] = createSignal<NonNullable<WorkspaceState["dock_sizes"]>>({});
+  const [splitWeightsByLayout, setSplitWeightsByLayout] = createSignal<NonNullable<WorkspaceState["split_weights"]>>({});
   let loadSequence = 0;
   let initialLayoutChoiceResolvedFor: string | null = null;
   let lastSavedSignature: string | null = null;
@@ -370,9 +436,6 @@ export function Workspace() {
   let appliedLayoutHash: string | null = null;
   let activeLayoutProjection: SerializedDockview | null = null;
   let layoutWriteTimer: ReturnType<typeof setTimeout> | undefined;
-  let dockSizeTimer: ReturnType<typeof setTimeout> | undefined;
-  let pendingDockSizes: Record<string, number> = {};
-  let pendingDockOwner: { vaultKey: string; layoutId: string } | null = null;
   let layoutWriteCause: "resize" | "move" = "resize";
   let layoutWriteAreaId = "root";
   let layoutWriteQueue: Promise<void> = Promise.resolve();
@@ -515,73 +578,6 @@ export function Workspace() {
       ...current,
       [layoutId]: { ...(current[layoutId] ?? {}), [dockId]: size },
     }));
-    scheduleDockSizeSave(layoutId, dockId, size);
-  };
-
-  const scheduleDockSizeSave = (layoutId: string, dockId: string, size: number) => {
-    const vaultKey = state.vaultKey;
-    if (!vaultKey || state.readOnly) return;
-    if (!pendingDockOwner || pendingDockOwner.layoutId !== layoutId || pendingDockOwner.vaultKey !== vaultKey) {
-      if (dockSizeTimer !== undefined) clearTimeout(dockSizeTimer);
-      dockSizeTimer = undefined;
-      pendingDockSizes = {};
-      pendingDockOwner = { vaultKey, layoutId };
-    }
-    pendingDockSizes[dockId] = size;
-    if (dockSizeTimer !== undefined) clearTimeout(dockSizeTimer);
-    dockSizeTimer = setTimeout(() => {
-      dockSizeTimer = undefined;
-      if (state.activeLayoutId !== layoutId || state.vaultKey !== vaultKey || state.readOnly) {
-        if (pendingDockOwner?.layoutId === layoutId && pendingDockOwner.vaultKey === vaultKey) {
-          pendingDockSizes = {};
-          pendingDockOwner = null;
-        }
-        return;
-      }
-      layoutWriteQueue = layoutWriteQueue.catch(() => undefined).then(async () => {
-        if (state.vaultKey !== vaultKey || state.activeLayoutId !== layoutId || state.readOnly) return;
-        const document = state.layoutRegistry?.layouts.find((layout) => layout.spec.id === layoutId);
-        if (!document || document.read_only) return;
-        const writes = pendingDockSizes;
-        pendingDockSizes = {};
-        let copied: Record<string, unknown>;
-        try {
-          copied = JSON.parse(JSON.stringify(document.raw)) as Record<string, unknown>;
-        } catch {
-          setState("notice", "The dock sizes could not be copied safely; the layout was not changed.");
-          return;
-        }
-        if (!Array.isArray(copied.docks)) {
-          setState("notice", "The selected layout has no writable dock list.");
-          return;
-        }
-        for (const [id, nextSize] of Object.entries(writes)) {
-          const dock = copied.docks.find((value) => value && typeof value === "object" && !Array.isArray(value) && (value as Record<string, unknown>).id === id) as Record<string, unknown> | undefined;
-          if (dock) dock.size = nextSize;
-        }
-        try {
-          const saved = await host.layoutSave({ id: layoutId, raw: copied, expected_hash: document.hash });
-          if (state.vaultKey !== vaultKey || state.activeLayoutId !== layoutId) return;
-          const current = state.layoutRegistry;
-          const currentDocument = current?.layouts.find((layout) => layout.spec.id === layoutId);
-          if (!current || !currentDocument || currentDocument.hash !== document.hash) return;
-          setState("layoutRegistry", {
-            ...current,
-            layouts: current.layouts.map((layout) => layout.spec.id === layoutId ? saved : layout),
-          });
-          setDockSizesByLayout((currentSizes) => {
-            const layoutSizes = { ...(currentSizes[layoutId] ?? {}) };
-            Object.keys(writes).forEach((id) => delete layoutSizes[id]);
-            const next = { ...currentSizes };
-            if (Object.keys(layoutSizes).length) next[layoutId] = layoutSizes;
-            else delete next[layoutId];
-            return next;
-          });
-        } catch (error: unknown) {
-          setState("notice", `Dock sizes could not be saved because the layout changed: ${errorText(error)}`);
-        }
-      });
-    }, 500);
   };
 
   const cancelLayoutWrite = () => {
@@ -597,7 +593,7 @@ export function Workspace() {
     layoutWriteAreaId = areaId;
     const layoutId = state.activeLayoutId;
     const vaultKey = state.vaultKey;
-    if (!layoutId || !vaultKey || state.readOnly) {
+    if (!layoutId || !vaultKey || (state.readOnly && cause === "move")) {
       layoutWriteCause = "resize";
       return;
     }
@@ -609,20 +605,42 @@ export function Workspace() {
       layoutWriteCause = "resize";
       layoutWriteAreaId = "root";
       layoutWriteQueue = layoutWriteQueue.catch(() => undefined).then(async () => {
-        if (state.vaultKey !== vaultKey || state.activeLayoutId !== layoutId || state.readOnly) return;
+        if (
+          state.vaultKey !== vaultKey ||
+          state.activeLayoutId !== layoutId ||
+          (state.readOnly && writeCause === "move")
+        ) return;
         const document = state.layoutRegistry?.layouts.find((layout) => layout.spec.id === layoutId);
         const expected = writeAreaId === "root"
           ? activeLayoutProjection
           : dockAreas().find((area) => area.dock.id === writeAreaId)?.layout ?? null;
         if (
-          !document || document.read_only || !expected ||
+          !document || !expected ||
           appliedLayoutKey !== `layout:${layoutId}` || document.hash !== appliedLayoutHash
         ) return;
 
         const snapshot = dock.toJSON();
-        const capture = writeCause === "move"
-          ? captureLayoutPanelMoves(document, expected, snapshot, writeAreaId)
-          : captureLayoutWeights(document, expected, snapshot, writeAreaId);
+        if (writeCause === "resize") {
+          const capture = captureLayoutWeights(
+            document,
+            expected,
+            snapshot,
+            writeAreaId,
+            untrack(splitWeightsByLayout)[layoutId] ?? {},
+          );
+          if (!capture.ok) {
+            setState("notice", capture.diagnostic.message);
+            return;
+          }
+          if (capture.changed) {
+            setSplitWeightsByLayout((current) => ({ ...current, [layoutId]: capture.weights }));
+          }
+          return;
+        }
+
+        if (state.readOnly || document.read_only) return;
+
+        const capture = captureLayoutPanelMoves(document, expected, snapshot, writeAreaId);
         if (!capture.ok) {
           setState("notice", capture.diagnostic.message);
           if (writeCause === "move") {
@@ -631,6 +649,8 @@ export function Workspace() {
               shellDimensions().width,
               shellDimensions().height,
               untrack(activeTabsByLayout)[layoutId] ?? {},
+              untrack(splitWeightsByLayout)[layoutId] ?? {},
+              untrack(dockSizesByLayout)[layoutId] ?? {},
             );
             if (restored.ok) {
               const areaLayout = writeAreaId === "root"
@@ -664,8 +684,7 @@ export function Workspace() {
           });
         } catch (error: unknown) {
           if (state.vaultKey === vaultKey && state.activeLayoutId === layoutId) {
-            const action = writeCause === "move" ? "move" : "resized weights";
-            setState("notice", `The layout changed before its ${action} could be saved: ${errorText(error)}`);
+            setState("notice", `The layout changed before its panel move could be saved: ${errorText(error)}`);
           }
         }
       });
@@ -675,16 +694,13 @@ export function Workspace() {
   createEffect(() => {
     const vaultKey = state.vaultKey;
     const sequence = ++loadSequence;
-    if (dockSizeTimer !== undefined) clearTimeout(dockSizeTimer);
-    dockSizeTimer = undefined;
-    pendingDockSizes = {};
-    pendingDockOwner = null;
     lastSavedSignature = null;
     setPreferencesLoaded(null);
     setActiveTabsByLayout({});
     setPanelViewsByLayout({});
     setFoldedDocksByLayout({});
     setDockSizesByLayout({});
+    setSplitWeightsByLayout({});
     setAreaApis({});
     setDockAreas([]);
     setState("workspaceStateLoadedFor", null);
@@ -698,8 +714,10 @@ export function Workspace() {
         setActiveTabsByLayout(value.active_tabs);
         setPanelViewsByLayout(value.panel_views);
         setFoldedDocksByLayout(value.folded_docks ?? {});
+        setDockSizesByLayout(value.dock_sizes ?? {});
+        setSplitWeightsByLayout(value.split_weights ?? {});
         setState("activeLayoutId", value.active_layout_id);
-        lastSavedSignature = `${value.sidebar_width}:${value.sidebar_hidden ? 1 : 0}:${value.active_layout_id ?? ""}:${JSON.stringify(value.active_tabs)}:${JSON.stringify(value.panel_views)}:${JSON.stringify(value.folded_docks ?? {})}`;
+        lastSavedSignature = `${value.sidebar_width}:${value.sidebar_hidden ? 1 : 0}:${value.active_layout_id ?? ""}:${JSON.stringify(value.active_tabs)}:${JSON.stringify(value.panel_views)}:${JSON.stringify(value.folded_docks ?? {})}:${JSON.stringify(value.dock_sizes ?? {})}:${JSON.stringify(value.split_weights ?? {})}`;
         setPreferencesLoaded(vaultKey);
         setState("workspaceStateLoadedFor", vaultKey);
       });
@@ -717,11 +735,17 @@ export function Workspace() {
     const loadedFor = state.workspaceStateLoadedFor;
     const panelViews = panelViewsByLayout();
     const foldedDocks = foldedDocksByLayout();
+    const dockSizes = dockSizesByLayout();
+    const splitWeights = splitWeightsByLayout();
     if (!vaultKey || loadedFor !== vaultKey || registry === null) return;
     const pruned = prunePanelPreferences(panelViews, registry);
     if (pruned !== panelViews) setPanelViewsByLayout(pruned);
     const prunedDocks = pruneFoldedDocks(foldedDocks, registry);
     if (prunedDocks !== foldedDocks) setFoldedDocksByLayout(prunedDocks);
+    const prunedDockSizes = pruneDockSizes(dockSizes, registry);
+    if (prunedDockSizes !== dockSizes) setDockSizesByLayout(prunedDockSizes);
+    const prunedSplitWeights = pruneSplitWeights(splitWeights, registry);
+    if (prunedSplitWeights !== splitWeights) setSplitWeightsByLayout(prunedSplitWeights);
   });
 
   createEffect(() => {
@@ -753,11 +777,15 @@ export function Workspace() {
     const activeTabs = activeTabsByLayout();
     const panelViews = panelViewsByLayout();
     const foldedDocks = foldedDocksByLayout();
-    if (!vaultKey || preferencesLoaded() !== vaultKey || state.readOnly || lastSavedSignature === null) return;
+    const dockSizes = dockSizesByLayout();
+    const splitWeights = splitWeightsByLayout();
+    if (!vaultKey || preferencesLoaded() !== vaultKey || lastSavedSignature === null) return;
     const serializedActiveTabs = JSON.stringify(activeTabs);
     const serializedPanelViews = JSON.stringify(panelViews);
     const serializedFoldedDocks = JSON.stringify(foldedDocks);
-    const signature = `${width}:${hidden ? 1 : 0}:${activeLayoutId ?? ""}:${serializedActiveTabs}:${serializedPanelViews}:${serializedFoldedDocks}`;
+    const serializedDockSizes = JSON.stringify(dockSizes);
+    const serializedSplitWeights = JSON.stringify(splitWeights);
+    const signature = `${width}:${hidden ? 1 : 0}:${activeLayoutId ?? ""}:${serializedActiveTabs}:${serializedPanelViews}:${serializedFoldedDocks}:${serializedDockSizes}:${serializedSplitWeights}`;
     if (signature === lastSavedSignature) return;
 
     const value = {
@@ -768,11 +796,13 @@ export function Workspace() {
       active_tabs: activeTabs,
       panel_views: panelViews,
       ...(Object.keys(foldedDocks).length ? { folded_docks: foldedDocks } : {}),
+      ...(Object.keys(dockSizes).length ? { dock_sizes: dockSizes } : {}),
+      ...(Object.keys(splitWeights).length ? { split_weights: splitWeights } : {}),
     };
     const timer = setTimeout(() => {
-      if (state.vaultKey !== vaultKey || preferencesLoaded() !== vaultKey || state.readOnly) return;
+      if (state.vaultKey !== vaultKey || preferencesLoaded() !== vaultKey) return;
       saveQueue = saveQueue.catch(() => undefined).then(async () => {
-        if (state.vaultKey !== vaultKey || preferencesLoaded() !== vaultKey || state.readOnly) return;
+        if (state.vaultKey !== vaultKey || preferencesLoaded() !== vaultKey) return;
         try {
           await host.workspaceStateWrite(vaultKey, value);
           if (state.vaultKey === vaultKey) lastSavedSignature = signature;
@@ -839,6 +869,8 @@ export function Workspace() {
       dimensions.width,
       dimensions.height,
       untrack(activeTabsByLayout)[selectedId] ?? {},
+      untrack(splitWeightsByLayout)[selectedId] ?? {},
+      untrack(dockSizesByLayout)[selectedId] ?? {},
     );
     if (!projection.ok) {
       setMainAreaVisible(true);
@@ -966,7 +998,7 @@ export function Workspace() {
     const activePanelListener = dock.onDidActivePanelChange(({ panel, origin }) => {
       const layoutId = state.activeLayoutId;
       const vaultKey = state.vaultKey;
-      if (!panel || origin !== "user" || !layoutId || !vaultKey || state.readOnly || lastSavedSignature === null) return;
+      if (!panel || origin !== "user" || !layoutId || !vaultKey || lastSavedSignature === null) return;
       const document = state.layoutRegistry?.layouts.find((layout) => layout.spec.id === layoutId);
       const groupId = panel.group.id;
       if (!document || !hasDeclaredTabPanel(document.spec.root, groupId, panel.id)) return;
@@ -994,10 +1026,6 @@ export function Workspace() {
       detachTransitionRoot();
       window.removeEventListener("workspace:toggle-dock", onToggleDock);
       cancelLayoutWrite();
-      if (dockSizeTimer !== undefined) clearTimeout(dockSizeTimer);
-      dockSizeTimer = undefined;
-      pendingDockSizes = {};
-      pendingDockOwner = null;
       registerAreaApi("root", null);
       root.removeEventListener("keydown", onSashKeyDown);
       resizeObserver.disconnect();

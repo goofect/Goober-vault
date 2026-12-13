@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
 import type {
-  PanelViewState, QueryRow, SavedViewEdge, SavedViewField, SavedViewKind, SavedViewSort, SavedViewSpec, SavedViewSource,
+  PanelViewState, QueryRow, SavedViewEdge, SavedViewField, SavedViewKind, SavedViewSort, SavedViewSpec, SavedViewSource, SavedViewTree,
 } from "../../host";
 import { errorText, host } from "../../host";
 import { openNote, state } from "../../state/vault";
@@ -145,6 +145,7 @@ export function SavedViewPanel(props: {
   followFocus: boolean;
   kind?: PanelKind;
   name?: string;
+  tree?: SavedViewTree;
   getPanelPreferences?: () => PanelPreferences | null;
   onPanelPreferencesChange?: (value: PanelPreferences | null) => void;
 }) {
@@ -164,12 +165,13 @@ export function SavedViewPanel(props: {
   createEffect(() => {
     const source = props.source;
     const followFocus = props.followFocus;
+    const panelTree = props.tree;
     const kind = props.kind ?? "list";
     const name = props.name ?? "View";
     const panelPreferences = props.getPanelPreferences?.() ?? null;
     const vaultKey = state.vaultKey;
     const focusedNote = followFocus ? state.current : null;
-    const loadKey = JSON.stringify([vaultKey, kind, source, followFocus, focusedNote]);
+    const loadKey = JSON.stringify([vaultKey, kind, source, followFocus, focusedNote, panelTree]);
     const existing = untrack(panelState);
     if (existing.status === "ready" && existing.loadKey === loadKey) {
       const wantedFields = panelPreferences?.fields ?? existing.defaultFields;
@@ -232,7 +234,7 @@ export function SavedViewPanel(props: {
             sort: [],
             group_by: null,
             column_field: null,
-            tree: null,
+            tree: kind === "tree" ? panelTree ?? null : null,
             edge_predicates: [],
             rules: [],
             on_drop: null,

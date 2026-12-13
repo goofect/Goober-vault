@@ -1,34 +1,23 @@
 {
-  "format": 1,
   "id": "main",
   "name": "Main",
   "root": {
-    "id": "root",
-    "type": "split",
-    "direction": "row",
+    "type": "row",
+    "weights": [2, 6, 2],
     "children": [
       {
-        "id": "left",
-        "type": "tabs",
-        "weight": 2,
-        "panels": [
+        "tabs": [
           { "kind": "file_tree" },
           { "name": "Entries", "kind": "list", "source": { "folder": "/" } }
         ]
       },
       {
-        "id": "center",
-        "type": "tabs",
-        "weight": 6,
-        "panels": [
+        "tabs": [
           { "kind": "editor" }
         ]
       },
       {
-        "id": "right",
-        "type": "tabs",
-        "weight": 2,
-        "panels": [
+        "tabs": [
           { "name": "Inspector", "kind": "record", "follow_focus": true }
         ]
       }
