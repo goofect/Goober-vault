@@ -597,8 +597,7 @@ pub fn analyze(source: &str) -> Analysis {
                 byte_offset(source, &line_starts, line, column, inclusive) as usize
             };
             a.code_spans.push(
-                at(pos.start.line, pos.start.column, false)
-                    ..at(pos.end.line, pos.end.column, true),
+                at(pos.start.line, pos.start.column, false)..at(pos.end.line, pos.end.column, true),
             );
         }
         match &data.value {
