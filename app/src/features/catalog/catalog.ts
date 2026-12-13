@@ -10,6 +10,7 @@ import type {
   CatalogDeviceState,
   CatalogSyncState,
   IdentityReview,
+  NoteIdentityReview,
   TransferItem,
   VaultEvent,
 } from "../../host";
@@ -28,6 +29,7 @@ export interface TransferResult {
 interface CatalogUi {
   sync: CatalogSyncState;
   reviews: IdentityReview[];
+  noteIdentityReviews: NoteIdentityReview[];
   devices: CatalogDeviceState[];
   transfer: TransferResult | null;
 }
@@ -35,6 +37,7 @@ interface CatalogUi {
 const idle = (): CatalogUi => ({
   sync: { incomplete_devices: [], ambiguous_fingerprints: [] },
   reviews: [],
+  noteIdentityReviews: [],
   devices: [],
   transfer: null,
 });
@@ -50,6 +53,9 @@ export function handleCatalogEvent(event: VaultEvent) {
     case "identity_review_updated":
       setCatalog("reviews", reconcile(event.reviews, { key: "block_id" }));
       break;
+    case "index_updated":
+      void loadNoteIdentityReviews();
+      break;
   }
 }
 
@@ -64,19 +70,30 @@ function fail(e: unknown) {
   if (!isVaultChanged(e)) setApp("error", errorText(e));
 }
 
-/** After a folder opened: what the core already knows (reviews found while opening). */
+/** After a folder opens: what the core already knows about block and note identities. */
 export async function loadCatalog() {
   try {
-    const [reviews, sync, devices] = await Promise.all([
+    const [reviews, noteReviews, sync, devices] = await Promise.all([
       host.blockIdentityReviews(),
+      host.noteIdentityReviews(),
       host.catalogSyncStatus(),
       host.catalogDevices(),
     ]);
     batch(() => {
       setCatalog("reviews", reconcile(reviews, { key: "block_id" }));
+      setCatalog("noteIdentityReviews", reconcile(noteReviews, { key: "from_path" }));
       setCatalog("sync", reconcile(sync));
       setCatalog("devices", reconcile(devices, { key: "device_id" }));
     });
+  } catch (e) {
+    fail(e);
+  }
+}
+
+/** Recheck after the index changes, including an external rename while the vault is open. */
+export async function loadNoteIdentityReviews() {
+  try {
+    setCatalog("noteIdentityReviews", reconcile(await host.noteIdentityReviews(), { key: "from_path" }));
   } catch (e) {
     fail(e);
   }
@@ -98,6 +115,18 @@ export async function relink(review: IdentityReview, candidateId: string) {
   } catch (e) {
     fail(e);
     await loadCatalog(); // the candidate may have changed; show what is true now
+  }
+}
+
+/** The person confirms the sole exact path proposed by the core; a stale choice is reloaded. */
+export async function relinkNoteIdentity(review: NoteIdentityReview, candidatePath: string) {
+  try {
+    await host.noteIdentityRelink(review.from_path, candidatePath);
+    setApp("notice", `Relinked note identity from ${review.from_path} to ${candidatePath}.`);
+    await loadNoteIdentityReviews();
+  } catch (e) {
+    fail(e);
+    await loadNoteIdentityReviews();
   }
 }
 
