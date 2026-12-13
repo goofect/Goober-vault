@@ -7363,25 +7363,24 @@ where
         query: &str,
         limit: usize,
     ) -> Result<Vec<LinkSuggestion>> {
-        self.suggest_links_for_note_filtered(current_note, field, query, limit, &[])
+        self.suggest_links_for_note_filtered(current_note, Some(field), query, limit, &[])
     }
 
-    /// Filters notes to the predicate's declared range while preserving field-specific ranking.
-    pub fn suggest_links_for_note_in_range(
+    /// Filters notes to a declared range while preserving ordinary `[[` completion order.
+    pub fn suggest_links_in_range(
         &self,
         current_note: &str,
-        field: &str,
         query: &str,
         limit: usize,
         range: &[String],
     ) -> Result<Vec<LinkSuggestion>> {
-        self.suggest_links_for_note_filtered(current_note, field, query, limit, range)
+        self.suggest_links_for_note_filtered(current_note, None, query, limit, range)
     }
 
     fn suggest_links_for_note_filtered(
         &self,
         current_note: &str,
-        field: &str,
+        field: Option<&str>,
         query: &str,
         limit: usize,
         range: &[String],
@@ -7395,14 +7394,18 @@ where
             )
             .optional()?
             .ok_or_else(|| Error::NotANote(current_note.to_string()))?;
-        let disambiguate: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT disambiguate_json FROM field_rules WHERE file_id=?1 AND key=?2",
-                params![file_id, field],
-                |row| row.get(0),
-            )
-            .optional()?;
+        let disambiguate: Option<String> = field
+            .map(|field| {
+                self.conn
+                    .query_row(
+                        "SELECT disambiguate_json FROM field_rules WHERE file_id=?1 AND key=?2",
+                        params![file_id, field],
+                        |row| row.get(0),
+                    )
+                    .optional()
+            })
+            .transpose()?
+            .flatten();
         let keys = disambiguate
             .as_deref()
             .map(serde_json::from_str::<Vec<String>>)
@@ -8090,7 +8093,7 @@ mod tests {
             index
                 .reader()
                 .unwrap()
-                .suggest_links_for_note_in_range("A.md", "owner", "", 10, &[])
+                .suggest_links_in_range("A.md", "", 10, &[])
                 .unwrap()[0]
                 .path,
             "A.md"
@@ -11665,7 +11668,7 @@ mod tests {
     }
 
     #[test]
-    fn range_filtered_link_suggestions_apply_field_disambiguation_before_the_limit() {
+    fn range_filtered_link_suggestions_preserve_completion_order_and_apply_limit() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
         fs::write(
@@ -11746,40 +11749,28 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(in_range_completion_order, ["A/Alpha.md", "M/Alpha.md"]);
         let unfiltered = reader
-            .suggest_links_for_note_in_range("Current.md", "link_field", "alpha", 10, &[])
+            .suggest_links_in_range("Current.md", "alpha", 10, &[])
             .unwrap()
             .into_iter()
             .map(|item| item.path)
             .collect::<Vec<_>>();
-        assert_eq!(unfiltered, ["M/Alpha.md", "0/Alpha.md", "A/Alpha.md"]);
+        assert_eq!(unfiltered, ["0/Alpha.md", "A/Alpha.md", "M/Alpha.md"]);
         let in_range = reader
-            .suggest_links_for_note_in_range(
-                "Current.md",
-                "link_field",
-                "alpha",
-                2,
-                &["fixture_target".into()],
-            )
+            .suggest_links_in_range("Current.md", "alpha", 2, &["fixture_target".into()])
             .unwrap();
         assert_eq!(
             in_range
                 .iter()
                 .map(|item| item.path.as_str())
                 .collect::<Vec<_>>(),
-            ["M/Alpha.md", "A/Alpha.md"]
+            ["A/Alpha.md", "M/Alpha.md"]
         );
         assert_eq!(
             reader
-                .suggest_links_for_note_in_range(
-                    "Current.md",
-                    "link_field",
-                    "alpha",
-                    1,
-                    &["fixture_target".into()],
-                )
+                .suggest_links_in_range("Current.md", "alpha", 1, &["fixture_target".into()])
                 .unwrap()[0]
                 .path,
-            "M/Alpha.md"
+            "A/Alpha.md"
         );
     }
 

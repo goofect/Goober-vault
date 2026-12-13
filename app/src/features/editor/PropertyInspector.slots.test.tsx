@@ -305,7 +305,7 @@ describe("PropertyInspector empty slots", () => {
     );
   });
 
-  it("keeps empty-slot ranking and labels in [[ completion order", async () => {
+  it("keeps empty-slot labels and writes in host suggestion order", async () => {
     host.propertyInspector.mockResolvedValue({
       ...snapshot,
       properties: [],

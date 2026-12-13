@@ -3031,7 +3031,7 @@ impl VaultSession {
             .map(|predicate| predicate.range.clone())
             .unwrap_or_default();
         let reader = self.shared.reader.lock().unwrap();
-        reader.suggest_links_for_note_in_range(current_note, field, query, limit, &range)
+        reader.suggest_links_in_range(current_note, query, limit, &range)
     }
 
     pub fn anchors(&self, path: &str) -> Result<NoteAnchors> {
@@ -5429,7 +5429,7 @@ mod tests {
     }
 
     #[test]
-    fn property_link_suggestions_use_the_declared_predicate_range() {
+    fn property_link_suggestions_use_the_range_and_completion_order() {
         let dir = tempfile::tempdir().unwrap();
         let schemas = dir.path().join(".notes-app/schemas");
         fs::create_dir_all(&schemas).unwrap();
@@ -5485,6 +5485,14 @@ mod tests {
         .unwrap();
         let (_index, session, _events) = open(&dir);
 
+        let completion_order = session
+            .suggest_links("alpha", 10)
+            .unwrap()
+            .into_iter()
+            .map(|suggestion| suggestion.path)
+            .collect::<Vec<_>>();
+        assert_eq!(completion_order, ["0/Alpha.md", "A/Alpha.md", "M/Alpha.md"]);
+
         let suggestions = session
             .suggest_links_for_property("Current.md", "link_field", "alpha", 2)
             .unwrap();
@@ -5493,21 +5501,21 @@ mod tests {
                 .iter()
                 .map(|suggestion| suggestion.path.as_str())
                 .collect::<Vec<_>>(),
-            ["M/Alpha.md", "A/Alpha.md"]
+            ["A/Alpha.md", "M/Alpha.md"]
         );
         assert_eq!(
             session
                 .suggest_links_for_property("Current.md", "link_field", "alpha", 1)
                 .unwrap()[0]
                 .path,
-            "M/Alpha.md"
+            "A/Alpha.md"
         );
         assert_eq!(
             session
                 .suggest_links_for_property("Current.md", "link_field", "", 1)
                 .unwrap()[0]
                 .path,
-            "M/Alpha.md"
+            "A/Alpha.md"
         );
     }
 
