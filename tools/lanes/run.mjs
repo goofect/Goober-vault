@@ -41,7 +41,8 @@ for (const v of Object.values(state.slices)) {
     v.status = undefined; v.reason = undefined; v.tries = 0; v.lastFailure = undefined; v.salvage = true;
   }
 }
-const save = () => fs.writeFileSync(stateFile, JSON.stringify(state, null, 2));
+// Written whole or not at all: a kill mid-write, or a reader, never sees half a file.
+const save = () => { fs.writeFileSync(`${stateFile}.tmp`, JSON.stringify(state, null, 2)); fs.renameSync(`${stateFile}.tmp`, stateFile); };
 // --status: one line per lane with where it stands, then the last harness lines. Paste this when asking for help.
 if (flag('--status')) {
   const lines = fs.existsSync(path.join(logs, 'harness.log')) ? fs.readFileSync(path.join(logs, 'harness.log'), 'utf8').trim().split('\n') : [];
