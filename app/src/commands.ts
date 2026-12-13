@@ -267,9 +267,16 @@ function focusContextFor(event: KeyboardEvent): KeymapFocusContext {
     dirty: ["dirty", "saving", "conflict", "error"].includes(status ?? ""),
     clean: status === "clean",
   };
-  const schema = [...document.querySelectorAll<HTMLElement>("[data-schema-id]")]
-    .find((pane) => pane.dataset.notePath === note)?.dataset.schemaId;
-  if (schema) context.schema = schema;
+  const schemaPane = [...document.querySelectorAll<HTMLElement>("[data-schema-ids], [data-schema-id]")]
+    .find((pane) => pane.dataset.notePath === note);
+  if (schemaPane?.dataset.schemaIds) {
+    const schemas: unknown = JSON.parse(schemaPane.dataset.schemaIds);
+    if (Array.isArray(schemas) && schemas.every((schema) => typeof schema === "string")) {
+      context.schemas = schemas;
+    }
+  } else if (schemaPane?.dataset.schemaId) {
+    context.schemas = [schemaPane.dataset.schemaId];
+  }
   if (!element) return context;
 
   const editor = EditorView.findFromDOM(element);

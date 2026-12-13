@@ -4,7 +4,7 @@ import { keymapSpecificity, matchesKeymapWhen } from "./keymapWhen";
 describe("keymap when clauses", () => {
   const context = {
     panel: "editor",
-    schema: "item",
+    schemas: ["item"],
     selection: true,
     dirty: false,
     clean: true,
@@ -15,6 +15,14 @@ describe("keymap when clauses", () => {
     expect(matchesKeymapWhen("selection && clean && schema:item", context)).toBe(true);
     expect(matchesKeymapWhen("!dirty && !panel:record", context)).toBe(true);
     expect(matchesKeymapWhen("dirty", context)).toBe(false);
+  });
+
+  it("matches every schema that the focused note matches", () => {
+    const matchingSchemas = { ...context, schemas: ["item", "entry"] };
+    expect(matchesKeymapWhen("schema:item", matchingSchemas)).toBe(true);
+    expect(matchesKeymapWhen("schema:entry", matchingSchemas)).toBe(true);
+    expect(matchesKeymapWhen("schema:topic", matchingSchemas)).toBe(false);
+    expect(matchesKeymapWhen("schema:topic-β", { ...context, schemas: ["topic-β"] })).toBe(true);
   });
 
   it("counts joined atoms for specificity", () => {
@@ -33,10 +41,12 @@ describe("keymap when clauses", () => {
       "selection &&",
       "panel:",
       "modal",
+      "",
+      "   ",
     ]) {
       expect(keymapSpecificity(clause), clause).toBeNull();
       expect(matchesKeymapWhen(clause, context), clause).toBe(false);
     }
-    expect(matchesKeymapWhen("schema:entry", { ...context, schema: undefined })).toBe(false);
+    expect(matchesKeymapWhen("schema:entry", { ...context, schemas: [] })).toBe(false);
   });
 });

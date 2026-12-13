@@ -326,16 +326,18 @@ export function Editor(props: EditorProps) {
     ),
   );
 
-  // The keymap's `schema` variable. shortcut: unset when a note matches several schemas,
-  // until the roadmap says which one is "active".
-  const [schemaId, setSchemaId] = createSignal<string>();
+  // Keep every match so each D135 `schema:` keymap atom can test membership.
+  const [schemaIds, setSchemaIds] = createSignal<string[]>([]);
+  let schemaLookup = 0;
   createEffect(
     on(
       () => [session()?.path(), props.indexVersion] as const,
       ([path]) => {
-        if (!path) return setSchemaId(undefined);
+        const lookup = ++schemaLookup;
+        if (!path) return setSchemaIds([]);
+        setSchemaIds([]);
         void host.noteSchemaIds(path).then((ids) => {
-          if (session()?.path() === path) setSchemaId(ids.length === 1 ? ids[0] : undefined);
+          if (lookup === schemaLookup && session()?.path() === path) setSchemaIds(ids);
         }).catch((error) => console.error("Unable to read the schemas of an open note", error));
       },
     ),
@@ -400,7 +402,8 @@ export function Editor(props: EditorProps) {
       class="editor"
       aria-label="Editor"
       data-note-path={session()?.path() ?? props.path}
-      data-schema-id={schemaId()}
+      data-schema-ids={JSON.stringify(schemaIds())}
+      data-schema-id={schemaIds().length === 1 ? schemaIds()[0] : undefined}
     >
       <header class="editor-bar">
         <nav class="editor-path" aria-label="Location">

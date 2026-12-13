@@ -4,7 +4,7 @@ type Atom = { kind: "panel" | "schema"; value: string; negated: boolean }
 
 export type KeymapFocusContext = {
   panel?: string;
-  schema?: string;
+  schemas?: readonly string[];
   selection?: boolean;
   dirty?: boolean;
   clean?: boolean;
@@ -35,7 +35,7 @@ function parse(source: string): Atom[] | null {
 function matchesAtom(atom: Atom, context: KeymapFocusContext): boolean {
   switch (atom.kind) {
     case "panel": return context.panel === atom.value;
-    case "schema": return context.schema === atom.value;
+    case "schema": return context.schemas?.includes(atom.value) ?? false;
     case "selection": return context.selection === true;
     case "dirty": return context.dirty === true;
     case "clean": return context.clean === true;
