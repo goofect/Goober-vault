@@ -6,8 +6,8 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use wasmtime::{
-    Caller, Config, Engine, Extern, ExternType, FuncType, Linker, Module, Store, StoreLimits,
-    StoreLimitsBuilder, Trap, ValType,
+    Caller, Config, Engine, Extern, ExternType, FuncType, Linker, Module, ResourceLimiter, Store,
+    StoreLimits, StoreLimitsBuilder, Trap, ValType,
 };
 
 use crate::{ExtensionDiagnostic, ExtensionManifest};
@@ -23,6 +23,55 @@ const BAD_REQUEST_ERROR: &[u8] =
 
 struct StoreData {
     limits: StoreLimits,
+    memory_bytes: usize,
+    memory_limit_exceeded: bool,
+}
+
+impl ResourceLimiter for StoreData {
+    fn memory_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        if desired > self.memory_bytes {
+            self.memory_limit_exceeded = true;
+            return Err(wasmtime::Error::msg(
+                "The extension exceeded its memory limit.",
+            ));
+        }
+        ResourceLimiter::memory_growing(&mut self.limits, current, desired, maximum)
+    }
+
+    fn memory_grow_failed(&mut self, error: wasmtime::Error) -> wasmtime::Result<()> {
+        self.memory_limit_exceeded = true;
+        Err(error)
+    }
+
+    fn table_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        ResourceLimiter::table_growing(&mut self.limits, current, desired, maximum)
+    }
+
+    fn table_grow_failed(&mut self, error: wasmtime::Error) -> wasmtime::Result<()> {
+        ResourceLimiter::table_grow_failed(&mut self.limits, error)
+    }
+
+    fn instances(&self) -> usize {
+        ResourceLimiter::instances(&self.limits)
+    }
+
+    fn tables(&self) -> usize {
+        ResourceLimiter::tables(&self.limits)
+    }
+
+    fn memories(&self) -> usize {
+        ResourceLimiter::memories(&self.limits)
+    }
 }
 
 /// A validated ABI v1 extension module. Each call gets an isolated Wasmtime store.
@@ -121,10 +170,16 @@ impl ExtensionRuntime {
         let limits = StoreLimitsBuilder::new()
             .memory_size(self.memory_bytes)
             .memories(1)
-            .trap_on_grow_failure(true)
             .build();
-        let mut store = Store::new(&self.engine, StoreData { limits });
-        store.limiter(|data| &mut data.limits);
+        let mut store = Store::new(
+            &self.engine,
+            StoreData {
+                limits,
+                memory_bytes: self.memory_bytes,
+                memory_limit_exceeded: false,
+            },
+        );
+        store.limiter(|data| data);
         store
             .set_fuel(self.fuel)
             .map_err(|error| bad_module(format!("Could not configure the fuel limit: {error}")))?;
@@ -179,7 +234,9 @@ impl ExtensionRuntime {
             Ok(result)
         })();
         let timed_out = watchdog.stop();
-        result.map_err(|error| invocation_diagnostic(error, timed_out))
+        result.map_err(|error| {
+            invocation_diagnostic(error, timed_out, store.data().memory_limit_exceeded)
+        })
     }
 }
 
@@ -352,7 +409,17 @@ impl Drop for EpochWatchdog {
     }
 }
 
-fn invocation_diagnostic(error: wasmtime::Error, timed_out: bool) -> ExtensionDiagnostic {
+fn invocation_diagnostic(
+    error: wasmtime::Error,
+    timed_out: bool,
+    memory_limit_exceeded: bool,
+) -> ExtensionDiagnostic {
+    if memory_limit_exceeded {
+        return diagnostic(
+            "extension.memory",
+            "The extension exceeded its memory limit.",
+        );
+    }
     if let Some(trap) = error.downcast_ref::<Trap>() {
         match trap {
             Trap::OutOfFuel => {
@@ -364,13 +431,7 @@ fn invocation_diagnostic(error: wasmtime::Error, timed_out: bool) -> ExtensionDi
                     "The extension exceeded its wall-clock limit.",
                 );
             }
-            Trap::MemoryOutOfBounds => {
-                return diagnostic(
-                    "extension.memory",
-                    "The extension exceeded its memory limit.",
-                );
-            }
-            _ => {}
+            _ => return diagnostic("extension.trap", "The extension trapped during invocation."),
         }
     }
     bad_result(format!("The extension invocation failed: {error}"))
