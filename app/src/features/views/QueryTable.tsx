@@ -42,6 +42,8 @@ export function QueryTable(props: {
   const [focus, setFocus] = createSignal<Focus | null>(null);
   const [onHeader, setOnHeader] = createSignal(false);
   let lastFocusedIndex = 0;
+  const columnTemplate = () =>
+    `minmax(var(--table-entry-column-min), var(--table-entry-column-max)) repeat(${columns().length - 1}, minmax(var(--table-field-column-min), 1fr))`;
 
   const focusedRowIndex = createMemo(() => {
     const active = focus();
@@ -52,8 +54,10 @@ export function QueryTable(props: {
     if (!active) return -1;
     return columns().findIndex((column) => sameColumn(column, active.column));
   });
-  const rowHeight = () =>
-    parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row-height")) || 28;
+  const rowHeight = () => {
+    const height = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row-height"));
+    return Number.isFinite(height) && height > 0 ? height : 28;
+  };
   const virtual = createVirtualizer({
     get count() { return props.rows.length; },
     getScrollElement: () => scroller,
@@ -205,7 +209,7 @@ export function QueryTable(props: {
             class="query-table-header"
             role="row"
             aria-rowindex={1}
-            style={{ "grid-template-columns": `minmax(14rem, 22rem) repeat(${columns().length - 1}, minmax(12rem, 1fr))` }}
+            style={{ "grid-template-columns": columnTemplate() }}
           >
             <For each={columns()}>
               {(column, index) => (
@@ -242,7 +246,7 @@ export function QueryTable(props: {
                     aria-rowindex={item.index + 2}
                     style={{
                       transform: `translateY(${item.start}px)`,
-                      "grid-template-columns": `minmax(14rem, 22rem) repeat(${columns().length - 1}, minmax(12rem, 1fr))`,
+                      "grid-template-columns": columnTemplate(),
                       ...ruleStyleVariables(row().rules, "row"),
                     }}
                   >
@@ -254,6 +258,7 @@ export function QueryTable(props: {
                           role="gridcell"
                           aria-colindex={index() + 1}
                           aria-selected={focus()?.entityId === row().entity_id && sameColumn(focus()!.column, column)}
+                          aria-label={cellAccessibleName(row(), column)}
                           title={column.kind === "entry" ? row().note : cellText(row(), column)}
                           onClick={() => {
                             setFocus({ entityId: row().entity_id, column });
