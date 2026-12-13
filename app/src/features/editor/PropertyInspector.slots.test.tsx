@@ -156,11 +156,10 @@ describe("PropertyInspector empty slots", () => {
       properties: [],
       fields: [ownerLinkField()],
     });
-    host.linkSuggestForProperty.mockResolvedValue([{
-      path: "topic/Alpha.md",
-      title: "Alpha",
-      alias: "Alpha alias",
-    }]);
+    host.linkSuggestForProperty.mockResolvedValue([
+      { path: "topic/Alpha.md", title: "Alpha", alias: "Alpha alias" },
+      { path: "topic/Bravo.md", title: "Bravo", alias: null },
+    ]);
     await mount();
 
     const picker = root.querySelector<HTMLInputElement>('[aria-label="owner"][role="combobox"]')!;
@@ -168,19 +167,22 @@ describe("PropertyInspector empty slots", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(host.linkSuggestForProperty).toHaveBeenCalledWith("item.md", "owner", "", 12);
-    const option = root.querySelector<HTMLButtonElement>('[role="option"]')!;
-    expect(option.tabIndex).toBe(-1);
-    expect(option.textContent).toContain("Alpha alias");
-    expect(option.textContent).toContain("topic/Alpha.md");
+    const options = [...root.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+    expect(options).toHaveLength(2);
+    expect(options[0].tabIndex).toBe(-1);
+    expect(options[0].textContent).toContain("Alpha alias");
+    expect(options[0].textContent).toContain("topic/Alpha.md");
     picker.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
-    expect(document.activeElement).toBe(option);
-    option.click();
+    expect(document.activeElement).toBe(options[0]);
+    options[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(document.activeElement).toBe(options[1]);
+    options[1].click();
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(applyMarkdownPatch).toHaveBeenCalledWith(
       target,
       "owner",
-      { kind: "add", value: "[[topic/Alpha|Alpha alias]]" },
+      { kind: "add", value: "[[topic/Bravo]]" },
       revision,
     );
   });
@@ -297,6 +299,28 @@ describe("PropertyInspector empty slots", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(host.setAppProperty).toHaveBeenCalledWith("entry", "owner", "[[Alpha]]", []);
     expect(applyMarkdownPatch).not.toHaveBeenCalled();
+  });
+
+  it("does not overwrite an app value written after the inspector loaded", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      fields: [ownerLinkField("app", false)],
+      properties: [defaultOwner()],
+    });
+    host.appProperty.mockResolvedValue({
+      value: "[[Bravo]]",
+      heads: ["new-head"],
+      conflicted: false,
+      present: true,
+    });
+    await mount();
+
+    root.querySelector<HTMLButtonElement>('[aria-label="Set owner value"]')!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(host.setAppProperty).not.toHaveBeenCalled();
+    expect(root.querySelector(".property-inspector-message")?.textContent)
+      .toContain("app value changed while this default was open");
   });
 
   it("keeps Unicode note names and aliases when two candidates share a title", async () => {

@@ -211,6 +211,17 @@ function NoteLinkPicker(props: NoteLinkPickerProps) {
                 tabIndex={-1}
                 aria-selected="false"
                 onMouseDown={(event) => event.preventDefault()}
+                onKeyDown={(event) => {
+                  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+                  event.preventDefault();
+                  const options = [...(document.getElementById(listId)?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? [])];
+                  const index = options.indexOf(event.currentTarget);
+                  if (event.key === "ArrowUp" && index === 0) {
+                    document.getElementById(props.inputId)?.focus();
+                    return;
+                  }
+                  options[Math.max(0, Math.min(index + (event.key === "ArrowDown" ? 1 : -1), options.length - 1))]?.focus();
+                }}
                 onClick={() => choose(suggestion)}
               >
                 <span>{suggestion.alias ?? suggestion.title}</span>
@@ -698,6 +709,9 @@ export function PropertyInspector(props: Props) {
         const entity = targetId(target) ?? props.path;
         const state = await host.appProperty(entity, field.key);
         if (state.conflicted) throw new Error("Resolve the competing app values before editing this field.");
+        if (current?.origin === "default" && state.present) {
+          throw new Error("The app value changed while this default was open. Review it and try again.");
+        }
         const written = await host.setAppProperty(entity, field.key, next, state.heads);
         recordApp(entity, [{ key: field.key, before: state, value: next, written }]);
         return true;
@@ -1166,6 +1180,7 @@ export function PropertyInspector(props: Props) {
           label={label}
           inputId={`property-link-${field.key.replace(/[^a-zA-Z0-9_-]/g, "-")}-${(draftKeyPrefix ?? String(index)).replace(/[^a-zA-Z0-9_-]/g, "-")}`}
           disabled={disabled()}
+          openOnEmpty={draft}
           onChoose={(next) => {
             void commit(next).then(finishDraft);
           }}

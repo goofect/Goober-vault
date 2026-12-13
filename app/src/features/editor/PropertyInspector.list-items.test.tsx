@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const host = vi.hoisted(() => ({
   propertyInspector: vi.fn(),
   linkSuggestForNote: vi.fn(),
+  linkSuggestForProperty: vi.fn(),
   appProperty: vi.fn(),
   setAppProperty: vi.fn(),
 }));
@@ -75,6 +76,7 @@ function mount(onEditInSource = vi.fn()) {
 beforeEach(() => {
   vi.clearAllMocks();
   host.linkSuggestForNote.mockResolvedValue([]);
+  host.linkSuggestForProperty.mockResolvedValue([]);
   host.appProperty.mockResolvedValue({ conflicted: false, heads: [] });
   host.setAppProperty.mockResolvedValue(undefined);
   applyMarkdownPatch.mockResolvedValue(true);
@@ -253,6 +255,36 @@ describe("PropertyInspector list items", () => {
       target,
       "group",
       { kind: "set", value: "[[Bravo]]" },
+      revision,
+    );
+  });
+
+  it("opens the predicate-range picker for an empty link list slot", async () => {
+    const data = snapshot("group", { type: "string", "x-notes": { kind: "link" } }, []);
+    data.fields[0].required = true;
+    data.properties = [];
+    host.propertyInspector.mockResolvedValue(data);
+    host.linkSuggestForProperty.mockResolvedValue([
+      { path: "topic/Alpha.md", title: "Alpha", alias: null },
+    ]);
+    mount();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const input = root.querySelector<HTMLInputElement>('[aria-label="group item 1"][role="combobox"]')!;
+    expect(input.dataset.emptySlot).toBe("true");
+    input.focus();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(host.linkSuggestForProperty).toHaveBeenCalledWith("item.md", "group", "", 12);
+    expect(host.linkSuggestForNote).not.toHaveBeenCalled();
+    expect(root.querySelector('[role="option"]')?.textContent).toContain("topic/Alpha.md");
+    root.querySelector<HTMLButtonElement>('[role="option"]')!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(applyMarkdownPatch).toHaveBeenCalledWith(
+      target,
+      "group",
+      { kind: "add", value: ["[[topic/Alpha]]"] },
       revision,
     );
   });
