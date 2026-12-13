@@ -374,8 +374,7 @@ export class EditorSession {
         return;
       }
       this.setDiskText(null);
-      const exactMine = await this.materializeCurrent();
-      await this.runSave(st.state === "changed" ? st.disk : this.base, exactMine);
+      await this.runSave(st.state === "changed" ? st.disk : this.base, true);
     } catch (e) {
       this.fail(e);
     }
@@ -584,7 +583,9 @@ export class EditorSession {
     return this.backend.applyEdits(this.baseSource, this.pendingEdits);
   }
 
-  private runSave(base: Revision, overwriteSource?: string): Promise<void> {
+  /** `overwrite` writes the whole text rather than patching what is on disk. The text and
+   *  the edits it covers are one snapshot, so later typing stays unsaved. */
+  private runSave(base: Revision, overwrite = false): Promise<void> {
     clearTimeout(this.timer);
     const gen = this.editGen;
     const text = this.text;
@@ -595,10 +596,10 @@ export class EditorSession {
     this.setStatus({ kind: "saving" });
     const attempt = (async () => {
       try {
-        const exactSource = overwriteSource ?? (untrackedAtSnapshot || !this.baseSource
+        const exactSource = untrackedAtSnapshot || !this.baseSource
           ? text
-          : await this.backend.applyEdits(this.baseSource, batches));
-        const r = overwriteSource !== undefined || untrackedAtSnapshot || !this.baseSource
+          : await this.backend.applyEdits(this.baseSource, batches);
+        const r = overwrite || untrackedAtSnapshot || !this.baseSource
           ? await this.backend.save(path, exactSource, base)
           : await this.backend.saveEdits(path, batches, base);
         if (r.outcome === "saved") {
