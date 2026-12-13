@@ -344,6 +344,19 @@ describe("fallback workspace", () => {
     expect(dockWidths[0]! + dockWidths[1]!).toBeLessThan(100);
   });
 
+  it("keeps the left fallback sash movable at a narrow workspace width", () => {
+    mount(480, 600);
+
+    const sash = root.querySelector<HTMLElement>('[data-dock-id="left"] .workspace-dock-sash')!;
+    const startingSize = Number(sash.getAttribute("aria-valuenow"));
+    sash.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+
+    const smallerSize = Number(sash.getAttribute("aria-valuenow"));
+    expect(smallerSize).toBeLessThan(startingSize);
+    sash.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    expect(Number(sash.getAttribute("aria-valuenow"))).toBe(startingSize);
+  });
+
   it("keeps the fallback available when every declared layout is invalid", () => {
     setState({
       layoutRegistry: {
@@ -421,7 +434,7 @@ describe("fallback workspace", () => {
     expect(root.querySelector('[data-dock-id="left"]')?.classList.contains("workspace-dock-folded")).toBe(false);
   });
 
-  it("cannot close a fallback panel, by button or by key", () => {
+  it("cannot close a fallback panel, by button or by key", async () => {
     mount(1000, 600);
     const shell = root.querySelector<HTMLElement>(".workspace-shell")!;
     const main = root.querySelector<HTMLElement>(".workspace-main")!;
@@ -450,9 +463,59 @@ describe("fallback workspace", () => {
     seen[0]!.press("ArrowRight");
     expect(seen[0]!.listener).toHaveBeenCalledOnce();
 
-    setState("activeLayoutId", "alpha");
+    const alphaLayout = declaredLayout("Alpha");
+    setState({ activeLayoutId: alphaLayout.spec.id, layoutRegistry: { layouts: [alphaLayout], diagnostics: [] } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(shell.hasAttribute("data-fallback")).toBe(false);
     expect(main.hasAttribute("data-fallback")).toBe(false);
+  });
+
+  it("protects and rebuilds the fallback editor while a removed layout waits for the registry", async () => {
+    dock.api.toJSON.mockReturnValue({
+      grid: {
+        root: { type: "leaf", size: 600, data: { id: "fallback-group", views: ["fallback-note"] } },
+        width: 1000,
+        height: 600,
+        orientation: Orientation.HORIZONTAL,
+      },
+      panels: {
+        "fallback-note": { id: "fallback-note", contentComponent: "note", title: "Note", params: { followFocus: false } },
+      },
+    });
+    hostMock.workspaceStateRead.mockResolvedValue({
+      format_version: 4,
+      sidebar_width: 280,
+      sidebar_hidden: false,
+      active_layout_id: "removed-layout",
+      active_tabs: {},
+      panel_views: {},
+    });
+    setState({ vaultKey: "Alpha", layoutRegistry: null, activeLayoutId: null });
+    mount(1000, 600);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const shell = root.querySelector<HTMLElement>(".workspace-shell")!;
+    const main = root.querySelector<HTMLElement>(".workspace-main")!;
+    expect(state.activeLayoutId).toBe("removed-layout");
+    expect(shell.hasAttribute("data-fallback")).toBe(true);
+    const tab = document.createElement("div");
+    tab.className = "dv-tab";
+    const closeAction = document.createElement("button");
+    closeAction.className = "dv-default-tab-action";
+    tab.append(closeAction);
+    main.append(tab);
+    const removeKey = new KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true });
+    tab.dispatchEvent(removeKey);
+    expect(removeKey.defaultPrevented).toBe(true);
+
+    // Model an editor removed before this startup guard was active.
+    dock.api.getPanel.mockReturnValue(undefined);
+    setState("layoutRegistry", { layouts: [], diagnostics: [] });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(state.activeLayoutId).toBeNull();
+    expect(dock.api.fromJSON).toHaveBeenCalledTimes(1);
+    expect(dock.api.fromJSON.mock.calls[0]?.[0].panels["fallback-note"]?.contentComponent).toBe("note");
   });
 
   it("renders the existing file tree and note view in their fallback panels", async () => {

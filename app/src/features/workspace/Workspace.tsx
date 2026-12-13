@@ -71,8 +71,8 @@ function fallbackLayoutDocument(dockSize: number): LayoutDocument {
   };
 }
 
-function fallbackDockSize(width: number): number {
-  return Math.max(0.05, Math.min(1 / 3, sidebarWidth() / Math.max(1, width)));
+function fallbackDockSize(width: number, maximumShare = 1 / 3): number {
+  return Math.max(0.05, Math.min(maximumShare, sidebarWidth() / Math.max(1, width)));
 }
 
 function firstDeclaredTabGroup(node: LayoutNode): string | null {
@@ -443,6 +443,8 @@ export function Workspace() {
   let layoutWriteAreaId = "root";
   let layoutWriteQueue: Promise<void> = Promise.resolve();
 
+  const fallbackProtected = () => state.activeLayoutId === null || appliedLayoutKey === FALLBACK_LAYOUT_KEY;
+
   const readPanelPreferences: PanelPreferenceReader = (params) => {
     const key = panelPreferenceKey(params);
     if (!key) return null;
@@ -591,7 +593,7 @@ export function Workspace() {
 
   const effectiveDockSize = (layoutId: string, dock: LayoutDock) => layoutId === FALLBACK_LAYOUT_KEY && state.activeLayoutId === null
     ? dock.side === "left"
-      ? fallbackDockSize(shellDimensions().width)
+      ? fallbackDockSize(shellDimensions().width, 0.5)
       : fallbackDockSizes()[dock.id] ?? dock.size
     : dockSizesByLayout()[layoutId]?.[dock.id] ?? dock.size;
 
@@ -860,7 +862,7 @@ export function Workspace() {
         return;
       }
       try {
-        if (appliedLayoutKey !== FALLBACK_LAYOUT_KEY && fallbackLayout) {
+        if (fallbackLayout && (appliedLayoutKey !== FALLBACK_LAYOUT_KEY || !dock.getPanel(NOTE_PANEL))) {
           dock.fromJSON(fallbackLayout, { reuseExistingPanels: false });
         }
         appliedLayoutKey = FALLBACK_LAYOUT_KEY;
@@ -1002,7 +1004,7 @@ export function Workspace() {
     });
     // Dockview closes a focused tab on Delete, and the fallback cannot reopen a panel.
     const onTabCloseKey = (event: KeyboardEvent) => {
-      if (state.activeLayoutId !== null || (event.key !== "Delete" && event.key !== "Backspace")) return;
+      if (!fallbackProtected() || (event.key !== "Delete" && event.key !== "Backspace")) return;
       if (!(event.target instanceof Element) || !event.target.closest(".dv-tab")) return;
       event.preventDefault();
       event.stopPropagation();
@@ -1076,7 +1078,7 @@ export function Workspace() {
     <div
       class="workspace workspace-shell"
       aria-label="Workspace"
-      data-fallback={state.activeLayoutId === null ? "" : undefined}
+      data-fallback={fallbackProtected() ? "" : undefined}
       ref={shell}
       style={{
         "grid-template-columns": `${dockTrack("left")} minmax(0, 1fr) ${dockTrack("right")}`,
@@ -1088,7 +1090,7 @@ export function Workspace() {
       <For each={dockAreas().filter(({ dock }) => dock.side === "left")}>{renderDockArea}</For>
       <div
         class="workspace-main"
-        data-fallback={state.activeLayoutId === null ? "" : undefined}
+        data-fallback={fallbackProtected() ? "" : undefined}
         role="region"
         aria-label={state.activeLayoutId === null ? "Editor" : "Main workspace"}
         hidden={!mainAreaVisible()}
