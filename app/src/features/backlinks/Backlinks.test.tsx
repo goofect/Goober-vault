@@ -84,13 +84,14 @@ describe("Backlinks", () => {
   });
 
   it("keeps the far keyboard-active row announced without expanding the virtual range", async () => {
-    hostMock.linkBacklinks.mockResolvedValue(
-      Array.from({ length: 10_000 }, (_, index) => ({
-        source_path: `item-${index}.md`,
-        target: "item",
-        line: index + 1,
-      })),
-    );
+    const links = Array.from({ length: 10_000 }, (_, index) => ({
+      source_path: `item-${index}.md`,
+      target: "item",
+      line: index + 1,
+    }));
+    hostMock.linkBacklinks
+      .mockResolvedValueOnce(links)
+      .mockResolvedValueOnce([...links].reverse());
     dispose = render(() => <Backlinks path="item.md" />, root);
     await new Promise((resolve) => setTimeout(resolve, 50));
 
@@ -102,10 +103,26 @@ describe("Backlinks", () => {
     const activeId = tree.getAttribute("aria-activedescendant");
     const activeRow = activeId ? document.getElementById(activeId) : null;
     const accessibleName = activeRow?.getAttribute("aria-label") ?? activeRow?.textContent ?? "";
+    expect(document.activeElement).toBe(tree);
     expect(activeRow).not.toBeNull();
+    expect(activeRow?.getAttribute("role")).toBe("treeitem");
+    expect(activeRow?.getAttribute("aria-level")).toBe("1");
+    expect(activeRow?.getAttribute("aria-selected")).toBe("true");
     expect(accessibleName).toContain("item-9999");
     expect(activeRow?.getAttribute("aria-posinset")).toBe("10000");
     expect(activeRow?.getAttribute("aria-setsize")).toBe("10000");
+    expect(root.querySelectorAll("[role='treeitem']").length).toBeLessThan(100);
+
+    setState("indexVersion", 1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const reorderedRow = activeId ? document.getElementById(activeId) : null;
+    expect(hostMock.linkBacklinks).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(tree);
+    expect(tree.getAttribute("aria-activedescendant")).toBe(activeId);
+    expect(reorderedRow?.textContent).toContain("item-9999");
+    expect(reorderedRow?.getAttribute("aria-posinset")).toBe("1");
+    expect(reorderedRow?.getAttribute("aria-setsize")).toBe("10000");
     expect(root.querySelectorAll("[role='treeitem']").length).toBeLessThan(100);
   });
 

@@ -55,10 +55,30 @@ describe("FileTree", () => {
     const activeRow = activeId ? document.getElementById(activeId) : null;
 
     expect(document.activeElement).toBe(tree);
+    expect(activeRow?.getAttribute("role")).toBe("treeitem");
+    expect(activeRow?.getAttribute("aria-level")).toBe("1");
+    expect(activeRow?.getAttribute("aria-selected")).toBe("true");
     expect(activeRow?.querySelector(".tree-name")?.textContent).toBe("item-9999.md");
     expect(activeRow?.getAttribute("aria-posinset")).toBe("10000");
     expect(activeRow?.getAttribute("aria-setsize")).toBe("10000");
     expect(host.querySelectorAll("[role='treeitem']").length).toBeLessThan(100);
+
+    setState("entries", entries(10_000).reverse());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const reorderedRow = document.getElementById(activeId!);
+    expect(document.activeElement).toBe(tree);
+    expect(tree.getAttribute("aria-activedescendant")).toBe(activeId);
+    expect(reorderedRow?.querySelector(".tree-name")?.textContent).toBe("item-9999.md");
+    expect(reorderedRow?.getAttribute("aria-posinset")).toBe("1");
+    expect(reorderedRow?.getAttribute("aria-setsize")).toBe("10000");
+
+    tree.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    const nextActiveId = tree.getAttribute("aria-activedescendant");
+    const nextActiveRow = nextActiveId ? document.getElementById(nextActiveId) : null;
+    expect(document.activeElement).toBe(tree);
+    expect(nextActiveRow?.querySelector(".tree-name")?.textContent).toBe("item-9998.md");
+    expect(nextActiveRow?.getAttribute("aria-posinset")).toBe("2");
 
     dispose();
     host.remove();
