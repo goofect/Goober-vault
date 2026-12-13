@@ -436,12 +436,12 @@ export class EditorSession {
     this.pendingEdits = [];
     this.untrackedEditGen = 0;
     this.resetState(diskText);
+    void this.live?.reset(doc.text); // first: views must not read the old parse
     this.broadcastText("external");
     for (const buffer of this.buffers) buffer.setReadOnly(false);
     this.savedGen = this.editGen;
     this.setDiskText(null);
     this.setStatus({ kind: "clean" });
-    void this.live?.reset(doc.text);
     if (edit) this.applySessionEdits([edit], "merge");
     await this.save();
     const status = this.status();
@@ -527,8 +527,8 @@ export class EditorSession {
     this.pendingEdits = [];
     this.untrackedEditGen = 0;
     this.resetState(mine);
-    this.broadcastText();
     void this.live?.reset(mine);
+    this.broadcastText();
     this.editGen++;
     if (kind !== "conflict") {
       if (this.base) this.conflict("changed_on_disk", this.base);
@@ -550,9 +550,9 @@ export class EditorSession {
     this.pendingEdits = [];
     this.untrackedEditGen = 0;
     this.resetState(text);
+    if (utf8) void this.live?.reset(text); // first: views must not read the old parse
     this.broadcastText(origin);
     for (const buffer of this.buffers) buffer.setReadOnly(readOnly !== null);
-    if (utf8) void this.live?.reset(text);
     this.base = revision;
     this.savedGen = this.editGen;
     this.setDiskText(null);
