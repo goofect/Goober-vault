@@ -307,8 +307,15 @@ export async function mountLiveMirror(options: MirrorOptions): Promise<() => voi
           ancestorPaths: () => new Set(options.ancestors).add(session.path()),
           // A view block in a live mirror is interactive; its fences count from the
           // slice start, and "focus" is the embedded note that holds it (D99).
-          viewBlock: (ordinal, body, blockContainer, changed) => session.live
-            ? mountLiveViewBlock(blockContainer, { body, ordinal, path: () => session.path(), live: session.live, from: () => buffer.from, changed })
+          viewBlock: (position, body, blockContainer, changed) => session.live
+            ? mountLiveViewBlock(blockContainer, {
+              body,
+              path: () => session.path(),
+              live: session.live,
+              from: () => buffer.from,
+              position: () => buffer.from + position(),
+              changed,
+            })
             : (blockContainer.textContent = "This view is shown once the note's editor session is ready.", () => {}),
           staticViewBlock: mountStaticViewBlock,
           mountMirror: (child, childContainer, ancestors) => mountLiveMirror({

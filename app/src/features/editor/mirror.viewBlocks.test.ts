@@ -21,6 +21,7 @@ vi.mock("./splitCheck", () => ({ singleBlockChangeFilter: () => [] }));
 
 import type { EditorBackend } from "./contract";
 import { mountLiveMirror } from "./mirror";
+import { liveViewBlockOrdinal } from "./viewBlocks";
 
 function parse(revision: number): LiveParse {
   const heading = (from: number, path: string, level: number, sectionTo: number) => ({
@@ -35,7 +36,11 @@ function parse(revision: number): LiveParse {
     section_to: sectionTo,
     task_status: null,
   });
-  return { revision, blocks: [heading(0, "Top", 1, target.length), heading(sectionFrom, "Section", 2, target.length)] };
+  return {
+    revision,
+    blocks: [heading(0, "Top", 1, target.length), heading(sectionFrom, "Section", 2, target.length)],
+    view_blocks: [target.indexOf("```view"), target.lastIndexOf("```view")],
+  };
 }
 
 const revision: Revision = { size: target.length, mtime_ms: 0, hash: "target" };
@@ -55,6 +60,13 @@ afterEach(() => {
 });
 
 describe("view blocks in live mirrors", () => {
+  it("resolves a fence by the core ordinal within the mirror slice", () => {
+    const parsed = parse(1);
+    expect(liveViewBlockOrdinal(parsed, 0, target.lastIndexOf("```view"))).toBe(1);
+    expect(liveViewBlockOrdinal(parsed, sectionFrom, target.lastIndexOf("```view"))).toBe(0);
+    expect(liveViewBlockOrdinal(parsed, sectionFrom, target.indexOf("```view"))).toBeNull();
+  });
+
   it("count fences from the slice start and use the embedded note as the reference note", async () => {
     hostMock.liveOpen.mockImplementation(async (_key: string, _path: string, rev: number) => parse(rev));
     hostMock.liveEdit.mockImplementation(async (_key: string, rev: number) => parse(rev));

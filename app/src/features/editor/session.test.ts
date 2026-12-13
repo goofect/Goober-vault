@@ -496,8 +496,8 @@ describe("EditorSession", () => {
   it("never shows a view new text with the previous text's live parse", async () => {
     const disk = new FakeDisk();
     const live = new LiveSync("key", "Note.md", {
-      open: async (_key, _path, revision) => ({ revision, blocks: [] }),
-      edit: async (_key, revision) => ({ revision, blocks: [] }),
+      open: async (_key, _path, revision) => ({ revision, blocks: [], view_blocks: [] }),
+      edit: async (_key, revision) => ({ revision, blocks: [], view_blocks: [] }),
       close: async () => {},
     });
     const s = new EditorSession("vault-a", "Note.md", disk, 1000, live);

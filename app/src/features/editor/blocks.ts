@@ -32,7 +32,7 @@ import { type FrontMatter, readFrontMatter } from "./properties";
 type Block =
   | { kind: "properties"; from: number; to: number; fm: FrontMatter; firstLineEnd: number }
   | { kind: "table" | "math" | "html"; from: number; to: number }
-  | { kind: "view"; from: number; to: number; ordinal: number; body: string };
+  | { kind: "view"; from: number; to: number; body: string };
 
 /** The info word that marks a fenced block as a view; the core uses the same rule. */
 const VIEW_FENCE_INFO = "view";
@@ -42,7 +42,6 @@ function findBlocks(state: EditorState): Block[] {
   const blocks: Block[] = [];
   const fm = readFrontMatter(doc);
   if (fm) blocks.push({ kind: "properties", from: 0, to: fm.end, fm, firstLineEnd: doc.line(1).to });
-  let viewOrdinal = 0;
   syntaxTree(state).iterate({
     enter(n) {
       if (n.name === "Table" || n.name === "MathBlock") {
@@ -64,7 +63,6 @@ function findBlocks(state: EditorState): Block[] {
             kind: "view",
             from: doc.lineAt(n.from).from,
             to: doc.lineAt(n.to).to,
-            ordinal: viewOrdinal++,
             body: text ? doc.sliceString(text.from, text.to) : "",
           });
         }
@@ -101,7 +99,7 @@ function decorate(state: EditorState, blocks: Block[]): DecorationSet {
           : b.kind === "html"
             ? new HtmlBlockWidget(source)
             : b.kind === "view"
-              ? new ViewBlockWidget(b.ordinal, b.body)
+              ? new ViewBlockWidget(b.body)
               : new MathBlockWidget(source);
     out.push(Decoration.replace({ widget, block: true }).range(b.from, b.to));
   }
@@ -136,7 +134,7 @@ function blockUpdateSpans(tr: Transaction, previous: Block[], next: Block[], pen
   for (const block of next) {
     if (block.kind !== "view") continue;
     const old = mappedPrevious.find((candidate) => candidate.kind === "view" && candidate.from === block.from);
-    if (!old || old.kind !== "view" || old.ordinal !== block.ordinal || old.body !== block.body) expanded.push({ from: block.from, to: block.to });
+    if (!old || old.kind !== "view" || old.body !== block.body) expanded.push({ from: block.from, to: block.to });
   }
   return syntaxSpans(tr.state, mergeSpans(expanded));
 }
@@ -402,9 +400,9 @@ class HtmlBlockWidget extends WidgetType {
 const viewBlockDisposers = new WeakMap<HTMLElement, () => void>();
 
 class ViewBlockWidget extends WidgetType {
-  constructor(readonly ordinal: number, readonly body: string) { super(); }
+  constructor(readonly body: string) { super(); }
   get text() { return `⟦view: ${this.body.trim()}⟧`; }
-  eq(other: ViewBlockWidget) { return other.ordinal === this.ordinal && other.body === this.body; }
+  eq(other: ViewBlockWidget) { return other.body === this.body; }
   ignoreEvent() { return true; }
   toDOM(view: EditorView) {
     const box = el("div", "cm-lp-view-block");
@@ -415,7 +413,7 @@ class ViewBlockWidget extends WidgetType {
     const body = el("div", "cm-lp-view-block-content");
     box.append(label, body);
     const draw = view.state.facet(previewHooks).viewBlock;
-    if (draw) viewBlockDisposers.set(box, draw(this.ordinal, this.body, body, () => view.requestMeasure()));
+    if (draw) viewBlockDisposers.set(box, draw(() => view.posAtDOM(box), this.body, body, () => view.requestMeasure()));
     else body.textContent = "Views are shown in an open note's editor.";
     return box;
   }
