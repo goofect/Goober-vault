@@ -4926,12 +4926,15 @@ where
                 })
             })
             .collect();
-        // Count each stored row; inverse and symmetric projections are not stored edges.
+        // Origins may have separate source rows, but each predicate/source/target is one edge.
+        let mut counted_edges = HashSet::new();
         for edge in &source_edges {
             let Some(target) = edge.target.as_deref() else {
                 continue;
             };
-            *result.in_degree.entry(target.to_string()).or_default() += 1;
+            if counted_edges.insert((edge.predicate.clone(), edge.source.clone(), target)) {
+                *result.in_degree.entry(target.to_string()).or_default() += 1;
+            }
         }
         for edge in unique_edges {
             by_predicate
@@ -10733,9 +10736,12 @@ mod tests {
                         (SELECT COUNT(DISTINCT l.source_file_id)
                            FROM parity_links l
                           WHERE l.target_file_id=f.id AND l.source_file_id<>f.id) AS backlink_count,
-                        (SELECT COUNT(*) FROM parity_relation_edges re
-                          WHERE re.target_file_id=f.id
-                            AND re.origin IN ('authored','promoted','both')) AS in_degree
+                        (SELECT COUNT(*) FROM (
+                           SELECT DISTINCT re.predicate,re.source_file_id,re.target_file_id
+                             FROM parity_relation_edges re
+                            WHERE re.target_file_id=f.id
+                              AND re.origin IN ('authored','promoted','both')
+                         )) AS in_degree
                    FROM main.files f;",
             )
             .unwrap();
@@ -12534,27 +12540,63 @@ mod tests {
             ),
             (
                 "Alpha.md",
-                "---\nrelation_a: \"[[Bravo]]\"\nrepresents: \"[[Bravo]]\"\n---\n\n# Group\n\n[[Bravo]] and [[Bravo]].\n",
+                "---\nrelation_a: \"[[Echo]]\"\nrepresents: \"[[Bravo]]\"\n---\n\n# Group\n\n[[Bravo]].\n",
             ),
             ("Bravo.md", "Bravo.\n"),
             ("Charlie.md", "---\nrelation_b: \"[[Delta]]\"\n---\n"),
             ("Delta.md", "Delta.\n"),
+            ("Echo.md", "Echo.\n"),
         ]);
         let vault = Vault::open(dir.path()).unwrap();
-        let page = audit_query(&dir, &vault, &["degree"]);
-        for (note, degree) in [
-            ("Alpha.md", 0.0),
-            ("Bravo.md", 4.0),
-            // Its symmetric virtual reverse is not a stored incoming edge.
-            ("Charlie.md", 0.0),
-            ("Delta.md", 1.0),
-        ] {
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+        let expected: HashMap<String, i64> = {
+            let mut stmt = index
+                .conn
+                .prepare(
+                    "SELECT target_path,COUNT(*) FROM (
+                       SELECT DISTINCT predicate,source_path,target_path
+                         FROM relation_edge_sources
+                        WHERE target_path IS NOT NULL
+                          AND origin IN ('authored','promoted')
+                     ) GROUP BY target_path",
+                )
+                .unwrap();
+            stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<HashMap<_, _>>>()
+                .unwrap()
+        };
+        let page = index
+            .reader()
+            .unwrap()
+            .query(
+                &vault,
+                &QueryRequest {
+                    scope: QueryScope::Notes,
+                    filters: Vec::new(),
+                    formula_ids: vec!["degree".into()],
+                    cursor: None,
+                    page_size: 100,
+                    today: "2026-12-12".into(),
+                    note: None,
+                },
+            )
+            .unwrap();
+        assert_eq!(expected.get("Bravo.md"), Some(&1));
+        for row in &page.rows {
             assert_eq!(
-                audit_row(&page, note).formulas["degree"].value,
-                FormulaValue::Number(degree),
-                "{note}"
+                row.formulas["degree"].value,
+                FormulaValue::Number(expected.get(&row.note).copied().unwrap_or(0) as f64),
+                "in_degree oracle for {}",
+                row.note
             );
         }
+        assert_eq!(
+            audit_row(&page, "Bravo.md").formulas["degree"].value,
+            FormulaValue::Number(1.0),
+            "an authored and promoted represents edge is one stored edge"
+        );
     }
 
     #[test]
