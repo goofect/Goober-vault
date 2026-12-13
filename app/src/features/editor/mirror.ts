@@ -134,6 +134,11 @@ class SliceBuffer implements EditorBuffer {
   }
 
   applyEdits(edits: SourceEdit[], change?: { source: string; origin: "editor" | "inspector" | "task" | "merge" | "cli" | "external" }): void {
+    // Unbound: the bounds are stale, and refresh() replaces the text anyway.
+    if (!this.valid) {
+      this.sourceLength = this.session.text.length;
+      return;
+    }
     const mapped = mapSliceEdits(this.from, this.to, this.sourceLength, edits);
     this.from = mapped.from;
     this.to = mapped.to;

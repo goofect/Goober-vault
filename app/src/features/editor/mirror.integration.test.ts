@@ -361,6 +361,32 @@ describe("mounted live mirrors", () => {
     }
   });
 
+  it("survives typing in the source while a reloaded note is not parsed yet", async () => {
+    const { backend, externalWrite } = makeBackend({ "Target.md": "a long preface line\n\nentry ^late\n" });
+    liveHost.liveOpen.mockImplementation(async (_key, _path, revision, source) => liveParse(revision, source ?? ""));
+    const container = document.createElement("div");
+    document.body.append(container);
+    const cleanup = await mountLiveMirror({
+      content: { path: "Target.md", html: "<p>Entry</p>", line: null, anchor: "late" },
+      container,
+      ancestors: new Set(),
+      vaultKey: "vault-late",
+      scope: "/vault-late",
+      backend,
+    });
+    const lease = acquireSession("vault-late", "Target.md", () => { throw new Error("target session should already be open"); }, () => {});
+
+    try {
+      liveHost.liveOpen.mockImplementation(() => new Promise<LiveParse>(() => {}));
+      await lease.session.handleEvent({ type: "file_changed", path: "Target.md", revision: externalWrite("Target.md", "^late\n") });
+      expect(() => lease.session.noteEdit([{ from: 0, to: 0, insert: "x" }])).not.toThrow();
+    } finally {
+      lease.release();
+      cleanup();
+      container.remove();
+    }
+  });
+
   it("re-resolves an open anchored mirror when its block moves or disappears", async () => {
     const { backend, files, externalWrite } = makeBackend({ "Target.md": "Before\n\n- [ ] target ^move\nAfter\n" });
     liveHost.liveOpen.mockImplementation(async (key, path, revision, source) => {
