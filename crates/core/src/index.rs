@@ -5938,7 +5938,14 @@ where
                                 existing.origin = PropertyOrigin::Virtual;
                                 existing.conflicted = false;
                                 existing.diagnostics.clear();
-                            } else if !matches!(existing.origin, PropertyOrigin::Virtual) {
+                            } else if !matches!(existing.origin, PropertyOrigin::Virtual)
+                                // Only two rules conflict. A relation mirror is projected
+                                // from written links, so it wins like an authored value.
+                                || !existing
+                                    .source
+                                    .as_deref()
+                                    .is_some_and(|source| source.starts_with("rule:"))
+                            {
                                 if !existing.conflicted && existing.value.is_some() {
                                     existing.diagnostics.push(
                                         crate::metadata::MetadataDiagnostic {
@@ -11474,5 +11481,30 @@ mod tests {
                 "{note}"
             );
         }
+    }
+
+    #[test]
+    fn a_derivation_on_a_mirrored_key_keeps_the_mirror_instead_of_conflicting() {
+        let dir = audit_vault(&[
+            (
+                ".notes-app/predicates.json",
+                r#"{"relation_a":{"inverse":"inverse_a"}}"#,
+            ),
+            (
+                ".notes-app/rules/rules.toml",
+                "[[derive]]\nid='one'\nwhen='true'\nset={inverse_a='by_rule'}\n",
+            ),
+            ("Alpha.md", "Alpha.\n"),
+            ("Bravo.md", "---\nrelation_a: \"[[Alpha]]\"\n---\n"),
+        ]);
+        let vault = Vault::open(dir.path()).unwrap();
+        let page = audit_query(&dir, &vault, &[]);
+        let property = audit_row(&page, "Alpha.md")
+            .properties
+            .iter()
+            .find(|property| property.key == "inverse_a")
+            .unwrap();
+        assert!(!property.conflicted, "{:?}", property.diagnostics);
+        assert_eq!(property.value, Some(serde_json::json!(["[[Bravo]]"])));
     }
 }
