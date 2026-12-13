@@ -4,7 +4,7 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use notes_core::Revision;
+use notes_core::{Revision, VaultSession};
 
 struct TestDirectory(PathBuf);
 
@@ -42,6 +42,28 @@ fn invoke_patch(
     value: &str,
     replace: Option<&str>,
 ) -> Output {
+    invoke_patch_mode(
+        vault,
+        data_dir,
+        revision,
+        "file",
+        Some("parent"),
+        Some(value),
+        None,
+        replace,
+    )
+}
+
+fn invoke_patch_mode(
+    vault: &Path,
+    data_dir: &Path,
+    revision: &str,
+    scope: &str,
+    key: Option<&str>,
+    value: Option<&str>,
+    operation: Option<&str>,
+    replace: Option<&str>,
+) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_notes"));
     command
         .arg("patch")
@@ -50,17 +72,131 @@ fn invoke_patch(
         .arg("--data-dir")
         .arg(data_dir)
         .arg("--scope")
-        .arg("file")
-        .arg("--key")
-        .arg("parent")
-        .arg("--value")
-        .arg(value)
+        .arg(scope)
         .arg("--rev")
         .arg(revision);
+    if let Some(key) = key {
+        command.arg("--key").arg(key);
+    }
+    if let Some(value) = value {
+        command.arg("--value").arg(value);
+    }
+    if let Some(operation) = operation {
+        command.arg(format!("--{operation}"));
+    }
     if let Some(replace) = replace {
         command.arg("--replace").arg(replace);
     }
     command.output().unwrap()
+}
+
+#[test]
+fn cardinality_one_confirmation_does_not_print_the_existing_value_as_a_shell_argument() {
+    let temp = TestDirectory::new();
+    let vault_path = temp.path().join("vault");
+    let data_dir = temp.path().join("app-data");
+    fs::create_dir_all(vault_path.join(".notes-app")).unwrap();
+    fs::write(
+        vault_path.join(".notes-app/predicates.json"),
+        r#"{"parent":{"cardinality":"one"}}"#,
+    )
+    .unwrap();
+    let prior = "$(touch /tmp/notes-cli-patch-pwned)";
+    let source = format!("---\nparent: {prior:?}\n---\nEntry.\n");
+    let note_path = vault_path.join("Alpha.md");
+    fs::write(&note_path, &source).unwrap();
+    let revision = Revision::of(source.as_bytes(), None).hash;
+
+    let confirmation = invoke_patch(&vault_path, &data_dir, &revision, "replacement", None);
+
+    let stderr = String::from_utf8_lossy(&confirmation.stderr);
+    assert_eq!(confirmation.status.code(), Some(1));
+    assert!(stderr.contains("confirmation required"));
+    assert!(stderr.contains("--replace"));
+    assert!(
+        !stderr.contains(prior),
+        "untrusted current value was printed"
+    );
+    assert_eq!(fs::read_to_string(&note_path).unwrap(), source);
+}
+
+#[test]
+fn patch_removes_a_property_through_the_revision_checked_core_path() {
+    let temp = TestDirectory::new();
+    let vault_path = temp.path().join("vault");
+    let data_dir = temp.path().join("app-data");
+    fs::create_dir_all(vault_path.join(".notes-app")).unwrap();
+    let source = "---\nparent: before\nother: keep\n---\nEntry.\n";
+    let note_path = vault_path.join("Alpha.md");
+    fs::write(&note_path, source).unwrap();
+    let revision = Revision::of(source.as_bytes(), None).hash;
+
+    let removed = invoke_patch_mode(
+        &vault_path,
+        &data_dir,
+        &revision,
+        "file",
+        Some("parent"),
+        None,
+        Some("remove"),
+        None,
+    );
+
+    assert_eq!(
+        removed.status.code(),
+        Some(0),
+        "patch failed: {}",
+        String::from_utf8_lossy(&removed.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(&note_path).unwrap(),
+        "---\nother: keep\n---\nEntry.\n"
+    );
+}
+
+#[test]
+fn patch_toggles_a_task_through_the_revision_checked_core_path() {
+    let temp = TestDirectory::new();
+    let vault_path = temp.path().join("vault");
+    let data_dir = temp.path().join("app-data");
+    fs::create_dir_all(vault_path.join(".notes-app")).unwrap();
+    let source = "- [ ] Entry task.\n";
+    let note_path = vault_path.join("Alpha.md");
+    fs::write(&note_path, source).unwrap();
+    let session = VaultSession::open(&vault_path, &data_dir, |_| {}).unwrap();
+    let block_id = session
+        .blocks("Alpha.md")
+        .unwrap()
+        .blocks
+        .into_iter()
+        .find(|block| block.kind == "task")
+        .expect("task block is indexed")
+        .block
+        .block_id;
+    drop(session);
+    let revision = Revision::of(source.as_bytes(), None).hash;
+
+    let toggled = invoke_patch_mode(
+        &vault_path,
+        &data_dir,
+        &revision,
+        &block_id,
+        None,
+        None,
+        Some("toggle-task"),
+        None,
+    );
+
+    assert_eq!(
+        toggled.status.code(),
+        Some(0),
+        "patch failed: {}",
+        String::from_utf8_lossy(&toggled.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(&note_path).unwrap(),
+        "- [x] Entry task.\n"
+    );
 }
 
 #[test]

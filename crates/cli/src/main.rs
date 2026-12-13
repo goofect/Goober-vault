@@ -6,10 +6,12 @@ use std::time::Instant;
 
 use clap::{Parser, Subcommand};
 use notes_core::index::IndexReader;
-use notes_core::metadata::{DiagnosticSeverity, PropertyTarget, WorkspaceProblem};
+use notes_core::metadata::{DiagnosticSeverity, PropertyPatch, PropertyTarget, WorkspaceProblem};
 use notes_core::query::{QueryPage, QueryRequest};
 use notes_core::session::PropertyPatchOutcome;
-use notes_core::{EntryKind, Vault, VaultSession, census::census, search::search};
+use notes_core::{
+    EntryKind, Revision, SaveOutcome, Vault, VaultSession, census::census, search::search,
+};
 
 #[derive(Parser)]
 #[command(name = "notes", version, about = "Tools over a vault folder")]
@@ -55,7 +57,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Set a Markdown property using the core's revision-checked patch path.
+    /// Patch a Markdown property or task using the core's revision-checked path.
     Patch {
         vault: PathBuf,
         /// Path relative to the vault, e.g. "Group/Entry.md".
@@ -66,15 +68,27 @@ enum Command {
         /// "file" for frontmatter, or a stable block ID.
         #[arg(long)]
         scope: String,
-        #[arg(long)]
-        key: String,
-        #[arg(long)]
-        value: String,
+        /// Property key; omitted only for --toggle-task.
+        #[arg(
+            long,
+            required_unless_present = "toggle_task",
+            conflicts_with = "toggle_task"
+        )]
+        key: Option<String>,
+        /// Set a property value (the default patch kind).
+        #[arg(long, required_unless_present_any = ["remove", "toggle_task"], conflicts_with_all = ["remove", "toggle_task"])]
+        value: Option<String>,
+        /// Remove the property named by --key.
+        #[arg(long, conflicts_with_all = ["toggle_task", "value", "replace"])]
+        remove: bool,
+        /// Toggle the task identified by --scope.
+        #[arg(long = "toggle-task", conflicts_with_all = ["remove", "key", "value", "replace"])]
+        toggle_task: bool,
         /// Expected BLAKE3 revision hash of the note.
         #[arg(long)]
         rev: String,
         /// Prior value confirmed for replacing a cardinality-one predicate.
-        #[arg(long)]
+        #[arg(long, conflicts_with_all = ["remove", "toggle_task"])]
         replace: Option<String>,
     },
     /// Render one note to sanitised HTML.
@@ -227,10 +241,25 @@ struct PatchOptions {
     note: String,
     data_dir: PathBuf,
     scope: String,
-    key: String,
-    value: String,
+    key: Option<String>,
+    value: Option<String>,
+    remove: bool,
+    toggle_task: bool,
     expected_revision: String,
     replace: Option<String>,
+}
+
+fn report_save_outcome(outcome: SaveOutcome, expected_revision: &str) -> Result<(), CliError> {
+    match outcome {
+        SaveOutcome::Saved { revision } => println!("revision\t{}", revision.hash),
+        SaveOutcome::Conflict { disk } => {
+            return Err(CliError::Conflict(format!(
+                "patch conflict: expected {expected_revision}, current {}",
+                disk.hash
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn patch_note(options: PatchOptions) -> Result<(), CliError> {
@@ -241,6 +270,8 @@ fn patch_note(options: PatchOptions) -> Result<(), CliError> {
         scope,
         key,
         value,
+        remove,
+        toggle_task,
         expected_revision,
         replace,
     } = options;
@@ -252,6 +283,14 @@ fn patch_note(options: PatchOptions) -> Result<(), CliError> {
         return Err("--rev must be a 64-character BLAKE3 hash".into());
     }
     let expected_revision = expected_revision.to_ascii_lowercase();
+    let base = Revision {
+        size: 0,
+        mtime_ms: None,
+        hash: expected_revision.clone(),
+    };
+    if toggle_task && (scope.is_empty() || scope == "file") {
+        return Err("--toggle-task requires --scope <task-block-id>".into());
+    }
     let target = if scope == "file" {
         PropertyTarget::File
     } else if scope.is_empty() {
@@ -259,10 +298,34 @@ fn patch_note(options: PatchOptions) -> Result<(), CliError> {
     } else {
         PropertyTarget::Block(scope)
     };
-    let value = serde_json::Value::String(value);
-    let replace = replace.map(serde_json::Value::String);
     let session =
         VaultSession::open(&vault, &data_dir, |_| {}).map_err(|error| error.to_string())?;
+    if toggle_task {
+        return report_save_outcome(
+            session
+                .toggle_task(
+                    &note,
+                    &base,
+                    match &target {
+                        PropertyTarget::Block(block_id) => block_id,
+                        PropertyTarget::File => unreachable!("task scope was checked above"),
+                    },
+                )
+                .map_err(|error| error.to_string())?,
+            &expected_revision,
+        );
+    }
+    let key = key.ok_or("--key is required for a property patch")?;
+    if remove {
+        return report_save_outcome(
+            session
+                .patch_property(&note, &base, target, &key, PropertyPatch::Remove)
+                .map_err(|error| error.to_string())?,
+            &expected_revision,
+        );
+    }
+    let value = serde_json::Value::String(value.ok_or("--value is required for a property patch")?);
+    let replace = replace.map(serde_json::Value::String);
     let outcome = session
         .patch_property_confirmed(
             &note,
@@ -281,12 +344,11 @@ fn patch_note(options: PatchOptions) -> Result<(), CliError> {
                 disk.hash
             )));
         }
-        PropertyPatchOutcome::ConfirmationRequired { existing } => {
-            let prior = serde_json::to_string(&existing).map_err(|error| error.to_string())?;
-            return Err(format!(
-                "confirmation required; current value is {prior}; repeat with --replace {prior}"
-            )
-            .into());
+        PropertyPatchOutcome::ConfirmationRequired { .. } => {
+            return Err(
+                "confirmation required; repeat with --replace set to the current value from the note"
+                    .into(),
+            );
         }
     }
     Ok(())
@@ -362,6 +424,8 @@ fn run(cli: Cli) -> Result<(), CliError> {
             scope,
             key,
             value,
+            remove,
+            toggle_task,
             rev,
             replace,
         } => patch_note(PatchOptions {
@@ -371,6 +435,8 @@ fn run(cli: Cli) -> Result<(), CliError> {
             scope,
             key,
             value,
+            remove,
+            toggle_task,
             expected_revision: rev,
             replace,
         })?,
