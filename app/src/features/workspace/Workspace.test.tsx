@@ -1069,6 +1069,64 @@ describe("fallback workspace", () => {
     content.dispose();
   });
 
+  it("keeps a pending root panel move when a dock split is resized", async () => {
+    const document = dockedLayout();
+    const rootLayout = resizableLayout();
+    document.spec.root = rootLayout.spec.root;
+    document.raw = {
+      ...(rootLayout.raw as Record<string, unknown>),
+      docks: (document.raw as { docks: Record<string, unknown> }).docks,
+    };
+    hostMock.workspaceStateRead.mockResolvedValue({ format_version: 4, sidebar_width: 280, sidebar_hidden: false, active_layout_id: document.spec.id, active_tabs: {}, panel_views: {} });
+    hostMock.layoutSave.mockImplementation(async (request: LayoutSaveRequest) => ({
+      ...document,
+      hash: "moved-hash",
+      raw: request.raw,
+    }));
+    setState({
+      vaultKey: "Alpha",
+      readOnly: false,
+      activeLayoutId: document.spec.id,
+      layoutRegistry: { layouts: [document], diagnostics: [] },
+    });
+    mount(1000, 600);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const projected = dock.api.fromJSON.mock.calls[0][0] as SerializedDockview;
+    dock.api.toJSON.mockReturnValue({
+      grid: {
+        root: { type: "leaf", size: 1000, data: { id: "right", views: ["panel-right", "panel-left"] } },
+        width: 1000,
+        height: 600,
+        orientation: Orientation.HORIZONTAL,
+      },
+      panels: projected.panels,
+    } satisfies SerializedDockview);
+    dock.moveCallback?.({ panel: { id: "panel-left", title: "Alpha" }, to: { id: "right" } });
+
+    const dockArea = dock.areaApis.find(({ element }) =>
+      element.closest("[data-dock-id]")?.getAttribute("data-dock-id") === "left");
+    if (!dockArea) throw new Error("Expected a declared dock area.");
+    const split = globalThis.document.createElement("div");
+    split.className = "dv-split-view-container dv-horizontal";
+    const sash = globalThis.document.createElement("div");
+    sash.className = "dv-sash";
+    split.append(sash);
+    dockArea.element.append(split);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    dockArea.api.toJSON.mockClear();
+    sash.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    expect(hostMock.layoutSave).toHaveBeenCalledOnce();
+    expect(dockArea.api.toJSON).toHaveBeenCalledOnce();
+    const request = hostMock.layoutSave.mock.calls[0][0] as LayoutSaveRequest;
+    expect(request.expected_hash).toBe("Alpha-hash");
+    const raw = request.raw as { root: { children: Array<{ tabs: Array<{ id: string }> }> } };
+    expect(raw.root.children[0].tabs).toEqual([]);
+    expect(raw.root.children[1].tabs.map((panel) => panel.id)).toEqual(["panel-right", "panel-left"]);
+  });
+
   it("announces a keyboard move into a dock after its layout save succeeds", async () => {
     const document = dockedLayout();
     hostMock.workspaceStateRead.mockResolvedValue({ format_version: 4, sidebar_width: 280, sidebar_hidden: false, active_layout_id: document.spec.id, active_tabs: {}, panel_views: {} });
