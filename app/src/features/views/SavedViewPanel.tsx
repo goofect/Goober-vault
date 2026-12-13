@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
 import type {
   PanelViewState, QueryRow, SavedViewEdge, SavedViewField, SavedViewKind, SavedViewRequest, SavedViewSort, SavedViewSpec, SavedViewSource, SavedViewTree,
 } from "../../host";
@@ -182,6 +182,8 @@ export function SavedViewPanel(props: {
     return preferences !== undefined && preferences !== null;
   });
   let requestSequence = 0;
+  /** Bumped to start over when an index pass arrives and there are no rows to refresh. */
+  const [reload, setReload] = createSignal(0);
 
   createEffect(() => {
     const source = props.source;
@@ -192,7 +194,7 @@ export function SavedViewPanel(props: {
     const panelPreferences = props.getPanelPreferences?.() ?? null;
     const vaultKey = state.vaultKey;
     const focusedNote = followFocus ? state.current : null;
-    const loadKey = JSON.stringify([vaultKey, kind, source, followFocus, focusedNote, panelTree]);
+    const loadKey = JSON.stringify([vaultKey, kind, source, followFocus, focusedNote, panelTree, reload()]);
     const existing = untrack(panelState);
     if (existing.status === "ready" && existing.loadKey === loadKey) {
       const wantedFields = panelPreferences?.fields ?? existing.defaultFields;
@@ -341,6 +343,46 @@ export function SavedViewPanel(props: {
       }
     })();
   });
+
+  createEffect(on(() => state.indexVersion, () => void refresh(), { defer: true }));
+
+  /** Runs the drawn request again, with no loading state in between. */
+  async function refresh() {
+    const current = panelState();
+    if (current.status !== "ready") return void setReload((count) => count + 1);
+    // shortcut: a pass that lands while a change or page is loading is picked up by the next one.
+    if (current.updating || current.loadingMore) return;
+    const sequence = requestSequence;
+    try {
+      const result = await host.savedViewRun({
+        id: current.queryId,
+        focused_note: current.focusedNote,
+        cursor: null,
+        // As many rows as are loaded now, up to the core's page limit.
+        page_size: Math.min(1000, Math.max(PAGE_SIZE, current.rows.length)),
+        ...current.request,
+      });
+      if (sequence !== requestSequence || panelState() !== current) return;
+      const next = {
+        rows: result.page.rows,
+        edges: result.edges,
+        availableFields: result.available_fields,
+        nextCursor: result.page.next_cursor,
+      };
+      const drawn = {
+        rows: current.rows,
+        edges: current.edges,
+        availableFields: current.availableFields,
+        nextCursor: current.nextCursor,
+      };
+      // Redraw only on a change: a redraw loses the scroll position and open menus.
+      if (JSON.stringify(next) !== JSON.stringify(drawn)) setPanelState({ ...current, ...next });
+    } catch (error: unknown) {
+      if (sequence === requestSequence) {
+        setPanelState({ status: "error", text: `View could not be loaded: ${errorText(error)}` });
+      }
+    }
+  }
 
   async function loadMore(current: ReadyState) {
     const sequence = requestSequence;
