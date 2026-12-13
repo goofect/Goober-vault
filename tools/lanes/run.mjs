@@ -352,7 +352,10 @@ async function reply(id) {
 const seed = path.join(root, '_seed-target');
 function freshTarget(id, dir) {
   const target = path.join(dir, 'target');
-  if (!fs.existsSync(dir)) return;
+  // A new worktree has no JavaScript packages, and the full check needs them: clone the harness's own.
+  const modules = path.join(dir, 'app', 'node_modules');
+  const installed = path.resolve(here, '../../app/node_modules');
+  if (fs.existsSync(path.dirname(modules)) && !fs.existsSync(modules) && fs.existsSync(installed)) sh('cp', ['-cR', installed, modules], repo, true);
   const gb = fs.existsSync(target) ? Number(sh('du', ['-sk', target], repo, true).out.split('\t')[0]) / 1048576 : 0;
   if (fs.existsSync(target) && !(gb > (cfg.maxTargetGB ?? 4))) return;
   fs.rmSync(target, { recursive: true, force: true });
@@ -378,6 +381,7 @@ async function build(id, l, slice, st, dir, branch, head, mine) {
   }
   delete st.fresh;
   st.branch = branch;
+  freshTarget(id, dir);
   sh('git', ['config', 'user.name', cfg.identity.name], dir);
   sh('git', ['config', 'user.email', cfg.identity.email], dir);
 
@@ -493,7 +497,6 @@ async function lane(id) {
     let logBase = '';
     let keep = false;
     if (!waiting) {
-      freshTarget(id, dir);
       const built = await build(id, l, slice, st, dir, branch, head, mine);
       if (built === 'stop') return;
       if (built === 'retry') { if (once) return; qi--; continue; }
