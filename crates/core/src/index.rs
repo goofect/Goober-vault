@@ -10127,6 +10127,7 @@ mod tests {
         let target = targets[seeded_pick(seed, targets.len())];
         let body_target = targets[seeded_pick(seed, targets.len())];
         let promoted_target = ["Bravo", "Charlie", "Delta", "Alpha"][note];
+        let promoted_only_link = if note == 0 { " [[Echo]]" } else { "" };
         let chain_target = ["Bravo", "Charlie", "Delta", "Missing"][note];
         let has_child = seeded_pick(seed, 2) == 0;
         let mut lines = vec![
@@ -10142,7 +10143,7 @@ mod tests {
             String::new(),
             format!("status:: {value}"),
             format!(
-                "item{note} revision{revision} Alpha é😀 [[{body_target}]] [[{promoted_target}]] [[{promoted_target}]]"
+                "item{note} revision{revision} Alpha é😀 [[{body_target}]] [[{promoted_target}]] [[{promoted_target}]]{promoted_only_link}"
             ),
         ];
         if has_child {
@@ -10288,6 +10289,60 @@ mod tests {
         }
     }
 
+    fn assert_promoted_only_target_degree(index: &Index, vault: &Vault) {
+        let has_promoted_without_authored: bool = index
+            .conn
+            .query_row(
+                "SELECT EXISTS(
+                   SELECT 1 FROM relation_edge_sources
+                    WHERE predicate='represents'
+                      AND source_path='Alpha.md'
+                      AND target_path='Echo.md'
+                      AND origin='promoted'
+                 ) AND NOT EXISTS(
+                   SELECT 1 FROM relation_edge_sources
+                    WHERE predicate='represents'
+                      AND source_path='Alpha.md'
+                      AND target_path='Echo.md'
+                      AND origin='authored'
+                 )",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(
+            has_promoted_without_authored,
+            "fixture must include a promoted represents edge without an authored twin"
+        );
+
+        let page = index
+            .reader()
+            .unwrap()
+            .query(
+                vault,
+                &QueryRequest {
+                    scope: QueryScope::Notes,
+                    filters: Vec::new(),
+                    formula_ids: vec!["degree".into()],
+                    cursor: None,
+                    page_size: 100,
+                    today: "2026-12-13".into(),
+                    note: None,
+                },
+            )
+            .unwrap();
+        let echo = page
+            .rows
+            .iter()
+            .find(|row| row.note == "Echo.md")
+            .expect("promoted-only target should be in the note query");
+        assert_eq!(
+            echo.formulas["degree"].value,
+            FormulaValue::Number(1.0),
+            "in_degree includes the promoted-only represents edge"
+        );
+    }
+
     fn assert_chain_depth_is_bounded(index: &Index) {
         let beyond_limit: bool = index
             .conn
@@ -10356,6 +10411,7 @@ mod tests {
             )
             .unwrap();
         }
+        fs::write(vault_dir.path().join("Echo.md"), "# Entry\n").unwrap();
 
         let (_incremental_dir, mut incremental) = index_for(&vault_dir);
         let (_rebuilt_dir, mut rebuilt) = index_for(&vault_dir);
@@ -10366,6 +10422,8 @@ mod tests {
         assert_query_caches_match_oracles(&rebuilt);
         assert_eq!(cache_parity_rows(&incremental), cache_parity_rows(&rebuilt));
         assert_search_parity(&incremental, &rebuilt);
+        assert_promoted_only_target_degree(&incremental, &vault);
+        assert_promoted_only_target_degree(&rebuilt, &vault);
         assert_note_metric_oracles(&incremental, &vault);
         assert_note_metric_oracles(&rebuilt, &vault);
         assert_chain_fixture_reaches_limit(&incremental);
