@@ -340,6 +340,22 @@ describe("fallback workspace", () => {
     ]);
   });
 
+  it("keeps fallback dock panels reachable while either dock is folded", () => {
+    setState({ layoutRegistry: { layouts: [], diagnostics: [] }, activeLayoutId: null });
+    mount(1000, 600);
+
+    for (const [dockId, panelName] of [["left", "Files"], ["right", "Record"]] as const) {
+      const dockRegion = root.querySelector<HTMLElement>(`[data-dock-id="${dockId}"]`)!;
+      const foldButton = dockRegion.querySelector<HTMLButtonElement>(".workspace-dock-fold")!;
+      foldButton.click();
+
+      expect(dockRegion.querySelector(".workspace-dock-strip-item")?.getAttribute("aria-label")).toBe(panelName);
+
+      foldButton.click();
+      expect(dockRegion.classList.contains("workspace-dock-folded")).toBe(false);
+    }
+  });
+
   it("mounts fallback panels in their areas with accessible, keyboard-resizable docks", () => {
     mount(1000, 600);
 
