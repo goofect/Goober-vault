@@ -15,21 +15,21 @@ const lineVariable = (view: EditorView, line: number, name: string) =>
 describe("rule line styles", () => {
   it("draws variables on every line of a block and replaces them on the next update", () => {
     const editor = view("one\ntwo\nthree\nfour");
-    editor.dispatch({ effects: setRuleLineStyles.of([{ from: 2, to: 3, variables: { "--note-accent": "red" } }]) });
-    expect([1, 2, 3, 4].map((line) => lineVariable(editor, line, "--note-accent"))).toEqual(["", "red", "red", ""]);
+    editor.dispatch({ effects: setRuleLineStyles.of([{ from: 2, to: 3, variables: { "--rule-accent": "red" } }]) });
+    expect([1, 2, 3, 4].map((line) => lineVariable(editor, line, "--rule-accent"))).toEqual(["", "red", "red", ""]);
 
-    editor.dispatch({ effects: setRuleLineStyles.of([{ from: 4, to: 4, variables: { "--note-surface": "white" } }]) });
-    expect([1, 2, 3, 4].map((line) => lineVariable(editor, line, "--note-accent"))).toEqual(["", "", "", ""]);
-    expect(lineVariable(editor, 4, "--note-surface")).toBe("white");
+    editor.dispatch({ effects: setRuleLineStyles.of([{ from: 4, to: 4, variables: { "--rule-surface": "white" } }]) });
+    expect([1, 2, 3, 4].map((line) => lineVariable(editor, line, "--rule-accent"))).toEqual(["", "", "", ""]);
+    expect(lineVariable(editor, 4, "--rule-surface")).toBe("white");
     editor.destroy();
   });
 
   it("keeps variables on their block while lines are inserted above it", () => {
     const editor = view("one\ntwo\nthree");
-    editor.dispatch({ effects: setRuleLineStyles.of([{ from: 3, to: 3, variables: { "--note-opacity": "0.5" } }]) });
+    editor.dispatch({ effects: setRuleLineStyles.of([{ from: 3, to: 3, variables: { "--rule-opacity": "0.5" } }]) });
     editor.dispatch({ changes: { from: 0, insert: "new\n" } });
-    expect(lineVariable(editor, 4, "--note-opacity")).toBe("0.5");
-    expect(lineVariable(editor, 3, "--note-opacity")).toBe("");
+    expect(lineVariable(editor, 4, "--rule-opacity")).toBe("0.5");
+    expect(lineVariable(editor, 3, "--rule-opacity")).toBe("");
     editor.destroy();
   });
 
@@ -37,12 +37,12 @@ describe("rule line styles", () => {
     const editor = view("one\ntwo");
     editor.dispatch({
       effects: setRuleLineStyles.of([
-        { from: 1, to: 9, variables: { "--note-accent": "red" } },
-        { from: 2, to: 2, variables: { "--note-accent": "blue", "--note-ink": "black" } },
+        { from: 1, to: 9, variables: { "--rule-accent": "red" } },
+        { from: 2, to: 2, variables: { "--rule-accent": "blue", "--rule-ink": "black" } },
       ]),
     });
-    expect(lineVariable(editor, 2, "--note-accent")).toBe("red");
-    expect(lineVariable(editor, 2, "--note-ink")).toBe("black");
+    expect(lineVariable(editor, 2, "--rule-accent")).toBe("red");
+    expect(lineVariable(editor, 2, "--rule-ink")).toBe("black");
     editor.destroy();
   });
 });

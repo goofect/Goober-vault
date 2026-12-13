@@ -87,7 +87,7 @@ describe("QueryTable", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     const rendered = root.querySelector<HTMLElement>(".query-table-row")!;
-    expect(rendered.style.getPropertyValue("--note-accent")).toBe("var(--accent)");
+    expect(rendered.style.getPropertyValue("--rule-accent")).toBe("var(--accent)");
   });
 
   it("keeps a far active cell announced without unbounding the rendered rows", async () => {

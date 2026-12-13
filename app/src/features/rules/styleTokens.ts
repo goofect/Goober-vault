@@ -6,12 +6,12 @@ import type { RuleEvaluation, RuleStyleTokens } from "../../host";
 export type RuleTarget = "note" | "block" | "row" | "card" | "node";
 
 const STRING_PROPERTIES = [
-  ["accent", "--note-accent"],
-  ["surface", "--note-surface"],
-  ["ink", "--note-ink"],
-  ["border", "--note-border"],
-  ["badge_text", "--note-badge-text"],
-  ["badge_icon", "--note-badge-icon"],
+  ["accent", "--rule-accent"],
+  ["surface", "--rule-surface"],
+  ["ink", "--rule-ink"],
+  ["border", "--rule-border"],
+  ["badge_text", "--rule-badge-text"],
+  ["badge_icon", "--rule-badge-icon"],
 ] as const satisfies ReadonlyArray<readonly [keyof RuleStyleTokens, string]>;
 
 export function safeRuleStyleText(value: unknown): value is string {
@@ -39,10 +39,10 @@ export function ruleStyleVariables(
     }
   }
   if (typeof tokens.opacity === "number" && Number.isFinite(tokens.opacity) && tokens.opacity >= 0 && tokens.opacity <= 1) {
-    variables["--note-opacity"] = String(tokens.opacity);
+    variables["--rule-opacity"] = String(tokens.opacity);
   }
   if (typeof tokens.strikethrough === "boolean") {
-    variables["--note-strikethrough"] = tokens.strikethrough ? "line-through" : "none";
+    variables["--rule-strikethrough"] = tokens.strikethrough ? "line-through" : "none";
   }
   return variables;
 }
