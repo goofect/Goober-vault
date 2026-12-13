@@ -5,7 +5,7 @@ import { EditorSelection, EditorState, Text } from "@codemirror/state";
 import type { Decoration, DecorationSet } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
 import { blockDecorations, blockPreview } from "./blocks";
-import { focusEffect, focusedField, type PreviewHooks, previewHooks, previewOf } from "./livePreview";
+import { changedLineSpans, focusEffect, focusedField, type PreviewHooks, previewHooks, previewOf } from "./livePreview";
 import { obsidianMarkdown } from "./markdownSyntax";
 import { readFrontMatter } from "./properties";
 
@@ -78,6 +78,29 @@ function markClasses(doc: string): string[] {
 }
 
 describe("live preview", () => {
+  it("maps earlier changed spans through later transactions with BOM, CRLF, and Unicode", () => {
+    const source = "\uFEFF😀 first\r\n\r\n**entry**\r\n\r\nlast **text**";
+    const state = stateOf(source);
+    const target = source.indexOf("**entry**");
+    const first = state.update({ changes: { from: target, to: target + 9, insert: "entry    " } });
+    const prefix = `😀${"preface ".repeat(30)}\r\n\r\n`;
+    const second = first.state.update({ changes: { from: 0, insert: prefix } });
+    const finalTarget = prefix.length + target;
+    const spans = changedLineSpans([first, second]);
+
+    expect(second.state.doc.toString()).toContain("\uFEFF");
+    expect(second.state.doc.toString()).toContain("\r\n");
+    expect(spans.some(({ from, to }) => from <= finalTarget && to >= finalTarget + 5)).toBe(true);
+  });
+
+  it("handles empty input and an insertion at its only position", () => {
+    const state = stateOf("");
+    expect(previewOf(state, [])).toBeDefined();
+
+    const transaction = state.update({ changes: { from: 0, insert: "😀" } });
+    expect(changedLineSpans([transaction])).toContainEqual({ from: 0, to: 2 });
+  });
+
   it("shows a heading's marks only while the cursor is in the heading", () => {
     expect(seen("# Title\ntext")).toBe("Title\ntext");
     expect(seen("# Title\ntext", 4)).toBe("# Title\ntext");

@@ -991,8 +991,14 @@ function selectionSpans(state: EditorState): Span[] {
   }));
 }
 
-function changedLineSpans(update: ViewUpdate): Span[] {
-  return mergeSpans(update.transactions.flatMap(transactionSpans));
+export function changedLineSpans(transactions: readonly Transaction[]): Span[] {
+  const spans: Span[] = [];
+  for (let i = 0; i < transactions.length; i++) {
+    let changed = transactionSpans(transactions[i]!);
+    for (let j = i + 1; j < transactions.length; j++) changed = mapSpans(changed, transactions[j]!);
+    spans.push(...changed);
+  }
+  return mergeSpans(spans);
 }
 
 export function replaceRanges(current: DecorationSet, addition: DecorationSet, spans: Span[], length: number): DecorationSet {
@@ -1046,7 +1052,7 @@ class LivePreviewPlugin {
         this.decorations = this.decorations.map(update.changes);
         this.atomicRanges = this.atomicRanges.map(update.changes);
       }
-      const spans = update.docChanged ? changedLineSpans(update) : [];
+      const spans = update.docChanged ? changedLineSpans(update.transactions) : [];
       if (update.selectionSet || update.transactions.some(focusChanged)) {
       const old = selectionSpans(update.startState).map(({ from, to }) => {
         const start = update.changes.mapPos(from, 1);

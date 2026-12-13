@@ -185,6 +185,37 @@ describe("live preview views", () => {
     }
   });
 
+  it("builds decorations for a newly loaded file", () => {
+    const loaded = "```view\nitem\n```";
+    const { view, parent } = makeView("plain entry");
+    try {
+      const widget = () => {
+        let found: unknown;
+        blockDecorations(view.state).between(0, view.state.doc.length, (_from, _to, deco) => {
+          if (deco.spec.widget) found = deco.spec.widget;
+        });
+        return found;
+      };
+      expect(widget()).toBeUndefined();
+
+      view.setState(EditorState.create({
+        doc: loaded,
+        extensions: [
+          markdown({ base: markdownLanguage, extensions: obsidianMarkdown }),
+          previewHooks.of({}),
+          codeFolding(),
+          livePreview(),
+          blockPreview(),
+        ],
+      }));
+
+      expect(widget()).toBeDefined();
+    } finally {
+      view.destroy();
+      parent.remove();
+    }
+  });
+
   it("treats hidden inline markers as atomic for cursor motion", () => {
     const doc = "Alpha **bold** entry\n\nItem **strong** text\n";
     const parent = document.createElement("div");
