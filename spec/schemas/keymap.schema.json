@@ -26,8 +26,8 @@
       "when": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 4096,
-        "description": "A boolean expression over panel, has_active_note, editor_mode, is_dirty, has_selection, and schema. The keymap reader enforces the 4,096-byte, 128-node, depth-16 limits and validates the expression grammar."
+        "pattern": "^\\s*!?(?:panel:[^\\s&|!()]+|schema:[^\\s&|!()]+|selection|dirty|clean)(?:\\s*&&\\s*!?(?:panel:[^\\s&|!()]+|schema:[^\\s&|!()]+|selection|dirty|clean))*\\s*$",
+        "description": "One or more D120 atoms (panel:<kind>, selection, dirty, clean, schema:<id>) joined by &&; each atom may be negated with !."
       }
     }
   }

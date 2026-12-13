@@ -4,13 +4,13 @@
   "title": "Theme bindings",
   "description": "The .notes-app/themes/bindings.json file (W2a, D113, D117).",
   "type": "object",
-  "required": ["active"],
+  "required": ["default"],
   "properties": {
-    "active": {
+    "default": {
       "type": "string",
       "pattern": "^[A-Za-z0-9_.-]{1,128}$",
       "not": { "enum": [".", ".."] },
-      "description": "The ID of the active .tokens.json theme file."
+      "description": "The default ID of a .tokens.json theme file; workspace state may override it on this device."
     }
   },
   "additionalProperties": false

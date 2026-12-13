@@ -10,8 +10,8 @@ use serde_json::Value;
 use ts_rs::TS;
 
 use crate::views::{
-    IntrinsicFileField, SavedViewKind, SavedViewResult, SavedViewSort, SavedViewSortDirection,
-    SavedViewSpec, safe_view_id,
+    IntrinsicFileField, SavedViewField, SavedViewKind, SavedViewResult, SavedViewSort,
+    SavedViewSortDirection, SavedViewSpec, safe_view_id,
 };
 
 /// The info word that marks a fenced block as a view.
@@ -71,8 +71,8 @@ pub struct ResolvedViewBlock {
 pub fn default_view_sort() -> Vec<SavedViewSort> {
     [IntrinsicFileField::Name, IntrinsicFileField::Path]
         .into_iter()
-        .map(|file| SavedViewSort::File {
-            file,
+        .map(|file| SavedViewSort {
+            field: SavedViewField::File { file },
             dir: SavedViewSortDirection::Asc,
         })
         .collect()

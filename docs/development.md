@@ -27,17 +27,36 @@ Run Rust commands from the repo root, and JavaScript commands from `app/`.
 `npm run tauri dev` starts Vite on port 1420 and the Tauri host together (see
 `app/src-tauri/tauri.conf.json`).
 
+The roadmap's `notes` CLI (W5) adds `validate`, `query`, `patch`, `migrate`, `index`,
+`transfer`, `catalog`, `doctor`, and `context`. Those are not built yet.
+
+SQLite must meet the roadmap's version rule (D45): 3.51.3 and later 3.51 releases, or 3.53.0
+and later. Every 3.52 release is refused. Check the rule before changing the bundled SQLite.
+
 ## Libraries added only when their stage starts
 
 CodeMirror 6 (`@codemirror/*`, `@lezer/markdown`) and `@codemirror/autocomplete` are
-installed for the editor. These were chosen but are not installed, so nothing unused
-ships. Add each to `app/package.json` with `npm install --save-exact` when the feature
-lands:
+already installed for the editor. The libraries below are chosen but not installed, so
+nothing unused ships. Add each when the feature lands: frontend packages to
+`app/package.json` with `npm install --save-exact`, Rust crates with `cargo add`.
 
 | Library | Version chosen | For |
 | --- | --- | --- |
 | `dockview-core` | 8.11 | Panes and tabs (Stage 2) |
 | `pixi.js` | 8.23 | Graph view (Stage 2) |
+| `wasmtime` (Rust crate) | pinned when added | Extension runtime (roadmap W4) |
+| `wat` (Rust dev-dependency) | pinned when added | Compile `module.wat` test fixtures (roadmap W4) |
+
+## Extension fixtures (roadmap W4, D128)
+
+Manifest and module cases live in `crates/core/tests/fixtures/extensions/`: one folder per
+case with a `manifest.json`, and one `catalog.json` that lists every case and the
+diagnostic code it must report (or `ok`). A case that needs a module commits `module.wat`
+text only. The test compiles it with the `wat` crate at run time, so no `.wasm` binary is
+committed. Add a case by adding its folder and its catalog row in the same commit. The test
+fails if a folder is missing from the catalog, a listed case has no folder, or a code
+differs. `cargo test --workspace` runs it. The required cases and the manifest rules are in
+the roadmap, section W4.
 
 ## Removed duplicates (2026-12-06)
 

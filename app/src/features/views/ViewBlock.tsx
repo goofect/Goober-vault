@@ -50,11 +50,11 @@ export function sameViewBody(left: string, right: string): boolean {
 const sessionSorts = new Map<string, SavedViewSort[]>();
 
 function sortEntry(field: SavedViewField, dir: "asc" | "desc"): SavedViewSort {
-  return typeof field === "string" ? { field, dir } : { file: field.file, dir };
+  return { field, dir };
 }
 
 function sortField(sort: SavedViewSort): SavedViewField {
-  return "field" in sort ? sort.field : { file: sort.file };
+  return sort.field;
 }
 
 function sortKey(path: string, body: string): string {
@@ -183,7 +183,11 @@ export function ViewBlock(props: ViewBlockProps) {
     const primary = (sessionSorts.get(key) ?? (state() as Ready).view?.sort ?? [])[0];
     const same = primary && fieldKey(sortField(primary)) === fieldKey(field);
     const dir = same && primary.dir === "asc" ? "desc" : "asc";
-    sessionSorts.set(key, [sortEntry(field, dir), { file: "name", dir: "asc" }, { file: "path", dir: "asc" }]);
+    sessionSorts.set(key, [
+      sortEntry(field, dir),
+      { field: { file: "name" }, dir: "asc" },
+      { field: { file: "path" }, dir: "asc" },
+    ]);
     load();
   }
 

@@ -21,7 +21,7 @@ function columnField(column: Column): SavedViewField {
 }
 
 function sortField(sort: SavedViewSort): SavedViewField {
-  return "field" in sort ? sort.field : { file: sort.file };
+  return sort.field;
 }
 
 /** A bounded, keyboard-navigable renderer for a declared table view. With `onSort`, the

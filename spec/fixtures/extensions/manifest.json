@@ -1,0 +1,13 @@
+{
+  "manifest_version": 1,
+  "id": "example-ext",
+  "name": "Example extension",
+  "version": "1.0.0",
+  "module": "module.wasm",
+  "capabilities": ["read_notes", "propose_patches", "register_command", "register_exporter"],
+  "entrypoints": [
+    { "name": "run_alpha", "kind": "command", "title": "Run Alpha", "category": "Extensions", "when": "panel:editor && !dirty" },
+    { "name": "export_bravo", "kind": "exporter", "title": "Export Bravo", "produces": "txt" }
+  ],
+  "limits": { "memory_mib": 16, "fuel": 2000000, "timeout_ms": 100 }
+}

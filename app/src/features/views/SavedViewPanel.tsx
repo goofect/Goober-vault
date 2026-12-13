@@ -123,17 +123,17 @@ function fieldFromKey(fields: readonly SavedViewField[], key: string): SavedView
 
 function defaultPanelSort(): SavedViewSort[] {
   return [
-    { file: "name", dir: "asc" },
-    { file: "path", dir: "asc" },
+    { field: { file: "name" }, dir: "asc" },
+    { field: { file: "path" }, dir: "asc" },
   ];
 }
 
 function sortEntry(field: SavedViewField, dir: "asc" | "desc"): SavedViewSort {
-  return typeof field === "string" ? { field, dir } : { file: field.file, dir };
+  return { field, dir };
 }
 
 function sortField(sort: SavedViewSort): SavedViewField {
-  return "field" in sort ? sort.field : { file: sort.file };
+  return sort.field;
 }
 
 function safeViewId(name: string): string {
@@ -520,7 +520,7 @@ export function SavedViewPanel(props: {
       ? [
           sortEntry(field, direction),
           ...(typeof field !== "string" && field.file === "name"
-            ? [{ file: "path" as const, dir: "asc" as const }]
+            ? [{ field: { file: "path" as const }, dir: "asc" as const }]
             : []),
         ]
       : current.isInline ? defaultPanelSort() : [];
