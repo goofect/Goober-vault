@@ -42,6 +42,31 @@ const snapshot = {
   transitions: [],
 };
 
+const ownerLinkField = (storage: "markdown" | "app" = "markdown", required = true) => ({
+  key: "owner",
+  value_type: "link",
+  enum_values: [],
+  minimum: null,
+  maximum: null,
+  storage,
+  placement: "inline",
+  widget: null,
+  required,
+  prompt: false,
+  computed: false,
+  relation_cardinality: "one",
+});
+const defaultOwner = () => ({
+  key: "owner",
+  value_type: "link",
+  value: "[[Alpha]]",
+  source_block_id: null,
+  origin: "default",
+  inheritance_depth: 0,
+  conflicted: false,
+  diagnostics: [],
+});
+
 let root: HTMLDivElement;
 let dispose: (() => void) | undefined;
 
@@ -129,20 +154,7 @@ describe("PropertyInspector empty slots", () => {
     host.propertyInspector.mockResolvedValue({
       ...snapshot,
       properties: [],
-      fields: [{
-        key: "owner",
-        value_type: "link",
-        enum_values: [],
-        minimum: null,
-        maximum: null,
-        storage: "markdown",
-        placement: "inline",
-        widget: null,
-        required: true,
-        prompt: false,
-        computed: false,
-        relation_cardinality: "one",
-      }],
+      fields: [ownerLinkField()],
     });
     host.linkSuggestForProperty.mockResolvedValue([{
       path: "topic/Alpha.md",
@@ -157,8 +169,11 @@ describe("PropertyInspector empty slots", () => {
 
     expect(host.linkSuggestForProperty).toHaveBeenCalledWith("item.md", "owner", "", 12);
     const option = root.querySelector<HTMLButtonElement>('[role="option"]')!;
+    expect(option.tabIndex).toBe(-1);
     expect(option.textContent).toContain("Alpha alias");
     expect(option.textContent).toContain("topic/Alpha.md");
+    picker.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(document.activeElement).toBe(option);
     option.click();
     await new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -173,34 +188,14 @@ describe("PropertyInspector empty slots", () => {
   it("offers Set value for a default and writes it as a Markdown property", async () => {
     host.propertyInspector.mockResolvedValue({
       ...snapshot,
-      fields: [{
-        key: "owner",
-        value_type: "link",
-        enum_values: [],
-        minimum: null,
-        maximum: null,
-        storage: "markdown",
-        placement: "inline",
-        widget: null,
-        required: false,
-        prompt: false,
-        computed: false,
-        relation_cardinality: "one",
-      }],
-      properties: [{
-        key: "owner",
-        value_type: "link",
-        value: "[[Alpha]]",
-        source_block_id: null,
-        origin: "default",
-        inheritance_depth: 0,
-        conflicted: false,
-        diagnostics: [],
-      }],
+      fields: [ownerLinkField("markdown", false)],
+      properties: [defaultOwner()],
     });
     await mount();
 
     const action = root.querySelector<HTMLButtonElement>('[aria-label="Set owner value"]')!;
+    expect(root.querySelector('[data-origin="default"] .property-inspector-value')?.classList)
+      .toContain("property-inspector-muted");
     expect(action.textContent).toBe("Set value");
     action.click();
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -217,24 +212,107 @@ describe("PropertyInspector empty slots", () => {
     host.propertyInspector.mockResolvedValue({
       ...snapshot,
       properties: [],
-      fields: [{
-        key: "owner",
-        value_type: "link",
-        enum_values: [],
-        minimum: null,
-        maximum: null,
-        storage: "markdown",
-        placement: "inline",
-        widget: null,
-        required: true,
-        prompt: false,
-        computed: false,
-        relation_cardinality: "one",
-      }],
+      fields: [ownerLinkField()],
     });
     await mount();
 
     expect(root.textContent).not.toContain("Set value");
     expect(root.querySelector('[aria-label="Set owner value"]')).toBeNull();
+  });
+
+  it("does not display a link choice as saved when its revision-checked write conflicts", async () => {
+    applyMarkdownPatch.mockResolvedValue(false);
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      properties: [],
+      fields: [ownerLinkField()],
+    });
+    host.linkSuggestForProperty.mockResolvedValue([{
+      path: "topic/Alpha.md",
+      title: "Alpha",
+      alias: null,
+    }]);
+    await mount();
+
+    const picker = root.querySelector<HTMLInputElement>('[aria-label="owner"][role="combobox"]')!;
+    picker.focus();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    root.querySelector<HTMLButtonElement>('[role="option"]')!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(applyMarkdownPatch).toHaveBeenCalledWith(
+      target,
+      "owner",
+      { kind: "add", value: "[[Alpha]]" },
+      revision,
+    );
+    expect(picker.value).toBe("");
+    expect(root.querySelector(".property-inspector-message")?.textContent)
+      .toContain("changed while this edit was prepared");
+  });
+
+  it("sets an app-stored default once when the action is clicked twice", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      fields: [ownerLinkField("app", false)],
+      properties: [defaultOwner()],
+    });
+    let resolveState!: (state: { value: null; heads: string[]; conflicted: false }) => void;
+    host.appProperty.mockReturnValue(new Promise((resolve) => { resolveState = resolve; }));
+    await mount();
+
+    const action = root.querySelector<HTMLButtonElement>('[aria-label="Set owner value"]')!;
+    action.click();
+    action.click();
+    expect(host.appProperty).toHaveBeenCalledTimes(1);
+
+    resolveState({ value: null, heads: [], conflicted: false });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(host.setAppProperty).toHaveBeenCalledWith("entry", "owner", "[[Alpha]]", []);
+    expect(applyMarkdownPatch).not.toHaveBeenCalled();
+  });
+
+  it("keeps Unicode note names and aliases when two candidates share a title", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      properties: [],
+      fields: [ownerLinkField()],
+    });
+    host.linkSuggestForProperty.mockResolvedValue([
+      { path: "topic/München.md", title: "München", alias: "München entry" },
+      { path: "archive/MÜNCHEN.md", title: "MÜNCHEN", alias: null },
+    ]);
+    await mount();
+
+    const picker = root.querySelector<HTMLInputElement>('[aria-label="owner"][role="combobox"]')!;
+    picker.focus();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    root.querySelector<HTMLButtonElement>('[role="option"]')!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(applyMarkdownPatch).toHaveBeenCalledWith(
+      target,
+      "owner",
+      { kind: "add", value: "[[topic/München|München entry]]" },
+      revision,
+    );
+  });
+
+  it("shows no choices when property suggestions are unavailable", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      properties: [],
+      fields: [ownerLinkField()],
+    });
+    host.linkSuggestForProperty.mockRejectedValue(new Error("The note is unavailable."));
+    await mount();
+
+    const picker = root.querySelector<HTMLInputElement>('[aria-label="owner"][role="combobox"]')!;
+    picker.focus();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(host.linkSuggestForProperty).toHaveBeenCalledWith("item.md", "owner", "", 12);
+    expect(root.querySelector('[role="option"]')).toBeNull();
+    expect(applyMarkdownPatch).not.toHaveBeenCalled();
   });
 });

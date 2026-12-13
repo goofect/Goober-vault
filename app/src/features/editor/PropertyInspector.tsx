@@ -138,7 +138,7 @@ interface NoteLinkPickerProps {
   inputId: string;
   disabled: boolean;
   openOnEmpty?: boolean;
-  onChoose: (value: string) => void;
+  onChoose: (value: string) => unknown;
 }
 
 function NoteLinkPicker(props: NoteLinkPickerProps) {
@@ -160,12 +160,12 @@ function NoteLinkPicker(props: NoteLinkPickerProps) {
     return `[[${name}${suggestion.alias ? `|${suggestion.alias}` : ""}]]`;
   }
 
-  function choose(suggestion: LinkSuggestion) {
+  async function choose(suggestion: LinkSuggestion) {
     const matches = suggestions() ?? [];
     const link = wikilink(suggestion, matches);
     setSelected(link);
-    props.onChoose(link);
     setQuery(null);
+    if (await props.onChoose(link) === false) setSelected(null);
   }
 
   return (
@@ -208,6 +208,7 @@ function NoteLinkPicker(props: NoteLinkPickerProps) {
               <button
                 type="button"
                 role="option"
+                tabIndex={-1}
                 aria-selected="false"
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => choose(suggestion)}
@@ -1001,7 +1002,7 @@ export function PropertyInspector(props: Props) {
           inputId={`property-link-${field.key.replace(/[^a-zA-Z0-9_-]/g, "-")}`}
           disabled={disabled()}
           openOnEmpty
-          onChoose={(value) => void writeField(field, undefined, value, target, revision)}
+          onChoose={(value) => writeField(field, undefined, value, target, revision)}
         />
       );
     }
@@ -1465,7 +1466,9 @@ export function PropertyInspector(props: Props) {
                 <For each={indirectRows()}>{(property) => (
                   <div class="property-inspector-row" data-origin={property.origin}>
                     <span class="property-inspector-key">{property.key}</span>
-                    <span class="property-inspector-value">{textValue(property.value)}</span>
+                    <span class={`property-inspector-value${property.origin === "default" ? " property-inspector-muted" : ""}`}>
+                      {textValue(property.value)}
+                    </span>
                     <span class="property-inspector-source">
                       {combined(snapshot(), property) ? "Combined" : sourceLabel(property, snapshot())}
                       {property.inheritance_depth > 0 && ` · depth ${property.inheritance_depth}`}

@@ -6997,7 +6997,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::write(
             dir.path().join("A.md"),
-            "---\nfield_text: 'Old' # keep\n---\nBody",
+            b"\xef\xbb\xbf---\r\nfield_text: 'Old' # keep\r\n---\r\nBody",
         )
         .unwrap();
         let vault = Vault::open(dir.path()).unwrap();
@@ -7017,8 +7017,8 @@ mod tests {
         .outcome;
         assert!(matches!(outcome, SaveOutcome::Saved { .. }));
         assert_eq!(
-            fs::read_to_string(dir.path().join("A.md")).unwrap(),
-            "---\nfield_text: New # keep\n---\nBody"
+            fs::read(dir.path().join("A.md")).unwrap(),
+            b"\xef\xbb\xbf---\r\nfield_text: New # keep\r\n---\r\nBody"
         );
         let stale = patch_property(
             &vault,
@@ -7032,6 +7032,62 @@ mod tests {
         .unwrap()
         .outcome;
         assert!(matches!(stale, SaveOutcome::Conflict { .. }));
+    }
+
+    #[test]
+    fn property_patch_refuses_missing_invalid_encoding_and_evicted_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("item.md"), "---\nfield_text: Alpha\n---\n").unwrap();
+        fs::write(dir.path().join("invalid.md"), b"\xff").unwrap();
+        fs::write(dir.path().join("evicted.md"), "---\nfield_text: Alpha\n---\n").unwrap();
+        let mut vault = Vault::open(dir.path()).unwrap();
+        let local = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(dir.path(), &local.path().join("device.json")).unwrap();
+        let base = vault.read_note("item.md").unwrap().revision;
+
+        let missing = patch_property(
+            &vault,
+            &catalog,
+            "missing.md",
+            &base,
+            PropertyTarget::File,
+            "owner",
+            PropertyPatch::Add(Value::String("[[Alpha]]".into())),
+        )
+        .unwrap_err();
+        assert!(matches!(missing, crate::Error::NotInVault(_)));
+        assert!(!dir.path().join("missing.md").exists());
+
+        let invalid_base = vault.read_note("invalid.md").unwrap().revision;
+        let invalid_bytes = fs::read(dir.path().join("invalid.md")).unwrap();
+        let invalid = patch_property(
+            &vault,
+            &catalog,
+            "invalid.md",
+            &invalid_base,
+            PropertyTarget::File,
+            "owner",
+            PropertyPatch::Add(Value::String("[[Alpha]]".into())),
+        )
+        .unwrap_err();
+        assert!(matches!(invalid, crate::Error::InvalidEncoding(_)));
+        assert_eq!(fs::read(dir.path().join("invalid.md")).unwrap(), invalid_bytes);
+
+        let evicted_base = vault.read_note("evicted.md").unwrap().revision;
+        vault.mark_unavailable_for_test("evicted.md");
+        fs::remove_file(dir.path().join("evicted.md")).unwrap();
+        let evicted = patch_property(
+            &vault,
+            &catalog,
+            "evicted.md",
+            &evicted_base,
+            PropertyTarget::File,
+            "owner",
+            PropertyPatch::Add(Value::String("[[Alpha]]".into())),
+        )
+        .unwrap_err();
+        assert!(matches!(evicted, crate::Error::FileUnavailable(_)));
+        assert!(!dir.path().join("evicted.md").exists());
     }
 
     #[test]

@@ -5494,6 +5494,26 @@ mod tests {
         );
     }
 
+    #[test]
+    #[ignore = "D143 does not decide whether an invalid range suppresses suggestions or falls back to unfiltered completion."]
+    fn invalid_predicate_range_does_not_offer_unfiltered_link_suggestions() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            r#"{"link_field":{"range":"fixture_target"}}"#,
+        )
+        .unwrap();
+        fs::write(dir.path().join("Current.md"), "---\nfixture_class: current\n---\n").unwrap();
+        fs::write(dir.path().join("Alpha.md"), "Alpha.\n").unwrap();
+        let (_index, session, _events) = open(&dir);
+
+        let suggestions = session
+            .suggest_links_for_property("Current.md", "link_field", "alpha", 12)
+            .unwrap();
+        assert!(suggestions.is_empty());
+    }
+
     fn next(rx: &Receiver<Vec<VaultEvent>>) -> Vec<VaultEvent> {
         rx.recv_timeout(Duration::from_secs(5))
             .expect("an event batch")
