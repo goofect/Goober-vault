@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
 import type {
-  PanelViewState, QueryRow, SavedViewEdge, SavedViewField, SavedViewKind, SavedViewSort, SavedViewSpec, SavedViewSource, SavedViewTree,
+  PanelViewState, QueryRow, SavedViewEdge, SavedViewField, SavedViewKind, SavedViewRequest, SavedViewSort, SavedViewSpec, SavedViewSource, SavedViewTree,
 } from "../../host";
 import { errorText, host } from "../../host";
 import { openNote, state } from "../../state/vault";
@@ -28,7 +28,7 @@ type ReadyState = {
   queryId: string;
   loadKey: string;
   isInline: boolean;
-  requestView: SavedViewSpec | null;
+  request: ViewRequest;
   nextCursor: string | null;
   loadingMore: boolean;
   updating: boolean;
@@ -44,6 +44,13 @@ const PAGE_SIZE = 100;
 
 type PanelKind = "list" | "table" | "board" | "tree" | "graph";
 type PanelPreferences = Pick<PanelViewState, "fields" | "sort">;
+/** What a run sends besides the view ID: a whole in-memory spec, or only the changes to a
+ *  saved view, which the core reads from disk. */
+type ViewRequest = Pick<SavedViewRequest, "view" | "overrides">;
+
+function viewRequest(isInline: boolean, view: RenderableView): ViewRequest {
+  return isInline ? { view } : { overrides: { fields: view.fields, sort: view.sort } };
+}
 
 function panelViewId(source: unknown): string | null {
   if (!source || typeof source !== "object" || Array.isArray(source)) return null;
@@ -286,7 +293,7 @@ export function SavedViewPanel(props: {
           sort: defaultSort,
         };
         const requestedPreferences = panelPreferences ?? defaultsForRequest;
-        if (panelPreferences) {
+        if (panelPreferences && requestView) {
           requestView = { ...view, fields: [...panelPreferences.fields], sort: [...panelPreferences.sort] };
         }
 
@@ -296,6 +303,9 @@ export function SavedViewPanel(props: {
           cursor: null,
           page_size: PAGE_SIZE,
           ...(requestView ? { view: requestView } : {}),
+          ...(panelPreferences && !isInline
+            ? { overrides: { fields: [...panelPreferences.fields], sort: [...panelPreferences.sort] } }
+            : {}),
         });
         if (sequence !== requestSequence) return;
         if (result.view_id !== view.id) {
@@ -319,7 +329,7 @@ export function SavedViewPanel(props: {
           queryId: view.id,
           loadKey,
           isInline,
-          requestView: isInline || panelPreferences ? effectiveView : null,
+          request: isInline || panelPreferences ? viewRequest(isInline, effectiveView) : {},
           nextCursor: result.page.next_cursor,
           loadingMore: false,
           updating: false,
@@ -343,7 +353,7 @@ export function SavedViewPanel(props: {
         focused_note: focusedNote,
         cursor: current.nextCursor,
         page_size: PAGE_SIZE,
-        ...(current.requestView ? { view: current.requestView } : {}),
+        ...current.request,
       });
       if (sequence !== requestSequence) return;
       if (result.view_id !== current.queryId) {
@@ -373,14 +383,15 @@ export function SavedViewPanel(props: {
     const view = { ...current.view, ...update } as RenderableView;
     const sequence = ++requestSequence;
     setControlError(null);
-    setPanelState({ ...current, view, requestView: view, updating: true, loadingMore: false });
+    const request = viewRequest(current.isInline, view);
+    setPanelState({ ...current, view, request, updating: true, loadingMore: false });
     try {
       const result = await host.savedViewRun({
         id: current.queryId,
         focused_note: current.focusedNote,
         cursor: null,
         page_size: PAGE_SIZE,
-        view,
+        ...request,
       });
       if (sequence !== requestSequence) return;
       if (result.view_id !== current.queryId) {
@@ -392,7 +403,7 @@ export function SavedViewPanel(props: {
         rows: result.page.rows,
         edges: result.edges,
         availableFields: result.available_fields,
-        requestView: view,
+        request,
         nextCursor: result.page.next_cursor,
         loadingMore: false,
         updating: false,
@@ -481,13 +492,15 @@ export function SavedViewPanel(props: {
     const view = { ...current.view, fields: [...current.defaultFields], sort: [...current.defaultSort] } as RenderableView;
     const sequence = ++requestSequence;
     setControlError(null);
-    setPanelState({ ...current, view, requestView: view, updating: true, loadingMore: false });
+    // A saved view is run as it is on disk; only an in-memory view sends its defaults.
+    const request: ViewRequest = current.isInline ? { view } : {};
+    setPanelState({ ...current, view, request, updating: true, loadingMore: false });
     void host.savedViewRun({
       id: current.queryId,
       focused_note: current.focusedNote,
       cursor: null,
       page_size: PAGE_SIZE,
-      view,
+      ...request,
     }).then((result) => {
       if (sequence !== requestSequence) return;
       if (result.view_id !== current.queryId) throw new Error("The saved view result did not match the requested ID.");
@@ -497,7 +510,7 @@ export function SavedViewPanel(props: {
         rows: result.page.rows,
         edges: result.edges,
         availableFields: result.available_fields,
-        requestView: current.isInline ? view : null,
+        request,
         nextCursor: result.page.next_cursor,
         loadingMore: false,
         updating: false,

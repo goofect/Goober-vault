@@ -3857,6 +3857,13 @@ where
             return Err(Error::InvalidQuery("this view needs a focused note".into()));
         }
 
+        // "Reset columns" returns to the view's own fields, not to the override.
+        let declared_fields = view.fields.clone();
+        if let Some(overrides) = &request.overrides {
+            view.fields.clone_from(&overrides.fields);
+            view.sort.clone_from(&overrides.sort);
+        }
+
         let backlinks = self.backlink_metrics(vault)?;
         let metrics = QueryMetrics {
             backlinks,
@@ -4022,7 +4029,7 @@ where
             ) {
             self.default_panel_fields(&matches, view.kind)?
         } else {
-            view.fields.clone()
+            declared_fields
         };
         let fields = if inline_view && view.fields.is_empty() {
             default_fields.clone()
@@ -8650,6 +8657,7 @@ mod tests {
                     page_size: 1,
                     today: "2026-12-07".into(),
                     view: None,
+                    overrides: None,
                 },
             )
             .unwrap();
@@ -8669,6 +8677,7 @@ mod tests {
                     page_size: 1,
                     today: "2026-12-07".into(),
                     view: None,
+                    overrides: None,
                 },
             )
             .unwrap();
@@ -8700,6 +8709,7 @@ mod tests {
                     page_size: 10,
                     today: "2026-12-07".into(),
                     view: None,
+                    overrides: None,
                 },
             )
             .unwrap();
@@ -8781,6 +8791,7 @@ mod tests {
             page_size: 10,
             today: "2026-12-09".into(),
             view: Some(view),
+            overrides: None,
         };
         let reader = index.reader().unwrap();
         let table = reader
@@ -8949,6 +8960,7 @@ mod tests {
                     page_size: 10,
                     today: "2026-12-07".into(),
                     view: None,
+                    overrides: None,
                 },
             )
             .unwrap();
@@ -8979,6 +8991,7 @@ mod tests {
                     page_size: 1,
                     today: "2026-12-07".into(),
                     view: None,
+                    overrides: None,
                 },
             )
             .unwrap();
@@ -8998,6 +9011,7 @@ mod tests {
                     page_size: 1,
                     today: "2026-12-07".into(),
                     view: None,
+                    overrides: None,
                 },
             )
             .unwrap();
@@ -11099,6 +11113,7 @@ mod tests {
                 page_size: 100,
                 today: "2026-12-12".into(),
                 view: None,
+                overrides: None,
             },
         )
     }
@@ -11363,5 +11378,48 @@ mod tests {
             "{:?}",
             row.properties
         );
+    }
+
+    #[test]
+    fn column_overrides_apply_to_a_saved_view_and_keep_its_own_fields_as_defaults() {
+        let dir = audit_vault(&[
+            (
+                ".notes-app/views/kept.json",
+                r#"{"id":"kept","name":"K","kind":"table","source":{"where":"property(\"rank\") == 1"},"fields":["rank"]}"#,
+            ),
+            ("Alpha.md", "---\nrank: 1\n---\n"),
+            ("Bravo.md", "---\nrank: 2\n---\n"),
+        ]);
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+        let name = crate::views::SavedViewField::File {
+            file: crate::views::IntrinsicFileField::Name,
+        };
+        let result = index
+            .reader()
+            .unwrap()
+            .run_saved_view(
+                &vault,
+                &crate::views::SavedViewRequest {
+                    id: "kept".into(),
+                    focused_note: None,
+                    cursor: None,
+                    page_size: 10,
+                    today: "2026-12-13".into(),
+                    view: None,
+                    overrides: Some(crate::views::SavedViewOverrides {
+                        fields: vec![name.clone()],
+                        sort: Vec::new(),
+                    }),
+                },
+            )
+            .unwrap();
+        assert_eq!(result.fields, [name]);
+        assert_eq!(
+            result.default_fields,
+            [crate::views::SavedViewField::Property("rank".into())]
+        );
+        assert_eq!(result.page.rows.len(), 1);
     }
 }
