@@ -4,6 +4,8 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SourceEdit } from "../../host/types";
+import { commands } from "../../commands";
+import { blockDecorations } from "./blocks";
 
 const host = vi.hoisted(() => ({
   liveOpen: vi.fn(async (_k: string, _p: string, revision: number) => ({ revision, blocks: [] })),
@@ -29,6 +31,7 @@ afterEach(() => {
   dispose?.();
   dispose = undefined;
   host.noteSchemaIds.mockReset().mockResolvedValue([]);
+  delete document.documentElement.dataset.theme;
   document.body.replaceChildren();
 });
 
@@ -72,6 +75,26 @@ describe("Editor task statuses", () => {
     await open("Tasks.md", "- [v] item\n");
     await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>(".cm-lp-task")?.title).toBe("Verified"));
     expect(document.querySelector<HTMLInputElement>(".cm-lp-task")?.checked).toBe(true);
+  });
+});
+
+describe("Editor theme changes", () => {
+  it("rebuilds live preview decorations when the theme command runs", async () => {
+    document.documentElement.dataset.theme = "light";
+    const { view } = await open("Entry.md", "```view\nitem\n```");
+    const widget = () => {
+      let found: unknown;
+      blockDecorations(view.state).between(0, view.state.doc.length, (_from, _to, deco) => {
+        if (deco.spec.widget) found = deco.spec.widget;
+      });
+      return found;
+    };
+    const before = widget();
+    expect(before).toBeDefined();
+
+    commands.find((command) => command.id === "toggle-theme")!.run();
+
+    await vi.waitFor(() => expect(widget()).not.toBe(before));
   });
 });
 

@@ -1,7 +1,7 @@
 import { ChangeSet, EditorState, Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { createEffect, createRoot, on } from "solid-js";
-import { type EmbedContent, type PreviewHooks, readOnlyReconfigured, redrawTasks } from "./livePreview";
+import { type EmbedContent, type PreviewHooks, readOnlyReconfigured, redrawTasks, themeChanged } from "./livePreview";
 import { noteEditorExtensions, readOnly as readOnlyCompartment } from "./extensions";
 import { hostBackend, type EditorBackend } from "./contract";
 import { acquireSession, dropDraft, park, returnParked, takeParked } from "./registry";
@@ -12,6 +12,7 @@ import type { LiveParse, SourceEdit } from "../../host/types";
 import { acceptsSliceText, singleBlockChangeFilter } from "./splitCheck";
 import { mountLiveViewBlock, mountStaticViewBlock } from "./viewBlocks";
 import type { Sanitize } from "./sanitize";
+import { onAppearanceChange } from "../../state/appearance";
 
 export interface MirrorOptions {
   content: EmbedContent;
@@ -327,6 +328,13 @@ export async function mountLiveMirror(options: MirrorOptions): Promise<() => voi
     let disposeRoot: (() => void) | undefined;
     createRoot((dispose) => {
       disposeRoot = dispose;
+      let currentTheme = document.documentElement.dataset.theme;
+      onAppearanceChange(() => {
+        const nextTheme = document.documentElement.dataset.theme;
+        if (nextTheme === currentTheme) return;
+        currentTheme = nextTheme;
+        view?.dispatch({ effects: themeChanged.of(null) });
+      });
       createEffect(on(() => options.taskStatuses?.(), () => view?.dispatch({ effects: redrawTasks.of(null) })));
       createEffect(() => {
         const status = session.status();

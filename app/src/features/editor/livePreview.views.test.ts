@@ -186,6 +186,44 @@ describe("live preview views", () => {
     }
   });
 
+  it("defers full decoration rebuilds until composition commits", async () => {
+    const source = "# Entry\n\n```view\nitem\n```";
+    const theme = new Compartment();
+    const { view, parent } = makeView(source, {}, [theme.of(EditorView.theme({}))]);
+    const widget = () => {
+      let found: unknown;
+      blockDecorations(view.state).between(0, view.state.doc.length, (_from, _to, deco) => {
+        if (deco.spec.widget) found = deco.spec.widget;
+      });
+      return found;
+    };
+    try {
+      ensureSyntaxTree(view.state, source.length, 5000);
+      const before = widget();
+      expect(before).toBeDefined();
+      expect(view.dom.querySelector(".cm-line")?.classList.contains("cm-lp-h1")).toBe(true);
+
+      view.contentDOM.dispatchEvent(new Event("compositionstart", { bubbles: true }));
+      view.dispatch({ changes: [
+        { from: 0, to: 0, insert: "#" },
+        { from: source.indexOf("view"), to: source.indexOf("view") + 4, insert: "text" },
+      ] });
+      ensureSyntaxTree(view.state, view.state.doc.length, 5000);
+      view.dispatch({ effects: theme.reconfigure(EditorView.theme({ ".cm-content": { lineHeight: "2em" } })) });
+
+      expect(view.dom.querySelector(".cm-line")?.classList.contains("cm-lp-h1")).toBe(true);
+      expect(widget()).toBe(before);
+
+      view.contentDOM.dispatchEvent(new Event("compositionend", { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(view.dom.querySelector(".cm-line")?.classList.contains("cm-lp-h2")).toBe(true);
+      expect(widget()).toBeUndefined();
+    } finally {
+      view.destroy();
+      parent.remove();
+    }
+  });
+
   it("does not rebuild decorations when the read-only compartment changes", () => {
     const source = ["**entry**", ...Array.from({ length: 80 }, (_, index) => `line ${index}`), "", "```view", "item", "```"].join("\n");
     const { view, parent } = makeView(source, {}, [readOnly.of(EditorState.readOnly.of(false))]);

@@ -190,6 +190,7 @@ export function toggledStatus(statuses: readonly TaskStatusDefinition[], status:
 /** Dispatched when the status map changes. */
 export const redrawTasks = StateEffect.define<null>();
 export const readOnlyReconfigured = StateEffect.define<null>();
+export const themeChanged = StateEffect.define<null>();
 
 class CheckboxWidget extends WidgetType {
   constructor(readonly checked: boolean, readonly label: string) { super(); }
@@ -843,21 +844,25 @@ function stateFieldDecorations(state: EditorState, kind: "layout" | "multiline",
 
 // The read-only compartment changes editing behavior without changing decorations.
 export function decorationsNeedFullRebuild(tr: Transaction): boolean {
-  return tr.reconfigured && !tr.effects.some((effect) => effect.is(readOnlyReconfigured));
+  return tr.effects.some((effect) => effect.is(themeChanged)) ||
+    (tr.reconfigured && !tr.effects.some((effect) => effect.is(readOnlyReconfigured)));
 }
 
-type FieldDecorationState = { decorations: DecorationSet; pending: Span[] };
+type FieldDecorationState = { decorations: DecorationSet; pending: Span[]; fullRebuildPending: boolean };
 
 function updateFieldDecorations(value: FieldDecorationState, tr: Transaction, kind: "layout" | "multiline"): FieldDecorationState {
   const mapped = value.decorations.map(tr.changes);
-  if (decorationsNeedFullRebuild(tr)) return { decorations: stateFieldDecorations(tr.state, kind), pending: [] };
+  const fullRebuild = decorationsNeedFullRebuild(tr);
 
   const changed = transactionSpans(tr);
   if (composing(tr.state)) {
     const pending = mapSpans(value.pending, tr);
     pending.push(...changed);
     if (tr.selection || focusChanged(tr)) pending.push(...selectionChangeSpans(tr));
-    return { decorations: mapped, pending: mergeSpans(pending) };
+    return { decorations: mapped, pending: mergeSpans(pending), fullRebuildPending: value.fullRebuildPending || fullRebuild };
+  }
+  if (fullRebuild || value.fullRebuildPending) {
+    return { decorations: stateFieldDecorations(tr.state, kind), pending: [], fullRebuildPending: false };
   }
 
   const spans = [
@@ -865,22 +870,22 @@ function updateFieldDecorations(value: FieldDecorationState, tr: Transaction, ki
     ...changed,
     ...((tr.selection || focusChanged(tr)) ? selectionChangeSpans(tr) : []),
   ];
-  if (!spans.length) return { decorations: mapped, pending: [] };
+  if (!spans.length) return { decorations: mapped, pending: [], fullRebuildPending: false };
   const rebuild = syntaxSpans(tr.state, spans);
   const additions = stateFieldDecorations(tr.state, kind, rebuild);
-  return { decorations: replaceRanges(mapped, additions, rebuild, tr.state.doc.length), pending: [] };
+  return { decorations: replaceRanges(mapped, additions, rebuild, tr.state.doc.length), pending: [], fullRebuildPending: false };
 }
 
 /** Widgets and replacement ranges that can affect layout are computed in editor state. */
 const layoutField = StateField.define<FieldDecorationState>({
-  create: (state) => ({ decorations: stateFieldDecorations(state, "layout"), pending: [] }),
+  create: (state) => ({ decorations: stateFieldDecorations(state, "layout"), pending: [], fullRebuildPending: false }),
   update: (value, tr) => updateFieldDecorations(value, tr, "layout"),
   provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
 });
 
 /** Multi-line marks are state-backed too; the viewport plugin only handles inline ranges. */
 const multilineField = StateField.define<FieldDecorationState>({
-  create: (state) => ({ decorations: stateFieldDecorations(state, "multiline"), pending: [] }),
+  create: (state) => ({ decorations: stateFieldDecorations(state, "multiline"), pending: [], fullRebuildPending: false }),
   update: (value, tr) => updateFieldDecorations(value, tr, "multiline"),
   provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
 });

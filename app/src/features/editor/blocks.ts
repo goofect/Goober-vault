@@ -108,7 +108,7 @@ function decorate(state: EditorState, blocks: Block[]): DecorationSet {
   return Decoration.set(out, true);
 }
 
-type BlockFieldState = { blocks: Block[]; deco: DecorationSet; pending: Span[] };
+type BlockFieldState = { blocks: Block[]; deco: DecorationSet; pending: Span[]; fullRebuildPending: boolean };
 
 function selectionSpans(state: EditorState): Span[] {
   return revealingSelection(state).map(({ from, to }) => ({ from: state.doc.lineAt(from).from, to: state.doc.lineAt(to).to }));
@@ -143,7 +143,7 @@ function blockUpdateSpans(tr: Transaction, previous: Block[], next: Block[], pen
 
 function fullBlockState(state: EditorState): BlockFieldState {
   const blocks = findBlocks(state);
-  return { blocks, deco: decorate(state, blocks), pending: [] };
+  return { blocks, deco: decorate(state, blocks), pending: [], fullRebuildPending: false };
 }
 
 const blockField = StateField.define<BlockFieldState>({
@@ -151,7 +151,7 @@ const blockField = StateField.define<BlockFieldState>({
     return fullBlockState(state);
   },
   update(value, tr: Transaction) {
-    if (decorationsNeedFullRebuild(tr) || (!tr.docChanged && syntaxTree(tr.startState) !== syntaxTree(tr.state))) return fullBlockState(tr.state);
+    const fullRebuild = decorationsNeedFullRebuild(tr) || (!tr.docChanged && syntaxTree(tr.startState) !== syntaxTree(tr.state));
     if (composing(tr.state)) {
       const pending = mapSpans(value.pending, tr);
       pending.push(...transactionSpans(tr));
@@ -160,15 +160,17 @@ const blockField = StateField.define<BlockFieldState>({
         blocks: value.blocks.map((block) => mapBlock(block, tr)),
         deco: value.deco.map(tr.changes),
         pending: mergeSpans(pending),
+        fullRebuildPending: value.fullRebuildPending || fullRebuild,
       };
     }
+    if (fullRebuild || value.fullRebuildPending) return fullBlockState(tr.state);
     if (!tr.docChanged && !tr.selection && !focusChanged(tr) && !compositionEnded(tr) && !value.pending.length) return value;
     const blocks = tr.docChanged || compositionEnded(tr) ? findBlocks(tr.state) : value.blocks;
     const spans = blockUpdateSpans(tr, value.blocks, blocks, value.pending);
-    if (!spans.length) return { blocks, deco: value.deco.map(tr.changes), pending: [] };
+    if (!spans.length) return { blocks, deco: value.deco.map(tr.changes), pending: [], fullRebuildPending: false };
     const affected = blocks.filter((block) => spans.some((span) => intersects(span, block)));
     const additions = decorate(tr.state, affected);
-    return { blocks, deco: replaceRanges(value.deco.map(tr.changes), additions, spans, tr.state.doc.length), pending: [] };
+    return { blocks, deco: replaceRanges(value.deco.map(tr.changes), additions, spans, tr.state.doc.length), pending: [], fullRebuildPending: false };
   },
   provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
 });
