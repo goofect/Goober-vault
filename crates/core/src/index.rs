@@ -4926,15 +4926,12 @@ where
                 })
             })
             .collect();
-        // Authored/promoted origins merge by predicate, source, and target; virtual rows are excluded.
-        let mut stored_edges = HashSet::new();
+        // Count each stored row; inverse and symmetric projections are not stored edges.
         for edge in &source_edges {
             let Some(target) = edge.target.as_deref() else {
                 continue;
             };
-            if stored_edges.insert((edge.predicate.as_str(), edge.source.as_str(), target)) {
-                *result.in_degree.entry(target.to_string()).or_default() += 1;
-            }
+            *result.in_degree.entry(target.to_string()).or_default() += 1;
         }
         for edge in unique_edges {
             by_predicate
@@ -10113,6 +10110,300 @@ mod tests {
         assert!(!mismatch, "query cache rows differ from Appendix A views");
     }
 
+    fn oracle_relation_closure(index: &Index) -> BTreeSet<(String, String, String, i64)> {
+        let max_depths = {
+            let mut stmt = index
+                .conn
+                .prepare("SELECT name,max_depth FROM predicate_rules")
+                .unwrap();
+            stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as usize))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<BTreeMap<_, _>>>()
+            .unwrap()
+        };
+        let edges = {
+            let mut stmt = index
+                .conn
+                .prepare(
+                    "SELECT predicate,source_path,target_path FROM relation_edges
+                      WHERE target_path IS NOT NULL",
+                )
+                .unwrap();
+            stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+        };
+
+        let mut outgoing = BTreeMap::<(String, String), BTreeSet<String>>::new();
+        let mut predicates = BTreeSet::new();
+        let mut sources = BTreeSet::new();
+        for (predicate, source, target) in edges {
+            predicates.insert(predicate.clone());
+            sources.insert((predicate.clone(), source.clone()));
+            outgoing
+                .entry((predicate, source))
+                .or_default()
+                .insert(target);
+        }
+
+        let mut expected = BTreeSet::new();
+        for predicate in predicates {
+            let max_depth = max_depths.get(&predicate).copied().unwrap_or(1);
+            for (_, source) in sources.iter().filter(|(name, _)| name == &predicate) {
+                let mut depths = HashMap::from([(source.clone(), 0usize)]);
+                let mut queue = VecDeque::from([source.clone()]);
+                while let Some(path) = queue.pop_front() {
+                    let depth = depths[&path];
+                    if depth >= max_depth {
+                        continue;
+                    }
+                    if let Some(targets) = outgoing.get(&(predicate.clone(), path)) {
+                        for target in targets {
+                            let next_depth = depth + 1;
+                            if target == source
+                                || depths
+                                    .get(target)
+                                    .is_some_and(|seen_depth| *seen_depth <= next_depth)
+                            {
+                                continue;
+                            }
+                            depths.insert(target.clone(), next_depth);
+                            queue.push_back(target.clone());
+                        }
+                    }
+                }
+                expected.extend(depths.into_iter().filter_map(|(target, depth)| {
+                    (target.as_str() != source.as_str())
+                        .then(|| (predicate.clone(), source.clone(), target, depth as i64))
+                }));
+            }
+        }
+        expected
+    }
+
+    fn assert_relation_closure_cache_matches_oracle(index: &Index) {
+        let actual = {
+            let mut stmt = index
+                .conn
+                .prepare(
+                    "SELECT predicate,source_path,target_path,depth
+                       FROM relation_closure_cache",
+                )
+                .unwrap();
+            stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<BTreeSet<_>>>()
+            .unwrap()
+        };
+        assert_eq!(
+            actual,
+            oracle_relation_closure(index),
+            "relation closure cache differs from bounded Rust walk"
+        );
+    }
+
+    fn oracle_promoted_edges(
+        index: &Index,
+        vault: &Vault,
+    ) -> BTreeSet<(
+        String,
+        String,
+        String,
+        Option<String>,
+        String,
+        String,
+        Option<String>,
+        u32,
+        u32,
+    )> {
+        let predicates = crate::predicates::PredicateRegistry::load(vault.root()).unwrap();
+        let links = {
+            let mut stmt = index
+                .conn
+                .prepare(
+                    "SELECT f.path,f.id,l.target,l.block_id,l.span_start,l.span_end,
+                            (SELECT h.heading_path FROM block_ancestry a
+                               JOIN blocks h ON h.block_id=a.ancestor_id
+                              WHERE a.block_id=l.block_id AND h.kind='heading'
+                                AND h.heading_path IS NOT NULL
+                              ORDER BY a.depth LIMIT 1)
+                       FROM links l JOIN files f ON f.id=l.file_id
+                      WHERE l.wiki=1 AND l.kind='wikilink' AND l.block_id IS NOT NULL
+                        AND l.span_start IS NOT NULL AND l.span_end IS NOT NULL
+                      ORDER BY f.path,l.ordinal",
+                )
+                .unwrap();
+            stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, u32>(4)?,
+                    row.get::<_, u32>(5)?,
+                    row.get::<_, Option<String>>(6)?,
+                ))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+        };
+
+        let mut expected = BTreeSet::new();
+        for (source, file_id, target_text, block_id, start, end, heading_path) in links {
+            let mut properties = BTreeMap::new();
+            {
+                let mut stmt = index
+                    .conn
+                    .prepare(
+                        "SELECT key,value_type,value_text,value_num,value_json,has_conflict
+                           FROM effective_properties WHERE target_id=?1",
+                    )
+                    .unwrap();
+                let rows = stmt
+                    .query_map([&block_id], |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, Option<String>>(2)?,
+                            row.get::<_, Option<f64>>(3)?,
+                            row.get::<_, Option<String>>(4)?,
+                            row.get::<_, bool>(5)?,
+                        ))
+                    })
+                    .unwrap()
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                    .unwrap();
+                for (key, value_type, text, number, json, conflicted) in rows {
+                    if !conflicted {
+                        let value = property_value(&value_type, text, number, json);
+                        properties.insert(key, FormulaValue::from_json(&value));
+                    }
+                }
+            }
+            {
+                let mut stmt = index
+                    .conn
+                    .prepare(
+                        "SELECT key,default_json FROM field_rules
+                          WHERE file_id=?1 AND default_json IS NOT NULL",
+                    )
+                    .unwrap();
+                let defaults = stmt
+                    .query_map([file_id], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })
+                    .unwrap()
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                    .unwrap();
+                for (key, json) in defaults {
+                    if !properties.contains_key(&key)
+                        && let Ok(value) = serde_json::from_str::<Value>(&json)
+                    {
+                        properties.insert(key, FormulaValue::from_json(&value));
+                    }
+                }
+            }
+
+            let headings = heading_path
+                .as_deref()
+                .into_iter()
+                .flat_map(|path| path.split('#'))
+                .collect::<Vec<_>>();
+            for (predicate, definition) in &predicates.definitions {
+                let selected = definition.promote.iter().any(|selector| match selector {
+                    crate::predicates::PromotionSelector::Heading { heading } => headings
+                        .iter()
+                        .any(|candidate| candidate.eq_ignore_ascii_case(heading)),
+                    crate::predicates::PromotionSelector::Where { expression } => {
+                        let mut engine = FormulaEngine::default();
+                        engine.insert("promotion_scope", expression).is_ok()
+                            && engine
+                                .evaluate(
+                                    "promotion_scope",
+                                    &FormulaData {
+                                        entity_id: block_id.clone(),
+                                        properties: properties.clone(),
+                                        today: "2026-12-13".into(),
+                                        ..FormulaData::default()
+                                    },
+                                )
+                                .is_ok_and(|result| result.value == FormulaValue::Bool(true))
+                    }
+                });
+                if !selected {
+                    continue;
+                }
+                let target_path = vault
+                    .resolve_link(&link_name(&target_text, LinkKind::Wikilink))
+                    .filter(|entry| entry.kind == EntryKind::Note)
+                    .map(|entry| entry.path.clone());
+                expected.insert((
+                    predicate.clone(),
+                    predicate.clone(),
+                    source.clone(),
+                    target_path,
+                    target_text.clone(),
+                    "promoted".to_string(),
+                    Some(block_id.clone()),
+                    start,
+                    end,
+                ));
+            }
+        }
+        expected
+    }
+
+    fn assert_promoted_edges_cache_matches_oracle(index: &Index, vault: &Vault) {
+        let actual = {
+            let mut stmt = index
+                .conn
+                .prepare(
+                    "SELECT predicate,origin_key,source_path,target_path,target_text,origin,
+                            block_id,span_start,span_end
+                       FROM promoted_edges_cache",
+                )
+                .unwrap();
+            stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, Option<String>>(6)?,
+                    row.get::<_, u32>(7)?,
+                    row.get::<_, u32>(8)?,
+                ))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<BTreeSet<_>>>()
+            .unwrap()
+        };
+        let expected = oracle_promoted_edges(index, vault);
+        assert_eq!(
+            actual, expected,
+            "promoted edges cache differs from Rust selector evaluation"
+        );
+    }
+
     fn seeded_pick(seed: &mut u64, len: usize) -> usize {
         *seed = seed
             .wrapping_mul(6364136223846793005)
@@ -10129,7 +10420,7 @@ mod tests {
         let promoted_target = ["Bravo", "Charlie", "Delta", "Alpha"][note];
         let promoted_only_link = if note == 0 { " [[Echo]]" } else { "" };
         let chain_target = ["Bravo", "Charlie", "Delta", "Missing"][note];
-        let has_child = seeded_pick(seed, 2) == 0;
+        let has_child = seeded_pick(seed, 2) == 0 || note == 3;
         let mut lines = vec![
             "---".to_string(),
             format!("status: '{value}'"),
@@ -10151,7 +10442,7 @@ mod tests {
                 String::new(),
                 "## Entry".to_string(),
                 String::new(),
-                format!("owner:: {value}"),
+                format!("owner:: {}", if note == 3 { "Alpha" } else { value }),
                 format!("entry revision{revision} Bravo [[{target}]]"),
             ]);
         }
@@ -10433,23 +10724,18 @@ mod tests {
                    JOIN main.files target ON target.path=l.target_path;
                  CREATE TEMP VIEW IF NOT EXISTS parity_relation_edges AS
                  SELECT source.id AS source_file_id,target.id AS target_file_id,
-                        e.predicate,
-                        CASE WHEN COUNT(DISTINCT e.origin)>1 THEN 'both' ELSE MIN(e.origin) END AS origin
+                        e.predicate,e.origin
                    FROM main.relation_edge_sources e
                    JOIN main.files source ON source.path=e.source_path
-                   JOIN main.files target ON target.path=e.target_path
-                  GROUP BY e.predicate,e.source_path,e.target_path;
+                   JOIN main.files target ON target.path=e.target_path;
                  CREATE TEMP VIEW IF NOT EXISTS note_link_metrics AS
                  SELECT f.id AS file_id,
                         (SELECT COUNT(DISTINCT l.source_file_id)
                            FROM parity_links l
                           WHERE l.target_file_id=f.id AND l.source_file_id<>f.id) AS backlink_count,
-                        (SELECT COUNT(*) FROM (
-                           SELECT re.source_file_id,re.target_file_id,re.predicate
-                             FROM parity_relation_edges re
-                            WHERE re.target_file_id=f.id
-                              AND re.origin IN ('authored','promoted','both')
-                         )) AS in_degree
+                        (SELECT COUNT(*) FROM parity_relation_edges re
+                          WHERE re.target_file_id=f.id
+                            AND re.origin IN ('authored','promoted','both')) AS in_degree
                    FROM main.files f;",
             )
             .unwrap();
@@ -10625,11 +10911,18 @@ mod tests {
               "edge":{"inverse":"reverse","transitive":true,"max_depth":3},
               "chain":{"transitive":true,"max_depth":2},
               "represents":{"promote":[{"heading":"Group"}]},
+              "selected":{"promote":[{"where":"property(\"owner\") == \"Alpha\""}]},
               "similar":{"symmetric":true}
             }"#;
-        fs::write(vault_dir.path().join(".notes-app/predicates.json"), PREDICATES).unwrap();
         fs::write(
-            vault_dir.path().join(".notes-app/schemas/metrics.schema.json"),
+            vault_dir.path().join(".notes-app/predicates.json"),
+            PREDICATES,
+        )
+        .unwrap();
+        fs::write(
+            vault_dir
+                .path()
+                .join(".notes-app/schemas/metrics.schema.json"),
             r#"{
               "$id":"metrics",
               "x-notes":{"match":[{"folder":"**"}]},
@@ -10645,7 +10938,10 @@ mod tests {
         let mut seed = 42u64;
         for note in 0..4 {
             fs::write(
-                vault_dir.path().join(format!("{}.md", ["Alpha", "Bravo", "Charlie", "Delta"][note])),
+                vault_dir.path().join(format!(
+                    "{}.md",
+                    ["Alpha", "Bravo", "Charlie", "Delta"][note]
+                )),
                 randomized_note(note, 0, &mut seed),
             )
             .unwrap();
@@ -10659,6 +10955,16 @@ mod tests {
         rebuilt.rebuild(&vault).unwrap();
         assert_query_caches_match_oracles(&incremental);
         assert_query_caches_match_oracles(&rebuilt);
+        assert_relation_closure_cache_matches_oracle(&incremental);
+        assert_relation_closure_cache_matches_oracle(&rebuilt);
+        assert_promoted_edges_cache_matches_oracle(&incremental, &vault);
+        assert_promoted_edges_cache_matches_oracle(&rebuilt, &vault);
+        assert!(
+            oracle_promoted_edges(&incremental, &vault)
+                .iter()
+                .any(|edge| edge.0 == "selected"),
+            "fixture must exercise a where promotion selector"
+        );
         assert_eq!(cache_parity_rows(&incremental), cache_parity_rows(&rebuilt));
         assert_file_effective_properties_match_view(&incremental);
         assert_file_effective_properties_match_view(&rebuilt);
@@ -10695,6 +11001,10 @@ mod tests {
 
             assert_query_caches_match_oracles(&incremental);
             assert_query_caches_match_oracles(&rebuilt);
+            assert_relation_closure_cache_matches_oracle(&incremental);
+            assert_relation_closure_cache_matches_oracle(&rebuilt);
+            assert_promoted_edges_cache_matches_oracle(&incremental, &vault);
+            assert_promoted_edges_cache_matches_oracle(&rebuilt, &vault);
             assert_eq!(
                 cache_parity_rows(&incremental),
                 cache_parity_rows(&rebuilt),
@@ -12234,7 +12544,7 @@ mod tests {
         let page = audit_query(&dir, &vault, &["degree"]);
         for (note, degree) in [
             ("Alpha.md", 0.0),
-            ("Bravo.md", 2.0),
+            ("Bravo.md", 4.0),
             // Its symmetric virtual reverse is not a stored incoming edge.
             ("Charlie.md", 0.0),
             ("Delta.md", 1.0),
