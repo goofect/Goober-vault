@@ -5292,6 +5292,56 @@ impl VaultSession {
         Ok(report)
     }
 
+    /// Finishes an incomplete move (D131); `confirmed` names the changed revisions the
+    /// person accepted.
+    pub fn finish_block_move(
+        &self,
+        move_id: &str,
+        confirmed: &std::collections::BTreeMap<String, String>,
+    ) -> Result<crate::block_ops::BlockMoveFinish> {
+        self.writable()?;
+        self.wait_for_index_barrier()?;
+        let _move = self.shared.move_gate.lock().unwrap();
+        let _published = self.shared.published.read().unwrap();
+        let vault = self.vault();
+        let reader = self.shared.reader.lock().unwrap();
+        let outcome = crate::block_ops::finish_block_move_with_save_lock(
+            &vault,
+            &reader,
+            &self.shared.catalog,
+            &self.shared.journal_dir,
+            move_id,
+            confirmed,
+            Some(&self.shared.save_lock),
+        )?;
+        drop(reader);
+        if let crate::block_ops::BlockMoveFinish::Finished { report } = &outcome {
+            self.after_block_move(report);
+        }
+        Ok(outcome)
+    }
+
+    /// Drops an incomplete move (D131) without writing any note.
+    pub fn dismiss_block_move(&self, move_id: &str) -> Result<()> {
+        self.writable()?;
+        let _move = self.shared.move_gate.lock().unwrap();
+        let vault = self.vault();
+        crate::block_ops::dismiss_block_move(
+            &vault,
+            &self.shared.catalog,
+            &self.shared.journal_dir,
+            move_id,
+        )?;
+        self.shared
+            .block_move_reports
+            .lock()
+            .unwrap()
+            .remove(move_id);
+        // The catalog changed and no note did, so the watcher will not say so.
+        self.enqueue(Job::Saved);
+        Ok(())
+    }
+
     fn after_block_move(&self, report: &BlockMoveReport) {
         remember_move_report(
             &mut self.shared.block_move_reports.lock().unwrap(),
