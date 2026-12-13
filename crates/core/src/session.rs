@@ -7851,6 +7851,23 @@ mod tests {
                 .is_empty()
         );
 
+        let subscription = session
+            .query_subscribe(QueryRequest {
+                scope: crate::query::QueryScope::Notes,
+                filters: vec![crate::query::QueryFilter {
+                    property: "fixture_state".into(),
+                    operator: crate::query::QueryOperator::Equal,
+                    value: Some(Value::String("value_ready".into())),
+                }],
+                formula_ids: Vec::new(),
+                cursor: None,
+                page_size: 20,
+                today: "2026-12-13".into(),
+                note: None,
+            })
+            .unwrap();
+        assert!(subscription.initial.rows.is_empty());
+
         session
             .set_app_property(
                 "Entry.md",
@@ -7876,6 +7893,24 @@ mod tests {
             rows[0].properties[0].value,
             Some(Value::String("value_ready".into()))
         );
+        // D133: the live query sees the write too, without any file change. The delta follows
+        // the barrier reply, so wait for it.
+        let mut later = batches.into_iter();
+        loop {
+            let batch = later
+                .next()
+                .unwrap_or_else(|| events.recv_timeout(Duration::from_secs(5)).unwrap());
+            if batch.iter().any(|event| {
+                matches!(
+                    event,
+                    VaultEvent::QueryUpdated { delta }
+                        if delta.subscription_id == subscription.subscription_id
+                            && delta.added.iter().any(|row| row.note == "Entry.md")
+                )
+            }) {
+                break;
+            }
+        }
     }
 
     #[test]
