@@ -282,6 +282,38 @@ describe("mounted live mirrors", () => {
     }
   });
 
+  it("keeps every keystroke typed at the start or end of a mirrored slice", async () => {
+    const { backend } = makeBackend({ "Target.md": "before\n\nentry ^edge\n\nafter\n" });
+    liveHost.liveOpen.mockImplementation(async (_key, _path, revision, source) => liveParse(revision, source ?? ""));
+    const container = document.createElement("div");
+    document.body.append(container);
+    const cleanup = await mountLiveMirror({
+      content: { path: "Target.md", html: "<p>Entry</p>", line: null, anchor: "edge" },
+      container,
+      ancestors: new Set(),
+      vaultKey: "vault-edge",
+      scope: "/vault-edge",
+      backend,
+    });
+    const lease = acquireSession("vault-edge", "Target.md", () => { throw new Error("target session should already be open"); }, () => {});
+
+    try {
+      const view = viewIn(container);
+      const type = (at: number, insert: string) => view.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length } });
+      type(0, "a");
+      type(1, "b");
+      type(view.state.doc.length, "c");
+      type(view.state.doc.length, "d");
+
+      expect(view.state.doc.toString()).toBe("abentry ^edgecd");
+      expect(lease.session.text).toBe("before\n\nabentry ^edgecd\n\nafter\n");
+    } finally {
+      lease.release();
+      cleanup();
+      container.remove();
+    }
+  });
+
   it("re-resolves an open anchored mirror when its block moves or disappears", async () => {
     const { backend, files, externalWrite } = makeBackend({ "Target.md": "Before\n\n- [ ] target ^move\nAfter\n" });
     liveHost.liveOpen.mockImplementation(async (key, path, revision, source) => {

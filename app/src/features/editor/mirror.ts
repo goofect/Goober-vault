@@ -140,14 +140,10 @@ class SliceBuffer implements EditorBuffer {
   noteLocal(edits: SourceEdit[], userEvent?: string): void {
     if (!this.valid || edits.length === 0) return;
     const global = edits.map((edit) => ({ ...edit, from: edit.from + this.from, to: edit.to + this.from }));
-    const mapped = mapSliceEdits(this.from, this.to, this.sourceLength, global);
-    this.from = mapped.from;
-    this.to = mapped.to;
-    this.sourceLength += global.reduce((delta, edit) => delta + edit.insert.length - (edit.to - edit.from), 0);
-    if (mapped.requiresResolve) {
-      this.valid = false;
-      this.setReadOnly(true);
-    }
+    // The mirror's own edits are inside its slice by construction, its ends included.
+    const delta = edits.reduce((sum, edit) => sum + edit.insert.length - (edit.to - edit.from), 0);
+    this.to += delta;
+    this.sourceLength += delta;
     this.session.noteEdit(global, this, undefined, userEvent);
   }
 
