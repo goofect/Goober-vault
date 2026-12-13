@@ -11679,6 +11679,99 @@ mod tests {
         assert!(!property.conflicted, "{:?}", property.diagnostics);
         assert_eq!(property.value, Some(serde_json::json!(["[[Bravo]]"])));
     }
+
+    #[test]
+    fn validation_reports_invalid_declarations_and_predicate_graph_limits() {
+        let invalid = audit_vault(&[
+            (".notes-app/schemas/broken.schema.json", "{"),
+            (".notes-app/predicates.json", "not JSON"),
+            ("Alpha.md", "A neutral entry.\n"),
+        ]);
+        let report = super::validate_vault(&Vault::open(invalid.path()).unwrap()).unwrap();
+        for code in ["invalid_schema", "predicates_invalid_json"] {
+            assert!(
+                report.diagnostics.iter().any(|diagnostic| diagnostic.code == code),
+                "missing {code}: {:?}",
+                report.diagnostics
+            );
+        }
+
+        let graph = audit_vault(&[
+            (
+                ".notes-app/schemas/entry.schema.json",
+                r#"{"$id":"entry","x-notes":{"match":[{"folder":"**"}]},"properties":{"relation_a":{"type":"array","items":{"type":"string","x-notes":{"kind":"link"}}}}}"#,
+            ),
+            (
+                ".notes-app/predicates.json",
+                r#"{"relation_a":{"acyclic":true,"transitive":true,"max_depth":99}}"#,
+            ),
+            ("Alpha.md", "---\nrelation_a: [\"[[Bravo]]\"]\n---\n"),
+            ("Bravo.md", "---\nrelation_a: [\"[[Alpha]]\"]\n---\n"),
+        ]);
+        let report = super::validate_vault(&Vault::open(graph.path()).unwrap()).unwrap();
+        for code in ["predicate_depth_capped", "relation_cycle"] {
+            assert!(
+                report.diagnostics.iter().any(|diagnostic| diagnostic.code == code),
+                "missing {code}: {:?}",
+                report.diagnostics
+            );
+        }
+    }
+
+    #[test]
+    fn validation_reports_missing_unreadable_and_evicted_notes_without_treating_them_as_empty() {
+        let dir = audit_vault(&[
+            ("Alpha.md", "A neutral entry.\n"),
+            ("Bravo.md", "Another entry.\n"),
+            ("Charlie.md", "A third entry.\n"),
+        ]);
+        let mut vault = Vault::open(dir.path()).unwrap();
+        vault.mark_unavailable_for_test("Bravo.md");
+        fs::remove_file(dir.path().join("Alpha.md")).unwrap();
+        fs::remove_file(dir.path().join("Bravo.md")).unwrap();
+        fs::remove_file(dir.path().join("Charlie.md")).unwrap();
+        fs::create_dir(dir.path().join("Charlie.md")).unwrap();
+
+        let report = super::validate_vault(&vault).unwrap();
+        assert!(report.diagnostics.iter().any(|diagnostic| {
+            diagnostic.path == "Alpha.md" && diagnostic.code == "unreadable_file"
+        }), "missing file diagnostic: {:?}", report.diagnostics);
+        assert!(report.diagnostics.iter().any(|diagnostic| {
+            diagnostic.path == "Bravo.md" && diagnostic.code == "file_unavailable"
+        }), "evicted file diagnostic: {:?}", report.diagnostics);
+        assert!(report.diagnostics.iter().any(|diagnostic| {
+            diagnostic.path == "Charlie.md" && diagnostic.code == "unreadable_file"
+        }), "unreadable file diagnostic: {:?}", report.diagnostics);
+    }
+
+    #[test]
+    fn validation_handles_empty_input_and_preserves_bom_crlf_and_unicode_concurrently() {
+        let empty = audit_vault(&[("Empty.md", "")]);
+        let report = super::validate_vault(&Vault::open(empty.path()).unwrap()).unwrap();
+        assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+
+        let dir = audit_vault(&[("資料/Δelta.md", "\u{feff}A neutral note with café and 🌱.\r\n")]);
+        let path = dir.path().join("資料/Δelta.md");
+        let before = fs::read(&path).unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let (left, right) = std::thread::scope(|scope| {
+            let left = scope.spawn(|| super::validate_vault(&vault));
+            let right = scope.spawn(|| super::validate_vault(&vault));
+            (left.join().unwrap().unwrap(), right.join().unwrap().unwrap())
+        });
+        assert_eq!(left, right);
+        assert!(left.diagnostics.is_empty(), "{:?}", left.diagnostics);
+        assert_eq!(fs::read(path).unwrap(), before);
+        assert!(!dir.path().join(".notes-app").exists());
+    }
+
+    #[test]
+    fn validation_accepts_a_vault_with_no_notes_or_declarations() {
+        let dir = audit_vault(&[]);
+        let report = super::validate_vault(&Vault::open(dir.path()).unwrap()).unwrap();
+        assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+        assert!(!dir.path().join(".notes-app").exists());
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
