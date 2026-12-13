@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { EditorView } from "@codemirror/view";
+import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SourceEdit } from "../../host/types";
@@ -27,10 +28,11 @@ let dispose: (() => void) | undefined;
 afterEach(() => {
   dispose?.();
   dispose = undefined;
+  host.noteSchemaIds.mockReset().mockResolvedValue([]);
   document.body.replaceChildren();
 });
 
-async function open(path: string, text: string) {
+async function open(path: string, text: string, indexVersion: () => number = () => 1) {
   const saved: SourceEdit[][][] = [];
   const revision = { size: text.length, mtime_ms: 1, hash: "h0" };
   const backend: EditorBackend = {
@@ -42,7 +44,9 @@ async function open(path: string, text: string) {
   };
   const root = document.createElement("div");
   document.body.append(root);
-  dispose = render(() => <Editor path={path} backend={backend} vaultKey={path} scope="/vault" />, root);
+  dispose = render(() => (
+    <Editor path={path} backend={backend} vaultKey={path} scope="/vault" indexVersion={indexVersion()} />
+  ), root);
   const view = EditorView.findFromDOM(root.querySelector<HTMLElement>(".cm-content")!)!;
   await vi.waitFor(() => expect(view.state.doc.length).toBeGreaterThan(0));
   return { view, saved };
@@ -68,5 +72,40 @@ describe("Editor task statuses", () => {
     await open("Tasks.md", "- [v] item\n");
     await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>(".cm-lp-task")?.title).toBe("Verified"));
     expect(document.querySelector<HTMLInputElement>(".cm-lp-task")?.checked).toBe(true);
+  });
+});
+
+describe("Editor keymap schemas", () => {
+  it("exposes every matching schema and refreshes its set on index updates", async () => {
+    const [indexVersion, setIndexVersion] = createSignal(1);
+    host.noteSchemaIds.mockImplementation(async () =>
+      indexVersion() === 1 ? ["item", "entry"] : ["entry"]);
+    await open("item.md", "---\nfield: value\n---\n", indexVersion);
+
+    const editor = document.querySelector<HTMLElement>(".editor")!;
+    await vi.waitFor(() => expect(editor.dataset.schemaIds).toBe('["item","entry"]'));
+    setIndexVersion(2);
+    await vi.waitFor(() => expect(editor.dataset.schemaIds).toBe('["entry"]'));
+  });
+
+  it("does not apply a stale schema lookup after a newer index lookup", async () => {
+    host.noteSchemaIds.mockReset();
+    const pending: Array<(ids: string[]) => void> = [];
+    host.noteSchemaIds.mockImplementation(() => new Promise<string[]>((resolve) => pending.push(resolve)));
+    const [indexVersion, setIndexVersion] = createSignal(1);
+    await open("item.md", "---\nfield: value\n---\n", indexVersion);
+
+    const editor = document.querySelector<HTMLElement>(".editor")!;
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+    setIndexVersion(2);
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+
+    const resolveNewer = pending[1]!;
+    resolveNewer(["entry"]);
+    await vi.waitFor(() => expect(editor.dataset.schemaIds).toBe('["entry"]'));
+    const resolveOlder = pending[0]!;
+    resolveOlder(["item"]);
+    await new Promise<void>((resolve) => queueMicrotask(resolve));
+    expect(editor.dataset.schemaIds).toBe('["entry"]');
   });
 });

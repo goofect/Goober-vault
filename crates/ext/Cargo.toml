@@ -1,0 +1,16 @@
+[package]
+name = "notes-ext"
+description = "Extension manifest validation and runtime support."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+notes-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+wasmtime = { version = "=51.0.1", default-features = false, features = ["anyhow", "cranelift", "runtime", "std"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+wat = "1"

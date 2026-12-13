@@ -83,8 +83,8 @@ describe("QueryList", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     const option = root.querySelector<HTMLElement>("[role='option']")!;
-    expect(option.style.getPropertyValue("--note-surface")).toBe("rgb(1, 2, 3)");
-    expect(option.style.getPropertyValue("--note-opacity")).toBe("0.5");
+    expect(option.style.getPropertyValue("--rule-surface")).toBe("rgb(1, 2, 3)");
+    expect(option.style.getPropertyValue("--rule-opacity")).toBe("0.5");
   });
 
   it("keeps focus on the same entry after reorder and opens only on Enter", async () => {

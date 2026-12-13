@@ -23,16 +23,16 @@ describe("typed rule styles", () => {
       { target: "card", set: { accent: "blue" } },
     ]);
     expect(ruleStyleVariables(rules, "row")).toEqual({
-      "--note-accent": "var(--color-danger)",
-      "--note-surface": "white",
-      "--note-ink": "#111",
-      "--note-border": "red",
-      "--note-badge-text": '"P1"',
-      "--note-badge-icon": "flag",
-      "--note-opacity": "0.5",
-      "--note-strikethrough": "line-through",
+      "--rule-accent": "var(--color-danger)",
+      "--rule-surface": "white",
+      "--rule-ink": "#111",
+      "--rule-border": "red",
+      "--rule-badge-text": '"P1"',
+      "--rule-badge-icon": "flag",
+      "--rule-opacity": "0.5",
+      "--rule-strikethrough": "line-through",
     });
-    expect(ruleStyleVariables(rules, "card")).toEqual({ "--note-accent": "blue" });
+    expect(ruleStyleVariables(rules, "card")).toEqual({ "--rule-accent": "blue" });
     expect(ruleStyleVariables(rules, "node")).toEqual({});
   });
 
@@ -48,8 +48,8 @@ describe("typed rule styles", () => {
       },
     } as never]);
     const variables = ruleStyleVariables(rules, "block");
-    expect(variables).toEqual({ "--note-ink": "var(--safe-ink)", "--note-strikethrough": "none" });
-    expect(ruleStyleAttribute(variables)).toBe("--note-ink: var(--safe-ink);--note-strikethrough: none");
+    expect(variables).toEqual({ "--rule-ink": "var(--safe-ink)", "--rule-strikethrough": "none" });
+    expect(ruleStyleAttribute(variables)).toBe("--rule-ink: var(--safe-ink);--rule-strikethrough: none");
   });
 
   it("returns no variables when the row has no styles", () => {

@@ -126,6 +126,11 @@ pub struct SavedViewSpec {
     pub on_drop: Option<SavedViewDrop>,
     #[serde(default)]
     pub on_connect: Option<SavedViewConnect>,
+    /// Spatial node data is flattened into the saved view JSON (`nodes`, `edges`, `positions`).
+    /// It stays out of the Host type until the canvas UI slice consumes it.
+    #[serde(default, flatten)]
+    #[ts(skip)]
+    pub canvas: crate::graph::GraphCanvas,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -401,6 +406,10 @@ impl SavedViewSpec {
         {
             return Err("on_connect needs a predicate or a non-empty predicate prompt".into());
         }
+        if self.kind != SavedViewKind::Graph && !self.canvas.is_empty() {
+            return Err("canvas layout data is only valid for graph views".into());
+        }
+        self.canvas.validate()?;
         Ok(())
     }
 
@@ -621,6 +630,32 @@ mod tests {
         assert_eq!(registry.views.len(), 1);
         assert_eq!(registry.views[0].source_scope(), QueryScope::Notes);
         assert_eq!(registry.diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn graph_view_loads_canonical_positions_and_keeps_invalid_graphs_diagnostic() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join(".notes-app/views");
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(
+            directory.join("spatial.json"),
+            r##"{"id":"spatial","name":"Spatial","kind":"graph","source":"notes","positions":{"note-canonical":{"x":12,"y":24,"width":320,"height":180}},"nodes":[{"id":"note-card","type":"file","x":12,"y":24,"width":320,"height":180,"file":"Alpha.md","canonical_id":"note-canonical"}],"edges":[]}"##,
+        )
+        .unwrap();
+        fs::write(
+            directory.join("invalid.json"),
+            r#"{"id":"invalid","name":"Invalid","kind":"graph","source":"notes","nodes":[],"edges":[{"id":"dangling","fromNode":"missing","toNode":"missing"}]}"#,
+        )
+        .unwrap();
+
+        let registry = SavedViewRegistry::load(root.path());
+        assert_eq!(registry.views.len(), 1);
+        assert_eq!(registry.diagnostics.len(), 1);
+        let view = registry.get("spatial").unwrap();
+        assert_eq!(view.canvas.positions["note-canonical"].x, 12);
+        let saved = serde_json::to_value(view).unwrap();
+        assert!(saved.get("canvas").is_none());
+        assert_eq!(saved["positions"]["note-canonical"]["height"], 180);
     }
 
     #[test]

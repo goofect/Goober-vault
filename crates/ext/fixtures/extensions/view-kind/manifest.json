@@ -1,0 +1,11 @@
+{
+  "manifest_version": 1,
+  "id": "view-kind",
+  "name": "Item",
+  "version": "1",
+  "module": "module.wasm",
+  "capabilities": [],
+  "entrypoints": [
+    { "name": "show_item", "kind": "view", "title": "Show item" }
+  ]
+}
