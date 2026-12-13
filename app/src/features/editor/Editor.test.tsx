@@ -9,6 +9,7 @@ const host = vi.hoisted(() => ({
   liveEdit: vi.fn(async (_k: string, revision: number) => ({ revision, blocks: [] })),
   liveClose: vi.fn(async () => {}),
   noteIdentityId: vi.fn(async () => null),
+  noteSchemaIds: vi.fn(async () => [] as string[]),
   propertyInspector: vi.fn(async () => ({ task_statuses: [{ character: "v", label: "Verified", counts: "complete" }] })),
 }));
 vi.mock("../../host", () => ({ host, errorText: (error: unknown) => String(error) }));
