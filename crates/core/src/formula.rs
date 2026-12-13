@@ -1376,8 +1376,9 @@ impl EvalState<'_> {
                 FormulaValue::Null
             }
             ("/", FormulaValue::Number(a), FormulaValue::Number(b)) => FormulaValue::Number(a / b),
-            ("==", a, b) => FormulaValue::Bool(a == b),
-            ("!=", a, b) => FormulaValue::Bool(a != b),
+            ("==" | "!=", a, b) if std::mem::discriminant(&a) == std::mem::discriminant(&b) => {
+                FormulaValue::Bool((a == b) == (op == "=="))
+            }
             ("<" | "<=" | ">" | ">=", FormulaValue::Number(a), FormulaValue::Number(b)) => {
                 FormulaValue::Bool(compare(op, a.total_cmp(&b)))
             }
@@ -1833,6 +1834,20 @@ mod tests {
         let limited = engine.evaluate("has_child", &data).unwrap();
         assert_eq!(limited.value, FormulaValue::Null);
         assert_eq!(limited.diagnostics[0].code, "scan_limit");
+    }
+
+    #[test]
+    fn equality_between_different_types_is_null_with_a_type_error() {
+        let mut data = FormulaData::default();
+        data.properties
+            .insert("text".into(), FormulaValue::Text("1".into()));
+        for source in ["property(\"text\") == 1", "property(\"text\") != 1"] {
+            let mut engine = FormulaEngine::default();
+            engine.insert("f", source).unwrap();
+            let result = engine.evaluate("f", &data).unwrap();
+            assert_eq!(result.value, FormulaValue::Null, "{source}");
+            assert_eq!(result.diagnostics[0].code, "type_error", "{source}");
+        }
     }
 
     #[test]
