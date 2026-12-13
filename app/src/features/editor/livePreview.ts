@@ -39,7 +39,8 @@ export interface PreviewHooks {
   followLink?(target: string): void;
   openTag?(tag: string): void;
   embed?(target: string): Promise<EmbedContent | null>;
-  /** A path-scoped ancestor chain; every sibling embed receives a fresh Set. */
+  /** The embed chain above this view: a path per whole note, `embedKey` per block or
+   *  section (7.4). Every sibling embed receives a fresh Set. */
   ancestorPaths?(): ReadonlySet<string>;
   /** Mount an editable mirror while its widget is near the viewport. */
   mountMirror?(content: EmbedContent, container: HTMLElement, ancestors: ReadonlySet<string>): Promise<() => void> | (() => void);
@@ -54,6 +55,13 @@ export interface PreviewHooks {
   /** Draws a fenced `view` block read-only from the saved file of `path`, by the source
    *  line where its fence opens, with at most `rowLimit` rows (D99). Returns a disposer. */
   staticViewBlock?(path: string, line: number, body: string, container: HTMLElement, rowLimit: number): () => void;
+}
+
+/** What an embed shows, so a block of an ancestor note is not mistaken for that note. */
+function embedKey({ path, anchor, blockId, headingPath }: EmbedContent): string {
+  const block = anchor ?? blockId;
+  const fragment = block ? `#^${block}` : headingPath ? `#${headingPath}` : "";
+  return path + fragment.toLowerCase();
 }
 
 /** Rows a static mirror's view block shows (D99). */
@@ -313,7 +321,8 @@ class EmbedWidget extends WidgetType {
             body.replaceChildren(staticView);
 
             const ancestors = new Set(hooks.ancestorPaths?.() ?? []);
-            if (ancestors.has(content.path)) {
+            const key = embedKey(content);
+            if (ancestors.has(key)) {
               this.disposeViews?.();
               this.disposeViews = undefined;
               staticView.textContent = "Embed cycle stopped.";
@@ -332,7 +341,7 @@ class EmbedWidget extends WidgetType {
             liveHost.hidden = true;
             body.append(liveHost);
             const nextAncestors = new Set(ancestors);
-            nextAncestors.add(content.path);
+            nextAncestors.add(key);
             let isVisible = false;
             const mount = (visible: boolean) => {
               if (visible === isVisible) return;
