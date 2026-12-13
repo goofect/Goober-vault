@@ -5717,6 +5717,7 @@ where
             }
             if candidates.len() > 10_000 {
                 result.scan_limited = true;
+                result.candidate_count = candidates.len();
                 context.guard.stack.remove(&visit);
                 data.collections
                     .nearest
@@ -6309,7 +6310,17 @@ where
                     }],
                 }
             } else {
-                engine.evaluate_property(formula_id, data)
+                let mut result = engine.evaluate_property(formula_id, data);
+                // A limit names the row and formula that hit it (D134).
+                for diagnostic in &mut result.diagnostics {
+                    if matches!(diagnostic.code.as_str(), "scan_limit" | "formula_depth") {
+                        diagnostic.message = format!(
+                            "{} (formula '{formula_id}' on '{}')",
+                            diagnostic.message, data.entity_id
+                        );
+                    }
+                }
+                result
             };
             results.insert(formula_id.clone(), result);
         }
@@ -7806,11 +7817,11 @@ fn relation_tree_reachable(
 /// Whether a row passes a view's `where`. A filter stopped by the scan limit is an error:
 /// dropping the row would show a partial view as if it were complete.
 fn view_source_verdict(result: &crate::formula::FormulaResult, note: &str) -> Result<bool> {
-    if result.value == FormulaValue::Null
-        && result.diagnostics.iter().any(|d| d.code == "scan_limit")
-    {
+    let limit = result.diagnostics.iter().find(|d| d.code == "scan_limit");
+    if let (FormulaValue::Null, Some(limit)) = (&result.value, limit) {
         return Err(Error::InvalidQuery(format!(
-            "this view's `where` exceeds the 10,000 candidate limit on '{note}', so no rows are shown"
+            "this view's `where` failed on '{note}', so no rows are shown: {}",
+            limit.message
         )));
     }
     Ok(result.value == FormulaValue::Bool(true))
@@ -12906,8 +12917,45 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.contains("10,000") && error.contains("Alpha.md"),
+            error.contains("10,000") && error.contains("10001") && error.contains("Alpha.md"),
             "{error}"
+        );
+    }
+
+    #[test]
+    fn a_row_over_the_scan_limit_names_the_row_and_formula() {
+        let dir = audit_vault(&[
+            (
+                ".notes-app/schemas/fixture.schema.json",
+                r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{
+                  "size":{"type":"number","x-notes":{"formula":"count(structural_children where true)"}}
+                }}"#,
+            ),
+            ("Alpha.md", "body\n"),
+        ]);
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+        let reader = index.reader().unwrap();
+        let file_id = reader
+            .conn
+            .query_row("SELECT id FROM files WHERE path='Alpha.md'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let mut data = FormulaData {
+            entity_id: "Alpha.md".into(),
+            ..FormulaData::default()
+        };
+        data.collections.structural_children = vec![FormulaCandidate::default(); 10_001];
+        let results = reader
+            .evaluate_formulas(file_id, &["size".into()], &data)
+            .unwrap();
+        assert_eq!(results["size"].value, FormulaValue::Null);
+        let message = &results["size"].diagnostics[0].message;
+        assert!(
+            message.contains("10001") && message.ends_with("(formula 'size' on 'Alpha.md')"),
+            "{message}"
         );
     }
 
