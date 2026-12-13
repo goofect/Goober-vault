@@ -340,7 +340,7 @@ fn patch_note(options: PatchOptions) -> Result<(), CliError> {
         PropertyPatchOutcome::Saved { revision } => println!("revision\t{}", revision.hash),
         PropertyPatchOutcome::Conflict { disk } => {
             return Err(CliError::Conflict(format!(
-                "patch conflict: revision or confirmed prior value changed; expected {expected_revision}, current {}",
+                "patch conflict: the patch was not applied; expected revision {expected_revision}, current disk revision {}",
                 disk.hash
             )));
         }

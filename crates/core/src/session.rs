@@ -2784,7 +2784,7 @@ impl VaultSession {
         path: &str,
         target: &crate::metadata::PropertyTarget,
         key: &str,
-    ) -> Result<(Revision, Option<Value>)> {
+    ) -> Result<(Revision, Option<Value>, Option<String>)> {
         let file = self.vault().read_note(path)?;
         let revision = file.revision.clone();
         let source = file
@@ -2798,6 +2798,18 @@ impl VaultSession {
             .catalog
             .identities_or_provisional(&fingerprints)?;
         let metadata = crate::metadata::extract_properties(source, &analysis, &block_ids);
+        let body_tags = analysis
+            .tags
+            .iter()
+            .map(|tag| tag.name.clone())
+            .collect::<Vec<_>>();
+        let schemas = crate::metadata::SchemaRegistry::load(&self.shared.root)?;
+        let resolved = schemas.resolve_with_tags(path, &metadata.properties, &body_tags);
+        let storage = resolved.fields.iter().find_map(|(field_key, field)| {
+            field_key
+                .eq_ignore_ascii_case(key)
+                .then_some(field.storage.clone())
+        });
         let target_block = match target {
             crate::metadata::PropertyTarget::File => None,
             crate::metadata::PropertyTarget::Block(block_id) => {
@@ -2822,7 +2834,7 @@ impl VaultSession {
                 "property '{key}' is duplicated in the requested scope"
             )));
         }
-        Ok((revision, value))
+        Ok((revision, value, storage))
     }
 
     /// Returns the indexed catalog identity for a note without minting one. A note that
@@ -4410,9 +4422,14 @@ impl VaultSession {
         self.writable()?;
         let _writer = self.writer_lock()?;
         let _save = self.shared.save_lock.lock().unwrap();
-        let (disk, existing) = self.direct_property_value(path, &target, key)?;
+        let (disk, existing, storage) = self.direct_property_value(path, &target, key)?;
         if disk.hash != expected_revision {
             return Ok(PropertyPatchOutcome::Conflict { disk });
+        }
+        if storage.as_deref() == Some("app") {
+            return Err(Error::UnsafePatch(format!(
+                "property '{key}' uses app storage and cannot be patched in Markdown"
+            )));
         }
         #[cfg(test)]
         patch_window_test_hook();

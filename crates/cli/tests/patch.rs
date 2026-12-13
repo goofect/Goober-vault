@@ -373,6 +373,47 @@ fn stale_revision_conflicts_exit_two_for_remove_and_task_toggle() {
 }
 
 #[test]
+fn patch_rejects_app_stored_schema_properties_without_changing_markdown() {
+    let temp = TestDirectory::new();
+    let vault_path = temp.path().join("vault");
+    let data_dir = temp.path().join("app-data");
+    fs::create_dir_all(vault_path.join(".notes-app/schemas")).unwrap();
+    fs::write(
+        vault_path.join(".notes-app/schemas/item.schema.json"),
+        r#"{
+          "$id":"item",
+          "x-notes":{"match":[{"property":"kind","equals":"item"}]},
+          "properties":{"state":{"type":"string","x-notes":{"storage":"app"}}}
+        }"#,
+    )
+    .unwrap();
+    let source = "---\nkind: item\n---\nEntry.\n";
+    let note_path = vault_path.join("Alpha.md");
+    fs::write(&note_path, source).unwrap();
+    let revision = Revision::of(source.as_bytes(), None).hash;
+
+    let rejected = invoke_patch_mode(
+        &vault_path,
+        &data_dir,
+        &revision,
+        "file",
+        Some("state"),
+        Some("ready"),
+        None,
+        None,
+    );
+
+    assert_eq!(
+        rejected.status.code(),
+        Some(1),
+        "app-stored properties must not be written into Markdown; stderr: {}",
+        String::from_utf8_lossy(&rejected.stderr)
+    );
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("uses app storage"));
+    assert_eq!(fs::read_to_string(&note_path).unwrap(), source);
+}
+
+#[test]
 fn dirty_desktop_note_conflicts_with_cli_patch_and_close_releases_the_lock() {
     let temp = TestDirectory::new();
     let vault_path = temp.path().join("vault");
@@ -407,6 +448,7 @@ fn dirty_desktop_note_conflicts_with_cli_patch_and_close_releases_the_lock() {
         String::from_utf8_lossy(&conflict.stderr)
     );
     assert!(String::from_utf8_lossy(&conflict.stderr).contains("conflict"));
+    assert!(String::from_utf8_lossy(&conflict.stderr).contains("the patch was not applied"));
     assert_eq!(fs::read_to_string(&note_path).unwrap(), source);
 
     desktop.live_close("desktop:Alpha.md");
