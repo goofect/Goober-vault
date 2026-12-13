@@ -88,6 +88,7 @@ try {
   await exit(child);
   assert.equal(read(calls), '', log());
   assert.equal(state().slices['T:Add one file'].status, 'done', log());
+  assert.match(state().slices['T:Add one file'].reviewNotes, /From the scope reviewer:\nfine/);
 
   // A slice the reviewers never pass waits for the conductor, with the findings kept.
   fs.rmSync(path.join(tmp, 'merged'));

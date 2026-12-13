@@ -49,7 +49,8 @@
     "crates/core/src/formula.rs",
     "crates/core/src/views.rs",
     "docs/audit/w1.md",
-    "app/src/commands.ts"
+    "app/src/commands.ts",
+    "crates/core/src/note.rs"
   ],
   "lanes": {
     "A1": {
@@ -201,7 +202,8 @@
         "app/src/features/extensions/**",
         "app/src-tauri/src/ext*.rs",
         "app/src/commands*",
-        "app/src/features/record/**"
+        "app/src/features/record/**",
+        "crates/core/src/note.rs"
       ],
       "queue": [
         "W4.2 Runtime wrapper (D123, D128)",
@@ -303,7 +305,7 @@
       "correctness",
       "scope"
     ],
-    "rounds": 3
+    "rounds": 2
   },
   "maxChecks": 3
 }
