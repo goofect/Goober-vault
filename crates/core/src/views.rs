@@ -689,6 +689,34 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_views_rules_are_kept_as_written_and_must_be_strings() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join(".notes-app/views");
+        fs::create_dir_all(&directory).unwrap();
+        let view = |id: &str, rules: &str| {
+            fs::write(
+                directory.join(format!("{id}.json")),
+                format!(
+                    r#"{{"id":"{id}","name":"N","kind":"list","source":"notes","rules":{rules}}}"#
+                ),
+            )
+            .unwrap();
+        };
+        view("kept", r#"["beta","alpha","beta"]"#);
+        view("refused", r#"["alpha",1]"#);
+
+        let registry = SavedViewRegistry::load(root.path());
+        let kept = registry.get("kept").unwrap();
+        assert_eq!(kept.rules, ["beta", "alpha", "beta"]);
+        // What a save writes reads back byte for byte.
+        let written = serde_json::to_vec_pretty(kept).unwrap();
+        let again: SavedViewSpec = serde_json::from_slice(&written).unwrap();
+        assert_eq!(serde_json::to_vec_pretty(&again).unwrap(), written);
+        assert!(registry.get("refused").is_none());
+        assert!(!registry.diagnostics.is_empty());
+    }
+
+    #[test]
     fn folder_selectors_reject_traversal_and_platform_separators() {
         for folder in [
             "../Alpha",
