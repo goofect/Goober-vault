@@ -7371,7 +7371,7 @@ where
         self.suggest_links_for_note_filtered(current_note, field, query, limit, &[])
     }
 
-    /// Keeps notes matching the predicate's declared range in ordinary `[[` completion order.
+    /// Filters notes to the predicate's declared range and applies the field's completion ranking.
     pub fn suggest_links_for_note_in_range(
         &self,
         current_note: &str,
@@ -7456,10 +7456,10 @@ where
         } else {
             policy_terms.join(" AND ")
         };
-        let policy_order = if range.is_empty() {
-            format!("CASE WHEN ({policy_match}) THEN 1 ELSE 0 END DESC,")
-        } else {
+        let policy_order = if policy_terms.is_empty() {
             String::new()
+        } else {
+            format!("CASE WHEN ({policy_match}) THEN 1 ELSE 0 END DESC,")
         };
         let range_filter = if range.is_empty() {
             String::new()
@@ -10480,7 +10480,7 @@ mod tests {
     }
 
     #[test]
-    fn range_filtered_link_suggestions_keep_completion_order_before_the_limit() {
+    fn range_filtered_link_suggestions_rank_matching_disambiguation_before_the_limit() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
         fs::write(
@@ -10490,8 +10490,8 @@ mod tests {
               "x-notes":{"match":[{"property":"fixture_class","equals":"current"}]},
               "properties":{
                 "fixture_class":{"type":"string"},
-                "attribute_a":{"type":"string"},
-                "link_field":{"type":"string","x-notes":{"kind":"link","disambiguate_by":["attribute_a"]}}
+                "group":{"type":"string"},
+                "link_field":{"type":"string","x-notes":{"kind":"link","disambiguate_by":["group"]}}
               }
             }"#,
         )
@@ -10501,13 +10501,13 @@ mod tests {
             r#"{
               "$id":"fixture_target",
               "x-notes":{"match":[{"property":"fixture_class","equals":"target"}]},
-              "properties":{"fixture_class":{"type":"string"}}
+              "properties":{"fixture_class":{"type":"string"},"group":{"type":"string"}}
             }"#,
         )
         .unwrap();
         fs::write(
             dir.path().join("Current.md"),
-            "---\nfixture_class: current\nattribute_a: local\n---\n",
+            "---\nfixture_class: current\ngroup: local\n---\n",
         )
         .unwrap();
         fs::create_dir_all(dir.path().join("0")).unwrap();
@@ -10515,17 +10515,17 @@ mod tests {
         fs::create_dir_all(dir.path().join("M")).unwrap();
         fs::write(
             dir.path().join("0/Alpha.md"),
-            "---\nfixture_class: other\nattribute_a: different\n---\n",
+            "---\nfixture_class: other\ngroup: different\n---\n",
         )
         .unwrap();
         fs::write(
             dir.path().join("A/Alpha.md"),
-            "---\nfixture_class: target\nattribute_a: different\n---\n",
+            "---\nfixture_class: target\ngroup: different\n---\n",
         )
         .unwrap();
         fs::write(
-            dir.path().join("M/Alpha Beta.md"),
-            "---\nfixture_class: target\nattribute_a: local\n---\n",
+            dir.path().join("M/Alpha.md"),
+            "---\nfixture_class: target\ngroup: local\n---\n",
         )
         .unwrap();
 
@@ -10539,12 +10539,12 @@ mod tests {
                 .suggest_links_for_note("Current.md", "link_field", "alpha", 1)
                 .unwrap()[0]
                 .path,
-            "M/Alpha Beta.md"
+            "M/Alpha.md"
         );
         let completion = reader.suggest_links("alpha", 10).unwrap();
         assert_eq!(
             completion.iter().filter(|item| item.title == "Alpha").count(),
-            2
+            3
         );
         let completion_order = completion
             .iter()
@@ -10552,10 +10552,10 @@ mod tests {
             .collect::<Vec<_>>();
         let in_range_completion_order = completion
             .into_iter()
-            .filter(|item| item.path == "A/Alpha.md" || item.path == "M/Alpha Beta.md")
+            .filter(|item| item.path == "A/Alpha.md" || item.path == "M/Alpha.md")
             .map(|item| item.path)
             .collect::<Vec<_>>();
-        assert_eq!(in_range_completion_order, ["A/Alpha.md", "M/Alpha Beta.md"]);
+        assert_eq!(in_range_completion_order, ["A/Alpha.md", "M/Alpha.md"]);
         let unfiltered = reader
             .suggest_links_for_note_in_range("Current.md", "link_field", "alpha", 10, &[])
             .unwrap()
@@ -10577,7 +10577,20 @@ mod tests {
                 .iter()
                 .map(|item| item.path.as_str())
                 .collect::<Vec<_>>(),
-            in_range_completion_order
+            ["M/Alpha.md", "A/Alpha.md"]
+        );
+        assert_eq!(
+            reader
+                .suggest_links_for_note_in_range(
+                    "Current.md",
+                    "link_field",
+                    "alpha",
+                    1,
+                    &["fixture_target".into()],
+                )
+                .unwrap()[0]
+                .path,
+            "M/Alpha.md"
         );
     }
 
