@@ -2075,7 +2075,8 @@ mod tests {
         let marker = "`.notes-app/layouts/workbench.json`";
         let start = roadmap.find(marker).expect("Appendix B layout example") + marker.len();
         let example = &roadmap[start..];
-        let fence = example.find("```").expect("code fence") + "```".len();
+        let opening = example.find("```").expect("code fence");
+        let fence = opening + example[opening..].find('\n').expect("code fence header") + 1;
         let end = example[fence..].find("```").expect("end JSON fence") + fence;
         let bytes = example[fence..end].trim().as_bytes();
         let document = parse_layout(bytes, "workbench").unwrap();
