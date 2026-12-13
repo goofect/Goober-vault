@@ -30,7 +30,7 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget } = 
   createEffect(on(() => [vaultKey(), path()] as const, () => setDiagnostics([]), { defer: true }));
 
   return (
-    <section class="record-panel" aria-label="Record panel">
+    <section class="record-panel" aria-label="Record panel" data-note-path={path() ?? undefined}>
       <header class="record-panel-header">
         <h2>Record</h2>
         <For each={paneDiagnosticCounts(diagnostics())}>{(issue) => (

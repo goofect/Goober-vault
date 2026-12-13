@@ -2,6 +2,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const hostMock = vi.hoisted(() => ({ windowZoom: vi.fn() }));
+const registryMock = vi.hoisted(() => ({ editorSessionFor: vi.fn() }));
+vi.mock("./features/editor/registry", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./features/editor/registry")>()),
+  editorSessionFor: registryMock.editorSessionFor,
+}));
 vi.mock("./host", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./host")>()),
   host: hostMock,
@@ -272,6 +277,44 @@ describe("zoom commands", () => {
     uninstall();
     editor.destroy();
     panel.remove();
+  });
+
+  it("reads dirty and schema from the focused note, wherever focus is", () => {
+    setState("keymapFile", {
+      bindings: [{ chord: "mod+k", command: "zoom-in", when: "is_dirty && schema == 'item'" }],
+      diagnostics: [],
+    });
+    setState("vaultKey", "vault");
+    setState("current", "Alpha.md");
+    registryMock.editorSessionFor.mockImplementation((_vault: string, path: string) =>
+      ({ status: () => ({ kind: path === "Alpha.md" ? "dirty" : "clean" }) }));
+    hostMock.windowZoom.mockResolvedValue(110);
+    const uninstall = installKeys();
+    const isMac = navigator.platform.toLowerCase().includes("mac");
+    const note = document.createElement("section");
+    note.dataset.notePath = "Alpha.md";
+    note.dataset.schemaId = "item";
+    const pinned = document.createElement("section");
+    pinned.dataset.notePath = "Beta.md";
+    const inPinned = document.createElement("button");
+    pinned.append(inPinned);
+    const elsewhere = document.createElement("button");
+    document.body.append(note, pinned, elsewhere);
+    const press = (target: Element) => target.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "k", bubbles: true, cancelable: true, metaKey: isMac, ctrlKey: !isMac,
+    }));
+
+    press(inPinned);
+    expect(hostMock.windowZoom).not.toHaveBeenCalled();
+    press(elsewhere);
+    expect(hostMock.windowZoom).toHaveBeenCalledOnce();
+
+    uninstall();
+    note.remove();
+    pinned.remove();
+    elsewhere.remove();
+    registryMock.editorSessionFor.mockReset();
+    setState("vaultKey", null);
   });
 
   it("allows expression bindings while a text input has focus", () => {
