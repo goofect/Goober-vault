@@ -5587,6 +5587,31 @@ mod tests {
     }
 
     #[test]
+    fn property_patch_keeps_invalid_utf8_notes_read_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("item.md");
+        let original = b"---\nowner: Alpha\n---\nEntry. \xff\n";
+        fs::write(&path, original).unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let base = vault.read_note("item.md").unwrap().revision;
+        let local = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(dir.path(), &local.path().join("device.json")).unwrap();
+
+        let result = crate::metadata::patch_property(
+            &vault,
+            &catalog,
+            "item.md",
+            &base,
+            PropertyTarget::File,
+            "owner",
+            PropertyPatch::Set(Value::String("[[Alpha]]".into())),
+        );
+
+        assert!(matches!(result, Err(crate::Error::InvalidEncoding(_))));
+        assert_eq!(fs::read(path).unwrap(), original);
+    }
+
+    #[test]
     #[ignore = "D143 does not decide whether an invalid range suppresses suggestions or falls back to unfiltered completion."]
     fn invalid_predicate_range_does_not_offer_unfiltered_link_suggestions() {
         let dir = tempfile::tempdir().unwrap();
