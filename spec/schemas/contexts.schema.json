@@ -2,11 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://goober-vault.invalid/spec/schemas/contexts.schema.json",
   "title": "Context slice",
-  "description": "A .notes-app/contexts/*.json file (D38, D117). The parser is not built yet; this follows the spec.",
+  "description": "A .notes-app/contexts/*.json file (W5, D127, D117).",
   "type": "object",
   "required": [
     "id",
-    "start",
+    "name",
+    "hops",
+    "include",
     "max_chars",
     "format"
   ],
@@ -15,17 +17,9 @@
       "type": "string",
       "minLength": 1
     },
-    "start": {
-      "type": "object",
-      "required": [
-        "arg"
-      ],
-      "properties": {
-        "arg": {
-          "type": "string",
-          "minLength": 1
-        }
-      }
+    "name": {
+      "type": "string",
+      "minLength": 1
     },
     "hops": {
       "type": "array",
@@ -33,7 +27,7 @@
         "type": "object",
         "required": [
           "predicate",
-          "direction",
+          "dir",
           "depth"
         ],
         "properties": {
@@ -41,11 +35,10 @@
             "type": "string",
             "minLength": 1
           },
-          "direction": {
+          "dir": {
             "enum": [
-              "up",
-              "down",
-              "any"
+              "incoming",
+              "outgoing"
             ]
           },
           "depth": {
@@ -58,11 +51,22 @@
     },
     "include": {
       "type": "object",
+      "required": ["fields", "blocks"],
       "properties": {
         "fields": {
           "type": "array",
           "items": {
-            "type": "string"
+            "oneOf": [
+              { "type": "string", "minLength": 1 },
+              {
+                "type": "object",
+                "required": ["file"],
+                "properties": {
+                  "file": { "enum": ["name", "path", "modified"] }
+                },
+                "additionalProperties": false
+              }
+            ]
           }
         },
         "blocks": {

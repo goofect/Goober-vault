@@ -3898,9 +3898,9 @@ where
                 crate::views::SavedViewField::File { .. } => None,
             })
             .collect::<Vec<_>>();
-        formula_ids.extend(view.sort.iter().filter_map(|sort| match sort {
-            crate::views::SavedViewSort::Field { field, .. } => Some(field.clone()),
-            crate::views::SavedViewSort::File { .. } => None,
+        formula_ids.extend(view.sort.iter().filter_map(|sort| match &sort.field {
+            crate::views::SavedViewField::Property(field) => Some(field.clone()),
+            crate::views::SavedViewField::File { .. } => None,
         }));
         if let Some(group) = view.group_by.as_ref().or(view.column_field.as_ref()) {
             formula_ids.push(group.clone());
@@ -4056,12 +4056,16 @@ where
         };
         let available_fields = self.declared_fields_for_rows(&matches)?;
         let default_sort = [
-            crate::views::SavedViewSort::File {
-                file: crate::views::IntrinsicFileField::Name,
+            crate::views::SavedViewSort {
+                field: crate::views::SavedViewField::File {
+                    file: crate::views::IntrinsicFileField::Name,
+                },
                 dir: crate::views::SavedViewSortDirection::Asc,
             },
-            crate::views::SavedViewSort::File {
-                file: crate::views::IntrinsicFileField::Path,
+            crate::views::SavedViewSort {
+                field: crate::views::SavedViewField::File {
+                    file: crate::views::IntrinsicFileField::Path,
+                },
                 dir: crate::views::SavedViewSortDirection::Asc,
             },
         ];
@@ -7763,21 +7767,18 @@ fn compare_saved_view_rows(
         let target = selector.target();
         let left_value = saved_view_spec_field_value(left, &target);
         let right_value = saved_view_spec_field_value(right, &target);
-        let (ordering, missing_modified) = match selector {
-            crate::views::SavedViewSort::File {
+        let (ordering, missing_modified) = match &selector.field {
+            crate::views::SavedViewField::File {
                 file: crate::views::IntrinsicFileField::Name,
-                ..
             } => (
                 normalized_file_name(&left.note).cmp(&normalized_file_name(&right.note)),
                 false,
             ),
-            crate::views::SavedViewSort::File {
+            crate::views::SavedViewField::File {
                 file: crate::views::IntrinsicFileField::Path,
-                ..
             } => (left.note.cmp(&right.note), false),
-            crate::views::SavedViewSort::File {
+            crate::views::SavedViewField::File {
                 file: crate::views::IntrinsicFileField::Modified,
-                ..
             } => {
                 let ordering = match (left.modified, right.modified) {
                     (None, None) => std::cmp::Ordering::Equal,
@@ -7790,7 +7791,7 @@ fn compare_saved_view_rows(
                     left.modified.is_none() || right.modified.is_none(),
                 )
             }
-            crate::views::SavedViewSort::Field { .. } => (
+            crate::views::SavedViewField::Property(_) => (
                 compare_saved_view_values(left_value.as_ref(), right_value.as_ref()),
                 false,
             ),

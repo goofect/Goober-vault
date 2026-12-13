@@ -140,21 +140,21 @@ describe("view blocks", () => {
     header().click();
     await settle();
     const sorted = load.mock.lastCall![1]!;
-    expect(sorted[0]).toEqual({ file: "name", dir: "asc" });
+    expect(sorted[0]).toEqual({ field: { file: "name" }, dir: "asc" });
     header().click();
     await settle();
-    expect(load.mock.lastCall![1]![0]).toEqual({ file: "name", dir: "desc" });
+    expect(load.mock.lastCall![1]![0]).toEqual({ field: { file: "name" }, dir: "desc" });
     expect(first.container.querySelector('[role="columnheader"]')?.getAttribute("aria-sort")).toBe("descending");
 
     (first.container.querySelector(".view-block-save") as HTMLButtonElement).click();
     await settle();
-    expect(save.mock.lastCall![0]![0]).toEqual({ file: "name", dir: "desc" });
+    expect(save.mock.lastCall![0]![0]).toEqual({ field: { file: "name" }, dir: "desc" });
     expect(first.container.querySelector(".view-block-save-status")?.textContent).toContain("“view”");
     cleanup?.();
 
     // The same block drawn again in this session keeps its sort; another note does not.
     mount(load, { body: "{\"kind\":\"table\"}", path: "Sorted.md" });
-    expect(load.mock.lastCall![1]![0]).toEqual({ file: "name", dir: "desc" });
+    expect(load.mock.lastCall![1]![0]).toEqual({ field: { file: "name" }, dir: "desc" });
     cleanup?.();
     mount(load, { body: "{\"kind\":\"table\"}", path: "Other.md" });
     expect(load.mock.lastCall![1]).toBeNull();

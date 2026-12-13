@@ -1,7 +1,7 @@
 [
   { "key": "Mod-p", "command": "palette.open" },
-  { "key": "Mod-Enter", "command": "task.toggle", "when": "editor_mode == 'live_preview'" },
+  { "key": "Mod-Enter", "command": "task.toggle", "when": "panel:editor" },
   { "key": "Mod-Alt-l", "command": "layout.edit" },
   { "key": "Mod-o", "command": null },
-  { "key": "Mod-Shift-n", "command": "-focus-note", "when": "panel == 'editor'" }
+  { "key": "Mod-Shift-n", "command": "-focus-note", "when": "panel:editor" }
 ]

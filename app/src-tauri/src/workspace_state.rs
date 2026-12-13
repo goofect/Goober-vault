@@ -365,7 +365,7 @@ fn valid_panel_view_state(panel_id: &str, state: &PanelViewState) -> bool {
                 if key.is_empty() || key.len() > 256)
         })
         && !state.sort.iter().any(|sort| {
-            matches!(sort, notes_core::views::SavedViewSort::Field { field, .. }
+            matches!(&sort.field, notes_core::views::SavedViewField::Property(field)
                 if field.is_empty() || field.len() > 256)
         })
 }
@@ -609,8 +609,8 @@ mod tests {
                             },
                             notes_core::views::SavedViewField::Property("status".into()),
                         ],
-                        sort: vec![notes_core::views::SavedViewSort::Field {
-                            field: "status".into(),
+                        sort: vec![notes_core::views::SavedViewSort {
+                            field: notes_core::views::SavedViewField::Property("status".into()),
                             dir: notes_core::views::SavedViewSortDirection::Asc,
                         }],
                     },
