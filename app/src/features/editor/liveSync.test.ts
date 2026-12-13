@@ -3,7 +3,7 @@ import type { LiveParse, SourceEdit } from "../../host/types";
 import { LiveSync, type LiveBackend } from "./liveSync";
 
 const edit = (from: number, insert: string): SourceEdit[] => [{ from, to: from, insert }];
-const parse = (revision: number): LiveParse => ({ revision, blocks: [], view_blocks: [] });
+const parse = (revision: number): LiveParse => ({ revision, blocks: [] });
 
 function backend() {
   const calls: { kind: string; revision: number; batches?: SourceEdit[][]; source?: string }[] = [];

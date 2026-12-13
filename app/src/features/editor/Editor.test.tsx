@@ -9,12 +9,11 @@ import { blockDecorations } from "./blocks";
 import { livePreviewPlugin } from "./livePreview";
 
 const host = vi.hoisted(() => ({
-  liveOpen: vi.fn(async (_k: string, _p: string, revision: number, source = "") => ({
+  liveOpen: vi.fn(async (_k: string, _p: string, revision: number) => ({
     revision,
     blocks: [],
-    view_blocks: [...source.matchAll(/^(?: {0,3})(?:`{3,}|~{3,})[^\S\r\n]*view(?:\s|$)/gm)].map((match) => match.index!),
   })),
-  liveEdit: vi.fn(async (_k: string, revision: number) => ({ revision, blocks: [], view_blocks: [] })),
+  liveEdit: vi.fn(async (_k: string, revision: number) => ({ revision, blocks: [] })),
   liveClose: vi.fn(async () => {}),
   noteIdentityId: vi.fn(async () => null),
   noteSchemaIds: vi.fn(async () => [] as string[]),

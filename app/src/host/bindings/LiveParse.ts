@@ -8,8 +8,4 @@ export type LiveParse = {
 /**
  * The session revision these ranges belong to. Older answers are stale.
  */
-revision: number, blocks: Array<LiveBlock>,
-/**
- * Editor offsets of fenced `view` block lines, in the core's ordinal order.
- */
-view_blocks: Array<number>, };
+revision: number, blocks: Array<LiveBlock>, };

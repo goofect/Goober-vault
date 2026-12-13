@@ -52,9 +52,9 @@ export interface PreviewHooks {
   /** The vault's task status map (D15); the core's fallback until it is known. */
   taskStatuses?(): readonly TaskStatusDefinition[] | undefined;
   /** A property's type from the vault's Obsidian settings (`multitext`, `date`…). */
-  /** Draws a fenced `view` block (6.3) into `container`; `from` follows its widget as edits
-   *  map it. `changed` asks the editor to measure again. Returns a disposer. */
-  viewBlock?(from: () => number, body: string, container: HTMLElement, changed: () => void): () => void;
+  /** Draws a fenced `view` block (6.3) into `container`; `ordinal` counts this editor
+   *  slice's `view` fences from 0. `changed` asks the editor to measure again. */
+  viewBlock?(ordinal: number, body: string, container: HTMLElement, changed: () => void): () => void;
   /** Draws a fenced `view` block read-only from the saved file of `path`, by the source
    *  line where its fence opens, with at most `rowLimit` rows (D99). Returns a disposer. */
   staticViewBlock?(path: string, line: number, body: string, container: HTMLElement, rowLimit: number): () => void;
@@ -850,9 +850,39 @@ export function decorationsNeedFullRebuild(tr: Transaction): boolean {
 
 type FieldDecorationState = { decorations: DecorationSet; pending: Span[]; fullRebuildPending: boolean };
 
+function syntaxChangeSpans(before: SyntaxNode, after: SyntaxNode): Span[] {
+  const changed: Span[] = [];
+  function compare(left: SyntaxNode, right: SyntaxNode, root = false) {
+    if (left.tree && left.tree === right.tree) return;
+    if (left.name !== right.name || left.from !== right.from || (!root && left.to !== right.to)) {
+      changed.push({ from: Math.min(left.from, right.from), to: Math.max(left.to, right.to) });
+      return;
+    }
+    let oldChild = left.firstChild;
+    let newChild = right.firstChild;
+    while (oldChild && newChild) {
+      if (oldChild.name !== newChild.name || oldChild.from !== newChild.from || oldChild.to !== newChild.to) {
+        changed.push({ from: Math.min(oldChild.from, newChild.from), to: Math.max(left.to, right.to) });
+        return;
+      }
+      compare(oldChild, newChild);
+      oldChild = oldChild.nextSibling;
+      newChild = newChild.nextSibling;
+    }
+    if (oldChild || newChild) changed.push({ from: (oldChild ?? newChild)!.from, to: Math.max(left.to, right.to) });
+  }
+  compare(before, after, true);
+  return mergeSpans(changed);
+}
+
 function updateFieldDecorations(value: FieldDecorationState, tr: Transaction, kind: "layout" | "multiline"): FieldDecorationState {
   const mapped = value.decorations.map(tr.changes);
-  const changed = transactionSpans(tr);
+  const startTree = syntaxTree(tr.startState);
+  const nextTree = syntaxTree(tr.state);
+  const parsed = !tr.docChanged && startTree !== nextTree
+    ? syntaxChangeSpans(startTree.topNode, nextTree.topNode)
+    : [];
+  const changed = [...transactionSpans(tr), ...parsed];
   if (composing(tr.state)) {
     const pending = mapSpans(value.pending, tr);
     pending.push(...changed);

@@ -128,14 +128,14 @@ export function Editor(props: EditorProps) {
       taskStatuses,
     }),
     image: (target) => props.image?.(target) ?? Promise.resolve({ problem: target }),
-    viewBlock: (position, body, container, changed) => {
+    viewBlock: (ordinal, body, container, changed) => {
       const owner = session();
       const live = owner?.live;
       if (!owner || !live) {
         container.textContent = "This view is shown once the note's editor session is ready.";
         return () => {};
       }
-      return mountLiveViewBlock(container, { body, path: () => owner.path(), live, from: () => 0, position, changed });
+      return mountLiveViewBlock(container, { body, ordinal, path: () => owner.path(), live, from: () => 0, changed });
     },
     staticViewBlock: mountStaticViewBlock,
     suggest: props.suggest ? {

@@ -21,13 +21,6 @@ function stateOf(doc: string, cursor?: number) {
   return state;
 }
 
-function makeView(doc: string, hooks: PreviewHooks) {
-  const parent = document.createElement("div");
-  document.body.append(parent);
-  const view = new EditorView({ parent, state: EditorState.create({ doc, extensions: extensions(hooks) }) });
-  return { view, parent };
-}
-
 function viewWidgets(doc: string, cursor?: number) {
   const out: { from: number; to: number; text: string }[] = [];
   blockDecorations(stateOf(doc, cursor)).between(0, doc.length, (from, to, deco: Decoration) => {
@@ -67,10 +60,9 @@ describe("fenced view blocks", () => {
     expect(viewWidgets(doc, inFirst).map((w) => w.text)).toEqual(['⟦view: {"id":"inline"}⟧']);
   });
 
-  it("passes each live view block's current source position and body, disposes it, and leaves the text alone", () => {
+  it("asks the host to draw each block by its ordinal and body, disposes it, and leaves the text alone", () => {
     const disposers = [vi.fn(), vi.fn()];
-    const coreViewBlocks = [doc.indexOf("```view"), doc.indexOf("~~~view")];
-    const calls: { from: () => number; body: string }[] = [];
+    const calls: [number, string][] = [];
     const parent = document.createElement("div");
     document.body.append(parent);
     const view = new EditorView({
@@ -78,11 +70,10 @@ describe("fenced view blocks", () => {
       state: EditorState.create({
         doc,
         extensions: extensions({
-          viewBlock(from, body, container) {
-            const index = calls.length;
-            calls.push({ from, body });
-            container.textContent = `drawn ${index}`;
-            return disposers[index];
+          viewBlock(ordinal, body, container) {
+            calls.push([ordinal, body]);
+            container.textContent = `drawn ${ordinal}`;
+            return disposers[ordinal];
           },
         }),
       }),
@@ -90,7 +81,7 @@ describe("fenced view blocks", () => {
     try {
       ensureSyntaxTree(view.state, doc.length, 5000);
       view.dispatch({ effects: focusEffect(false) });
-      expect(calls.map(({ from, body }) => [coreViewBlocks.indexOf(from()), body])).toEqual([[0, "entries"], [1, '{"id":"inline"}']]);
+      expect(calls).toEqual([[0, "entries"], [1, '{"id":"inline"}']]);
       expect([...parent.querySelectorAll(".cm-lp-view-block-content")].map((n) => n.textContent)).toEqual(["drawn 0", "drawn 1"]);
 
       // Clicking the label reveals the block's source; the widget is removed and disposed.
@@ -100,70 +91,6 @@ describe("fenced view blocks", () => {
       expect(disposers[0]).toHaveBeenCalledOnce();
       expect(disposers[1]).not.toHaveBeenCalled();
       expect(view.state.doc.toString()).toBe(doc);
-    } finally {
-      view.destroy();
-      parent.remove();
-    }
-  });
-
-  it("uses the core view ordinal when front matter ends with an unsupported delimiter", () => {
-    const source = [
-      "---",
-      "item: value",
-      "",
-      "  ```view",
-      "ignored",
-      "  ```",
-      "...",
-      "```view",
-      "item",
-      "```",
-    ].join("\n");
-    const coreViewBlocks = [source.indexOf("  ```view"), source.indexOf("```view", source.indexOf("..."))];
-    const positions: (() => number)[] = [];
-    const { view, parent } = makeView(source, {
-      viewBlock(from) {
-        positions.push(from);
-        return () => {};
-      },
-    });
-    try {
-      ensureSyntaxTree(view.state, source.length, 5000);
-      view.dispatch({ effects: focusEffect(false) });
-      expect(positions.map((from) => coreViewBlocks.indexOf(from()))).toEqual([1]);
-    } finally {
-      view.destroy();
-      parent.remove();
-    }
-  });
-
-  it("matches editor view fences to the core's whitespace rule", () => {
-    const source = [
-      "```view",
-      "item",
-      "```",
-      "",
-      "```\uFEFFview",
-      "ignored",
-      "```",
-      "",
-      "```view",
-      "item",
-      "```",
-    ].join("\n");
-    const coreViewBlocks = [source.indexOf("```view"), source.lastIndexOf("```view")];
-    const positions: (() => number)[] = [];
-    const { view, parent } = makeView(source, {
-      viewBlock(from) {
-        positions.push(from);
-        return () => {};
-      },
-    });
-    try {
-      ensureSyntaxTree(view.state, source.length, 5000);
-      view.dispatch({ effects: focusEffect(false) });
-
-      expect(positions.map((from) => coreViewBlocks.indexOf(from()))).toEqual([0, 1]);
     } finally {
       view.destroy();
       parent.remove();

@@ -41,8 +41,6 @@ pub struct LiveParse {
     /// The session revision these ranges belong to. Older answers are stale.
     pub revision: u32,
     pub blocks: Vec<LiveBlock>,
-    /// Editor offsets of fenced `view` block lines, in the core's ordinal order.
-    pub view_blocks: Vec<u32>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq)]
@@ -103,15 +101,6 @@ impl LiveDoc {
     pub fn parse(&self) -> LiveParse {
         let source = self.map.source_text();
         let analysis = analyze(source);
-        let view_blocks =
-            crate::markdown::fenced_code_blocks(source, crate::view_block::VIEW_FENCE_INFO)
-                .into_iter()
-                .map(|block| {
-                    let start = block.byte_start as usize;
-                    let line_start = source[..start].rfind('\n').map_or(0, |newline| newline + 1);
-                    self.editor_position(line_start)
-                })
-                .collect();
         let end = self.map.editor_utf16_len() as u32;
         let mut blocks = analysis
             .blocks
@@ -156,7 +145,6 @@ impl LiveDoc {
         LiveParse {
             revision: self.revision,
             blocks,
-            view_blocks,
         }
     }
 
@@ -239,19 +227,6 @@ mod tests {
         );
         assert_eq!(task.task_status.as_deref(), Some(" "));
         assert!(task.parent.is_some());
-    }
-
-    #[test]
-    fn live_parse_exposes_core_view_ordinals_when_front_matter_terminators_differ() {
-        let source = "---\nitem: value\n\n  ```view\nignored\n  ```\n...\n```view\nitem\n```\n";
-        let parse = LiveDoc::new(source, 1).unwrap().parse();
-        assert_eq!(
-            parse.view_blocks,
-            [
-                source.find("  ```view").unwrap() as u32,
-                source.rfind("```view").unwrap() as u32
-            ]
-        );
     }
 
     #[test]

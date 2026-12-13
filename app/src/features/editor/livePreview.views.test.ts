@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { cursorCharRight } from "@codemirror/commands";
-import { codeFolding, ensureSyntaxTree, foldCode, foldedRanges } from "@codemirror/language";
+import { codeFolding, ensureSyntaxTree, foldCode, foldedRanges, forceParsing, syntaxTreeAvailable } from "@codemirror/language";
 import { ChangeSet, Compartment, EditorSelection, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, type ViewUpdate } from "@codemirror/view";
 import { describe, expect, it, vi } from "vitest";
@@ -62,6 +62,54 @@ function expectInlineDecorationsRebuilt(
 }
 
 describe("live preview views", () => {
+  it("rebuilds state-backed decorations when parsing advances without edits", () => {
+    const source = [...Array.from({ length: 600 }, (_, index) => `entry ${index.toString().padStart(4, "0")}`), "", "---"].join("\n");
+    const parent = document.createElement("div");
+    const markdownSupport = markdown({ base: markdownLanguage, extensions: obsidianMarkdown });
+    const originalStartParse = markdownSupport.language.parser.startParse.bind(markdownSupport.language.parser);
+    let partialParsing = true;
+    let parseStarts = 0;
+    const parser = vi.spyOn(markdownSupport.language.parser, "startParse").mockImplementation((input, fragments, ranges) => {
+      const parse = originalStartParse(input, fragments, ranges);
+      if (partialParsing && parseStarts++ > 0) parse.stopAt(3000);
+      return parse;
+    });
+    const now = vi.spyOn(Date, "now");
+    let time = 0;
+    let view: EditorView | undefined;
+    try {
+      now.mockImplementation(() => (time += 6000));
+      const state = EditorState.create({
+        doc: source,
+        extensions: [markdownSupport, previewHooks.of({}), livePreview(), blockPreview()],
+      });
+      partialParsing = false;
+      now.mockRestore();
+      expect(parseStarts).toBeGreaterThan(1);
+      expect(syntaxTreeAvailable(state, source.length)).toBe(false);
+      view = new EditorView({ parent, state });
+      const hasHorizontalRuleWidget = () => view!.state.facet(EditorView.decorations).some((value) => {
+        const set = typeof value === "function" ? value(view!) : value;
+        let found = false;
+        const from = source.lastIndexOf("---");
+        set.between(from, source.length, (a, b, decoration) => {
+          if (a === from && b === source.length && decoration.spec.widget) found = true;
+        });
+        return found;
+      });
+      expect(hasHorizontalRuleWidget()).toBe(false);
+
+      expect(forceParsing(view, source.length, 500)).toBe(true);
+      expect(syntaxTreeAvailable(view.state, source.length)).toBe(true);
+      expect(hasHorizontalRuleWidget()).toBe(true);
+    } finally {
+      now.mockRestore();
+      parser.mockRestore();
+      view?.destroy();
+      parent.remove();
+    }
+  });
+
   it("keeps line decorations steady during composition, then applies the pending selection", async () => {
     const source = "**bold**\nplain";
     const { view, parent } = makeView(source);
