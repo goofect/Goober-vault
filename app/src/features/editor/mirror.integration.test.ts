@@ -11,7 +11,8 @@ const liveHost = vi.hoisted(() => ({
 }));
 const liveDocuments = vi.hoisted(() => new Map<string, { path: string; source: string }>());
 vi.mock("../../host", () => ({ host: liveHost }));
-vi.mock("./splitCheck", () => ({ singleBlockChangeFilter: () => [] }));
+const acceptsSliceText = vi.hoisted(() => vi.fn((_text: string, _listItem?: boolean) => true));
+vi.mock("./splitCheck", async (importOriginal) => ({ ...await importOriginal<typeof import("./splitCheck")>(), acceptsSliceText }));
 
 import type { EditorBackend } from "./contract";
 import { noteEditorExtensions } from "./extensions";
@@ -306,6 +307,7 @@ describe("mounted live mirrors", () => {
       type(view.state.doc.length, "d");
 
       expect(view.state.doc.toString()).toBe("abentry ^edgecd");
+      expect(acceptsSliceText).toHaveBeenLastCalledWith("abentry ^edgecd", true); // the mock parses every block as a list item
       expect(lease.session.text).toBe("before\n\nabentry ^edgecd\n\nafter\n");
     } finally {
       lease.release();

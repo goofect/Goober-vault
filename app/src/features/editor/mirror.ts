@@ -9,7 +9,7 @@ import { EditorSession, fromSession, sessionChange, type EditorBuffer } from "./
 import { LiveSync, type LiveBackend } from "./liveSync";
 import { host } from "../../host";
 import type { LiveParse, SourceEdit } from "../../host/types";
-import { singleBlockChangeFilter } from "./splitCheck";
+import { acceptsSliceText, singleBlockChangeFilter } from "./splitCheck";
 import { mountLiveViewBlock, mountStaticViewBlock } from "./viewBlocks";
 import type { Sanitize } from "./sanitize";
 
@@ -90,6 +90,8 @@ class SliceBuffer implements EditorBuffer {
   to: number;
   sourceLength: number;
   valid = true;
+  /** A list item or task slice may not gain a sibling (7.3). */
+  listItem = false;
 
   constructor(
     private readonly session: EditorSession,
@@ -161,6 +163,7 @@ class SliceBuffer implements EditorBuffer {
       return;
     }
     this.onMissing(false);
+    this.listItem = parse.blocks.some((block) => block.from === range.from && block.kind === "list_item");
     this.from = range.from;
     this.to = range.to;
     this.sourceLength = this.session.text.length;
@@ -297,7 +300,7 @@ export async function mountLiveMirror(options: MirrorOptions): Promise<() => voi
             ancestors,
           }),
         }),
-        ...(content.anchor ? [singleBlockChangeFilter(undefined, () => { if (splitMessage) splitMessage.hidden = false; })] : []),
+        ...(content.anchor ? [singleBlockChangeFilter((text) => acceptsSliceText(text, buffer.listItem), () => { if (splitMessage) splitMessage.hidden = false; })] : []),
       ],
     });
     view = new EditorView({ parent: container, state });
