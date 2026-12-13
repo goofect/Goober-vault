@@ -88,14 +88,12 @@
         "docs/audit/stage-3.md"
       ],
       "queue": [
-        "W1: query tables: confirm stable keyboard focus and ARIA row semantics at 10,000 rows and fix any gap (virtualization and focus by entity ID are already on main)",
         "W1: boards, group headers, aggregates and view-declared renderers (the pinned column and cell navigation are already on main)",
         "W1: Problems list panel with text and severity cues (record-panel indicators already exist)",
         "Stage 3 UI: query, table and conflict screens (D73)",
         "Stage 3: saved-view writebacks through revision-checked patches (D30; finish the partial row in docs/audit/stage-3.md)",
         "Stage 3: on_connect drag-to-connect from the drag origin with two-step replacement (D56, D63)",
-        "Stage 3: non-blocking schema shapes and transition controls with guard and required-input data (D33, D74, D95)",
-        "W3: list, table and tree rows render matching typed style tokens through the shared token mapping"
+        "Stage 3: non-blocking schema shapes and transition controls with guard and required-input data (D33, D74, D95)"
       ]
     },
     "B": {
@@ -113,7 +111,6 @@
         "app/src-tauri/src/ipc*.rs"
       ],
       "queue": [
-        "W5.1 read-only typed queries over the read-only connection",
         "W5.2 local IPC and the app-running delegation path",
         "W5.3 app-closed path with the per-vault lock",
         "W5.4 safe single-note edits",
@@ -137,31 +134,19 @@
       ]
     },
     "C": {
-      "about": "W2b themes and shell, then W3 morphing",
+      "about": "W2a theme loader, scopes and the Live Preview probe, then W2b native materials",
       "owns": [
         "app/src/features/theme*/**",
         "crates/core/src/theme*.rs",
         "app/src-tauri/src/shell*.rs",
-        "app/src/features/morph*/**",
-        "crates/core/src/morph*.rs",
-        "docs/spikes/w2b*.md"
+        "docs/spikes/w2b*.md",
+        "docs/spikes/w2a*.md"
       ],
       "queue": [
-        "W2b.1 token file loader with validation and contrast checking (D24)",
-        "W2b.2 palette synthesis",
-        "W2b.3 pane roots, scope generation and the transclusion boundary",
-        "W2b.4 no-@scope fallback compiler",
-        "W2b.5 theme bindings (D113)",
-        "W2b.6 theme studio",
-        "W2b platform spike for accent, titlebar and Snap Layouts APIs; report only",
-        "W2b.8 translucency as token defaults with opaque fallbacks (D115)",
-        "W3.5 morph bindings (D114) and the first morph kind",
-        "W3.6 morph editing through the shared session",
-        "W3.7 show-source toggle and the unknown-kind fallback",
-        {
-          "slice": "W2b.7 native shell adapters behind the platform trait",
-          "waitFor": "native shell APIs"
-        }
+        "W2a: theme loader for .notes-app/themes/*.tokens.json with validation and the 4.5:1 contrast check (D24), and bindings.json with the device-local active_theme override (D113); the @layer cascade and base tokens are already on main",
+        "W2a: @scope isolation for view blocks, canvas cards and extension widgets, with the [data-scope-id] fallback where @scope is missing (D102)",
+        "W2a: Live Preview probe: switching themes and moving the cursor change no line height (D23, D102, D107); build on docs/spikes/editor-styling.md and finish what it leaves",
+        "W2b: native window materials on chrome surfaces behind opt-in tokens, with the opaque editor backing, the contrast check and the reduced-transparency fallback (D115)"
       ]
     },
     "D": {
@@ -203,7 +188,7 @@
         },
         "W6.3 selection and navigation to canonical notes and blocks",
         "W6.4 level-of-detail thresholds as tokens",
-        "W6.5 W3 typed style tokens on graph nodes (needs W3.4 merged)",
+        "W6.5 W3 typed rule styles on graph and canvas nodes (app/src/features/rules/canvasStyle.ts already maps rules to node styles)",
         "W6.6 floating editor on a session",
         "W6.7 whiteboard canvas and its storage format",
         "W6.8 WebGPU with the WebGL fallback"
