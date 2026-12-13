@@ -97,4 +97,48 @@
     --dv-drag-over-border: 2px solid var(--accent);
   }
   .workspace-theme .dv-sash[role="separator"]:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+  .query-table-row,
+  .query-list-option,
+  .query-tree-item,
+  .view-block-static-list li,
+  .view-block-static-table tbody tr {
+    background-color: var(--note-surface, transparent);
+    color: var(--note-ink, inherit);
+    border-inline-start: 2px solid var(--note-border, var(--note-accent, transparent));
+    opacity: var(--note-opacity, 1);
+    text-decoration-line: var(--note-strikethrough, none);
+  }
+  .query-table-row::after,
+  .query-list-option::after,
+  .query-tree-item::after,
+  .view-block-static-list li::after,
+  .view-block-static-table tbody tr::after {
+    content: var(--note-badge-text, none);
+    position: absolute;
+    inset-block-start: var(--space);
+    inset-inline-end: var(--space);
+  }
+}
+
+@layer editor {
+/* Rule values arrive only as the fixed custom-property set from W3 descriptors. */
+.editor .cm-line[style*="--note-surface"],
+.editor .cm-line[style*="--note-accent"] {
+  background-color: var(--note-surface, transparent);
+}
+.editor .cm-line[style*="--note-ink"] { color: var(--note-ink); }
+.editor .cm-line[style*="--note-border"],
+.editor .cm-line[style*="--note-accent"] { border-inline-start: 2px solid var(--note-border, var(--note-accent, transparent)); }
+.editor .cm-line[style*="--note-opacity"] { opacity: var(--note-opacity); }
+.editor .cm-line[style*="--note-strikethrough"] { text-decoration-line: var(--note-strikethrough); }
+.editor-rule-diagnostics { @apply px-6 py-2 border-b border-line bg-bg-raised text-fg; }
+.editor-rule-diagnostics ul { @apply m-0 p-0 flex flex-col gap-1 list-none; }
+.editor-rule-diagnostics li { @apply flex flex-wrap items-baseline gap-2; }
+.editor-rule-diagnostic-severity { @apply text-label font-semibold; }
+.editor-rule-diagnostics [data-severity="warning"] .editor-rule-diagnostic-severity {
+  text-decoration-line: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 2px;
+}
+.editor-rule-diagnostics [data-severity="info"] .editor-rule-diagnostic-severity { @apply border-b border-line; }
 }
