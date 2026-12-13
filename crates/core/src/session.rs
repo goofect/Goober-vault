@@ -5415,6 +5415,74 @@ mod tests {
     }
 
     #[test]
+    fn cross_store_property_conflict_waits_for_an_explicit_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/item.schema.json"),
+            r#"{"$id":"item_schema","x-notes":{"match":[{"folder":"**"}]},
+              "properties":{"status":{"type":"string","x-notes":{"storage":"app"}}}}"#,
+        )
+        .unwrap();
+        let original = "---\nstatus: markdown_choice\n---\nEntry.\n";
+        fs::write(dir.path().join("item.md"), original).unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        session
+            .set_app_property("item.md", "status", Value::String("app_choice".into()), &[])
+            .unwrap();
+        session.wait_for_index_barrier().unwrap();
+
+        let inspector = session
+            .property_inspector("item.md", None, None, "2026-12-13")
+            .unwrap();
+        let status = inspector
+            .properties
+            .iter()
+            .find(|property| property.key == "status")
+            .unwrap();
+        assert_eq!(status.value, None);
+        assert!(status.conflicted);
+        assert!(
+            status
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "storage_conflict")
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("item.md")).unwrap(),
+            original
+        );
+        assert_eq!(
+            session.app_property("item.md", "status").unwrap().value,
+            Some(Value::String("app_choice".into()))
+        );
+
+        let base = session.vault().read_note("item.md").unwrap().revision;
+        assert!(matches!(
+            session.save_note("item.md", "Entry.\n", &base).unwrap(),
+            SaveOutcome::Saved { .. }
+        ));
+        session.wait_for_index_barrier().unwrap();
+
+        let inspector = session
+            .property_inspector("item.md", None, None, "2026-12-13")
+            .unwrap();
+        let status = inspector
+            .properties
+            .iter()
+            .find(|property| property.key == "status")
+            .unwrap();
+        assert_eq!(status.value, Some(Value::String("app_choice".into())));
+        assert!(!status.conflicted);
+        assert!(
+            !status
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "storage_conflict")
+        );
+    }
+
+    #[test]
     fn rule_compile_errors_are_reported_once_on_the_rule_file_with_a_line() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join(".notes-app/rules")).unwrap();
