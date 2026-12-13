@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 use notes_core::keymap::KeymapFile;
 use serde_json::{Map, Value, json};
 
+mod runtime;
+pub use runtime::ExtensionRuntime;
+
 const MANIFEST_KEYS: &[&str] = &[
     "manifest_version",
     "id",
@@ -622,12 +625,16 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
     use std::fs;
     use std::path::{Path, PathBuf};
+    use std::sync::Arc;
 
     use serde::Deserialize;
     use serde_json::Value;
     use tempfile::tempdir;
 
-    use super::{ExtensionDiagnostic, Limits, load_manifest};
+    use super::{
+        Capability, Entrypoint, EntrypointKind, ExtensionDiagnostic, ExtensionManifest,
+        ExtensionRuntime, Limits, load_manifest,
+    };
     use serde_json::json;
 
     #[derive(Deserialize)]
@@ -768,6 +775,47 @@ mod tests {
         load_manifest(extension_dir)
     }
 
+    fn runtime_manifest(limits: Option<Limits>) -> ExtensionManifest {
+        ExtensionManifest {
+            manifest_version: 1,
+            id: "item".into(),
+            name: "Item".into(),
+            version: "1".into(),
+            module: "module.wasm".into(),
+            capabilities: vec![Capability::RegisterCommand],
+            entrypoints: vec![Entrypoint {
+                name: "run_item".into(),
+                kind: EntrypointKind::Command,
+                title: "Run item".into(),
+                export: "run_item".into(),
+                category: None,
+                when: None,
+                accepts: None,
+                produces: None,
+            }],
+            limits,
+        }
+    }
+
+    fn runtime_cleanup_module(trap_body: &str) -> Vec<u8> {
+        wat::parse_str(format!(
+            r#"(module
+                (memory (export "memory") 1)
+                (func (export "alloc") (param i32) (result i32) (i32.const 0))
+                (func (export "run_item") (param $ptr i32) (param $len i32) (result i64)
+                    (if (i32.eq (local.get $len) (i32.const 2))
+                        (then
+                            (if (i32.eq (memory.grow (i32.const 1)) (i32.const -1))
+                                (then unreachable))
+                            (if (i32.ne (memory.size) (i32.const 2))
+                                (then unreachable))
+                            (return (i64.const 0))))
+                    {trap_body}
+                    (i64.const 0)))"#
+        ))
+        .expect("compile store cleanup module")
+    }
+
     #[test]
     fn fixture_catalog_covers_manifest_cases_and_reports_the_expected_code() {
         let catalog = catalog();
@@ -844,6 +892,547 @@ mod tests {
                 "{case} is missing or has the wrong expectation"
             );
         }
+    }
+
+    #[test]
+    fn runtime_catalog_cases_report_their_expected_diagnostics() {
+        let catalog = catalog()
+            .into_iter()
+            .map(|fixture| (fixture.case, fixture.expect))
+            .collect::<BTreeMap<_, _>>();
+
+        for case in [
+            "wasi-import",
+            "unknown-import",
+            "missing-export",
+            "memory-above-cap",
+        ] {
+            let (_temp, extension_dir) = copy_case_to_temp(case);
+            let manifest = load_manifest(&extension_dir).expect("runtime fixture manifest");
+            let wasm = fs::read(extension_dir.join(&manifest.module)).expect("read fixture module");
+            let diagnostic = match ExtensionRuntime::new(&manifest, &wasm) {
+                Ok(_) => panic!("{case} unexpectedly loaded"),
+                Err(diagnostic) => diagnostic,
+            };
+            assert_eq!(diagnostic.code, catalog[case], "{case}");
+        }
+
+        let (_temp, extension_dir) = copy_case_to_temp("runaway-loop");
+        let manifest = load_manifest(&extension_dir).expect("runaway fixture manifest");
+        let wasm = fs::read(extension_dir.join(&manifest.module)).expect("read fixture module");
+        let runtime = ExtensionRuntime::new_with_test_fuel(&manifest, &wasm, 1_000)
+            .expect("load runaway module");
+        let diagnostic = runtime.invoke("run_item", b"{}").unwrap_err();
+        assert_eq!(diagnostic.code, catalog["runaway-loop"]);
+    }
+
+    #[test]
+    fn runtime_invocation_uses_abi_v1_and_a_fresh_store_for_each_call() {
+        let wasm = wat::parse_str(
+            r#"(module
+                (memory (export "memory") 1)
+                (data (i32.const 16) "{\"ok\":true}")
+                (func (export "alloc") (param i32) (result i32) (i32.const 0))
+                (func (export "run_item") (param i32 i32) (result i64)
+                    (i64.const 68719476747)))"#,
+        )
+        .expect("compile ABI result module");
+        let runtime =
+            ExtensionRuntime::new(&runtime_manifest(None), &wasm).expect("load ABI result module");
+        assert_eq!(
+            runtime.invoke("run_item", br#"{"payload":true}"#).unwrap(),
+            br#"{"ok":true}"#
+        );
+        assert_eq!(
+            runtime.invoke("run_item", b"{}").unwrap(),
+            br#"{"ok":true}"#
+        );
+
+        let wasm = wat::parse_str(
+            r#"(module
+                (memory (export "memory") 1)
+                (func (export "alloc") (param i32) (result i32) (i32.const 0))
+                (func (export "run_item") (param i32 i32) (result i64)
+                    (if (i32.eq (memory.grow (i32.const 1)) (i32.const -1))
+                        (then unreachable))
+                    (if (i32.ne (memory.size) (i32.const 2))
+                        (then unreachable))
+                    (i64.const 0)))"#,
+        )
+        .expect("compile memory growth module");
+        let runtime = ExtensionRuntime::new(
+            &runtime_manifest(Some(Limits {
+                memory_mib: Some(2),
+                fuel: None,
+                timeout_ms: None,
+            })),
+            &wasm,
+        )
+        .expect("load memory growth module");
+        for _ in 0..1_000 {
+            assert_eq!(runtime.invoke("run_item", b"{}").unwrap(), b"{}");
+        }
+    }
+
+    #[test]
+    fn runtime_limits_initial_and_grown_tables() {
+        let table_limit = 1_048_576 / std::mem::size_of::<usize>();
+        let initial_table = wat::parse_str(format!(
+            r#"(module
+                (memory (export "memory") 1)
+                (table {} funcref)
+                (func (export "alloc") (param i32) (result i32) (i32.const 0))
+                (func (export "run_item") (param i32 i32) (result i64) (i64.const 0)))"#,
+            table_limit + 1
+        ))
+        .expect("compile initial table module");
+        let runtime = ExtensionRuntime::new(
+            &runtime_manifest(Some(Limits {
+                memory_mib: Some(1),
+                fuel: None,
+                timeout_ms: None,
+            })),
+            &initial_table,
+        )
+        .expect("load initial table module");
+        assert!(runtime.invoke("run_item", b"{}").is_err());
+
+        let grow_table = wat::parse_str(format!(
+            r#"(module
+                (memory (export "memory") 1)
+                (table 1 {} funcref)
+                (func (export "alloc") (param i32) (result i32) (i32.const 0))
+                (func (export "run_item") (param i32 i32) (result i64)
+                    (if (i32.eq
+                            (table.grow 0 (ref.null func) (i32.const {}))
+                            (i32.const -1))
+                        (then unreachable))
+                    (i64.const 0)))"#,
+            table_limit + 1,
+            table_limit
+        ))
+        .expect("compile table growth module");
+        let runtime = ExtensionRuntime::new(
+            &runtime_manifest(Some(Limits {
+                memory_mib: Some(1),
+                fuel: None,
+                timeout_ms: None,
+            })),
+            &grow_table,
+        )
+        .expect("load table growth module");
+        assert!(runtime.invoke("run_item", b"{}").is_err());
+    }
+
+    #[test]
+    fn runtime_drops_stores_after_fuel_memory_and_timeout_traps() {
+        let cases = [
+            (
+                "fuel",
+                "(drop (memory.grow (i32.const 1))) (loop $forever (br $forever))",
+                Limits {
+                    memory_mib: Some(1),
+                    fuel: Some(1_000),
+                    timeout_ms: Some(250),
+                },
+                "extension.fuel",
+                None,
+            ),
+            (
+                "memory",
+                "(drop (memory.grow (i32.const 1))) (drop (memory.grow (i32.const 16)))",
+                Limits {
+                    memory_mib: Some(1),
+                    fuel: None,
+                    timeout_ms: Some(250),
+                },
+                "extension.memory",
+                None,
+            ),
+            (
+                "timeout",
+                "(drop (memory.grow (i32.const 1))) (loop $forever (br $forever))",
+                Limits {
+                    memory_mib: Some(1),
+                    fuel: None,
+                    timeout_ms: Some(1),
+                },
+                "extension.timeout",
+                Some(u64::MAX),
+            ),
+        ];
+
+        for (case, trap_body, limits, expected, test_fuel) in cases {
+            let manifest = runtime_manifest(Some(limits));
+            let wasm = runtime_cleanup_module(trap_body);
+            let runtime = match test_fuel {
+                Some(fuel) => ExtensionRuntime::new_with_test_fuel(&manifest, &wasm, fuel),
+                None => ExtensionRuntime::new(&manifest, &wasm),
+            }
+            .unwrap_or_else(|_| panic!("load {case} cleanup module"));
+            assert_eq!(
+                runtime
+                    .invoke("run_item", br#"{"trap":true}"#)
+                    .unwrap_err()
+                    .code,
+                expected,
+                "{case} trap"
+            );
+            assert_eq!(
+                runtime.invoke("run_item", b"{}").unwrap(),
+                b"{}",
+                "{case} store cleanup"
+            );
+        }
+    }
+
+    #[test]
+    fn runtime_bounds_bulk_memory_work_with_fuel() {
+        let wasm = wat::parse_str(
+            r#"(module
+                (memory (export "memory") 1)
+                (func (export "alloc") (param i32) (result i32) (i32.const 0))
+                (func (export "run_item") (param i32 i32) (result i64)
+                    (memory.fill (i32.const 0) (i32.const 0) (i32.const 65536))
+                    (i64.const 0)))"#,
+        )
+        .expect("compile bulk memory module");
+        let runtime = ExtensionRuntime::new(
+            &runtime_manifest(Some(Limits {
+                memory_mib: Some(1),
+                fuel: Some(1_000),
+                timeout_ms: Some(250),
+            })),
+            &wasm,
+        )
+        .expect("load bulk memory module");
+
+        assert_eq!(
+            runtime.invoke("run_item", b"{}").unwrap_err().code,
+            "extension.fuel"
+        );
+    }
+
+    #[test]
+    fn runtime_round_trips_crlf_and_unicode_payloads_when_calls_race() {
+        let wasm = wat::parse_str(
+            r#"(module
+                (memory (export "memory") 1)
+                (func (export "alloc") (param i32) (result i32) (i32.const 0))
+                (func (export "run_item") (param $ptr i32) (param $len i32) (result i64)
+                    (i64.or
+                        (i64.shl (i64.extend_i32_u (local.get $ptr)) (i64.const 32))
+                        (i64.extend_i32_u (local.get $len)))))"#,
+        )
+        .expect("compile echo module");
+        let runtime = Arc::new(
+            ExtensionRuntime::new(&runtime_manifest(None), &wasm).expect("load echo module"),
+        );
+        let payloads = [
+            "{\r\n  \"text\": \"café 🌱\"\r\n}".as_bytes().to_vec(),
+            "{\"text\":\"東京\"}".as_bytes().to_vec(),
+        ];
+        let calls = payloads
+            .iter()
+            .cloned()
+            .map(|payload| {
+                let runtime = Arc::clone(&runtime);
+                std::thread::spawn(move || runtime.invoke("run_item", &payload).unwrap())
+            })
+            .collect::<Vec<_>>();
+
+        for (call, expected) in calls.into_iter().zip(payloads) {
+            assert_eq!(call.join().unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn runtime_checks_empty_and_size_limited_payloads() {
+        let wasm = wat::parse_str(
+            r#"(module
+                (memory (export "memory") 17)
+                (func (export "alloc") (param i32) (result i32) (i32.const 0))
+                (func (export "run_item") (param i32 i32) (result i64) (i64.const 0)))"#,
+        )
+        .expect("compile empty result module");
+        let runtime = ExtensionRuntime::new(
+            &runtime_manifest(Some(Limits {
+                memory_mib: Some(2),
+                fuel: None,
+                timeout_ms: None,
+            })),
+            &wasm,
+        )
+        .expect("load empty result module");
+
+        assert!(runtime.invoke("run_item", b"").is_err());
+        assert!(runtime.invoke("run_item", b"\xef\xbb\xbf{}").is_err());
+
+        let mut at_limit = b"{}".to_vec();
+        at_limit.resize(1_048_576, b' ');
+        assert_eq!(runtime.invoke("run_item", &at_limit).unwrap(), b"{}");
+
+        let mut over_limit = b"{}".to_vec();
+        over_limit.resize(1_048_577, b' ');
+        assert_eq!(
+            runtime.invoke("run_item", &over_limit).unwrap_err().code,
+            "extension.bad_result"
+        );
+    }
+
+    #[test]
+    fn runtime_rejects_invalid_and_out_of_bounds_results() {
+        for (source, case) in [
+            (
+                r#"(module
+                    (memory (export "memory") 1)
+                    (func (export "alloc") (param i32) (result i32) (i32.const 0))
+                    (func (export "run_item") (param i32 i32) (result i64)
+                        (i64.const 281474976710657)))"#,
+                "out-of-bounds result pointer",
+            ),
+            (
+                r#"(module
+                    (memory (export "memory") 1)
+                    (data (i32.const 0) "\ff")
+                    (func (export "alloc") (param i32) (result i32) (i32.const 0))
+                    (func (export "run_item") (param i32 i32) (result i64) (i64.const 1)))"#,
+                "non-JSON result bytes",
+            ),
+        ] {
+            let wasm = wat::parse_str(source).expect("compile malformed result module");
+            let runtime = ExtensionRuntime::new(&runtime_manifest(None), &wasm)
+                .expect("load malformed result module");
+            assert_eq!(
+                runtime.invoke("run_item", b"{}").unwrap_err().code,
+                "extension.bad_result",
+                "{case}"
+            );
+        }
+    }
+
+    #[test]
+    fn runtime_reports_memory_growth_limit_breaches() {
+        let wasm = wat::parse_str(
+            r#"(module
+                (memory (export "memory") 1)
+                (func (export "alloc") (param i32) (result i32) (i32.const 0))
+                (func (export "run_item") (param i32 i32) (result i64)
+                    (drop (memory.grow (i32.const 16)))
+                    (i64.const 0)))"#,
+        )
+        .expect("compile memory growth module");
+        let runtime = ExtensionRuntime::new(
+            &runtime_manifest(Some(Limits {
+                memory_mib: Some(1),
+                fuel: None,
+                timeout_ms: None,
+            })),
+            &wasm,
+        )
+        .expect("load memory growth module");
+
+        let diagnostic = runtime.invoke("run_item", b"{}").unwrap_err();
+        assert_eq!(
+            diagnostic.code, "extension.memory",
+            "{}",
+            diagnostic.message
+        );
+    }
+
+    #[test]
+    fn runtime_preserves_a_modules_declared_memory_maximum() {
+        let wasm = wat::parse_str(
+            r#"(module
+                (memory (export "memory") 1 1)
+                (func (export "alloc") (param i32) (result i32) (i32.const 0))
+                (func (export "run_item") (param i32 i32) (result i64)
+                    (drop (memory.grow (i32.const 1)))
+                    (i64.const 0)))"#,
+        )
+        .expect("compile module with a fixed memory maximum");
+        let runtime = ExtensionRuntime::new(&runtime_manifest(None), &wasm)
+            .expect("load fixed-memory module");
+
+        assert_eq!(runtime.invoke("run_item", b"{}").unwrap(), b"{}");
+    }
+
+    #[test]
+    fn runtime_maps_other_guest_traps_to_the_trap_diagnostic() {
+        let wasm = wat::parse_str(
+            r#"(module
+                (memory (export "memory") 1)
+                (func (export "alloc") (param i32) (result i32) (i32.const 0))
+                (func (export "run_item") (param i32 i32) (result i64) unreachable))"#,
+        )
+        .expect("compile trapping module");
+        let runtime =
+            ExtensionRuntime::new(&runtime_manifest(None), &wasm).expect("load trapping module");
+
+        assert_eq!(
+            runtime.invoke("run_item", b"{}").unwrap_err().code,
+            "extension.trap"
+        );
+    }
+
+    #[test]
+    fn runtime_watchdog_interrupts_a_module_at_its_lowered_timeout() {
+        let wasm = wat::parse_str(
+            r#"(module
+                (memory (export "memory") 1)
+                (func (export "alloc") (param i32) (result i32) (i32.const 0))
+                (func (export "run_item") (param i32 i32) (result i64)
+                    (loop $forever (br $forever))
+                    (i64.const 0)))"#,
+        )
+        .expect("compile slow module");
+        let runtime = ExtensionRuntime::new_with_test_fuel(
+            &runtime_manifest(Some(Limits {
+                memory_mib: None,
+                fuel: None,
+                timeout_ms: Some(1),
+            })),
+            &wasm,
+            u64::MAX,
+        )
+        .expect("load slow module");
+        assert_eq!(
+            runtime.invoke("run_item", b"{}").unwrap_err().code,
+            "extension.timeout"
+        );
+    }
+
+    #[test]
+    fn runtime_watchdog_covers_guest_allocation() {
+        let wasm = wat::parse_str(
+            r#"(module
+                (memory (export "memory") 1)
+                (func (export "alloc") (param $len i32) (result i32)
+                    (if (i32.eq (local.get $len) (i32.const 2))
+                        (then (loop $forever (br $forever))))
+                    (i32.const 0))
+                (func (export "run_item") (param i32 i32) (result i64)
+                    (i64.const 0)))"#,
+        )
+        .expect("compile module with a runaway allocator");
+        let runtime = ExtensionRuntime::new_with_test_fuel(
+            &runtime_manifest(Some(Limits {
+                memory_mib: None,
+                fuel: None,
+                timeout_ms: Some(10),
+            })),
+            &wasm,
+            u64::MAX,
+        )
+        .expect("load module with a runaway allocator");
+
+        assert_eq!(
+            runtime.invoke("run_item", b"{}").unwrap_err().code,
+            "extension.timeout"
+        );
+        assert_eq!(runtime.invoke("run_item", b"null").unwrap(), b"{}");
+    }
+
+    #[test]
+    fn runtime_rejects_exports_and_host_imports_with_wrong_signatures() {
+        let diagnostic = match ExtensionRuntime::new(&runtime_manifest(None), b"not wasm") {
+            Ok(_) => panic!("invalid WebAssembly loaded"),
+            Err(diagnostic) => diagnostic,
+        };
+        assert_eq!(diagnostic.code, "extension.bad_module");
+
+        for (wasm, expected) in [
+            (
+                r#"(module
+                    (memory (export "memory") 1)
+                    (func (export "alloc") (param i32) (result i64) (i64.const 0))
+                    (func (export "run_item") (param i32 i32) (result i64) (i64.const 0)))"#,
+                "alloc signature",
+            ),
+            (
+                r#"(module
+                    (memory (export "memory") 1)
+                    (func (export "alloc") (param i32) (result i32) (i32.const 0))
+                    (func (export "run_item") (param i32) (result i64) (i64.const 0)))"#,
+                "entrypoint signature",
+            ),
+            (
+                r#"(module
+                    (import "notes_host" "request" (func (param i32) (result i64)))
+                    (memory (export "memory") 1)
+                    (func (export "alloc") (param i32) (result i32) (i32.const 0))
+                    (func (export "run_item") (param i32 i32) (result i64) (i64.const 0)))"#,
+                "host request signature",
+            ),
+        ] {
+            let wasm = wat::parse_str(wasm).expect("compile invalid ABI module");
+            let diagnostic = match ExtensionRuntime::new(&runtime_manifest(None), &wasm) {
+                Ok(_) => panic!("module with wrong {expected} loaded"),
+                Err(diagnostic) => diagnostic,
+            };
+            assert_eq!(diagnostic.code, "extension.bad_module", "{expected}");
+        }
+    }
+
+    #[test]
+    fn runtime_limits_payload_and_result_sizes_and_stubs_host_requests() {
+        let empty_result = wat::parse_str(
+            r#"(module
+                (memory (export "memory") 1)
+                (func (export "alloc") (param i32) (result i32) (i32.const 0))
+                (func (export "run_item") (param i32 i32) (result i64) (i64.const 0)))"#,
+        )
+        .expect("compile empty result module");
+        let runtime = ExtensionRuntime::new(&runtime_manifest(None), &empty_result)
+            .expect("load empty result module");
+        assert_eq!(runtime.invoke("run_item", b"{}").unwrap(), b"{}");
+        assert_eq!(
+            runtime
+                .invoke("run_item", &vec![b' '; 1_048_577])
+                .unwrap_err()
+                .code,
+            "extension.bad_result"
+        );
+
+        let oversized_result = wat::parse_str(
+            r#"(module
+                (memory (export "memory") 17)
+                (func (export "alloc") (param i32) (result i32) (i32.const 0))
+                (func (export "run_item") (param i32 i32) (result i64)
+                    (i64.const 1048577)))"#,
+        )
+        .expect("compile oversized result module");
+        let runtime = ExtensionRuntime::new(
+            &runtime_manifest(Some(Limits {
+                memory_mib: Some(2),
+                fuel: None,
+                timeout_ms: None,
+            })),
+            &oversized_result,
+        )
+        .expect("load oversized result module");
+        assert_eq!(
+            runtime.invoke("run_item", b"{}").unwrap_err().code,
+            "extension.bad_result"
+        );
+
+        let host_request = wat::parse_str(
+            r#"(module
+                (import "notes_host" "request" (func $request (param i32 i32) (result i64)))
+                (memory (export "memory") 1)
+                (func (export "alloc") (param i32) (result i32) (i32.const 32))
+                (func (export "run_item") (param i32 i32) (result i64)
+                    (call $request (i32.const 0) (i32.const 2))))"#,
+        )
+        .expect("compile host request module");
+        let runtime = ExtensionRuntime::new(&runtime_manifest(None), &host_request)
+            .expect("load host request module");
+        let response = runtime
+            .invoke("run_item", b"{}")
+            .expect("host error response");
+        let response: Value = serde_json::from_slice(&response).expect("valid host response JSON");
+        assert!(response.get("error").is_some());
+        assert_eq!(response["error"]["code"], "extension.bad_request");
     }
 
     #[test]
