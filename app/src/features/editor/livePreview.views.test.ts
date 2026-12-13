@@ -147,6 +147,46 @@ describe("live preview views", () => {
     }
   });
 
+  it("keeps decorations between disjoint edits in one transaction", () => {
+    const source = [
+      "```view",
+      "first",
+      "```",
+      "",
+      "```view",
+      "middle",
+      "```",
+      "",
+      "```view",
+      "last",
+      "```",
+    ].join("\n");
+    const { view, parent } = makeView(source);
+    const widgetFor = (body: string) => {
+      const from = view.state.doc.toString().indexOf(body);
+      let widget: unknown;
+      blockDecorations(view.state).between(from, from + body.length, (_from, _to, deco) => {
+        if (deco.spec.widget) widget = deco.spec.widget;
+      });
+      return widget;
+    };
+    try {
+      ensureSyntaxTree(view.state, source.length, 5000);
+      const before = widgetFor("middle");
+      expect(before).toBeDefined();
+
+      view.dispatch({ changes: [
+        { from: source.indexOf("first"), to: source.indexOf("first") + 5, insert: "entry" },
+        { from: source.indexOf("last"), to: source.indexOf("last") + 4, insert: "item" },
+      ] });
+
+      expect(widgetFor("middle")).toBe(before);
+    } finally {
+      view.destroy();
+      parent.remove();
+    }
+  });
+
   it("builds inline decorations through the viewport margin", () => {
     const source = [...Array.from({ length: 40 }, (_, index) => `line ${index}`), "**entry**"].join("\n");
     const from = source.indexOf("**entry**");
