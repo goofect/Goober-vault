@@ -7438,15 +7438,17 @@ where
         self.suggest_links_for_note_filtered(current_note, Some(field), query, limit, &[])
     }
 
-    /// Filters notes to a declared range while preserving ordinary `[[` completion order.
+    /// Filters a link field's candidates to its declared range, ranked by the field's
+    /// `disambiguate_by` policy when it has one.
     pub fn suggest_links_in_range(
         &self,
         current_note: &str,
+        field: &str,
         query: &str,
         limit: usize,
         range: &[String],
     ) -> Result<Vec<LinkSuggestion>> {
-        self.suggest_links_for_note_filtered(current_note, None, query, limit, range)
+        self.suggest_links_for_note_filtered(current_note, Some(field), query, limit, range)
     }
 
     fn suggest_links_for_note_filtered(
@@ -8165,7 +8167,7 @@ mod tests {
             index
                 .reader()
                 .unwrap()
-                .suggest_links_in_range("A.md", "", 10, &[])
+                .suggest_links_in_range("A.md", "none", "", 10, &[])
                 .unwrap()[0]
                 .path,
             "A.md"
@@ -11821,14 +11823,14 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(in_range_completion_order, ["A/Alpha.md", "M/Alpha.md"]);
         let unfiltered = reader
-            .suggest_links_in_range("Current.md", "alpha", 10, &[])
+            .suggest_links_in_range("Current.md", "none", "alpha", 10, &[])
             .unwrap()
             .into_iter()
             .map(|item| item.path)
             .collect::<Vec<_>>();
         assert_eq!(unfiltered, ["0/Alpha.md", "A/Alpha.md", "M/Alpha.md"]);
         let in_range = reader
-            .suggest_links_in_range("Current.md", "alpha", 2, &["fixture_target".into()])
+            .suggest_links_in_range("Current.md", "none", "alpha", 2, &["fixture_target".into()])
             .unwrap();
         assert_eq!(
             in_range
@@ -11839,10 +11841,30 @@ mod tests {
         );
         assert_eq!(
             reader
-                .suggest_links_in_range("Current.md", "alpha", 1, &["fixture_target".into()])
+                .suggest_links_in_range(
+                    "Current.md",
+                    "none",
+                    "alpha",
+                    1,
+                    &["fixture_target".into()]
+                )
                 .unwrap()[0]
                 .path,
             "A/Alpha.md"
+        );
+        assert_eq!(
+            reader
+                .suggest_links_in_range(
+                    "Current.md",
+                    "link_field",
+                    "alpha",
+                    1,
+                    &["fixture_target".into()]
+                )
+                .unwrap()[0]
+                .path,
+            "M/Alpha.md",
+            "the field's policy ranks within the range"
         );
     }
 
