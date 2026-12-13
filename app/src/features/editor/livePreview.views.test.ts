@@ -171,6 +171,21 @@ describe("live preview views", () => {
     }
   });
 
+  it("builds inline decorations when text is inserted into an empty document", () => {
+    const { view, parent } = makeView("");
+    try {
+      expect(inlineDecorations(view)).toEqual([]);
+
+      view.dispatch({ changes: { from: 0, insert: "**item**" } });
+
+      expect(inlineDecorations(view).some(({ from, to }) => from === 0 && to === 2)).toBe(true);
+      expect(inlineDecorations(view).some(({ from, to }) => from === 6 && to === 8)).toBe(true);
+    } finally {
+      view.destroy();
+      parent.remove();
+    }
+  });
+
   it("keeps decorations between disjoint edits in one transaction", () => {
     const source = [
       "```view",

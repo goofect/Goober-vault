@@ -5,7 +5,7 @@ import { EditorSelection, EditorState, Text } from "@codemirror/state";
 import type { Decoration, DecorationSet } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
 import { blockDecorations, blockPreview } from "./blocks";
-import { changedLineSpans, focusEffect, focusedField, type PreviewHooks, previewHooks, previewOf } from "./livePreview";
+import { buildDecorations, changedLineSpans, focusEffect, focusedField, replaceRanges, type PreviewHooks, previewHooks, previewOf } from "./livePreview";
 import { obsidianMarkdown } from "./markdownSyntax";
 import { readFrontMatter } from "./properties";
 
@@ -99,6 +99,34 @@ describe("live preview", () => {
 
     const transaction = state.update({ changes: { from: 0, insert: "😀" } });
     expect(changedLineSpans([transaction])).toContainEqual({ from: 0, to: 2 });
+  });
+
+  it("keeps far inline decorations when replacing only the mapped changed span", () => {
+    const doc = ["**entry**", ...Array.from({ length: 80 }, (_, index) => `line ${index}`), "**group**"].join("\n\n");
+    const state = stateOf(doc);
+    const before = previewOf(state, []);
+    const far = doc.lastIndexOf("**group**");
+    let beforeFar: Decoration | undefined;
+    before.between(far, far + 2, (from, _to, decoration) => {
+      if (from === far) beforeFar = decoration;
+    });
+    expect(beforeFar).toBeDefined();
+
+    const from = doc.indexOf("entry");
+    const transaction = state.update({ changes: { from, to: from + 5, insert: "topic" } });
+    const spans = changedLineSpans([transaction]);
+    const after = replaceRanges(
+      before.map(transaction.changes),
+      buildDecorations(transaction.state, [], spans),
+      spans,
+      transaction.state.doc.length,
+    );
+    let afterFar: Decoration | undefined;
+    after.between(far, far + 2, (at, _to, decoration) => {
+      if (at === far) afterFar = decoration;
+    });
+
+    expect(afterFar).toBe(beforeFar);
   });
 
   it("shows a heading's marks only while the cursor is in the heading", () => {
