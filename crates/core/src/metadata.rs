@@ -414,6 +414,72 @@ fn split_key_value(line: &str, delimiter: &str) -> Option<(String, usize, usize)
     Some((key.to_string(), start, value_end))
 }
 
+/// A top-level front matter `key:` line. Unlike `key::` lines, YAML allows quoted keys
+/// and punctuation; a key left unread here could be added a second time.
+fn split_yaml_key(line: &str) -> Option<(String, usize, usize)> {
+    let first = line.chars().next()?;
+    let (key, colon) = if matches!(first, '"' | '\'') {
+        let mut chars = line.char_indices().skip(1).peekable();
+        let close = loop {
+            let (i, c) = chars.next()?;
+            if c == '\\' && first == '"' {
+                chars.next();
+            } else if c == first {
+                // `''` is an escaped quote inside a single quoted key.
+                if first == '\'' && chars.peek().is_some_and(|&(_, next)| next == first) {
+                    chars.next();
+                } else {
+                    break i;
+                }
+            }
+        };
+        let colon = close + 1 + line[close + 1..].find(|c: char| !c.is_whitespace())?;
+        if !line[colon..].starts_with(':') {
+            return None;
+        }
+        let docs = YamlLoader::load_from_str(&line[..=close]).ok()?;
+        (docs.first()?.as_str()?.to_string(), colon)
+    } else {
+        if "[]{},#&*!|>%@`".contains(first)
+            || ["-", "?", ":"].contains(&line.split_whitespace().next()?)
+        {
+            return None;
+        }
+        let Some(colon) = line
+            .match_indices(':')
+            .map(|(i, _)| i)
+            .find(|&i| line[i + 1..].chars().next().is_none_or(char::is_whitespace))
+        else {
+            return split_key_value(line, ":");
+        };
+        let key = line[..colon].trim();
+        if key.contains(" #") {
+            return None;
+        }
+        (key.to_string(), colon)
+    };
+    let value = &line[colon + 1..];
+    let start = line.len() - value.trim_start().len();
+    Some((key, start, yaml_value_end(line, start)))
+}
+
+/// Bytes taken by indentation and a `- `, `* `, `+ ` or `1. ` list marker; 0 without one.
+fn list_marker_len(line: &str) -> usize {
+    let rest = line.trim_start();
+    let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let marker = match rest[digits..].chars().next() {
+        Some('.' | ')') if digits > 0 => digits + 1,
+        Some('-' | '*' | '+') if digits == 0 => 1,
+        _ => return 0,
+    };
+    let after = &rest[marker..];
+    if after.starts_with([' ', '\t']) {
+        line.len() - after.trim_start().len()
+    } else {
+        0
+    }
+}
+
 fn yaml_value_end(line: &str, start: usize) -> usize {
     let bytes = line.as_bytes();
     let mut quote = None;
@@ -478,7 +544,7 @@ pub fn extract_properties(source: &str, analysis: &Analysis, block_ids: &[String
             if line.starts_with(char::is_whitespace) || line.trim_start().starts_with('#') {
                 continue;
             }
-            let Some((key, value_start, value_end)) = split_key_value(line, ":") else {
+            let Some((key, value_start, value_end)) = split_yaml_key(line) else {
                 continue;
             };
             if value_start < key.len() + 1 {
@@ -532,15 +598,17 @@ pub fn extract_properties(source: &str, analysis: &Analysis, block_ids: &[String
 
     let mut line_property_offsets = Vec::new();
     let mut scopes = HashMap::<String, Vec<usize>>::new();
-    for &(line_start, line_end, after) in &lines {
+    for (line_index, &(line_start, line_end, after)) in lines.iter().enumerate() {
         if frontmatter.is_some_and(|(_, end)| line_start < end) {
             continue;
         }
         let line = &source[line_start..line_end];
-        let Some((key, value_start, value_end)) = split_key_value(line, "::") else {
+        let marker = list_marker_len(line);
+        let Some((key, value_start, value_end)) = split_key_value(&line[marker..], "::") else {
             continue;
         };
-        let block = block_for_offset(analysis, line_start);
+        let (value_start, value_end) = (marker + value_start, marker + value_end);
+        let block = block_for_offset(analysis, line_start + marker);
         if block.is_some_and(|b| b.kind == "code") {
             continue;
         }
@@ -576,9 +644,23 @@ pub fn extract_properties(source: &str, analysis: &Analysis, block_ids: &[String
                 start: (line_start + value_start) as u32,
                 end: (line_start + value_end) as u32,
             }),
-            remove_span: ByteSpan {
-                start: line_start as u32,
-                end: after.max(line_end) as u32,
+            remove_span: {
+                // Nested lines hang from the bullet, so it stays when the property goes.
+                let indent = |text: &str| text.len() - text.trim_start().len();
+                let nests = marker > 0
+                    && lines.get(line_index + 1).is_some_and(|&(start, end, _)| {
+                        let next = &source[start..end];
+                        !next.trim().is_empty() && indent(next) > indent(line)
+                    });
+                let (start, end) = if nests {
+                    (line_start + marker, line_end)
+                } else {
+                    (line_start, after.max(line_end))
+                };
+                ByteSpan {
+                    start: start as u32,
+                    end: end as u32,
+                }
             },
             conflicted: false,
         });
@@ -4305,13 +4387,15 @@ fn patch_source(
                     if let Some((_, fm_end)) = frontmatter_bounds(source, &lines) {
                         let newline = newline_for(&offsets);
                         let insert = fm_end;
-                        let text = format!("{key}: {serialized}{newline}");
+                        let text = format!("{}: {serialized}{newline}", yaml_string(key));
                         replace_source_span(&offsets, insert..insert, &text)
                     } else {
                         let bom = usize::from(source.starts_with('\u{feff}')) * 3;
                         let newline = newline_for(&offsets);
-                        let prefix =
-                            format!("---{newline}{key}: {serialized}{newline}---{newline}");
+                        let prefix = format!(
+                            "---{newline}{}: {serialized}{newline}---{newline}",
+                            yaml_string(key)
+                        );
                         replace_source_span(&offsets, bom..bom, &prefix)
                     }
                 }
@@ -4931,6 +5015,50 @@ mod tests {
             assert_eq!(metadata.properties[0].value, Value::String(value.into()));
             let span = metadata.properties[0].value_span.as_ref().unwrap();
             assert_eq!(&source[span.start as usize..span.end as usize], value);
+        }
+    }
+
+    #[test]
+    fn list_marker_is_not_part_of_a_line_property_key() {
+        let source = "- due:: x\n  - owner:: y\n1. group:: z\n";
+        let analysis = analyze(source);
+        let ids = (0..analysis.blocks.len())
+            .map(|i| format!("b{i}"))
+            .collect::<Vec<_>>();
+        let metadata = extract_properties(source, &analysis, &ids);
+        let keys = metadata
+            .properties
+            .iter()
+            .map(|p| p.key.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(keys, ["due", "owner", "group"]);
+        let blocks = metadata
+            .properties
+            .iter()
+            .map(|p| analysis.blocks[p.block_ordinal.unwrap() as usize].line_start)
+            .collect::<Vec<_>>();
+        assert_eq!(blocks, [1, 2, 3], "each item owns its own line");
+
+        // Removing a property keeps the bullet that nested items hang from.
+        let target = PropertyTarget::Block(metadata.properties[0].block_id.clone().unwrap());
+        let patch = PropertyPatch::Remove;
+        let output = patch_source(source, &analysis, &ids, &metadata, &target, "due", &patch);
+        assert_eq!(output.unwrap(), "- \n  - owner:: y\n1. group:: z\n");
+    }
+
+    #[test]
+    fn quoted_and_punctuated_front_matter_keys_are_visible() {
+        let source = "---\n\"my key\": a\n'it''s': b\na.b: c\n---\n";
+        let metadata = extract_properties(source, &analyze(source), &[]);
+        let keys = metadata
+            .properties
+            .iter()
+            .map(|p| p.key.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(keys, ["my key", "it's", "a.b"]);
+        for key in keys {
+            let add = PropertyPatch::Add(Value::String("z".into()));
+            assert!(patched(source, key, add).is_err(), "{key} would be duplicated");
         }
     }
 
