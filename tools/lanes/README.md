@@ -18,6 +18,10 @@ Safeguards: each lane may change only the files it owns plus the shared lists in
 
 With `council` in lanes.json, several agents work on each slice. After the builder commits, a tester (once per slice) tries to break the slice with new tests and fixes what it finds, then the reviewers (`prompts/council-<name>.md`) read the change side by side without write access. The builder fixes what they reject, for up to `rounds` review rounds; a slice still rejected waits for you, with the findings in `_state.json`. A `fix:` reply is recorded on the slice, and every later builder and reviewer of it reads it as binding. Anything but a final `VERDICT: PASS` line counts as a rejection. The council multiplies the cost of a slice; delete the `council` line to run builders alone.
 
+With `"check": true` in `council`, the full check runs before each review round. A failure goes back to the builder with the check output (up to `checkFixes` times, default 1) before any reviewer is paid to read the change, and the reviewers are told the check passes. When merging main changes nothing, the check is not run a second time before the pull request.
+
+An agent that sends no output for `stallMinutes` is stopped; its work stays in the worktree for the next try. Every agent run appends a line to `../gv-lanes/_logs/trace.jsonl` (lane, role, minutes, cost, exit code, verdict); `node tools/lanes/run.mjs --trace` sums it per role.
+
 A slice's commits survive a failed check, a rejection, a timeout or a harness restart: the next run carries on from them, and an open pull request is picked up where it was. Only a merge conflict, or a `_retry` note without `fix:`, starts the slice over from main.
 
 Test the harness with stand-in `codex` and `gh` programs: `node tools/lanes/test.mjs`.
