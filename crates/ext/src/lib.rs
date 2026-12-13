@@ -120,7 +120,8 @@ pub fn load_manifest(extension_dir: &Path) -> Result<ExtensionManifest, Extensio
     }
     let bytes = fs::read(&manifest_path)
         .map_err(|error| manifest_invalid(format!("Could not read manifest.json: {error}")))?;
-    let value: Value = serde_json::from_slice(&bytes)
+    let json_bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+    let value: Value = serde_json::from_slice(json_bytes)
         .map_err(|error| manifest_invalid(format!("Manifest JSON is invalid: {error}")))?;
     let object = value
         .as_object()
@@ -192,11 +193,15 @@ fn parse_manifest_object(object: &Map<String, Value>) -> Result<RawManifest, Ext
 
     let id = required_string(object, "id")?;
     if !matches_pattern(&id, Pattern::ExtensionId) {
-        return Err(manifest_invalid("id does not match the extension ID pattern.".into()));
+        return Err(manifest_invalid(
+            "id does not match the extension ID pattern.".into(),
+        ));
     }
     let name = required_string(object, "name")?;
     if !length_is_valid(&name, 1, 80) {
-        return Err(manifest_invalid("name must contain 1 to 80 characters.".into()));
+        return Err(manifest_invalid(
+            "name must contain 1 to 80 characters.".into(),
+        ));
     }
     let version = required_string(object, "version")?;
     let module = required_string(object, "module")?;
@@ -348,9 +353,7 @@ fn parse_capability(name: &str) -> Result<Capability, ExtensionDiagnostic> {
     }
 }
 
-fn parse_entrypoint_kind(
-    entrypoint: RawEntrypoint,
-) -> Result<Entrypoint, ExtensionDiagnostic> {
+fn parse_entrypoint_kind(entrypoint: RawEntrypoint) -> Result<Entrypoint, ExtensionDiagnostic> {
     let kind = match entrypoint.kind.as_str() {
         "command" => EntrypointKind::Command,
         "importer" => EntrypointKind::Importer,
@@ -358,7 +361,10 @@ fn parse_entrypoint_kind(
         _ => {
             return Err(diagnostic(
                 "extension.unsupported_kind",
-                format!("Entrypoint '{}' has unsupported kind '{}'.", entrypoint.name, entrypoint.kind),
+                format!(
+                    "Entrypoint '{}' has unsupported kind '{}'.",
+                    entrypoint.name, entrypoint.kind
+                ),
             ));
         }
     };
@@ -374,10 +380,7 @@ fn parse_entrypoint_kind(
     })
 }
 
-fn validate_module_path(
-    extension_dir: &Path,
-    module: &str,
-) -> Result<(), ExtensionDiagnostic> {
+fn validate_module_path(extension_dir: &Path, module: &str) -> Result<(), ExtensionDiagnostic> {
     let components = module_components(module).ok_or_else(bad_module_path)?;
     let root_metadata = fs::symlink_metadata(extension_dir).map_err(|_| bad_module_path())?;
     if root_metadata.file_type().is_symlink() || !root_metadata.is_dir() {
@@ -435,10 +438,7 @@ fn required_array<'a>(
         .ok_or_else(|| manifest_invalid(format!("{key} must be an array.")))
 }
 
-fn required_string(
-    object: &Map<String, Value>,
-    key: &str,
-) -> Result<String, ExtensionDiagnostic> {
+fn required_string(object: &Map<String, Value>, key: &str) -> Result<String, ExtensionDiagnostic> {
     object
         .get(key)
         .and_then(Value::as_str)
@@ -472,7 +472,9 @@ fn optional_extensions(
         .as_array()
         .ok_or_else(|| manifest_invalid(format!("{key} must be an array of strings.")))?;
     if values.is_empty() {
-        return Err(manifest_invalid(format!("{key} must contain at least one extension.")));
+        return Err(manifest_invalid(format!(
+            "{key} must contain at least one extension."
+        )));
     }
     values
         .iter()
@@ -541,14 +543,10 @@ fn matches_pattern(value: &str, pattern: Pattern) -> bool {
         && chars.count() <= 47
         && value.chars().skip(1).all(|character| match pattern {
             Pattern::ExtensionId => {
-                character.is_ascii_lowercase()
-                    || character.is_ascii_digit()
-                    || character == '-'
+                character.is_ascii_lowercase() || character.is_ascii_digit() || character == '-'
             }
             Pattern::EntrypointName => {
-                character.is_ascii_lowercase()
-                    || character.is_ascii_digit()
-                    || character == '_'
+                character.is_ascii_lowercase() || character.is_ascii_digit() || character == '_'
             }
         })
 }
@@ -692,11 +690,22 @@ mod tests {
             .iter()
             .map(|fixture| fixture.case.clone())
             .collect::<BTreeSet<_>>();
-        assert_eq!(fixture_dirs, catalog_case_names, "catalog and case folders differ");
+        assert_eq!(
+            fixture_dirs, catalog_case_names,
+            "catalog and case folders differ"
+        );
 
         for fixture in catalog {
-            assert!(!fixture.note.trim().is_empty(), "{} has no note", fixture.case);
-            assert!(!fixture.note.contains('\n'), "{} note is not one line", fixture.case);
+            assert!(
+                !fixture.note.trim().is_empty(),
+                "{} has no note",
+                fixture.case
+            );
+            assert!(
+                !fixture.note.contains('\n'),
+                "{} note is not one line",
+                fixture.case
+            );
             let (_temp, extension_dir) = copy_case_to_temp(&fixture.case);
             match load_manifest(&extension_dir) {
                 Ok(_) => assert_eq!(fixture.expect, "ok", "{}: {}", fixture.case, fixture.note),
@@ -731,6 +740,81 @@ mod tests {
 
         let diagnostic = load_manifest(&extension_dir).unwrap_err();
         assert_eq!(diagnostic.code, "extension.bad_module_path");
+    }
+
+    #[test]
+    fn missing_empty_and_invalid_utf8_manifests_are_diagnostics() {
+        let temp = tempdir().expect("create temporary extension root");
+        let extension_dir = temp.path().join("minimal");
+        fs::create_dir_all(&extension_dir).expect("create extension folder");
+
+        assert_eq!(
+            load_manifest(&extension_dir).unwrap_err().code,
+            "extension.manifest_invalid"
+        );
+        for contents in [&b""[..], &[0xff, 0xfe][..]] {
+            fs::write(extension_dir.join("manifest.json"), contents).expect("write manifest");
+            assert_eq!(
+                load_manifest(&extension_dir).unwrap_err().code,
+                "extension.manifest_invalid"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_manifest_is_invalid() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempdir().expect("create temporary extension root");
+        let extension_dir = temp.path().join("minimal");
+        fs::create_dir_all(&extension_dir).expect("create extension folder");
+        let manifest_path = extension_dir.join("manifest.json");
+        fs::write(
+            &manifest_path,
+            br#"{"manifest_version":1,"id":"minimal","name":"Item","version":"1","module":"module.wasm","capabilities":[],"entrypoints":[]}"#,
+        )
+        .expect("write manifest");
+        let mut permissions = fs::metadata(&manifest_path)
+            .expect("read manifest metadata")
+            .permissions();
+        permissions.set_mode(0);
+        fs::set_permissions(&manifest_path, permissions).expect("make manifest unreadable");
+
+        match fs::read(&manifest_path) {
+            Ok(_) => return,
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {}
+            Err(error) => panic!("unexpected manifest read error: {error}"),
+        }
+        let diagnostic = load_manifest(&extension_dir).unwrap_err();
+        fs::set_permissions(&manifest_path, fs::Permissions::from_mode(0o600))
+            .expect("restore manifest permissions");
+        assert_eq!(diagnostic.code, "extension.manifest_invalid");
+    }
+
+    #[test]
+    fn manifest_json_accepts_crlf_and_utf8_bom() {
+        let temp = tempdir().expect("create temporary extension root");
+        let extension_dir = temp.path().join("minimal");
+        fs::create_dir_all(&extension_dir).expect("create extension folder");
+        fs::write(extension_dir.join("module.wasm"), []).expect("create module path");
+        let manifest = serde_json::to_string_pretty(&json!({
+            "manifest_version": 1,
+            "id": "minimal",
+            "name": "Item",
+            "version": "1",
+            "module": "module.wasm",
+            "capabilities": [],
+            "entrypoints": []
+        }))
+        .expect("serialize manifest")
+        .replace('\n', "\r\n");
+        let mut bytes = b"\xef\xbb\xbf".to_vec();
+        bytes.extend_from_slice(manifest.as_bytes());
+        fs::write(extension_dir.join("manifest.json"), bytes).expect("write manifest");
+
+        let parsed = load_manifest(&extension_dir).expect("load CRLF manifest with BOM");
+        assert_eq!(parsed.id, "minimal");
     }
 
     #[test]
@@ -827,6 +911,54 @@ mod tests {
         }
     }
 
+    #[test]
+    fn manifest_limits_reject_zero() {
+        let temp = tempdir().expect("create temporary extension root");
+        let extension_dir = temp.path().join("limits-zero");
+        fs::create_dir_all(&extension_dir).expect("create extension folder");
+        fs::write(extension_dir.join("module.wasm"), []).expect("create module path");
+        let manifest = json!({
+            "manifest_version": 1,
+            "id": "limits-zero",
+            "name": "Item",
+            "version": "1",
+            "module": "module.wasm",
+            "capabilities": [],
+            "entrypoints": [],
+            "limits": { "memory_mib": 0, "fuel": 0, "timeout_ms": 0 }
+        });
+
+        assert_eq!(
+            load_inline(&extension_dir, &manifest).unwrap_err().code,
+            "extension.manifest_invalid"
+        );
+    }
+
+    #[test]
+    fn manifest_name_length_counts_unicode_characters() {
+        let temp = tempdir().expect("create temporary extension root");
+        let extension_dir = temp.path().join("unicode-name");
+        fs::create_dir_all(&extension_dir).expect("create extension folder");
+        fs::write(extension_dir.join("module.wasm"), []).expect("create module path");
+        let mut manifest = json!({
+            "manifest_version": 1,
+            "id": "unicode-name",
+            "name": "Item",
+            "version": "1",
+            "module": "module.wasm",
+            "capabilities": [],
+            "entrypoints": []
+        });
+
+        manifest["name"] = json!("🧪".repeat(80));
+        assert!(load_inline(&extension_dir, &manifest).is_ok());
+        manifest["name"] = json!("🧪".repeat(81));
+        assert_eq!(
+            load_inline(&extension_dir, &manifest).unwrap_err().code,
+            "extension.manifest_invalid"
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_symlinked_module_is_a_bad_module_path() {
@@ -841,5 +973,30 @@ mod tests {
 
         let diagnostic = load_manifest(&extension_dir).unwrap_err();
         assert_eq!(diagnostic.code, "extension.bad_module_path");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_manifest_is_invalid() {
+        use std::os::unix::fs::symlink;
+
+        let temp = tempdir().expect("create temporary extension root");
+        let extension_dir = temp.path().join("minimal");
+        fs::create_dir_all(&extension_dir).expect("create extension folder");
+        fs::write(
+            temp.path().join("manifest-source.json"),
+            br#"{"manifest_version":1,"id":"minimal","name":"Item","version":"1","module":"module.wasm","capabilities":[],"entrypoints":[]}"#,
+        )
+        .expect("write source manifest");
+        symlink(
+            temp.path().join("manifest-source.json"),
+            extension_dir.join("manifest.json"),
+        )
+        .expect("symlink manifest");
+
+        assert_eq!(
+            load_manifest(&extension_dir).unwrap_err().code,
+            "extension.manifest_invalid"
+        );
     }
 }
