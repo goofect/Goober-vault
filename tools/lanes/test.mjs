@@ -22,8 +22,8 @@ const fs = require('fs'), path = require('path');
 const a = process.argv.slice(2);
 if (a[0] === '--version') process.exit(0);
 const dir = a[a.indexOf('-C') + 1], sandbox = a[a.indexOf('--sandbox') + 1], out = a[a.indexOf('--output-last-message') + 1], text = a.at(-1);
-const role = /reviewers reject/.test(text) ? 'fix' : /You are the tester/.test(text) ? 'tester' : /correctness reviewer/.test(text) ? 'correctness' : /scope reviewer/.test(text) ? 'scope' : 'builder';
-fs.appendFileSync(${JSON.stringify(calls)}, role + ' ' + sandbox + '\\n');
+const role = /reviewers reject/.test(text) ? 'fix' : /You are the tester/.test(text) ? 'tester' : /You are the correctness reviewer/.test(text) ? 'correctness' : /You are the scope reviewer/.test(text) ? 'scope' : 'builder';
+fs.appendFileSync(${JSON.stringify(calls)}, role + ' ' + sandbox + (text.includes('keep the Z file') ? ' told' : '') + '\\n');
 const name = /Never good/.test(text) ? 'bad' : 'good';
 const put = (f) => { fs.mkdirSync(path.join(dir, 'src'), { recursive: true }); fs.writeFileSync(path.join(dir, 'src', f), f + role); };
 let note = role;
@@ -94,6 +94,17 @@ try {
   assert.match(bad.feedback, /src\/bad:1 is wrong/);
   assert.equal(read(calls).split('\n').filter((l) => l.startsWith('fix ')).length, 1);
   assert.match(git(path.join(wt, 'T'), 'log', '--format=%s', 'origin/main..HEAD'), /Review fixes: Never good\nTests: Never good\nNever good/);
+  // A reply reaches the builder and both reviewers as a decision, and the tester does not run again.
+  write(calls, '');
+  write(path.join(wt, '_retry/T'), 'fix: keep the Z file');
+  child = harness();
+  await until(() => read(calls).includes('scope') && state().slices['T:Never good'].status === 'needs-you');
+  child.kill('SIGKILL');
+  await exit(child);
+  const again = read(calls).trim().split('\n');
+  assert.ok(!again.some((l) => l.startsWith('tester')), log());
+  assert.ok(again.every((l) => l.endsWith(' told')), again.join());
+  assert.deepEqual(state().slices['T:Never good'].notes, ['keep the Z file']);
   console.log('harness test passed');
 } finally {
   child?.kill('SIGKILL');
