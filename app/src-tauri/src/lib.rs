@@ -44,11 +44,11 @@ use notes_core::source_offset::{SourceEdit, apply_editor_batches};
 use notes_core::storage::SyncSettings;
 use notes_core::transfer::{BackupOptions, BackupReport, ImportReport};
 use notes_core::{
-    Backlink, BlockMoveDestination, BlockMovePlan, BlockMovePlanSummary, BlockMoveReport, BlockRef,
-    Diagnostic, EmbedSlice, EntryKind, IncompleteBlockMove, LinkSuggestion, LinkTarget,
-    NoteAnchors, NoteBlocks, NoteIdentityReview, NoteSource, NoteState, PropertyKey, QueryPage,
-    QueryRequest, QuerySubscription, RenameReport, RenderedNote, Revision, SaveOutcome,
-    SessionStorage, TagCount, TreeEntry, VaultEvent, VaultInfo, VaultSession,
+    Backlink, BlockMoveDestination, BlockMoveFinish, BlockMovePlan, BlockMovePlanSummary,
+    BlockMoveReport, BlockRef, Diagnostic, EmbedSlice, EntryKind, IncompleteBlockMove,
+    LinkSuggestion, LinkTarget, NoteAnchors, NoteBlocks, NoteIdentityReview, NoteSource, NoteState,
+    PropertyKey, QueryPage, QueryRequest, QuerySubscription, RenameReport, RenderedNote, Revision,
+    SaveOutcome, SessionStorage, TagCount, TreeEntry, VaultEvent, VaultInfo, VaultSession,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -1550,31 +1550,56 @@ async fn block_move_resume(
     move_id: String,
     state: State<'_, AppState>,
 ) -> HostResult<BlockMoveReport> {
-    let session = state.session()?;
-    let known_moves = session.clone();
-    let known_move_id = move_id.clone();
-    let known = spawn_blocking(move || {
-        known_moves.incomplete_block_moves().map(|moves| {
-            moves
-                .into_iter()
-                .any(|move_| move_.move_id == known_move_id)
-        })
+    on_unfinished_move(state.session()?, move_id, |session, id| {
+        session.resume_block_move(id)
     })
-    .await??;
-    if !known {
-        return Err(HostError {
-            code: "unknown_move",
-            message: "No unfinished block move has that ID.".into(),
-        });
-    }
-    match spawn_blocking(move || session.resume_block_move(&move_id)).await? {
-        Ok(report) => Ok(report),
-        Err(error) if error.code() == "not_found" => Err(HostError {
-            code: "unknown_move",
-            message: "No unfinished block move has that ID.".into(),
-        }),
-        Err(error) => Err(error.into()),
-    }
+    .await
+}
+
+/// Runs `act` on an unfinished block move; any other ID is `unknown_move`.
+async fn on_unfinished_move<T: Send + 'static>(
+    session: Arc<VaultSession>,
+    move_id: String,
+    act: impl FnOnce(&VaultSession, &str) -> notes_core::Result<T> + Send + 'static,
+) -> HostResult<T> {
+    let unknown = || HostError {
+        code: "unknown_move",
+        message: "No unfinished block move has that ID.".into(),
+    };
+    spawn_blocking(move || {
+        if !session
+            .incomplete_block_moves()?
+            .iter()
+            .any(|unfinished| unfinished.move_id == move_id)
+        {
+            return Err(unknown());
+        }
+        match act(&session, &move_id) {
+            Err(error) if error.code() == "not_found" => Err(unknown()),
+            result => result.map_err(HostError::from),
+        }
+    })
+    .await?
+}
+
+#[tauri::command]
+async fn block_move_finish(
+    move_id: String,
+    confirmed: std::collections::BTreeMap<String, String>,
+    state: State<'_, AppState>,
+) -> HostResult<BlockMoveFinish> {
+    on_unfinished_move(state.session()?, move_id, move |session, id| {
+        session.finish_block_move(id, &confirmed)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn block_move_dismiss(move_id: String, state: State<'_, AppState>) -> HostResult<()> {
+    on_unfinished_move(state.session()?, move_id, |session, id| {
+        session.dismiss_block_move(id)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -2116,6 +2141,8 @@ pub fn run(started: Instant) {
             block_move_commit,
             block_moves_incomplete,
             block_move_resume,
+            block_move_finish,
+            block_move_dismiss,
             schema_status,
             schema_adopt_active,
             schema_keep_working,

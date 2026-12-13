@@ -126,6 +126,23 @@ pub struct BlockMoveReport {
     pub(crate) sweep_written_hashes: std::collections::BTreeMap<String, String>,
 }
 
+/// A note Finish would change that is no longer what the journal saw.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct BlockMoveChangedNote {
+    pub note: String,
+    /// Its current content hash, empty when it cannot be read. Passing it back confirms it.
+    pub hash: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+// One value per button press, never stored in bulk.
+#[allow(clippy::large_enum_variant)]
+pub enum BlockMoveFinish {
+    Finished { report: BlockMoveReport },
+    Changed { notes: Vec<BlockMoveChangedNote> },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct IncompleteBlockMove {
     pub move_id: String,
@@ -1110,13 +1127,11 @@ fn record_identity_transition(root: &Path, catalog: &Catalog, journal: &MoveJour
                     Some(id) => id,
                     None => catalog.mint_identity(&from)?,
                 };
-                match destination {
-                    Some(destination) if destination != source => {
-                        catalog.add_alias(&destination, &source)?;
-                    }
-                    Some(_) => {}
-                    None => catalog.transition_identity(&source, &from, &to)?,
+                if let Some(destination) = destination.filter(|found| *found != source) {
+                    catalog.add_alias(&destination, &source)?;
                 }
+                // Always, so a source copy left behind (D131) no longer holds the identity.
+                catalog.transition_identity(&source, &from, &to)?;
                 source
             }
         };
@@ -1939,13 +1954,18 @@ fn resume_block_move_inner(
     move_id: &str,
     save_lock: Option<&Mutex<()>>,
 ) -> Result<BlockMoveReport> {
-    validate_journal_dir(vault.root(), journal_dir)?;
+    let mut journal = load_journal(vault.root(), journal_dir, move_id)?;
+    resume_journal(vault, journal_dir, catalog, reader, &mut journal, save_lock)
+}
+
+fn load_journal(root: &Path, journal_dir: &Path, move_id: &str) -> Result<MoveJournal> {
+    validate_journal_dir(root, journal_dir)?;
     if Uuid::parse_str(move_id).is_err() {
         return Err(Error::Catalog("block move ID is invalid".into()));
     }
     let path = journal_path(journal_dir, move_id);
     let bytes = fs::read(&path).map_err(|error| io_error(&path, error))?;
-    let mut journal: MoveJournal = serde_json::from_slice(&bytes).map_err(|error| Error::Io {
+    let journal: MoveJournal = serde_json::from_slice(&bytes).map_err(|error| Error::Io {
         path: path.clone(),
         source: io::Error::other(error),
     })?;
@@ -1954,7 +1974,84 @@ fn resume_block_move_inner(
             "block move journal version or ID is invalid".into(),
         ));
     }
-    resume_journal(vault, journal_dir, catalog, reader, &mut journal, save_lock)
+    Ok(journal)
+}
+
+/// The notes Finish would still write that are no longer at a revision the journal recorded.
+fn changed_since_journal(root: &Path, journal: &MoveJournal) -> Vec<BlockMoveChangedNote> {
+    let mut steps: Vec<(&str, Vec<&str>)> = Vec::new();
+    if !journal.destination_written {
+        let hashes = [
+            &journal.destination_before_hash,
+            &journal.destination_after_hash,
+        ];
+        steps.push((&journal.destination, hashes.map(String::as_str).to_vec()));
+    }
+    if !journal.source_removed {
+        let hashes = [
+            &journal.source_before_hash,
+            &journal.source_after_refs_hash,
+            &journal.source_after_remove_hash,
+        ];
+        steps.push((&journal.source, hashes.map(String::as_str).to_vec()));
+    }
+    for edit in journal.referrers.iter().filter(|edit| !edit.done) {
+        steps.push((&edit.note, vec![&edit.before_hash, &edit.after_hash]));
+    }
+    let mut changed = std::collections::BTreeMap::new();
+    for (note, expected) in steps {
+        // A note that cannot be read has no hash, so it always needs confirmation.
+        let hash = disk_hash(root, note).unwrap_or_default();
+        if hash.is_empty() || !expected.contains(&hash.as_str()) {
+            changed.insert(note.to_string(), hash);
+        }
+    }
+    changed
+        .into_iter()
+        .map(|(note, hash)| BlockMoveChangedNote { note, hash })
+        .collect()
+}
+
+/// Finishes an incomplete move (D131). Nothing is written while a note it would change is at
+/// a revision neither the journal nor `confirmed` (note to hash) names.
+pub(crate) fn finish_block_move_with_save_lock(
+    vault: &Vault,
+    reader: &IndexReader,
+    catalog: &Catalog,
+    journal_dir: &Path,
+    move_id: &str,
+    confirmed: &std::collections::BTreeMap<String, String>,
+    save_lock: Option<&Mutex<()>>,
+) -> Result<BlockMoveFinish> {
+    let mut journal = load_journal(vault.root(), journal_dir, move_id)?;
+    validate_journal_paths(vault.root(), &journal)?;
+    let changed = changed_since_journal(vault.root(), &journal);
+    if changed
+        .iter()
+        .any(|note| confirmed.get(&note.note) != Some(&note.hash))
+    {
+        return Ok(BlockMoveFinish::Changed { notes: changed });
+    }
+    let report = resume_journal(vault, journal_dir, catalog, reader, &mut journal, save_lock)?;
+    Ok(BlockMoveFinish::Finished { report })
+}
+
+/// Drops an incomplete move (D131) without writing any note. Past the commit point both
+/// copies stay, and the destination keeps the block's catalog ID.
+pub fn dismiss_block_move(
+    vault: &Vault,
+    catalog: &Catalog,
+    journal_dir: &Path,
+    move_id: &str,
+) -> Result<()> {
+    let journal = load_journal(vault.root(), journal_dir, move_id)?;
+    validate_journal_paths(vault.root(), &journal)?;
+    // The anchor is new to both notes, so finding it there means the destination was written.
+    if !journal.identity_transitioned && destination_has_anchor(vault.root(), &journal) {
+        record_identity_transition(vault.root(), catalog, &journal)?;
+    }
+    let path = journal_path(journal_dir, move_id);
+    fs::remove_file(&path).map_err(|error| io_error(&path, error))
 }
 
 /// Replays every known block-move journal during session startup. Incomplete moves remain
@@ -2753,6 +2850,153 @@ mod tests {
         let vault = Vault::open(fixture.vault.root()).unwrap();
         let reader = fixture.index.reader().unwrap();
         recover_block_moves(&vault, &fixture.catalog, &reader, &fixture.journal_dir).unwrap()
+    }
+
+    fn finish(fixture: &Fixture, id: &str, confirmed: &[(&str, &str)]) -> BlockMoveFinish {
+        let vault = Vault::open(fixture.vault.root()).unwrap();
+        let reader = fixture.index.reader().unwrap();
+        let confirmed = confirmed
+            .iter()
+            .map(|(note, hash)| (note.to_string(), hash.to_string()))
+            .collect();
+        finish_block_move_with_save_lock(
+            &vault,
+            &reader,
+            &fixture.catalog,
+            &fixture.journal_dir,
+            id,
+            &confirmed,
+            None,
+        )
+        .unwrap()
+    }
+
+    fn note(fixture: &Fixture, name: &str) -> String {
+        fs::read_to_string(fixture.vault.root().join(name)).unwrap()
+    }
+
+    #[test]
+    fn dismiss_before_the_commit_point_drops_only_the_journal() {
+        let fixture = fixture(true);
+        let journal = fixture
+            .plan(
+                &fixture.source,
+                destination(),
+                &fixture.source_revision,
+                &fixture.destination_revision,
+            )
+            .unwrap()
+            .journal;
+        save_journal(&fixture.journal_dir, &journal).unwrap();
+        let before = ["Source.md", "Destination.md", "Referrer.md"].map(|n| note(&fixture, n));
+
+        dismiss_block_move(
+            &fixture.vault,
+            &fixture.catalog,
+            &fixture.journal_dir,
+            &journal.move_id,
+        )
+        .unwrap();
+
+        assert!(
+            incomplete_block_moves(&fixture.journal_dir)
+                .unwrap()
+                .is_empty()
+        );
+        let after = ["Source.md", "Destination.md", "Referrer.md"].map(|n| note(&fixture, n));
+        assert_eq!(after, before);
+        assert_eq!(
+            fixture
+                .catalog
+                .identity_for(&journal.source_fingerprint)
+                .unwrap()
+                .as_deref(),
+            Some(fixture.source.block_id.as_str())
+        );
+    }
+
+    #[test]
+    fn dismiss_after_the_commit_point_keeps_both_copies_and_moves_the_identity() {
+        let mut fixture = fixture(true);
+        let journal = committed_destination(&fixture);
+        // The destination copy was indexed on its own before the person dismissed the move.
+        let vault = Vault::open(fixture.vault.root()).unwrap();
+        fixture
+            .index
+            .sync_with_catalog(&vault, &fixture.catalog)
+            .unwrap();
+        let before = ["Source.md", "Destination.md", "Referrer.md"].map(|n| note(&fixture, n));
+        // Harder still: something minted the destination copy its own identity meanwhile.
+        let moved = moved_fingerprints(vault.root(), &journal).unwrap();
+        fixture.catalog.mint_identity(&moved[0].2).unwrap();
+
+        dismiss_block_move(
+            &vault,
+            &fixture.catalog,
+            &fixture.journal_dir,
+            &journal.move_id,
+        )
+        .unwrap();
+
+        let after = ["Source.md", "Destination.md", "Referrer.md"].map(|n| note(&fixture, n));
+        assert_eq!(after, before, "no text is written or deleted");
+        assert!(recover(&fixture).is_empty(), "the journal is gone");
+        let id = fixture.source.block_id.as_str();
+        assert_ne!(
+            fixture
+                .catalog
+                .identity_for(&journal.source_fingerprint)
+                .unwrap()
+                .as_deref(),
+            Some(id),
+            "the source copy no longer holds the moved identity"
+        );
+        fixture
+            .index
+            .sync_with_catalog(&vault, &fixture.catalog)
+            .unwrap();
+        let location = fixture
+            .index
+            .reader()
+            .unwrap()
+            .block_location(id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(location.path, "Destination.md");
+    }
+
+    #[test]
+    fn finish_writes_nothing_until_a_changed_revision_is_confirmed() {
+        let fixture = fixture(true);
+        let journal = committed_destination(&fixture);
+        let edited = "Edited since. [[Source#^block-a|alias]]\n";
+        fs::write(fixture.vault.root().join("Referrer.md"), edited).unwrap();
+        let source = note(&fixture, "Source.md");
+
+        let BlockMoveFinish::Changed { notes } = finish(&fixture, &journal.move_id, &[]) else {
+            panic!("a changed referrer must be confirmed");
+        };
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].note, "Referrer.md");
+        assert_eq!(note(&fixture, "Source.md"), source);
+        assert_eq!(note(&fixture, "Referrer.md"), edited);
+        // A confirmation of some other revision does not count.
+        assert!(matches!(
+            finish(&fixture, &journal.move_id, &[("Referrer.md", "stale")]),
+            BlockMoveFinish::Changed { .. }
+        ));
+
+        let BlockMoveFinish::Finished { report } = finish(
+            &fixture,
+            &journal.move_id,
+            &[("Referrer.md", &notes[0].hash)],
+        ) else {
+            panic!("the confirmed revision lets the move finish");
+        };
+        assert_eq!(report.state, BlockMoveState::Completed);
+        assert!(!note(&fixture, "Source.md").contains("Moved text"));
+        assert!(note(&fixture, "Referrer.md").contains("Destination"));
+        assert!(note(&fixture, "Referrer.md").starts_with("Edited since."));
     }
 
     #[test]
