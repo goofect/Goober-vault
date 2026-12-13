@@ -344,6 +344,22 @@ async function reply(id) {
   return null;
 }
 
+// Build files: each lane needs its own target folder (a shared one makes lanes wait on each other's
+// builds), but old copies pile up to several GB per lane. Between slices, a target folder over
+// maxTargetGB is replaced by an APFS clone of _seed-target, a build of main: the clone shares the
+// seed's disk blocks, so the dependencies are compiled once and stored once for every lane.
+// shortcut: cp -c clones only on macOS APFS; elsewhere it is a full copy.
+const seed = path.join(root, '_seed-target');
+function freshTarget(id, dir) {
+  const target = path.join(dir, 'target');
+  if (!fs.existsSync(dir)) return;
+  const gb = fs.existsSync(target) ? Number(sh('du', ['-sk', target], repo, true).out.split('\t')[0]) / 1048576 : 0;
+  if (fs.existsSync(target) && !(gb > (cfg.maxTargetGB ?? 4))) return;
+  fs.rmSync(target, { recursive: true, force: true });
+  if (fs.existsSync(seed)) sh('cp', ['-cR', seed, target], repo, true);
+  log(id, `${gb ? `cleared ${gb.toFixed(1)} GB of old build files; ` : ''}${fs.existsSync(target) ? 'cloned the shared build cache' : 'no shared build cache yet'}`);
+}
+
 // Runs the builder and the council on a slice and checks the result. Returns { logBase, keep } when
 // the branch is ready to push, 'retry' to try the slice again, or 'stop' to end the lane.
 async function build(id, l, slice, st, dir, branch, head, mine) {
@@ -469,6 +485,7 @@ async function lane(id) {
     let logBase = '';
     let keep = false;
     if (!waiting) {
+      freshTarget(id, dir);
       const built = await build(id, l, slice, st, dir, branch, head, mine);
       if (built === 'stop') return;
       if (built === 'retry') { if (once) return; qi--; continue; }
