@@ -3849,14 +3849,9 @@ where
             crate::views::SavedViewSource::Selector(selector) => selector
                 .expression
                 .as_deref()
-                .map(|expression| {
-                    let mut engine = FormulaEngine::default();
-                    engine
-                        .insert("saved_view_source", expression)
-                        .map_err(|error| Error::InvalidQuery(error.to_string()))?;
-                    Ok::<_, Error>(engine)
-                })
-                .transpose()?,
+                .map(crate::formula::FormulaProgram::compile)
+                .transpose()
+                .map_err(|error| Error::InvalidQuery(error.to_string()))?,
             _ => None,
         };
         let tag_paths = match &view.source {
@@ -4231,7 +4226,7 @@ where
         metrics: &QueryMetrics,
         derivations: &crate::derivations::DerivationRegistry,
         query_request: &QueryRequest,
-        source_expression: Option<&FormulaEngine>,
+        source_expression: Option<&crate::formula::FormulaProgram>,
         tag_paths: Option<&HashSet<String>>,
         link_paths: Option<&HashSet<String>>,
         schema_id: Option<&str>,
@@ -4284,7 +4279,7 @@ where
             }
             _ => {}
         }
-        let Some(engine) = source_expression else {
+        let Some(source) = source_expression else {
             return Ok(true);
         };
         let file_id: i64 = self.conn.query_row(
@@ -4309,18 +4304,17 @@ where
             &row.properties,
             &mut context,
         )?;
-        for (key, value) in &row.formulas {
-            if !value
-                .diagnostics
-                .iter()
-                .any(|diagnostic| diagnostic.code == "unknown_formula")
-            {
-                data.properties.insert(key.clone(), value.value.clone());
-            }
-        }
-        Ok(engine
-            .evaluate("saved_view_source", &data)
-            .is_ok_and(|result| result.value == FormulaValue::Bool(true)))
+        self.populate_nearest(
+            vault,
+            &row.note,
+            &source.relation_references().nearest_properties,
+            &mut data,
+            &mut context,
+        )?;
+        // The note's formulas, so `where` reads a formula field the view does not show.
+        let mut engine = self.schema_formula_engine(file_id)?;
+        engine.insert_program("__view_where", source.clone());
+        view_source_verdict(&engine.evaluate("__view_where", &data)?, &row.note)
     }
 
     fn query_with_context(
@@ -7385,6 +7379,19 @@ fn relation_tree_reachable(
         }
     }
     reached
+}
+
+/// Whether a row passes a view's `where`. A filter stopped by the scan limit is an error:
+/// dropping the row would show a partial view as if it were complete.
+fn view_source_verdict(result: &crate::formula::FormulaResult, note: &str) -> Result<bool> {
+    if result.value == FormulaValue::Null
+        && result.diagnostics.iter().any(|d| d.code == "scan_limit")
+    {
+        return Err(Error::InvalidQuery(format!(
+            "this view's `where` exceeds the 10,000 candidate limit on '{note}', so no rows are shown"
+        )));
+    }
+    Ok(result.value == FormulaValue::Bool(true))
 }
 
 fn saved_view_field_value(row: &QueryRow, field: &str) -> Option<Value> {
@@ -10836,5 +10843,73 @@ mod tests {
         let cell = &audit_row(&page, "Alpha.md").formulas["ready"];
         assert_eq!(cell.value, FormulaValue::Null);
         assert_eq!(cell.diagnostics[0].code, "candidate_unavailable");
+    }
+
+    fn audit_view(dir: &tempfile::TempDir, id: &str) -> Result<crate::views::SavedViewResult> {
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(dir);
+        index.sync(&vault).unwrap();
+        index.reader().unwrap().run_saved_view(
+            &vault,
+            &crate::views::SavedViewRequest {
+                id: id.into(),
+                focused_note: None,
+                cursor: None,
+                page_size: 100,
+                today: "2026-12-12".into(),
+                view: None,
+            },
+        )
+    }
+
+    #[test]
+    fn a_view_where_reads_formula_fields_and_nearest() {
+        let dir = audit_vault(&[
+            (
+                ".notes-app/schemas/fixture.schema.json",
+                r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{
+                  "relation_a":{"type":"string","x-notes":{"kind":"link"}},
+                  "base":{"type":"number"},
+                  "double":{"type":"number","x-notes":{"formula":"property(\"base\") * 2"}}
+                }}"#,
+            ),
+            (".notes-app/predicates.json", r#"{"relation_a":{"transitive":true}}"#),
+            (
+                ".notes-app/views/formula.json",
+                r#"{"id":"formula","name":"F","kind":"list","source":{"where":"property(\"double\") == 4"}}"#,
+            ),
+            (
+                ".notes-app/views/near.json",
+                r#"{"id":"near","name":"N","kind":"list","source":{"where":"nearest(\"relation_a\", \"base\") == 2"}}"#,
+            ),
+            ("Alpha.md", "---\nbase: 2\n---\n"),
+            ("Bravo.md", "---\nrelation_a: \"[[Alpha]]\"\n---\n"),
+        ]);
+        let notes = |id: &str| {
+            audit_view(&dir, id)
+                .unwrap()
+                .page
+                .rows
+                .into_iter()
+                .map(|row| row.note)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(notes("formula"), ["Alpha.md"]);
+        assert_eq!(notes("near"), ["Bravo.md"]);
+    }
+
+    #[test]
+    fn a_view_where_that_hits_the_scan_limit_reports_it_instead_of_dropping_rows() {
+        let mut engine = FormulaEngine::default();
+        engine
+            .insert("where", "count(structural_children where true) > 0")
+            .unwrap();
+        let mut data = FormulaData::default();
+        data.collections.structural_children = vec![FormulaCandidate::default(); 10_001];
+        let result = engine.evaluate("where", &data).unwrap();
+        let error = view_source_verdict(&result, "Alpha.md")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("10,000") && error.contains("Alpha.md"), "{error}");
     }
 }
