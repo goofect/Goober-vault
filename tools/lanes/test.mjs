@@ -22,7 +22,7 @@ const fs = require('fs'), path = require('path');
 const a = process.argv.slice(2);
 if (a[0] === '--version') process.exit(0);
 const dir = a[a.indexOf('-C') + 1], sandbox = a[a.indexOf('--sandbox') + 1], out = a[a.indexOf('--output-last-message') + 1], text = a.at(-1);
-const role = /reviewers reject/.test(text) ? 'fix' : /You are the tester/.test(text) ? 'tester' : /You are the correctness reviewer/.test(text) ? 'correctness' : /You are the scope reviewer/.test(text) ? 'scope' : 'builder';
+const role = /reviewers reject/.test(text) ? 'fix' : /check\` fails/.test(text) ? 'check' : /You are the tester/.test(text) ? 'tester' : /You are the correctness reviewer/.test(text) ? 'correctness' : /You are the scope reviewer/.test(text) ? 'scope' : 'builder';
 fs.appendFileSync(${JSON.stringify(calls)}, role + ' ' + sandbox + (text.includes('keep the Z file') ? ' told' : '') + '\\n');
 const name = /Never good/.test(text) ? 'bad' : 'good';
 const put = (f) => { fs.mkdirSync(path.join(dir, 'src'), { recursive: true }); fs.writeFileSync(path.join(dir, 'src', f), f + role); };
@@ -30,6 +30,7 @@ let note = role;
 if (role === 'builder') put(name);
 if (role === 'tester') put(name + '.test');
 if (role === 'fix') put(name + '.fixed');
+if (role === 'check') put(name + '.checked');
 if (role === 'scope') note = 'fine\\nVERDICT: PASS';
 if (role === 'correctness') note = fs.existsSync(path.join(dir, 'src', name + '.fixed')) && name === 'good' ? 'VERDICT: PASS' : 'src/' + name + ':1 is wrong\\nVERDICT: FAIL';
 fs.writeFileSync(out, note);
@@ -45,12 +46,13 @@ if (a[1] === 'merge') fs.writeFileSync(merged, '');
 git(tmp, 'init', '-q', '--bare', '-b', 'main', 'origin.git');
 git(tmp, 'clone', '-q', 'origin.git', 'repo');
 for (const f of ['run.mjs', 'prompts/common.md', 'prompts/council-tester.md', 'prompts/council-correctness.md', 'prompts/council-scope.md']) write(path.join(repo, 'tools/lanes', f), read(path.join(here, f)));
-write(path.join(repo, 'tools/work.mjs'), '');
+// The full check fails on the bad slice until a check fix has run.
+write(path.join(repo, 'tools/work.mjs'), "import fs from 'node:fs';\nprocess.exit(fs.existsSync('src/bad') && !fs.existsSync('src/bad.checked') ? 1 : 0);\n");
 write(path.join(repo, 'tools/lanes/lanes.json'), JSON.stringify({
   base: 'main', worktrees: '../wt', identity: { name: 'Test', email: 'test@example.invalid' },
   creditsPerMillion: { input: 0, cachedInput: 0, output: 0 }, dollarsPerCredit: 0, pollSeconds: 0.2,
   autoMerge: true, review: true, shared: [], sharedEdit: ['src/**'],
-  council: { tester: true, reviewers: ['correctness', 'scope'], rounds: 2 },
+  council: { tester: true, check: true, reviewers: ['correctness', 'scope'], rounds: 2 },
   lanes: { T: { about: 'the test lane', owns: ['src/**'], queue: ['Add one file', 'Never good'] } },
 }));
 git(repo, 'add', '-A');
@@ -93,7 +95,11 @@ try {
   assert.equal(bad.status, 'needs-you', log());
   assert.match(bad.feedback, /src\/bad:1 is wrong/);
   assert.equal(read(calls).split('\n').filter((l) => l.startsWith('fix ')).length, 1);
-  assert.match(git(path.join(wt, 'T'), 'log', '--format=%s', 'origin/main..HEAD'), /Review fixes: Never good\nTests: Never good\nNever good/);
+  assert.equal(read(calls).split('\n').filter((l) => l.startsWith('check ')).length, 1, 'a failing check goes to the builder before any reviewer');
+  assert.ok(read(calls).indexOf('check ') < read(calls).indexOf('correctness '), read(calls));
+  const trace = read(path.join(wt, '_logs/trace.jsonl')).trim().split('\n').map((l) => JSON.parse(l));
+  assert.ok(trace.some((r) => r.role === 'correctness' && r.verdict === 'FAIL') && trace.some((r) => r.role === 'scope' && r.verdict === 'PASS'), JSON.stringify(trace));
+  assert.match(git(path.join(wt, 'T'), 'log', '--format=%s', 'origin/main..HEAD'), /Review fixes: Never good\nCheck fixes: Never good\nTests: Never good\nNever good/);
   // A reply reaches the builder and both reviewers as a decision, and the tester does not run again.
   write(calls, '');
   write(path.join(wt, '_retry/T'), 'fix: keep the Z file');

@@ -58,6 +58,20 @@ if (flag('--status')) {
   for (const line of lines.slice(-15)) console.log(line);
   process.exit(0);
 }
+// --trace: per role, how many agent runs, how long they took, what they cost and how reviewers voted.
+if (flag('--trace')) {
+  const file = path.join(logs, 'trace.jsonl');
+  const runs = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+  const by = {};
+  for (const r of runs) {
+    const role = r.role.replace(/\d+$/, '');
+    const s = (by[role] ||= { runs: 0, minutes: 0, dollars: 0, failed: 0, pass: 0, fail: 0 });
+    s.runs += 1; s.minutes += r.minutes; s.dollars += r.dollars; s.failed += r.code !== 0;
+    if (r.verdict) s[r.verdict.toLowerCase()] += 1;
+  }
+  for (const [role, s] of Object.entries(by)) console.log(`${role}: ${s.runs} runs, ${(s.minutes / s.runs).toFixed(1)} min each, $${s.dollars.toFixed(2)}, ${s.failed} exited non-zero${s.pass + s.fail ? `, verdicts ${s.pass} pass / ${s.fail} fail` : ''}`);
+  process.exit(0);
+}
 // --stop A (from a second terminal) stops lane A's current slice and that lane only.
 const stopDir = path.join(root, '_stop');
 if (opt('--stop')) {
@@ -136,7 +150,8 @@ async function fullCheck(dir) {
     });
   } finally { checksRunning -= 1; }
 }
-async function mergeMainAndCheck(id, dir) {
+// passed: a commit the full check already passed on; when merging main changes nothing, it is not run again.
+async function mergeMainAndCheck(id, dir, passed) {
   sh('git', ['fetch', '-q', 'origin', cfg.base], dir);
   const r = sh('git', ['merge', '-q', '--no-edit', `origin/${cfg.base}`], dir, true);
   if (!r.ok) {
@@ -144,6 +159,7 @@ async function mergeMainAndCheck(id, dir) {
     sh('git', ['merge', '--abort'], dir, true);
     return `main changed under this slice and these files conflict: ${conflicted.join(', ') || 'unknown'}; start again from the newest main`;
   }
+  if (passed && sh('git', ['rev-parse', 'HEAD'], dir).out.trim() === passed) return null;
   const check = await fullCheck(dir);
   return check.ok ? null : `check failed after updating to the newest main: ${check.out.trim().split('\n').slice(-3).join(' | ')}`;
 }
@@ -232,18 +248,22 @@ function runCodex(id, dir, text, logBase, sandbox = 'workspace-write', role = ''
     let steps = 0;
     let last = 'starting up';
     const started = Date.now();
+    let heard = started;
     const mins = () => Math.round((Date.now() - started) / 60e3);
     const timer = cfg.sliceTimeoutMinutes ? setTimeout(() => { log(id, 'slice timed out'); child.kill('SIGTERM'); }, cfg.sliceTimeoutMinutes * 60e3) : null;
     // Every heartbeatMinutes: how long this slice has run and what it is doing, so a stuck lane is easy to see.
     const every = cfg.heartbeatMinutes || 1;
     const beat = setInterval(() => {
       if (stopAsked(id)) { log(id, `stopped by you after ${mins()} min, $${dollars(spent).toFixed(2)}`); child.kill('SIGTERM'); return; }
+      // A hung agent sends nothing at all; a slow one still reports its steps. Its work stays in the worktree.
+      if (cfg.stallMinutes && Date.now() - heard > cfg.stallMinutes * 60e3) { log(id, `${tag}no output for ${cfg.stallMinutes} min; stopping this agent`); child.kill('SIGTERM'); return; }
       if (mins() >= every && mins() % every === 0) {
         const changed = sh('git', ['status', '--porcelain'], dir, true).out.trim().split('\n').filter(Boolean).length;
         log(id, `${tag}still working: ${mins()} min, ${steps} steps, ${changed} files changed, last: ${last} (cost shows when the slice ends)`);
       }
     }, 60e3);
     child.stdout.on('data', (d) => {
+      heard = Date.now();
       out.write(d);
       buf += d;
       let i;
@@ -282,7 +302,14 @@ function runCodex(id, dir, text, logBase, sandbox = 'workspace-write', role = ''
     });
     let ended = false;
     child.on('error', (e) => { if (ended) return; ended = true; clearTimeout(timer); clearInterval(beat); out.end(); log(id, `could not start codex: ${e.message}`); resolve({ code: -1, spent, startFailed: true }); });
-    child.on('close', (code) => { if (ended) return; ended = true; clearTimeout(timer); clearInterval(beat); out.end(); log(id, `${tag}codex finished in ${mins()} min, $${dollars(spent).toFixed(2)}`); resolve({ code, spent }); });
+    child.on('close', (code) => {
+      if (ended) return; ended = true; clearTimeout(timer); clearInterval(beat); out.end();
+      log(id, `${tag}codex finished in ${mins()} min, $${dollars(spent).toFixed(2)}`);
+      // One line per agent run, for --trace.
+      const verdict = fs.existsSync(`${logBase}.md`) ? fs.readFileSync(`${logBase}.md`, 'utf8').trim().split('\n').pop().match(/^VERDICT: (PASS|FAIL)$/)?.[1] : undefined;
+      fs.appendFileSync(path.join(logs, 'trace.jsonl'), JSON.stringify({ t: new Date().toISOString(), lane: id, run: path.basename(logBase), role: role || 'builder', minutes: Math.round((Date.now() - started) / 6e3) / 10, dollars: Math.round(dollars(spent) * 100) / 100, code, verdict }) + '\n');
+      resolve({ code, spent });
+    });
   });
 }
 
@@ -304,7 +331,8 @@ async function council(id, l, slice, dir, logBase, st) {
   const owns = [...l.owns, ...cfg.shared, ...(cfg.sharedEdit || [])].join(', ');
   // Each pass is a fresh agent: without this it can ask to undo what an earlier pass or the conductor asked for.
   let previous = '';
-  const brief = (role) => [fs.readFileSync(path.join(here, 'prompts', `council-${role}.md`), 'utf8').replace('{{OWNS}}', () => owns).replace('{{SLICE}}', () => slice), decisions(st), previous].filter(Boolean).join('\n\n');
+  const checked = 'The full check (formatting, Rust tests, clippy, typecheck, UI tests) passes on this commit. Do not run it again: spend your time reading the change.';
+  const brief = (role) => [fs.readFileSync(path.join(here, 'prompts', `council-${role}.md`), 'utf8').replace('{{OWNS}}', () => owns).replace('{{SLICE}}', () => slice), decisions(st), c.check && role !== 'tester' ? checked : '', previous].filter(Boolean).join('\n\n');
   const agent = async (role, text, sandbox) => {
     const base = `${logBase}-${role}`;
     const { code } = await runCodex(id, dir, text, base, sandbox, role);
@@ -319,8 +347,27 @@ async function council(id, l, slice, dir, logBase, st) {
     st.tested = true;
     save();
   }
+  // Deterministic verifier before the reviewers: they never pay to read code that does not pass the
+  // check, and the builder gets the exact failure. Returns null when it passes, else why not.
+  const verify = async (round) => {
+    for (let attempt = 0; ; attempt++) {
+      const check = await fullCheck(dir);
+      if (halted()) return 'stopped';
+      if (check.ok) { st.checked = sh('git', ['rev-parse', 'HEAD'], dir).out.trim(); return null; }
+      const tail = check.out.trim().split('\n').slice(-60).join('\n');
+      if (attempt >= (c.checkFixes ?? 1)) return `the full check still fails before review round ${round}:\n${tail}`;
+      log(id, `full check failed before review round ${round}; the builder fixes it first`);
+      const f = await agent(`check${round}`, `${prompt(id, l, slice)}\n\nYour work on this slice is committed on this branch, but \`node tools/work.mjs check\` fails. Make it pass without changing what the slice does:\n${tail}`, 'workspace-write');
+      if (halted()) return 'stopped';
+      if (f.code !== 0) return 'the builder did not finish fixing the full check';
+      commitAll(dir, `Check fixes: ${slice}`, f.base);
+    }
+  };
   const reviewers = c.reviewers || [];
   for (let round = 1; reviewers.length; round++) {
+    const broken = c.check ? await verify(round) : null;
+    if (broken === 'stopped') return { why: 'stopped' };
+    if (broken) return { why: broken.split('\n')[0], findings: broken };
     const results = await Promise.all(reviewers.map((role) => agent(role, brief(role), 'read-only')));
     if (halted()) return { why: 'stopped' };
     const rejected = [];
@@ -525,7 +572,7 @@ async function lane(id) {
       let asked = false;
       if (waiting) log(id, `waiting again for ${url}`);
       else {
-        const why = await mergeMainAndCheck(id, dir);
+        const why = await mergeMainAndCheck(id, dir, st.checked);
         if (why) {
           // A conflict can only be solved from the newest main; a failed check is fixed on this branch.
           if (why.startsWith('main changed')) Object.assign(st, { fresh: true, feedback: undefined });
