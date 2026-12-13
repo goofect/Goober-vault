@@ -4926,16 +4926,12 @@ where
                 })
             })
             .collect();
-        // `in_degree` counts stored authored and promoted edges. It excludes inverse and
-        // symmetric virtual rows used for traversal and display.
-        let mut incoming = HashSet::<(&str, &str, &str)>::new();
+        // `in_degree` counts each stored authored or promoted edge row. It excludes inverse
+        // and symmetric virtual rows used for traversal and display.
         for edge in &source_edges {
             let Some(target) = edge.target.as_deref() else {
                 continue;
             };
-            incoming.insert((&edge.predicate, &edge.source, target));
-        }
-        for (_, _, target) in incoming {
             *result.in_degree.entry(target.to_string()).or_default() += 1;
         }
         for edge in unique_edges {
@@ -10140,6 +10136,7 @@ mod tests {
         let value = values[seeded_pick(seed, values.len())];
         let target = targets[seeded_pick(seed, targets.len())];
         let body_target = targets[seeded_pick(seed, targets.len())];
+        let promoted_target = ["Bravo", "Charlie", "Delta", "Alpha"][note];
         let chain_target = ["Bravo", "Charlie", "Delta", "Missing"][note];
         let has_child = seeded_pick(seed, 2) == 0;
         let mut lines = vec![
@@ -10153,7 +10150,9 @@ mod tests {
             "# Group".to_string(),
             String::new(),
             format!("status:: {value}"),
-            format!("item{note} revision{revision} Alpha é😀 [[{body_target}]]"),
+            format!(
+                "item{note} revision{revision} Alpha é😀 [[{body_target}]] [[{promoted_target}]] [[{promoted_target}]]"
+            ),
         ];
         if has_child {
             lines.extend([
@@ -10236,29 +10235,16 @@ mod tests {
     }
 
     fn assert_note_metric_oracles(index: &Index, vault: &Vault) {
-        let mut expected_degrees = HashMap::<String, HashSet<(String, String)>>::new();
+        let mut expected_degrees = HashMap::<String, usize>::new();
         let mut stmt = index
             .conn
             .prepare(
-                "SELECT target_path,predicate,source_path
+                "SELECT target_path
                    FROM relation_edge_sources WHERE target_path IS NOT NULL",
             )
             .unwrap();
-        for row in stmt
-            .query_map([], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            })
-            .unwrap()
-        {
-            let (target, predicate, source) = row.unwrap();
-            expected_degrees
-                .entry(target)
-                .or_default()
-                .insert((predicate, source));
+        for row in stmt.query_map([], |row| row.get::<_, String>(0)).unwrap() {
+            *expected_degrees.entry(row.unwrap()).or_default() += 1;
         }
         drop(stmt);
 
@@ -10292,11 +10278,7 @@ mod tests {
         for row in page.rows {
             assert_eq!(
                 row.formulas["degree"].value,
-                FormulaValue::Number(
-                    expected_degrees
-                        .get(&row.note)
-                        .map_or(0, HashSet::len) as f64
-                ),
+                FormulaValue::Number(expected_degrees.get(&row.note).copied().unwrap_or(0) as f64),
                 "in_degree oracle for {}",
                 row.note
             );
@@ -11946,9 +11928,12 @@ mod tests {
             ),
             (
                 ".notes-app/predicates.json",
-                r#"{"relation_a":{"inverse":"inverse_a"},"relation_b":{"symmetric":true}}"#,
+                r#"{"relation_a":{"inverse":"inverse_a"},"relation_b":{"symmetric":true},"represents":{"promote":[{"heading":"Group"}]}}"#,
             ),
-            ("Alpha.md", "---\nrelation_a: \"[[Bravo]]\"\n---\n"),
+            (
+                "Alpha.md",
+                "---\nrelation_a: \"[[Bravo]]\"\n---\n\n# Group\n\n[[Bravo]] and [[Bravo]].\n",
+            ),
             ("Bravo.md", "Bravo.\n"),
             ("Charlie.md", "---\nrelation_b: \"[[Delta]]\"\n---\n"),
             ("Delta.md", "Delta.\n"),
@@ -11957,7 +11942,7 @@ mod tests {
         let page = audit_query(&dir, &vault, &["degree"]);
         for (note, degree) in [
             ("Alpha.md", 0.0),
-            ("Bravo.md", 1.0),
+            ("Bravo.md", 3.0),
             // Its symmetric virtual reverse is not a stored incoming edge.
             ("Charlie.md", 0.0),
             ("Delta.md", 1.0),
