@@ -521,6 +521,8 @@ fn selected_backup_path(path: &str, options: BackupOptions) -> bool {
         match top {
             // The vault identity always goes with a backup (D67).
             crate::identity::VAULT_FILE => true,
+            // Part of `.notes-app/`, with no option of its own to turn it off (§4.6).
+            "extensions" => true,
             "schemas" | "predicates.json" | "tasks.json" => options.data_model,
             "catalog" => options.catalog,
             "themes" | "rules" => options.themes_and_rules,
@@ -1144,6 +1146,7 @@ mod tests {
             "contexts/a.json",
             "materializations/a.json",
             "yrs/a.log",
+            "extensions/a/manifest.json",
         ] {
             let full = vault.path().join(".notes-app").join(path);
             fs::create_dir_all(full.parent().unwrap()).unwrap();
@@ -1156,7 +1159,7 @@ mod tests {
             BackupOptions::default(),
         )
         .unwrap();
-        assert_eq!(report.files.len(), 13);
+        assert_eq!(report.files.len(), 14);
     }
 
     #[test]
