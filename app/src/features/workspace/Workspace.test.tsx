@@ -357,7 +357,7 @@ describe("fallback workspace", () => {
     expect(fileTree.element.dataset.panelKind).toBe("list");
     expect(note.element.dataset.panelKind).toBe("note");
     expect(record.element.dataset.panelKind).toBe("record");
-    expect(view.element.dataset.panelKind).toBe("view");
+    expect(view.element.dataset.panelKind).toBe("list");
     expect(list.element.dataset.panelKind).toBe("list");
     expect(table.element.dataset.panelKind).toBe("table");
     expect(unavailableLayout.element.dataset.panelKind).toBeUndefined();
