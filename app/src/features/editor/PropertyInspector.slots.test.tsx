@@ -273,16 +273,16 @@ describe("PropertyInspector empty slots", () => {
     );
   });
 
-  it("does not offer Set value when a field has no default", async () => {
+  it("offers Set value only for fields with a default", async () => {
     host.propertyInspector.mockResolvedValue({
       ...snapshot,
-      properties: [],
-      fields: [ownerLinkField()],
+      properties: [defaultOwner()],
+      fields: [ownerLinkField("markdown", false), { ...ownerLinkField(), key: "group" }],
     });
     await mount();
 
-    expect(root.textContent).not.toContain("Set value");
-    expect(root.querySelector('[aria-label="Set owner value"]')).toBeNull();
+    expect(root.querySelector('[aria-label="Set owner value"]')?.textContent).toBe("Set value");
+    expect(root.querySelector('[aria-label="Set group value"]')).toBeNull();
   });
 
   it("does not display a link choice as saved when its revision-checked write conflicts", async () => {
