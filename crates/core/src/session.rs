@@ -5424,11 +5424,12 @@ mod tests {
               "properties":{"status":{"type":"string","x-notes":{"storage":"app"}}}}"#,
         )
         .unwrap();
-        let original = "---\nstatus: markdown_choice\n---\nEntry.\n";
+        let original = "\u{feff}---\r\nstatus: \"markdown_é\"\r\n---\r\nEntry.\r\n";
         fs::write(dir.path().join("item.md"), original).unwrap();
         let (_index_dir, session, _events) = open(&dir);
+        let initial_revision = session.vault().read_note("item.md").unwrap().revision;
         session
-            .set_app_property("item.md", "status", Value::String("app_choice".into()), &[])
+            .set_app_property("item.md", "status", Value::String(String::new()), &[])
             .unwrap();
         session.wait_for_index_barrier().unwrap();
 
@@ -5454,12 +5455,82 @@ mod tests {
         );
         assert_eq!(
             session.app_property("item.md", "status").unwrap().value,
-            Some(Value::String("app_choice".into()))
+            Some(Value::String(String::new()))
         );
 
-        let base = session.vault().read_note("item.md").unwrap().revision;
+        let unrelated_edit = format!("{original}Unrelated edit café.\r\n");
         assert!(matches!(
-            session.save_note("item.md", "Entry.\n", &base).unwrap(),
+            session
+                .save_note("item.md", &unrelated_edit, &initial_revision)
+                .unwrap(),
+            SaveOutcome::Saved { .. }
+        ));
+        session.wait_for_index_barrier().unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.path().join("item.md")).unwrap(),
+            unrelated_edit
+        );
+
+        let inspector = session
+            .property_inspector("item.md", None, None, "2026-12-13")
+            .unwrap();
+        let status = inspector
+            .properties
+            .iter()
+            .find(|property| property.key == "status")
+            .unwrap();
+        assert_eq!(status.value, None);
+        assert!(status.conflicted);
+        assert!(
+            status
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "storage_conflict")
+        );
+
+        assert!(matches!(
+            session
+                .patch_property(
+                    "item.md",
+                    &initial_revision,
+                    PropertyTarget::File,
+                    "status",
+                    crate::metadata::PropertyPatch::Remove,
+                )
+                .unwrap(),
+            SaveOutcome::Conflict { .. }
+        ));
+        assert_eq!(
+            fs::read_to_string(dir.path().join("item.md")).unwrap(),
+            unrelated_edit
+        );
+        let inspector = session
+            .property_inspector("item.md", None, None, "2026-12-13")
+            .unwrap();
+        let status = inspector
+            .properties
+            .iter()
+            .find(|property| property.key == "status")
+            .unwrap();
+        assert!(status.conflicted);
+        assert!(
+            status
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "storage_conflict")
+        );
+
+        let current_revision = session.vault().read_note("item.md").unwrap().revision;
+        assert!(matches!(
+            session
+                .patch_property(
+                    "item.md",
+                    &current_revision,
+                    PropertyTarget::File,
+                    "status",
+                    crate::metadata::PropertyPatch::Remove,
+                )
+                .unwrap(),
             SaveOutcome::Saved { .. }
         ));
         session.wait_for_index_barrier().unwrap();
@@ -5472,13 +5543,98 @@ mod tests {
             .iter()
             .find(|property| property.key == "status")
             .unwrap();
-        assert_eq!(status.value, Some(Value::String("app_choice".into())));
+        assert_eq!(status.value, Some(Value::String(String::new())));
         assert!(!status.conflicted);
         assert!(
             !status
                 .diagnostics
                 .iter()
                 .any(|diagnostic| diagnostic.code == "storage_conflict")
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("item.md")).unwrap(),
+            "\u{feff}---\r\n---\r\nEntry.\r\nUnrelated edit café.\r\n"
+        );
+    }
+
+    #[test]
+    fn racing_markdown_and_app_writes_report_the_cross_store_conflict() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/item.schema.json"),
+            r#"{"$id":"item_schema","x-notes":{"match":[{"folder":"**"}]},
+              "properties":{"status":{"type":"string","x-notes":{"storage":"app"}}}}"#,
+        )
+        .unwrap();
+        fs::write(dir.path().join("item.md"), "Entry.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        session.wait_for_index_barrier().unwrap();
+        let base = session.vault().read_note("item.md").unwrap().revision;
+        let barrier = std::sync::Barrier::new(3);
+
+        std::thread::scope(|scope| {
+            let markdown_barrier = &barrier;
+            let markdown_session = &session;
+            let markdown_base = &base;
+            let markdown = scope.spawn(move || {
+                markdown_barrier.wait();
+                markdown_session.patch_property(
+                    "item.md",
+                    markdown_base,
+                    PropertyTarget::File,
+                    "status",
+                    crate::metadata::PropertyPatch::Add(Value::String("markdown_é".into())),
+                )
+            });
+            let app_barrier = &barrier;
+            let app_session = &session;
+            let app = scope.spawn(move || {
+                app_barrier.wait();
+                app_session.set_app_property(
+                    "item.md",
+                    "status",
+                    Value::String("app_選択".into()),
+                    &[],
+                )
+            });
+
+            barrier.wait();
+            assert!(matches!(
+                markdown.join().unwrap().unwrap(),
+                SaveOutcome::Saved { .. }
+            ));
+            assert_eq!(
+                app.join().unwrap().unwrap().value,
+                Some(Value::String("app_選択".into()))
+            );
+        });
+
+        session.wait_for_index_barrier().unwrap();
+        let inspector = session
+            .property_inspector("item.md", None, None, "2026-12-13")
+            .unwrap();
+        let status = inspector
+            .properties
+            .iter()
+            .find(|property| property.key == "status")
+            .unwrap();
+        assert_eq!(status.value, None);
+        assert!(status.conflicted);
+        assert!(
+            status
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "storage_conflict")
+        );
+        assert!(
+            fs::read_to_string(dir.path().join("item.md"))
+                .unwrap()
+                .contains("markdown_é")
+        );
+        assert_eq!(
+            session.app_property("item.md", "status").unwrap().value,
+            Some(Value::String("app_選択".into()))
         );
     }
 
