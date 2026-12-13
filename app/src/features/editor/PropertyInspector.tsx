@@ -352,7 +352,8 @@ export function PropertyInspector(props: Props) {
       if (value && directAt(value, snapshot.target)) return [{ field, value, slot: false }];
       const placementFits = fieldPlacementFits(field, snapshot.target);
       const shouldPrompt = field.required || field.prompt;
-      const hasValue = value?.value !== null && value?.value !== undefined;
+      const hasValue = value?.origin === "default"
+        || (value?.value !== null && value?.value !== undefined);
       if (shouldPrompt && placementFits && !field.computed && !hasValue && !value?.conflicted) {
         return [{ field, value: undefined, slot: true }];
       }

@@ -479,12 +479,13 @@ describe("PropertyInspector empty slots", () => {
   it("offers Set value for an explicit null default", async () => {
     host.propertyInspector.mockResolvedValue({
       ...snapshot,
-      fields: [ownerLinkField("markdown", false)],
+      fields: [ownerLinkField()],
       properties: [{ ...defaultOwner(), value: null }],
     });
     await mount();
 
     const action = root.querySelector<HTMLButtonElement>('[aria-label="Set owner value"]')!;
+    expect(root.querySelector('[aria-label="owner"][role="combobox"]')).toBeNull();
     expect(root.querySelector('[data-origin="default"] .property-inspector-value')?.classList)
       .toContain("property-inspector-muted");
     action.click();
