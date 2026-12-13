@@ -84,6 +84,31 @@ describe("FileTree", () => {
     host.remove();
   });
 
+  it("drops the active descendant when its file disappears", async () => {
+    setState("entries", entries(3));
+    setState("cursor", "item-1.md");
+    const host = document.createElement("div");
+    document.body.append(host);
+    const dispose = render(() => <FileTree />, host);
+
+    const tree = host.querySelector<HTMLElement>("[role='tree']")!;
+    tree.focus();
+    expect(document.getElementById(tree.getAttribute("aria-activedescendant")!)).not.toBeNull();
+
+    setState("entries", [entries(3)[0], entries(3)[2]]);
+    expect(document.activeElement).toBe(tree);
+    expect(tree.getAttribute("aria-activedescendant")).toBeNull();
+    expect(host.querySelectorAll("[role='treeitem']")).toHaveLength(2);
+
+    setState("entries", []);
+    expect(document.activeElement).toBe(tree);
+    expect(tree.getAttribute("aria-activedescendant")).toBeNull();
+    expect(host.querySelectorAll("[role='treeitem']")).toHaveLength(0);
+
+    dispose();
+    host.remove();
+  });
+
   it("remeasures virtual rows when root density changes", async () => {
     const stylesheet = document.createElement("style");
     stylesheet.textContent = `

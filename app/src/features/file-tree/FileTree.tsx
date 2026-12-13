@@ -191,7 +191,7 @@ export function FileTree() {
       role="tree"
       aria-label="Files"
       tabIndex={0}
-      aria-activedescendant={state.cursor !== null ? rowId(state.cursor) : undefined}
+      aria-activedescendant={cursorIndex() >= 0 && state.cursor !== null ? rowId(state.cursor) : undefined}
       onKeyDown={onKeyDown}
       onContextMenu={(ev) => {
         if (ev.target !== ev.currentTarget && !(ev.target as HTMLElement).classList.contains("tree-canvas")) return;
