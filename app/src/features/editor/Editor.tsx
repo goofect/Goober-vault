@@ -6,11 +6,11 @@ import type { EditorBackend } from "./contract";
 import { fromDisk, readOnly, noteEditorExtensions } from "./extensions";
 import type { Suggestions } from "./completion";
 import type { Sanitize } from "./sanitize";
-import type { EmbedContent, ImageSource } from "./livePreview";
+import { type EmbedContent, type ImageSource, redrawTasks } from "./livePreview";
 import { acquireSession, dropDraft, park, registerEditorFocus, returnParked, takeParked } from "./registry";
 import { EditorSession, fromSession, sessionChange, type EditorBuffer, type EditorStatus } from "./session";
 import { LiveSync, type LiveBackend } from "./liveSync";
-import { host, type FormulaDiagnostic } from "../../host";
+import { host, type FormulaDiagnostic, type TaskStatusDefinition } from "../../host";
 import { mountLiveMirror } from "./mirror";
 import { mountLiveViewBlock, mountStaticViewBlock } from "./viewBlocks";
 import { ThreeWayCompare } from "./ThreeWayCompare";
@@ -92,6 +92,8 @@ export function Editor(props: EditorProps) {
   const [ruleDiagnostics, setRuleDiagnostics] = createSignal<FormulaDiagnostic[]>([]);
   let buffer!: EditorBuffer;
   let unregisterFocus: (() => void) | undefined;
+  /** The vault's status map (D15), as the index holds it. */
+  const [taskStatuses, setTaskStatuses] = createSignal<readonly TaskStatusDefinition[]>();
 
   const extensions = [ruleLineStyles(), noteEditorExtensions({
     onEdit: (edits, selection, userEvent) => session()?.noteEdit(edits, buffer, selection, userEvent),
@@ -115,6 +117,7 @@ export function Editor(props: EditorProps) {
       onFollowLink: props.onFollowLink,
       onTag: props.onTag,
       sanitize: props.sanitize,
+      taskStatuses,
     }),
     image: (target) => props.image?.(target) ?? Promise.resolve({ problem: target }),
     viewBlock: (ordinal, body, container, changed) => {
@@ -144,6 +147,7 @@ export function Editor(props: EditorProps) {
       },
     } : undefined,
     sanitize: props.sanitize,
+    taskStatuses,
   })];
 
   function makeBuffer(): EditorBuffer {
@@ -292,6 +296,21 @@ export function Editor(props: EditorProps) {
       },
     ),
   );
+
+  createEffect(
+    on(
+      () => [session()?.path(), props.indexVersion] as const,
+      async ([path]) => {
+        if (!path) return;
+        try {
+          setTaskStatuses((await host.propertyInspector(path)).task_statuses);
+        } catch {
+          // Not indexed yet: the fallback or the last map stays until the next index pass.
+        }
+      },
+    ),
+  );
+  createEffect(on(taskStatuses, () => view?.dispatch({ effects: redrawTasks.of(null) })));
 
   // A new file can open before its first index pass gives it a catalog ID. Promote the
   // temporary vault+path session key when that pass publishes a revision.

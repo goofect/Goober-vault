@@ -1,7 +1,7 @@
 import { ChangeSet, EditorState, Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { createEffect, createRoot } from "solid-js";
-import type { EmbedContent } from "./livePreview";
+import { createEffect, createRoot, on } from "solid-js";
+import { type EmbedContent, type PreviewHooks, redrawTasks } from "./livePreview";
 import { noteEditorExtensions, readOnly as readOnlyCompartment } from "./extensions";
 import { hostBackend, type EditorBackend } from "./contract";
 import { acquireSession, dropDraft, park, returnParked, takeParked } from "./registry";
@@ -25,6 +25,7 @@ export interface MirrorOptions {
   onFollowLink?: (target: string) => void;
   onTag?: (tag: string) => void;
   sanitize?: Sanitize;
+  taskStatuses?: PreviewHooks["taskStatuses"];
 }
 
 const mirrorLive: LiveBackend = {
@@ -288,6 +289,7 @@ export async function mountLiveMirror(options: MirrorOptions): Promise<() => voi
           embed: (target) => options.embed?.(target, session.path()) ?? Promise.resolve(null),
           image: (target) => options.image?.(target) ?? Promise.resolve({ problem: target }),
           sanitize: options.sanitize,
+          taskStatuses: options.taskStatuses,
           ancestorPaths: () => new Set(options.ancestors).add(session.path()),
           // A view block in a live mirror is interactive; its fences count from the
           // slice start, and "focus" is the embedded note that holds it (D99).
@@ -312,6 +314,7 @@ export async function mountLiveMirror(options: MirrorOptions): Promise<() => voi
     let disposeRoot: (() => void) | undefined;
     createRoot((dispose) => {
       disposeRoot = dispose;
+      createEffect(on(() => options.taskStatuses?.(), () => view?.dispatch({ effects: redrawTasks.of(null) })));
       createEffect(() => {
         const status = session.status();
         buffer.refreshReadOnly();

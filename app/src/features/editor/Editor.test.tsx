@@ -9,6 +9,7 @@ const host = vi.hoisted(() => ({
   liveEdit: vi.fn(async (_k: string, revision: number) => ({ revision, blocks: [] })),
   liveClose: vi.fn(async () => {}),
   noteIdentityId: vi.fn(async () => null),
+  propertyInspector: vi.fn(async () => ({ task_statuses: [{ character: "v", label: "Verified", counts: "complete" }] })),
 }));
 vi.mock("../../host", () => ({ host, errorText: (error: unknown) => String(error) }));
 vi.mock("../rules", () => ({
@@ -58,5 +59,13 @@ describe("Editor line endings", () => {
     view.dispatch(view.state.replaceSelection("x\r\ny\r\n"));
     expect(view.state.doc.toString()).toBe("x\ny\na\nb");
     expect(view.state.doc.length).toBe(7);
+  });
+});
+
+describe("Editor task statuses", () => {
+  it("draws tasks by the vault's status map once it arrives", async () => {
+    await open("Tasks.md", "- [v] item\n");
+    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>(".cm-lp-task")?.title).toBe("Verified"));
+    expect(document.querySelector<HTMLInputElement>(".cm-lp-task")?.checked).toBe(true);
   });
 });
