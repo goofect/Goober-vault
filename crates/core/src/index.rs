@@ -12859,6 +12859,35 @@ mod tests {
     }
 
     #[test]
+    fn validation_checks_bom_crlf_frontmatter_and_unicode_schema_length_limits() {
+        let dir = audit_vault(&[
+            (
+                ".notes-app/schemas/entry.schema.json",
+                r#"{"$id":"entry","x-notes":{"match":[{"folder":"**"}]},"required":["field_label"],"properties":{"field_label":{"type":"string","maxLength":2}}}"#,
+            ),
+            (
+                "資料/Delta.md",
+                "\u{feff}---\r\nfield_label: \"é🌱\"\r\n---\r\nA neutral entry.\r\n",
+            ),
+            (
+                "Zeta.md",
+                "\u{feff}---\r\nfield_label: \"é🌱x\"\r\n---\r\nAnother entry.\r\n",
+            ),
+        ]);
+
+        let report = super::validate_vault(&Vault::open(dir.path()).unwrap()).unwrap();
+        assert_eq!(
+            report.diagnostics.len(),
+            1,
+            "unexpected validation diagnostics: {:?}",
+            report.diagnostics
+        );
+        assert_eq!(report.diagnostics[0].path, "Zeta.md");
+        assert_eq!(report.diagnostics[0].code, "property_length");
+        assert_eq!(report.diagnostics[0].key.as_deref(), Some("field_label"));
+    }
+
+    #[test]
     fn validation_accepts_a_vault_with_no_notes_or_declarations() {
         let dir = audit_vault(&[]);
         let report = super::validate_vault(&Vault::open(dir.path()).unwrap()).unwrap();
