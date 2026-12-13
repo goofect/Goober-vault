@@ -4,10 +4,11 @@ import {
   dismiss,
   loadDevices,
   relink,
+  relinkNoteIdentity,
   retireDevice,
   showTransfer,
 } from "./catalog";
-import type { IdentityReview } from "../../host";
+import type { IdentityReview, NoteIdentityReview } from "../../host";
 
 const short = (id: string) => id.slice(0, 8);
 
@@ -39,6 +40,37 @@ function ReviewItem(props: { review: IdentityReview }) {
   );
 }
 
+function NoteIdentityReviewItem(props: { review: NoteIdentityReview }) {
+  const r = () => props.review;
+  return (
+    <li role="listitem">
+      <strong>Needs review</strong>
+      <span>Previous path: <strong>{r().from_path}</strong></span>
+      <For each={r().candidate_paths}>
+        {(candidatePath) => (
+          <div class="review-actions">
+            <span>Candidate path: <strong>{candidatePath}</strong></span>
+            <Show when={r().candidate_paths.length === 1}>
+              <button
+                class="link-button"
+                onClick={() => void relinkNoteIdentity(r(), candidatePath)}
+              >
+                Relink from {r().from_path} to {candidatePath}
+              </button>
+            </Show>
+          </div>
+        )}
+      </For>
+      <Show when={r().candidate_paths.length === 0}>
+        <span>No exact content match is available yet.</span>
+      </Show>
+      <Show when={r().candidate_paths.length > 1}>
+        <span>More than one note matches; relinking is unavailable until there is one exact match.</span>
+      </Show>
+    </li>
+  );
+}
+
 /** Catalog and transfer notices in the status bar. Each is quiet until it has something
  *  to say, and nothing here changes a note. */
 export function CatalogStatus() {
@@ -64,6 +96,18 @@ export function CatalogStatus() {
           </summary>
           <ul class="diagnostic-list start">
             <For each={catalog.reviews}>{(review) => <ReviewItem review={review} />}</For>
+          </ul>
+        </details>
+      </Show>
+      <Show when={catalog.noteIdentityReviews.length > 0}>
+        <details class="status-diagnostics">
+          <summary>
+            {catalog.noteIdentityReviews.length} {catalog.noteIdentityReviews.length === 1 ? "note needs" : "notes need"} an identity review
+          </summary>
+          <ul class="diagnostic-list start" role="list" aria-label="Note identity reviews">
+            <For each={catalog.noteIdentityReviews}>
+              {(review) => <NoteIdentityReviewItem review={review} />}
+            </For>
           </ul>
         </details>
       </Show>

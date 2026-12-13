@@ -1,32 +1,52 @@
 import { describe, expect, it } from "vitest";
 import { keymapSpecificity, matchesKeymapWhen } from "./keymapWhen";
 
-describe("keymap when expressions", () => {
+describe("keymap when clauses", () => {
   const context = {
     panel: "editor",
-    has_active_note: true,
-    editor_mode: "live_preview",
-    is_dirty: false,
-    has_selection: true,
-    schema: "item",
+    schemas: ["item"],
+    selection: true,
+    dirty: false,
+    clean: true,
   };
 
-  it("evaluates comparisons, boolean operators, negation, and parentheses", () => {
-    expect(matchesKeymapWhen("panel == 'editor' && has_active_note", context)).toBe(true);
-    expect(matchesKeymapWhen("schema != 'item' || !is_dirty", context)).toBe(true);
-    expect(matchesKeymapWhen("!(panel == 'editor' || has_selection)", context)).toBe(false);
+  it("matches each D120 atom and its negation", () => {
+    expect(matchesKeymapWhen("panel:editor", context)).toBe(true);
+    expect(matchesKeymapWhen("selection && clean && schema:item", context)).toBe(true);
+    expect(matchesKeymapWhen("!dirty && !panel:record", context)).toBe(true);
+    expect(matchesKeymapWhen("dirty", context)).toBe(false);
   });
 
-  it("counts atomic terms regardless of negation and parentheses", () => {
+  it("matches every schema that the focused note matches", () => {
+    const matchingSchemas = { ...context, schemas: ["item", "entry"] };
+    expect(matchesKeymapWhen("schema:item", matchingSchemas)).toBe(true);
+    expect(matchesKeymapWhen("schema:entry", matchingSchemas)).toBe(true);
+    expect(matchesKeymapWhen("schema:topic", matchingSchemas)).toBe(false);
+    expect(matchesKeymapWhen("schema:topic-β", { ...context, schemas: ["topic-β"] })).toBe(true);
+  });
+
+  it("counts joined atoms for specificity", () => {
     expect(keymapSpecificity(null)).toBe(0);
-    expect(keymapSpecificity("!(panel == 'editor') || has_selection && !is_dirty")).toBe(3);
+    expect(keymapSpecificity("panel:editor && !dirty && schema:item")).toBe(3);
+    expect(keymapSpecificity("selection")).toBe(1);
   });
 
-  it("rejects unsupported names, operators, types, and malformed syntax", () => {
-    expect(keymapSpecificity("modal")).toBeNull();
-    expect(keymapSpecificity("panel == true")).toBeNull();
-    expect(keymapSpecificity("panel ~= 'editor'")).toBeNull();
-    expect(keymapSpecificity("has_active_note &&")).toBeNull();
-    expect(matchesKeymapWhen("schema == 'item'", { ...context, schema: undefined })).toBe(false);
+  it("rejects old expressions, unknown atoms, and malformed clauses", () => {
+    for (const clause of [
+      "has_active_note",
+      "panel == 'editor'",
+      "selection || dirty",
+      "(dirty)",
+      "!!dirty",
+      "selection &&",
+      "panel:",
+      "modal",
+      "",
+      "   ",
+    ]) {
+      expect(keymapSpecificity(clause), clause).toBeNull();
+      expect(matchesKeymapWhen(clause, context), clause).toBe(false);
+    }
+    expect(matchesKeymapWhen("schema:entry", { ...context, schemas: [] })).toBe(false);
   });
 });

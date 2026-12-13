@@ -15,56 +15,86 @@
         "oneOf": [
           {
             "type": "object",
-            "required": ["op", "from", "to"],
+            "required": ["rename_predicate"],
             "properties": {
-              "op": { "const": "rename_predicate" },
-              "from": { "type": "string", "minLength": 1 },
-              "to": { "type": "string", "minLength": 1 }
+              "rename_predicate": {
+                "type": "object",
+                "required": ["from", "to"],
+                "properties": {
+                  "from": { "type": "string", "minLength": 1 },
+                  "to": { "type": "string", "minLength": 1 }
+                },
+                "additionalProperties": false
+              }
             },
             "additionalProperties": false
           },
           {
             "type": "object",
-            "required": ["op", "from", "to"],
+            "required": ["rename_field"],
             "properties": {
-              "op": { "const": "rename_field" },
-              "from": { "type": "string", "minLength": 1 },
-              "to": { "type": "string", "minLength": 1 },
-              "schema": { "type": "string", "minLength": 1 }
+              "rename_field": {
+                "type": "object",
+                "required": ["from", "to"],
+                "properties": {
+                  "from": { "type": "string", "minLength": 1 },
+                  "to": { "type": "string", "minLength": 1 },
+                  "schema": { "type": "string", "minLength": 1 }
+                },
+                "additionalProperties": false
+              }
             },
             "additionalProperties": false
           },
           {
             "type": "object",
-            "required": ["op", "field", "map"],
+            "required": ["remap_value"],
             "properties": {
-              "op": { "const": "remap_value" },
-              "field": { "type": "string", "minLength": 1 },
-              "map": { "type": "object" },
-              "schema": { "type": "string", "minLength": 1 }
+              "remap_value": {
+                "type": "object",
+                "required": ["field", "map"],
+                "properties": {
+                  "field": { "type": "string", "minLength": 1 },
+                  "map": { "type": "object" },
+                  "schema": { "type": "string", "minLength": 1 }
+                },
+                "additionalProperties": false
+              }
             },
             "additionalProperties": false
           },
           {
             "type": "object",
-            "required": ["op", "field", "delimiter"],
+            "required": ["split_slot"],
             "properties": {
-              "op": { "const": "split_slot" },
-              "field": { "type": "string", "minLength": 1 },
-              "delimiter": { "type": "string" },
-              "schema": { "type": "string", "minLength": 1 }
+              "split_slot": {
+                "type": "object",
+                "required": ["field", "delimiter"],
+                "properties": {
+                  "field": { "type": "string", "minLength": 1 },
+                  "delimiter": { "type": "string" },
+                  "schema": { "type": "string", "minLength": 1 }
+                },
+                "additionalProperties": false
+              }
             },
             "additionalProperties": false
           },
           {
             "type": "object",
-            "required": ["op", "field", "from", "to"],
+            "required": ["change_storage"],
             "properties": {
-              "op": { "const": "change_storage" },
-              "field": { "type": "string", "minLength": 1 },
-              "from": { "enum": ["markdown", "app"] },
-              "to": { "enum": ["markdown", "app"] },
-              "placement": { "enum": ["frontmatter", "inline"] }
+              "change_storage": {
+                "type": "object",
+                "required": ["field", "from", "to"],
+                "properties": {
+                  "field": { "type": "string", "minLength": 1 },
+                  "from": { "enum": ["markdown", "app"] },
+                  "to": { "enum": ["markdown", "app"] },
+                  "placement": { "enum": ["frontmatter", "inline"] }
+                },
+                "additionalProperties": false
+              }
             },
             "additionalProperties": false
           }

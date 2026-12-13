@@ -188,7 +188,7 @@ describe("SavedViewPanel", () => {
     expect(root.textContent).toContain("group");
   });
 
-  it("runs a layout panel source by ID without sending its declaration", async () => {
+  it("runs an in-memory list source through its layout panel ID", async () => {
     hostMock.layoutPanelViewRun.mockResolvedValueOnce(
       resultFor("item-panel", [row("entry.md")], null, [], [{ file: "name" }]),
     );
@@ -372,6 +372,7 @@ describe("SavedViewPanel", () => {
     await settle();
 
     expect(onPanelPreferencesChange).toHaveBeenLastCalledWith(null);
+    expect(root.querySelector<HTMLSelectElement>('[aria-label="Sort rows by"]')?.value).toBe("file:name");
     expect(hostMock.layoutPanelViewRun.mock.calls.at(-1)?.[0]).toEqual({
       layout_id: "main",
       panel_id: "item-panel",
@@ -427,8 +428,8 @@ describe("SavedViewPanel", () => {
   it("can clear a stored panel preference that currently matches the defaults", async () => {
     const defaultFields: SavedViewResult["default_fields"] = [{ file: "name" }, { file: "path" }, { file: "modified" }, "status"];
     const defaultSort = [
-      { file: "name" as const, dir: "asc" as const },
-      { file: "path" as const, dir: "asc" as const },
+      { field: { file: "name" as const }, dir: "asc" as const },
+      { field: { file: "path" as const }, dir: "asc" as const },
     ];
     const [panelPreferences, setPanelPreferences] = createSignal<Pick<PanelViewState, "fields" | "sort"> | null>({
       fields: defaultFields,

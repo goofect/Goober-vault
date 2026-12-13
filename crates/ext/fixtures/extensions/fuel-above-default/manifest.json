@@ -1,0 +1,10 @@
+{
+  "manifest_version": 1,
+  "id": "fuel-above-default",
+  "name": "Item",
+  "version": "1",
+  "module": "module.wasm",
+  "capabilities": [],
+  "entrypoints": [],
+  "limits": { "fuel": 5000001 }
+}

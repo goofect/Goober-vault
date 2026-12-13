@@ -1,0 +1,10 @@
+{
+  "name": "interleaved-paragraph-edits",
+  "initial": "Alpha entry\n\nBeta item\n",
+  "events": [
+    { "peer": 1, "from": 6, "to": 6, "insert": "group " },
+    { "peer": 1, "from": 0, "to": 0, "insert": "A " },
+    { "peer": 2, "from": 5, "to": 5, "insert": "topic " },
+    { "peer": 2, "from": 0, "to": 0, "insert": "B " }
+  ]
+}

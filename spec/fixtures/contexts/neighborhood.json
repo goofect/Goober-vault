@@ -1,12 +1,11 @@
 {
   "id": "neighborhood",
-  "start": { "arg": "note" },
+  "name": "Neighborhood",
   "hops": [
-    { "predicate": "based_on", "direction": "up", "depth": 2 },
-    { "predicate": "member_of", "direction": "down", "depth": 1 },
-    { "predicate": "linked_with", "direction": "any", "depth": 1 }
+    { "predicate": "parent", "dir": "outgoing", "depth": 2 },
+    { "predicate": "depends_on", "dir": "outgoing", "depth": 1 }
   ],
-  "include": { "fields": ["summary"], "blocks": ["heading:Summary"] },
-  "max_chars": 12000,
+  "include": { "fields": ["status", { "file": "path" }], "blocks": ["heading", "task"] },
+  "max_chars": 6000,
   "format": "markdown"
 }

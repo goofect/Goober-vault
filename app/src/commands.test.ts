@@ -128,7 +128,7 @@ describe("zoom commands", () => {
     setState("keymapFile", {
       bindings: [
         { chord: "mod+=", command: null, when: null },
-        { chord: "mod+-", command: "-zoom-out", when: "panel == 'record'" },
+        { chord: "mod+-", command: "-zoom-out", when: "panel:record" },
         { chord: "mod+0", command: "-zoom-in", when: null },
       ],
       diagnostics: [],
@@ -199,9 +199,9 @@ describe("zoom commands", () => {
     uninstall();
   });
 
-  it("evaluates editor context expressions against the focused editor", () => {
+  it("applies an editor panel atom only to the focused editor", () => {
     setState("keymapFile", {
-      bindings: [{ chord: "mod+k", command: "zoom-in", when: "panel == 'editor' && editor_mode == 'live_preview'" }],
+      bindings: [{ chord: "mod+k", command: "zoom-in", when: "panel:editor" }],
       diagnostics: [],
     });
     hostMock.windowZoom.mockResolvedValue(110);
@@ -227,14 +227,14 @@ describe("zoom commands", () => {
 
   it("applies panel-scoped keys to the matching declared panel", () => {
     setState("keymapFile", {
-      bindings: [{ chord: "mod+k", command: "zoom-out", when: "panel == 'item'" }],
+      bindings: [{ chord: "mod+k", command: "zoom-out", when: "panel:record" }],
       diagnostics: [],
     });
     hostMock.windowZoom.mockResolvedValue(90);
     const uninstall = installKeys();
     const isMac = navigator.platform.toLowerCase().includes("mac");
     const panel = document.createElement("section");
-    panel.dataset.panelKind = "item";
+    panel.dataset.panelKind = "record";
     const button = document.createElement("button");
     panel.append(button);
     document.body.append(panel);
@@ -253,7 +253,7 @@ describe("zoom commands", () => {
 
   it("matches the declared view kind inside a saved-view panel", () => {
     setState("keymapFile", {
-      bindings: [{ chord: "mod+g", command: "zoom-in", when: "panel == 'graph'" }],
+      bindings: [{ chord: "mod+g", command: "zoom-in", when: "panel:graph" }],
       diagnostics: [],
     });
     hostMock.windowZoom.mockResolvedValue(110);
@@ -283,8 +283,8 @@ describe("zoom commands", () => {
   it("chooses the matching binding with the higher atomic-term count", () => {
     setState("keymapFile", {
       bindings: [
-        { chord: "mod+k", command: "zoom-in", when: "has_active_note" },
-        { chord: "mod+k", command: "zoom-out", when: "panel == 'editor' && editor_mode == 'live_preview'" },
+        { chord: "mod+k", command: "zoom-in", when: "!dirty" },
+        { chord: "mod+k", command: "zoom-out", when: "panel:editor && !dirty" },
       ],
       diagnostics: [],
     });
@@ -313,7 +313,7 @@ describe("zoom commands", () => {
 
   it("reads dirty and schema from the focused note, wherever focus is", () => {
     setState("keymapFile", {
-      bindings: [{ chord: "mod+k", command: "zoom-in", when: "is_dirty && schema == 'item'" }],
+      bindings: [{ chord: "mod+k", command: "zoom-in", when: "dirty && schema:item" }],
       diagnostics: [],
     });
     setState("vaultKey", "vault");
@@ -366,11 +366,11 @@ describe("zoom commands", () => {
     input.remove();
   });
 
-  it("allows expression bindings while a text input has focus", () => {
+  it("allows matching atom bindings while a text input has focus", () => {
     setState("keymapFile", {
       bindings: [
-        { chord: "mod+m", command: "zoom-in", when: "has_active_note" },
-        { chord: "mod+p", command: "zoom-out", when: "panel == 'palette'" },
+        { chord: "mod+m", command: "zoom-in", when: "!panel:palette" },
+        { chord: "mod+p", command: "zoom-out", when: "panel:palette" },
       ],
       diagnostics: [],
     });
