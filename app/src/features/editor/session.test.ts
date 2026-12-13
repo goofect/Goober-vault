@@ -525,6 +525,47 @@ describe("EditorSession", () => {
     expect(again.disk.text).toBe("hello mine");
   });
 
+  it("keeps a restored draft in conflict through a disk check or a failed action", async () => {
+    const { disk, buf, s } = setup();
+    disk.text = "newer on disk";
+    await s.load();
+    s.restore("stale draft");
+
+    await s.checkDisk();
+    expect(s.status()).toMatchObject({ kind: "conflict", reason: "changed_on_disk" });
+    await s.save();
+    expect(disk.text).toBe("newer on disk");
+
+    const read = disk.read.bind(disk);
+    disk.read = async () => { throw { code: "io", message: "busy" }; };
+    await s.showDisk();
+    disk.read = read;
+    buf.type("!");
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(disk.saves).toEqual([]);
+    expect(s.status()).toMatchObject({ kind: "conflict" });
+    expect(await s.close()).toBe("stale draft!");
+  });
+
+  it("offers a choice again when a restored draft's file is removed and returns", async () => {
+    const { disk, s } = setup();
+    await s.load();
+    s.restore("kept draft");
+    await s.handleEvent({ type: "file_removed", path: "Note.md" });
+    await s.checkDisk();
+    expect(s.status()).toMatchObject({ kind: "conflict", reason: "changed_on_disk" });
+    expect(disk.saves).toEqual([]);
+  });
+
+  it("does not raise a conflict for a CRLF draft equal to the file", async () => {
+    const { disk, s } = setup();
+    disk.text = "a\r\nb\r\n";
+    await s.load();
+    expect(s.restore("a\r\nb\r\n")).toBe(true);
+    expect(s.status().kind).toBe("clean");
+    expect(s.dirty).toBe(false);
+  });
+
   it("restores text for a note that is gone, as removed", async () => {
     const { disk, buf, s } = setup();
     disk.missing = true;
