@@ -7,8 +7,9 @@ export type KeymapBinding = {
 chord: string,
 /**
  * The command ID is opaque to core; the UI resolves it against its registry.
+ * `null` unbinds every built-in default on the chord, `-<id>` only that command's.
  */
-command: string,
+command: string | null,
 /**
  * Retained for the UI to evaluate against focus and panel context.
  */

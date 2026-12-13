@@ -132,7 +132,11 @@ function normalizeChord(chord: string): string {
   return [...["mod", "shift", "alt"].filter((modifier) => modifiers.has(modifier)), key].join("+");
 }
 
-function resolvedKeyBindings(registry: readonly Command[]): ResolvedKeyBinding[] {
+/** `applies` says whether an unbinding with that `when` removes built-in defaults here. */
+function resolvedKeyBindings(
+  registry: readonly Command[],
+  applies: (when: string | null) => boolean = (when) => when === null,
+): ResolvedKeyBinding[] {
   const byId = new Map(registry.map((command) => [command.id, command]));
   const bindings = new Map<string, ResolvedKeyBinding>();
   let order = 0;
@@ -142,6 +146,17 @@ function resolvedKeyBindings(registry: readonly Command[]): ResolvedKeyBinding[]
     bindings.set(JSON.stringify([chord, null]), { chord, command, when: null, layer: "default", order: order++ });
   }
   for (const binding of state.keymapFile?.bindings ?? []) {
+    if (binding.command === null || binding.command.startsWith("-")) {
+      const chord = normalizeChord(binding.chord);
+      const id = binding.command?.slice(1);
+      if (!applies(binding.when)) continue;
+      for (const [key, bound] of bindings) {
+        if (bound.layer === "default" && bound.chord === chord && (id === undefined || bound.command.id === id)) {
+          bindings.delete(key);
+        }
+      }
+      continue;
+    }
     const command = byId.get(binding.command);
     if (!command) continue;
     const chord = normalizeChord(binding.chord);
@@ -219,7 +234,7 @@ export function installKeys() {
   const onKeyDown = (e: KeyboardEvent) => {
     const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
     const context = focusContextFor(e);
-    const candidates = resolvedKeyBindings(commandsForCurrentWorkspace())
+    const candidates = resolvedKeyBindings(commandsForCurrentWorkspace(), (when) => matchesKeymapWhen(when, context))
       .filter((binding) => matches(binding.chord, e))
       .map((binding) => ({ ...binding, specificity: keymapSpecificity(binding.when) }))
       .filter((binding): binding is ResolvedKeyBinding & { specificity: number } =>
