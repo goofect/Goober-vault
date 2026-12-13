@@ -6008,6 +6008,16 @@ where
     /// Effective values for a block, nearest scope first. Duplicate conflicts are returned
     /// with no value and do not fall through to a parent.
     pub fn effective_properties(&self, block_id: &str) -> Result<Vec<EffectiveProperty>> {
+        self.resolve_block_properties(block_id, false)
+    }
+
+    /// `local_only` answers what the block itself holds for combining fields (D103), since
+    /// item edits must index that list and not the combined one.
+    fn resolve_block_properties(
+        &self,
+        block_id: &str,
+        local_only: bool,
+    ) -> Result<Vec<EffectiveProperty>> {
         let target: Option<(i64, String)> = self
             .conn
             .query_row(
@@ -6193,12 +6203,25 @@ where
                 schema.field_sources.insert(key, source);
             }
         }
-        Ok(resolve_effective_properties(
-            Some(&canonical_id),
-            &parents,
-            &properties,
-            &schema,
-        ))
+        if local_only {
+            parents.clear();
+            schema
+                .fields
+                .retain(|_, field| !matches!(field.merge.as_str(), "override" | "nearest"));
+            properties.retain(|property| {
+                property.block_id.as_deref() == Some(canonical_id.as_str())
+                    && schema
+                        .fields
+                        .keys()
+                        .any(|key| key.eq_ignore_ascii_case(&property.key))
+            });
+        }
+        let mut resolved =
+            resolve_effective_properties(Some(&canonical_id), &parents, &properties, &schema);
+        if local_only {
+            resolved.retain(|property| property.origin != PropertyOrigin::Default);
+        }
+        Ok(resolved)
     }
 
     /// The schema fields and effective values for one selected note scope. With no explicit
@@ -6425,7 +6448,15 @@ where
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
 
+        let local = match &target {
+            crate::metadata::PropertyTarget::File => Vec::new(),
+            crate::metadata::PropertyTarget::Block(block_id) => {
+                self.resolve_block_properties(block_id, true)?
+            }
+        };
+
         Ok(crate::metadata::PropertyInspector {
+            local,
             revision,
             target,
             breadcrumb,
@@ -10259,6 +10290,42 @@ mod tests {
                 property.diagnostics
             );
         }
+    }
+
+    #[test]
+    fn inspector_reports_the_local_value_of_a_combining_field() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/entry.schema.json"),
+            r#"{"$id":"entry","x-notes":{"match":[{"folder":"**"}]},"properties":{
+              "group":{"type":"array","x-notes":{"merge":"union"}}}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Alpha.md"),
+            "---\ngroup: [Alpha]\n---\n\n## Entry\ngroup:: [Beta]\n",
+        )
+        .unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+
+        let inspector = index
+            .reader()
+            .unwrap()
+            .property_inspector("Alpha.md", Some(5), None)
+            .unwrap();
+        let value = |list: &[EffectiveProperty]| {
+            list.iter()
+                .find(|p| p.key == "group")
+                .and_then(|p| p.value.clone())
+        };
+        assert_eq!(
+            value(&inspector.properties),
+            Some(serde_json::json!(["Beta", "Alpha"]))
+        );
+        assert_eq!(value(&inspector.local), Some(serde_json::json!(["Beta"])));
     }
 
     #[test]
