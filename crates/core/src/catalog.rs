@@ -697,9 +697,40 @@ fn compact_checkpoint_state(events: &[CatalogEvent]) -> Result<Vec<CatalogEvent>
             property_keys.insert((event.entity.clone(), key.to_string()));
         }
     }
+    // A head must keep citing what it superseded, directly or not: the events in between
+    // are dropped here, and an older one may be retained for another of its keys or by an
+    // incomparable checkpoint.
+    // shortcut: parents grow by one ID per edit of a key; use per-key clocks if that bloats.
+    let mut heads = BTreeMap::<String, CatalogEvent>::new();
     for (entity, key) in property_keys {
-        state.extend(property_heads_from_events(events, &entity, &key));
+        let mut parents = HashMap::<String, Vec<&str>>::new();
+        for event in events.iter().filter(|event| event.entity == entity) {
+            if let Some(property) = property_payload_for(event, &key) {
+                parents
+                    .entry(format!("{}:{}", event.device_id, event.sequence))
+                    .or_default()
+                    .extend(property_parents(property));
+            }
+        }
+        for head in property_heads_from_events(events, &entity, &key) {
+            let id = format!("{}:{}", head.device_id, head.sequence);
+            let mut ancestors = BTreeSet::<&str>::new();
+            let mut pending = vec![id.as_str()];
+            while let Some(next) = pending.pop() {
+                for &parent in parents.get(next).into_iter().flatten() {
+                    if ancestors.insert(parent) {
+                        pending.push(parent);
+                    }
+                }
+            }
+            let cited = serde_json::json!(ancestors);
+            let head = heads.entry(id).or_insert(head);
+            if let Some(property) = property_payload_for_mut(head, &key) {
+                property["parents"] = cited;
+            }
+        }
     }
+    state.extend(heads.into_values());
 
     // These event kinds already represent compact current state or small immutable graphs.
     // Keeping them preserves device acknowledgements, schema ancestry and future event kinds.
@@ -1061,6 +1092,32 @@ fn property_payload_for<'a>(event: &'a CatalogEvent, key: &str) -> Option<&'a Va
     }
 }
 
+fn property_payload_for_mut<'a>(event: &'a mut CatalogEvent, key: &str) -> Option<&'a mut Value> {
+    if event.kind == "property.set" {
+        event
+            .payload
+            .get_mut("properties")?
+            .as_array_mut()?
+            .iter_mut()
+            .find(|property| property.get("key").and_then(Value::as_str) == Some(key))
+    } else if event.payload.get("key").and_then(Value::as_str) == Some(key) {
+        Some(&mut event.payload)
+    } else {
+        None
+    }
+}
+
+/// The event IDs one property write superseded.
+fn property_parents(property: &Value) -> impl Iterator<Item = &str> {
+    property
+        .get("parents")
+        .or_else(|| property.get("resolves"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+}
+
 fn property_keys_in_event(event: &CatalogEvent) -> Vec<&str> {
     if event.kind == "property.set" {
         event
@@ -1101,13 +1158,7 @@ fn property_heads_from_events(
             continue;
         };
         let id = format!("{}:{}", event.device_id, event.sequence);
-        if let Some(parents) = property
-            .get("parents")
-            .or_else(|| property.get("resolves"))
-            .and_then(Value::as_array)
-        {
-            superseded.extend(parents.iter().filter_map(Value::as_str).map(str::to_string));
-        }
+        superseded.extend(property_parents(property).map(str::to_string));
         by_id.insert(id, event.clone());
     }
     by_id
@@ -4034,6 +4085,34 @@ mod tests {
             reopened.app_property("note-b", "field_number").value,
             Some(Value::from(5))
         );
+    }
+
+    #[test]
+    fn a_checkpoint_keeps_the_ancestry_of_retained_property_heads() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = open(&dir);
+        let write = |key: &str, value: u64, expected_heads: &[String]| AppPropertyWrite {
+            key: key.into(),
+            value: value.into(),
+            expected_heads: expected_heads.to_vec(),
+        };
+        let first = catalog
+            .set_app_properties("note", &[write("k1", 1, &[]), write("k2", 1, &[])])
+            .unwrap();
+        let second = catalog
+            .set_app_property("note", "k2", 2.into(), &first[1].heads)
+            .unwrap();
+        let third = catalog
+            .set_app_property("note", "k2", 3.into(), &second.heads)
+            .unwrap();
+
+        // Twice: the second pass compacts an already compacted state.
+        for _ in 0..2 {
+            catalog.checkpoint_now().unwrap();
+            catalog.refresh().unwrap();
+            assert_eq!(catalog.app_property("note", "k2"), third);
+            assert_eq!(catalog.app_property("note", "k1"), first[0]);
+        }
     }
 
     #[test]
