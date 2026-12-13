@@ -15,6 +15,7 @@ A desktop notes app for Obsidian-compatible Markdown vaults.
 `docs/implementation-roadmap.md` is the spec. Read the parts relevant to your task before changing code: the architecture invariants (section 2), the stage you are working in, the test plan (section 10), and the decision log (D1 onward).
 
 - Do not edit the roadmap unless the task is explicitly to update it. If you think it is wrong, unclear, or contradicts the code, say so in your report and ask.
+- Build the committed roadmap. A roadmap draft with uncommitted changes is not approval: report what differs and wait for it to be committed.
 - When the roadmap is silent or ambiguous, do not guess. Record the question and continue with the parts that are clear.
 - Anything marked "proposed", "spike-gated", or "deferred" is not approved to build. Build only the spike harness or reader support the roadmap names, and report results. Do not invent results.
 

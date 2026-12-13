@@ -402,10 +402,7 @@ propagation, compile-time errors for unavailable names (D55). Start with
 literals, `property()`, arithmetic, comparisons, booleans, `min`, `max`,
 `coalesce`, lazy `if`. *Done when:* test group "Formulas".
 
-**3.2 Compile to parameterized SQLite.** *Build:* compile expressions to SQL
-over the derived views. **Never** run schema-provided SQL; the UI never
-sends SQL. *Done when:* a compiled formula equals a hand-evaluated result on
-the sample vault.
+**3.2 Evaluate expressions (D3, D137).** *Build:* evaluate expressions in Rust over rows from typed queries. A filter may be pushed down to SQL as an optimization, and a pushed-down filter must equal the Rust result on randomized tests. **Never** run schema-provided SQL; the UI sends neither SQL nor formula text (D132). *Done when:* an evaluated formula equals a hand-evaluated result on the sample vault.
 
 **3.3 Index caches (D42, D126).** *Build:* `cache_block_ancestry`, `cache_effective_properties` and the FTS5 table `note_fts`, maintained by the writer thread in the same transaction as the parse. Every cache table carries the `cache_` prefix, so it never shares a name with an Appendix A view. Test `cache_block_ancestry` against the `scope_ancestry` view and `cache_effective_properties` against the `effective_properties` view, on the sample vault and on random edits, with at least two different predicate keys. `note_fts` uses the code oracle `oracle_note_fts` (D104). *Done when:* each cache equals its oracle after every random edit.
 
@@ -484,6 +481,22 @@ Five slices, W4.1 to W4.5, matching the five steps of the roadmap's W4 Build ord
 **W4.4 Entrypoint kinds (D128).** *Read:* W4 "Payload and result by kind", the W1 command registry and `when` grammar (D120), `5.5`, `4.6`. *Build:* `command` (register as `ext.<id>.<name>`, show returned patches for confirmation, run them only through `note.patch`), `importer` (path rules, a confirmation list, the `4.6` collision rule), and `exporter` (a folder the user picks, never the vault). *Done when:* there is one test per kind; a stale `expected_rev` becomes a conflict; `patches` without `propose_patches` is denied; an importer path into `.notes-app/` is `extension.bad_result`.
 
 **W4.5 Enable state and misbehavior tests (D128).** *Read:* W4 "Enable state" and "Diagnostics". *Build:* `extensions-enabled.json` in the per-vault app-data folder, empty by default; commands vanish when an extension is disabled or removed; every `extension.*` diagnostic shows in the `diagnostics` panel against the extension's ID. *Done when:* a vault that arrives with an extension never runs it until the user enables it on this device; disabling drops its commands at once; one test per limit (fuel, memory, wall clock) and per capability denial.
+
+### Fix slices (reported gaps, roadmap D129 to D146)
+
+Do these in order. Each is its own commit. They fix behavior the roadmap already decided, so none needs a question. F1 comes first because the later fixes are checked by its tests.
+
+**F1 Missing tests.** *Read:* section 10, D32, D42, D104. *Build:* randomized edit parity for the caches (D42), `oracle_relation_closure` and `oracle_promoted_edges` (D104), and the cross-store conflict test (D32). Write each test, watch it fail on a planted fault, then pass. *Done when:* each cache equals its oracle after every random edit, and a planted fault in each is caught.
+
+**F2 Catalog integrity.** *Read:* 4.4, D138, D139, D141. *Build:* checkpoints list the retirements they applied and are rejected without one the vault records (D138); pruning only under a checkpoint that dominates the others and lists every retirement (D138, D139); block locations recomputed by replay when incomparable checkpoints merge (D139); an interrupted rename finishes at open with the same transitions as in a session (D141). *Done when:* a test for each rule passes, including a rename interrupted at every journal step.
+
+**F3 Identity.** *Read:* 4.5, 5.5, 5.7, D129, D130, D131, D142. *Build:* delete-then-recreate is a new note and the old values stay with the orphan (D129); a rename onto a taken path is refused in planning (D129); app-only block values need a minted ID (D130); Finish and Dismiss for an incomplete move (D131); property insertion before a trailing `^id` (D142). *Done when:* one test per decision.
+
+**F4 Requests, views, metrics.** *Read:* 6, 6.3, D132, D133, D134, D136, D145, D146. *Build:* panels and view blocks requested by ID and the core's ordinal, with no formula text from the renderer (D132); an app-value write refreshes live views (D133); a row-level limit gives a `null` cell and a view-level limit fails the view (D134); `in_degree` counts stored edges only (D136); `nearest()` reports skipped notes (D145); decorations rebuilt by range (D146). *Done when:* one test per decision, and a search of the renderer finds no formula text in any request.
+
+**F5 After the roadmap revision is committed.** The agent builds the committed roadmap. A roadmap draft with uncommitted changes is not approval: report what differs and wait. Once the person commits the revision, add one slice per difference, in this order: merge modes in `cache_effective_properties` and its Appendix A view, with a parity test (D103); the `cache_` rename (D126); the `when` grammar and `schema:` atom (D120, D135); `--rule-<token>` variables and theme bindings (D113, D137); view sort and migration operations as the revision words them (6.3, 5.8); `rules` kept in saved views (D137). Context slices (D127) come last and are optional.
+
+**F6 Gaps in the interface.** *Read:* W1, W2a, D83, D124, D140, D143, D144. *Build:* the W2a theme layer; the fallback layout as D83 and D124 say; review rows with Confirm and Dismiss in the `diagnostics` panel (D140); the link-slot picker and "Set value" (D143); the `on_connect` domain and range confirmation (D144). *Done when:* one test or screenshot per item.
 
 ---
 
