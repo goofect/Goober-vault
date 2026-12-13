@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 use notes_core::keymap::KeymapFile;
 use serde_json::{Map, Value, json};
 
+mod runtime;
+pub use runtime::ExtensionRuntime;
+
 const MANIFEST_KEYS: &[&str] = &[
     "manifest_version",
     "id",
@@ -627,7 +630,10 @@ mod tests {
     use serde_json::Value;
     use tempfile::tempdir;
 
-    use super::{ExtensionDiagnostic, Limits, load_manifest};
+    use super::{
+        Capability, Entrypoint, EntrypointKind, ExtensionDiagnostic, ExtensionManifest,
+        ExtensionRuntime, Limits, load_manifest,
+    };
     use serde_json::json;
 
     #[derive(Deserialize)]
@@ -768,6 +774,28 @@ mod tests {
         load_manifest(extension_dir)
     }
 
+    fn runtime_manifest(limits: Option<Limits>) -> ExtensionManifest {
+        ExtensionManifest {
+            manifest_version: 1,
+            id: "item".into(),
+            name: "Item".into(),
+            version: "1".into(),
+            module: "module.wasm".into(),
+            capabilities: vec![Capability::RegisterCommand],
+            entrypoints: vec![Entrypoint {
+                name: "run_item".into(),
+                kind: EntrypointKind::Command,
+                title: "Run item".into(),
+                export: "run_item".into(),
+                category: None,
+                when: None,
+                accepts: None,
+                produces: None,
+            }],
+            limits,
+        }
+    }
+
     #[test]
     fn fixture_catalog_covers_manifest_cases_and_reports_the_expected_code() {
         let catalog = catalog();
@@ -844,6 +872,204 @@ mod tests {
                 "{case} is missing or has the wrong expectation"
             );
         }
+    }
+
+    #[test]
+    fn runtime_catalog_cases_report_their_expected_diagnostics() {
+        let catalog = catalog()
+            .into_iter()
+            .map(|fixture| (fixture.case, fixture.expect))
+            .collect::<BTreeMap<_, _>>();
+
+        for case in [
+            "wasi-import",
+            "unknown-import",
+            "missing-export",
+            "memory-above-cap",
+        ] {
+            let (_temp, extension_dir) = copy_case_to_temp(case);
+            let manifest = load_manifest(&extension_dir).expect("runtime fixture manifest");
+            let wasm = fs::read(extension_dir.join(&manifest.module)).expect("read fixture module");
+            let diagnostic = match ExtensionRuntime::new(&manifest, &wasm) {
+                Ok(_) => panic!("{case} unexpectedly loaded"),
+                Err(diagnostic) => diagnostic,
+            };
+            assert_eq!(diagnostic.code, catalog[case], "{case}");
+        }
+
+        let (_temp, extension_dir) = copy_case_to_temp("runaway-loop");
+        let manifest = load_manifest(&extension_dir).expect("runaway fixture manifest");
+        let wasm = fs::read(extension_dir.join(&manifest.module)).expect("read fixture module");
+        let runtime = ExtensionRuntime::new(&manifest, &wasm).expect("load runaway module");
+        let diagnostic = runtime.invoke("run_item", b"{}").unwrap_err();
+        assert_eq!(diagnostic.code, catalog["runaway-loop"]);
+    }
+
+    #[test]
+    fn runtime_invocation_uses_abi_v1_and_a_fresh_store_for_each_call() {
+        let wasm = wat::parse_str(
+            r#"(module
+                (memory (export "memory") 1)
+                (data (i32.const 16) "{\"ok\":true}")
+                (func (export "alloc") (param i32) (result i32) (i32.const 0))
+                (func (export "run_item") (param i32 i32) (result i64)
+                    (i64.const 68719476747)))"#,
+        )
+        .expect("compile ABI result module");
+        let runtime =
+            ExtensionRuntime::new(&runtime_manifest(None), &wasm).expect("load ABI result module");
+        assert_eq!(
+            runtime.invoke("run_item", br#"{"payload":true}"#).unwrap(),
+            br#"{"ok":true}"#
+        );
+        assert_eq!(
+            runtime.invoke("run_item", b"{}").unwrap(),
+            br#"{"ok":true}"#
+        );
+
+        let wasm = wat::parse_str(
+            r#"(module
+                (memory (export "memory") 1)
+                (func (export "alloc") (param i32) (result i32) (i32.const 0))
+                (func (export "run_item") (param i32 i32) (result i64)
+                    (drop (memory.grow (i32.const 1)))
+                    (i64.const 0)))"#,
+        )
+        .expect("compile memory growth module");
+        let runtime = ExtensionRuntime::new(
+            &runtime_manifest(Some(Limits {
+                memory_mib: Some(2),
+                fuel: None,
+                timeout_ms: None,
+            })),
+            &wasm,
+        )
+        .expect("load memory growth module");
+        for _ in 0..1_000 {
+            assert_eq!(runtime.invoke("run_item", b"{}").unwrap(), b"{}");
+        }
+    }
+
+    #[test]
+    fn runtime_watchdog_interrupts_a_module_at_its_lowered_timeout() {
+        let wasm = wat::parse_str(
+            r#"(module
+                (memory (export "memory") 1)
+                (func (export "alloc") (param i32) (result i32) (i32.const 0))
+                (func (export "run_item") (param i32 i32) (result i64)
+                    (loop $forever (br $forever))
+                    (i64.const 0)))"#,
+        )
+        .expect("compile slow module");
+        let runtime = ExtensionRuntime::new(
+            &runtime_manifest(Some(Limits {
+                memory_mib: None,
+                fuel: Some(5_000_000),
+                timeout_ms: Some(1),
+            })),
+            &wasm,
+        )
+        .expect("load slow module");
+        assert_eq!(
+            runtime.invoke("run_item", b"{}").unwrap_err().code,
+            "extension.timeout"
+        );
+    }
+
+    #[test]
+    fn runtime_rejects_exports_and_host_imports_with_wrong_signatures() {
+        for (wasm, expected) in [
+            (
+                r#"(module
+                    (memory (export "memory") 1)
+                    (func (export "alloc") (param i32) (result i64) (i64.const 0))
+                    (func (export "run_item") (param i32 i32) (result i64) (i64.const 0)))"#,
+                "alloc signature",
+            ),
+            (
+                r#"(module
+                    (memory (export "memory") 1)
+                    (func (export "alloc") (param i32) (result i32) (i32.const 0))
+                    (func (export "run_item") (param i32) (result i64) (i64.const 0)))"#,
+                "entrypoint signature",
+            ),
+            (
+                r#"(module
+                    (import "notes_host" "request" (func (param i32) (result i64)))
+                    (memory (export "memory") 1)
+                    (func (export "alloc") (param i32) (result i32) (i32.const 0))
+                    (func (export "run_item") (param i32 i32) (result i64) (i64.const 0)))"#,
+                "host request signature",
+            ),
+        ] {
+            let wasm = wat::parse_str(wasm).expect("compile invalid ABI module");
+            let diagnostic = match ExtensionRuntime::new(&runtime_manifest(None), &wasm) {
+                Ok(_) => panic!("module with wrong {expected} loaded"),
+                Err(diagnostic) => diagnostic,
+            };
+            assert_eq!(diagnostic.code, "extension.bad_module", "{expected}");
+        }
+    }
+
+    #[test]
+    fn runtime_limits_payload_and_result_sizes_and_stubs_host_requests() {
+        let empty_result = wat::parse_str(
+            r#"(module
+                (memory (export "memory") 1)
+                (func (export "alloc") (param i32) (result i32) (i32.const 0))
+                (func (export "run_item") (param i32 i32) (result i64) (i64.const 0)))"#,
+        )
+        .expect("compile empty result module");
+        let runtime = ExtensionRuntime::new(&runtime_manifest(None), &empty_result)
+            .expect("load empty result module");
+        assert_eq!(runtime.invoke("run_item", b"{}").unwrap(), b"{}");
+        assert_eq!(
+            runtime
+                .invoke("run_item", &vec![b' '; 1_048_577])
+                .unwrap_err()
+                .code,
+            "extension.bad_result"
+        );
+
+        let oversized_result = wat::parse_str(
+            r#"(module
+                (memory (export "memory") 17)
+                (func (export "alloc") (param i32) (result i32) (i32.const 0))
+                (func (export "run_item") (param i32 i32) (result i64)
+                    (i64.const 1048577)))"#,
+        )
+        .expect("compile oversized result module");
+        let runtime = ExtensionRuntime::new(
+            &runtime_manifest(Some(Limits {
+                memory_mib: Some(2),
+                fuel: None,
+                timeout_ms: None,
+            })),
+            &oversized_result,
+        )
+        .expect("load oversized result module");
+        assert_eq!(
+            runtime.invoke("run_item", b"{}").unwrap_err().code,
+            "extension.bad_result"
+        );
+
+        let host_request = wat::parse_str(
+            r#"(module
+                (import "notes_host" "request" (func $request (param i32 i32) (result i64)))
+                (memory (export "memory") 1)
+                (func (export "alloc") (param i32) (result i32) (i32.const 32))
+                (func (export "run_item") (param i32 i32) (result i64)
+                    (call $request (i32.const 0) (i32.const 2))))"#,
+        )
+        .expect("compile host request module");
+        let runtime = ExtensionRuntime::new(&runtime_manifest(None), &host_request)
+            .expect("load host request module");
+        let response = runtime
+            .invoke("run_item", b"{}")
+            .expect("host error response");
+        let response: Value = serde_json::from_slice(&response).expect("valid host response JSON");
+        assert!(response.get("error").is_some());
+        assert_eq!(response["error"]["code"], "extension.bad_request");
     }
 
     #[test]
