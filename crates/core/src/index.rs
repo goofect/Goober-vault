@@ -10989,6 +10989,98 @@ mod tests {
     }
 
     #[test]
+    fn relation_oracles_cover_cycles_depth_limits_and_unresolved_targets() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/fixture.schema.json"),
+            r#"{
+              "$id":"fixture_schema",
+              "x-notes":{"match":[{"folder":"**"}]},
+              "properties":{"edge":{"type":"array","items":{"type":"string","x-notes":{"kind":"link"}}}}
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            r#"{
+              "edge":{"transitive":true,"max_depth":2},
+              "promoted":{"promote":[{"heading":"Group"}]}
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("A.md"),
+            "---\nedge: [\"[[B]]\"]\n---\n## Group\n\n[[Missing]]\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("B.md"),
+            "---\nedge: [\"[[A]]\", \"[[C]]\"]\n---\nEntry.\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("C.md"),
+            "---\nedge: [\"[[D]]\"]\n---\nEntry.\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("D.md"),
+            "---\nedge: [\"[[Missing]]\"]\n---\nEntry.\n",
+        )
+        .unwrap();
+
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+        assert_relation_closure_cache_matches_oracle(&index);
+        assert_promoted_edges_cache_matches_oracle(&index, &vault);
+
+        let cycle_edges: bool = index
+            .conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM relation_edges
+                               WHERE predicate='edge' AND source_path='A.md' AND target_path='B.md')
+                    AND EXISTS(SELECT 1 FROM relation_edges
+                               WHERE predicate='edge' AND source_path='B.md' AND target_path='A.md')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(cycle_edges, "fixture must contain a relation cycle");
+
+        let closure = oracle_relation_closure(&index);
+        assert!(closure.contains(&("edge".into(), "A.md".into(), "B.md".into(), 1)));
+        assert!(closure.contains(&("edge".into(), "A.md".into(), "C.md".into(), 2)));
+        assert!(!closure.contains(&("edge".into(), "A.md".into(), "D.md".into(), 3)));
+        assert!(
+            !closure
+                .iter()
+                .any(|(predicate, source, target, _)| predicate == "edge" && source == target)
+        );
+
+        let unresolved_relation: bool = index
+            .conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM relation_edges
+                  WHERE predicate='edge' AND source_path='D.md'
+                    AND target_text='Missing' AND target_path IS NULL)",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(
+            unresolved_relation,
+            "fixture must contain an unresolved relation target"
+        );
+
+        let promoted = oracle_promoted_edges(&index, &vault);
+        assert!(promoted.iter().any(|edge| {
+            edge.0 == "promoted" && edge.2 == "A.md" && edge.3.is_none() && edge.4 == "Missing"
+        }));
+    }
+
+    #[test]
     fn randomized_edits_match_full_reparse_for_index_caches() {
         let vault_dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(vault_dir.path().join(".notes-app/schemas")).unwrap();
@@ -11691,6 +11783,57 @@ mod tests {
             2
         );
         assert_eq!(count("SELECT count(*) FROM properties WHERE conflict=1"), 0);
+    }
+
+    #[test]
+    fn markdown_and_catalog_values_conflict_at_the_same_scope() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/fixture.schema.json"),
+            r#"{
+              "$id":"fixture_schema",
+              "x-notes":{"match":[{"folder":"**"}]},
+              "properties":{"status":{"type":"string","x-notes":{"storage":"markdown"}}}
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Alpha.md"),
+            "---\nstatus: open\n---\nEntry.\n",
+        )
+        .unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        let local = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(dir.path(), &local.path().join("device.json")).unwrap();
+        catalog
+            .set_app_property("Alpha.md", "status", Value::from("done"), &[])
+            .unwrap();
+        index.sync_with_catalog(&vault, &catalog).unwrap();
+
+        let inspector = index
+            .reader()
+            .unwrap()
+            .property_inspector(
+                "Alpha.md",
+                None,
+                Some(crate::metadata::PropertyTarget::File),
+            )
+            .unwrap();
+        let status = inspector
+            .properties
+            .iter()
+            .find(|property| property.key == "status")
+            .unwrap();
+        assert_eq!(status.value, None);
+        assert!(status.conflicted);
+        assert!(
+            status
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "storage_conflict")
+        );
     }
 
     #[test]
