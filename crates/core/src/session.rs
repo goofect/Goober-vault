@@ -3316,6 +3316,25 @@ impl VaultSession {
             .suggest_links_for_note(current_note, field, query, limit)
     }
 
+    pub fn suggest_links_for_property(
+        &self,
+        current_note: &str,
+        field: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<LinkSuggestion>> {
+        let _published = self.shared.published.read().unwrap();
+        let predicates = crate::predicates::PredicateRegistry::load(&self.shared.root)
+            .map_err(|error| crate::Error::Catalog(error.to_string()))?;
+        let range = predicates
+            .definitions
+            .get(field)
+            .map(|predicate| predicate.range.clone())
+            .unwrap_or_default();
+        let reader = self.shared.reader.lock().unwrap();
+        reader.suggest_links_in_range(current_note, field, query, limit, &range)
+    }
+
     pub fn anchors(&self, path: &str) -> Result<NoteAnchors> {
         self.shared.reader.lock().unwrap().anchors(path)
     }
@@ -5810,6 +5829,357 @@ mod tests {
         })
         .unwrap();
         (idx, s, rx)
+    }
+
+    #[test]
+    fn property_link_suggestions_use_the_range_and_field_ranking() {
+        let dir = tempfile::tempdir().unwrap();
+        let schemas = dir.path().join(".notes-app/schemas");
+        fs::create_dir_all(&schemas).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            r#"{"link_field":{"range":["fixture_target"]}}"#,
+        )
+        .unwrap();
+        fs::write(
+            schemas.join("current.schema.json"),
+            r#"{
+              "$id":"fixture_schema",
+              "x-notes":{"match":[{"property":"fixture_class","equals":"current"}]},
+              "properties":{
+                "fixture_class":{"type":"string"},
+                "attribute_a":{"type":"string"},
+                "link_field":{"type":"string","x-notes":{"kind":"link","disambiguate_by":["attribute_a"]}}
+              }
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            schemas.join("target.schema.json"),
+            r#"{
+              "$id":"fixture_target",
+              "x-notes":{"match":[{"property":"fixture_class","equals":"target"}]},
+              "properties":{"fixture_class":{"type":"string"}}
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Current.md"),
+            "---\nfixture_class: current\nattribute_a: local\n---\n",
+        )
+        .unwrap();
+        fs::create_dir_all(dir.path().join("0")).unwrap();
+        fs::create_dir_all(dir.path().join("A")).unwrap();
+        fs::create_dir_all(dir.path().join("M")).unwrap();
+        fs::write(
+            dir.path().join("0/Alpha.md"),
+            "---\nfixture_class: other\nattribute_a: local\n---\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("A/Alpha.md"),
+            "---\nfixture_class: target\nattribute_a: different\n---\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("M/Alpha.md"),
+            "---\nfixture_class: target\nattribute_a: local\n---\n",
+        )
+        .unwrap();
+        let (_index, session, _events) = open(&dir);
+
+        let completion_order = session
+            .suggest_links("alpha", 10)
+            .unwrap()
+            .into_iter()
+            .map(|suggestion| suggestion.path)
+            .collect::<Vec<_>>();
+        assert_eq!(completion_order, ["0/Alpha.md", "A/Alpha.md", "M/Alpha.md"]);
+
+        let suggestions = session
+            .suggest_links_for_property("Current.md", "link_field", "alpha", 2)
+            .unwrap();
+        assert_eq!(
+            suggestions
+                .iter()
+                .map(|suggestion| suggestion.path.as_str())
+                .collect::<Vec<_>>(),
+            ["M/Alpha.md", "A/Alpha.md"]
+        );
+        assert_eq!(
+            session
+                .suggest_links_for_property("Current.md", "link_field", "alpha", 1)
+                .unwrap()[0]
+                .path,
+            "M/Alpha.md"
+        );
+        assert_eq!(
+            session
+                .suggest_links_for_property("Current.md", "link_field", "", 1)
+                .unwrap()[0]
+                .path,
+            "M/Alpha.md"
+        );
+    }
+
+    #[test]
+    fn property_link_suggestions_apply_the_range_before_the_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let schemas = dir.path().join(".notes-app/schemas");
+        fs::create_dir_all(&schemas).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            r#"{"link_field":{"range":["fixture_target"]}}"#,
+        )
+        .unwrap();
+        fs::write(
+            schemas.join("current.schema.json"),
+            r#"{
+              "$id":"fixture_current",
+              "x-notes":{"match":[{"property":"fixture_class","equals":"current"}]},
+              "properties":{"link_field":{"type":"string","x-notes":{"kind":"link"}}}
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            schemas.join("target.schema.json"),
+            r#"{
+              "$id":"fixture_target",
+              "x-notes":{"match":[{"property":"fixture_class","equals":"target"}]},
+              "properties":{"fixture_class":{"type":"string"}}
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Current.md"),
+            "---\nfixture_class: current\n---\n",
+        )
+        .unwrap();
+        for index in 0..13 {
+            let path = dir.path().join(format!("other/Alpha{index:02}.md"));
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "---\nfixture_class: other\n---\n").unwrap();
+        }
+        let target = dir.path().join("target/ZZZZZZZZ.md");
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(target, "---\nfixture_class: target\n---\n").unwrap();
+        let (_index, session, _events) = open(&dir);
+
+        let suggestions = session
+            .suggest_links_for_property("Current.md", "link_field", "", 1)
+            .unwrap();
+        assert_eq!(suggestions.len(), 1);
+        assert_eq!(suggestions[0].path, "target/ZZZZZZZZ.md");
+    }
+
+    #[test]
+    fn property_link_suggestions_do_not_include_notes_when_the_range_schema_is_invalid() {
+        let dir = tempfile::tempdir().unwrap();
+        let schemas = dir.path().join(".notes-app/schemas");
+        fs::create_dir_all(&schemas).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            r#"{"link_field":{"range":["fixture_target"]}}"#,
+        )
+        .unwrap();
+        fs::write(
+            schemas.join("current.schema.json"),
+            r#"{
+              "$id":"fixture_current",
+              "x-notes":{"match":[{"property":"fixture_class","equals":"current"}]},
+              "properties":{"link_field":{"type":"string","x-notes":{"kind":"link"}}}
+            }"#,
+        )
+        .unwrap();
+        fs::write(schemas.join("target.schema.json"), "not JSON").unwrap();
+        fs::write(
+            dir.path().join("Current.md"),
+            "---\nfixture_class: current\n---\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Alpha.md"),
+            "---\nfixture_class: target\n---\n",
+        )
+        .unwrap();
+        let (_index, session, _events) = open(&dir);
+
+        assert_eq!(
+            session
+                .suggest_links_for_note("Current.md", "link_field", "alpha", 12)
+                .unwrap()
+                .len(),
+            1,
+            "the note remains available to unfiltered completion"
+        );
+        assert!(
+            session
+                .suggest_links_for_property("Current.md", "link_field", "alpha", 12)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn revision_checked_link_slot_patch_preserves_bom_and_crlf() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("item.md"),
+            b"\xef\xbb\xbf---\r\nfixture_class: item\r\n---\r\nEntry.\r\n",
+        )
+        .unwrap();
+        let (_index, session, _events) = open(&dir);
+        let base = session.vault().read_note("item.md").unwrap().revision;
+
+        let saved = session
+            .patch_property(
+                "item.md",
+                &base,
+                PropertyTarget::File,
+                "owner",
+                PropertyPatch::Add(Value::String("[[Alpha]]".into())),
+            )
+            .unwrap();
+        assert!(matches!(saved, SaveOutcome::Saved { .. }));
+        let after = fs::read(dir.path().join("item.md")).unwrap();
+        assert!(after.starts_with(b"\xef\xbb\xbf"));
+        assert!(after.windows(2).any(|pair| pair == b"\r\n"));
+        assert!(
+            after
+                .iter()
+                .enumerate()
+                .all(|(index, byte)| *byte != b'\n' || index > 0 && after[index - 1] == b'\r')
+        );
+        assert!(
+            String::from_utf8(after.clone())
+                .unwrap()
+                .contains("[[Alpha]]")
+        );
+
+        let stale = session
+            .patch_property(
+                "item.md",
+                &base,
+                PropertyTarget::File,
+                "owner",
+                PropertyPatch::Set(Value::String("[[Bravo]]".into())),
+            )
+            .unwrap();
+        assert!(matches!(stale, SaveOutcome::Conflict { .. }));
+        assert_eq!(fs::read(dir.path().join("item.md")).unwrap(), after);
+    }
+
+    #[test]
+    fn link_slot_patch_does_not_recreate_a_note_that_disappeared() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("item.md"), "Entry.\n").unwrap();
+        let (_index, session, _events) = open(&dir);
+        let base = session.vault().read_note("item.md").unwrap().revision;
+        fs::remove_file(dir.path().join("item.md")).unwrap();
+
+        assert!(
+            session
+                .patch_property(
+                    "item.md",
+                    &base,
+                    PropertyTarget::File,
+                    "owner",
+                    PropertyPatch::Add(Value::String("[[Alpha]]".into())),
+                )
+                .is_err()
+        );
+        assert!(!dir.path().join("item.md").exists());
+    }
+
+    #[test]
+    fn link_slot_patch_does_not_overwrite_an_unreadable_path() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("item.md"), "Entry.\n").unwrap();
+        let (_index, session, _events) = open(&dir);
+        let base = session.vault().read_note("item.md").unwrap().revision;
+        fs::remove_file(dir.path().join("item.md")).unwrap();
+        fs::create_dir(dir.path().join("item.md")).unwrap();
+
+        assert!(
+            session
+                .patch_property(
+                    "item.md",
+                    &base,
+                    PropertyTarget::File,
+                    "owner",
+                    PropertyPatch::Add(Value::String("[[Alpha]]".into())),
+                )
+                .is_err()
+        );
+        assert!(dir.path().join("item.md").is_dir());
+    }
+
+    #[test]
+    fn link_slot_patch_does_not_treat_an_evicted_note_as_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("item.md"), "Entry.\n").unwrap();
+        let (_index, session, _events) = open(&dir);
+        let mut vault = crate::vault::Vault::open(dir.path()).unwrap();
+        let base = vault.read_note("item.md").unwrap().revision;
+        vault.mark_unavailable_for_test("item.md");
+        *session.shared.vault.write().unwrap() = std::sync::Arc::new(vault);
+        fs::remove_file(dir.path().join("item.md")).unwrap();
+
+        let result = session.patch_property(
+            "item.md",
+            &base,
+            PropertyTarget::File,
+            "owner",
+            PropertyPatch::Add(Value::String("[[Alpha]]".into())),
+        );
+        assert!(matches!(result, Err(crate::Error::FileUnavailable(_))));
+        assert!(!dir.path().join("item.md").exists());
+    }
+
+    #[test]
+    fn link_slot_patch_refuses_a_non_utf8_note_without_changing_its_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("item.md"), b"Entry.\n\xff\n").unwrap();
+        let (_index, session, _events) = open(&dir);
+        let base = session.vault().read_note("item.md").unwrap().revision;
+        let before = fs::read(dir.path().join("item.md")).unwrap();
+
+        assert!(
+            session
+                .patch_property(
+                    "item.md",
+                    &base,
+                    PropertyTarget::File,
+                    "owner",
+                    PropertyPatch::Add(Value::String("[[Alpha]]".into())),
+                )
+                .is_err()
+        );
+        assert_eq!(fs::read(dir.path().join("item.md")).unwrap(), before);
+    }
+
+    #[test]
+    #[ignore = "D143 does not decide whether an invalid range suppresses suggestions or falls back to unfiltered completion."]
+    fn invalid_predicate_range_does_not_offer_unfiltered_link_suggestions() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            r#"{"link_field":{"range":"fixture_target"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Current.md"),
+            "---\nfixture_class: current\n---\n",
+        )
+        .unwrap();
+        fs::write(dir.path().join("Alpha.md"), "Alpha.\n").unwrap();
+        let (_index, session, _events) = open(&dir);
+
+        let suggestions = session
+            .suggest_links_for_property("Current.md", "link_field", "alpha", 12)
+            .unwrap();
+        assert!(suggestions.is_empty());
     }
 
     fn next(rx: &Receiver<Vec<VaultEvent>>) -> Vec<VaultEvent> {

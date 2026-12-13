@@ -35,6 +35,13 @@ type DirectInspectorRow = {
 type TransitionListItem = { draftKey: string; originalIndex: number | null; value: unknown };
 type TransitionListDraft = { items: TransitionListItem[]; confirmed: boolean; adding: boolean; nextId: number };
 
+function propertyLinkInputId(field: string, item?: string): string {
+  const idSegment = (value: string) => Array.from(value, (character) =>
+    character.codePointAt(0)!.toString(16).padStart(6, "0"),
+  ).join("");
+  return `property-link-${idSegment(field)}${item === undefined ? "" : `-${idSegment(item)}`}`;
+}
+
 function textValue(value: unknown): string {
   if (value == null) return "";
   if (Array.isArray(value)) return value.map(String).join(", ");
@@ -47,6 +54,11 @@ function directAt(property: EffectiveProperty, target: PropertyTarget): boolean 
   return target.scope === "file"
     ? property.source_block_id === null
     : property.source_block_id === target.block_id;
+}
+
+function fieldPlacementFits(field: PropertyInspectorData["fields"][number], target: PropertyTarget): boolean {
+  return !(target.scope === "block" && field.placement === "frontmatter")
+    && !(target.scope === "file" && field.placement === "inline");
 }
 
 /** The control description for a key that no schema declares (D43). */
@@ -137,32 +149,43 @@ interface NoteLinkPickerProps {
   label: string;
   inputId: string;
   disabled: boolean;
-  onChoose: (value: string) => void;
+  openOnEmpty?: boolean;
+  suggestionLimit?: number;
+  onChoose: (value: string) => unknown;
 }
 
 function NoteLinkPicker(props: NoteLinkPickerProps) {
   const [query, setQuery] = createSignal<string | null>(null);
   const [selected, setSelected] = createSignal<string | null>(null);
+  const [choosing, setChoosing] = createSignal(false);
   const [suggestions] = createResource(
-    () => [props.path, props.field, query()?.trim() ?? ""] as const,
-    ([path, field, search]) => search
-      ? host.linkSuggestForNote(path, field, search, 12).catch(() => [] as LinkSuggestion[])
+    () => [props.path, props.field, query()?.trim() ?? "", props.openOnEmpty === true && query() !== null] as const,
+    ([path, field, search, open]) => search || open
+      ? (props.openOnEmpty
+        ? host.linkSuggestForProperty(path, field, search, props.suggestionLimit ?? 12)
+        : host.linkSuggestForNote(path, field, search, props.suggestionLimit ?? 12)).catch(() => [] as LinkSuggestion[])
       : Promise.resolve([] as LinkSuggestion[]),
   );
   const listId = `property-link-options-${props.inputId}`;
 
   function wikilink(suggestion: LinkSuggestion, matches: LinkSuggestion[]): string {
     const sameTitle = matches.filter((match) => match.title.toLocaleLowerCase() === suggestion.title.toLocaleLowerCase()).length;
-    const name = sameTitle > 1 ? suggestion.path.replace(/\.md$/i, "") : suggestion.title;
+    const name = props.openOnEmpty || sameTitle > 1 ? suggestion.path.replace(/\.md$/i, "") : suggestion.title;
     return `[[${name}${suggestion.alias ? `|${suggestion.alias}` : ""}]]`;
   }
 
-  function choose(suggestion: LinkSuggestion) {
+  async function choose(suggestion: LinkSuggestion) {
+    if (props.disabled || choosing()) return;
     const matches = suggestions() ?? [];
     const link = wikilink(suggestion, matches);
     setSelected(link);
-    props.onChoose(link);
     setQuery(null);
+    setChoosing(true);
+    try {
+      if (await props.onChoose(link) === false) setSelected(null);
+    } finally {
+      setChoosing(false);
+    }
   }
 
   return (
@@ -176,8 +199,12 @@ function NoteLinkPicker(props: NoteLinkPickerProps) {
         aria-autocomplete="list"
         aria-expanded={(suggestions()?.length ?? 0) > 0}
         aria-controls={listId}
+        data-empty-slot={props.openOnEmpty ? "true" : undefined}
         value={query() ?? selected() ?? props.value}
-        disabled={props.disabled}
+        disabled={props.disabled || choosing()}
+        onFocus={() => {
+          if (props.openOnEmpty && query() === null && props.value === "") setQuery("");
+        }}
         onInput={(event) => {
           setSelected(null);
           setQuery(event.currentTarget.value);
@@ -201,12 +228,31 @@ function NoteLinkPicker(props: NoteLinkPickerProps) {
               <button
                 type="button"
                 role="option"
+                tabIndex={-1}
+                disabled={props.disabled || choosing()}
                 aria-selected="false"
                 onMouseDown={(event) => event.preventDefault()}
+                onKeyDown={(event) => {
+                  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+                  event.preventDefault();
+                  const options = [...(document.getElementById(listId)?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? [])];
+                  const index = options.indexOf(event.currentTarget);
+                  if (event.key === "ArrowUp" && index === 0) {
+                    document.getElementById(props.inputId)?.focus();
+                    return;
+                  }
+                  options[Math.max(0, Math.min(index + (event.key === "ArrowDown" ? 1 : -1), options.length - 1))]?.focus();
+                }}
                 onClick={() => choose(suggestion)}
               >
                 <span>{suggestion.alias ?? suggestion.title}</span>
-                <span class="property-inspector-muted">{suggestion.path}</span>
+                {props.openOnEmpty
+                  ? suggestion.alias
+                    ? <span class="property-inspector-muted">{suggestion.title}</span>
+                    : suggestion.path.includes("/")
+                      ? <span class="property-inspector-muted">{suggestion.path.slice(0, suggestion.path.lastIndexOf("/"))}</span>
+                      : null
+                  : <span class="property-inspector-muted">{suggestion.path}</span>}
               </button>
             </li>
           )}</For>
@@ -305,10 +351,10 @@ export function PropertyInspector(props: Props) {
       const value = localValue(snapshot, field.key)
         ?? snapshot.properties.find((property) => property.key === field.key);
       if (value && directAt(value, snapshot.target)) return [{ field, value, slot: false }];
-      const placementFits = !(snapshot.target.scope === "block" && field.placement === "frontmatter")
-        && !(snapshot.target.scope === "file" && field.placement === "inline");
+      const placementFits = fieldPlacementFits(field, snapshot.target);
       const shouldPrompt = field.required || field.prompt;
-      const hasValue = value?.value !== null && value?.value !== undefined;
+      const hasValue = value?.origin === "default"
+        || (value?.value !== null && value?.value !== undefined);
       if (shouldPrompt && placementFits && !field.computed && !hasValue && !value?.conflicted) {
         return [{ field, value: undefined, slot: true }];
       }
@@ -690,6 +736,10 @@ export function PropertyInspector(props: Props) {
         const entity = targetId(target) ?? props.path;
         const state = await host.appProperty(entity, field.key);
         if (state.conflicted) throw new Error("Resolve the competing app values before editing this field.");
+        if (state.present && (!current || current.origin === "default")) {
+          const source = current?.origin === "default" ? "default" : "empty slot";
+          throw new Error(`The app value changed while this ${source} was open. Review it and try again.`);
+        }
         const written = await host.setAppProperty(entity, field.key, next, state.heads);
         recordApp(entity, [{ key: field.key, before: state, value: next, written }]);
         return true;
@@ -953,8 +1003,9 @@ export function PropertyInspector(props: Props) {
 
   function overrideField(property: EffectiveProperty): PropertyInspectorData["fields"][number] | undefined {
     const snapshot = data();
-    if (!snapshot || property.value === null || property.conflicted || property.origin === "default") return;
+    if (!snapshot || (property.value === null && property.origin !== "default") || property.conflicted) return;
     const field = snapshot.fields.find((item) => item.key === property.key);
+    if (property.origin === "default" && field && !fieldPlacementFits(field, snapshot.target)) return;
     if (field || property.origin === "catalog") return field;
     return untypedField(property);
   }
@@ -984,6 +1035,20 @@ export function PropertyInspector(props: Props) {
         event.currentTarget.blur();
       }
     };
+    if (field.value_type === "link" || field.relation_cardinality === "one") {
+      return (
+        <NoteLinkPicker
+          path={props.path}
+          field={field.key}
+          value=""
+          label={field.key}
+          inputId={propertyLinkInputId(field.key)}
+          disabled={disabled()}
+          openOnEmpty
+          onChoose={(value) => writeField(field, undefined, value, target, revision)}
+        />
+      );
+    }
     if (field.enum_values.length) {
       return (
         <select
@@ -1142,11 +1207,14 @@ export function PropertyInspector(props: Props) {
           field={field.key}
           value={draft ? "" : typeof item === "string" ? item : ""}
           label={label}
-          inputId={`property-link-${field.key.replace(/[^a-zA-Z0-9_-]/g, "-")}-${(draftKeyPrefix ?? String(index)).replace(/[^a-zA-Z0-9_-]/g, "-")}`}
+          inputId={propertyLinkInputId(field.key, draftKeyPrefix ?? String(index))}
           disabled={disabled()}
-          onChoose={(next) => {
-            void commit(next).then(finishDraft);
-          }}
+          openOnEmpty={draft}
+          suggestionLimit={draft ? 200 : undefined}
+          onChoose={(next) => commit(next).then((saved) => {
+            finishDraft(saved);
+            return saved;
+          })}
         />
       );
     }
@@ -1257,7 +1325,7 @@ export function PropertyInspector(props: Props) {
     if (slot) return slotControl(field, snapshot.target, snapshot.revision);
     const current = value?.value ?? null;
     const disabled = () => props.disabled() || busy() || field.storage === "app" && value?.conflicted === true;
-    const change = (next: unknown) => void writeField(field, value, next, snapshot.target, snapshot.revision);
+    const change = (next: unknown) => writeField(field, value, next, snapshot.target, snapshot.revision);
     const label = field.key;
 
     if (field.value_type === "list") return listControl(field, value, snapshot.target, snapshot.revision);
@@ -1269,7 +1337,7 @@ export function PropertyInspector(props: Props) {
           field={field.key}
           value={textValue(current)}
           label={field.key}
-          inputId={`property-link-${field.key.replace(/[^a-zA-Z0-9_-]/g, "-")}`}
+          inputId={propertyLinkInputId(field.key)}
           disabled={disabled()}
           onChoose={change}
         />
@@ -1444,7 +1512,9 @@ export function PropertyInspector(props: Props) {
                 <For each={indirectRows()}>{(property) => (
                   <div class="property-inspector-row" data-origin={property.origin}>
                     <span class="property-inspector-key">{property.key}</span>
-                    <span class="property-inspector-value">{textValue(property.value)}</span>
+                    <span class={`property-inspector-value${property.origin === "default" ? " property-inspector-muted" : ""}`}>
+                      {textValue(property.value)}
+                    </span>
                     <span class="property-inspector-source">
                       {combined(snapshot(), property) ? "Combined" : sourceLabel(property, snapshot())}
                       {property.inheritance_depth > 0 && ` · depth ${property.inheritance_depth}`}
@@ -1453,10 +1523,10 @@ export function PropertyInspector(props: Props) {
                       {(field) => (
                         <button
                           class="property-inspector-transfer"
-                          aria-label={`Override ${property.key} here`}
+                          aria-label={property.origin === "default" ? `Set ${property.key} value` : `Override ${property.key} here`}
                           disabled={props.disabled() || busy()}
                           onClick={() => void writeField(field(), property, property.value, snapshot().target, snapshot().revision)}
-                        >Override here</button>
+                        >{property.origin === "default" ? "Set value" : "Override here"}</button>
                       )}
                     </Show>
                   </div>

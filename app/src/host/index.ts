@@ -289,6 +289,8 @@ export const host = {
   linkSuggest: (query: string, limit = 50) => read<LinkSuggestion[]>("link_suggest", { query, limit }),
   linkSuggestForNote: (currentNote: string, field: string, query: string, limit = 50) =>
     read<LinkSuggestion[]>("link_suggest_for_note", { currentNote, field, query, limit }),
+  linkSuggestForProperty: (currentNote: string, field: string, query: string, limit = 50) =>
+    read<LinkSuggestion[]>("link_suggest_for_property", { currentNote, field, query, limit }),
   /** Headings and block IDs of one note, for `[[Note#` and `[[Note#^`. */
   noteAnchors: (path: string) => read<NoteAnchors>("note_anchors", { path }),
   noteBlocks: (path: string) => read<NoteBlocks>("note_blocks", { path }),
