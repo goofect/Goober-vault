@@ -26,6 +26,8 @@ type ReadyState = {
   defaultSort: SavedViewSort[];
   focusedNote: string | null;
   queryId: string;
+  layoutId: string;
+  panelId: string;
   loadKey: string;
   isInline: boolean;
   request: ViewRequest;
@@ -44,12 +46,11 @@ const PAGE_SIZE = 100;
 
 type PanelKind = "list" | "table" | "board" | "tree" | "graph";
 type PanelPreferences = Pick<PanelViewState, "fields" | "sort">;
-/** What a run sends besides the view ID: a whole in-memory spec, or only the changes to a
- *  saved view, which the core reads from disk. */
-type ViewRequest = Pick<SavedViewRequest, "view" | "overrides">;
+/** Only device-local column and sort changes travel with a layout panel query. */
+type ViewRequest = Pick<SavedViewRequest, "overrides">;
 
-function viewRequest(isInline: boolean, view: RenderableView): ViewRequest {
-  return isInline ? { view } : { overrides: { fields: view.fields, sort: view.sort } };
+function viewRequest(view: RenderableView): ViewRequest {
+  return { overrides: { fields: view.fields, sort: view.sort } };
 }
 
 function panelViewId(source: unknown): string | null {
@@ -156,6 +157,8 @@ function mergeEdges(current: readonly SavedViewEdge[], added: readonly SavedView
 
 /** Displays a saved or in-memory view in a declared workspace panel. */
 export function SavedViewPanel(props: {
+  layoutId: string;
+  panelId: string;
   source: unknown;
   followFocus: boolean;
   kind?: PanelKind;
@@ -186,6 +189,8 @@ export function SavedViewPanel(props: {
   const [reload, setReload] = createSignal(0);
 
   createEffect(() => {
+    const layoutId = props.layoutId;
+    const panelId = props.panelId;
     const source = props.source;
     const followFocus = props.followFocus;
     const panelTree = props.tree;
@@ -194,7 +199,7 @@ export function SavedViewPanel(props: {
     const panelPreferences = props.getPanelPreferences?.() ?? null;
     const vaultKey = state.vaultKey;
     const focusedNote = followFocus ? state.current : null;
-    const loadKey = JSON.stringify([vaultKey, kind, source, followFocus, focusedNote, panelTree, reload()]);
+    const loadKey = JSON.stringify([vaultKey, layoutId, panelId, kind, source, followFocus, focusedNote, panelTree, reload()]);
     const existing = untrack(panelState);
     if (existing.status === "ready" && existing.loadKey === loadKey) {
       const wantedFields = panelPreferences?.fields ?? existing.defaultFields;
@@ -209,6 +214,10 @@ export function SavedViewPanel(props: {
 
     if (!vaultKey) {
       setPanelState({ status: "message", text: "Open a vault to show this view." });
+      return;
+    }
+    if (!layoutId || !panelId) {
+      setPanelState({ status: "message", text: "This layout panel is unavailable." });
       return;
     }
 
@@ -232,7 +241,6 @@ export function SavedViewPanel(props: {
 
         const savedId = panelViewId(source);
         let view: SavedViewSpec;
-        let requestView: SavedViewSpec | null = null;
         const isInline = savedId === null;
         if (savedId) {
           const document = await host.savedViewRead(savedId);
@@ -249,7 +257,7 @@ export function SavedViewPanel(props: {
             return;
           }
           view = {
-            id: "panel",
+            id: panelId,
             name,
             kind: kind as SavedViewKind,
             source: viewSource,
@@ -263,7 +271,6 @@ export function SavedViewPanel(props: {
             on_drop: null,
             on_connect: null,
           };
-          requestView = view;
         }
         if (!isRenderableView(view)) {
           setPanelState({ status: "message", text: `The ${view.kind} view renderer is not available yet.`, viewKind: view.kind });
@@ -295,19 +302,16 @@ export function SavedViewPanel(props: {
           sort: defaultSort,
         };
         const requestedPreferences = panelPreferences ?? defaultsForRequest;
-        if (panelPreferences && requestView) {
-          requestView = { ...view, fields: [...panelPreferences.fields], sort: [...panelPreferences.sort] };
-        }
-
-        const result = await host.savedViewRun({
-          id: view.id,
+        const request: ViewRequest = panelPreferences
+          ? { overrides: { fields: [...panelPreferences.fields], sort: [...panelPreferences.sort] } }
+          : {};
+        const result = await host.layoutPanelViewRun({
+          layout_id: layoutId,
+          panel_id: panelId,
           focused_note: queryFocusedNote,
           cursor: null,
           page_size: PAGE_SIZE,
-          ...(requestView ? { view: requestView } : {}),
-          ...(panelPreferences && !isInline
-            ? { overrides: { fields: [...panelPreferences.fields], sort: [...panelPreferences.sort] } }
-            : {}),
+          ...request,
         });
         if (sequence !== requestSequence) return;
         if (result.view_id !== view.id) {
@@ -315,7 +319,7 @@ export function SavedViewPanel(props: {
           return;
         }
         const effectiveView = {
-          ...(requestView ?? view),
+          ...view,
           fields: withIdentityField(result.fields),
           sort: requestedPreferences.sort,
         } as RenderableView;
@@ -329,9 +333,11 @@ export function SavedViewPanel(props: {
           defaultSort,
           focusedNote: queryFocusedNote,
           queryId: view.id,
+          layoutId,
+          panelId,
           loadKey,
           isInline,
-          request: isInline || panelPreferences ? viewRequest(isInline, effectiveView) : {},
+          request,
           nextCursor: result.page.next_cursor,
           loadingMore: false,
           updating: false,
@@ -354,8 +360,9 @@ export function SavedViewPanel(props: {
     if (current.updating || current.loadingMore) return;
     const sequence = requestSequence;
     try {
-      const result = await host.savedViewRun({
-        id: current.queryId,
+      const result = await host.layoutPanelViewRun({
+        layout_id: current.layoutId,
+        panel_id: current.panelId,
         focused_note: current.focusedNote,
         cursor: null,
         // As many rows as are loaded now, up to the core's page limit.
@@ -390,8 +397,9 @@ export function SavedViewPanel(props: {
     if (current.nextCursor === null || current.loadingMore) return;
     setPanelState({ ...current, loadingMore: true });
     try {
-      const result = await host.savedViewRun({
-        id: current.queryId,
+      const result = await host.layoutPanelViewRun({
+        layout_id: current.layoutId,
+        panel_id: current.panelId,
         focused_note: focusedNote,
         cursor: current.nextCursor,
         page_size: PAGE_SIZE,
@@ -425,11 +433,12 @@ export function SavedViewPanel(props: {
     const view = { ...current.view, ...update } as RenderableView;
     const sequence = ++requestSequence;
     setControlError(null);
-    const request = viewRequest(current.isInline, view);
+    const request = viewRequest(view);
     setPanelState({ ...current, view, request, updating: true, loadingMore: false });
     try {
-      const result = await host.savedViewRun({
-        id: current.queryId,
+      const result = await host.layoutPanelViewRun({
+        layout_id: current.layoutId,
+        panel_id: current.panelId,
         focused_note: current.focusedNote,
         cursor: null,
         page_size: PAGE_SIZE,
@@ -534,11 +543,12 @@ export function SavedViewPanel(props: {
     const view = { ...current.view, fields: [...current.defaultFields], sort: [...current.defaultSort] } as RenderableView;
     const sequence = ++requestSequence;
     setControlError(null);
-    // A saved view is run as it is on disk; only an in-memory view sends its defaults.
-    const request: ViewRequest = current.isInline ? { view } : {};
+    // With no overrides, the core reads the saved view or layout panel defaults from disk.
+    const request: ViewRequest = {};
     setPanelState({ ...current, view, request, updating: true, loadingMore: false });
-    void host.savedViewRun({
-      id: current.queryId,
+    void host.layoutPanelViewRun({
+      layout_id: current.layoutId,
+      panel_id: current.panelId,
       focused_note: current.focusedNote,
       cursor: null,
       page_size: PAGE_SIZE,

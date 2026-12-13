@@ -20,7 +20,7 @@ vi.mock("../../host", () => ({
 vi.mock("../note-view/NoteView", () => ({ NoteView: (props: { path?: string }) => <main class="note-pane" data-path={props.path}>Note</main> }));
 vi.mock("../record/RecordPanel", () => ({ RecordPanel: (props: { path?: string; target?: unknown }) => <aside class="record-panel" data-path={props.path}>Record</aside> }));
 vi.mock("../views/SavedViewPanel", () => ({
-  SavedViewPanel: (props: { source?: unknown; followFocus?: boolean; kind?: string; name?: string }) => {
+  SavedViewPanel: (props: { layoutId?: string; panelId?: string; source?: unknown; followFocus?: boolean; kind?: string; name?: string }) => {
     savedViewPanelMock.capture(props);
     const element = document.createElement("section");
     element.className = "saved-view-test-panel";
@@ -1290,9 +1290,13 @@ describe("fallback workspace", () => {
     alphaPanel.init({ params: alphaParams });
     await new Promise((resolve) => setTimeout(resolve, 0));
     const alphaProps = savedViewPanelMock.capture.mock.calls.at(-1)?.[0] as {
+      layoutId: string;
+      panelId: string;
       getPanelPreferences: () => Pick<PanelViewState, "fields" | "sort"> | null;
       onPanelPreferencesChange: (value: Pick<PanelViewState, "fields" | "sort"> | null) => void;
     };
+    expect(alphaProps.layoutId).toBe("alpha");
+    expect(alphaProps.panelId).toBe("panel-table");
     expect(alphaProps.getPanelPreferences()).toEqual({ fields: stored.fields, sort: stored.sort });
 
     const bravoPanel = createComponent({ name: "table" });
@@ -1300,6 +1304,7 @@ describe("fallback workspace", () => {
     bravoPanel.init({ params: { ...alphaParams, layoutId: "bravo" } });
     await new Promise((resolve) => setTimeout(resolve, 0));
     const bravoProps = savedViewPanelMock.capture.mock.calls.at(-1)?.[0] as typeof alphaProps;
+    expect(bravoProps.layoutId).toBe("bravo");
     expect(bravoProps.getPanelPreferences()).toBeNull();
     bravoProps.onPanelPreferencesChange({
       fields: [{ file: "name" }, "group"],

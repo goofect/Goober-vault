@@ -183,10 +183,12 @@ function panelContent(
         }
         if (name === "list" || name === "table" || name === "board" || name === "tree" || name === "graph") {
           const panel = params && typeof params === "object"
-            ? params as { source?: unknown; followFocus?: unknown; panelName?: unknown; tree?: SavedViewTree }
+            ? params as { layoutId?: unknown; panelId?: unknown; source?: unknown; followFocus?: unknown; panelName?: unknown; tree?: SavedViewTree }
             : {};
           return (
             <SavedViewPanel
+              layoutId={typeof panel.layoutId === "string" ? panel.layoutId : ""}
+              panelId={typeof panel.panelId === "string" ? panel.panelId : panelId}
               source={panel.source}
               followFocus={panel.followFocus === true}
               kind={name}

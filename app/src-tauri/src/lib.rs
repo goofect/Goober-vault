@@ -924,6 +924,15 @@ async fn saved_view_run(
 }
 
 #[tauri::command]
+async fn layout_panel_view_run(
+    request: notes_core::views::LayoutPanelViewRequest,
+    state: State<'_, AppState>,
+) -> HostResult<notes_core::views::SavedViewResult> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.run_layout_panel_view(&request)).await??)
+}
+
+#[tauri::command]
 async fn saved_view_write_back(
     request: notes_core::views::SavedViewWriteBack,
     state: State<'_, AppState>,
@@ -2034,6 +2043,7 @@ pub fn run(started: Instant) {
             saved_view_validate,
             saved_view_save,
             saved_view_run,
+            layout_panel_view_run,
             saved_view_write_back,
             property_app,
             property_app_set,
