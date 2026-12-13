@@ -4,6 +4,7 @@ import { resolveSplitWeights } from "./splitWeights";
 
 type GroupState = { id: string; views: string[]; activeView?: string };
 type ProjectedChild = { node: LayoutNode; weight: number; path: string };
+export type LayoutSplitWeights = Record<string, Record<string, number>>;
 
 export type LayoutProjection =
   | { ok: true; layout: SerializedDockview; diagnostics: LayoutDiagnostic[] }
@@ -30,8 +31,9 @@ export function panelStateHash(
   followFocus: unknown,
   target: unknown,
   view: unknown,
+  tree: unknown = null,
 ): string {
-  const serialized = stableJson([kind, source, followFocus, target, view]);
+  const serialized = stableJson([kind, source, followFocus, target, view, tree]);
   let hash = 0xcbf29ce484222325n;
   for (let index = 0; index < serialized.length; index += 1) {
     hash ^= BigInt(serialized.charCodeAt(index));
@@ -54,6 +56,7 @@ export function panelStateHashes(document: LayoutDocument): Record<string, strin
             "follow_focus" in panel ? panel.follow_focus : null,
             "target" in panel ? panel.target : null,
             "view" in panel ? panel.view : null,
+            "tree" in panel ? panel.tree : null,
           );
         }
       }
@@ -69,6 +72,7 @@ type ProjectionContext = {
   width: number;
   height: number;
   activeTabs: Readonly<Record<string, string>>;
+  splitWeights: Readonly<LayoutSplitWeights>;
   panels: SerializedDockview["panels"];
   panelIds: Set<string>;
   reservedPanelIds: Set<string>;
@@ -95,13 +99,22 @@ function isDiagnostic(value: SerializedGridObject<GroupState> | LayoutDiagnostic
   return "code" in value && "path" in value;
 }
 
-function weightsFor(children: LayoutChild[], path: string):
+function weightsFor(
+  children: Array<LayoutChild & { weightKey: string }>,
+  splitId: string,
+  splitWeights: Readonly<LayoutSplitWeights>,
+  path: string,
+):
   | { ok: true; weights: number[] }
   | { ok: false; diagnostic: LayoutDiagnostic } {
   if (children.length === 0) {
     return { ok: false, diagnostic: diagnostic(path, "layout_split_empty", "A split without children cannot be displayed.") };
   }
-  return { ok: true, weights: resolveSplitWeights(children.map((child) => child.weight)) };
+  const overrides = splitWeights[splitId] ?? {};
+  return {
+    ok: true,
+    weights: resolveSplitWeights(children.map((child) => overrides[child.weightKey] ?? child.weight)),
+  };
 }
 
 function isStructurallyValidLayoutNode(value: unknown): value is LayoutNode {
@@ -137,12 +150,16 @@ function hasVisiblePanel(node: LayoutNode): boolean {
 
 function flattenedChildren(
   direction: "row" | "column",
+  splitId: string,
   children: { weight: number | null; node: LayoutNode }[],
+  splitWeights: Readonly<LayoutSplitWeights>,
   path: string,
 ): { ok: true; children: ProjectedChild[] } | { ok: false; diagnostic: LayoutDiagnostic } {
-  const visibleChildren = children.filter((child) => hasVisiblePanel(child.node));
+  const visibleChildren = children
+    .map((child, index) => ({ ...child, weightKey: child.node.id ?? `${path}/children/${index}` }))
+    .filter((child) => hasVisiblePanel(child.node));
   if (visibleChildren.length === 0) return { ok: true, children: [] };
-  const normalized = weightsFor(visibleChildren, `${path}/children`);
+  const normalized = weightsFor(visibleChildren, splitId, splitWeights, `${path}/children`);
   if (!normalized.ok) return normalized;
 
   const result: ProjectedChild[] = [];
@@ -150,7 +167,7 @@ function flattenedChildren(
     const childPath = `${path}/children/${index}`;
     const weight = normalized.weights[index];
     if (child.node.node_type === "split" && child.node.direction === direction) {
-      const nested = flattenedChildren(direction, child.node.children, childPath);
+      const nested = flattenedChildren(direction, child.node.id, child.node.children, splitWeights, childPath);
       if (!nested.ok) return nested;
       for (const grandchild of nested.children) {
         result.push({ ...grandchild, weight: weight * grandchild.weight });
@@ -261,12 +278,14 @@ function panelId(context: ProjectionContext, panel: LayoutPanelEntry, path: stri
         "follow_focus" in panel ? panel.follow_focus : null,
         "target" in panel ? panel.target : null,
         "view" in panel ? panel.view : null,
+        "tree" in panel ? panel.tree : null,
       ),
       panelName: panel.name,
       ...( "source" in panel ? { source: panel.source } : {}),
       ...( "follow_focus" in panel ? { followFocus: panel.follow_focus } : {}),
       ...( "target" in panel && panel.target ? { target: panel.target } : {}),
       ...( "view" in panel ? { view: panel.view } : {}),
+      ...( "tree" in panel && panel.tree ? { tree: panel.tree } : {}),
     },
   };
   return panel.id;
@@ -296,6 +315,7 @@ function projectedNode(
   node: LayoutNode,
   path: string,
   size: number,
+  splitWeights: Readonly<LayoutSplitWeights>,
 ): SerializedGridObject<GroupState> | LayoutDiagnostic {
   if (node.node_type === "tabs") {
     if (node.panels.length === 0) {
@@ -319,7 +339,7 @@ function projectedNode(
     };
   }
 
-  const children = flattenedChildren(node.direction, node.children, path);
+  const children = flattenedChildren(node.direction, node.id, node.children, splitWeights, path);
   if (!children.ok) return children.diagnostic;
   if (children.children.length === 0) {
     return diagnostic(path, "layout_split_empty", "This split has no visible panels.");
@@ -327,7 +347,7 @@ function projectedNode(
   const axisSize = node.direction === "row" ? context.width : context.height;
   const projected = children.children.map((child) => {
     const childSize = axisSize * child.weight;
-    return projectedNode(context, child.node, child.path, childSize);
+    return projectedNode(context, child.node, child.path, childSize, context.splitWeights);
   });
   const failed = projected.find(isDiagnostic);
   if (failed) return failed;
@@ -342,6 +362,7 @@ export function projectLayoutToDockview(
   activeTabs: Readonly<Record<string, string>> = {},
   duplicatePanelIds: ReadonlySet<string> = new Set(),
   reservedPanelIds: ReadonlySet<string> = new Set(),
+  splitWeights: Readonly<LayoutSplitWeights> = {},
 ): LayoutProjection {
   if (!Number.isFinite(width) || width < 0 || !Number.isFinite(height) || height < 0) {
     return {
@@ -355,6 +376,7 @@ export function projectLayoutToDockview(
     width,
     height,
     activeTabs,
+    splitWeights,
     panels: {},
     panelIds: new Set(duplicatePanelIds),
     reservedPanelIds: new Set(reservedPanelIds),
@@ -370,7 +392,7 @@ export function projectLayoutToDockview(
 
   if (rootNode.node_type === "split") {
     orientation = rootNode.direction === "row" ? Orientation.HORIZONTAL : Orientation.VERTICAL;
-    const children = flattenedChildren(rootNode.direction, rootNode.children, "/root");
+    const children = flattenedChildren(rootNode.direction, rootNode.id, rootNode.children, splitWeights, "/root");
     if (!children.ok) return { ok: false, diagnostic: children.diagnostic };
     if (children.children.length === 0) {
       return {
@@ -381,7 +403,7 @@ export function projectLayoutToDockview(
     const axisSize = rootNode.direction === "row" ? width : height;
     const crossSize = rootNode.direction === "row" ? height : width;
     const projected = children.children.map((child) =>
-      projectedNode(context, child.node, child.path, axisSize * child.weight));
+      projectedNode(context, child.node, child.path, axisSize * child.weight, splitWeights));
     const failed = projected.find(isDiagnostic);
     if (failed) return { ok: false, diagnostic: failed };
     root = { type: "branch", size: crossSize, data: projected as SerializedGridObject<GroupState>[] };
@@ -392,7 +414,7 @@ export function projectLayoutToDockview(
         diagnostic: diagnostic("/root", "layout_root_empty", "The selected layout has no visible panels; the code fallback remains active."),
       };
     }
-    const projectedRoot = projectedNode(context, rootNode, "/root", width);
+    const projectedRoot = projectedNode(context, rootNode, "/root", width, splitWeights);
     if (isDiagnostic(projectedRoot)) return { ok: false, diagnostic: projectedRoot };
     root = projectedRoot;
   }
@@ -413,6 +435,8 @@ export function projectLayoutAreas(
   width: number,
   height: number,
   activeTabs: Readonly<Record<string, string>> = {},
+  splitWeights: Readonly<LayoutSplitWeights> = {},
+  dockSizes: Readonly<Record<string, number>> = {},
 ): LayoutAreasProjection {
   if (!Number.isFinite(width) || width < 0 || !Number.isFinite(height) || height < 0) {
     return {
@@ -443,11 +467,12 @@ export function projectLayoutAreas(
   const right = bySide.get("right");
   const top = bySide.get("top");
   const bottom = bySide.get("bottom");
-  const centerWidth = Math.max(0, width - width * (left?.size ?? 0) - width * (right?.size ?? 0));
-  const centerHeight = Math.max(0, height - height * (top?.size ?? 0) - height * (bottom?.size ?? 0));
+  const sizeOf = (dock: LayoutDock | undefined) => dock ? (dockSizes[dock.id] ?? dock.size) : 0;
+  const centerWidth = Math.max(0, width - width * sizeOf(left) - width * sizeOf(right));
+  const centerHeight = Math.max(0, height - height * sizeOf(top) - height * sizeOf(bottom));
   const reservedPanelIds = allPanelIds(document);
   const mainProjection = hasVisiblePanel(rootNode)
-    ? projectLayoutToDockview(document, centerWidth, centerHeight, activeTabs, new Set(), reservedPanelIds)
+    ? projectLayoutToDockview(document, centerWidth, centerHeight, activeTabs, new Set(), reservedPanelIds, splitWeights)
     : null;
   if (mainProjection && !mainProjection.ok) return mainProjection;
   const main = mainProjection?.layout ?? null;
@@ -464,10 +489,10 @@ export function projectLayoutAreas(
   ];
   for (const dock of visibleDocks) {
     const dockWidth = dock.side === "left" || dock.side === "right"
-      ? width * dock.size
+      ? width * sizeOf(dock)
       : centerWidth;
     const dockHeight = dock.side === "top" || dock.side === "bottom"
-      ? height * dock.size
+      ? height * sizeOf(dock)
       : height;
     const scopedDocument: LayoutDocument = {
       ...document,
@@ -481,6 +506,7 @@ export function projectLayoutAreas(
       activeTabs,
       usedPanelIds,
       reservedPanelIds,
+      splitWeights,
     );
     if (!projection.ok) {
       diagnostics.push({

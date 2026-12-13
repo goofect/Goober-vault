@@ -2,139 +2,88 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://goober-vault.invalid/spec/schemas/layouts.schema.json",
   "title": "Layout",
-  "description": "A .notes-app/layouts/*.json file (D117). Unknown members are kept as written, so extra keys pass.",
+  "description": "A .notes-app/layouts/*.json file (D117, D125). Unknown members are kept as written, so extra keys pass.",
   "type": "object",
-  "required": [
-    "format",
-    "id",
-    "root"
-  ],
+  "required": ["id", "root"],
   "properties": {
-    "format": {
-      "type": "integer",
-      "minimum": 1
-    },
+    "format": { "type": "integer", "minimum": 2 },
     "id": {
       "type": "string",
       "pattern": "^[A-Za-z0-9_.-]{1,128}$"
     },
-    "name": {
-      "type": "string"
-    },
-    "root": {
-      "$ref": "#/$defs/node"
-    },
+    "name": { "type": "string" },
+    "root": { "$ref": "#/$defs/node" },
     "docks": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "required": [
-          "id",
-          "side",
-          "root"
-        ],
-        "properties": {
-          "id": {
-            "type": "string",
-            "minLength": 1
-          },
-          "side": {
-            "enum": [
-              "left",
-              "right",
-              "top",
-              "bottom"
-            ]
-          },
-          "size": {
-            "type": "number",
-            "minimum": 0.05,
-            "maximum": 0.5
-          },
-          "strip": {
-            "enum": [
-              "folded",
-              "always"
-            ]
-          },
-          "root": {
-            "$ref": "#/$defs/node"
-          }
-        }
+      "type": "object",
+      "properties": {
+        "left": { "$ref": "#/$defs/dock" },
+        "right": { "$ref": "#/$defs/dock" },
+        "bottom": { "$ref": "#/$defs/dock" }
       }
     }
   },
   "$defs": {
-    "node": {
+    "dock": {
       "type": "object",
-      "required": [
-        "id",
-        "type"
-      ],
+      "required": ["tabs"],
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "weight": {
-          "type": "number",
-          "exclusiveMinimum": 0
+        "tabs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/panel" }
         }
-      },
+      }
+    },
+    "node": {
       "oneOf": [
         {
+          "type": "object",
+          "required": ["type", "children"],
           "properties": {
-            "type": {
-              "const": "split"
-            },
-            "direction": {
-              "enum": [
-                "row",
-                "column"
-              ]
+            "type": { "const": "row" },
+            "weights": {
+              "type": "array",
+              "items": { "type": "number", "exclusiveMinimum": 0 }
             },
             "children": {
               "type": "array",
               "minItems": 1,
-              "items": {
-                "$ref": "#/$defs/node"
-              }
+              "items": { "$ref": "#/$defs/node" }
             }
-          },
-          "required": [
-            "direction",
-            "children"
-          ]
+          }
         },
         {
+          "type": "object",
+          "required": ["type", "children"],
           "properties": {
-            "type": {
-              "const": "tabs"
-            },
-            "panels": {
+            "type": { "const": "column" },
+            "weights": {
               "type": "array",
-              "items": {
-                "$ref": "#/$defs/panel"
-              }
+              "items": { "type": "number", "exclusiveMinimum": 0 }
+            },
+            "children": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "$ref": "#/$defs/node" }
             }
-          },
-          "required": [
-            "panels"
-          ]
+          }
+        },
+        {
+          "type": "object",
+          "required": ["tabs"],
+          "properties": {
+            "tabs": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/panel" }
+            }
+          }
         }
       ]
     },
     "panel": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "name": {
-          "type": "string",
-          "pattern": "\\S"
-        }
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "pattern": "\\S" }
       },
       "oneOf": [
         {
@@ -152,8 +101,8 @@
           "not": { "anyOf": [{ "required": ["source"] }, { "required": ["scope"] }, { "required": ["view"] }] },
           "allOf": [{
             "if": { "required": ["target"] },
-            "then": { "not": { "properties": { "follow_focus": { "const": true } }, "required": ["follow_focus"] } }
-          }]
+            "then": { "not": { "properties": { "follow_focus": { "const": true } }, "required": ["follow_focus"] }
+          }}]
         },
         {
           "properties": {
@@ -176,13 +125,24 @@
           "properties": {
             "kind": { "const": "tree" },
             "source": { "$ref": "#/$defs/viewSource" },
-            "follow_focus": { "type": "boolean" }
+            "follow_focus": { "type": "boolean" },
+            "predicate": { "type": "string", "minLength": 1 },
+            "dir": { "enum": ["incoming", "outgoing"] },
+            "depth": { "type": "integer", "minimum": 1, "maximum": 32 }
           },
           "required": ["kind"],
           "allOf": [
             { "if": { "required": ["source"] }, "then": {}, "else": { "properties": { "follow_focus": { "const": true } }, "required": ["follow_focus"] } },
             { "not": { "properties": { "follow_focus": { "const": false } }, "required": ["follow_focus"] } },
-            { "not": { "anyOf": [{ "required": ["scope"] }, { "required": ["target"] }, { "required": ["view"] }] } }
+            { "not": { "anyOf": [{ "required": ["scope"] }, { "required": ["target"] }, { "required": ["view"] }] } },
+            {
+              "if": {
+                "properties": { "source": { "type": "object", "required": ["view"] } },
+                "required": ["source"]
+              },
+              "then": { "not": { "anyOf": [{ "required": ["predicate"] }, { "required": ["dir"] }, { "required": ["depth"] }] } },
+              "else": { "required": ["predicate"] }
+            }
           ]
         },
         {
