@@ -174,7 +174,7 @@ describe("SavedViewPanel", () => {
 
   it("runs an in-memory list source through the saved-view renderer with explicit defaults", async () => {
     hostMock.savedViewRun.mockResolvedValueOnce(
-      resultFor("panel", [row("entry.md")], null, [], [{ file: "name" }]),
+      resultFor("panel", [row("entry.md")], null, [], [{ field: { file: "name" } }]),
     );
     dispose = render(() => (
       <SavedViewPanel kind="list" name="Entries" source={{ folder: "/" }} followFocus={false} />
@@ -359,7 +359,10 @@ describe("SavedViewPanel", () => {
 
     expect(onPanelPreferencesChange).toHaveBeenLastCalledWith(null);
     expect(hostMock.savedViewRun.mock.calls.at(-1)?.[0]).toMatchObject({
-      view: { fields: defaultFields, sort: [{ file: "name", dir: "asc" }, { file: "path", dir: "asc" }] },
+      view: {
+        fields: defaultFields,
+        sort: [{ field: { file: "name" }, dir: "asc" }, { field: { file: "path" }, dir: "asc" }],
+      },
     });
   });
 
@@ -407,8 +410,8 @@ describe("SavedViewPanel", () => {
   it("can clear a stored panel preference that currently matches the defaults", async () => {
     const defaultFields: SavedViewResult["default_fields"] = [{ file: "name" }, { file: "path" }, { file: "modified" }, "status"];
     const defaultSort = [
-      { file: "name" as const, dir: "asc" as const },
-      { file: "path" as const, dir: "asc" as const },
+      { field: { file: "name" as const }, dir: "asc" as const },
+      { field: { file: "path" as const }, dir: "asc" as const },
     ];
     const [panelPreferences, setPanelPreferences] = createSignal<Pick<PanelViewState, "fields" | "sort"> | null>({
       fields: defaultFields,

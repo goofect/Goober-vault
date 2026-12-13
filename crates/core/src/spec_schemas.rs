@@ -24,6 +24,7 @@ const KINDS: &[&str] = &[
     "keymap",
     "migrations",
     "contexts",
+    "extensions",
     "theme-bindings",
     "vault",
     "sync",
@@ -56,6 +57,9 @@ fn errors(kind: &str, document: &Value) -> Vec<String> {
 fn kind_for(path: &str) -> Option<&'static str> {
     let path = path.strip_prefix(".notes-app/")?;
     let (folder, file) = path.rsplit_once('/').unwrap_or(("", path));
+    if folder.starts_with("extensions/") && file == "manifest.json" {
+        return Some("extensions");
+    }
     Some(match (folder, file) {
         ("schemas", file) if file.ends_with(".schema.json") => "schema-annotations",
         ("rules", file) if file.ends_with(".toml") => "rules",
@@ -296,6 +300,10 @@ fn schemas_reject_the_shapes_the_parsers_reject() {
             serde_json::json!([{ "key": "Mod-p", "command": "palette.open", "when": "" }]),
         ),
         (
+            "keymap",
+            serde_json::json!([{ "key": "Mod-p", "command": "palette.open", "when": "panel == 'editor'" }]),
+        ),
+        (
             "predicates",
             serde_json::json!({ "based_on": { "max_depth": 33 } }),
         ),
@@ -317,7 +325,7 @@ fn schemas_reject_the_shapes_the_parsers_reject() {
         ),
         (
             "views",
-            serde_json::json!({ "id": "l", "name": "L", "kind": "list", "source": "notes", "sort": [{ "field": { "file": "name" }, "dir": "asc" }] }),
+            serde_json::json!({ "id": "l", "name": "L", "kind": "list", "source": "notes", "sort": [{ "file": "name", "dir": "asc" }] }),
         ),
         (
             "views",
@@ -325,13 +333,13 @@ fn schemas_reject_the_shapes_the_parsers_reject() {
         ),
         (
             "migrations",
-            serde_json::json!({ "id": "old", "steps": [{ "rename_predicate": { "from": "old", "to": "new" } }] }),
+            serde_json::json!({ "id": "old", "steps": [{ "op": "rename_predicate", "from": "old", "to": "new" }] }),
         ),
         (
             "migrations",
             serde_json::json!({ "id": "bad-storage", "steps": [{ "op": "change_storage", "field": "status", "from": "frontmatter", "to": "app" }] }),
         ),
-        ("theme-bindings", serde_json::json!({ "default": "paper" })),
+        ("theme-bindings", serde_json::json!({ "default": ".." })),
         (
             "theme-bindings",
             serde_json::json!({ "active": "paper", "bindings": [] }),

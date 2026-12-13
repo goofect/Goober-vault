@@ -151,16 +151,19 @@
             "type": "object",
             "required": ["field", "dir"],
             "properties": {
-              "field": { "type": "string", "minLength": 1 },
-              "dir": { "enum": ["asc", "desc"] }
-            },
-            "additionalProperties": false
-          },
-          {
-            "type": "object",
-            "required": ["file", "dir"],
-            "properties": {
-              "file": { "enum": ["name", "path", "modified"] },
+              "field": {
+                "oneOf": [
+                  { "type": "string", "minLength": 1 },
+                  {
+                    "type": "object",
+                    "required": ["file"],
+                    "properties": {
+                      "file": { "enum": ["name", "path", "modified"] }
+                    },
+                    "additionalProperties": false
+                  }
+                ]
+              },
               "dir": { "enum": ["asc", "desc"] }
             },
             "additionalProperties": false

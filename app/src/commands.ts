@@ -264,8 +264,8 @@ function focusContextFor(event: KeyboardEvent): KeymapFocusContext {
   const note = focusedNotePath(element);
   const status = note && state.vaultKey ? editorSessionFor(state.vaultKey, note)?.status().kind : undefined;
   const context: KeymapFocusContext = {
-    has_active_note: note !== null,
-    is_dirty: ["dirty", "saving", "conflict", "error"].includes(status ?? ""),
+    dirty: ["dirty", "saving", "conflict", "error"].includes(status ?? ""),
+    clean: status === "clean",
   };
   const schema = [...document.querySelectorAll<HTMLElement>("[data-schema-id]")]
     .find((pane) => pane.dataset.notePath === note)?.dataset.schemaId;
@@ -278,8 +278,7 @@ function focusContextFor(event: KeyboardEvent): KeymapFocusContext {
     ?? (editor ? "editor" : undefined);
   if (panel) context.panel = panel;
   if (editor) {
-    context.editor_mode = "live_preview";
-    context.has_selection = !editor.state.selection.main.empty;
+    context.selection = !editor.state.selection.main.empty;
   }
   return context;
 }

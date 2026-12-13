@@ -8924,8 +8924,8 @@ mod tests {
         let sorted = session
             .run_view_block(&request(
                 live(0, 0),
-                Some(vec![crate::views::SavedViewSort::File {
-                    file: File::Name,
+                Some(vec![crate::views::SavedViewSort {
+                    field: crate::views::SavedViewField::File { file: File::Name },
                     dir: crate::views::SavedViewSortDirection::Desc,
                 }]),
             ))

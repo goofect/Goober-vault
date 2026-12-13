@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://goober-vault.invalid/spec/schemas/extensions.schema.json",
+  "title": "Extension manifest",
+  "description": "A .notes-app/extensions/<id>/manifest.json file (W4, D128, D117).",
+  "type": "object",
+  "required": ["manifest_version", "id", "name", "version", "module", "capabilities", "entrypoints"],
+  "properties": {
+    "manifest_version": { "const": 1 },
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,47}$" },
+    "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "version": { "type": "string" },
+    "module": {
+      "type": "string",
+      "pattern": "^(?!/)(?![A-Za-z]:)(?!.*\\.\\.)[^\\\\]+\\.wasm$"
+    },
+    "capabilities": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "read_notes",
+          "read_index",
+          "propose_patches",
+          "register_command",
+          "register_importer",
+          "register_exporter"
+        ]
+      }
+    },
+    "entrypoints": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "kind", "title"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,47}$" },
+          "kind": { "enum": ["command", "importer", "exporter"] },
+          "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "export": { "type": "string" },
+          "category": { "type": "string" },
+          "when": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^\\s*!?(?:panel:[^\\s&|!()]+|schema:[^\\s&|!()]+|selection|dirty|clean)(?:\\s*&&\\s*!?(?:panel:[^\\s&|!()]+|schema:[^\\s&|!()]+|selection|dirty|clean))*\\s*$"
+          },
+          "accepts": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "pattern": "^[a-z0-9_-]+$" }
+          },
+          "produces": { "type": "string", "pattern": "^[a-z0-9_-]+$" }
+        },
+        "allOf": [
+          {
+            "if": { "properties": { "kind": { "const": "command" } } },
+            "then": { "not": { "anyOf": [{ "required": ["accepts"] }, { "required": ["produces"] }] } }
+          },
+          {
+            "if": { "properties": { "kind": { "const": "importer" } } },
+            "then": {
+              "required": ["accepts"],
+              "not": { "anyOf": [{ "required": ["category"] }, { "required": ["when"] }, { "required": ["produces"] }] }
+            }
+          },
+          {
+            "if": { "properties": { "kind": { "const": "exporter" } } },
+            "then": {
+              "required": ["produces"],
+              "not": { "anyOf": [{ "required": ["category"] }, { "required": ["when"] }, { "required": ["accepts"] }] }
+            }
+          }
+        ],
+        "additionalProperties": false
+      }
+    },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "memory_mib": { "type": "integer", "minimum": 1, "maximum": 32 },
+        "fuel": { "type": "integer", "minimum": 1, "maximum": 5000000 },
+        "timeout_ms": { "type": "integer", "minimum": 1, "maximum": 250 }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}
