@@ -40,15 +40,17 @@ export function resolveMirrorRange(content: EmbedContent, parse: LiveParse | nul
   if (!content.anchor && !content.headingPath && !content.blockId && content.line === null) {
     return { from: 0, to: text.length };
   }
+  // Exactly one match, or nothing: a duplicate is never bound to whichever comes first.
+  const only = <T,>(matches: T[]) => matches.length === 1 ? matches[0]! : null;
   if (content.anchor) {
-    const block = parse.blocks.find((entry) => entry.anchor?.toLowerCase() === content.anchor!.toLowerCase());
+    const anchor = content.anchor.toLowerCase();
+    const block = only(parse.blocks.filter((entry) => entry.anchor?.toLowerCase() === anchor));
     return block ? { from: block.from, to: block.to } : null;
   }
   if (content.headingPath) {
-    const heading = parse.blocks.find((entry) => entry.heading_path?.toLowerCase() === content.headingPath!.toLowerCase());
-    return heading?.section_to === undefined || heading.section_to === null
-      ? null
-      : { from: heading.from, to: heading.section_to };
+    const path = content.headingPath.toLowerCase();
+    const heading = only(parse.blocks.filter((entry) => entry.heading_path?.toLowerCase() === path));
+    return heading?.section_to == null ? null : { from: heading.from, to: heading.section_to };
   }
   return null;
 }
