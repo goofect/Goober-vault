@@ -2393,7 +2393,7 @@ impl VaultSession {
         self.shared.diagnostics()
     }
 
-    /// Collects vault, indexed metadata, schema-file, and rule-runtime problems for W1.
+    /// Collects vault, indexed metadata, schema-file, layout, and rule-runtime problems for W1.
     pub fn workspace_problems(
         &self,
         today: &str,
@@ -2440,6 +2440,31 @@ impl VaultSession {
                 });
             }
         }
+
+        let layouts = self.layouts();
+        let documents = layouts.layouts.iter().flat_map(|layout| {
+            let file = format!(".notes-app/layouts/{}.json", layout.spec.id);
+            layout.diagnostics.iter().map(move |diagnostic| {
+                let message = format!("{} ({})", diagnostic.message, diagnostic.path);
+                (file.clone(), diagnostic.code.clone(), message)
+            })
+        });
+        let files = layouts.diagnostics.iter().map(|diagnostic| {
+            (
+                diagnostic.path.clone(),
+                diagnostic.code.clone(),
+                diagnostic.message.clone(),
+            )
+        });
+        problems.extend(files.chain(documents).map(|(path, code, message)| {
+            crate::metadata::WorkspaceProblem {
+                path,
+                code,
+                message,
+                severity: Some(crate::metadata::DiagnosticSeverity::Warning),
+                key: None,
+            }
+        }));
 
         let vault = self.vault();
         let reader = self.shared.reader.lock().unwrap();
@@ -2604,6 +2629,12 @@ impl VaultSession {
             .catalog
             .note_identity_for_path(path)
             .map(|identity| identity.id))
+    }
+
+    /// The IDs of the schemas the indexed note matches, in matching order (D10).
+    pub fn note_schema_ids(&self, path: &str) -> Result<Vec<String>> {
+        let _published = self.shared.published.read().unwrap();
+        self.shared.reader.lock().unwrap().note_schema_ids(path)
     }
 
     /// Resolves a pinned layout note ID to its current indexed path without minting or
@@ -6478,6 +6509,7 @@ mod tests {
                 break;
             }
         }
+        assert_eq!(session.note_schema_ids("A.md").unwrap(), ["fixture_schema"]);
         let inspector = session
             .property_inspector("A.md", None, None, "2026-12-07")
             .unwrap();
@@ -6537,6 +6569,15 @@ mod tests {
         )
         .unwrap();
 
+        let layouts = dir.path().join(".notes-app/layouts");
+        fs::create_dir_all(&layouts).unwrap();
+        fs::write(layouts.join("broken.json"), "{").unwrap();
+        fs::write(
+            layouts.join("main.json"),
+            r#"{"format":2,"id":"main","root":{"tabs":[{"kind":"editor","name":""}]}}"#,
+        )
+        .unwrap();
+
         let (_index_dir, session, _events) = open(&dir);
         let problems = session.workspace_problems("2026-12-12").unwrap();
         let has = |code: &str, path: &str| {
@@ -6546,6 +6587,14 @@ mod tests {
         };
 
         assert!(has("invalid_frontmatter", "broken.md"), "{problems:?}");
+        assert!(
+            has("layout_file_invalid", ".notes-app/layouts/broken.json"),
+            "{problems:?}"
+        );
+        assert!(
+            has("layout_panel_name_invalid", ".notes-app/layouts/main.json"),
+            "{problems:?}"
+        );
         assert!(has("shape_requires_if", "A.md"), "{problems:?}");
         assert!(
             has(
@@ -6772,7 +6821,10 @@ mod tests {
         };
         write("command-a");
         let (_index_dir, session, events) = open(&dir);
-        assert_eq!(session.keymap().bindings[0].command, "command-a");
+        assert_eq!(
+            session.keymap().bindings[0].command.as_deref(),
+            Some("command-a")
+        );
         session.watch().unwrap();
         write("command-b");
 
@@ -6789,7 +6841,10 @@ mod tests {
             }
         }
         assert!(notified, "the changed keymap should request a reload");
-        assert_eq!(session.keymap().bindings[0].command, "command-b");
+        assert_eq!(
+            session.keymap().bindings[0].command.as_deref(),
+            Some("command-b")
+        );
     }
 
     #[test]
