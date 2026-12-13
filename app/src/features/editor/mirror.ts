@@ -1,7 +1,7 @@
 import { ChangeSet, EditorState, Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { createEffect, createRoot } from "solid-js";
-import type { EmbedContent } from "./livePreview";
+import { createEffect, createRoot, on } from "solid-js";
+import { type EmbedContent, type PreviewHooks, redrawTasks } from "./livePreview";
 import { noteEditorExtensions, readOnly as readOnlyCompartment } from "./extensions";
 import { hostBackend, type EditorBackend } from "./contract";
 import { acquireSession, dropDraft, park, returnParked, takeParked } from "./registry";
@@ -9,7 +9,7 @@ import { EditorSession, fromSession, sessionChange, type EditorBuffer } from "./
 import { LiveSync, type LiveBackend } from "./liveSync";
 import { host } from "../../host";
 import type { LiveParse, SourceEdit } from "../../host/types";
-import { singleBlockChangeFilter } from "./splitCheck";
+import { acceptsSliceText, singleBlockChangeFilter } from "./splitCheck";
 import { mountLiveViewBlock, mountStaticViewBlock } from "./viewBlocks";
 import type { Sanitize } from "./sanitize";
 
@@ -25,6 +25,7 @@ export interface MirrorOptions {
   onFollowLink?: (target: string) => void;
   onTag?: (tag: string) => void;
   sanitize?: Sanitize;
+  taskStatuses?: PreviewHooks["taskStatuses"];
 }
 
 const mirrorLive: LiveBackend = {
@@ -40,15 +41,17 @@ export function resolveMirrorRange(content: EmbedContent, parse: LiveParse | nul
   if (!content.anchor && !content.headingPath && !content.blockId && content.line === null) {
     return { from: 0, to: text.length };
   }
+  // Exactly one match, or nothing: a duplicate is never bound to whichever comes first.
+  const only = <T,>(matches: T[]) => matches.length === 1 ? matches[0]! : null;
   if (content.anchor) {
-    const block = parse.blocks.find((entry) => entry.anchor?.toLowerCase() === content.anchor!.toLowerCase());
+    const anchor = content.anchor.toLowerCase();
+    const block = only(parse.blocks.filter((entry) => entry.anchor?.toLowerCase() === anchor));
     return block ? { from: block.from, to: block.to } : null;
   }
   if (content.headingPath) {
-    const heading = parse.blocks.find((entry) => entry.heading_path?.toLowerCase() === content.headingPath!.toLowerCase());
-    return heading?.section_to === undefined || heading.section_to === null
-      ? null
-      : { from: heading.from, to: heading.section_to };
+    const path = content.headingPath.toLowerCase();
+    const heading = only(parse.blocks.filter((entry) => entry.heading_path?.toLowerCase() === path));
+    return heading?.section_to == null ? null : { from: heading.from, to: heading.section_to };
   }
   return null;
 }
@@ -90,6 +93,8 @@ class SliceBuffer implements EditorBuffer {
   to: number;
   sourceLength: number;
   valid = true;
+  /** A list item or task slice may not gain a sibling (7.3). */
+  listItem = false;
 
   constructor(
     private readonly session: EditorSession,
@@ -104,9 +109,16 @@ class SliceBuffer implements EditorBuffer {
 
   getText() { return this.view?.state.doc.toString() ?? ""; }
 
-  replaceText(text: string, _lineSeparator?: string, origin: "cli" | "external" = "external"): void {
+  replaceText(text: string, origin: "cli" | "external" = "external"): void {
     this.sourceLength = text.length;
-    const range = resolveMirrorRange(this.content, this.session.live?.parse() ?? null, text);
+    const parse = this.session.live?.parse() ?? null;
+    if (!parse) {
+      // The new text is not parsed yet; refresh() binds it when it is.
+      this.valid = false;
+      this.setReadOnly(true);
+      return;
+    }
+    const range = resolveMirrorRange(this.content, parse, text);
     if (!range) {
       this.valid = false;
       this.setReadOnly(true);
@@ -122,6 +134,11 @@ class SliceBuffer implements EditorBuffer {
   }
 
   applyEdits(edits: SourceEdit[], change?: { source: string; origin: "editor" | "inspector" | "task" | "merge" | "cli" | "external" }): void {
+    // Unbound: the bounds are stale, and refresh() replaces the text anyway.
+    if (!this.valid) {
+      this.sourceLength = this.session.text.length;
+      return;
+    }
     const mapped = mapSliceEdits(this.from, this.to, this.sourceLength, edits);
     this.from = mapped.from;
     this.to = mapped.to;
@@ -140,20 +157,17 @@ class SliceBuffer implements EditorBuffer {
   noteLocal(edits: SourceEdit[], userEvent?: string): void {
     if (!this.valid || edits.length === 0) return;
     const global = edits.map((edit) => ({ ...edit, from: edit.from + this.from, to: edit.to + this.from }));
-    const mapped = mapSliceEdits(this.from, this.to, this.sourceLength, global);
-    this.from = mapped.from;
-    this.to = mapped.to;
-    this.sourceLength += global.reduce((delta, edit) => delta + edit.insert.length - (edit.to - edit.from), 0);
-    if (mapped.requiresResolve) {
-      this.valid = false;
-      this.setReadOnly(true);
-    }
+    // The mirror's own edits are inside its slice by construction, its ends included.
+    const delta = edits.reduce((sum, edit) => sum + edit.insert.length - (edit.to - edit.from), 0);
+    this.to += delta;
+    this.sourceLength += delta;
     this.session.noteEdit(global, this, undefined, userEvent);
   }
 
   setReadOnly(value: boolean): void {
     if (!this.view) return;
-    this.view.dispatch({ effects: readOnlyCompartment.reconfigure(EditorState.readOnly.of(value)) });
+    // An unbound slice drops typing, so it stays read-only whatever the session allows.
+    this.view.dispatch({ effects: readOnlyCompartment.reconfigure(EditorState.readOnly.of(value || !this.valid)) });
   }
 
   refresh(parse: LiveParse): void {
@@ -165,6 +179,7 @@ class SliceBuffer implements EditorBuffer {
       return;
     }
     this.onMissing(false);
+    this.listItem = parse.blocks.some((block) => block.from === range.from && block.kind === "list_item");
     this.from = range.from;
     this.to = range.to;
     this.sourceLength = this.session.text.length;
@@ -287,6 +302,7 @@ export async function mountLiveMirror(options: MirrorOptions): Promise<() => voi
           embed: (target) => options.embed?.(target, session.path()) ?? Promise.resolve(null),
           image: (target) => options.image?.(target) ?? Promise.resolve({ problem: target }),
           sanitize: options.sanitize,
+          taskStatuses: options.taskStatuses,
           ancestorPaths: () => new Set(options.ancestors).add(session.path()),
           // A view block in a live mirror is interactive; its fences count from the
           // slice start, and "focus" is the embedded note that holds it (D99).
@@ -301,7 +317,7 @@ export async function mountLiveMirror(options: MirrorOptions): Promise<() => voi
             ancestors,
           }),
         }),
-        ...(content.anchor ? [singleBlockChangeFilter(undefined, () => { if (splitMessage) splitMessage.hidden = false; })] : []),
+        ...(content.anchor ? [singleBlockChangeFilter((text) => acceptsSliceText(text, buffer.listItem), () => { if (splitMessage) splitMessage.hidden = false; })] : []),
       ],
     });
     view = new EditorView({ parent: container, state });
@@ -311,6 +327,7 @@ export async function mountLiveMirror(options: MirrorOptions): Promise<() => voi
     let disposeRoot: (() => void) | undefined;
     createRoot((dispose) => {
       disposeRoot = dispose;
+      createEffect(on(() => options.taskStatuses?.(), () => view?.dispatch({ effects: redrawTasks.of(null) })));
       createEffect(() => {
         const status = session.status();
         buffer.refreshReadOnly();

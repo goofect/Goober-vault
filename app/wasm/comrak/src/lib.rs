@@ -31,10 +31,19 @@ pub fn top_level_blocks(text: &str) -> usize {
     root.children().count()
 }
 
-/// Whether `text` is still exactly one block (the slice-split check).
+/// Whether `text` is still exactly one block (the slice-split check, 7.3). For a list
+/// item or task slice, a second item beside it is a split too.
 #[wasm_bindgen]
-pub fn is_single_block(text: &str) -> bool {
-    top_level_blocks(text) == 1
+pub fn is_single_block(text: &str, list_item: bool) -> bool {
+    let arena = comrak::Arena::new();
+    let options = options();
+    let root = comrak::parse_document(&arena, text, &options);
+    let mut blocks = root.children();
+    let (Some(block), None) = (blocks.next(), blocks.next()) else {
+        return false;
+    };
+    let list = matches!(block.data.borrow().value, comrak::nodes::NodeValue::List(_));
+    !(list_item && list && block.children().count() > 1)
 }
 
 #[cfg(test)]
@@ -43,17 +52,32 @@ mod tests {
 
     #[test]
     fn keeps_a_single_paragraph_but_rejects_a_second_block() {
-        assert!(is_single_block("A paragraph with **formatting**."));
+        assert!(is_single_block("A paragraph with **formatting**.", false));
         assert_eq!(top_level_blocks("A paragraph.\n\nA second paragraph."), 2);
-        assert!(!is_single_block("A paragraph.\n\nA second paragraph."));
+        assert!(!is_single_block(
+            "A paragraph.\n\nA second paragraph.",
+            false
+        ));
     }
 
     #[test]
     fn a_list_remains_one_structural_block() {
-        assert!(is_single_block("- first\n- second"));
-        assert!(is_single_block("- first\n  lazy continuation\n- second"));
-        assert!(is_single_block("- outer\n  - nested"));
-        assert!(is_single_block("| head |\n| --- |\n| cell |"));
-        assert!(is_single_block("~~~text\ncode\n~~~"));
+        assert!(is_single_block("- first\n- second", false));
+        assert!(is_single_block(
+            "- first\n  lazy continuation\n- second",
+            false
+        ));
+        assert!(is_single_block("- outer\n  - nested", false));
+        assert!(is_single_block("| head |\n| --- |\n| cell |", false));
+        assert!(is_single_block("~~~text\ncode\n~~~", false));
+    }
+
+    #[test]
+    fn a_list_item_slice_cannot_gain_a_sibling() {
+        assert!(!is_single_block("- first ^a\n- second", true));
+        assert!(!is_single_block("- [ ] task\n- [ ] ", true));
+        assert!(!is_single_block("1. first\n2. second", true));
+        assert!(is_single_block("- first\n  lazy continuation", true));
+        assert!(is_single_block("- outer\n  - nested\n  - other", true));
     }
 }

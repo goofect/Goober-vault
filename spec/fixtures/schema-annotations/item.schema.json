@@ -19,6 +19,8 @@
       "x-notes": { "prompt": true }
     },
     "started": { "type": "string", "format": "date" },
+    "earliest": { "type": "string", "format": "date", "x-notes": { "merge": "min" } },
+    "weight": { "type": "number", "x-notes": { "merge": "max" } },
     "tags": { "type": "array", "items": { "type": "string" }, "x-notes": { "merge": "union" } },
     "progress": { "type": "number", "x-notes": { "storage": "app" } },
     "subtask_progress": { "x-notes": { "formula": "task_progress" } }

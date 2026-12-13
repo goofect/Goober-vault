@@ -4,9 +4,11 @@ import { lastRename, newFolder, newNote, selected, setRenaming, trash, undoRenam
 import { backupWorkspace, exportObsidian, importVault, restoreDrafts } from "./features/catalog";
 import { toggleSidebar } from "./features/sidebar/Sidebar";
 import { openCommandPalette } from "./features/commands/paletteState";
+import { editorSessionFor } from "./features/editor/registry";
+import { liveBlockEnd } from "./features/rules/noteRuleStyles";
 import { pickAndOpenFolder, setState, state } from "./state/vault";
 import { notifyAppearanceChanged } from "./state/appearance";
-import { errorText, host, type ZoomChange } from "./host";
+import { errorText, host, type KeymapDiagnostic, type ZoomChange } from "./host";
 import { EditorView } from "@codemirror/view";
 import { keymapSpecificity, matchesKeymapWhen, type KeymapFocusContext } from "./keymapWhen";
 
@@ -44,6 +46,45 @@ function zoom(change: ZoomChange) {
   host.windowZoom(change).catch((error: unknown) => {
     setState("error", `Zoom could not be saved: ${errorText(error)}`);
   });
+}
+
+function focusedNotePath(element: Element | null): string | null {
+  // A pane that shows one note marks it; anywhere else the focused note is the open one.
+  return element?.closest<HTMLElement>("[data-note-path]")?.dataset.notePath ?? state.current;
+}
+
+function fillProperties() {
+  const note = focusedNotePath(document.activeElement);
+  const fill = [...document.querySelectorAll<HTMLElement>(".record-panel .property-inspector-fill")]
+    .find((button) => button.closest<HTMLElement>("[data-note-path]")?.dataset.notePath === note);
+  if (fill) fill.click();
+  else setState("notice", "No empty properties to fill in for this note.");
+}
+
+/** Writes a portable anchor for the block under the cursor of the focused editor (5.6). */
+async function makeBlockPortable() {
+  const notice = (message: string) => setState("notice", message);
+  const view = document.activeElement instanceof HTMLElement ? EditorView.findFromDOM(document.activeElement) : null;
+  // Embedded notes have their own views; only the pane's own text names this note's lines.
+  const path = view?.dom.parentElement?.classList.contains("editor-surface")
+    ? view.dom.closest<HTMLElement>("[data-note-path]")?.dataset.notePath
+    : undefined;
+  const session = path && state.vaultKey ? editorSessionFor(state.vaultKey, path) : undefined;
+  if (!view || !path || !session) return notice("Put the cursor in a note's text first.");
+  const line = view.state.doc.lineAt(view.state.selection.main.head).number;
+
+  await session.save();
+  if (session.dirty || session.status().kind !== "clean") return notice("The note must be saved first.");
+  const { revision, blocks } = await host.noteBlocks(path);
+  if (revision.hash !== session.baseRevision?.hash) return notice("The note is still being indexed. Try again.");
+  const parse = session.live?.parse() ?? null;
+  const block = blocks.filter((candidate) => candidate.line <= line).reverse().find((candidate) =>
+    candidate.line === line || (liveBlockEnd(parse, view.state.doc, candidate.line, candidate.kind) ?? 0) >= line);
+  if (!block) return notice("Put the cursor on the first line of a block.");
+  if (!block.can_make_portable) return notice("This block already has an anchor or cannot take one.");
+  const result = await host.blockMakePortable(path, revision, block.block.block_id);
+  if (result.outcome !== "saved") return notice("The file changed on disk. Nothing was written.");
+  if (!session.dirty && session.status().kind === "clean") await session.reloadFromDisk();
 }
 
 export const commands: Command[] = [
@@ -97,6 +138,14 @@ export const commands: Command[] = [
     run: () => void backupWorkspace(true),
   },
   { id: "restore-drafts", title: "Restore unsaved drafts from a backup", run: () => void restoreDrafts() },
+  { id: "inspector.fill_properties", title: "Fill in properties", run: fillProperties },
+  {
+    id: "block.make_portable",
+    title: "Make block portable",
+    run: () => void makeBlockPortable().catch((error: unknown) => {
+      setState("error", `The block could not be made portable: ${errorText(error)}`);
+    }),
+  },
   { id: "undo-rename", title: "Undo rename or move", run: () => { if (lastRename()) void undoRename(); } },
 ];
 
@@ -116,6 +165,22 @@ export function commandsForCurrentWorkspace(): Command[] {
   return [...baseCommands, ...dockCommands];
 }
 
+/** Keymap entries that name a command no registry holds; only the UI knows the IDs. */
+export function unknownCommandDiagnostics(): KeymapDiagnostic[] {
+  const known = new Set(commands.map((command) => command.id));
+  for (const layout of state.layoutRegistry?.layouts ?? []) {
+    for (const dock of layout.spec.docks) known.add(`dock.toggle.${dock.id}`);
+  }
+  return (state.keymapFile?.bindings ?? []).flatMap(({ chord, command }) => {
+    const id = command?.replace(/^-/, "");
+    return id === undefined || known.has(id) ? [] : [{
+      path: ".notes-app/keymap.json",
+      code: "keymap_command_unknown",
+      message: `'${id}' (${chord}) is not a known command.`,
+    }];
+  });
+}
+
 type ResolvedKeyBinding = {
   chord: string;
   command: Command;
@@ -131,7 +196,11 @@ function normalizeChord(chord: string): string {
   return [...["mod", "shift", "alt"].filter((modifier) => modifiers.has(modifier)), key].join("+");
 }
 
-function resolvedKeyBindings(registry: readonly Command[]): ResolvedKeyBinding[] {
+/** `applies` says whether an unbinding with that `when` removes built-in defaults here. */
+function resolvedKeyBindings(
+  registry: readonly Command[],
+  applies: (when: string | null) => boolean = (when) => when === null,
+): ResolvedKeyBinding[] {
   const byId = new Map(registry.map((command) => [command.id, command]));
   const bindings = new Map<string, ResolvedKeyBinding>();
   let order = 0;
@@ -141,6 +210,17 @@ function resolvedKeyBindings(registry: readonly Command[]): ResolvedKeyBinding[]
     bindings.set(JSON.stringify([chord, null]), { chord, command, when: null, layer: "default", order: order++ });
   }
   for (const binding of state.keymapFile?.bindings ?? []) {
+    if (binding.command === null || binding.command.startsWith("-")) {
+      const chord = normalizeChord(binding.chord);
+      const id = binding.command?.slice(1);
+      if (!applies(binding.when)) continue;
+      for (const [key, bound] of bindings) {
+        if (bound.layer === "default" && bound.chord === chord && (id === undefined || bound.command.id === id)) {
+          bindings.delete(key);
+        }
+      }
+      continue;
+    }
     const command = byId.get(binding.command);
     if (!command) continue;
     const chord = normalizeChord(binding.chord);
@@ -180,26 +260,27 @@ function matches(chord: string, e: KeyboardEvent): boolean {
 
 function focusContextFor(event: KeyboardEvent): KeymapFocusContext {
   const target = event.target instanceof Element ? event.target : document.activeElement;
-  if (!(target instanceof HTMLElement)) return { has_active_note: state.current !== null };
-
-  const editor = EditorView.findFromDOM(target);
-  const viewPanel = target.closest<HTMLElement>("[data-view-kind]");
-  const declaredPanel = target.closest<HTMLElement>("[data-panel-kind]");
-  const panel = viewPanel?.dataset.viewKind
-    ?? declaredPanel?.dataset.panelKind
-    ?? (editor ? "editor" : undefined);
-  const editorStatus = editor?.dom.closest(".editor")?.querySelector<HTMLElement>(".editor-status")?.dataset.state;
-  const schema = target.closest<HTMLElement>("[data-schema-id]")?.dataset.schemaId;
+  const element = target instanceof HTMLElement ? target : null;
+  const note = focusedNotePath(element);
+  const status = note && state.vaultKey ? editorSessionFor(state.vaultKey, note)?.status().kind : undefined;
   const context: KeymapFocusContext = {
-    has_active_note: state.current !== null,
-    is_dirty: ["dirty", "saving", "conflict", "error"].includes(editorStatus ?? ""),
+    has_active_note: note !== null,
+    is_dirty: ["dirty", "saving", "conflict", "error"].includes(status ?? ""),
   };
+  const schema = [...document.querySelectorAll<HTMLElement>("[data-schema-id]")]
+    .find((pane) => pane.dataset.notePath === note)?.dataset.schemaId;
+  if (schema) context.schema = schema;
+  if (!element) return context;
+
+  const editor = EditorView.findFromDOM(element);
+  const panel = element.closest<HTMLElement>("[data-view-kind]")?.dataset.viewKind
+    ?? element.closest<HTMLElement>("[data-panel-kind]")?.dataset.panelKind
+    ?? (editor ? "editor" : undefined);
   if (panel) context.panel = panel;
   if (editor) {
     context.editor_mode = "live_preview";
     context.has_selection = !editor.state.selection.main.empty;
   }
-  if (schema) context.schema = schema;
   return context;
 }
 
@@ -216,12 +297,13 @@ export function installKeys() {
   const onKeyDown = (e: KeyboardEvent) => {
     const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
     const context = focusContextFor(e);
-    const candidates = resolvedKeyBindings(commandsForCurrentWorkspace())
+    const candidates = resolvedKeyBindings(commandsForCurrentWorkspace(), (when) => matchesKeymapWhen(when, context))
       .filter((binding) => matches(binding.chord, e))
       .map((binding) => ({ ...binding, specificity: keymapSpecificity(binding.when) }))
       .filter((binding): binding is ResolvedKeyBinding & { specificity: number } =>
         binding.specificity !== null && matchesKeymapWhen(binding.when, context))
-      .filter((binding) => !typing || binding.when !== null)
+      // Plain keys belong to the text field; Mod chords do not type, so they still apply.
+      .filter((binding) => !typing || binding.when !== null || binding.chord.startsWith("mod+"))
       .sort(compareBindings);
     const cmd = candidates.at(-1)?.command;
     if (cmd) {

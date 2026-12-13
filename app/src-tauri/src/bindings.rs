@@ -35,10 +35,10 @@ use notes_core::view_block::{
 };
 use notes_core::views::{
     IntrinsicFileField, SavedViewConnect, SavedViewDiagnostic, SavedViewDocument, SavedViewDrop,
-    SavedViewEdge, SavedViewField, SavedViewGroup, SavedViewKind, SavedViewRegistry,
-    SavedViewRequest, SavedViewResult, SavedViewSaveRequest, SavedViewSelector, SavedViewSort,
-    SavedViewSortDirection, SavedViewSource, SavedViewSpec, SavedViewTree, SavedViewValidation,
-    SavedViewWriteBack, SavedViewWriteBackOutcome,
+    SavedViewEdge, SavedViewField, SavedViewGroup, SavedViewKind, SavedViewOverrides,
+    SavedViewRegistry, SavedViewRequest, SavedViewResult, SavedViewSaveRequest, SavedViewSelector,
+    SavedViewSort, SavedViewSortDirection, SavedViewSource, SavedViewSpec, SavedViewTree,
+    SavedViewValidation, SavedViewWriteBack, SavedViewWriteBackOutcome,
 };
 use notes_core::{
     Backlink, BlockAnchor, BlockMoveDestination, BlockMovePlanSummary, BlockMovePosition,
@@ -174,6 +174,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         SavedViewKind,
         SavedViewField,
         SavedViewRegistry,
+        SavedViewOverrides,
         SavedViewRequest,
         SavedViewResult,
         SavedViewSaveRequest,
