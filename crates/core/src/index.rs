@@ -2858,6 +2858,14 @@ impl Index {
         &self.path
     }
 
+    /// Starts a write transaction that holds SQLite's per-index writer lock until the
+    /// returned transaction is dropped. Note-file writes use it to coordinate sessions.
+    pub(crate) fn begin_writer_lock(&mut self) -> Result<Transaction<'_>> {
+        Ok(self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?)
+    }
+
     /// A read-only connection for queries. Any number may exist beside the one writer.
     pub fn reader(&self) -> Result<IndexReader> {
         if self.memory {

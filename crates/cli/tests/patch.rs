@@ -4,7 +4,7 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use notes_core::{Revision, VaultSession};
+use notes_core::{Revision, SourceEdit, VaultSession};
 
 struct TestDirectory(PathBuf);
 
@@ -265,6 +265,58 @@ fn patch_requires_replace_confirmation_and_stale_revisions_exit_two() {
         String::from_utf8_lossy(&conflict.stderr)
     );
     assert_eq!(fs::read_to_string(&note_path).unwrap(), after_save);
+}
+
+#[test]
+fn dirty_desktop_note_conflicts_with_cli_patch_and_close_releases_the_lock() {
+    let temp = TestDirectory::new();
+    let vault_path = temp.path().join("vault");
+    let data_dir = temp.path().join("app-data");
+    fs::create_dir_all(vault_path.join(".notes-app")).unwrap();
+    let source = "---\nparent: before\n---\nEntry.\n";
+    let note_path = vault_path.join("Alpha.md");
+    fs::write(&note_path, source).unwrap();
+    let revision = Revision::of(source.as_bytes(), None);
+    let desktop = VaultSession::open(&vault_path, &data_dir, |_| {}).unwrap();
+    desktop
+        .live_open("desktop:Alpha.md", "Alpha.md", None, 1)
+        .unwrap();
+    desktop
+        .live_edit(
+            "desktop:Alpha.md",
+            2,
+            &[vec![SourceEdit {
+                from: source.encode_utf16().count() as u32,
+                to: source.encode_utf16().count() as u32,
+                insert: "Unsaved.\n".into(),
+            }]],
+        )
+        .unwrap();
+
+    let conflict = invoke_patch(&vault_path, &data_dir, &revision.hash, "after", None);
+
+    assert_eq!(
+        conflict.status.code(),
+        Some(2),
+        "a dirty open note must exit as a revision conflict; stderr: {}",
+        String::from_utf8_lossy(&conflict.stderr)
+    );
+    assert!(String::from_utf8_lossy(&conflict.stderr).contains("conflict"));
+    assert_eq!(fs::read_to_string(&note_path).unwrap(), source);
+
+    desktop.live_close("desktop:Alpha.md");
+    let after_close = invoke_patch(&vault_path, &data_dir, &revision.hash, "after", None);
+    assert_eq!(
+        after_close.status.code(),
+        Some(0),
+        "closing the note must release its lock; stderr: {}",
+        String::from_utf8_lossy(&after_close.stderr)
+    );
+    assert!(
+        fs::read_to_string(&note_path)
+            .unwrap()
+            .contains("parent: after")
+    );
 }
 
 #[test]
