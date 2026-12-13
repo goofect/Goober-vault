@@ -2318,12 +2318,19 @@ pub fn resolve_effective_properties(
         let mut merged: Option<Value> = None;
         let mut blocked = false;
         let mut cleared = false;
+        let combining = matches!(strategy, "union" | "intersect" | "min" | "max");
+        let mut skipped: Option<(&ExtractedProperty, u32)> = None;
         for (scope, depth) in &scopes {
             let found = scope_candidates(scope);
             if found.is_empty() {
                 continue;
             }
             if found.len() > 1 || found.iter().any(|p| p.conflicted) {
+                // A conflicted scope contributes nothing to a combining mode (D103).
+                if combining {
+                    skipped.get_or_insert((found[0], *depth));
+                    continue;
+                }
                 chosen = Some((found[0], *depth, true));
                 blocked = true;
                 break;
@@ -2391,6 +2398,8 @@ pub fn resolve_effective_properties(
                 }
             }
         }
+        // With nothing left to combine, the conflict still keeps a default from filling in.
+        let chosen = chosen.or_else(|| skipped.map(|(property, depth)| (property, depth, true)));
         let Some((property, depth, conflicted)) = chosen else {
             if let Some(field) = field
                 && let Some(default) = &field.default
@@ -2433,6 +2442,15 @@ pub fn resolve_effective_properties(
                 } else {
                     "Property is conflicted.".into()
                 },
+                block_id: property.block_id.clone(),
+                span: property.value_span.clone(),
+                source: None,
+                severity: None,
+            }]
+        } else if let Some((property, _)) = skipped {
+            vec![MetadataDiagnostic {
+                code: "property_conflict".into(),
+                message: "A conflicted scope was left out of the combined value.".into(),
                 block_id: property.block_id.clone(),
                 span: property.value_span.clone(),
                 source: None,
@@ -6448,6 +6466,40 @@ mod tests {
         let effective =
             resolve_effective_properties(Some("child"), &parents, &parent_unset, &schema);
         assert_eq!(effective[0].value, Some(serde_json::json!(["child"])));
+    }
+
+    #[test]
+    fn combining_modes_skip_a_conflicted_scope() {
+        let parents = HashMap::from([("child".to_string(), None)]);
+        let schema = schema_with_field(
+            "field",
+            serde_json::json!({"type":"array","default":["seed"],"x-notes":{"merge":"union"}}),
+        );
+        let duplicate = |item: &str| ExtractedProperty {
+            conflicted: true,
+            ..extracted(
+                Some("child"),
+                "field",
+                serde_json::json!([item]),
+                PropertyType::List,
+            )
+        };
+        let mut properties = vec![duplicate("a"), duplicate("b")];
+
+        let alone = resolve_effective_properties(Some("child"), &parents, &properties, &schema);
+        assert_eq!(alone[0].value, None, "no default behind a conflict");
+        assert!(alone[0].conflicted);
+
+        properties.push(extracted(
+            None,
+            "field",
+            serde_json::json!(["root"]),
+            PropertyType::List,
+        ));
+        let effective = resolve_effective_properties(Some("child"), &parents, &properties, &schema);
+        assert_eq!(effective[0].value, Some(serde_json::json!(["root"])));
+        assert!(!effective[0].conflicted);
+        assert_eq!(effective[0].diagnostics[0].code, "property_conflict");
     }
 
     #[test]
