@@ -11064,7 +11064,11 @@ mod tests {
             ("Evicted.md", "evicted\n"),
         ]);
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(dir.path().join("Evicted.md"), fs::Permissions::from_mode(0o000)).unwrap();
+        fs::set_permissions(
+            dir.path().join("Evicted.md"),
+            fs::Permissions::from_mode(0o000),
+        )
+        .unwrap();
         let vault = Vault::open(dir.path()).unwrap();
         let page = audit_query(&dir, &vault, &["ready"]);
         let cell = &audit_row(&page, "Alpha.md").formulas["ready"];
