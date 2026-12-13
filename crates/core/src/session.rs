@@ -2606,6 +2606,12 @@ impl VaultSession {
             .map(|identity| identity.id))
     }
 
+    /// The IDs of the schemas the indexed note matches, in matching order (D10).
+    pub fn note_schema_ids(&self, path: &str) -> Result<Vec<String>> {
+        let _published = self.shared.published.read().unwrap();
+        self.shared.reader.lock().unwrap().note_schema_ids(path)
+    }
+
     /// Resolves a pinned layout note ID to its current indexed path without minting or
     /// repairing an identity. Missing paths remain unavailable until the person relinks.
     pub fn note_identity_path(&self, note_id: &str) -> Result<Option<String>> {
@@ -6478,6 +6484,7 @@ mod tests {
                 break;
             }
         }
+        assert_eq!(session.note_schema_ids("A.md").unwrap(), ["fixture_schema"]);
         let inspector = session
             .property_inspector("A.md", None, None, "2026-12-07")
             .unwrap();

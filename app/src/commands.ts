@@ -4,6 +4,7 @@ import { lastRename, newFolder, newNote, selected, setRenaming, trash, undoRenam
 import { backupWorkspace, exportObsidian, importVault, restoreDrafts } from "./features/catalog";
 import { toggleSidebar } from "./features/sidebar/Sidebar";
 import { openCommandPalette } from "./features/commands/paletteState";
+import { editorSessionFor } from "./features/editor/registry";
 import { pickAndOpenFolder, setState, state } from "./state/vault";
 import { notifyAppearanceChanged } from "./state/appearance";
 import { errorText, host, type ZoomChange } from "./host";
@@ -180,26 +181,28 @@ function matches(chord: string, e: KeyboardEvent): boolean {
 
 function focusContextFor(event: KeyboardEvent): KeymapFocusContext {
   const target = event.target instanceof Element ? event.target : document.activeElement;
-  if (!(target instanceof HTMLElement)) return { has_active_note: state.current !== null };
-
-  const editor = EditorView.findFromDOM(target);
-  const viewPanel = target.closest<HTMLElement>("[data-view-kind]");
-  const declaredPanel = target.closest<HTMLElement>("[data-panel-kind]");
-  const panel = viewPanel?.dataset.viewKind
-    ?? declaredPanel?.dataset.panelKind
-    ?? (editor ? "editor" : undefined);
-  const editorStatus = editor?.dom.closest(".editor")?.querySelector<HTMLElement>(".editor-status")?.dataset.state;
-  const schema = target.closest<HTMLElement>("[data-schema-id]")?.dataset.schemaId;
+  const element = target instanceof HTMLElement ? target : null;
+  // A pane that shows one note marks it; anywhere else the focused note is the open one.
+  const note = element?.closest<HTMLElement>("[data-note-path]")?.dataset.notePath ?? state.current;
+  const status = note && state.vaultKey ? editorSessionFor(state.vaultKey, note)?.status().kind : undefined;
   const context: KeymapFocusContext = {
-    has_active_note: state.current !== null,
-    is_dirty: ["dirty", "saving", "conflict", "error"].includes(editorStatus ?? ""),
+    has_active_note: note !== null,
+    is_dirty: ["dirty", "saving", "conflict", "error"].includes(status ?? ""),
   };
+  const schema = [...document.querySelectorAll<HTMLElement>("[data-schema-id]")]
+    .find((pane) => pane.dataset.notePath === note)?.dataset.schemaId;
+  if (schema) context.schema = schema;
+  if (!element) return context;
+
+  const editor = EditorView.findFromDOM(element);
+  const panel = element.closest<HTMLElement>("[data-view-kind]")?.dataset.viewKind
+    ?? element.closest<HTMLElement>("[data-panel-kind]")?.dataset.panelKind
+    ?? (editor ? "editor" : undefined);
   if (panel) context.panel = panel;
   if (editor) {
     context.editor_mode = "live_preview";
     context.has_selection = !editor.state.selection.main.empty;
   }
-  if (schema) context.schema = schema;
   return context;
 }
 
