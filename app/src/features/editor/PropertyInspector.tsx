@@ -240,7 +240,11 @@ function NoteLinkPicker(props: NoteLinkPickerProps) {
                 onClick={() => choose(suggestion)}
               >
                 <span>{suggestion.alias ?? suggestion.title}</span>
-                <span class="property-inspector-muted">{suggestion.path}</span>
+                {suggestion.alias
+                  ? <span class="property-inspector-muted">{suggestion.title}</span>
+                  : suggestion.path.includes("/")
+                    ? <span class="property-inspector-muted">{suggestion.path.slice(0, suggestion.path.lastIndexOf("/"))}</span>
+                    : null}
               </button>
             </li>
           )}</For>
@@ -724,8 +728,9 @@ export function PropertyInspector(props: Props) {
         const entity = targetId(target) ?? props.path;
         const state = await host.appProperty(entity, field.key);
         if (state.conflicted) throw new Error("Resolve the competing app values before editing this field.");
-        if (current?.origin === "default" && state.present) {
-          throw new Error("The app value changed while this default was open. Review it and try again.");
+        if (state.present && (!current || current.origin === "default")) {
+          const source = current?.origin === "default" ? "default" : "empty slot";
+          throw new Error(`The app value changed while this ${source} was open. Review it and try again.`);
         }
         const written = await host.setAppProperty(entity, field.key, next, state.heads);
         recordApp(entity, [{ key: field.key, before: state, value: next, written }]);

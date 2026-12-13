@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { render } from "solid-js/web";
+import { CompletionContext } from "@codemirror/autocomplete";
+import { EditorState } from "@codemirror/state";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { linkSource } from "./completion";
 
 const host = vi.hoisted(() => ({
   propertyInspector: vi.fn(),
@@ -78,6 +81,17 @@ async function mount() {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+function completionLabels(notes: { path: string; title: string; alias: string | null }[]) {
+  const state = EditorState.create({ doc: "[[" });
+  return linkSource({ notes: async () => notes, anchors: async () => null, tags: async () => [] })(
+    new CompletionContext(state, 2, false),
+  ).then((result) => result?.options.map(({ label, detail }) => [label, ...(detail ? [detail] : [])]));
+}
+
+function renderedLabels(options: HTMLButtonElement[]) {
+  return options.map((option) => [...option.querySelectorAll("span")].map((span) => span.textContent ?? ""));
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   host.propertyInspector.mockResolvedValue(snapshot);
@@ -152,16 +166,17 @@ describe("PropertyInspector empty slots", () => {
     );
   });
 
-  it("opens a range-filtered link picker and writes the choice through the revision-checked patch", async () => {
+  it("opens a range-filtered link picker with [[ completion labels and writes through the revision-checked patch", async () => {
     host.propertyInspector.mockResolvedValue({
       ...snapshot,
       properties: [],
       fields: [ownerLinkField()],
     });
-    host.linkSuggestForProperty.mockResolvedValue([
+    const suggestions = [
       { path: "topic/Alpha.md", title: "Alpha", alias: "Alpha alias" },
       { path: "topic/Bravo.md", title: "Bravo", alias: null },
-    ]);
+    ];
+    host.linkSuggestForProperty.mockResolvedValue(suggestions);
     await mount();
 
     const picker = root.querySelector<HTMLInputElement>('[aria-label="owner"][role="combobox"]')!;
@@ -172,8 +187,7 @@ describe("PropertyInspector empty slots", () => {
     const options = [...root.querySelectorAll<HTMLButtonElement>('[role="option"]')];
     expect(options).toHaveLength(2);
     expect(options[0].tabIndex).toBe(-1);
-    expect(options[0].textContent).toContain("Alpha alias");
-    expect(options[0].textContent).toContain("topic/Alpha.md");
+    expect(renderedLabels(options)).toEqual(await completionLabels(suggestions));
     picker.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
     expect(document.activeElement).toBe(options[0]);
     options[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
@@ -261,7 +275,7 @@ describe("PropertyInspector empty slots", () => {
     );
   });
 
-  it("keeps empty-slot labels in completion order instead of field-policy order", async () => {
+  it("keeps empty-slot ranking and labels in [[ completion order", async () => {
     host.propertyInspector.mockResolvedValue({
       ...snapshot,
       properties: [],
@@ -282,8 +296,7 @@ describe("PropertyInspector empty slots", () => {
     expect(host.linkSuggestForProperty).toHaveBeenCalledWith("item.md", "owner", "", 12);
     expect(host.linkSuggestForNote).not.toHaveBeenCalled();
     const options = [...root.querySelectorAll<HTMLButtonElement>('[role="option"]')];
-    expect(options.map((option) => [...option.querySelectorAll("span")].map((span) => span.textContent)))
-      .toEqual([["Alpha", "A/Alpha.md"], ["Alpha", "M/Alpha.md"]]);
+    expect(renderedLabels(options)).toEqual(await completionLabels(completionOrder));
     options[0].click();
     await new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -383,6 +396,37 @@ describe("PropertyInspector empty slots", () => {
     expect(host.setAppProperty).not.toHaveBeenCalled();
     expect(root.querySelector(".property-inspector-message")?.textContent)
       .toContain("app value changed while this default was open");
+  });
+
+  it("does not overwrite an app value written after an empty link slot was displayed", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      properties: [],
+      fields: [ownerLinkField("app")],
+    });
+    host.appProperty.mockResolvedValue({
+      present: true,
+      value: "[[Bravo]]",
+      heads: ["head-new"],
+      conflicted: false,
+    });
+    host.linkSuggestForProperty.mockResolvedValue([{
+      path: "topic/Alpha.md",
+      title: "Alpha",
+      alias: null,
+    }]);
+    await mount();
+
+    const picker = root.querySelector<HTMLInputElement>('[aria-label="owner"][role="combobox"]')!;
+    picker.focus();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    root.querySelector<HTMLButtonElement>('[role="option"]')!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(host.appProperty).toHaveBeenCalledWith("entry", "owner");
+    expect(host.setAppProperty).not.toHaveBeenCalled();
+    expect(root.querySelector(".property-inspector-message")?.textContent)
+      .toContain("app value changed while this empty slot was open");
   });
 
   it("offers Set value for an explicit null default", async () => {
