@@ -17,4 +17,5 @@ Rules for this run:
   - after an indexing change, `cargo test -p notes-core --test budgets` slower than on main.
 - Do not commit, stage or stash: your sandbox cannot write to git. Leave your finished changes in the working tree and the harness commits them as one commit named after the slice. Leave no scratch or untracked files, because everything left in the worktree goes into that commit.
 - Do not push, open pull requests, or edit docs/implementation-roadmap.md. The harness does that.
+- When you are given reviewers' findings, fix only the items they list as Blocking. Their Notes are for the conductor: do not act on them.
 - Final message: what you built, the tests you added, and anything you could not do.
