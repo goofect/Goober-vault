@@ -931,7 +931,6 @@ fn read_catalog(root: &Path) -> Result<CatalogRead> {
                         bytes.len() as u64,
                         &device_id,
                         &mut expected,
-                        &mut lamport,
                         &mut vector_clock,
                         &mut events,
                         &mut tail_events,
@@ -983,7 +982,6 @@ fn read_catalog(root: &Path) -> Result<CatalogRead> {
                             raw_line.len() as u64,
                             &device_id,
                             &mut expected,
-                            &mut lamport,
                             &mut vector_clock,
                             &mut events,
                             &mut tail_events,
@@ -1021,6 +1019,17 @@ fn read_catalog(root: &Path) -> Result<CatalogRead> {
         events.retain(|event| !after_retirement(event));
         tail_events.retain(|event| !after_retirement(event));
     }
+    // The clock and Lamport time count only applied events, so that no checkpoint made
+    // here covers, and lets pruning delete, what a retired device never published.
+    for (device, cutoff) in &cutoffs {
+        if let Some(sequence) = vector_clock.get_mut(device) {
+            *sequence = (*sequence).min(*cutoff);
+        }
+    }
+    let lamport = events
+        .iter()
+        .map(|event| event.lamport)
+        .fold(lamport, u64::max);
     let ambiguous_fingerprints = ambiguous_identity_keys(&events).into_iter().collect();
     Ok(CatalogRead {
         events,
@@ -1054,7 +1063,6 @@ fn record_catalog_tail_event(
     encoded_size: u64,
     device_id: &str,
     expected: &mut u64,
-    lamport: &mut u64,
     vector_clock: &mut BTreeMap<String, u64>,
     events: &mut Vec<CatalogEvent>,
     tail_events: &mut Vec<CatalogEvent>,
@@ -1064,7 +1072,6 @@ fn record_catalog_tail_event(
     stats.0 += 1;
     stats.1 += encoded_size;
     tail_events.push(event.clone());
-    *lamport = (*lamport).max(event.lamport);
     events.push(event.clone());
     vector_clock.insert(device_id.to_string(), event.sequence);
     *expected = expected.saturating_add(1);
@@ -2165,6 +2172,8 @@ impl Catalog {
         if registered.is_empty() {
             return Ok(());
         }
+        // Another device may have checkpointed before it saw a retirement.
+        let cutoffs = retirement_cutoffs(&events);
         let checkpoints = self.checkpoints.lock().unwrap().clone();
         for (hash, checkpoint) in checkpoints {
             let acknowledged_by_all = registered
@@ -2197,7 +2206,7 @@ impl Catalog {
                     else {
                         continue;
                     };
-                    if sequence <= covered {
+                    if sequence <= covered.min(*cutoffs.get(&device_id).unwrap_or(&u64::MAX)) {
                         crate::write_token::issue_absent(&entry.path());
                         fs::remove_file(entry.path()).map_err(|e| io_error(&entry.path(), e))?;
                         removed = true;
@@ -4360,6 +4369,69 @@ mod tests {
             .unwrap();
         assert!(!event_path(vault.path(), &old, 5).exists());
         assert!(event_path(vault.path(), &new, 3).exists());
+    }
+
+    #[test]
+    fn a_checkpoint_never_covers_what_a_retired_device_wrote_after_retirement() {
+        let vault = tempfile::tempdir().unwrap();
+        let local_a = tempfile::tempdir().unwrap();
+        let local_b = tempfile::tempdir().unwrap();
+        let a = Catalog::open(vault.path(), &local_a.path().join("device.json")).unwrap();
+        let b = Catalog::open(vault.path(), &local_b.path().join("device.json")).unwrap();
+        let b_id = b.device_id();
+        b.set_app_property("note", "one", 1.into(), &[]).unwrap();
+        a.refresh().unwrap();
+        a.retire_device(&b_id, true).unwrap();
+        b.set_app_property("note", "two", 2.into(), &[]).unwrap();
+        drop(b);
+
+        // A is the only active device, so its own checkpoint is pruned at once.
+        a.checkpoint_now().unwrap();
+        assert!(!event_path(vault.path(), &b_id, 1).exists());
+        assert!(event_path(vault.path(), &b_id, 3).exists());
+        a.refresh().unwrap();
+        assert!(a.sync_state().incomplete_devices.is_empty());
+
+        let returned = Catalog::open(vault.path(), &local_b.path().join("device.json")).unwrap();
+        let reports = conflict_reports(local_b.path());
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].len(), 1);
+        assert_eq!(reports[0][0].payload["properties"][0]["key"], "two");
+        assert_eq!(returned.app_property("note", "two").value, None);
+    }
+
+    /// A device that has not seen the retirement yet checkpoints the retired device's later
+    /// events; the retiring device must neither cover nor delete them when it loads that.
+    #[test]
+    fn another_devices_checkpoint_does_not_make_post_retirement_events_prunable() {
+        let vault = tempfile::tempdir().unwrap();
+        let stale = tempfile::tempdir().unwrap();
+        let locals = [(); 3].map(|()| tempfile::tempdir().unwrap());
+        let [local_a, local_b, local_c] = &locals;
+        let a = Catalog::open(vault.path(), &local_a.path().join("device.json")).unwrap();
+        let b = Catalog::open(vault.path(), &local_b.path().join("device.json")).unwrap();
+        let c = Catalog::open(vault.path(), &local_c.path().join("device.json")).unwrap();
+        let b_id = b.device_id();
+        b.set_app_property("note", "one", 1.into(), &[]).unwrap();
+        c.set_app_property("note", "c", 1.into(), &[]).unwrap();
+        a.refresh().unwrap();
+        // C's copy of the vault does not receive the retirement.
+        copy_tree(vault.path(), stale.path());
+        a.retire_device(&b_id, true).unwrap();
+        b.set_app_property("note", "two", 2.into(), &[]).unwrap();
+        drop((b, c));
+
+        let b_dir = Path::new(CATALOG_DIR).join(&b_id);
+        copy_tree(&vault.path().join(&b_dir), &stale.path().join(&b_dir));
+        let c = Catalog::open(stale.path(), &local_c.path().join("device.json")).unwrap();
+        let hash = c.checkpoint_now().unwrap();
+        let c_dir = Path::new(CATALOG_DIR).join(c.device_id());
+        copy_tree(&stale.path().join(&c_dir), &vault.path().join(&c_dir));
+
+        a.refresh().unwrap();
+        a.acknowledge_checkpoint(&hash).unwrap();
+        a.checkpoint_now().unwrap();
+        assert!(event_path(vault.path(), &b_id, 3).exists());
     }
 
     #[test]
