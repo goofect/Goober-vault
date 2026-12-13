@@ -3961,8 +3961,10 @@ impl VaultSession {
         if request.key.trim().is_empty() {
             return Err(Error::UnsafePatch("property key cannot be empty".into()));
         }
-        if request.source_path == request.destination_path
-            && request.source_target == request.destination_target
+        if request.source_path != request.destination_path {
+            return Err(Error::CrossNoteMove);
+        }
+        if request.source_target == request.destination_target
             && request.source_storage == request.destination_storage
         {
             return Err(Error::UnsafePatch(
@@ -4014,6 +4016,25 @@ impl VaultSession {
         {
             (path, journal, true)
         } else {
+            {
+                // A block ID that lives in another note is a cross-note move too.
+                let reader = self.shared.reader.lock().unwrap();
+                for target in [&request.source_target, &request.destination_target] {
+                    let PropertyTarget::Block(id) = target else {
+                        continue;
+                    };
+                    let id = self.shared.catalog.resolve_identity(id)?;
+                    if reader.contains_block_id(&id)?
+                        && !reader
+                            .blocks(&request.source_path)?
+                            .blocks
+                            .iter()
+                            .any(|indexed| indexed.block.block_id == id)
+                    {
+                        return Err(Error::CrossNoteMove);
+                    }
+                }
+            }
             let vault = self.vault();
             let source_file = vault.read_note(&request.source_path)?;
             if source_file.revision.hash != request.source_revision.hash {
@@ -5348,16 +5369,13 @@ mod tests {
     }
 
     #[test]
-    fn general_property_move_changes_note_scope_and_storage_safely() {
+    fn property_move_to_another_note_is_rejected_without_writing() {
         let dir = tempfile::tempdir().unwrap();
-        fs::write(
-            dir.path().join("Alpha.md"),
-            "---\nstatus: ready\n---\nEntry.\n",
-        )
-        .unwrap();
-        fs::write(dir.path().join("Bravo.md"), "Entry.\n").unwrap();
+        let alpha = "---\nstatus: ready\n---\nEntry.\n";
+        fs::write(dir.path().join("Alpha.md"), alpha).unwrap();
+        fs::write(dir.path().join("Bravo.md"), "Other.\n").unwrap();
         let (_index_dir, session, _events) = open(&dir);
-        let destination_block = session
+        let other_block = session
             .shared
             .reader
             .lock()
@@ -5368,16 +5386,84 @@ mod tests {
             .block
             .block_id
             .clone();
+        let base = session.vault().read_note("Alpha.md").unwrap().revision;
+        let request = crate::metadata::PropertyMoveRequest {
+            source_path: "Alpha.md".into(),
+            source_revision: base.clone(),
+            source_target: PropertyTarget::File,
+            source_storage: crate::metadata::PropertyStorage::Markdown,
+            source_app_revision: None,
+            destination_path: "Bravo.md".into(),
+            destination_revision: session.vault().read_note("Bravo.md").unwrap().revision,
+            destination_target: PropertyTarget::File,
+            destination_storage: crate::metadata::PropertyStorage::Markdown,
+            destination_app_revision: None,
+            key: "status".into(),
+        };
+        // The same move, naming the other note's block while claiming to stay in Alpha.
+        let smuggled = crate::metadata::PropertyMoveRequest {
+            destination_path: "Alpha.md".into(),
+            destination_revision: base,
+            destination_target: PropertyTarget::Block(other_block.clone()),
+            destination_storage: crate::metadata::PropertyStorage::App,
+            destination_app_revision: Some(Vec::new()),
+            ..request.clone()
+        };
+        for request in [request, smuggled] {
+            assert_eq!(
+                session.move_property_value(request).unwrap_err().code(),
+                "cross_note_move"
+            );
+        }
+        assert_eq!(
+            fs::read_to_string(dir.path().join("Alpha.md")).unwrap(),
+            alpha
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("Bravo.md")).unwrap(),
+            "Other.\n"
+        );
+        assert_eq!(
+            session.app_property(&other_block, "status").unwrap().value,
+            None
+        );
+        assert!(
+            property_move_journals(&session.shared.journal_dir)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn general_property_move_changes_note_scope_and_storage_safely() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("Alpha.md"),
+            "---\nstatus: ready\n---\nEntry.\n",
+        )
+        .unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let destination_block = session
+            .shared
+            .reader
+            .lock()
+            .unwrap()
+            .blocks("Alpha.md")
+            .unwrap()
+            .blocks[0]
+            .block
+            .block_id
+            .clone();
         let destination_text = session
             .vault()
-            .read_note("Bravo.md")
+            .read_note("Alpha.md")
             .unwrap()
             .text()
             .unwrap()
             .to_string();
         let destination_analysis = crate::markdown::analyze(&destination_text);
         let destination_fingerprints = crate::metadata::block_fingerprints(
-            "Bravo.md",
+            "Alpha.md",
             &destination_text,
             &destination_analysis,
         );
@@ -5395,8 +5481,8 @@ mod tests {
             source_target: PropertyTarget::File,
             source_storage: crate::metadata::PropertyStorage::Markdown,
             source_app_revision: None,
-            destination_path: "Bravo.md".into(),
-            destination_revision: session.vault().read_note("Bravo.md").unwrap().revision,
+            destination_path: "Alpha.md".into(),
+            destination_revision: session.vault().read_note("Alpha.md").unwrap().revision,
             destination_target: PropertyTarget::Block(destination_block.clone()),
             destination_storage: crate::metadata::PropertyStorage::Markdown,
             destination_app_revision: None,
@@ -5406,7 +5492,7 @@ mod tests {
             crate::metadata::preview_property_patch_text(
                 &session.vault(),
                 &session.shared.catalog,
-                "Bravo.md",
+                "Alpha.md",
                 &request.destination_revision,
                 request.destination_target.clone(),
                 "status",
@@ -5443,24 +5529,13 @@ mod tests {
         assert_eq!(
             indexed_property_value(
                 &session.shared,
-                "Bravo.md",
+                "Alpha.md",
                 &PropertyTarget::Block(destination_block),
                 "status",
                 crate::metadata::PropertyStorage::Markdown,
             )
             .unwrap(),
             Some(Value::String("ready".into()))
-        );
-        assert_eq!(
-            indexed_property_value(
-                &session.shared,
-                "Bravo.md",
-                &PropertyTarget::File,
-                "status",
-                crate::metadata::PropertyStorage::Markdown,
-            )
-            .unwrap(),
-            None
         );
     }
 
@@ -5527,41 +5602,40 @@ mod tests {
     #[test]
     fn property_move_rejects_an_occupied_destination_without_writing() {
         let dir = tempfile::tempdir().unwrap();
-        fs::write(
-            dir.path().join("Alpha.md"),
-            "---\nstatus: ready\n---\nEntry.\n",
-        )
-        .unwrap();
-        fs::write(
-            dir.path().join("Bravo.md"),
-            "---\nstatus: waiting\n---\nEntry.\n",
-        )
-        .unwrap();
+        let original = "---\nstatus: ready\n---\nEntry.\nstatus:: waiting\n";
+        fs::write(dir.path().join("Alpha.md"), original).unwrap();
         let (_index_dir, session, _events) = open(&dir);
-        let source = session.vault().read_note("Alpha.md").unwrap();
-        let destination = session.vault().read_note("Bravo.md").unwrap();
+        let block_id = session
+            .shared
+            .reader
+            .lock()
+            .unwrap()
+            .blocks("Alpha.md")
+            .unwrap()
+            .blocks[0]
+            .block
+            .block_id
+            .clone();
+        let base = session.vault().read_note("Alpha.md").unwrap().revision;
         let request = crate::metadata::PropertyMoveRequest {
             source_path: "Alpha.md".into(),
-            source_revision: source.revision,
+            source_revision: base.clone(),
             source_target: PropertyTarget::File,
             source_storage: crate::metadata::PropertyStorage::Markdown,
             source_app_revision: None,
-            destination_path: "Bravo.md".into(),
-            destination_revision: destination.revision,
-            destination_target: PropertyTarget::File,
+            destination_path: "Alpha.md".into(),
+            destination_revision: base,
+            destination_target: PropertyTarget::Block(block_id),
             destination_storage: crate::metadata::PropertyStorage::Markdown,
             destination_app_revision: None,
             key: "status".into(),
         };
 
-        assert!(session.move_property_value(request).is_err());
+        let error = session.move_property_value(request).unwrap_err();
+        assert!(error.to_string().contains("already has a value"), "{error}");
         assert_eq!(
             fs::read_to_string(dir.path().join("Alpha.md")).unwrap(),
-            "---\nstatus: ready\n---\nEntry.\n"
-        );
-        assert_eq!(
-            fs::read_to_string(dir.path().join("Bravo.md")).unwrap(),
-            "---\nstatus: waiting\n---\nEntry.\n"
+            original
         );
         assert!(
             property_move_journals(&session.shared.journal_dir)
