@@ -189,6 +189,40 @@ describe("PropertyInspector empty slots", () => {
     );
   });
 
+  it("keeps empty-slot labels in completion order instead of field-policy order", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      properties: [],
+      fields: [ownerLinkField()],
+    });
+    const completionOrder = [
+      { path: "A/Alpha.md", title: "Alpha", alias: null },
+      { path: "M/Alpha.md", title: "Alpha", alias: null },
+    ];
+    host.linkSuggestForProperty.mockResolvedValue(completionOrder);
+    host.linkSuggestForNote.mockResolvedValue([...completionOrder].reverse());
+    await mount();
+
+    const picker = root.querySelector<HTMLInputElement>('[aria-label="owner"][role="combobox"]')!;
+    picker.focus();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(host.linkSuggestForProperty).toHaveBeenCalledWith("item.md", "owner", "", 12);
+    expect(host.linkSuggestForNote).not.toHaveBeenCalled();
+    const options = [...root.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+    expect(options.map((option) => [...option.querySelectorAll("span")].map((span) => span.textContent)))
+      .toEqual([["Alpha", "A/Alpha.md"], ["Alpha", "M/Alpha.md"]]);
+    options[0].click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(applyMarkdownPatch).toHaveBeenCalledWith(
+      target,
+      "owner",
+      { kind: "add", value: "[[A/Alpha]]" },
+      revision,
+    );
+  });
+
   it("writes a path when range filtering can hide a duplicate title", async () => {
     host.propertyInspector.mockResolvedValue({
       ...snapshot,

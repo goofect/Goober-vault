@@ -5464,29 +5464,42 @@ mod tests {
             "---\nfixture_class: current\nattribute_a: local\n---\n",
         )
         .unwrap();
+        fs::create_dir_all(dir.path().join("0")).unwrap();
         fs::create_dir_all(dir.path().join("A")).unwrap();
         fs::create_dir_all(dir.path().join("M")).unwrap();
         fs::write(
-            dir.path().join("A/Alpha.md"),
+            dir.path().join("0/Alpha.md"),
             "---\nfixture_class: other\nattribute_a: local\n---\n",
         )
         .unwrap();
         fs::write(
-            dir.path().join("M/Alpha.md"),
+            dir.path().join("A/Alpha.md"),
             "---\nfixture_class: target\nattribute_a: different\n---\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("M/Alpha.md"),
+            "---\nfixture_class: target\nattribute_a: local\n---\n",
         )
         .unwrap();
         let (_index, session, _events) = open(&dir);
 
         let suggestions = session
-            .suggest_links_for_property("Current.md", "link_field", "alpha", 1)
+            .suggest_links_for_property("Current.md", "link_field", "alpha", 2)
             .unwrap();
         assert_eq!(
             suggestions
                 .iter()
                 .map(|suggestion| suggestion.path.as_str())
                 .collect::<Vec<_>>(),
-            ["M/Alpha.md"]
+            ["A/Alpha.md", "M/Alpha.md"]
+        );
+        assert_eq!(
+            session
+                .suggest_links_for_property("Current.md", "link_field", "alpha", 1)
+                .unwrap()[0]
+                .path,
+            "A/Alpha.md"
         );
     }
 
