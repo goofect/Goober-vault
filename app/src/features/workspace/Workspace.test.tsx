@@ -340,6 +340,27 @@ describe("fallback workspace", () => {
     expect(fileWidth).toBe(296);
   });
 
+  it("cannot close a fallback panel, by button or by key", () => {
+    mount(1000, 600);
+    const main = root.querySelector<HTMLElement>(".workspace-main")!;
+    expect(main.hasAttribute("data-fallback")).toBe(true); // workspace.css hides the close button
+    const tab = document.createElement("div");
+    tab.className = "dv-tab";
+    main.append(tab);
+    const seen = vi.fn();
+    tab.addEventListener("keydown", seen);
+    const press = (key: string) => tab.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+
+    press("Delete");
+    press("Backspace");
+    expect(seen).not.toHaveBeenCalled();
+    press("ArrowRight");
+    expect(seen).toHaveBeenCalledOnce();
+
+    setState("activeLayoutId", "alpha");
+    expect(main.hasAttribute("data-fallback")).toBe(false);
+  });
+
   it("renders the existing file tree and note view in their fallback panels", async () => {
     mount(1000, 600);
     const createComponent = dock.componentFactory as (input: { name: string }) => { element: HTMLElement; init(options?: { params?: Record<string, unknown> }): void; dispose(): void };
