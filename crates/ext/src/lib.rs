@@ -1,0 +1,845 @@
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use notes_core::keymap::KeymapFile;
+use serde_json::{Map, Value, json};
+
+const MANIFEST_KEYS: &[&str] = &[
+    "manifest_version",
+    "id",
+    "name",
+    "version",
+    "module",
+    "capabilities",
+    "entrypoints",
+    "limits",
+];
+const ENTRYPOINT_KEYS: &[&str] = &[
+    "name", "kind", "title", "export", "category", "when", "accepts", "produces",
+];
+const LIMIT_KEYS: &[&str] = &["memory_mib", "fuel", "timeout_ms"];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtensionDiagnostic {
+    pub code: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtensionManifest {
+    pub manifest_version: u8,
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub module: String,
+    pub capabilities: Vec<Capability>,
+    pub entrypoints: Vec<Entrypoint>,
+    pub limits: Option<Limits>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Capability {
+    ReadNotes,
+    ReadIndex,
+    ProposePatches,
+    RegisterCommand,
+    RegisterImporter,
+    RegisterExporter,
+}
+
+impl Capability {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ReadNotes => "read_notes",
+            Self::ReadIndex => "read_index",
+            Self::ProposePatches => "propose_patches",
+            Self::RegisterCommand => "register_command",
+            Self::RegisterImporter => "register_importer",
+            Self::RegisterExporter => "register_exporter",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntrypointKind {
+    Command,
+    Importer,
+    Exporter,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entrypoint {
+    pub name: String,
+    pub kind: EntrypointKind,
+    pub title: String,
+    pub export: String,
+    pub category: Option<String>,
+    pub when: Option<String>,
+    pub accepts: Option<Vec<String>>,
+    pub produces: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Limits {
+    pub memory_mib: Option<u32>,
+    pub fuel: Option<u32>,
+    pub timeout_ms: Option<u32>,
+}
+
+struct RawManifest {
+    id: String,
+    name: String,
+    version: String,
+    module: String,
+    capabilities: Vec<String>,
+    entrypoints: Vec<RawEntrypoint>,
+    limits: Option<Limits>,
+}
+
+struct RawEntrypoint {
+    name: String,
+    kind: String,
+    title: String,
+    export: String,
+    category: Option<String>,
+    when: Option<String>,
+    accepts: Option<Vec<String>>,
+    produces: Option<String>,
+}
+
+/// Reads and validates one extension folder. No module code is loaded here.
+pub fn load_manifest(extension_dir: &Path) -> Result<ExtensionManifest, ExtensionDiagnostic> {
+    let manifest_path = extension_dir.join("manifest.json");
+    let metadata = fs::symlink_metadata(&manifest_path)
+        .map_err(|error| manifest_invalid(format!("Could not read manifest.json: {error}")))?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(manifest_invalid(
+            "manifest.json must be a regular file.".into(),
+        ));
+    }
+    let bytes = fs::read(&manifest_path)
+        .map_err(|error| manifest_invalid(format!("Could not read manifest.json: {error}")))?;
+    let value: Value = serde_json::from_slice(&bytes)
+        .map_err(|error| manifest_invalid(format!("Manifest JSON is invalid: {error}")))?;
+    let object = value
+        .as_object()
+        .ok_or_else(|| manifest_invalid("The manifest must be a JSON object.".into()))?;
+
+    if object.get("manifest_version").and_then(Value::as_u64) != Some(1) {
+        return Err(diagnostic(
+            "extension.manifest_version",
+            "manifest_version must be the integer 1.",
+        ));
+    }
+
+    let raw = parse_manifest_object(object)?;
+    let folder_name = extension_dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| manifest_invalid("The extension folder name is invalid.".into()))?;
+    if raw.id != folder_name {
+        return Err(diagnostic(
+            "extension.id_mismatch",
+            "The manifest id must match the extension folder name.",
+        ));
+    }
+    validate_module_path(extension_dir, &raw.module)?;
+
+    let capabilities = raw
+        .capabilities
+        .into_iter()
+        .map(|name| parse_capability(&name))
+        .collect::<Result<Vec<_>, _>>()?;
+    let entrypoints = raw
+        .entrypoints
+        .into_iter()
+        .map(parse_entrypoint_kind)
+        .collect::<Result<Vec<_>, _>>()?;
+
+    for entrypoint in &entrypoints {
+        let required = match entrypoint.kind {
+            EntrypointKind::Command => Capability::RegisterCommand,
+            EntrypointKind::Importer => Capability::RegisterImporter,
+            EntrypointKind::Exporter => Capability::RegisterExporter,
+        };
+        if !capabilities.contains(&required) {
+            return Err(diagnostic(
+                "extension.kind_without_capability",
+                format!(
+                    "Entrypoint '{}' requires the '{}' capability.",
+                    entrypoint.name,
+                    required.as_str()
+                ),
+            ));
+        }
+    }
+
+    Ok(ExtensionManifest {
+        manifest_version: 1,
+        id: raw.id,
+        name: raw.name,
+        version: raw.version,
+        module: raw.module,
+        capabilities,
+        entrypoints,
+        limits: raw.limits,
+    })
+}
+
+fn parse_manifest_object(object: &Map<String, Value>) -> Result<RawManifest, ExtensionDiagnostic> {
+    reject_unknown_keys(object, MANIFEST_KEYS, "manifest")?;
+
+    let id = required_string(object, "id")?;
+    if !matches_pattern(&id, Pattern::ExtensionId) {
+        return Err(manifest_invalid("id does not match the extension ID pattern.".into()));
+    }
+    let name = required_string(object, "name")?;
+    if !length_is_valid(&name, 1, 80) {
+        return Err(manifest_invalid("name must contain 1 to 80 characters.".into()));
+    }
+    let version = required_string(object, "version")?;
+    let module = required_string(object, "module")?;
+
+    let mut capabilities = Vec::new();
+    let mut seen_capabilities = HashSet::new();
+    for capability in required_array(object, "capabilities")? {
+        let capability = capability
+            .as_str()
+            .ok_or_else(|| manifest_invalid("capabilities entries must be strings.".into()))?;
+        if !seen_capabilities.insert(capability) {
+            return Err(manifest_invalid(
+                "capabilities entries must be unique.".into(),
+            ));
+        }
+        capabilities.push(capability.to_owned());
+    }
+
+    let mut entrypoints = Vec::new();
+    let mut seen_names = HashSet::new();
+    for value in required_array(object, "entrypoints")? {
+        let entrypoint = value
+            .as_object()
+            .ok_or_else(|| manifest_invalid("Each entrypoint must be an object.".into()))?;
+        reject_unknown_keys(entrypoint, ENTRYPOINT_KEYS, "entrypoint")?;
+
+        let name = required_string(entrypoint, "name")?;
+        if !matches_pattern(&name, Pattern::EntrypointName) {
+            return Err(manifest_invalid(
+                "An entrypoint name does not match the required pattern.".into(),
+            ));
+        }
+        if !seen_names.insert(name.clone()) {
+            return Err(manifest_invalid(
+                "Entrypoint names must be unique within an extension.".into(),
+            ));
+        }
+        let kind = required_string(entrypoint, "kind")?;
+        let title = required_string(entrypoint, "title")?;
+        if !length_is_valid(&title, 1, 80) {
+            return Err(manifest_invalid(
+                "An entrypoint title must contain 1 to 80 characters.".into(),
+            ));
+        }
+        let export = optional_string(entrypoint, "export")?.unwrap_or_else(|| name.clone());
+        let category = optional_string(entrypoint, "category")?;
+        let when = optional_string(entrypoint, "when")?;
+        let accepts = optional_extensions(entrypoint, "accepts")?;
+        let produces = optional_extension(entrypoint, "produces")?;
+
+        match kind.as_str() {
+            "command" if accepts.is_some() || produces.is_some() => {
+                return Err(manifest_invalid(
+                    "accepts and produces are only valid for importers and exporters.".into(),
+                ));
+            }
+            "command" if when.as_deref().is_some_and(|when| !valid_when_clause(when)) => {
+                return Err(manifest_invalid(
+                    "when must be a valid host when clause.".into(),
+                ));
+            }
+            "importer"
+                if category.is_some()
+                    || when.is_some()
+                    || produces.is_some()
+                    || accepts.is_none() =>
+            {
+                return Err(manifest_invalid(
+                    "An importer needs accepts and cannot use command or exporter fields.".into(),
+                ));
+            }
+            "exporter"
+                if category.is_some()
+                    || when.is_some()
+                    || accepts.is_some()
+                    || produces.is_none() =>
+            {
+                return Err(manifest_invalid(
+                    "An exporter needs produces and cannot use command or importer fields.".into(),
+                ));
+            }
+            _ => {}
+        }
+
+        entrypoints.push(RawEntrypoint {
+            name,
+            kind,
+            title,
+            export,
+            category,
+            when,
+            accepts,
+            produces,
+        });
+    }
+
+    let limits = object.get("limits").map(parse_limits).transpose()?;
+
+    Ok(RawManifest {
+        id,
+        name,
+        version,
+        module,
+        capabilities,
+        entrypoints,
+        limits,
+    })
+}
+
+fn parse_limits(value: &Value) -> Result<Limits, ExtensionDiagnostic> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| manifest_invalid("limits must be an object.".into()))?;
+    reject_unknown_keys(object, LIMIT_KEYS, "limits")?;
+    Ok(Limits {
+        memory_mib: optional_limit(object, "memory_mib", 32)?,
+        fuel: optional_limit(object, "fuel", 5_000_000)?,
+        timeout_ms: optional_limit(object, "timeout_ms", 250)?,
+    })
+}
+
+fn optional_limit(
+    object: &Map<String, Value>,
+    key: &str,
+    maximum: u32,
+) -> Result<Option<u32>, ExtensionDiagnostic> {
+    let Some(value) = object.get(key) else {
+        return Ok(None);
+    };
+    let value = value
+        .as_u64()
+        .filter(|value| (1..=u64::from(maximum)).contains(value))
+        .ok_or_else(|| manifest_invalid(format!("limits.{key} is outside its allowed range.")))?;
+    Ok(Some(value as u32))
+}
+
+fn parse_capability(name: &str) -> Result<Capability, ExtensionDiagnostic> {
+    match name {
+        "read_notes" => Ok(Capability::ReadNotes),
+        "read_index" => Ok(Capability::ReadIndex),
+        "propose_patches" => Ok(Capability::ProposePatches),
+        "register_command" => Ok(Capability::RegisterCommand),
+        "register_importer" => Ok(Capability::RegisterImporter),
+        "register_exporter" => Ok(Capability::RegisterExporter),
+        _ => Err(diagnostic(
+            "extension.unknown_capability",
+            format!("Unknown extension capability '{name}'."),
+        )),
+    }
+}
+
+fn parse_entrypoint_kind(
+    entrypoint: RawEntrypoint,
+) -> Result<Entrypoint, ExtensionDiagnostic> {
+    let kind = match entrypoint.kind.as_str() {
+        "command" => EntrypointKind::Command,
+        "importer" => EntrypointKind::Importer,
+        "exporter" => EntrypointKind::Exporter,
+        _ => {
+            return Err(diagnostic(
+                "extension.unsupported_kind",
+                format!("Entrypoint '{}' has unsupported kind '{}'.", entrypoint.name, entrypoint.kind),
+            ));
+        }
+    };
+    Ok(Entrypoint {
+        name: entrypoint.name,
+        kind,
+        title: entrypoint.title,
+        export: entrypoint.export,
+        category: entrypoint.category,
+        when: entrypoint.when,
+        accepts: entrypoint.accepts,
+        produces: entrypoint.produces,
+    })
+}
+
+fn validate_module_path(
+    extension_dir: &Path,
+    module: &str,
+) -> Result<(), ExtensionDiagnostic> {
+    let components = module_components(module).ok_or_else(bad_module_path)?;
+    let root_metadata = fs::symlink_metadata(extension_dir).map_err(|_| bad_module_path())?;
+    if root_metadata.file_type().is_symlink() || !root_metadata.is_dir() {
+        return Err(bad_module_path());
+    }
+
+    let mut path = PathBuf::from(extension_dir);
+    for (index, component) in components.iter().enumerate() {
+        path.push(component);
+        let metadata = fs::symlink_metadata(&path).map_err(|_| bad_module_path())?;
+        let last = index + 1 == components.len();
+        if metadata.file_type().is_symlink()
+            || if last {
+                !metadata.is_file()
+            } else {
+                !metadata.is_dir()
+            }
+        {
+            return Err(bad_module_path());
+        }
+    }
+    Ok(())
+}
+
+fn module_components(module: &str) -> Option<Vec<&str>> {
+    let bytes = module.as_bytes();
+    let drive_prefixed = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    if module.is_empty()
+        || Path::new(module).is_absolute()
+        || module.starts_with(['/', '\\'])
+        || drive_prefixed
+        || !module.ends_with(".wasm")
+    {
+        return None;
+    }
+    let parts = module.split(['/', '\\']).collect::<Vec<_>>();
+    if parts.contains(&"..") {
+        return None;
+    }
+    let components = parts
+        .into_iter()
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect::<Vec<_>>();
+    (!components.is_empty()).then_some(components)
+}
+
+fn required_array<'a>(
+    object: &'a Map<String, Value>,
+    key: &str,
+) -> Result<&'a [Value], ExtensionDiagnostic> {
+    object
+        .get(key)
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .ok_or_else(|| manifest_invalid(format!("{key} must be an array.")))
+}
+
+fn required_string(
+    object: &Map<String, Value>,
+    key: &str,
+) -> Result<String, ExtensionDiagnostic> {
+    object
+        .get(key)
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned)
+        .ok_or_else(|| manifest_invalid(format!("{key} is required and must be a string.")))
+}
+
+fn optional_string(
+    object: &Map<String, Value>,
+    key: &str,
+) -> Result<Option<String>, ExtensionDiagnostic> {
+    object
+        .get(key)
+        .map(|value| {
+            value
+                .as_str()
+                .map(ToOwned::to_owned)
+                .ok_or_else(|| manifest_invalid(format!("{key} must be a string.")))
+        })
+        .transpose()
+}
+
+fn optional_extensions(
+    object: &Map<String, Value>,
+    key: &str,
+) -> Result<Option<Vec<String>>, ExtensionDiagnostic> {
+    let Some(value) = object.get(key) else {
+        return Ok(None);
+    };
+    let values = value
+        .as_array()
+        .ok_or_else(|| manifest_invalid(format!("{key} must be an array of strings.")))?;
+    if values.is_empty() {
+        return Err(manifest_invalid(format!("{key} must contain at least one extension.")));
+    }
+    values
+        .iter()
+        .map(|value| {
+            let extension = value
+                .as_str()
+                .ok_or_else(|| manifest_invalid(format!("{key} entries must be strings.")))?;
+            if !is_file_extension(extension) {
+                return Err(manifest_invalid(format!(
+                    "{key} entries must be lowercase extensions without a dot."
+                )));
+            }
+            Ok(extension.to_owned())
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
+}
+
+fn optional_extension(
+    object: &Map<String, Value>,
+    key: &str,
+) -> Result<Option<String>, ExtensionDiagnostic> {
+    let Some(value) = object.get(key) else {
+        return Ok(None);
+    };
+    let extension = value
+        .as_str()
+        .ok_or_else(|| manifest_invalid(format!("{key} must be a string.")))?;
+    if !is_file_extension(extension) {
+        return Err(manifest_invalid(format!(
+            "{key} must be a lowercase extension without a dot."
+        )));
+    }
+    Ok(Some(extension.to_owned()))
+}
+
+fn is_file_extension(extension: &str) -> bool {
+    !extension.is_empty()
+        && !extension.contains(['.', '/', '\\'])
+        && extension.to_lowercase() == extension
+}
+
+fn valid_when_clause(source: &str) -> bool {
+    let payload = json!([{
+        "key": "Mod-x",
+        "command": "extension.when-check",
+        "when": source,
+    }]);
+    KeymapFile::parse(payload.to_string().as_bytes())
+        .diagnostics
+        .is_empty()
+}
+
+enum Pattern {
+    ExtensionId,
+    EntrypointName,
+}
+
+fn matches_pattern(value: &str, pattern: Pattern) -> bool {
+    let mut chars = value.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    let allowed_first = first.is_ascii_lowercase();
+    allowed_first
+        && chars.count() <= 47
+        && value.chars().skip(1).all(|character| match pattern {
+            Pattern::ExtensionId => {
+                character.is_ascii_lowercase()
+                    || character.is_ascii_digit()
+                    || character == '-'
+            }
+            Pattern::EntrypointName => {
+                character.is_ascii_lowercase()
+                    || character.is_ascii_digit()
+                    || character == '_'
+            }
+        })
+}
+
+fn length_is_valid(value: &str, minimum: usize, maximum: usize) -> bool {
+    let length = value.chars().count();
+    (minimum..=maximum).contains(&length)
+}
+
+fn reject_unknown_keys(
+    object: &Map<String, Value>,
+    allowed: &[&str],
+    context: &str,
+) -> Result<(), ExtensionDiagnostic> {
+    if let Some(key) = object.keys().find(|key| !allowed.contains(&key.as_str())) {
+        return Err(manifest_invalid(format!("Unknown {context} key '{key}'.")));
+    }
+    Ok(())
+}
+
+fn diagnostic(code: &str, message: impl Into<String>) -> ExtensionDiagnostic {
+    ExtensionDiagnostic {
+        code: code.to_owned(),
+        message: message.into(),
+    }
+}
+
+fn manifest_invalid(message: String) -> ExtensionDiagnostic {
+    diagnostic("extension.manifest_invalid", message)
+}
+
+fn bad_module_path() -> ExtensionDiagnostic {
+    diagnostic(
+        "extension.bad_module_path",
+        "module must be an existing relative .wasm file without parent traversal or symlinks.",
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    use serde::Deserialize;
+    use serde_json::Value;
+    use tempfile::tempdir;
+
+    use super::{ExtensionDiagnostic, Limits, load_manifest};
+    use serde_json::json;
+
+    #[derive(Deserialize)]
+    struct Fixture {
+        case: String,
+        expect: String,
+        note: String,
+    }
+
+    fn fixtures_dir() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/extensions")
+    }
+
+    fn catalog() -> Vec<Fixture> {
+        serde_json::from_slice(
+            &fs::read(fixtures_dir().join("catalog.json")).expect("read extension catalog"),
+        )
+        .expect("parse extension catalog")
+    }
+
+    fn manifest_only_cases() -> BTreeSet<&'static str> {
+        [
+            "minimal",
+            "all-kinds",
+            "version-2",
+            "not-an-object",
+            "unknown-key",
+            "bad-id-pattern",
+            "duplicate-entrypoint-name",
+            "limit-above-default",
+            "id-differs-from-folder",
+            "module-parent-path",
+            "module-absolute",
+            "module-not-wasm-name",
+            "unknown-capability",
+            "view-kind",
+            "command-without-capability",
+        ]
+        .into()
+    }
+
+    fn copy_case_to_temp(case: &str) -> (tempfile::TempDir, PathBuf) {
+        let temp = tempdir().expect("create temporary extension root");
+        let source = fixtures_dir().join(case).join("manifest.json");
+        let extension_dir = temp.path().join(case);
+        fs::create_dir_all(&extension_dir).expect("create temporary extension folder");
+        fs::copy(source, extension_dir.join("manifest.json")).expect("copy fixture manifest");
+
+        let manifest: Value = serde_json::from_slice(
+            &fs::read(extension_dir.join("manifest.json")).expect("read copied manifest"),
+        )
+        .unwrap_or(Value::Null);
+        if manifest.get("module").and_then(Value::as_str) == Some("module.wasm") {
+            fs::write(extension_dir.join("module.wasm"), []).expect("create module path");
+        }
+        (temp, extension_dir)
+    }
+
+    fn load_inline(
+        extension_dir: &Path,
+        manifest: &Value,
+    ) -> Result<super::ExtensionManifest, ExtensionDiagnostic> {
+        fs::write(
+            extension_dir.join("manifest.json"),
+            serde_json::to_vec(manifest).expect("serialize test manifest"),
+        )
+        .expect("write test manifest");
+        load_manifest(extension_dir)
+    }
+
+    #[test]
+    fn fixture_catalog_covers_manifest_cases_and_reports_the_expected_code() {
+        let catalog = catalog();
+        let catalog_cases = catalog
+            .iter()
+            .map(|fixture| fixture.case.as_str())
+            .collect::<BTreeSet<_>>();
+        assert!(manifest_only_cases().is_subset(&catalog_cases));
+
+        let fixture_dirs = fs::read_dir(fixtures_dir())
+            .expect("read extension fixtures")
+            .filter_map(Result::ok)
+            .filter_map(|entry| {
+                entry
+                    .file_type()
+                    .ok()
+                    .filter(|kind| kind.is_dir())
+                    .and_then(|_| entry.file_name().into_string().ok())
+            })
+            .collect::<BTreeSet<_>>();
+        let catalog_case_names = catalog
+            .iter()
+            .map(|fixture| fixture.case.clone())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(fixture_dirs, catalog_case_names, "catalog and case folders differ");
+
+        for fixture in catalog {
+            assert!(!fixture.note.trim().is_empty(), "{} has no note", fixture.case);
+            assert!(!fixture.note.contains('\n'), "{} note is not one line", fixture.case);
+            let (_temp, extension_dir) = copy_case_to_temp(&fixture.case);
+            match load_manifest(&extension_dir) {
+                Ok(_) => assert_eq!(fixture.expect, "ok", "{}: {}", fixture.case, fixture.note),
+                Err(diagnostic) => assert_eq!(
+                    diagnostic.code, fixture.expect,
+                    "{}: {} ({})",
+                    fixture.case, fixture.note, diagnostic.message
+                ),
+            }
+        }
+    }
+
+    #[test]
+    fn appendix_b_example_manifest_loads_clean() {
+        let (_temp, extension_dir) = copy_case_to_temp("example-ext");
+        let manifest = load_manifest(&extension_dir).expect("Appendix B extension manifest");
+        assert_eq!(manifest.id, "example-ext");
+        assert_eq!(manifest.entrypoints.len(), 2);
+        assert_eq!(manifest.limits.unwrap().timeout_ms, Some(100));
+    }
+
+    #[test]
+    fn a_missing_module_is_a_bad_module_path() {
+        let temp = tempdir().expect("create temporary extension root");
+        let extension_dir = temp.path().join("minimal");
+        fs::create_dir_all(&extension_dir).expect("create extension folder");
+        fs::write(
+            extension_dir.join("manifest.json"),
+            br#"{"manifest_version":1,"id":"minimal","name":"Item","version":"1","module":"module.wasm","capabilities":[],"entrypoints":[]}"#,
+        )
+        .expect("write manifest");
+
+        let diagnostic = load_manifest(&extension_dir).unwrap_err();
+        assert_eq!(diagnostic.code, "extension.bad_module_path");
+    }
+
+    #[test]
+    fn manifest_diagnostics_follow_the_declared_priority() {
+        let temp = tempdir().expect("create temporary extension root");
+        let extension_dir = temp.path().join("priority");
+        fs::create_dir_all(&extension_dir).expect("create extension folder");
+        let mut manifest = json!({
+            "manifest_version": 2,
+            "id": "other",
+            "name": "Item",
+            "version": "1",
+            "module": "../module.wasm",
+            "capabilities": ["not_known"],
+            "entrypoints": [{ "name": "run_item", "kind": "view", "title": "Run item" }],
+            "extra": true
+        });
+
+        assert_eq!(
+            load_inline(&extension_dir, &manifest).unwrap_err().code,
+            "extension.manifest_version"
+        );
+        manifest["manifest_version"] = json!(1);
+        assert_eq!(
+            load_inline(&extension_dir, &manifest).unwrap_err().code,
+            "extension.manifest_invalid"
+        );
+        manifest.as_object_mut().unwrap().remove("extra");
+        assert_eq!(
+            load_inline(&extension_dir, &manifest).unwrap_err().code,
+            "extension.id_mismatch"
+        );
+        manifest["id"] = json!("priority");
+        assert_eq!(
+            load_inline(&extension_dir, &manifest).unwrap_err().code,
+            "extension.bad_module_path"
+        );
+        manifest["module"] = json!("module.wasm");
+        fs::write(extension_dir.join("module.wasm"), []).expect("create module path");
+        assert_eq!(
+            load_inline(&extension_dir, &manifest).unwrap_err().code,
+            "extension.unknown_capability"
+        );
+        manifest["capabilities"] = json!([]);
+        assert_eq!(
+            load_inline(&extension_dir, &manifest).unwrap_err().code,
+            "extension.unsupported_kind"
+        );
+        manifest["entrypoints"][0]["kind"] = json!("command");
+        assert_eq!(
+            load_inline(&extension_dir, &manifest).unwrap_err().code,
+            "extension.kind_without_capability"
+        );
+    }
+
+    #[test]
+    fn manifest_limits_accept_both_inclusive_bounds() {
+        let temp = tempdir().expect("create temporary extension root");
+        for (id, values, expected) in [
+            (
+                "limits-min",
+                json!({ "memory_mib": 1, "fuel": 1, "timeout_ms": 1 }),
+                Limits {
+                    memory_mib: Some(1),
+                    fuel: Some(1),
+                    timeout_ms: Some(1),
+                },
+            ),
+            (
+                "limits-max",
+                json!({ "memory_mib": 32, "fuel": 5000000, "timeout_ms": 250 }),
+                Limits {
+                    memory_mib: Some(32),
+                    fuel: Some(5_000_000),
+                    timeout_ms: Some(250),
+                },
+            ),
+        ] {
+            let extension_dir = temp.path().join(id);
+            fs::create_dir_all(&extension_dir).expect("create extension folder");
+            fs::write(extension_dir.join("module.wasm"), []).expect("create module path");
+            let manifest = json!({
+                "manifest_version": 1,
+                "id": id,
+                "name": "Item",
+                "version": "1",
+                "module": "module.wasm",
+                "capabilities": [],
+                "entrypoints": [],
+                "limits": values
+            });
+            let parsed = load_inline(&extension_dir, &manifest).expect("limits within bounds");
+            assert_eq!(parsed.limits, Some(expected));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_module_is_a_bad_module_path() {
+        use std::os::unix::fs::symlink;
+
+        let temp = tempdir().expect("create temporary extension root");
+        let extension_dir = temp.path().join("minimal");
+        fs::create_dir_all(&extension_dir).expect("create extension folder");
+        fs::write(extension_dir.join("manifest.json"), br#"{"manifest_version":1,"id":"minimal","name":"Item","version":"1","module":"module.wasm","capabilities":[],"entrypoints":[]}"#).expect("write manifest");
+        fs::write(extension_dir.join("actual.wasm"), []).expect("create target module");
+        symlink("actual.wasm", extension_dir.join("module.wasm")).expect("symlink module");
+
+        let diagnostic = load_manifest(&extension_dir).unwrap_err();
+        assert_eq!(diagnostic.code, "extension.bad_module_path");
+    }
+}
