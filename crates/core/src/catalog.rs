@@ -568,18 +568,23 @@ fn ensure_vault_dir(root: &Path, relative: &Path) -> Result<PathBuf> {
     Ok(current)
 }
 
-fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    crate::write_token::issue_bytes(path, bytes);
-    let mut f = OpenOptions::new().write(true).create_new(true).open(path)?;
-    f.write_all(bytes)?;
-    f.sync_all()?;
-    #[cfg(unix)]
-    if let Some(parent) = path.parent() {
-        fs::File::open(parent)?.sync_all()?;
-    }
-    Ok(())
+#[cfg(test)]
+thread_local! {
+    /// Stops the next catalog write halfway, as a crash or a full disk would.
+    static TRUNCATE_NEXT_WRITE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+fn write_synced(file: &mut fs::File, bytes: &[u8]) -> io::Result<()> {
+    #[cfg(test)]
+    if TRUNCATE_NEXT_WRITE.replace(false) {
+        file.write_all(&bytes[..bytes.len() / 2])?;
+        return Err(io::Error::other("injected partial write"));
+    }
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+/// Creates `path` complete or not at all, and never replaces an existing file.
 fn write_new_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     crate::write_token::issue_bytes(path, bytes);
     let parent = path
@@ -592,19 +597,22 @@ fn write_new_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     ));
     let result = (|| {
         let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
+        write_synced(&mut file, bytes)?;
         // A hard link publishes the complete file atomically and refuses to replace a
         // simultaneous creator.
-        fs::hard_link(&tmp, path)?;
-        fs::remove_file(&tmp)?;
+        match fs::hard_link(&tmp, path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Err(error),
+            // A filesystem without hard links: check, then rename.
+            Err(_) if path.exists() => return Err(io::ErrorKind::AlreadyExists.into()),
+            Err(_) => fs::rename(&tmp, path)?,
+        }
         #[cfg(unix)]
         fs::File::open(parent)?.sync_all()?;
         Ok(())
     })();
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
+    // Already gone if it was renamed into place.
+    let _ = fs::remove_file(&tmp);
     result
 }
 
@@ -2108,16 +2116,8 @@ impl Catalog {
             ensure_vault_dir(&self.vault_root, &Path::new(CATALOG_DIR).join(&device_id))?;
         let path = directory.join(format!("checkpoint-{hash}.json"));
         let bytes = serde_json::to_vec(&checkpoint).map_err(|e| Error::Catalog(e.to_string()))?;
-        crate::write_token::issue_bytes(&path, &bytes);
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(mut file) => {
-                file.write_all(&bytes).map_err(|e| io_error(&path, e))?;
-                file.sync_all().map_err(|e| io_error(&path, e))?;
-                #[cfg(unix)]
-                fs::File::open(&directory)
-                    .and_then(|dir| dir.sync_all())
-                    .map_err(|e| io_error(&directory, e))?;
-            }
+        match write_new_atomic(&path, &bytes) {
+            Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 let existing = fs::read(&path).map_err(|e| io_error(&path, e))?;
                 if existing != bytes {
@@ -2340,7 +2340,7 @@ impl Catalog {
                 &Path::new(CATALOG_DIR).join(&state.device_id),
             )?;
             let path = dir.join(format!("{sequence:020}.json"));
-            write_new(&path, &bytes).map_err(|e| io_error(&path, e))?;
+            write_new_atomic(&path, &bytes).map_err(|e| io_error(&path, e))?;
         }
         state.last_sequence = sequence;
         if matches!(
@@ -2962,7 +2962,7 @@ impl Catalog {
         let dir = ensure_vault_dir(&self.vault_root, Path::new(".notes-app/schemas/.versions"))?;
         let path = dir.join(format!("{hash}.json"));
         if !path.exists() {
-            write_new(&path, bytes).map_err(|e| io_error(&path, e))?;
+            write_new_atomic(&path, bytes).map_err(|e| io_error(&path, e))?;
         } else {
             let existing = fs::read(&path).map_err(|e| io_error(&path, e))?;
             if blake3::hash(&existing).to_hex().as_str() != hash {
@@ -4113,6 +4113,25 @@ mod tests {
             assert_eq!(catalog.app_property("note", "k2"), third);
             assert_eq!(catalog.app_property("note", "k1"), first[0]);
         }
+    }
+
+    #[test]
+    fn an_interrupted_write_leaves_no_partial_file_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = open(&dir);
+        catalog
+            .set_app_property("note", "one", 1.into(), &[])
+            .unwrap();
+        let interrupted = |write: &dyn Fn(&Catalog) -> Result<()>| {
+            TRUNCATE_NEXT_WRITE.set(true);
+            assert!(write(&catalog).is_err());
+            catalog.refresh().unwrap();
+            assert!(catalog.sync_state().incomplete_devices.is_empty());
+            write(&catalog).unwrap();
+        };
+        interrupted(&|c| c.set_app_property("note", "two", 2.into(), &[]).map(drop));
+        interrupted(&|c| c.checkpoint_now().map(drop));
+        interrupted(&|c| c.store_schema_version("item", b"{}", &[]).map(drop));
     }
 
     #[test]
