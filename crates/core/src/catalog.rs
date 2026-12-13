@@ -2790,7 +2790,7 @@ impl Catalog {
         &self,
         entity: &str,
         key: &str,
-        value: Value,
+        value: Option<Value>,
         competing_heads: &[String],
     ) -> Result<AppPropertyState> {
         let _operation = self.operation.lock().unwrap();
@@ -2805,11 +2805,15 @@ impl Catalog {
                 "app-property conflict changed before resolution".into(),
             ));
         }
-        self.append(
-            "property.resolve",
-            entity,
-            serde_json::json!({"key":key,"value":value,"parents":expected,"resolves":expected}),
-        )?;
+        let mut payload = serde_json::json!({
+            "key": key,
+            "parents": expected,
+            "resolves": expected,
+        });
+        if let Some(value) = value {
+            payload["value"] = value;
+        }
+        self.append("property.resolve", entity, payload)?;
         Ok(self.app_property(entity, key))
     }
 
@@ -3790,6 +3794,36 @@ mod tests {
             catalog.app_property("note-a", "field_number").heads.len(),
             1
         );
+    }
+
+    #[test]
+    fn resolving_app_property_preserves_absence_and_explicit_null() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = open(&dir);
+        for (key, resolution, expected_present, expected_value) in [
+            ("absent", None, false, None),
+            ("null", Some(Value::Null), true, Some(Value::Null)),
+        ] {
+            for value in [Value::from("Alpha"), Value::from("Bravo")] {
+                catalog
+                    .append(
+                        "property.set",
+                        "note-a",
+                        serde_json::json!({
+                            "properties": [{ "key": key, "value": value, "parents": [] }]
+                        }),
+                    )
+                    .unwrap();
+            }
+            let conflicted = catalog.app_property("note-a", key);
+            assert!(conflicted.conflicted);
+            let resolved = catalog
+                .resolve_app_property("note-a", key, resolution, &conflicted.heads)
+                .unwrap();
+            assert!(!resolved.conflicted);
+            assert_eq!(resolved.present, expected_present);
+            assert_eq!(resolved.value, expected_value);
+        }
     }
 
     #[test]

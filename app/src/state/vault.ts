@@ -34,6 +34,8 @@ interface State {
   metrics: Metrics | null;
   /** Counts index updates, so views built from the index know to read it again. */
   indexVersion: number;
+  /** Changes whenever vault-wide diagnostics may have changed. */
+  problemsVersion: number;
   /** Changes when a note path may have changed, so entity-ID references can resolve again. */
   noteIdentityVersion: number;
   /** Current declared layout files, refreshed after watcher events. */
@@ -67,6 +69,7 @@ export const [state, setState] = createStore<State>({
   notice: null,
   metrics: null,
   indexVersion: 0,
+  problemsVersion: 0,
   noteIdentityVersion: 0,
   layoutRegistry: null,
   keymapFile: null,
@@ -288,7 +291,12 @@ export async function handleVaultEvent(event: VaultEvent) {
     return;
   }
   if (event.type === "diagnostics_changed") {
+    setState("problemsVersion", (version) => version + 1);
     await refreshVaultSnapshot();
+    return;
+  }
+  if (event.type === "schema_status_updated") {
+    setState("problemsVersion", (version) => version + 1);
     return;
   }
   if (event.type === "layouts_changed") {
@@ -315,7 +323,10 @@ export async function handleVaultEvent(event: VaultEvent) {
   }
   // The open note's own changes, renames and removal are the editor's to handle.
   if (event.type === "index_updated") {
-    setState("indexVersion", (v) => v + 1);
+    setState((current) => ({
+      indexVersion: current.indexVersion + 1,
+      problemsVersion: current.problemsVersion + 1,
+    }));
     await refreshVaultSnapshot();
     if (state.query.trim()) void runSearch(state.query);
   }

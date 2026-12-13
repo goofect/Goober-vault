@@ -42,13 +42,11 @@ function setContainerSize(element: HTMLElement, width: number, height: number) {
 
 function panel(id: string): LayoutPanelEntry {
   return {
-    entry_type: "panel",
+    kind: "editor",
     id,
     name: id,
-    kind: "note",
-    source: "focus",
-    scope: "follows_focus",
-    raw: { id, name: id, kind: "note", source: "focus", scope: "follows_focus" },
+    follow_focus: true,
+    raw: { id, name: id, kind: "editor" },
   };
 }
 

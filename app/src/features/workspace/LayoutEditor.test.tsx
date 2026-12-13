@@ -19,7 +19,7 @@ let dispose: (() => void) | undefined;
 
 const layout = (): LayoutDocument => ({
   spec: {
-    format: 1,
+    format: 2,
     id: "layout-main",
     name: "Alpha",
     root: { node_type: "tabs", id: "root", panels: [] },
@@ -29,17 +29,13 @@ const layout = (): LayoutDocument => ({
   read_only: false,
   diagnostics: [],
   raw: {
-    format: 1,
+    format: 2,
     id: "layout-main",
     name: "Alpha",
     root: {
-      id: "root",
-      type: "split",
-      direction: "row",
-      children: [{
-        weight: 1,
-        node: { id: "group", type: "tabs", panels: [{ id: "item", name: "Alpha", kind: "list", extension: { keep: true } }] },
-      }],
+      type: "row",
+      weights: [1],
+      children: [{ tabs: [{ id: "item", name: "Alpha", kind: "list", extension: { keep: true } }] }],
     },
     future_member: { keep: true },
   },
@@ -133,8 +129,7 @@ describe("layout JSON editor", () => {
     removeButton.click();
 
     const draft = JSON.parse(root.querySelector<HTMLTextAreaElement>("textarea")!.value);
-    expect(draft.root.children[0].node.panels).toEqual([]);
-    expect(draft.root.children[0].node.id).toBe("group");
+    expect(draft.root.children[0].tabs).toEqual([]);
     expect(draft.future_member.keep).toBe(true);
     expect(root.querySelector('[role="status"]')?.textContent).toContain("Save to keep this change");
     expect(removeButton.disabled).toBe(true);
@@ -151,9 +146,9 @@ describe("layout JSON editor", () => {
     expect(hostMock.layoutSaveText).not.toHaveBeenCalled();
 
     const rawJson = JSON.stringify({
-      format: 1,
+      format: 2,
       id: "layout-main",
-      root: { id: "root", type: "tabs", panels: [{ id: "entry", name: "Bravo", kind: "table", source: "focus", scope: "follows_focus" }] },
+      root: { tabs: [{ id: "entry", name: "Bravo", kind: "table", source: { focus: true }, follow_focus: true }] },
       future_member: { keep: true },
     }, null, 2);
     const saved = { ...layout(), hash: "hash-after", raw: JSON.parse(rawJson) };

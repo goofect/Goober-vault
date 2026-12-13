@@ -51,6 +51,23 @@
   .workspace-panel-move button:focus-visible { outline: var(--focus-ring); }
   .workspace-panel-body { @apply flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden; }
   .workspace-panel-body > * { @apply h-full min-h-0 min-w-0 flex-1; }
+  .problems-panel { @apply flex min-h-0 flex-col overflow-hidden bg-bg text-fg; }
+  .problems-panel-header { @apply flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-2; }
+  .problems-panel-header h2 { @apply m-0 text-label font-semibold; }
+  .problems-panel-header span, .problems-panel-status { @apply text-label text-fg-muted; }
+  .problems-panel-status, .problems-panel-error { @apply m-0 px-3 py-2; }
+  .problems-panel-scroll { @apply min-h-0 flex-1 overflow-auto; }
+  .problems-panel-scroll:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+  .problems-panel-canvas { @apply relative w-full; }
+  .problems-panel-item { @apply absolute left-0 top-0 w-full border-b border-line px-3 py-2; min-height: 72px; }
+  .problems-panel-item-heading { @apply flex flex-wrap items-baseline gap-2 text-label; }
+  .problems-panel-item-heading strong { @apply text-fg; overflow-wrap: anywhere; }
+  .problems-panel-item-heading > span:last-child { @apply text-fg-muted; text-transform: capitalize; }
+  .problems-panel-severity { @apply rounded-sm border border-line px-1; }
+  .problems-panel-severity[data-severity="error"] { @apply border-danger text-danger; }
+  .problems-panel-item p { @apply my-1 text-label text-fg; overflow-wrap: anywhere; }
+  .problems-panel-key { @apply text-label text-fg-muted; }
+  .problems-panel-error { @apply text-danger; }
   .workspace-drag-ghost { @apply pointer-events-none fixed z-50 rounded-sm border border-line bg-bg-raised px-2 py-1 text-label text-fg shadow; left: 0; top: 0; transform: translateX(-200%); }
   .workspace-tab-drag-ghost { @apply pointer-events-none rounded-sm border border-line bg-bg-raised px-2 py-1 text-label text-fg shadow; }
   @supports (view-transition-scope: all) {

@@ -193,21 +193,16 @@
     },
     "tree": {
       "type": "object",
-      "required": [
-        "predicate",
-        "direction",
-        "depth"
-      ],
+      "required": ["predicate"],
       "properties": {
         "predicate": {
           "type": "string",
           "minLength": 1
         },
-        "direction": {
+        "dir": {
           "enum": [
-            "up",
-            "down",
-            "any"
+            "incoming",
+            "outgoing"
           ]
         },
         "depth": {

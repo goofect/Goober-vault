@@ -4,7 +4,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ask, message, open } from "@tauri-apps/plugin-dialog";
-import type { AppPropertyRestore, AppPropertyState, AppPropertyWrite, Backlink, BackupOptions, BackupReport, BlockMoveDestination, BlockMovePlanSummary, BlockMoveReport, BlockRef, CatalogDeviceState, DraftRestoreOutcome, CatalogSyncState, CloseRequest, Diagnostic, EffectiveProperty, EmbedLoad, Hit, HostError, IdentityReview, ImportReport, IncompleteBlockMove, LinkSuggestion, LinkTarget, LiveParse, Metrics, NoteAnchors, NoteBlocks, NoteIdentityReview, NoteSource, OpenedVault, NoteState, PortableEdit, PropertyInspector, PropertyKey, PropertyMoveOutcome, PropertyMoveRequest, PropertyPatch, PropertyTarget, QueryPage, QueryRequest, QuerySubscription, RenameReport, Rendered, Revision, RuleFailureSummary, SaveOutcome, SchemaOutcome, SchemaStatus, SourceEdit, TagCount, TreeEntry, VaultEnvelope, VaultEvent, VaultInfo, VaultSnapshot } from "./types";
+import type { AppPropertyRestore, AppPropertyState, AppPropertyWrite, Backlink, BackupOptions, BackupReport, BlockMoveDestination, BlockMovePlanSummary, BlockMoveReport, BlockRef, CatalogDeviceState, DraftRestoreOutcome, CatalogSyncState, CloseRequest, Diagnostic, EffectiveProperty, EmbedLoad, Hit, HostError, IdentityReview, ImportReport, IncompleteBlockMove, LinkSuggestion, LinkTarget, LiveParse, Metrics, NoteAnchors, NoteBlocks, NoteIdentityReview, NoteSource, OpenedVault, NoteState, PortableEdit, PropertyInspector, PropertyKey, PropertyMoveOutcome, PropertyMoveRequest, PropertyPatch, PropertyTarget, QueryPage, QueryRequest, QuerySubscription, RenameReport, Rendered, Revision, RuleFailureSummary, SaveOutcome, SchemaOutcome, SchemaStatus, SourceEdit, TagCount, TreeEntry, VaultEnvelope, VaultEvent, VaultInfo, VaultSnapshot, WorkspaceConflict, WorkspaceProblem } from "./types";
 import type { SavedViewDocument, SavedViewRegistry, SavedViewRequest, SavedViewResult, SavedViewSaveRequest, SavedViewSpec, SavedViewValidation, SavedViewWriteBack, SavedViewWriteBackOutcome } from "./types";
 import type { LayoutRegistry, LayoutSaveRequest, LayoutSaveTextRequest, LayoutDocument } from "./types";
 import type { KeymapFile } from "./types";
@@ -94,6 +94,8 @@ export const host = {
   treeList: () => read<TreeEntry[]>("tree_list"),
   vaultInfo: () => read<VaultInfo>("vault_info"),
   diagnostics: () => read<Diagnostic[]>("vault_diagnostics"),
+  workspaceProblems: () => read<WorkspaceProblem[]>("workspace_problems", { today: localToday() }),
+  workspaceConflicts: () => read<WorkspaceConflict[]>("workspace_conflicts"),
   noteIdentityReviews: () => read<NoteIdentityReview[]>("note_identity_reviews"),
   noteIdentityId: (path: string) => read<string | null>("note_identity_id", { path }),
   noteIdentityPath: (noteId: string) => read<string | null>("note_identity_path", { noteId }),
@@ -175,8 +177,8 @@ export const host = {
   /** Undo or redo of app-only values on an open note (D98): head-checked as one batch. */
   restoreAppProperties: (entity: string, restores: AppPropertyRestore[]) =>
     invoke<AppPropertyState[]>("property_app_restore", { entity, restores }),
-  resolveAppProperty: (entity: string, key: string, value: unknown, competingHeads: string[]) =>
-    invoke<AppPropertyState>("property_app_resolve", { entity, key, value, competingHeads }),
+  resolveAppProperty: (entity: string, key: string, present: boolean, value: unknown, competingHeads: string[]) =>
+    invoke<AppPropertyState>("property_app_resolve", { entity, key, present, value, competingHeads }),
   propertyPatch: (path: string, base: Revision, target: PropertyTarget, key: string, patch: PropertyPatch) =>
     invoke<SaveOutcome>("property_patch", { path, base, target, key, patch }),
   /** Prepares a Markdown property change against an open session's current document. A

@@ -5,7 +5,7 @@ import { Orientation, type SerializedDockview } from "dockview";
 import type { LayoutDock, LayoutDocument, LayoutPanelEntry, LayoutSaveRequest, PanelViewState } from "../../host";
 import { panelStateHash } from "./layoutProjection";
 
-const hostMock = vi.hoisted(() => ({ workspaceStateRead: vi.fn(), workspaceStateWrite: vi.fn(), layoutSave: vi.fn(), noteIdentityPath: vi.fn() }));
+const hostMock = vi.hoisted(() => ({ workspaceStateRead: vi.fn(), workspaceStateWrite: vi.fn(), layoutSave: vi.fn(), noteIdentityPath: vi.fn(), workspaceProblems: vi.fn() }));
 const savedViewPanelMock = vi.hoisted(() => ({ capture: vi.fn() }));
 const dock = vi.hoisted(() => ({ createDockview: vi.fn(), resizeCallback: undefined as ResizeObserverCallback | undefined, layoutCallback: undefined as ((event: { reasons: ReadonlySet<string> }) => void) | undefined, activePanelCallback: undefined as ((event: { panel: { id: string; group: { id: string } } | undefined; origin: "user" | "api" }) => void) | undefined, moveCallback: undefined as ((event: { panel: { id: string; title?: string }; to: { id: string } }) => void) | undefined, api: undefined as any, componentFactory: undefined as unknown, componentFactories: [] as unknown[], containerSize: { width: 0, height: 0 }, workspaceElement: undefined as HTMLElement | undefined }));
 
@@ -18,14 +18,14 @@ vi.mock("../../host", () => ({
   errorText: (error: unknown) => String((error as { message?: unknown })?.message ?? error),
 }));
 vi.mock("../note-view/NoteView", () => ({ NoteView: (props: { path?: string }) => <main class="note-pane" data-path={props.path}>Note</main> }));
-vi.mock("../record/RecordPanel", () => ({ RecordPanel: (props: { path?: string }) => <aside class="record-panel" data-path={props.path}>Record</aside> }));
+vi.mock("../record/RecordPanel", () => ({ RecordPanel: (props: { path?: string; target?: unknown }) => <aside class="record-panel" data-path={props.path}>Record</aside> }));
 vi.mock("../views/SavedViewPanel", () => ({
-  SavedViewPanel: (props: { source?: unknown; scope?: unknown; kind?: string; name?: string }) => {
+  SavedViewPanel: (props: { source?: unknown; followFocus?: boolean; kind?: string; name?: string }) => {
     savedViewPanelMock.capture(props);
     const element = document.createElement("section");
     element.className = "saved-view-test-panel";
     element.dataset.source = String(props.source);
-    element.dataset.scope = String(props.scope);
+    element.dataset.followFocus = String(props.followFocus);
     element.dataset.kind = props.kind;
     element.dataset.name = props.name;
     return element;
@@ -114,20 +114,18 @@ function mount(width: number, height: number) {
 function declaredLayout(name: string, id = "alpha"): LayoutDocument {
   return {
     spec: {
-      format: 1,
+      format: 2,
       id,
       name,
       docks: [],
-      root: {
-        node_type: "tabs",
+    root: {
+      node_type: "tabs",
         id: "root",
         panels: [{
-          entry_type: "panel",
           id: "panel-note",
           name,
-          kind: "note",
-          source: "focus",
-          scope: "follows_focus",
+          kind: "editor",
+          follow_focus: true,
           raw: {},
         }],
       },
@@ -142,16 +140,15 @@ function declaredLayout(name: string, id = "alpha"): LayoutDocument {
 function dockedLayout(id = "alpha"): LayoutDocument {
   const document = declaredLayout("Alpha", id);
   const panel: LayoutPanelEntry = {
-    entry_type: "panel",
     id: "dock-panel",
     name: "Entries",
     kind: "list",
     source: { folder: "/" },
-    scope: "whole_vault",
-    raw: { id: "dock-panel", name: "Entries", kind: "list", source: { folder: "/" }, scope: "whole_vault" },
+    follow_focus: false,
+    raw: { id: "dock-panel", name: "Entries", kind: "list", source: { folder: "/" } },
   };
   const dock: LayoutDock = {
-    id: "dock-left",
+    id: "left",
     side: "left",
     size: 0.2,
     strip: "folded",
@@ -159,23 +156,16 @@ function dockedLayout(id = "alpha"): LayoutDocument {
   };
   document.spec.docks = [dock];
   document.raw = {
-    format: 1,
+    format: 2,
     id,
     name: "Alpha",
-    root: { id: "root", type: "tabs", panels: [{
+    root: { tabs: [{
       id: "panel-note",
       name: "Alpha",
-      kind: "note",
-      source: "focus",
-      scope: "follows_focus",
+      kind: "editor",
+      follow_focus: true,
     }] },
-    docks: [{
-      id: dock.id,
-      side: dock.side,
-      size: dock.size,
-      strip: dock.strip,
-      root: { id: "dock-tabs", type: "tabs", panels: [panel.raw] },
-    }],
+    docks: { left: { tabs: [panel.raw] } },
   };
   return document;
 }
@@ -185,11 +175,8 @@ function emptyDockedLayout(id = "alpha"): LayoutDocument {
   const dock = document.spec.docks[0];
   if (!dock) throw new Error("test layout must have a declared dock");
   document.spec.docks[0] = { ...dock, root: { node_type: "tabs", id: "dock-tabs", panels: [] } };
-  const raw = document.raw as { docks: Array<Record<string, unknown>> };
-  raw.docks[0] = {
-    ...raw.docks[0],
-    root: { id: "dock-tabs", type: "tabs", panels: [] },
-  };
+  const raw = document.raw as { docks: { left: Record<string, unknown> } };
+  raw.docks.left = { ...raw.docks.left, tabs: [] };
   return document;
 }
 
@@ -197,24 +184,23 @@ function emptyRootDockedLayout(id = "alpha"): LayoutDocument {
   const document = dockedLayout(id);
   document.spec.root = { node_type: "tabs", id: "root", panels: [] };
   const raw = document.raw as { root: Record<string, unknown> };
-  raw.root = { id: "root", type: "tabs", panels: [] };
+  raw.root = { tabs: [] };
   return document;
 }
 
 function declaredTableLayout(id = "alpha", source: unknown = { folder: "/" }): LayoutDocument {
   const entry: LayoutPanelEntry = {
-    entry_type: "panel",
-    id: "panel-table",
+        id: "panel-table",
     name: "Entries",
     kind: "table",
     source,
-    scope: "whole_vault",
-    raw: { id: "panel-table", name: "Entries", kind: "table", source, scope: "whole_vault" },
+    follow_focus: false,
+    raw: { id: "panel-table", name: "Entries", kind: "table", source },
   };
   return {
     ...declaredLayout("Entries", id),
     spec: {
-      format: 1,
+      format: 2,
       id,
       name: "Entries",
       docks: [],
@@ -234,12 +220,10 @@ function tabbedLayout(name: string): LayoutDocument {
       root: {
         ...rootNode,
         panels: [...rootNode.panels, {
-          entry_type: "panel",
           id: "panel-record",
           name: "entry",
           kind: "record",
-          source: "focus",
-          scope: "follows_focus",
+          follow_focus: true,
           raw: {},
         }],
       },
@@ -249,26 +233,22 @@ function tabbedLayout(name: string): LayoutDocument {
 
 function resizableLayout(): LayoutDocument {
   const left = {
-    entry_type: "panel" as const,
     id: "panel-left",
     name: "Alpha",
-    kind: "note",
-    source: "focus",
-    scope: "follows_focus",
+    kind: "editor" as const,
+    follow_focus: true,
     raw: {},
   };
   const right = {
-    entry_type: "panel" as const,
     id: "panel-right",
     name: "Bravo",
-    kind: "note",
-    source: "focus",
-    scope: "follows_focus",
+    kind: "editor" as const,
+    follow_focus: true,
     raw: {},
   };
   return {
     spec: {
-      format: 1,
+      format: 2,
       id: "alpha",
       name: "Alpha",
       docks: [],
@@ -286,35 +266,13 @@ function resizableLayout(): LayoutDocument {
     read_only: false,
     diagnostics: [],
     raw: {
-      format: 1,
+      format: 2,
       id: "alpha",
       name: "Alpha",
       root: {
-        type: "split",
-        id: "root",
-        direction: "row",
-        children: [
-          { type: "tabs", id: "left", weight: 0.5, panels: [left] },
-          { type: "tabs", id: "right", weight: 0.5, panels: [right] },
-        ],
-      },
-    },
-  };
-}
-
-function layoutAfterSave(document: LayoutDocument, request: LayoutSaveRequest, hash: string): LayoutDocument {
-  const raw = request.raw as { root: { children: Array<{ weight: number }> } };
-  const root = document.spec.root;
-  if (root.node_type !== "split") return { ...document, hash, raw: request.raw };
-  return {
-    ...document,
-    hash,
-    raw: request.raw,
-    spec: {
-      ...document.spec,
-      root: {
-        ...root,
-        children: root.children.map((child, index) => ({ ...child, weight: raw.root.children[index].weight })),
+        type: "row",
+        weights: [0.5, 0.5],
+        children: [{ tabs: [left] }, { tabs: [right] }],
       },
     },
   };
@@ -327,10 +285,11 @@ beforeEach(() => {
   hostMock.layoutSave.mockReset();
   localStorage.clear();
   restoreSidebarState(280, false);
-  setState({ info: null, vaultKey: null, readOnly: false, error: null, layoutRegistry: null, activeLayoutId: null, workspaceStateLoadedFor: null, noteIdentityVersion: 0 });
+  setState({ info: null, vaultKey: null, readOnly: false, error: null, layoutRegistry: null, activeLayoutId: null, workspaceStateLoadedFor: null, noteIdentityVersion: 0, problemsVersion: 0 });
   hostMock.workspaceStateRead.mockResolvedValue({ format_version: 4, sidebar_width: 280, sidebar_hidden: false, active_layout_id: null, active_tabs: {}, panel_views: {} });
   hostMock.workspaceStateWrite.mockResolvedValue({ format_version: 4, sidebar_width: 280, sidebar_hidden: false, active_layout_id: null, active_tabs: {}, panel_views: {} });
   hostMock.noteIdentityPath.mockResolvedValue(null);
+  hostMock.workspaceProblems.mockResolvedValue([]);
   dock.resizeCallback = undefined;
   dock.layoutCallback = undefined;
   dock.activePanelCallback = undefined;
@@ -381,17 +340,18 @@ describe("fallback workspace", () => {
     expect(fileWidth).toBe(296);
   });
 
-  it("renders the existing file tree and note view in their fallback panels", () => {
+  it("renders the existing file tree and note view in their fallback panels", async () => {
     mount(1000, 600);
     const createComponent = dock.componentFactory as (input: { name: string }) => { element: HTMLElement; init(options?: { params?: Record<string, unknown> }): void; dispose(): void };
     const fileTree = createComponent({ name: "file-tree" });
     const note = createComponent({ name: "note" });
     const record = createComponent({ name: "record" });
-    const view = createComponent({ name: "view" });
+    const view = createComponent({ name: "list" });
     const list = createComponent({ name: "list" });
     const table = createComponent({ name: "table" });
     const declaredNote = createComponent({ name: "note" });
     const declaredRecord = createComponent({ name: "record" });
+    const diagnostics = createComponent({ name: "diagnostics" });
     const unavailableNote = createComponent({ name: "note" });
     const unavailableLayout = createComponent({ name: "layout-placeholder" });
     const content = document.createElement("div");
@@ -405,6 +365,7 @@ describe("fallback workspace", () => {
       table.element,
       declaredNote.element,
       declaredRecord.element,
+      diagnostics.element,
       unavailableNote.element,
       unavailableLayout.element,
     );
@@ -412,22 +373,26 @@ describe("fallback workspace", () => {
     fileTree.init();
     note.init({ params: {} });
     record.init({ params: {} });
-    view.init({ params: { source: { view: "Alpha" }, scope: "whole_vault", panelName: "Alpha" } });
-    list.init({ params: { source: { tag: "Alpha" }, scope: "whole_vault", panelName: "Bravo" } });
-    table.init({ params: { source: { folder: "/" }, scope: "whole_vault", panelName: "item" } });
-    declaredNote.init({ params: { source: "focus", scope: "follows_focus" } });
-    declaredRecord.init({ params: { source: "focus", scope: "follows_focus" } });
-    unavailableNote.init({ params: { source: "focus", scope: "pinned" } });
+    view.init({ params: { source: { view: "Alpha" }, followFocus: false, panelName: "Alpha" } });
+    list.init({ params: { source: { tag: "Alpha" }, followFocus: false, panelName: "Bravo" } });
+    table.init({ params: { source: { folder: "/" }, followFocus: false, panelName: "item" } });
+    declaredNote.init({ params: { followFocus: true } });
+    declaredRecord.init({ params: { followFocus: true } });
+    diagnostics.init({ params: { followFocus: true } });
+    hostMock.noteIdentityPath.mockResolvedValueOnce("entry.md");
+    unavailableNote.init({ params: { followFocus: false, target: { note: "entry-id" } } });
     unavailableLayout.init({ params: { message: "This entry is not readable." } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(content.querySelector(".sidebar")).not.toBeNull();
     expect(content.querySelector(".note-pane")?.textContent).toBe("Note");
     expect(content.querySelector(".record-panel")?.textContent).toBe("Record");
-    expect(content.querySelectorAll(".note-pane")).toHaveLength(2);
+    expect(content.querySelector(".problems-panel")?.getAttribute("aria-label")).toBe("Problems");
+    expect(content.querySelectorAll(".note-pane")).toHaveLength(3);
     expect(content.querySelectorAll(".record-panel")).toHaveLength(2);
-    expect([...content.querySelectorAll("[role='status']")].some((message) => message.textContent === "This note panel source or scope is invalid.")).toBe(true);
+    expect(hostMock.noteIdentityPath).toHaveBeenCalledWith("entry-id");
     expect(content.querySelector(".saved-view-test-panel")?.getAttribute("data-source")).toBe("[object Object]");
-    expect(content.querySelector(".saved-view-test-panel")?.getAttribute("data-scope")).toBe("whole_vault");
-    expect(content.querySelectorAll(".saved-view-test-panel[data-kind='list']")).toHaveLength(1);
+    expect(content.querySelector(".saved-view-test-panel")?.getAttribute("data-follow-focus")).toBe("false");
+    expect(content.querySelectorAll(".saved-view-test-panel[data-kind='list']")).toHaveLength(2);
     expect(content.querySelectorAll(".saved-view-test-panel[data-kind='table']")).toHaveLength(1);
     expect(content.querySelector(".layout-placeholder h2")?.textContent).toBe("Unavailable panel");
     expect(content.querySelector(".layout-placeholder [role='status']")?.textContent).toBe("This entry is not readable.");
@@ -440,6 +405,7 @@ describe("fallback workspace", () => {
     table.dispose();
     declaredNote.dispose();
     declaredRecord.dispose();
+    diagnostics.dispose();
     unavailableNote.dispose();
     unavailableLayout.dispose();
   });
@@ -450,7 +416,7 @@ describe("fallback workspace", () => {
     const createComponent = dock.componentFactory as (input: { name: string }) => { element: HTMLElement; init(options?: { params?: Record<string, unknown> }): void; dispose(): void };
     const note = createComponent({ name: "note" });
     root.append(note.element);
-    note.init({ params: { source: "focus", scope: { pinned: "entry-id" } } });
+    note.init({ params: { followFocus: false, target: { note: "entry-id" } } });
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(hostMock.noteIdentityPath).toHaveBeenCalledWith("entry-id");
     expect(note.element.querySelector(".note-pane")?.getAttribute("data-path")).toBe("entry.md");
@@ -466,8 +432,9 @@ describe("fallback workspace", () => {
     const createComponent = dock.componentFactory as (input: { name: string }) => { element: HTMLElement; init(options?: { params?: Record<string, unknown> }): void; dispose(): void };
     const note = createComponent({ name: "note" });
     root.append(note.element);
-    note.init({ params: { source: "focus", scope: { pinned: "entry-id" } } });
+    note.init({ params: { followFocus: false, target: { note: "entry-id" } } });
     await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(hostMock.noteIdentityPath).toHaveBeenCalledTimes(1);
     expect(note.element.querySelector(".note-pane")?.getAttribute("data-path")).toBe("entry.md");
 
     setState("noteIdentityVersion", 1);
@@ -490,7 +457,7 @@ describe("fallback workspace", () => {
     const createComponent = dock.componentFactory as (input: { name: string }) => { element: HTMLElement; init(options?: { params?: Record<string, unknown> }): void; dispose(): void };
     const note = createComponent({ name: "note" });
     root.append(note.element);
-    note.init({ params: { source: "focus", scope: { pinned: "entry-id" } } });
+    note.init({ params: { followFocus: false, target: { note: "entry-id" } } });
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     setState("noteIdentityVersion", 1);
@@ -575,7 +542,7 @@ describe("fallback workspace", () => {
     });
   });
 
-  it("does not persist workspace changes in read-only mode or after a failed state read", async () => {
+  it("persists local workspace state in read-only mode and waits for a successful state read", async () => {
     setState({ vaultKey: "Alpha", readOnly: true });
     mount(1000, 600);
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -585,11 +552,15 @@ describe("fallback workspace", () => {
     expect(state.activeLayoutId).toBe(document.spec.id);
     toggleSidebar();
     await new Promise((resolve) => setTimeout(resolve, 250));
-    expect(hostMock.workspaceStateWrite).not.toHaveBeenCalled();
+    expect(hostMock.workspaceStateWrite).toHaveBeenLastCalledWith("Alpha", expect.objectContaining({
+      active_layout_id: document.spec.id,
+      sidebar_hidden: true,
+    }));
 
     dispose?.();
     root.remove();
     hostMock.workspaceStateRead.mockRejectedValue(new Error("state is unreadable"));
+    hostMock.workspaceStateWrite.mockClear();
     setState({ vaultKey: "Bravo", readOnly: false, layoutRegistry: null, activeLayoutId: null });
     mount(1000, 600);
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -663,11 +634,9 @@ describe("fallback workspace", () => {
     expect(hostMock.layoutSave).not.toHaveBeenCalled();
   });
 
-  it("debounces split resizing and saves normalized weights against the loaded revision", async () => {
+  it("stores resized split weights in device-local workspace state", async () => {
     const document = resizableLayout();
     hostMock.workspaceStateRead.mockResolvedValue({ format_version: 4, sidebar_width: 280, sidebar_hidden: false, active_layout_id: document.spec.id, active_tabs: {}, panel_views: {} });
-    hostMock.layoutSave.mockImplementation(async (request: LayoutSaveRequest) =>
-      layoutAfterSave(document, request, "saved-hash"));
     setState({
       vaultKey: "Alpha",
       readOnly: false,
@@ -691,21 +660,18 @@ describe("fallback workspace", () => {
     finalChildren[1].size = 300;
     dock.api.toJSON.mockReturnValue(finalSnapshot);
     dock.layoutCallback?.({ reasons: new Set(["geometry"]) });
-    await new Promise((resolve) => setTimeout(resolve, 260));
+    await new Promise((resolve) => setTimeout(resolve, 500));
 
-    expect(hostMock.layoutSave).toHaveBeenCalledTimes(1);
-    const request = hostMock.layoutSave.mock.calls[0][0] as LayoutSaveRequest;
-    expect(request.id).toBe("alpha");
-    expect(request.expected_hash).toBe("initial-hash");
-    const weights = (request.raw as { root: { children: Array<{ weight: number }> } }).root.children.map((child) => child.weight);
-    expect(weights[0]).toBeCloseTo(0.7, 10);
-    expect(weights[1]).toBeCloseTo(0.3, 10);
-    expect(state.layoutRegistry?.layouts[0].hash).toBe("saved-hash");
+    expect(hostMock.layoutSave).not.toHaveBeenCalled();
+    expect(hostMock.workspaceStateWrite).toHaveBeenLastCalledWith("Alpha", expect.objectContaining({
+      split_weights: { alpha: { root: { left: expect.closeTo(0.7, 10), right: expect.closeTo(0.3, 10) } } },
+    }));
+    expect(state.layoutRegistry?.layouts[0].hash).toBe("initial-hash");
     const savedRoot = state.layoutRegistry?.layouts[0].spec.root;
     expect(savedRoot?.node_type).toBe("split");
     if (savedRoot?.node_type === "split") {
-      expect(savedRoot.children[0].weight).toBeCloseTo(0.7, 10);
-      expect(savedRoot.children[1].weight).toBeCloseTo(0.3, 10);
+      expect(savedRoot.children[0].weight).toBe(0.5);
+      expect(savedRoot.children[1].weight).toBe(0.5);
     }
   });
 
@@ -762,9 +728,9 @@ describe("fallback workspace", () => {
     expect(hostMock.layoutSave).toHaveBeenCalledTimes(1);
     const request = hostMock.layoutSave.mock.calls[0][0] as LayoutSaveRequest;
     expect(request.expected_hash).toBe("initial-hash");
-    const raw = request.raw as { root: { children: Array<{ id: string; panels: Array<{ id: string }> }> } };
-    expect(raw.root.children[0]).toMatchObject({ id: "left", panels: [] });
-    expect(raw.root.children[1].panels.map((panel) => panel.id)).toEqual(["panel-right", "panel-left"]);
+    const raw = request.raw as { root: { children: Array<{ tabs: Array<{ id: string }> }> } };
+    expect(raw.root.children[0].tabs).toEqual([]);
+    expect(raw.root.children[1].tabs.map((panel) => panel.id)).toEqual(["panel-right", "panel-left"]);
     expect(state.notice).toBe("Moved Alpha to Group 2.");
     content.dispose();
   });
@@ -801,21 +767,21 @@ describe("fallback workspace", () => {
     root.append(content.element);
     content.init({ params: dock.api.fromJSON.mock.calls[0][0].panels["panel-note"].params as Record<string, unknown> });
     const moveButton = content.element.querySelector<HTMLButtonElement>(".workspace-panel-move button");
-    expect(moveButton?.textContent).toBe("dock-left · Group 1");
+    expect(moveButton?.textContent).toBe("left · Group 1");
     moveButton?.click();
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(hostMock.layoutSave).toHaveBeenCalledOnce();
     const request = hostMock.layoutSave.mock.calls[0][0] as LayoutSaveRequest;
     expect(request.expected_hash).toBe("Alpha-hash");
-    const raw = request.raw as { root: { panels: Array<{ id: string }> }; docks: Array<{ root: { panels: Array<{ id: string }> } }> };
-    expect(raw.root.panels).toEqual([]);
-    expect(raw.docks[0].root.panels.map((panel) => panel.id)).toEqual(["dock-panel", "panel-note"]);
-    expect(state.notice).toBe("Moved Alpha to dock-left · Group 1.");
+    const raw = request.raw as { root: { tabs: Array<{ id: string }> }; docks: { left: { tabs: Array<{ id: string }> } } };
+    expect(raw.root.tabs).toEqual([]);
+    expect(raw.docks.left.tabs.map((panel) => panel.id)).toEqual(["dock-panel", "panel-note"]);
+    expect(state.notice).toBe("Moved Alpha to left · Group 1.");
     content.dispose();
   });
 
-  it("reports a stale layout revision without replacing the loaded declaration", async () => {
+  it("keeps local resize state independent of a stale synced layout revision", async () => {
     const document = resizableLayout();
     hostMock.workspaceStateRead.mockResolvedValue({ format_version: 4, sidebar_width: 280, sidebar_hidden: false, active_layout_id: document.spec.id, active_tabs: {}, panel_views: {} });
     hostMock.layoutSave.mockRejectedValue(new Error("layout_revision_conflict"));
@@ -834,14 +800,17 @@ describe("fallback workspace", () => {
     children[1].size = 400;
     dock.api.toJSON.mockReturnValue(snapshot);
     dock.layoutCallback?.({ reasons: new Set(["geometry"]) });
-    await new Promise((resolve) => setTimeout(resolve, 260));
+    await new Promise((resolve) => setTimeout(resolve, 500));
 
-    expect(hostMock.layoutSave).toHaveBeenCalledTimes(1);
+    expect(hostMock.layoutSave).not.toHaveBeenCalled();
     expect(state.layoutRegistry?.layouts[0].hash).toBe("initial-hash");
-    expect(state.notice).toContain("changed before its resized weights could be saved");
+    expect(state.notice).not.toContain("changed before its resized weights could be saved");
+    expect(hostMock.workspaceStateWrite).toHaveBeenLastCalledWith("Alpha", expect.objectContaining({
+      split_weights: { alpha: { root: { left: expect.closeTo(0.6, 10), right: expect.closeTo(0.4, 10) } } },
+    }));
   });
 
-  it("keeps read-only layout resizing in memory", async () => {
+  it("persists split resizing in local state when the vault is read-only", async () => {
     const document = resizableLayout();
     hostMock.workspaceStateRead.mockResolvedValue({ format_version: 4, sidebar_width: 280, sidebar_hidden: false, active_layout_id: document.spec.id, active_tabs: {}, panel_views: {} });
     setState({
@@ -859,9 +828,12 @@ describe("fallback workspace", () => {
     children[1].size = 400;
     dock.api.toJSON.mockReturnValue(snapshot);
     dock.layoutCallback?.({ reasons: new Set(["geometry"]) });
-    await new Promise((resolve) => setTimeout(resolve, 260));
+    await new Promise((resolve) => setTimeout(resolve, 500));
 
     expect(hostMock.layoutSave).not.toHaveBeenCalled();
+    expect(hostMock.workspaceStateWrite).toHaveBeenLastCalledWith("Alpha", expect.objectContaining({
+      split_weights: { alpha: { root: { left: expect.closeTo(0.6, 10), right: expect.closeTo(0.4, 10) } } },
+    }));
   });
 
   it("restores a device-local layout after the registry arrives", async () => {
@@ -1005,14 +977,14 @@ describe("fallback workspace", () => {
 
     expect(state.activeLayoutId).toBe(document.spec.id);
     expect(root.querySelector<HTMLElement>(".workspace-main")?.hidden).toBe(true);
-    expect(root.querySelector("[data-dock-id='dock-left']")).not.toBeNull();
+    expect(root.querySelector("[data-dock-id='left']")).not.toBeNull();
     expect(dock.api.clear).toHaveBeenCalledOnce();
   });
 
   it("returns to the code fallback when neither the root nor any dock has visible panels", async () => {
     const document = emptyRootDockedLayout();
     document.spec.docks = [];
-    (document.raw as { docks: unknown[] }).docks = [];
+    (document.raw as { docks: Record<string, unknown> }).docks = {};
     hostMock.workspaceStateRead.mockResolvedValue({
       format_version: 4,
       sidebar_width: 280,
@@ -1055,11 +1027,11 @@ describe("fallback workspace", () => {
     mount(1000, 600);
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    root.querySelector<HTMLButtonElement>('[aria-label="Fold dock dock-left"]')!.click();
+    root.querySelector<HTMLButtonElement>('[aria-label="Fold dock left"]')!.click();
     await new Promise((resolve) => setTimeout(resolve, 250));
 
     expect(hostMock.workspaceStateWrite).toHaveBeenLastCalledWith("Alpha", expect.objectContaining({
-      folded_docks: { alpha: { "dock-left": true } },
+      folded_docks: { alpha: { left: true } },
     }));
   });
 
@@ -1073,8 +1045,8 @@ describe("fallback workspace", () => {
       active_tabs: {},
       panel_views: {},
       folded_docks: {
-        removed_layout: { "dock-left": true },
-        alpha: { "dock-left": true, "removed-dock": true },
+        removed_layout: { left: true },
+        alpha: { left: true, "removed-dock": true },
       },
     });
     setState({
@@ -1087,42 +1059,69 @@ describe("fallback workspace", () => {
     await new Promise((resolve) => setTimeout(resolve, 250));
 
     expect(hostMock.workspaceStateWrite).toHaveBeenLastCalledWith("Alpha", expect.objectContaining({
-      folded_docks: { alpha: { "dock-left": true } },
+      folded_docks: { alpha: { left: true } },
     }));
+  });
+
+  it("drops saved sizes for removed docks, splits, and child panes", async () => {
+    const document = resizableLayout();
+    hostMock.workspaceStateRead.mockResolvedValue({
+      format_version: 4,
+      sidebar_width: 280,
+      sidebar_hidden: false,
+      active_layout_id: document.spec.id,
+      active_tabs: {},
+      panel_views: {},
+      dock_sizes: { obsolete: { left: 0.2 }, alpha: { left: 0.25 } },
+      split_weights: {
+        obsolete: { root: { left: 0.5, right: 0.5 } },
+        alpha: {
+          root: { left: 0.4, right: 0.6, removed_child: 0.5 },
+          removed_split: { left: 0.5 },
+        },
+      },
+    });
+    setState({
+      vaultKey: "Alpha",
+      readOnly: false,
+      activeLayoutId: document.spec.id,
+      layoutRegistry: { layouts: [document], diagnostics: [] },
+    });
+    mount(1000, 600);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    expect(hostMock.workspaceStateWrite).toHaveBeenLastCalledWith("Alpha", expect.objectContaining({
+      split_weights: { alpha: { root: { left: 0.4, right: 0.6 } } },
+    }));
+    expect(hostMock.workspaceStateWrite.mock.lastCall?.[1]).not.toHaveProperty("dock_sizes");
   });
 
   it("does not carry a pending dock size from one layout into another", async () => {
     const alpha = dockedLayout("alpha");
     const bravo = dockedLayout("bravo");
     const rightDock: LayoutDock = {
-      id: "dock-right",
+      id: "right",
       side: "right",
       size: 0.2,
       strip: "folded",
       root: { node_type: "tabs", id: "dock-right-tabs", panels: [{
-        entry_type: "panel",
         id: "right-panel",
         name: "Right",
         kind: "list",
         source: { folder: "/" },
-        scope: "whole_vault",
-        raw: { id: "right-panel", name: "Right", kind: "list", source: { folder: "/" }, scope: "whole_vault" },
+        follow_focus: false,
+        raw: { id: "right-panel", name: "Right", kind: "list", source: { folder: "/" } },
       }] },
     };
     bravo.spec.docks.push(rightDock);
-    (bravo.raw as { docks: Array<Record<string, unknown>> }).docks.push({
-      id: rightDock.id,
-      side: rightDock.side,
-      size: rightDock.size,
-      strip: rightDock.strip,
-      root: { id: "dock-right-tabs", type: "tabs", panels: [{
+    (bravo.raw as { docks: Record<string, unknown> }).docks.right = {
+      tabs: [{
         id: "right-panel",
         name: "Right",
         kind: "list",
         source: { folder: "/" },
-        scope: "whole_vault",
-      }] },
-    });
+      }],
+    };
     hostMock.workspaceStateRead.mockResolvedValue({
       format_version: 4,
       sidebar_width: 280,
@@ -1146,23 +1145,24 @@ describe("fallback workspace", () => {
     mount(1000, 600);
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    root.querySelector<HTMLElement>('[data-dock-id="dock-left"] [role="separator"]')!
+    root.querySelector<HTMLElement>('[data-dock-id="left"] [role="separator"]')!
       .dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     setState("activeLayoutId", "bravo");
     await new Promise((resolve) => setTimeout(resolve, 0));
-    root.querySelector<HTMLElement>('[data-dock-id="dock-right"] [role="separator"]')!
+    root.querySelector<HTMLElement>('[data-dock-id="right"] [role="separator"]')!
       .dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
     await new Promise((resolve) => setTimeout(resolve, 600));
 
-    expect(hostMock.layoutSave).toHaveBeenCalledOnce();
-    const saved = hostMock.layoutSave.mock.calls[0][0] as LayoutSaveRequest;
-    expect(saved.id).toBe("bravo");
-    const sizes = (saved.raw as { docks: Array<{ id: string; size: number }> }).docks;
-    expect(sizes.find((item) => item.id === "dock-left")?.size).toBe(0.2);
-    expect(sizes.find((item) => item.id === "dock-right")?.size).toBeCloseTo(0.216, 10);
+    expect(hostMock.layoutSave).not.toHaveBeenCalled();
+    expect(hostMock.workspaceStateWrite).toHaveBeenLastCalledWith("Alpha", expect.objectContaining({
+      dock_sizes: {
+        alpha: { left: expect.closeTo(0.216, 10) },
+        bravo: { right: expect.closeTo(0.216, 10) },
+      },
+    }));
   });
 
-  it("persists dock sash resizing as a fractional layout size", async () => {
+  it("persists dock sash resizing as a fractional local size", async () => {
     const document = dockedLayout();
     hostMock.workspaceStateRead.mockResolvedValue({
       format_version: 4,
@@ -1173,16 +1173,6 @@ describe("fallback workspace", () => {
       panel_views: {},
       folded_docks: {},
     });
-    hostMock.layoutSave.mockImplementation(async (request: LayoutSaveRequest) => {
-      const raw = request.raw as { docks: Array<{ id: string; size: number }> };
-      const size = raw.docks[0].size;
-      return {
-        ...document,
-        hash: "saved-hash",
-        raw: request.raw,
-        spec: { ...document.spec, docks: [{ ...document.spec.docks[0], size }] },
-      };
-    });
     setState({
       vaultKey: "Alpha",
       readOnly: false,
@@ -1192,15 +1182,14 @@ describe("fallback workspace", () => {
     mount(1000, 600);
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    root.querySelector<HTMLElement>('[data-dock-id="dock-left"] [role="separator"]')!
+    root.querySelector<HTMLElement>('[data-dock-id="left"] [role="separator"]')!
       .dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
-    await new Promise((resolve) => setTimeout(resolve, 600));
+    await new Promise((resolve) => setTimeout(resolve, 500));
 
-    expect(hostMock.layoutSave).toHaveBeenCalledOnce();
-    const request = hostMock.layoutSave.mock.calls[0][0] as LayoutSaveRequest;
-    const raw = request.raw as { docks: Array<{ id: string; size: number }> };
-    expect(raw.docks[0].size).toBeCloseTo(0.216, 10);
-    expect(request.expected_hash).toBe(document.hash);
+    expect(hostMock.layoutSave).not.toHaveBeenCalled();
+    expect(hostMock.workspaceStateWrite).toHaveBeenLastCalledWith("Alpha", expect.objectContaining({
+      dock_sizes: { alpha: { left: expect.closeTo(0.216, 10) } },
+    }));
   });
 
   it("restores and persists the active panel for each declared tab group", async () => {
@@ -1237,7 +1226,7 @@ describe("fallback workspace", () => {
   it("restores panel preferences and keeps reused panel IDs separate by layout", async () => {
     const alpha = declaredTableLayout("alpha");
     const bravo = declaredTableLayout("bravo");
-    const panelHash = panelStateHash("table", { folder: "/" }, "whole_vault");
+    const panelHash = panelStateHash("table", { folder: "/" }, false, null, null);
     const stored: PanelViewState = {
       panel_hash: panelHash,
       fields: [{ file: "name" }, "status"],
@@ -1307,7 +1296,7 @@ describe("fallback workspace", () => {
   it("drops panel preferences when the panel declaration changes", async () => {
     const document = declaredTableLayout("alpha");
     const stale: PanelViewState = {
-      panel_hash: panelStateHash("table", { tag: "Alpha" }, "whole_vault"),
+      panel_hash: panelStateHash("table", { tag: "Alpha" }, false, null, null),
       fields: [{ file: "name" }, "status"],
       sort: [],
     };
@@ -1334,7 +1323,7 @@ describe("fallback workspace", () => {
     expect(hostMock.workspaceStateWrite).toHaveBeenLastCalledWith("Alpha", expect.objectContaining({ panel_views: {} }));
   });
 
-  it("keeps panel preference edits in memory in a read-only session", async () => {
+  it("persists local panel preference edits in a read-only session", async () => {
     const document = declaredTableLayout("alpha");
     setState({
       vaultKey: "Alpha",
@@ -1364,7 +1353,16 @@ describe("fallback workspace", () => {
 
     expect(props.getPanelPreferences()).toEqual(preferences);
     await new Promise((resolve) => setTimeout(resolve, 250));
-    expect(hostMock.workspaceStateWrite).not.toHaveBeenCalled();
+    expect(hostMock.workspaceStateWrite).toHaveBeenLastCalledWith("Alpha", expect.objectContaining({
+      panel_views: {
+        alpha: {
+          "panel-table": expect.objectContaining({
+            fields: preferences.fields,
+            sort: preferences.sort,
+          }),
+        },
+      },
+    }));
     panel.dispose();
   });
 });

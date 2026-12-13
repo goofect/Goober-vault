@@ -12,7 +12,7 @@ function unavailableForEdit(kind: string | undefined): boolean {
 }
 
 /** The record panel follows the note and editor session that currently have focus. */
-export function RecordPanel(props: { path?: string } = {}) {
+export function RecordPanel(props: { path?: string; target?: PropertyTarget } = {}) {
   const [diagnostics, setDiagnostics] = createSignal<PaneDiagnostic[]>([]);
   const path = () => props.path ?? state.current;
   const vaultKey = () => state.vaultKey;
@@ -58,6 +58,7 @@ export function RecordPanel(props: { path?: string } = {}) {
           <PropertyInspector
                 path={notePath()}
                 line={props.path ? null : cursorPosition()?.line ?? null}
+                target={props.target}
                 indexVersion={state.indexVersion}
                 onDiagnostics={setDiagnostics}
                 onEditInSource={() => {

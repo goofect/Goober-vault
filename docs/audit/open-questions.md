@@ -41,20 +41,20 @@ unmeasured row is not a passing result.
   open uses a fresh random vault ID in memory only; it is never path-derived
   or persisted. The read-only banner names the cause and offers explicit
   backup/recreation. The invalid file is preserved until that action.
-- **D81 — serialized layout shape:** layouts use `format`, `id`, optional
+- **W1 — serialized layout shape:** layouts use `format`, `id`, optional
   `name`, and `root`; recursive nodes have `id` and `type`, split children
   carry weights, and tabs contain identified panels. Unknown members survive
   rewrites, unknown node types become placeholders, and active tabs remain
   device-local.
-- **D88/D89 — panel source and scope:** every panel requires a source and a
-  scope. Sources are `focus` or selector objects for `folder`, `tag`, `view`,
-  `links_to`, or `links_from`; scopes are `follows_focus`, `whole_vault`, or a
-  pinned note entity ID. The scope supplies the reference note; sources contain
-  no expressions.
+- **D88/D89 — panel bindings:** panel fields depend on `kind`. Global panels do
+  not need a source or scope; editors and records follow focus or target a note;
+  view panels require a source and may follow focus; canvases name a saved view.
+  Omitted IDs are deterministic from layout ID, tree path, and kind; omitted
+  names use a built-in label or the referenced view's name.
 - **D90/D91 — tree views:** render each note once at its shallowest depth under
   its first deterministic parent, omit repeated and cyclic edges, and expose
-  other parents with an “also under” marker and inspector list. The panel
-  reference note roots the tree; whole-vault tree panels are invalid.
+  other parents with an “also under” marker and inspector list. A tree panel
+  follows focus and defaults its missing source to `{ "focus": true }`.
 - **D92/D93 — layout limits and weights:** files over 1 MiB or over 32 nested
   levels are unreadable without truncation. An invalid weight uses the mean of
   valid sibling weights; if none are valid, children share equally.
@@ -77,7 +77,7 @@ unmeasured row is not a passing result.
   synchronization spike gate where required.
 - **D100 — per-panel local state:** columns and sorting persist in per-vault
   workspace state keyed by layout ID and panel/node ID, carry a hash of kind,
-  source, and scope, never sync, and are removed by Reset columns. A changed
+  source, `follow_focus`, target, or view, never sync, and are removed by Reset columns. A changed
   declaration or missing layout/node discards its saved entry.
 - **D82 — list item controls:** inspector data exposes the declared item schema
   and scalar-versus-list relation cardinality. Supported items use their typed

@@ -6,6 +6,7 @@ import type { AppPart } from "./session";
 interface Props {
   path: string;
   line: number | null;
+  target?: PropertyTarget;
   indexVersion: number;
   disabled: () => boolean;
   onDiagnostics?: (diagnostics: PaneDiagnostic[]) => void;
@@ -208,13 +209,16 @@ export function PropertyInspector(props: Props) {
   const [addingListItems, setAddingListItems] = createSignal<Record<string, boolean>>({});
   const [listDraftValues, setListDraftValues] = createSignal<Record<string, string>>({});
   createEffect(on(() => [props.path, props.line] as const, () => {
-    setSelectedTarget(undefined);
+    setSelectedTarget(props.target);
     setMessage("");
     setSlotDrafts({});
     setTransitionDrafts({});
     setTransitionListDrafts({});
     setAddingListItems({});
     setListDraftValues({});
+  }));
+  createEffect(on(() => props.target, (target) => {
+    if (target) setSelectedTarget(target);
   }));
   createEffect(on(selectedTarget, () => {
     setSlotDrafts({});
