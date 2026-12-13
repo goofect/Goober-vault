@@ -1374,7 +1374,12 @@ fn refresh_relation_caches(
             [],
         )?;
         let predicates = {
-            let mut stmt = tx.prepare_cached("SELECT name,max_depth FROM predicate_rules")?;
+            let mut stmt = tx.prepare_cached(
+                "SELECT edges.predicate,COALESCE(r.max_depth,1)
+                   FROM (SELECT DISTINCT predicate FROM relation_edges) edges
+                   LEFT JOIN predicate_rules r ON r.name=edges.predicate
+                  ORDER BY edges.predicate",
+            )?;
             stmt.query_map([], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as usize))
             })?
@@ -10062,55 +10067,77 @@ mod tests {
     }
 
     fn assert_query_caches_match_oracles(index: &Index) {
-        let mismatch: bool = index
-            .conn
-            .query_row(
-                "SELECT
-                   EXISTS(SELECT block_id,ancestor_id,depth FROM block_ancestry
-                          EXCEPT SELECT block_id,ancestor_id,depth FROM block_ancestry_cache)
-                   OR EXISTS(SELECT block_id,ancestor_id,depth FROM block_ancestry_cache
-                             EXCEPT SELECT block_id,ancestor_id,depth FROM block_ancestry)
-                   OR EXISTS(SELECT target_id,key,value_type,value_text,value_num,value_json,
-                                    source_block_id,origin,inheritance_depth,has_conflict
-                               FROM effective_properties
-                              EXCEPT
-                             SELECT target_id,key,value_type,value_text,value_num,value_json,
-                                    source_block_id,origin,inheritance_depth,has_conflict
-                               FROM effective_properties_cache)
-                   OR EXISTS(SELECT target_id,key,value_type,value_text,value_num,value_json,
-                                    source_block_id,origin,inheritance_depth,has_conflict
-                               FROM effective_properties_cache
-                              EXCEPT
-                             SELECT target_id,key,value_type,value_text,value_num,value_json,
-                                    source_block_id,origin,inheritance_depth,has_conflict
-                               FROM effective_properties)
-                   OR EXISTS(SELECT predicate,origin_key,source_path,target_path,target_text,
-                                    origin,block_id,span_start,span_end FROM relation_edges
-                              EXCEPT SELECT predicate,origin_key,source_path,target_path,target_text,
-                                    origin,block_id,span_start,span_end FROM relation_edges_cache)
-                   OR EXISTS(SELECT predicate,origin_key,source_path,target_path,target_text,
-                                    origin,block_id,span_start,span_end FROM relation_edges_cache
-                              EXCEPT SELECT predicate,origin_key,source_path,target_path,target_text,
-                                    origin,block_id,span_start,span_end FROM relation_edges)
-                   OR EXISTS(SELECT predicate,origin_key,source_path,target_path,target_text,
-                                    origin,block_id,span_start,span_end FROM promoted_edges
-                              EXCEPT SELECT predicate,origin_key,source_path,target_path,target_text,
-                                    origin,block_id,span_start,span_end FROM promoted_edges_cache)
-                   OR EXISTS(SELECT predicate,origin_key,source_path,target_path,target_text,
-                                    origin,block_id,span_start,span_end FROM promoted_edges_cache
-                              EXCEPT SELECT predicate,origin_key,source_path,target_path,target_text,
-                                    origin,block_id,span_start,span_end FROM promoted_edges)
-                   OR EXISTS(SELECT predicate,source_path,target_path,depth FROM relation_closure
-                              EXCEPT SELECT predicate,source_path,target_path,depth
-                                        FROM relation_closure_cache)
-                   OR EXISTS(SELECT predicate,source_path,target_path,depth FROM relation_closure_cache
-                              EXCEPT SELECT predicate,source_path,target_path,depth
-                                        FROM relation_closure)",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert!(!mismatch, "query cache rows differ from Appendix A views");
+        const CHECKS: [(&str, &str); 5] = [
+            (
+                "block ancestry",
+                "SELECT EXISTS(SELECT block_id,ancestor_id,depth FROM block_ancestry
+                                EXCEPT SELECT block_id,ancestor_id,depth FROM block_ancestry_cache)
+                    OR EXISTS(SELECT block_id,ancestor_id,depth FROM block_ancestry_cache
+                                EXCEPT SELECT block_id,ancestor_id,depth FROM block_ancestry)",
+            ),
+            (
+                "effective properties",
+                "SELECT EXISTS(SELECT target_id,key,value_type,value_text,value_num,value_json,
+                                      source_block_id,origin,inheritance_depth,has_conflict
+                                 FROM effective_properties
+                                EXCEPT
+                               SELECT target_id,key,value_type,value_text,value_num,value_json,
+                                      source_block_id,origin,inheritance_depth,has_conflict
+                                 FROM effective_properties_cache)
+                    OR EXISTS(SELECT target_id,key,value_type,value_text,value_num,value_json,
+                                      source_block_id,origin,inheritance_depth,has_conflict
+                                 FROM effective_properties_cache
+                                EXCEPT
+                               SELECT target_id,key,value_type,value_text,value_num,value_json,
+                                      source_block_id,origin,inheritance_depth,has_conflict
+                                 FROM effective_properties)",
+            ),
+            (
+                "relation edges",
+                "SELECT EXISTS(SELECT predicate,origin_key,source_path,target_path,target_text,
+                                      origin,block_id,span_start,span_end FROM relation_edges
+                                EXCEPT SELECT predicate,origin_key,source_path,target_path,target_text,
+                                      origin,block_id,span_start,span_end FROM relation_edges_cache)
+                    OR EXISTS(SELECT predicate,origin_key,source_path,target_path,target_text,
+                                      origin,block_id,span_start,span_end FROM relation_edges_cache
+                                EXCEPT SELECT predicate,origin_key,source_path,target_path,target_text,
+                                      origin,block_id,span_start,span_end FROM relation_edges)",
+            ),
+            (
+                "promoted edges",
+                "SELECT EXISTS(SELECT predicate,origin_key,source_path,target_path,target_text,
+                                      origin,block_id,span_start,span_end FROM promoted_edges
+                                EXCEPT SELECT predicate,origin_key,source_path,target_path,target_text,
+                                      origin,block_id,span_start,span_end FROM promoted_edges_cache)
+                    OR EXISTS(SELECT predicate,origin_key,source_path,target_path,target_text,
+                                      origin,block_id,span_start,span_end FROM promoted_edges_cache
+                                EXCEPT SELECT predicate,origin_key,source_path,target_path,target_text,
+                                      origin,block_id,span_start,span_end FROM promoted_edges)",
+            ),
+            (
+                "relation closure",
+                "SELECT EXISTS(SELECT predicate,source_path,target_path,depth FROM relation_closure
+                                EXCEPT SELECT predicate,source_path,target_path,depth
+                                          FROM relation_closure_cache)
+                    OR EXISTS(SELECT predicate,source_path,target_path,depth FROM relation_closure_cache
+                                EXCEPT SELECT predicate,source_path,target_path,depth
+                                          FROM relation_closure)",
+            ),
+        ];
+        let mismatches = CHECKS
+            .iter()
+            .filter_map(|(name, query)| {
+                index
+                    .conn
+                    .query_row(query, [], |row| row.get::<_, bool>(0))
+                    .unwrap()
+                    .then_some(*name)
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            mismatches.is_empty(),
+            "query caches differ from Appendix A views: {mismatches:?}"
+        );
     }
 
     fn oracle_relation_closure(index: &Index) -> BTreeSet<(String, String, String, i64)> {
@@ -10465,6 +10492,61 @@ mod tests {
             source.push_str(newline);
         }
         source
+    }
+
+    fn apply_seeded_text_edits(source: &mut String, seed: &mut u64) -> u8 {
+        const FRAGMENTS: [&str; 9] = [
+            "é😀",
+            " [[Alpha]]",
+            "\n",
+            "\r\n",
+            "\r",
+            "\n## Entry\n\nowner:: Alpha\nentry [[Bravo]]\n",
+            "\r\n## Topic\r\n\r\nstatus:: café\r\n[[Charlie]]",
+            "\nitem:: 😀\n",
+            " [[Delta]]",
+        ];
+        let edit_count = 1 + seeded_pick(seed, 5);
+        let mut kinds = 0u8;
+
+        for _ in 0..edit_count {
+            // Treat the BOM as file metadata, not an editable character in the document.
+            let bom_len = if source.starts_with('\u{feff}') { 3 } else { 0 };
+            let mut boundaries = source
+                .char_indices()
+                .map(|(offset, _)| offset)
+                .filter(|offset| *offset >= bom_len)
+                .collect::<Vec<_>>();
+            boundaries.push(source.len());
+
+            let start_index = seeded_pick(seed, boundaries.len());
+            let start = boundaries[start_index];
+            let can_replace = start_index + 1 < boundaries.len();
+            let kind = if can_replace {
+                seeded_pick(seed, 3)
+            } else {
+                0
+            };
+            kinds |= 1 << kind;
+
+            if kind == 0 {
+                let fragment = FRAGMENTS[seeded_pick(seed, FRAGMENTS.len())];
+                source.insert_str(start, fragment);
+                continue;
+            }
+
+            let remaining = boundaries.len() - 1 - start_index;
+            let span_len = 1 + seeded_pick(seed, remaining.min(8));
+            let end = boundaries[start_index + span_len];
+            if kind == 1 {
+                source.replace_range(start..end, "");
+            } else {
+                let fragment = FRAGMENTS[seeded_pick(seed, FRAGMENTS.len())];
+                source.replace_range(start..end, fragment);
+            }
+        }
+
+        kinds
     }
 
     fn cache_parity_rows(index: &Index) -> Vec<String> {
@@ -10943,12 +11025,20 @@ mod tests {
 
         let mut seed = 42u64;
         for note in 0..4 {
+            let source = randomized_note(note, 0, &mut seed);
+            if note == 1 {
+                assert!(source.starts_with('\u{feff}'));
+                assert!(source.contains("\r\n"));
+            } else if note == 2 {
+                assert!(source.contains("\r\n"));
+                assert!(source.replace("\r\n", "").contains('\n'));
+            }
             fs::write(
                 vault_dir.path().join(format!(
                     "{}.md",
                     ["Alpha", "Bravo", "Charlie", "Delta"][note]
                 )),
-                randomized_note(note, 0, &mut seed),
+                source,
             )
             .unwrap();
         }
@@ -10985,6 +11075,7 @@ mod tests {
         assert_chain_depth_is_bounded(&incremental);
         assert_chain_depth_is_bounded(&rebuilt);
 
+        let mut edit_kinds = 0u8;
         for revision in 1usize..=96 {
             let note = seeded_pick(&mut seed, 4);
             let name = ["Alpha", "Bravo", "Charlie", "Delta"][note];
@@ -10994,12 +11085,20 @@ mod tests {
                     fs::remove_file(path).unwrap();
                 }
             } else {
-                let source = if revision.is_multiple_of(19) {
-                    String::new()
+                if revision.is_multiple_of(19) {
+                    fs::write(&path, "").unwrap();
                 } else {
-                    randomized_note(note, revision, &mut seed)
-                };
-                fs::write(path, source).unwrap();
+                    let mut source = if path.exists() {
+                        fs::read_to_string(&path).unwrap()
+                    } else {
+                        randomized_note(note, revision, &mut seed)
+                    };
+                    if source.is_empty() {
+                        source = randomized_note(note, revision, &mut seed);
+                    }
+                    edit_kinds |= apply_seeded_text_edits(&mut source, &mut seed);
+                    fs::write(&path, source).unwrap();
+                }
             }
             let vault = Vault::open(vault_dir.path()).unwrap();
             incremental.sync(&vault).unwrap();
@@ -11025,6 +11124,7 @@ mod tests {
             assert_chain_depth_is_bounded(&incremental);
             assert_chain_depth_is_bounded(&rebuilt);
         }
+        assert_eq!(edit_kinds, 0b111, "seed must exercise insert, delete, and replace edits");
     }
 
     #[test]
