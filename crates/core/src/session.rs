@@ -3413,6 +3413,193 @@ impl VaultSession {
             .run_saved_view(&vault, request)
     }
 
+    /// Resolves a declared layout panel from disk and runs it with only the device-local
+    /// column and sort overrides supplied by the renderer.
+    pub fn run_layout_panel_view(
+        &self,
+        request: &crate::views::LayoutPanelViewRequest,
+    ) -> Result<crate::views::SavedViewResult> {
+        fn find_panels<'a>(
+            node: &'a crate::layouts::LayoutNode,
+            panel_id: &str,
+            found: &mut Vec<&'a crate::layouts::LayoutPanelEntry>,
+        ) {
+            match node {
+                crate::layouts::LayoutNode::Split { children, .. } => {
+                    for child in children {
+                        find_panels(&child.node, panel_id, found);
+                    }
+                }
+                crate::layouts::LayoutNode::Tabs { panels, .. } => {
+                    found.extend(panels.iter().filter(|panel| {
+                        !matches!(panel, crate::layouts::LayoutPanelEntry::Placeholder { .. })
+                            && panel.id() == Some(panel_id)
+                    }));
+                }
+                crate::layouts::LayoutNode::Placeholder { .. } => {}
+            }
+        }
+
+        let layout = crate::layouts::read_layout(&self.shared.root, &request.layout_id).map_err(
+            |message| {
+                Error::InvalidQuery(format!(
+                    "layout '{}' could not be read: {message}",
+                    request.layout_id
+                ))
+            },
+        )?;
+        let mut found = Vec::new();
+        find_panels(&layout.spec.root, &request.panel_id, &mut found);
+        for dock in &layout.spec.docks {
+            find_panels(&dock.root, &request.panel_id, &mut found);
+        }
+        let panel = match found.as_slice() {
+            [panel] => *panel,
+            [] => {
+                return Err(Error::InvalidQuery(format!(
+                    "panel '{}' is missing from layout '{}'",
+                    request.panel_id, request.layout_id
+                )));
+            }
+            _ => {
+                return Err(Error::InvalidQuery(format!(
+                    "panel '{}' appears more than once in layout '{}'",
+                    request.panel_id, request.layout_id
+                )));
+            }
+        };
+
+        let kind = match panel.kind() {
+            "list" => crate::views::SavedViewKind::List,
+            "table" => crate::views::SavedViewKind::Table,
+            "board" => crate::views::SavedViewKind::Board,
+            "tree" => crate::views::SavedViewKind::Tree,
+            "graph" => crate::views::SavedViewKind::Graph,
+            _ => {
+                return Err(Error::InvalidQuery(format!(
+                    "panel '{}' in layout '{}' is not a view panel",
+                    request.panel_id, request.layout_id
+                )));
+            }
+        };
+        let id = panel.id().ok_or_else(|| {
+            Error::InvalidQuery(format!(
+                "panel '{}' in layout '{}' has no ID",
+                request.panel_id, request.layout_id
+            ))
+        })?;
+        let name = panel.name().ok_or_else(|| {
+            Error::InvalidQuery(format!(
+                "panel '{}' in layout '{}' has no name",
+                request.panel_id, request.layout_id
+            ))
+        })?;
+        let source = panel.raw().get("source").ok_or_else(|| {
+            Error::InvalidQuery(format!(
+                "panel '{}' in layout '{}' has an invalid source",
+                request.panel_id, request.layout_id
+            ))
+        })?;
+        let source_object = source.as_object().ok_or_else(|| {
+            Error::InvalidQuery(format!(
+                "panel '{}' in layout '{}' has an invalid source",
+                request.panel_id, request.layout_id
+            ))
+        })?;
+        let mut source_entries = source_object.iter();
+        let Some((source_kind, source_value)) = source_entries.next() else {
+            return Err(Error::InvalidQuery(format!(
+                "panel '{}' in layout '{}' has an invalid source",
+                request.panel_id, request.layout_id
+            )));
+        };
+        if source_entries.next().is_some() {
+            return Err(Error::InvalidQuery(format!(
+                "panel '{}' in layout '{}' has an invalid source",
+                request.panel_id, request.layout_id
+            )));
+        }
+        let view = if source_kind == "view" {
+            let view_id = source_value.as_str().ok_or_else(|| {
+                Error::InvalidQuery(format!(
+                    "panel '{}' in layout '{}' has an invalid saved view ID",
+                    request.panel_id, request.layout_id
+                ))
+            })?;
+            crate::views::SavedViewRegistry::load(&self.shared.root)
+                .get(view_id)
+                .cloned()
+                .ok_or_else(|| {
+                    Error::InvalidQuery(format!(
+                        "saved view '{view_id}' referenced by panel '{}' in layout '{}' is missing or invalid",
+                        request.panel_id, request.layout_id
+                    ))
+                })?
+        } else {
+            let source = if source_kind == "focus" && source_value == &Value::Bool(true) {
+                crate::views::SavedViewSource::Name("focus".into())
+            } else {
+                let source_value = source_value.as_str().ok_or_else(|| {
+                    Error::InvalidQuery(format!(
+                        "panel '{}' in layout '{}' has an invalid source",
+                        request.panel_id, request.layout_id
+                    ))
+                })?;
+                let mut selector = crate::views::SavedViewSelector {
+                    scope: Some(crate::query::QueryScope::Notes),
+                    schema: None,
+                    folder: None,
+                    tag: None,
+                    links_to: None,
+                    links_from: None,
+                    expression: None,
+                };
+                match source_kind.as_str() {
+                    "folder" => selector.folder = Some(source_value.into()),
+                    "tag" => selector.tag = Some(source_value.into()),
+                    "schema" => selector.schema = Some(source_value.into()),
+                    "expression" => selector.expression = Some(source_value.into()),
+                    _ => {
+                        return Err(Error::InvalidQuery(format!(
+                            "panel '{}' in layout '{}' has an unsupported source",
+                            request.panel_id, request.layout_id
+                        )));
+                    }
+                }
+                crate::views::SavedViewSource::Selector(selector)
+            };
+            let tree = match panel {
+                crate::layouts::LayoutPanelEntry::Tree { tree, .. } => tree.clone(),
+                _ => None,
+            };
+            crate::views::SavedViewSpec {
+                id: id.into(),
+                name: name.into(),
+                kind,
+                source,
+                fields: Vec::new(),
+                sort: Vec::new(),
+                group_by: None,
+                column_field: None,
+                tree,
+                edge_predicates: Vec::new(),
+                rules: Vec::new(),
+                on_drop: None,
+                on_connect: None,
+            }
+        };
+
+        self.run_saved_view(&crate::views::SavedViewRequest {
+            id: view.id.clone(),
+            focused_note: request.focused_note.clone(),
+            cursor: request.cursor.clone(),
+            page_size: request.page_size,
+            today: request.today.clone(),
+            view: Some(view),
+            overrides: request.overrides.clone(),
+        })
+    }
+
     pub fn saved_view_write_back(
         &self,
         request: crate::views::SavedViewWriteBack,
@@ -6268,6 +6455,72 @@ mod tests {
         drop(read_only);
         assert_eq!(tree_snapshot(dir.path()), before);
         assert!(tree_snapshot(data.path()).is_empty());
+    }
+
+    #[test]
+    fn layout_panel_view_reads_expression_from_layout_file_and_rejects_unknown_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/layouts")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/layouts/main.json"),
+            r#"{"format":2,"id":"main","root":{"tabs":[{"id":"item-panel","name":"item","kind":"table","source":{"expression":"property(\"status\") == \"ready\""},"follow_focus":false}]}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Alpha.md"),
+            "---\nstatus: ready\n---\nEntry.\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Beta.md"),
+            "---\nstatus: waiting\n---\nEntry.\n",
+        )
+        .unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let request = crate::views::LayoutPanelViewRequest {
+            layout_id: "main".into(),
+            panel_id: "item-panel".into(),
+            focused_note: None,
+            cursor: None,
+            page_size: 10,
+            today: "2026-12-13".into(),
+            overrides: Some(crate::views::SavedViewOverrides {
+                fields: vec![crate::views::SavedViewField::Property("status".into())],
+                sort: Vec::new(),
+            }),
+        };
+
+        let result = session.run_layout_panel_view(&request).unwrap();
+        assert_eq!(
+            result
+                .page
+                .rows
+                .iter()
+                .map(|row| row.note.as_str())
+                .collect::<Vec<_>>(),
+            ["Alpha.md"]
+        );
+        assert_eq!(result.fields, request.overrides.as_ref().unwrap().fields);
+        let request_json = serde_json::to_value(&request).unwrap();
+        assert!(request_json.get("view").is_none());
+        assert!(request_json.get("where").is_none());
+
+        let unknown_layout = crate::views::LayoutPanelViewRequest {
+            layout_id: "missing".into(),
+            ..request.clone()
+        };
+        assert!(matches!(
+            session.run_layout_panel_view(&unknown_layout),
+            Err(Error::InvalidQuery(message)) if message.contains("missing")
+        ));
+        let unknown_panel = crate::views::LayoutPanelViewRequest {
+            panel_id: "missing".into(),
+            ..request
+        };
+        assert!(matches!(
+            session.run_layout_panel_view(&unknown_panel),
+            Err(Error::InvalidQuery(message)) if message.contains("missing")
+        ));
     }
 
     #[test]

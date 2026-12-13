@@ -92,20 +92,31 @@ const stopAsked = (id) => fs.existsSync(path.join(stopDir, id));
 // The lock is a folder, so it also holds across several harness processes. It is held from the
 // rebase through the merge, so two lanes never land changes to shared files at once.
 const lockDir = path.join(root, '_locks', 'shared');
+const pause = (seconds) => new Promise((r) => setTimeout(r, (cfg.pollSeconds ?? seconds) * 1000));
+const children = new Set();
+// The lock's owner file ends with the harness's process id. A lock whose process is gone (killed,
+// crashed, machine restarted) is removed instead of blocking every lane.
+function dropDeadLock() {
+  let pid;
+  try { pid = Number(fs.readFileSync(path.join(lockDir, 'owner'), 'utf8').split(' ')[2]); } catch { return; }
+  if (!pid) return;
+  try { process.kill(pid, 0); } catch (e) { if (e.code === 'ESRCH') fs.rmSync(lockDir, { recursive: true, force: true }); }
+}
 async function takeSharedLock(id) {
   fs.mkdirSync(path.dirname(lockDir), { recursive: true });
   let said = false;
   for (;;) {
-    try { fs.mkdirSync(lockDir); fs.writeFileSync(path.join(lockDir, 'owner'), `${id} ${new Date().toISOString()}`); holdingLock = true; return; } catch {}
+    dropDeadLock();
+    try { fs.mkdirSync(lockDir); fs.writeFileSync(path.join(lockDir, 'owner'), `${id} ${new Date().toISOString()} ${process.pid}`); holdingLock = true; return; } catch {}
     if (!said) { log(id, `waiting for shared files: ${fs.readFileSync(path.join(lockDir, 'owner'), 'utf8').split(' ')[0]} is landing a change to them`); said = true; }
     if (stopAll || stopAsked(id)) throw new Error('stopped while waiting for shared files');
-    await new Promise((r) => setTimeout(r, 30e3));
+    await pause(30);
   }
 }
 let holdingLock = false;
 const dropSharedLock = () => { if (holdingLock) fs.rmSync(lockDir, { recursive: true, force: true }); holdingLock = false; };
-// Ctrl+C: let go of the shared-files lock so the next run is not stuck behind it.
-process.on('SIGINT', () => { dropSharedLock(); log('all', 'stopped with Ctrl+C'); process.exit(130); });
+// Ctrl+C or kill: stop the agents and let go of the shared-files lock.
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { for (const c of children) c.kill('SIGTERM'); dropSharedLock(); log('all', `stopped with ${signal}`); process.exit(130); });
 
 // Bring the newest main into the lane's branch with a merge (no history rewrite, no force push)
 // and run the full check again. Pull requests are squash-merged, so main stays one commit per slice.
@@ -199,14 +210,18 @@ function prompt(id, lane, slice) {
     retry ? `A previous attempt failed: ${retry}. Fix that first.` : '', `Your slice: ${slice}`].filter(Boolean).join('\n\n');
 }
 
-function runCodex(id, dir, text, logBase) {
+function runCodex(id, dir, text, logBase, sandbox = 'workspace-write', role = '') {
+  fs.rmSync(`${logBase}.md`, { force: true }); // an older run's last message must never be read as this one's
+  const tag = role ? `${role}: ` : '';
   return new Promise((resolve) => {
-    const a = ['exec', '-C', dir, '--sandbox', 'workspace-write', '--json', '--output-last-message', `${logBase}.md`];
+    const a = ['exec', '-C', dir, '--sandbox', sandbox, '--json', '--output-last-message', `${logBase}.md`];
     if (cfg.model) a.push('-c', `model=${JSON.stringify(cfg.model)}`);
     if (cfg.reasoningEffort) a.push('-c', `model_reasoning_effort=${JSON.stringify(cfg.reasoningEffort)}`);
     a.push(text);
     // stdin must be closed: with an open pipe, codex exec waits forever for extra prompt text.
     const child = spawn('codex', a, { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+    children.add(child);
+    child.on('close', () => children.delete(child));
     const out = fs.createWriteStream(`${logBase}.jsonl`);
     let spent = 0;
     let buf = '';
@@ -221,7 +236,7 @@ function runCodex(id, dir, text, logBase) {
       if (stopAsked(id)) { log(id, `stopped by you after ${mins()} min, $${dollars(spent).toFixed(2)}`); child.kill('SIGTERM'); return; }
       if (mins() >= every && mins() % every === 0) {
         const changed = sh('git', ['status', '--porcelain'], dir, true).out.trim().split('\n').filter(Boolean).length;
-        log(id, `still working: ${mins()} min, ${steps} steps, ${changed} files changed, last: ${last} (cost shows when the slice ends)`);
+        log(id, `${tag}still working: ${mins()} min, ${steps} steps, ${changed} files changed, last: ${last} (cost shows when the slice ends)`);
       }
     }, 60e3);
     child.stdout.on('data', (d) => {
@@ -239,7 +254,7 @@ function runCodex(id, dir, text, logBase) {
           const what = it.type === 'command_execution' ? `ran ${String(it.command || '').replace(/\s+/g, ' ').slice(0, 60)}`
             : it.type === 'file_change' ? `edited ${(it.changes || []).map((c) => c.path).filter(Boolean).slice(0, 2).join(', ') || 'files'}`
             : it.type === 'agent_message' ? 'wrote a note' : it.type === 'reasoning' ? 'thinking' : String(it.type || 'step').replace(/_/g, ' ');
-          if (steps === 1) log(id, `agent is running; first step: ${what}`);
+          if (steps === 1) log(id, `${tag}agent is running; first step: ${what}`);
           last = what;
         }
         if ((ev.type === 'error' || ev.type === 'turn.failed') && OUT_OF_CREDITS.test(JSON.stringify(ev))) outOfCredits(id);
@@ -263,8 +278,59 @@ function runCodex(id, dir, text, logBase) {
     });
     let ended = false;
     child.on('error', (e) => { if (ended) return; ended = true; clearTimeout(timer); clearInterval(beat); out.end(); log(id, `could not start codex: ${e.message}`); resolve({ code: -1, spent, startFailed: true }); });
-    child.on('close', (code) => { if (ended) return; ended = true; clearTimeout(timer); clearInterval(beat); out.end(); log(id, `codex finished in ${mins()} min, $${dollars(spent).toFixed(2)}`); resolve({ code, spent }); });
+    child.on('close', (code) => { if (ended) return; ended = true; clearTimeout(timer); clearInterval(beat); out.end(); log(id, `${tag}codex finished in ${mins()} min, $${dollars(spent).toFixed(2)}`); resolve({ code, spent }); });
   });
+}
+
+// Commits whatever an agent left; its last message becomes the commit body.
+function commitAll(dir, subject, logBase) {
+  if (!sh('git', ['status', '--porcelain'], dir).out.trim()) return;
+  const note = fs.existsSync(`${logBase}.md`) ? fs.readFileSync(`${logBase}.md`, 'utf8').trim().slice(0, 4000) : '';
+  sh('git', ['add', '-A'], dir);
+  sh('git', ['commit', '-q', '-m', subject.replace(/\s+/g, ' ').slice(0, 72), ...(note ? ['-m', note] : [])], dir);
+}
+
+// The council checks a slice after its builder: a tester tries to break it, then read-only reviewers
+// judge it side by side, and the builder fixes what they reject. Returns null when everyone passes,
+// else { why, findings, stuck }. Anything but a clear "VERDICT: PASS" counts as not passed.
+async function council(id, l, slice, dir, logBase) {
+  const c = cfg.council;
+  if (!c) return null;
+  const halted = () => stopAll || stopAsked(id);
+  const owns = [...l.owns, ...cfg.shared, ...(cfg.sharedEdit || [])].join(', ');
+  const brief = (role) => fs.readFileSync(path.join(here, 'prompts', `council-${role}.md`), 'utf8').replace('{{OWNS}}', () => owns).replace('{{SLICE}}', () => slice);
+  const agent = async (role, text, sandbox) => {
+    const base = `${logBase}-${role}`;
+    const { code } = await runCodex(id, dir, text, base, sandbox, role);
+    return { code, base, note: fs.existsSync(`${base}.md`) ? fs.readFileSync(`${base}.md`, 'utf8').trim() : '' };
+  };
+  if (c.tester) {
+    const t = await agent('tester', brief('tester'), 'workspace-write');
+    if (halted()) return { why: 'stopped' };
+    if (t.code !== 0) return { why: 'the tester did not finish' };
+    commitAll(dir, `Tests: ${slice}`, t.base);
+  }
+  const reviewers = c.reviewers || [];
+  for (let round = 1; reviewers.length; round++) {
+    const results = await Promise.all(reviewers.map((role) => agent(role, brief(role), 'read-only')));
+    if (halted()) return { why: 'stopped' };
+    const rejected = [];
+    for (const [i, r] of results.entries()) {
+      const verdict = r.note.split('\n').pop().trim();
+      if (r.code === 0 && verdict === 'VERDICT: PASS') continue;
+      if (r.code !== 0 || verdict !== 'VERDICT: FAIL') return { why: `the ${reviewers[i]} reviewer gave no verdict` };
+      rejected.push(`From the ${reviewers[i]} reviewer:\n${r.note}`);
+    }
+    if (!rejected.length) { log(id, `council passed the slice in round ${round}`); return null; }
+    const findings = rejected.join('\n\n');
+    log(id, `council rejected the slice in round ${round}`);
+    if (round >= (c.rounds || 2)) return { why: `the reviewers still reject it after ${round} rounds`, findings, stuck: true };
+    const f = await agent(`fix${round}`, `${prompt(id, l, slice)}\n\nYour work on this slice is committed on this branch and the reviewers reject it. Fix exactly these problems and nothing else:\n${findings}`, 'workspace-write');
+    if (halted()) return { why: 'stopped' };
+    if (f.code !== 0) return { why: "the builder did not finish the reviewers' fixes", findings };
+    commitAll(dir, `Review fixes: ${slice}`, f.base);
+  }
+  return null;
 }
 
 // The conductor's reply to a lane that needs help: a file _retry/<lane>. "done" skips the slice (you
@@ -273,9 +339,111 @@ async function reply(id) {
   const file = path.join(root, '_retry', id);
   while (!stopAll && !stopAsked(id)) {
     if (fs.existsSync(file)) { const note = fs.readFileSync(file, 'utf8').trim(); fs.rmSync(file); return note; }
-    await new Promise((r) => setTimeout(r, 30e3));
+    await pause(30);
   }
   return null;
+}
+
+// Build files: each lane needs its own target folder (a shared one makes lanes wait on each other's
+// builds), but old copies pile up to several GB per lane. Between slices, a target folder over
+// maxTargetGB is replaced by an APFS clone of _seed-target, a build of main: the clone shares the
+// seed's disk blocks, so the dependencies are compiled once and stored once for every lane.
+// shortcut: cp -c clones only on macOS APFS; elsewhere it is a full copy.
+const seed = path.join(root, '_seed-target');
+function freshTarget(id, dir) {
+  const target = path.join(dir, 'target');
+  if (!fs.existsSync(dir)) return;
+  const gb = fs.existsSync(target) ? Number(sh('du', ['-sk', target], repo, true).out.split('\t')[0]) / 1048576 : 0;
+  if (fs.existsSync(target) && !(gb > (cfg.maxTargetGB ?? 4))) return;
+  fs.rmSync(target, { recursive: true, force: true });
+  if (fs.existsSync(seed)) sh('cp', ['-cR', seed, target], repo, true);
+  log(id, `${gb ? `cleared ${gb.toFixed(1)} GB of old build files; ` : ''}${fs.existsSync(target) ? 'cloned the shared build cache' : 'no shared build cache yet'}`);
+}
+
+// Runs the builder and the council on a slice and checks the result. Returns { logBase, keep } when
+// the branch is ready to push, 'retry' to try the slice again, or 'stop' to end the lane.
+async function build(id, l, slice, st, dir, branch, head, mine) {
+  const dirty = () => Boolean(sh('git', ['status', '--porcelain'], dir).out.trim());
+  const reuse = Boolean(st.salvage && head === branch && dirty());
+  // Never throw away this slice's own work: carry on from it.
+  const keep = Boolean(mine && (st.feedback || dirty() || sh('git', ['rev-list', '--count', `origin/${cfg.base}..HEAD`], dir).out.trim() !== '0'));
+  delete st.salvage;
+  // Every other slice starts from the newest main, never from another unmerged branch.
+  if (reuse || keep) { /* keep the worktree as it is */ }
+  else if (!fs.existsSync(dir)) sh('git', ['worktree', 'add', '-q', '-B', branch, dir, `origin/${cfg.base}`]);
+  else {
+    sh('git', ['reset', '-q', '--hard'], dir);
+    sh('git', ['clean', '-qfd'], dir);
+    sh('git', ['checkout', '-q', '-B', branch, `origin/${cfg.base}`], dir);
+  }
+  delete st.fresh;
+  st.branch = branch;
+  sh('git', ['config', 'user.name', cfg.identity.name], dir);
+  sh('git', ['config', 'user.email', cfg.identity.email], dir);
+
+  st.tries += 1;
+  save();
+  let logBase = path.join(logs, `${id}-${slug(slice)}-${st.tries}`);
+  let code = 0, spent = 0, startFailed = false;
+  if (reuse) {
+    // An earlier attempt finished this slice but could not commit. Use its work instead of paying for a new run.
+    const prev = [3, 2, 1].map((n) => path.join(logs, `${id}-${slug(slice)}-${n}`)).find((b) => fs.existsSync(`${b}.md`));
+    if (prev) logBase = prev;
+    log(id, 'reusing the work an earlier attempt left in its worktree; no new Codex run');
+  } else {
+    const earlier = !keep ? '' : st.feedback ? `\n\nYour earlier work on this slice is in this worktree. Fix exactly these problems and nothing else:\n${st.feedback}` : '\n\nAn earlier run of this slice was interrupted and its work is in this worktree. Check it and finish the slice.';
+    const text = prompt(id, l, slice) + earlier;
+    ({ code, spent, startFailed } = await runCodex(id, dir, text, logBase));
+  }
+  if (startFailed) { st.tries -= 1; save(); stopAll = true; log(id, 'stopping: the Codex CLI could not be started, so no slice was tried'); return 'stop'; }
+  st.spent = (st.spent || 0) + spent;
+  if (stopAsked(id)) { st.tries -= 1; save(); log(id, `stopped by you; this slice's unfinished work stays in ${dir}`); return 'stop'; }
+  // Codex's sandbox cannot write to git, so the harness commits what the agent left, named after the slice.
+  if (code === 0 && dirty()) {
+    commitAll(dir, (st.feedback ? 'Review fixes: ' : '') + slice, logBase);
+    log(id, 'committed the agent\'s changes');
+  }
+
+  // findings: given when the commits are worth keeping, so the next try fixes them instead of starting over.
+  const fail = (why, findings) => {
+    st.lastFailure = why;
+    if (findings) st.feedback = findings;
+    log(id, `failed: ${why}`);
+    if (st.tries >= 2) { st.status = 'needs-you'; st.reason = why; }
+    save();
+  };
+  const commits = sh('git', ['rev-list', '--count', `origin/${cfg.base}..HEAD`], dir).out.trim();
+  if (commits === '0' || (keep && !sh('git', ['status', '--porcelain'], dir).out.trim() && code !== 0)) {
+    if (creditsGone) { st.tries -= 1; save(); log(id, 'credits ran out before this slice made a commit; it starts over next run'); return 'stop'; }
+    fail(code === 0 ? 'no commit made' : `codex exited ${code} with no commit`);
+    return 'retry';
+  }
+  if (sh('git', ['status', '--porcelain'], dir).out.trim()) {
+    if (creditsGone) { st.tries -= 1; save(); log(id, `credits ran out mid-slice; its unfinished work stays in ${dir}`); return 'stop'; }
+    fail('left uncommitted or untracked files');
+    return 'retry';
+  }
+  const rejected = await council(id, l, slice, dir, logBase);
+  if (rejected && (stopAll || stopAsked(id))) { st.tries -= 1; save(); log(id, `stopped during the council; the work stays in ${dir}`); return 'stop'; }
+  if (rejected) {
+    fail(rejected.why, rejected.findings);
+    if (rejected.stuck) { st.status = 'needs-you'; st.reason = rejected.why; save(); }
+    return 'retry';
+  }
+  const files = sh('git', ['diff', '--name-only', `origin/${cfg.base}...HEAD`], dir).out.trim().split('\n').filter(Boolean);
+  const ok = allowed(l);
+  const outside = files.filter((f) => !ok.some((r) => r.test(f)));
+  if (outside.length) { const why = `changed files outside the lane: ${outside.join(', ')}`; fail(why, why); return 'retry'; }
+  // A slice that deletes a lot is far more likely a mistake than a feature.
+  const deleted = sh('git', ['diff', '--name-only', '--diff-filter=D', `origin/${cfg.base}...HEAD`], dir).out.trim().split('\n').filter(Boolean);
+  const stat = sh('git', ['diff', '--numstat', `origin/${cfg.base}...HEAD`], dir).out.trim().split('\n').filter(Boolean);
+  const removedLines = stat.reduce((n, l) => n + (Number(l.split('\t')[1]) || 0), 0);
+  if (deleted.length > (cfg.maxDeletedFiles ?? 3) || removedLines > (cfg.maxRemovedLines ?? 1500)) {
+    const why = `deletes too much (${deleted.length} files, ${removedLines} lines); split it or explain why in the final message`;
+    fail(why, why);
+    return 'retry';
+  }
+  return { logBase, keep };
 }
 
 async function lane(id) {
@@ -295,7 +463,7 @@ async function lane(id) {
       const note = once ? null : await reply(id);
       if (note === null) return;
       const fix = /^fix:/i.test(note) && st.branch;
-      Object.assign(st, note === 'done' ? { status: 'done' } : { status: undefined, reason: undefined, tries: 0, lastFailure: fix ? undefined : note, feedback: fix ? note.slice(4).trim() : undefined });
+      Object.assign(st, note === 'done' ? { status: 'done' } : { status: undefined, reason: undefined, tries: 0, lastFailure: fix ? undefined : note, feedback: fix ? note.slice(4).trim() : undefined, fresh: !fix });
       save();
       qi--;
       continue;
@@ -307,105 +475,62 @@ async function lane(id) {
     log(id, `start: ${slice}`);
     if (dry) { console.log(prompt(id, l, slice)); if (once) return; continue; }
 
-    // Every slice starts from the newest main, never from another unmerged branch.
     sh('git', ['fetch', '-q', 'origin', cfg.base]);
-    const onBranch = fs.existsSync(dir) && sh('git', ['rev-parse', '--abbrev-ref', 'HEAD'], dir, true).out.trim() === branch;
-    const reuse = Boolean(st.salvage && onBranch && sh('git', ['status', '--porcelain'], dir, true).out.trim());
-    const keep = Boolean(st.feedback && st.branch && fs.existsSync(dir) && sh('git', ['rev-parse', '--abbrev-ref', 'HEAD'], dir, true).out.trim() === st.branch);
-    delete st.salvage;
-    if (reuse) { /* keep the worktree as it is: the earlier attempt's work is in it */ }
-    else if (keep) { sh('git', ['reset', '-q', '--hard'], dir); sh('git', ['clean', '-qfd'], dir); }
-    else if (!fs.existsSync(dir)) sh('git', ['worktree', 'add', '-q', '-B', branch, dir, `origin/${cfg.base}`]);
-    else {
-      sh('git', ['reset', '-q', '--hard'], dir);
-      sh('git', ['clean', '-qfd'], dir);
-      sh('git', ['checkout', '-q', '-B', branch, `origin/${cfg.base}`], dir);
-    }
-    sh('git', ['config', 'user.name', cfg.identity.name], dir);
-    sh('git', ['config', 'user.email', cfg.identity.email], dir);
-
-    st.tries += 1;
-    save();
-    let logBase = path.join(logs, `${id}-${slug(slice)}-${st.tries}`);
-    let code = 0, spent = 0, startFailed = false;
-    if (reuse) {
-      // An earlier attempt finished this slice but could not commit. Use its work instead of paying for a new run.
-      const prev = [3, 2, 1].map((n) => path.join(logs, `${id}-${slug(slice)}-${n}`)).find((b) => fs.existsSync(`${b}.md`));
-      if (prev) logBase = prev;
-      log(id, 'reusing the work an earlier attempt left in its worktree; no new Codex run');
-    } else {
-      const text = keep ? `${prompt(id, l, slice)}\n\nYour earlier work on this slice is already committed on this branch. A reviewer asked for these changes; make exactly them and nothing else:\n${st.feedback}` : prompt(id, l, slice);
-      ({ code, spent, startFailed } = await runCodex(id, dir, text, logBase));
-    }
-    if (startFailed) { st.tries -= 1; save(); stopAll = true; return log(id, 'stopping: the Codex CLI could not be started, so no slice was tried'); }
-    st.spent = (st.spent || 0) + spent;
-    if (stopAsked(id)) { st.tries -= 1; save(); return log(id, `stopped by you; this slice's unfinished work stays in ${dir}`); }
-    // Codex's sandbox cannot write to git, so the harness commits what the agent left, named after the slice.
-    if (code === 0 && sh('git', ['status', '--porcelain'], dir).out.trim()) {
-      const note = fs.existsSync(`${logBase}.md`) ? fs.readFileSync(`${logBase}.md`, 'utf8').trim().slice(0, 4000) : '';
-      sh('git', ['add', '-A'], dir);
-      sh('git', ['commit', '-q', '-m', (keep ? 'Review fixes: ' : '') + slice.replace(/\s+/g, ' ').slice(0, keep ? 58 : 72), ...(note ? ['-m', note] : [])], dir);
-      log(id, 'committed the agent\'s changes');
-    }
-
-    const fail = (why) => {
-      st.lastFailure = why;
-      log(id, `failed: ${why}`);
-      if (st.tries >= 2) { st.status = 'needs-you'; st.reason = why; }
-      save();
-    };
-    const commits = sh('git', ['rev-list', '--count', `origin/${cfg.base}..HEAD`], dir).out.trim();
-    if (commits === '0' || (keep && !sh('git', ['status', '--porcelain'], dir).out.trim() && code !== 0)) {
-      if (creditsGone) { st.tries -= 1; save(); return log(id, 'credits ran out before this slice made a commit; it starts over next run'); }
-      fail(code === 0 ? 'no commit made' : `codex exited ${code} with no commit`);
-      if (st.status !== 'needs-you' && !once) { qi--; continue; }
-      qi--;
-      continue;
-    }
-    if (sh('git', ['status', '--porcelain'], dir).out.trim()) {
-      if (creditsGone) { st.tries -= 1; save(); return log(id, `credits ran out mid-slice; its unfinished work stays in ${dir}`); }
-      fail('left uncommitted or untracked files');
-      if (once) return;
-      qi--;
-      continue;
+    const head = fs.existsSync(dir) ? sh('git', ['rev-parse', '--abbrev-ref', 'HEAD'], dir, true).out.trim() : '';
+    // This slice's worktree still holds its own work (a restart, a timeout or review feedback).
+    const mine = Boolean(!st.fresh && st.branch && head === st.branch);
+    // Its pull request was already open when the harness stopped: only wait for it.
+    const prState = st.pr && st.remote && !st.fresh && !st.feedback && !st.lastFailure ? sh('gh', ['pr', 'view', st.pr, '--json', 'state', '--jq', '.state'], repo, true).out.trim() : '';
+    const waiting = prState === 'MERGED' || (prState === 'OPEN' && mine);
+    let logBase = '';
+    let keep = false;
+    if (!waiting) {
+      freshTarget(id, dir);
+      const built = await build(id, l, slice, st, dir, branch, head, mine);
+      if (built === 'stop') return;
+      if (built === 'retry') { if (once) return; qi--; continue; }
+      ({ logBase, keep } = built);
     }
     const files = sh('git', ['diff', '--name-only', `origin/${cfg.base}...HEAD`], dir).out.trim().split('\n').filter(Boolean);
-    const ok = allowed(l);
-    const outside = files.filter((f) => !ok.some((r) => r.test(f)));
-    if (outside.length) { fail(`changed files outside the lane: ${outside.join(', ')}`); if (once) return; qi--; continue; }
-    // A slice that deletes a lot is far more likely a mistake than a feature.
-    const deleted = sh('git', ['diff', '--name-only', '--diff-filter=D', `origin/${cfg.base}...HEAD`], dir).out.trim().split('\n').filter(Boolean);
-    const stat = sh('git', ['diff', '--numstat', `origin/${cfg.base}...HEAD`], dir).out.trim().split('\n').filter(Boolean);
-    const removedLines = stat.reduce((n, l) => n + (Number(l.split('\t')[1]) || 0), 0);
-    if (deleted.length > (cfg.maxDeletedFiles ?? 3) || removedLines > (cfg.maxRemovedLines ?? 1500)) {
-      fail(`deletes too much (${deleted.length} files, ${removedLines} lines); split it or explain why in the final message`);
-      if (once) return;
-      qi--;
-      continue;
-    }
     const sharedRes = [...cfg.shared, ...(cfg.sharedEdit || [])].map(toRe);
     const touchesShared = files.some((f) => sharedRes.some((r) => r.test(f)));
     if (touchesShared) await takeSharedLock(id);
     try {
-      const why = await mergeMainAndCheck(id, dir);
-      if (why) { fail(why); if (once) return; qi--; continue; }
-
-      const open = keep && st.pr && sh('gh', ['pr', 'view', st.pr, '--json', 'state', '--jq', '.state'], dir, true).out.trim() === 'OPEN';
-      const remote = open ? st.remote : sh('git', ['ls-remote', '--heads', 'origin', branch], dir).out.trim() ? `${branch}-${Date.now().toString(36)}` : branch;
-      sh('git', ['push', '-q', '-u', 'origin', `HEAD:refs/heads/${remote}`], dir);
-      const body = fs.existsSync(`${logBase}.md`) ? fs.readFileSync(`${logBase}.md`, 'utf8') : slice;
-      const url = open ? st.pr : sh('gh', ['pr', 'create', '--base', cfg.base, '--head', remote, '--title', slice.slice(0, 70), '--body', body], dir, true).out.trim().split('\n').pop();
-      Object.assign(st, { branch, remote, pr: url, feedback: undefined });
-      save();
-      if (open) fs.rmSync(path.join(root, '_approved', url.split('/').pop()), { force: true });
-      log(id, `pull request: ${url}${touchesShared ? ' (holds the shared-files lock until it merges)' : ''}`);
-      // Auto-merge if the repo allows it; otherwise the harness merges itself once checks pass.
+      let remote = st.remote;
+      let url = st.pr;
+      let auto = false;
+      let asked = false;
+      if (waiting) log(id, `waiting again for ${url}`);
+      else {
+        const why = await mergeMainAndCheck(id, dir);
+        if (why) {
+          // A conflict can only be solved from the newest main; a failed check is fixed on this branch.
+          if (why.startsWith('main changed')) Object.assign(st, { fresh: true, feedback: undefined });
+          else st.feedback = why;
+          st.lastFailure = why;
+          log(id, `failed: ${why}`);
+          if (st.tries >= 2) { st.status = 'needs-you'; st.reason = why; }
+          save();
+          if (once) return;
+          qi--;
+          continue;
+        }
+        const open = keep && st.pr && sh('gh', ['pr', 'view', st.pr, '--json', 'state', '--jq', '.state'], dir, true).out.trim() === 'OPEN';
+        remote = open ? st.remote : sh('git', ['ls-remote', '--heads', 'origin', branch], dir).out.trim() ? `${branch}-${Date.now().toString(36)}` : branch;
+        sh('git', ['push', '-q', '-u', 'origin', `HEAD:refs/heads/${remote}`], dir);
+        const body = fs.existsSync(`${logBase}.md`) ? fs.readFileSync(`${logBase}.md`, 'utf8') : slice;
+        url = open ? st.pr : sh('gh', ['pr', 'create', '--base', cfg.base, '--head', remote, '--title', slice.slice(0, 70), '--body', body], dir, true).out.trim().split('\n').pop();
+        Object.assign(st, { remote, pr: url, feedback: undefined, lastFailure: undefined });
+        save();
+        if (open) fs.rmSync(path.join(root, '_approved', url.split('/').pop()), { force: true });
+        log(id, `pull request: ${url}${touchesShared ? ' (holds the shared-files lock until it merges)' : ''}`);
+        // Auto-merge if the repo allows it; otherwise the harness merges itself once checks pass.
+        auto = cfg.autoMerge && !cfg.review && sh('gh', ['pr', 'merge', url, '--auto', '--squash'], dir, true).ok;
+        if (cfg.autoMerge && !cfg.review && !auto) log(id, 'auto-merge is not turned on for the repo; merging when checks pass instead');
+        if (stopAll) { st.status = 'pushed'; save(); return log(id, `pushed before stopping: ${url}`); }
+      }
       // With "review": true nothing merges until the conductor writes _approved/<pull request number>.
       const approval = path.join(root, '_approved', url.split('/').pop());
-      let asked = false;
-      const auto = cfg.autoMerge && !cfg.review && sh('gh', ['pr', 'merge', url, '--auto', '--squash'], dir, true).ok;
-      if (cfg.autoMerge && !cfg.review && !auto) log(id, 'auto-merge is not turned on for the repo; merging when checks pass instead');
-      if (stopAll) { st.status = 'pushed'; st.pr = url; save(); return log(id, `pushed before stopping: ${url}`); }
 
       // Wait for the merge. If main moves first, update the branch, check again and push again.
       let merged = false;
@@ -432,7 +557,7 @@ async function lane(id) {
           if (again) { st.status = 'needs-you'; st.reason = `${again} (${url})`; break; }
           sh('git', ['push', '-q', 'origin', `HEAD:refs/heads/${remote}`], dir);
         }
-        await new Promise((r) => setTimeout(r, 60e3));
+        await pause(60);
       }
       if (!merged) {
         if (st.status !== 'needs-you') { st.status = 'needs-you'; st.reason = `pull request not merged: ${url}`; }
