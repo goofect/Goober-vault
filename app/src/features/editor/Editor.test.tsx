@@ -28,6 +28,7 @@ let dispose: (() => void) | undefined;
 afterEach(() => {
   dispose?.();
   dispose = undefined;
+  host.noteSchemaIds.mockReset().mockResolvedValue([]);
   document.body.replaceChildren();
 });
 
@@ -85,5 +86,26 @@ describe("Editor keymap schemas", () => {
     await vi.waitFor(() => expect(editor.dataset.schemaIds).toBe('["item","entry"]'));
     setIndexVersion(2);
     await vi.waitFor(() => expect(editor.dataset.schemaIds).toBe('["entry"]'));
+  });
+
+  it("does not apply a stale schema lookup after a newer index lookup", async () => {
+    host.noteSchemaIds.mockReset();
+    const pending: Array<(ids: string[]) => void> = [];
+    host.noteSchemaIds.mockImplementation(() => new Promise<string[]>((resolve) => pending.push(resolve)));
+    const [indexVersion, setIndexVersion] = createSignal(1);
+    await open("item.md", "---\nfield: value\n---\n", indexVersion);
+
+    const editor = document.querySelector<HTMLElement>(".editor")!;
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+    setIndexVersion(2);
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+
+    const resolveNewer = pending[1]!;
+    resolveNewer(["entry"]);
+    await vi.waitFor(() => expect(editor.dataset.schemaIds).toBe('["entry"]'));
+    const resolveOlder = pending[0]!;
+    resolveOlder(["item"]);
+    await new Promise<void>((resolve) => queueMicrotask(resolve));
+    expect(editor.dataset.schemaIds).toBe('["entry"]');
   });
 });

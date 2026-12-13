@@ -22,6 +22,7 @@ describe("keymap when clauses", () => {
     expect(matchesKeymapWhen("schema:item", matchingSchemas)).toBe(true);
     expect(matchesKeymapWhen("schema:entry", matchingSchemas)).toBe(true);
     expect(matchesKeymapWhen("schema:topic", matchingSchemas)).toBe(false);
+    expect(matchesKeymapWhen("schema:topic-β", { ...context, schemas: ["topic-β"] })).toBe(true);
   });
 
   it("counts joined atoms for specificity", () => {
@@ -40,6 +41,8 @@ describe("keymap when clauses", () => {
       "selection &&",
       "panel:",
       "modal",
+      "",
+      "   ",
     ]) {
       expect(keymapSpecificity(clause), clause).toBeNull();
       expect(matchesKeymapWhen(clause, context), clause).toBe(false);
