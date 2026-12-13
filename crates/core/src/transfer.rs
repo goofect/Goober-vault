@@ -275,9 +275,9 @@ fn destination_dir(source_root: &Path, path: &Path, must_be_new: bool) -> Result
         }
         Err(error) => return Err(io_error(path, error)),
     };
-    if candidate == source_root || candidate.starts_with(source_root) {
+    if candidate.starts_with(source_root) || source_root.starts_with(&candidate) {
         return Err(Error::Transfer(
-            "the destination cannot be inside the source vault".into(),
+            "the destination cannot be inside the source vault or contain it".into(),
         ));
     }
     Ok(candidate)
@@ -893,6 +893,19 @@ mod tests {
         assert_eq!(report.copied, ["a.md"]);
         assert_eq!(report.skipped.len(), 1);
         assert_eq!(report.skipped[0].path, "pipe");
+    }
+
+    #[test]
+    fn a_destination_that_contains_the_source_vault_is_refused() {
+        let parent = tempfile::tempdir().unwrap();
+        let source = parent.path().join("Alpha");
+        // A folder named like the vault maps a copy from the parent back into the vault.
+        fs::create_dir_all(source.join("Alpha")).unwrap();
+        fs::write(source.join("Alpha/entry.md"), "x").unwrap();
+        let before = snapshot(&source);
+        assert!(import_vault(&source, parent.path()).is_err());
+        assert!(export_obsidian(&source, parent.path()).is_err());
+        assert_eq!(snapshot(&source), before);
     }
 
     #[test]
