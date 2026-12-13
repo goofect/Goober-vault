@@ -11,7 +11,8 @@ const liveHost = vi.hoisted(() => ({
 }));
 const liveDocuments = vi.hoisted(() => new Map<string, { path: string; source: string }>());
 vi.mock("../../host", () => ({ host: liveHost }));
-vi.mock("./splitCheck", () => ({ singleBlockChangeFilter: () => [] }));
+const acceptsSliceText = vi.hoisted(() => vi.fn((_text: string, _listItem?: boolean) => true));
+vi.mock("./splitCheck", async (importOriginal) => ({ ...await importOriginal<typeof import("./splitCheck")>(), acceptsSliceText }));
 
 import type { EditorBackend } from "./contract";
 import { noteEditorExtensions } from "./extensions";
@@ -232,6 +233,51 @@ describe("mounted live mirrors", () => {
     }
   });
 
+  it("mirrors a block of the same note and stops only when that block recurs", async () => {
+    vi.stubGlobal("IntersectionObserver", ImmediateIntersectionObserver);
+    const source = "![[#^one]]\n\nsee ![[#^one]] ^one\n";
+    const block = "see ![[#^one]] ^one";
+    const { backend } = makeBackend({ "Self.md": source });
+    liveHost.liveOpen.mockImplementation(async (_key, _path, revision) => ({
+      revision,
+      blocks: [{
+        ordinal: 1, kind: "paragraph", parent: null, from: source.indexOf(block), to: source.indexOf(block) + block.length,
+        anchor: "one", heading_path: null, heading_level: null, section_to: null, task_status: null,
+      }],
+    }));
+    const embed = async (): Promise<EmbedContent> => ({ path: "Self.md", html: "<p>see</p>", line: null, anchor: "one" });
+    const root = document.createElement("div");
+    document.body.append(root);
+    const view = new EditorView({
+      parent: root,
+      state: EditorState.create({
+        doc: "![[#^one]]\n",
+        extensions: noteEditorExtensions({
+          onEdit: () => {},
+          undo: () => false,
+          redo: () => false,
+          onSave: () => {},
+          onBlur: () => {},
+          onFollowLink: () => {},
+          embed,
+          ancestorPaths: () => new Set(["Self.md"]),
+          mountMirror: (content, container, ancestors) => mountLiveMirror({
+            content, container, ancestors, vaultKey: "vault-self", scope: "/vault-self", backend, embed,
+          }),
+        }),
+      }),
+    });
+
+    try {
+      await vi.waitFor(() => expect(root.querySelector(".cm-lp-embed-live .cm-editor")).not.toBeNull());
+      await vi.waitFor(() => expect(root.querySelector(".cm-lp-embed-live .cm-lp-embed-static")?.textContent).toBe("Embed cycle stopped."));
+      expect(root.querySelectorAll(".cm-editor")).toHaveLength(2);
+    } finally {
+      view.destroy();
+      root.remove();
+    }
+  });
+
   it("keeps ten live views of one anchored block in sync and saves one source file", async () => {
     const { backend, files, saves } = makeBackend({ "Target.md": "- [ ] shared task ^shared\n\noutside\n" });
     liveHost.liveOpen.mockImplementation(async (key, path, revision, source) => {
@@ -279,6 +325,65 @@ describe("mounted live mirrors", () => {
       lease?.release();
       cleanups.forEach((cleanup) => cleanup());
       containers.forEach((container) => container.remove());
+    }
+  });
+
+  it("keeps every keystroke typed at the start or end of a mirrored slice", async () => {
+    const { backend } = makeBackend({ "Target.md": "before\n\nentry ^edge\n\nafter\n" });
+    liveHost.liveOpen.mockImplementation(async (_key, _path, revision, source) => liveParse(revision, source ?? ""));
+    const container = document.createElement("div");
+    document.body.append(container);
+    const cleanup = await mountLiveMirror({
+      content: { path: "Target.md", html: "<p>Entry</p>", line: null, anchor: "edge" },
+      container,
+      ancestors: new Set(),
+      vaultKey: "vault-edge",
+      scope: "/vault-edge",
+      backend,
+    });
+    const lease = acquireSession("vault-edge", "Target.md", () => { throw new Error("target session should already be open"); }, () => {});
+
+    try {
+      const view = viewIn(container);
+      const type = (at: number, insert: string) => view.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length } });
+      type(0, "a");
+      type(1, "b");
+      type(view.state.doc.length, "c");
+      type(view.state.doc.length, "d");
+
+      expect(view.state.doc.toString()).toBe("abentry ^edgecd");
+      expect(acceptsSliceText).toHaveBeenLastCalledWith("abentry ^edgecd", true); // the mock parses every block as a list item
+      expect(lease.session.text).toBe("before\n\nabentry ^edgecd\n\nafter\n");
+    } finally {
+      lease.release();
+      cleanup();
+      container.remove();
+    }
+  });
+
+  it("survives typing in the source while a reloaded note is not parsed yet", async () => {
+    const { backend, externalWrite } = makeBackend({ "Target.md": "a long preface line\n\nentry ^late\n" });
+    liveHost.liveOpen.mockImplementation(async (_key, _path, revision, source) => liveParse(revision, source ?? ""));
+    const container = document.createElement("div");
+    document.body.append(container);
+    const cleanup = await mountLiveMirror({
+      content: { path: "Target.md", html: "<p>Entry</p>", line: null, anchor: "late" },
+      container,
+      ancestors: new Set(),
+      vaultKey: "vault-late",
+      scope: "/vault-late",
+      backend,
+    });
+    const lease = acquireSession("vault-late", "Target.md", () => { throw new Error("target session should already be open"); }, () => {});
+
+    try {
+      liveHost.liveOpen.mockImplementation(() => new Promise<LiveParse>(() => {}));
+      await lease.session.handleEvent({ type: "file_changed", path: "Target.md", revision: externalWrite("Target.md", "^late\n") });
+      expect(() => lease.session.noteEdit([{ from: 0, to: 0, insert: "x" }])).not.toThrow();
+    } finally {
+      lease.release();
+      cleanup();
+      container.remove();
     }
   });
 

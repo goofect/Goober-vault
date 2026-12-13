@@ -4,6 +4,8 @@ import type { NoteSource, NoteState, Revision, SaveOutcome, SourceEdit } from ".
 import type { EditorBackend } from "./contract";
 import { linkAt } from "./extensions";
 import { EditorSession, editorSessionKey, editorTextOf, type EditorBuffer } from "./session";
+import { resolveMerge, threeWayMerge } from "./threeWay";
+import { LiveSync } from "./liveSync";
 
 const rev = (hash: string): Revision => ({ size: hash.length, mtime_ms: 1, hash });
 
@@ -100,10 +102,9 @@ class FakeDisk implements EditorBackend {
 class FakeBuffer implements EditorBuffer {
   text = "";
   readOnly = false;
-  separator = "";
   constructor(private session: () => EditorSession) {}
   getText() { return this.text; }
-  replaceText(t: string, sep: string) { this.text = editorTextOf(t); this.separator = sep; }
+  replaceText(t: string) { this.text = editorTextOf(t); }
   setReadOnly(ro: boolean) { this.readOnly = ro; }
   applyEdits(edits: SourceEdit[]) {
     for (const edit of [...edits].sort((a, b) => b.from - a.from)) {
@@ -226,6 +227,27 @@ describe("EditorSession", () => {
     expect(disk.text).toBe("hello mine");
     expect(s.status().kind).toBe("clean");
     expect(s.diskText()).toBeNull();
+  });
+
+  it("does not lose text typed while keep-mine is preparing the file", async () => {
+    const { disk, buf, s } = setup();
+    await s.load();
+    buf.type(" mine");
+    await s.handleEvent({ type: "file_changed", path: "Note.md", revision: disk.external("theirs") });
+
+    const keeping = s.keepMine();
+    const apply = disk.applyEdits.bind(disk);
+    disk.applyEdits = async (source, batches) => {
+      const result = await apply(source, batches);
+      buf.type(" later");
+      return result;
+    };
+    await keeping;
+    disk.applyEdits = apply;
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(disk.text).toBe("hello mine later");
+    expect(s.dirty).toBe(false);
   });
 
   it("can take the disk version instead", async () => {
@@ -451,7 +473,6 @@ describe("EditorSession", () => {
     const { disk, buf, s } = setup();
     disk.text = "\uFEFFa\r\nb\r\nc\nd\re";
     await s.load();
-    expect(buf.separator).toBe("\r\n");
     expect(buf.text).toBe("a\nb\nc\nd\ne");
     expect(s.status().kind).toBe("clean");
     expect(disk.saves).toEqual([]);
@@ -470,6 +491,45 @@ describe("EditorSession", () => {
     expect(disk.text).toBe("\uFEFFA\r\nβ\r\nrow\r\nc\nD\rE");
     expect(disk.saves).toEqual(["\uFEFFA\r\nβ\r\nrow\r\nc\nD\rE"]);
     expect(s.status().kind).toBe("clean");
+  });
+
+  it("never shows a view new text with the previous text's live parse", async () => {
+    const disk = new FakeDisk();
+    const live = new LiveSync("key", "Note.md", {
+      open: async (_key, _path, revision) => ({ revision, blocks: [] }),
+      edit: async (_key, revision) => ({ revision, blocks: [] }),
+      close: async () => {},
+    });
+    const s = new EditorSession("vault-a", "Note.md", disk, 1000, live);
+    await s.load();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(live.parse()).not.toBeNull();
+
+    const seen: unknown[] = [];
+    const buf = new FakeBuffer(() => s);
+    s.attachBuffer(buf);
+    buf.replaceText = () => { seen.push(live.parse()); };
+    await s.handleEvent({ type: "file_changed", path: "Note.md", revision: disk.external("new") });
+    await vi.advanceTimersByTimeAsync(0);
+    s.restore("draft");
+    expect(seen).toEqual([null, null]);
+  });
+
+  it("takes in an outside write without dropping text typed meanwhile", async () => {
+    const { disk, buf, s } = setup();
+    await s.load();
+    const read = disk.read.bind(disk);
+    disk.read = async (path) => {
+      const doc = await read(path);
+      buf.type(" typed");
+      return doc;
+    };
+
+    expect(await s.writeOutside(async () => disk.external("hello ^id"))).toBeNull();
+
+    expect(buf.text).toBe("hello typed");
+    expect(s.status()).toMatchObject({ kind: "conflict", reason: "changed_on_disk" });
+    expect(disk.text).toBe("hello ^id");
   });
 
   it("detects changes missed by the watcher when checked directly", async () => {
@@ -523,6 +583,63 @@ describe("EditorSession", () => {
     expect(again.disk.saves).toEqual([]); // never saved without a choice
     await again.s.keepMine();
     expect(again.disk.text).toBe("hello mine");
+  });
+
+  it("keeps a restored draft in conflict through a disk check or a failed action", async () => {
+    const { disk, buf, s } = setup();
+    disk.text = "newer on disk";
+    await s.load();
+    s.restore("stale draft");
+
+    await s.checkDisk();
+    expect(s.status()).toMatchObject({ kind: "conflict", reason: "changed_on_disk" });
+    await s.save();
+    expect(disk.text).toBe("newer on disk");
+
+    const read = disk.read.bind(disk);
+    disk.read = async () => { throw { code: "io", message: "busy" }; };
+    await s.showDisk();
+    disk.read = read;
+    buf.type("!");
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(disk.saves).toEqual([]);
+    expect(s.status()).toMatchObject({ kind: "conflict" });
+    expect(await s.close()).toBe("stale draft!");
+  });
+
+  it("offers a choice again when a restored draft's file is removed and returns", async () => {
+    const { disk, s } = setup();
+    await s.load();
+    s.restore("kept draft");
+    await s.handleEvent({ type: "file_removed", path: "Note.md" });
+    await s.checkDisk();
+    expect(s.status()).toMatchObject({ kind: "conflict", reason: "changed_on_disk" });
+    expect(disk.saves).toEqual([]);
+  });
+
+  it("does not raise a conflict for a CRLF draft equal to the file", async () => {
+    const { disk, s } = setup();
+    disk.text = "a\r\nb\r\n";
+    await s.load();
+    expect(s.restore("a\r\nb\r\n")).toBe(true);
+    expect(s.status().kind).toBe("clean");
+    expect(s.dirty).toBe(false);
+  });
+
+  it("makes the person choose between a restored draft and newer disk text", async () => {
+    const { disk, s } = setup();
+    disk.text = "newer on disk";
+    await s.load();
+    s.restore("kept draft");
+
+    const snapshot = await s.conflictSnapshot();
+    const plan = threeWayMerge(snapshot.base, snapshot.draft, snapshot.disk);
+    expect(snapshot.base).toBe("");
+    expect(plan.conflicts).toHaveLength(1);
+    expect(resolveMerge(plan, {})).toBeNull();
+
+    expect(await s.applyConflictCompare(snapshot, resolveMerge(plan, { 0: "draft" })!)).toBe("saved");
+    expect(disk.text).toBe("kept draft");
   });
 
   it("restores text for a note that is gone, as removed", async () => {

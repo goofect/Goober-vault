@@ -41,8 +41,9 @@ export type EditorStatus =
 
 export interface EditorBuffer {
   getText(): string;
-  /** Replaces the LF-normalized editor document. Must not be reported through noteEdit(). */
-  replaceText(text: string, lineSeparator: string, origin?: "cli" | "external"): void;
+  /** Replaces the LF-normalized editor document. Must not be reported through noteEdit().
+   *  Views never set a line separator: Rust alone maps LF edits to the file's endings. */
+  replaceText(text: string, origin?: "cli" | "external"): void;
   /** Applies a session transaction to this view without recording view-local history. */
   applyEdits(edits: SourceEdit[], change?: { source: string; origin: SessionTransactionOrigin }): void;
   setReadOnly(readOnly: boolean): void;
@@ -156,7 +157,8 @@ export class EditorSession {
   private deferred: VaultEvent[] = [];
   private timer: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
-  private sourceLineSeparator = "\n";
+  /** A restored draft not yet resolved: only an explicit choice may write it. */
+  private restored = false;
   private cliPatchPending = false;
   private noteEntityId: string | null = null;
   private noteIdentityRegistrar: ((id: string) => boolean) | null = null;
@@ -205,7 +207,7 @@ export class EditorSession {
   /** Adds a pane to this note's canonical session. The returned function detaches it. */
   attachBuffer(buffer: EditorBuffer): () => void {
     this.buffers.add(buffer);
-    buffer.replaceText(this.text, this.sourceLineSeparator);
+    buffer.replaceText(this.text);
     buffer.setReadOnly(this.status().kind === "read_only");
     return () => this.buffers.delete(buffer);
   }
@@ -288,6 +290,11 @@ export class EditorSession {
     if (!this.base || !this.dirty || kind === "loading" || kind === "read_only" || kind === "conflict") {
       return Promise.resolve();
     }
+    // An error may have replaced the conflict; the draft still needs a choice.
+    if (this.restored) {
+      this.conflict("changed_on_disk", this.base);
+      return Promise.resolve();
+    }
     return this.runSave(this.base);
   }
 
@@ -333,10 +340,29 @@ export class EditorSession {
       const st = await this.backend.check(this.path(), this.base);
       if (st.state === "changed") await this.diskChanged(st.disk);
       else if (st.state === "missing") this.conflict("removed", null);
-      else if (this.status().kind === "conflict") this.setStatus({ kind: this.dirty ? "dirty" : "clean" });
+      else {
+        // The file is back as it was. Any other conflict stays until the person chooses.
+        const status = this.status();
+        if (status.kind !== "conflict" || status.reason !== "removed") return;
+        if (this.restored) this.conflict("changed_on_disk", this.base);
+        else this.setStatus({ kind: this.dirty ? "dirty" : "clean" });
+      }
     } catch (e) {
       this.fail(e);
     }
+  }
+
+  /** Runs a write made outside this session (make portable) on a settled note, then takes
+   *  the result in as any disk change, so typing meanwhile is never replaced. Null when
+   *  the note could not be settled before or after. */
+  async writeOutside<T>(write: () => Promise<T | null>): Promise<T | null> {
+    const settled = () => !this.dirty && this.status().kind === "clean";
+    await this.save();
+    if (!settled()) return null;
+    const result = await write();
+    if (result === null) return null;
+    await this.checkDisk();
+    return settled() ? result : null;
   }
 
   /** Conflict resolution: discard the buffer and take the disk version. */
@@ -361,8 +387,7 @@ export class EditorSession {
         return;
       }
       this.setDiskText(null);
-      const exactMine = await this.materializeCurrent();
-      await this.runSave(st.state === "changed" ? st.disk : this.base, exactMine);
+      await this.runSave(st.state === "changed" ? st.disk : this.base, true);
     } catch (e) {
       this.fail(e);
     }
@@ -382,11 +407,12 @@ export class EditorSession {
 
   /** Reads all three versions without changing the session or its buffers. */
   async conflictSnapshot(): Promise<ConflictSnapshot> {
-    if (!this.baseSource || !this.base || this.status().kind !== "conflict") {
+    if (this.baseSource === null || !this.base || this.status().kind !== "conflict") {
       throw new Error("There is no open note conflict to compare.");
     }
     const generation = this.editGen;
-    const base = editorTextOf(this.baseSource);
+    // A restored draft has no known ancestor: an empty base makes the person choose.
+    const base = this.restored ? "" : editorTextOf(this.baseSource);
     const draft = this.text;
     const doc = await this.backend.read(this.path());
     if (doc.lossy) throw new Error("The file on disk is not valid UTF-8 and cannot be compared safely.");
@@ -419,16 +445,16 @@ export class EditorSession {
     const edit = oneEditorEdit(diskText, mergedText);
     this.base = doc.revision;
     this.baseSource = doc.text;
+    this.restored = false;
     this.pendingEdits = [];
     this.untrackedEditGen = 0;
-    this.sourceLineSeparator = lineSeparatorOf(doc.text);
     this.resetState(diskText);
+    void this.live?.reset(doc.text); // first: views must not read the old parse
     this.broadcastText("external");
     for (const buffer of this.buffers) buffer.setReadOnly(false);
     this.savedGen = this.editGen;
     this.setDiskText(null);
     this.setStatus({ kind: "clean" });
-    void this.live?.reset(doc.text);
     if (edit) this.applySessionEdits([edit], "merge");
     await this.save();
     const status = this.status();
@@ -508,13 +534,14 @@ export class EditorSession {
   restore(mine: string): boolean {
     const kind = this.status().kind;
     if (kind === "loading" || kind === "read_only") return false;
-    if (kind !== "conflict" && mine === this.text) return true;
+    if (kind !== "conflict" && (mine === this.text || mine === this.baseSource)) return true;
+    this.restored = true;
     this.baseSource = mine;
     this.pendingEdits = [];
     this.untrackedEditGen = 0;
     this.resetState(mine);
-    this.broadcastText();
     void this.live?.reset(mine);
+    this.broadcastText();
     this.editGen++;
     if (kind !== "conflict") {
       if (this.base) this.conflict("changed_on_disk", this.base);
@@ -532,13 +559,13 @@ export class EditorSession {
   ): void {
     const readOnly: ReadOnlyReason | null = !utf8 ? "not_utf8" : vaultReadOnly ? "vault_read_only" : null;
     this.baseSource = text;
+    this.restored = false;
     this.pendingEdits = [];
     this.untrackedEditGen = 0;
-    this.sourceLineSeparator = lineSeparatorOf(text);
     this.resetState(text);
+    if (utf8) void this.live?.reset(text); // first: views must not read the old parse
     this.broadcastText(origin);
     for (const buffer of this.buffers) buffer.setReadOnly(readOnly !== null);
-    if (utf8) void this.live?.reset(text);
     this.base = revision;
     this.savedGen = this.editGen;
     this.setDiskText(null);
@@ -569,7 +596,9 @@ export class EditorSession {
     return this.backend.applyEdits(this.baseSource, this.pendingEdits);
   }
 
-  private runSave(base: Revision, overwriteSource?: string): Promise<void> {
+  /** `overwrite` writes the whole text rather than patching what is on disk. The text and
+   *  the edits it covers are one snapshot, so later typing stays unsaved. */
+  private runSave(base: Revision, overwrite = false): Promise<void> {
     clearTimeout(this.timer);
     const gen = this.editGen;
     const text = this.text;
@@ -580,15 +609,16 @@ export class EditorSession {
     this.setStatus({ kind: "saving" });
     const attempt = (async () => {
       try {
-        const exactSource = overwriteSource ?? (untrackedAtSnapshot || !this.baseSource
+        const exactSource = untrackedAtSnapshot || !this.baseSource
           ? text
-          : await this.backend.applyEdits(this.baseSource, batches));
-        const r = overwriteSource !== undefined || untrackedAtSnapshot || !this.baseSource
+          : await this.backend.applyEdits(this.baseSource, batches);
+        const r = overwrite || untrackedAtSnapshot || !this.baseSource
           ? await this.backend.save(path, exactSource, base)
           : await this.backend.saveEdits(path, batches, base);
         if (r.outcome === "saved") {
           this.base = r.revision;
           this.baseSource = exactSource;
+          this.restored = false;
           this.pendingEdits.splice(0, batchCount);
           if (untrackedAtSnapshot && this.untrackedEditGen <= gen) this.untrackedEditGen = 0;
           this.savedGen = gen;
@@ -884,7 +914,6 @@ export class EditorSession {
     this.baseSource = doc.text;
     this.pendingEdits = [];
     this.untrackedEditGen = 0;
-    this.sourceLineSeparator = lineSeparatorOf(doc.text);
     this.savedGen = this.editGen;
     this.setStatus({ kind: "clean" });
     void this.live?.reset(doc.text);
@@ -917,7 +946,7 @@ export class EditorSession {
   }
 
   private broadcastText(origin: "cli" | "external" = "external"): void {
-    for (const buffer of this.buffers) buffer.replaceText(this.text, this.sourceLineSeparator, origin);
+    for (const buffer of this.buffers) buffer.replaceText(this.text, origin);
   }
 }
 
@@ -943,9 +972,4 @@ function oneEditorEdit(before: string, after: string): SourceEdit | null {
 
 function verb(to: "after" | "before"): string {
   return to === "before" ? "Undo" : "Redo";
-}
-
-function lineSeparatorOf(source: string): string {
-  const match = source.match(/\r\n|\r|\n/);
-  return match?.[0] ?? "\n";
 }
