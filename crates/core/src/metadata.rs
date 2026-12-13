@@ -4208,9 +4208,14 @@ fn portable_anchor_edit(
         }
         "quote" | "callout" | "table" | "code" => {
             let newline = newline_for(offsets);
-            // The block's own line terminator stays after the marker, so no blank line is
-            // added after it.
-            let addition = format!("{newline}{newline}{marker}");
+            let mut addition = format!("{newline}{newline}{marker}");
+            // Text directly below would join the marker's paragraph, so keep them apart.
+            if lines
+                .get(line_index + 1)
+                .is_some_and(|&(start, end, _)| !source[start..end].trim().is_empty())
+            {
+                addition.push_str(newline);
+            }
             replace_source_span(offsets, line_end..line_end, &addition)
         }
         "heading" => Err(Error::BlockNotPortable(
@@ -4449,6 +4454,19 @@ fn patch_source(
                     let block = analysis.blocks.get(ordinal).ok_or_else(|| {
                         Error::UnsafePatch("target block has no current source range".into())
                     })?;
+                    let refused = || {
+                        Error::UnsafePatch(format!(
+                            "a property line added here would not belong to this {}",
+                            block.kind
+                        ))
+                    };
+                    // After a table, HTML or a list the line joins something else.
+                    if !matches!(
+                        block.kind,
+                        "heading" | "paragraph" | "list_item" | "quote" | "callout" | "footnote"
+                    ) {
+                        return Err(refused());
+                    }
                     let newline = newline_for(&offsets);
                     let lines = line_table(source);
                     let mut at = (block.byte_end as usize).min(source.len());
@@ -4504,7 +4522,19 @@ fn patch_source(
                             "target block ends inside a UTF-8 character".into(),
                         ));
                     }
-                    replace_source_span(&offsets, at..at, &insertion)
+                    let patched = replace_source_span(&offsets, at..at, &insertion)?;
+                    // A nested fence, or a key that lines cannot spell, leaves it unread.
+                    let analysis = analyze(&patched);
+                    if !extract_properties(&patched, &analysis, block_ids)
+                        .properties
+                        .iter()
+                        .any(|p| {
+                            p.block_id.as_ref() == Some(id) && p.key.eq_ignore_ascii_case(key)
+                        })
+                    {
+                        return Err(refused());
+                    }
+                    Ok(patched)
                 }
             }
         }
@@ -6720,6 +6750,51 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn an_anchor_after_a_fence_is_separated_from_the_text_below() {
+        let source = "```\nx\n```\nNext\n";
+        let analysis = analyze(source);
+        let offsets = SourceOffsetMap::new(source.as_bytes()).unwrap();
+        let edited =
+            portable_anchor_edit(source, &offsets, &analysis, &analysis.blocks[0], "id").unwrap();
+        assert_eq!(edited, "```\nx\n```\n\n^id\n\nNext\n");
+        assert_eq!(analyze(&edited).blocks[0].anchor.as_deref(), Some("id"));
+    }
+
+    #[test]
+    fn a_block_property_is_refused_where_the_line_would_leave_the_block() {
+        let add = |source: &str, kind: &str| {
+            let analysis = analyze(source);
+            let ids = (0..analysis.blocks.len())
+                .map(|i| format!("b{i}"))
+                .collect::<Vec<_>>();
+            let block = analysis.blocks.iter().find(|b| b.kind == kind).unwrap();
+            patch_source(
+                source,
+                &analysis,
+                &ids,
+                &extract_properties(source, &analysis, &ids),
+                &PropertyTarget::Block(ids[block.ordinal as usize].clone()),
+                "key",
+                &PropertyPatch::Add(Value::String("v".into())),
+            )
+        };
+        for (source, kind) in [
+            ("| a |\n| - |\n| b |\n", "table"),
+            ("```\nx\n```\n", "code"),
+            ("<div>x</div>\n", "html"),
+            ("- a\n- b\n", "list"),
+            ("- a\n\n  ```\n  x\n  ```\n", "list_item"),
+            ("> ```\n> x\n> ```\n", "quote"),
+        ] {
+            assert!(add(source, kind).is_err(), "{kind}: {source:?}");
+        }
+        assert_eq!(add("Text\n", "paragraph").unwrap(), "Text\nkey:: v\n");
+        assert_eq!(add("- a\n", "list_item").unwrap(), "- a\nkey:: v\n");
+        assert_eq!(add("> a\n", "quote").unwrap(), "> a\nkey:: v\n");
+        assert_eq!(add("# A\n", "heading").unwrap(), "# A\nkey:: v\n");
     }
 
     #[test]
