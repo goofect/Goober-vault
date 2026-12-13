@@ -352,6 +352,19 @@ export class EditorSession {
     }
   }
 
+  /** Runs a write made outside this session (make portable) on a settled note, then takes
+   *  the result in as any disk change, so typing meanwhile is never replaced. Null when
+   *  the note could not be settled before or after. */
+  async writeOutside<T>(write: () => Promise<T | null>): Promise<T | null> {
+    const settled = () => !this.dirty && this.status().kind === "clean";
+    await this.save();
+    if (!settled()) return null;
+    const result = await write();
+    if (result === null) return null;
+    await this.checkDisk();
+    return settled() ? result : null;
+  }
+
   /** Conflict resolution: discard the buffer and take the disk version. */
   async reloadFromDisk(): Promise<void> {
     if (this.inFlight) await this.inFlight;
