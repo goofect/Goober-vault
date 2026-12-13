@@ -1,5 +1,6 @@
 import { For, onCleanup, onMount, Show } from "solid-js";
 import { cursorPosition, parkedPaths } from "../editor";
+import { unknownCommandDiagnostics } from "../../commands";
 import { CatalogStatus } from "../catalog";
 import { UndoIcon } from "../icons";
 import { lastRename, undoRename } from "../file-tree/actions";
@@ -70,6 +71,7 @@ export function identityRecoveryIssue(readOnly: boolean, diagnostics: readonly D
 
 export function StatusBar() {
   const identityIssue = () => identityRecoveryIssue(state.readOnly, state.diagnostics);
+  const keymapIssues = () => [...(state.keymapFile?.diagnostics ?? []), ...unknownCommandDiagnostics()];
 
   onMount(() => {
     void refreshMetrics();
@@ -110,12 +112,8 @@ export function StatusBar() {
       </Show>
       <Show when={state.error}>{(e) => <span class="status-error">{e()}</span>}</Show>
       <Show when={!state.error && state.notice}>{(n) => <span>{n()}</span>}</Show>
-      <Show when={(state.keymapFile?.diagnostics.length ?? 0) > 0}>
-        <FileDiagnostics
-          summary={keymapDiagnosticsSummary(state.keymapFile!.diagnostics)}
-          source="Keymap"
-          issues={state.keymapFile!.diagnostics}
-        />
+      <Show when={keymapIssues().length}>
+        <FileDiagnostics summary={keymapDiagnosticsSummary(keymapIssues())} source="Keymap" issues={keymapIssues()} />
       </Show>
       <Show when={layoutDiagnostics(state.layoutRegistry).length}>
         {(count) => (
