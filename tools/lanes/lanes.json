@@ -202,7 +202,8 @@
         "app/src/features/extensions/**",
         "app/src-tauri/src/ext*.rs",
         "app/src/commands*",
-        "app/src/features/record/**"
+        "app/src/features/record/**",
+        "crates/core/src/note.rs"
       ],
       "queue": [
         "W4.2 Runtime wrapper (D123, D128)",
