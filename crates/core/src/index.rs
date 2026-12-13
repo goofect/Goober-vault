@@ -11680,3 +11680,100 @@ mod tests {
         assert_eq!(property.value, Some(serde_json::json!(["[[Bravo]]"])));
     }
 }
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ValidationReport {
+    pub diagnostics: Vec<WorkspaceProblem>,
+}
+
+/// Validates the vault with the same parser, schema, predicate, and catalog paths used by
+/// the app. All index work is transient and the catalog is opened read-only.
+pub fn validate_vault(vault: &Vault) -> Result<ValidationReport> {
+    fn serialized_code<T: Serialize>(value: T) -> String {
+        serde_json::to_value(value)
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .unwrap_or_else(|| "validation".into())
+    }
+
+    fn diagnostic_problem(diagnostic: Diagnostic) -> WorkspaceProblem {
+        WorkspaceProblem {
+            path: diagnostic.path,
+            code: serialized_code(diagnostic.kind),
+            message: diagnostic.message,
+            severity: Some(DiagnosticSeverity::Warning),
+            key: None,
+        }
+    }
+
+    let catalog = Catalog::open_read_only(vault.root())?;
+    let mut index = Index::open_in_memory()?;
+    index.sync_with_catalog(vault, &catalog)?;
+    let reader = index.reader()?;
+    let mut diagnostics = vault
+        .diagnostics()
+        .into_iter()
+        .map(diagnostic_problem)
+        .chain(reader.diagnostics()?.into_iter().map(diagnostic_problem))
+        .collect::<Vec<_>>();
+    diagnostics.extend(reader.workspace_metadata_problems()?);
+
+    for diagnostic in SchemaRegistry::load(vault.root())?.diagnostics {
+        diagnostics.push(WorkspaceProblem {
+            path: ".notes-app/schemas".into(),
+            code: diagnostic.code.clone(),
+            message: diagnostic.message,
+            severity: Some(if diagnostic.code.ends_with("_info") {
+                DiagnosticSeverity::Info
+            } else {
+                DiagnosticSeverity::Warning
+            }),
+            key: diagnostic.key,
+        });
+    }
+
+    let predicates = crate::predicates::PredicateRegistry::load(vault.root())
+        .map_err(|error| Error::Catalog(error.to_string()))?;
+    for diagnostic in predicates.diagnostics {
+        diagnostics.push(WorkspaceProblem {
+            path: ".notes-app/predicates.json".into(),
+            code: diagnostic.code.clone(),
+            message: diagnostic.message,
+            severity: Some(if diagnostic.code.ends_with("_info") {
+                DiagnosticSeverity::Info
+            } else {
+                DiagnosticSeverity::Warning
+            }),
+            key: diagnostic.predicate,
+        });
+    }
+
+    for (path, problems) in reader.relation_metrics(vault)?.diagnostics {
+        diagnostics.extend(problems.into_iter().map(|diagnostic| WorkspaceProblem {
+            path: path.clone(),
+            code: diagnostic.code,
+            message: diagnostic.message,
+            severity: Some(DiagnosticSeverity::Warning),
+            key: Some(diagnostic.key),
+        }));
+    }
+
+    diagnostics.sort_by(|a, b| {
+        (
+            &a.path,
+            &a.code,
+            &a.key,
+            &a.message,
+            a.severity.map(serialized_code),
+        )
+            .cmp(&(
+                &b.path,
+                &b.code,
+                &b.key,
+                &b.message,
+                b.severity.map(serialized_code),
+            ))
+    });
+    diagnostics.dedup();
+    Ok(ValidationReport { diagnostics })
+}

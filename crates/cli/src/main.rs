@@ -1,4 +1,4 @@
-//! notes-cli: the core without a window. Read-only: no subcommand writes to the vault.
+//! notes: the core without a window. Read-only: no subcommand writes to the vault.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -6,15 +6,12 @@ use std::time::Instant;
 
 use clap::{Parser, Subcommand};
 use notes_core::index::IndexReader;
+use notes_core::metadata::{DiagnosticSeverity, WorkspaceProblem};
 use notes_core::query::{QueryPage, QueryRequest};
 use notes_core::{EntryKind, Vault, census::census, search::search};
 
 #[derive(Parser)]
-#[command(
-    name = "notes-cli",
-    version,
-    about = "Read-only tools over a vault folder"
-)]
+#[command(name = "notes", version, about = "Read-only tools over a vault folder")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -22,6 +19,16 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Validate the vault through the core's parser, schemas, predicates, and catalog.
+    Validate {
+        vault: PathBuf,
+        /// Print the deterministic diagnostic report as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Exit with code 1 when validation diagnostics are present.
+        #[arg(long)]
+        strict: bool,
+    },
     /// Print the vault's tree in display order.
     Tree { vault: PathBuf },
     /// Search names and note text.
@@ -144,8 +151,56 @@ fn print_query_page(page: &QueryPage, json: bool) -> Result<(), String> {
     Ok(())
 }
 
+fn print_validation_report(diagnostics: &[WorkspaceProblem], json: bool) -> Result<(), String> {
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({"diagnostics": diagnostics}))
+                .map_err(|e| e.to_string())?
+        );
+        return Ok(());
+    }
+
+    println!("PATH\tSEVERITY\tCODE\tKEY\tMESSAGE");
+    for diagnostic in diagnostics {
+        let severity = match diagnostic.severity {
+            Some(DiagnosticSeverity::Error) => "error",
+            Some(DiagnosticSeverity::Warning) | None => "warning",
+            Some(DiagnosticSeverity::Info) => "info",
+        };
+        let path = serde_json::to_string(&diagnostic.path).map_err(|e| e.to_string())?;
+        let key = diagnostic
+            .key
+            .as_deref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|e| e.to_string())?
+            .unwrap_or_else(|| "-".into());
+        let message = serde_json::to_string(&diagnostic.message).map_err(|e| e.to_string())?;
+        println!("{path}\t{severity}\t{}\t{key}\t{message}", diagnostic.code);
+    }
+    Ok(())
+}
+
 fn run(cli: Cli) -> Result<(), String> {
     match cli.command {
+        Command::Validate {
+            vault,
+            json,
+            strict,
+        } => {
+            let vault = Vault::open(&vault).map_err(|e| e.to_string())?;
+            let report = notes_core::index::validate_vault(&vault).map_err(|e| e.to_string())?;
+            print_validation_report(&report.diagnostics, json)?;
+            if strict
+                && report
+                    .diagnostics
+                    .iter()
+                    .any(|diagnostic| diagnostic.severity != Some(DiagnosticSeverity::Info))
+            {
+                return Err("validation errors found".into());
+            }
+        }
         Command::Tree { vault } => {
             let v = open(&vault)?;
             for e in v.entries() {
