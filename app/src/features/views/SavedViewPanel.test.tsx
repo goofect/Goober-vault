@@ -303,6 +303,19 @@ describe("SavedViewPanel", () => {
     expect(onPanelPreferencesChange).toHaveBeenLastCalledWith(null);
   });
 
+  it("runs again after an index pass, keeping the panel on screen", async () => {
+    dispose = render(() => <SavedViewPanel source={{ view: "Alpha" }} followFocus={false} />, root);
+    await settle();
+    hostMock.savedViewRun.mockResolvedValue(resultFor("Alpha", [row("item.md")]));
+
+    setState("indexVersion", (version) => version + 1);
+    expect(root.textContent).not.toContain("Loading view");
+    await settle();
+
+    expect(hostMock.savedViewRun).toHaveBeenCalledTimes(2);
+    expect(root.querySelector(".query-table-cell[title='item.md']")).not.toBeNull();
+  });
+
   it("restores panel preferences and clears them when columns are reset", async () => {
     const defaultFields: SavedViewResult["default_fields"] = [{ file: "name" }, { file: "path" }, { file: "modified" }, "status"];
     const [panelPreferences, setPanelPreferences] = createSignal<Pick<PanelViewState, "fields" | "sort"> | null>({
