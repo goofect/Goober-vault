@@ -1135,7 +1135,8 @@ fn drive_journal(
     }
 
     for index in 0..journal.referrers.len() {
-        if journal.referrers[index].done {
+        // No planned hash means the referrer could not be read; leave it alone.
+        if journal.referrers[index].done || journal.referrers[index].before_hash.is_empty() {
             continue;
         }
         let note = journal.referrers[index].note.clone();
@@ -1365,15 +1366,32 @@ fn refresh_referrers(vault: &Vault, reader: &IndexReader, journal: &mut MoveJour
             continue;
         }
         let prior = old.iter().find(|edit| edit.note == note);
-        let file = match vault.read_note(&note) {
-            Ok(file) => file,
+        let read = match vault.read_note(&note) {
+            Ok(file) => match file.text() {
+                Some(_) => Ok(file),
+                None => Err(Error::InvalidEncoding(note.clone())),
+            },
             Err(Error::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => continue,
             Err(Error::NotInVault(_)) => continue,
-            Err(error) => return Err(error),
+            Err(error) => Err(error),
         };
-        let Some(text) = file.text() else {
-            return Err(Error::InvalidEncoding(note));
+        let file = match read {
+            Ok(file) => file,
+            Err(error) => {
+                // Evicted or not UTF-8: list it as pending and carry on with the others.
+                seen.insert(note.clone());
+                refreshed.push(NoteRewrite {
+                    note,
+                    before_hash: String::new(),
+                    after_hash: String::new(),
+                    after: String::new(),
+                    done: false,
+                    skipped: Some(error.to_string()),
+                });
+                continue;
+            }
         };
+        let text = file.text().unwrap_or_default();
         let patches = journal
             .source_anchor
             .as_deref()
@@ -1811,7 +1829,14 @@ pub fn recover_block_moves(
                 // The journal was written, but the commit point was never reached. Drop
                 // the stale plan and let the UI create a fresh one.
             }
-            Err(error) => return Err(error),
+            Err(error) => {
+                // One unreadable note must not stop the vault from opening. The journal
+                // on disk stays for a later retry.
+                journal.source_refs_skipped = Some(error.to_string());
+                let mut report = report_for(vault, &journal);
+                report.state = BlockMoveState::Incomplete;
+                reports.push(report);
+            }
         }
     }
     Ok(reports)
@@ -2546,6 +2571,69 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    /// A journal whose destination write happened and nothing after it did.
+    fn committed_destination(fixture: &Fixture) -> MoveJournal {
+        let mut journal = fixture
+            .plan(
+                &fixture.source,
+                destination(),
+                &fixture.source_revision,
+                &fixture.destination_revision,
+            )
+            .unwrap()
+            .journal;
+        fs::write(
+            fixture.vault.root().join("Destination.md"),
+            &journal.destination_after,
+        )
+        .unwrap();
+        journal.destination_written = true;
+        save_journal(&fixture.journal_dir, &journal).unwrap();
+        journal
+    }
+
+    fn recover(fixture: &Fixture) -> Vec<BlockMoveReport> {
+        let vault = Vault::open(fixture.vault.root()).unwrap();
+        let reader = fixture.index.reader().unwrap();
+        recover_block_moves(&vault, &fixture.catalog, &reader, &fixture.journal_dir).unwrap()
+    }
+
+    #[test]
+    fn recovery_reports_an_unreadable_referrer_and_finishes_the_rest() {
+        let fixture = fixture(true);
+        committed_destination(&fixture);
+        let referrer = fixture.vault.root().join("Referrer.md");
+        fs::write(&referrer, b"[[Source#^block-a]] \xff\n").unwrap();
+
+        let reports = recover(&fixture);
+        assert_eq!(reports[0].state, BlockMoveState::Incomplete);
+        assert_eq!(reports[0].pending_notes, ["Referrer.md"]);
+        assert!(reports[0].skipped_referrers[0].reason.contains("UTF-8"));
+        assert_eq!(fs::read(&referrer).unwrap(), b"[[Source#^block-a]] \xff\n");
+        let source = fs::read_to_string(fixture.vault.root().join("Source.md")).unwrap();
+        assert!(!source.contains("Moved text"));
+
+        fs::write(&referrer, "[[Source#^block-a]]\n").unwrap();
+        assert_eq!(recover(&fixture)[0].state, BlockMoveState::Completed);
+        assert_eq!(
+            fs::read_to_string(&referrer).unwrap(),
+            "[[Destination#^block-a]]\n"
+        );
+    }
+
+    #[test]
+    fn recovery_keeps_the_journal_when_the_source_cannot_be_read() {
+        let fixture = fixture(false);
+        let journal = committed_destination(&fixture);
+        let source = fixture.vault.root().join("Source.md");
+        fs::write(&source, b"Moved text ^block-a \xff\n").unwrap();
+
+        let reports = recover(&fixture);
+        assert_eq!(reports[0].state, BlockMoveState::Incomplete);
+        assert_eq!(fs::read(&source).unwrap(), b"Moved text ^block-a \xff\n");
+        assert!(journal_path(&fixture.journal_dir, &journal.move_id).exists());
     }
 
     #[test]
