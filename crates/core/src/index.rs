@@ -11163,12 +11163,21 @@ mod tests {
               "edge":{"inverse":"reverse","transitive":true,"max_depth":3},
               "chain":{"transitive":true,"max_depth":2},
               "represents":{"promote":[{"heading":"Group"}]},
-              "selected":{"promote":[{"where":"property(\"owner\") == \"Alpha\" and today() == \"__today__\""}]},
+              "selected":{"promote":[{"where":"property(\"owner\") == \"Alpha\" and (today() == \"__today__\" or today() == \"__tomorrow__\")"}]},
               "similar":{"symmetric":true}
             }"#;
+        let fixture_today = local_today();
+        let fixture_tomorrow = chrono::NaiveDate::parse_from_str(&fixture_today, "%Y-%m-%d")
+            .unwrap()
+            .succ_opt()
+            .unwrap()
+            .format("%Y-%m-%d")
+            .to_string();
         fs::write(
             vault_dir.path().join(".notes-app/predicates.json"),
-            PREDICATES.replace("__today__", &local_today()),
+            PREDICATES
+                .replace("__today__", &fixture_today)
+                .replace("__tomorrow__", &fixture_tomorrow),
         )
         .unwrap();
         fs::write(
