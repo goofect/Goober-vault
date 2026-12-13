@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
+import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Backlink } from "../../host";
 
 const hostMock = vi.hoisted(() => ({ linkBacklinks: vi.fn() }));
 vi.mock("../../host", () => ({ host: hostMock }));
@@ -84,13 +86,14 @@ describe("Backlinks", () => {
   });
 
   it("keeps the far keyboard-active row announced without expanding the virtual range", async () => {
-    hostMock.linkBacklinks.mockResolvedValue(
-      Array.from({ length: 10_000 }, (_, index) => ({
-        source_path: `item-${index}.md`,
-        target: "item",
-        line: index + 1,
-      })),
-    );
+    const links = Array.from({ length: 10_000 }, (_, index) => ({
+      source_path: `item-${index}.md`,
+      target: "item",
+      line: index + 1,
+    }));
+    hostMock.linkBacklinks
+      .mockResolvedValueOnce(links)
+      .mockResolvedValueOnce([...links].reverse());
     dispose = render(() => <Backlinks path="item.md" />, root);
     await new Promise((resolve) => setTimeout(resolve, 50));
 
@@ -102,10 +105,26 @@ describe("Backlinks", () => {
     const activeId = tree.getAttribute("aria-activedescendant");
     const activeRow = activeId ? document.getElementById(activeId) : null;
     const accessibleName = activeRow?.getAttribute("aria-label") ?? activeRow?.textContent ?? "";
+    expect(document.activeElement).toBe(tree);
     expect(activeRow).not.toBeNull();
+    expect(activeRow?.getAttribute("role")).toBe("treeitem");
+    expect(activeRow?.getAttribute("aria-level")).toBe("1");
+    expect(activeRow?.getAttribute("aria-selected")).toBe("true");
     expect(accessibleName).toContain("item-9999");
     expect(activeRow?.getAttribute("aria-posinset")).toBe("10000");
     expect(activeRow?.getAttribute("aria-setsize")).toBe("10000");
+    expect(root.querySelectorAll("[role='treeitem']").length).toBeLessThan(100);
+
+    setState("indexVersion", 1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const reorderedRow = activeId ? document.getElementById(activeId) : null;
+    expect(hostMock.linkBacklinks).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(tree);
+    expect(tree.getAttribute("aria-activedescendant")).toBe(activeId);
+    expect(reorderedRow?.textContent).toContain("item-9999");
+    expect(reorderedRow?.getAttribute("aria-posinset")).toBe("1");
+    expect(reorderedRow?.getAttribute("aria-setsize")).toBe("10000");
     expect(root.querySelectorAll("[role='treeitem']").length).toBeLessThan(100);
   });
 
@@ -140,6 +159,38 @@ describe("Backlinks", () => {
     expect(activeRow?.textContent).toContain("item-b");
     expect(activeRow?.getAttribute("aria-posinset")).toBe("1");
     expect(activeRow?.getAttribute("aria-setsize")).toBe("3");
+  });
+
+  it("keeps the newest backlink result when path requests race", async () => {
+    let resolveOld!: (links: Backlink[]) => void;
+    let resolveNew!: (links: Backlink[]) => void;
+    hostMock.linkBacklinks
+      .mockReturnValueOnce(new Promise<Backlink[]>((resolve) => { resolveOld = resolve; }))
+      .mockReturnValueOnce(new Promise<Backlink[]>((resolve) => { resolveNew = resolve; }));
+    const [path, setPath] = createSignal("item-a.md");
+    dispose = render(() => <Backlinks path={path()} />, root);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const tree = root.querySelector<HTMLElement>("[role='tree']")!;
+    tree.focus();
+    setPath("item-b.md");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(hostMock.linkBacklinks).toHaveBeenCalledTimes(2);
+
+    resolveNew([{ source_path: "Γ/項目-🧭.md", target: "item-b.md", line: 7 }]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const activeId = tree.getAttribute("aria-activedescendant");
+    const activeRow = activeId ? document.getElementById(activeId) : null;
+    expect(document.activeElement).toBe(tree);
+    expect(activeRow?.getAttribute("role")).toBe("treeitem");
+    expect(activeRow?.textContent).toContain("Γ/項目-🧭");
+
+    resolveOld([{ source_path: "古い/以前.md", target: "item-a.md", line: 1 }]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(document.activeElement).toBe(tree);
+    expect(tree.getAttribute("aria-activedescendant")).toBe(activeId);
+    expect(root.textContent).toContain("Γ/項目-🧭");
+    expect(root.textContent).not.toContain("古い/以前");
   });
 
   it("keeps an explicit empty state when no source links are present", async () => {

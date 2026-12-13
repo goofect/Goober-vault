@@ -2,8 +2,8 @@
 // Stage 0 baseline (docs/implementation-roadmap.md §3): the file tree is virtualized, so
 // the page holds only the rows in view plus a small overscan, however large the vault.
 import { render } from "solid-js/web";
-import { describe, expect, it } from "vitest";
-import type { TreeEntry } from "../../host";
+import { describe, expect, it, vi } from "vitest";
+import { host as appHost, type TreeEntry } from "../../host";
 import { setState } from "../../state/vault";
 import { notifyAppearanceChanged } from "../../state/appearance";
 import { FileTree } from "./FileTree";
@@ -55,10 +55,63 @@ describe("FileTree", () => {
     const activeRow = activeId ? document.getElementById(activeId) : null;
 
     expect(document.activeElement).toBe(tree);
+    expect(activeRow?.getAttribute("role")).toBe("treeitem");
+    expect(activeRow?.getAttribute("aria-level")).toBe("1");
+    expect(activeRow?.getAttribute("aria-selected")).toBe("true");
     expect(activeRow?.querySelector(".tree-name")?.textContent).toBe("item-9999.md");
     expect(activeRow?.getAttribute("aria-posinset")).toBe("10000");
     expect(activeRow?.getAttribute("aria-setsize")).toBe("10000");
     expect(host.querySelectorAll("[role='treeitem']").length).toBeLessThan(100);
+
+    setState("entries", entries(10_000).reverse());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const reorderedRow = document.getElementById(activeId!);
+    expect(document.activeElement).toBe(tree);
+    expect(tree.getAttribute("aria-activedescendant")).toBe(activeId);
+    expect(reorderedRow?.querySelector(".tree-name")?.textContent).toBe("item-9999.md");
+    expect(reorderedRow?.getAttribute("aria-posinset")).toBe("1");
+    expect(reorderedRow?.getAttribute("aria-setsize")).toBe("10000");
+
+    tree.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    const nextActiveId = tree.getAttribute("aria-activedescendant");
+    const nextActiveRow = nextActiveId ? document.getElementById(nextActiveId) : null;
+    expect(document.activeElement).toBe(tree);
+    expect(nextActiveRow?.querySelector(".tree-name")?.textContent).toBe("item-9998.md");
+    expect(nextActiveRow?.getAttribute("aria-posinset")).toBe("2");
+
+    dispose();
+    host.remove();
+  });
+
+  it("drops the active descendant when its file disappears", async () => {
+    setState("entries", entries(3));
+    setState("cursor", "item-1.md");
+    const pathTrash = vi.spyOn(appHost, "pathTrash").mockResolvedValue(".trash/item-0.md");
+    const host = document.createElement("div");
+    document.body.append(host);
+    const dispose = render(() => <FileTree />, host);
+
+    const tree = host.querySelector<HTMLElement>("[role='tree']")!;
+    tree.focus();
+    expect(document.getElementById(tree.getAttribute("aria-activedescendant")!)).not.toBeNull();
+
+    setState("entries", [entries(3)[0], entries(3)[2]]);
+    expect(document.activeElement).toBe(tree);
+    expect(tree.getAttribute("aria-activedescendant")).toBeNull();
+    expect(host.querySelectorAll("[role='treeitem']")).toHaveLength(2);
+
+    try {
+      tree.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }));
+      expect(pathTrash).not.toHaveBeenCalled();
+    } finally {
+      pathTrash.mockRestore();
+    }
+
+    setState("entries", []);
+    expect(document.activeElement).toBe(tree);
+    expect(tree.getAttribute("aria-activedescendant")).toBeNull();
+    expect(host.querySelectorAll("[role='treeitem']")).toHaveLength(0);
 
     dispose();
     host.remove();
