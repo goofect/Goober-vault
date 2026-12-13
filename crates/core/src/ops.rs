@@ -572,12 +572,12 @@ pub fn rename(
         ..Default::default()
     };
     apply_notes(vault.root(), &journal, true, &mut report);
-    finish(journal_dir);
     Ok(report)
 }
 
-/// The pending journal becomes the one an undo would use.
-fn finish(journal_dir: &Path) {
+/// The pending journal becomes the one an undo would use. Call it once identities have
+/// followed the move: until then the next open runs the rename's completion again (D141).
+pub fn finish(journal_dir: &Path) {
     let _ = fs::rename(journal_dir.join(PENDING), journal_dir.join(LAST));
     sync_dir(journal_dir);
 }
@@ -599,16 +599,15 @@ pub fn recover(root: &Path, journal_dir: &Path) -> Option<RenameReport> {
     };
     if exists(&to) {
         apply_notes(root, &j, true, &mut report);
-        finish(journal_dir);
     } else {
         let _ = fs::remove_file(journal_dir.join(PENDING));
     }
     Some(report)
 }
 
-/// The pre-rewrite path and text of each note whose links the last rename changed.
-pub(crate) fn last_rewrites(journal_dir: &Path) -> Vec<(String, String)> {
-    journal_read(journal_dir, LAST)
+/// The pre-rewrite path and text of each note whose links the unfinished rename changed.
+pub(crate) fn pending_rewrites(journal_dir: &Path) -> Vec<(String, String)> {
+    journal_read(journal_dir, PENDING)
         .map(|j| {
             j.notes
                 .into_iter()
@@ -706,7 +705,11 @@ mod tests {
         fn rename(&mut self, from: &str, to: &str) -> Result<RenameReport> {
             let v = self.vault();
             self.index.sync(&v).unwrap();
-            rename(&v, &self.index.reader().unwrap(), &self.journal(), from, to)
+            let report = rename(&v, &self.index.reader().unwrap(), &self.journal(), from, to);
+            if report.is_ok() {
+                finish(&self.journal());
+            }
+            report
         }
         fn read(&self, path: &str) -> String {
             fs::read_to_string(self.vault_dir.path().join(path)).unwrap()
@@ -817,6 +820,7 @@ mod tests {
         let r = recover(v.root(), &f.journal()).unwrap();
         assert_eq!(r.skipped, ["Uses.md"]);
         assert_eq!(f.read("Uses.md"), "[[Entry]] and new words");
+        finish(&f.journal());
         assert!(!f.journal().join(PENDING).exists());
     }
 
@@ -839,7 +843,9 @@ mod tests {
         let r = recover(v.root(), &f.journal()).unwrap();
         assert_eq!(r.rewritten, ["Uses.md"]);
         assert_eq!(f.read("Uses.md"), "[[Alpha]]");
-        // Running recovery again does nothing.
+        // Until the caller finishes it, recovery runs again with the same outcome.
+        assert_eq!(recover(v.root(), &f.journal()), Some(r));
+        finish(&f.journal());
         assert!(recover(v.root(), &f.journal()).is_none());
     }
 

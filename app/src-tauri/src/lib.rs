@@ -513,6 +513,17 @@ async fn vault_open(
             state: session.catalog_sync_state(),
         },
     );
+    // A rename finished while opening is reported like one finished in the session (D141).
+    for (from, to) in session.recovered.iter().flat_map(|report| &report.moved) {
+        state.emit(
+            generation,
+            VaultEvent::FileRenamed {
+                from: from.clone(),
+                to: to.clone(),
+                in_app: true,
+            },
+        );
+    }
     let recovered_moves = session
         .recovered_block_moves
         .iter()
