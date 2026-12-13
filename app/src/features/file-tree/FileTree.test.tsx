@@ -2,8 +2,8 @@
 // Stage 0 baseline (docs/implementation-roadmap.md §3): the file tree is virtualized, so
 // the page holds only the rows in view plus a small overscan, however large the vault.
 import { render } from "solid-js/web";
-import { describe, expect, it } from "vitest";
-import type { TreeEntry } from "../../host";
+import { describe, expect, it, vi } from "vitest";
+import { host as appHost, type TreeEntry } from "../../host";
 import { setState } from "../../state/vault";
 import { notifyAppearanceChanged } from "../../state/appearance";
 import { FileTree } from "./FileTree";
@@ -87,6 +87,7 @@ describe("FileTree", () => {
   it("drops the active descendant when its file disappears", async () => {
     setState("entries", entries(3));
     setState("cursor", "item-1.md");
+    const pathTrash = vi.spyOn(appHost, "pathTrash").mockResolvedValue(".trash/item-0.md");
     const host = document.createElement("div");
     document.body.append(host);
     const dispose = render(() => <FileTree />, host);
@@ -99,6 +100,13 @@ describe("FileTree", () => {
     expect(document.activeElement).toBe(tree);
     expect(tree.getAttribute("aria-activedescendant")).toBeNull();
     expect(host.querySelectorAll("[role='treeitem']")).toHaveLength(2);
+
+    try {
+      tree.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }));
+      expect(pathTrash).not.toHaveBeenCalled();
+    } finally {
+      pathTrash.mockRestore();
+    }
 
     setState("entries", []);
     expect(document.activeElement).toBe(tree);

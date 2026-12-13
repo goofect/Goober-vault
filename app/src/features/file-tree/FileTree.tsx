@@ -151,7 +151,9 @@ export function FileTree() {
     if (renaming() !== null) return; // the rename field has the keys
     const list = rows();
     if (!list.length) return;
-    const i = Math.max(0, cursorIndex());
+    const activeIndex = cursorIndex();
+    if (activeIndex < 0 && !["ArrowDown", "ArrowUp", "Home", "End"].includes(ev.key)) return;
+    const i = Math.max(0, activeIndex);
     const e = list[i];
     const mod = ev.metaKey || ev.ctrlKey;
     const move = (to: number) => setState("cursor", list[Math.min(list.length - 1, Math.max(0, to))].path);
