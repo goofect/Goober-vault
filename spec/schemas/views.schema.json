@@ -146,43 +146,26 @@
       "type": "array",
       "maxItems": 16,
       "items": {
-        "type": "object",
-        "required": [
-          "field",
-          "dir"
-        ],
-        "properties": {
-          "field": {
-            "oneOf": [
-              {
-                "type": "string",
-                "minLength": 1
-              },
-              {
-                "type": "object",
-                "required": [
-                  "file"
-                ],
-                "properties": {
-                  "file": {
-                    "enum": [
-                      "name",
-                      "path",
-                      "modified"
-                    ]
-                  }
-                },
-                "additionalProperties": false
-              }
-            ]
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["field", "dir"],
+            "properties": {
+              "field": { "type": "string", "minLength": 1 },
+              "dir": { "enum": ["asc", "desc"] }
+            },
+            "additionalProperties": false
           },
-          "dir": {
-            "enum": [
-              "asc",
-              "desc"
-            ]
+          {
+            "type": "object",
+            "required": ["file", "dir"],
+            "properties": {
+              "file": { "enum": ["name", "path", "modified"] },
+              "dir": { "enum": ["asc", "desc"] }
+            },
+            "additionalProperties": false
           }
-        }
+        ]
       }
     },
     "group_by": {

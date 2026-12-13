@@ -2,136 +2,75 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://goober-vault.invalid/spec/schemas/migrations.schema.json",
   "title": "Migration",
-  "description": "A .notes-app/migrations/*.json file (5.8, D117). The parser is not built yet; this follows the spec.",
+  "description": "A .notes-app/migrations/*.json file (5.8, D117).",
   "type": "object",
-  "required": [
-    "id",
-    "steps"
-  ],
+  "required": ["id", "steps"],
   "properties": {
-    "id": {
-      "type": "string",
-      "minLength": 1
-    },
+    "id": { "type": "string", "minLength": 1 },
+    "description": { "type": "string" },
     "steps": {
       "type": "array",
       "minItems": 1,
       "items": {
-        "type": "object",
-        "minProperties": 1,
-        "maxProperties": 1,
-        "additionalProperties": false,
-        "properties": {
-          "rename_predicate": {
+        "oneOf": [
+          {
             "type": "object",
-            "required": [
-              "from",
-              "to"
-            ],
+            "required": ["op", "from", "to"],
             "properties": {
-              "from": {
-                "type": "string",
-                "minLength": 1
-              },
-              "to": {
-                "type": "string",
-                "minLength": 1
-              }
+              "op": { "const": "rename_predicate" },
+              "from": { "type": "string", "minLength": 1 },
+              "to": { "type": "string", "minLength": 1 }
             },
             "additionalProperties": false
           },
-          "rename_field": {
+          {
             "type": "object",
-            "required": [
-              "from",
-              "to"
-            ],
+            "required": ["op", "from", "to"],
             "properties": {
-              "from": {
-                "type": "string",
-                "minLength": 1
-              },
-              "to": {
-                "type": "string",
-                "minLength": 1
-              }
+              "op": { "const": "rename_field" },
+              "from": { "type": "string", "minLength": 1 },
+              "to": { "type": "string", "minLength": 1 },
+              "schema": { "type": "string", "minLength": 1 }
             },
             "additionalProperties": false
           },
-          "remap_value": {
+          {
             "type": "object",
-            "required": [
-              "field",
-              "map"
-            ],
+            "required": ["op", "field", "map"],
             "properties": {
-              "field": {
-                "type": "string",
-                "minLength": 1
-              },
-              "map": {
-                "type": "object"
-              }
+              "op": { "const": "remap_value" },
+              "field": { "type": "string", "minLength": 1 },
+              "map": { "type": "object" },
+              "schema": { "type": "string", "minLength": 1 }
             },
             "additionalProperties": false
           },
-          "split_slot": {
+          {
             "type": "object",
-            "required": [
-              "field",
-              "into"
-            ],
+            "required": ["op", "field", "delimiter"],
             "properties": {
-              "field": {
-                "type": "string",
-                "minLength": 1
-              },
-              "into": {
-                "type": "string",
-                "minLength": 1
-              },
-              "as": {
-                "enum": [
-                  "links",
-                  "list"
-                ]
-              },
-              "separator": {
-                "type": "string"
-              }
+              "op": { "const": "split_slot" },
+              "field": { "type": "string", "minLength": 1 },
+              "delimiter": { "type": "string" },
+              "schema": { "type": "string", "minLength": 1 }
             },
             "additionalProperties": false
           },
-          "change_storage": {
+          {
             "type": "object",
-            "required": [
-              "field",
-              "to"
-            ],
+            "required": ["op", "field", "from", "to"],
             "properties": {
-              "field": {
-                "type": "string",
-                "minLength": 1
-              },
-              "from": {
-                "enum": [
-                  "frontmatter",
-                  "inline",
-                  "app"
-                ]
-              },
-              "to": {
-                "enum": [
-                  "frontmatter",
-                  "inline",
-                  "app"
-                ]
-              }
+              "op": { "const": "change_storage" },
+              "field": { "type": "string", "minLength": 1 },
+              "from": { "enum": ["markdown", "app"] },
+              "to": { "enum": ["markdown", "app"] },
+              "placement": { "enum": ["frontmatter", "inline"] }
             },
             "additionalProperties": false
           }
-        }
+        ]
       }
     }
-  }
+  },
+  "additionalProperties": false
 }

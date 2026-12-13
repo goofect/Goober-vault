@@ -145,8 +145,10 @@ per-user app data (not synced):
     drafts.sqlite        durable unsaved drafts (not rebuildable)
     device.json          device ID, last_sequence, local_counter
     journal/             link-rewrite journal
-    workspace-state.json active layout, open tabs, window geometry, zoom, per-panel column and sort overrides
+    workspace-state.json active layout and theme, open tabs, window geometry, zoom, per-panel column and sort overrides
 ```
+
+`workspace-state.json` stores the device-local theme override as `active_theme: "<id>"` (`D113`). It is not written to the synced `bindings.json` file.
 
 * **Vault identity (D67).** `.notes-app/vault.json` holds `{ "vault_id": "<random id>" }`, minted on first open and synced with the vault. Per-vault device-local stores live under `<app-data>/vaults/<vault_id>/`: the index, the draft store, the device ID and its counters, and the link-rewrite journal. The path is kept only as a hint, so a moved vault reuses all of them. `sync.json` is device-wide and not keyed by vault. A new vault ID means a new device ID, so restore detection (4.2) works per vault. If one device registers two vault paths with the same ID, the app asks whether the second is a copy; a copy gets a new ID. The ID is not a secret and grants nothing. **Invalid or unwritable file (D77).** `vault.json` is the only source of the ID. A missing file in a writable vault is created. A file that is present but invalid, or that cannot be written, refuses a writable open: the vault opens read-only (D66, D69) under an in-memory ID that is never stored, with a banner naming the cause. There is no path-keyed store and no ID derived from the path. The invalid file is never overwritten silently. The banner offers "Back up and recreate", which copies the bad file aside and writes a new `vault.json` with a new ID. Drafts and per-vault state stored under the old ID do not reattach, and the dialog says so. That action is the one explicit, user-requested write a read-only session may make, and the vault can be reopened writable after it.
 
@@ -535,7 +537,7 @@ An example, with `inherit_from: ["structural", "based_on"]`: Alpha has `based_on
 
 Built after Milestone 1, in W5 (D75); listed here because migrations share the patch path.
 
-* **Spec.** `.notes-app/migrations/*.json` holds an ordered list of steps: `rename_predicate`, `rename_field`, `remap_value` (old values to new for a field), `split_slot` (turn a text field into typed links), and `change_storage` (`{ "field", "from": "markdown" | "app", "to": "markdown" | "app", "placement"?: "frontmatter" | "inline" }`; when omitted, `placement` defaults to the schema's declared placement or `frontmatter` at file scope and `inline` at block scope, and entities whose scope-placement combination is not representable under D70 are skipped with a diagnostic). Run it from the app or with `notes migrate <id>` (W5).
+* **Spec.** `.notes-app/migrations/*.json` has an `id`, optional `description`, and an ordered `steps` array. Every step is internally tagged by `op`, keeping imperative actions distinct from structural and UI `kind` fields. The variants are `{ "op": "rename_predicate", "from": "<id>", "to": "<id>" }`, `{ "op": "rename_field", "from": "<key>", "to": "<key>", "schema"?: "<id>" }`, `{ "op": "remap_value", "field": "<key>", "map": { "<old>": <new> }, "schema"?: "<id>" }`, `{ "op": "split_slot", "field": "<key>", "delimiter": "<string>", "schema"?: "<id>" }`, and `{ "op": "change_storage", "field": "<key>", "from": "markdown" | "app", "to": "markdown" | "app", "placement"?: "frontmatter" | "inline" }`. For `change_storage`, omitted `placement` defaults to the schema's declared placement or `frontmatter` at file scope and `inline` at block scope; entities whose scope-placement combination is not representable under D70 are skipped with a diagnostic. Run it from the app or with `notes migrate <id>` (W5).
 
 * **Dry run first.** Every run starts with a deterministic plan: the affected files, the exact byte-span patches, the matching edits to schema and predicate files, and files that cannot be changed (a dirty open note, an external lock, mixed line endings that cannot be preserved). Nothing is written until the user accepts the plan.
 
@@ -660,7 +662,7 @@ The two links under Summary become edges of the declared predicate. The link und
 
 ### 6.3 Saved views
 
-* **Spec.** `.notes-app/views/*.json` holds `id`, `name`, `kind` (`table`, `list`, `board`, `tree`, `graph`), `source` (the focused note, or notes or blocks matched by schema, folder, tag, or an expression), `fields` (each entry a property key, a formula ID, or an intrinsic field written `{ "file": "name" }`, `{ "file": "path" }`, or `{ "file": "modified" }`, D96, D97), `sort` (an ordered list of `{ "field": "<key>" | { "file": "<name>" }, "dir": "asc" | "desc" }`), `group_by`, kind options (a board's column field; a tree's required `predicate` and optional `dir` (`"incoming" | "outgoing"`, default `"incoming"`) and `depth` (default predicate `max_depth` or `12`, D125); a graph's edge predicates), and `rules` (visual rule IDs). The spec compiles to typed filters and formula IDs, never SQL.
+* **Spec.** `.notes-app/views/*.json` holds `id`, `name`, `kind` (`table`, `list`, `board`, `tree`, `graph`), `source` (the focused note, or notes or blocks matched by schema, folder, tag, or an expression), `fields` (each entry a property key, a formula ID, or an intrinsic field written `{ "file": "name" }`, `{ "file": "path" }`, or `{ "file": "modified" }`, D96, D97), `sort` (an ordered list of flattened `{ "field": "<key>", "dir": "asc" | "desc" }` or `{ "file": "name" | "path" | "modified", "dir": "asc" | "desc" }` entries), `group_by`, kind options (a board's column field; a tree's required `predicate` and optional `dir` (`"incoming" | "outgoing"`, default `"incoming"`) and `depth` (default predicate `max_depth` or `12`, D125); a graph's edge predicates), and `rules` (visual rule IDs). A sort item has exactly one target: `field` (a property key or formula ID) or `file` (an intrinsic file field); nested `{ "field": { "file": "name" } }` is invalid. The spec compiles to typed filters and formula IDs, never SQL.
 
 * **Write-backs.** `on_drop` (for example `{ "set": "status" }`) and `on_connect` turn a drag into a property patch through the same revision-checked path as the inspector (5.5). A stale revision conflicts. The view has no write path of its own (D30).
 
@@ -850,11 +852,7 @@ Workstreams have no fixed stage numbers after Milestone 1 and W2a/Stage 3/Stage 
 
 * **Tree views (D90, D91, D125).** A `tree` panel uses its panel's reference note as root (`D90`), expands along `predicate` (required unless inherited from `source.view`) in direction `dir` (default `"incoming"`) up to `depth` hops (default predicate `max_depth` or `12`, `D125`). Cycles are broken at the first repeated ancestor with a cycle marker. A note reachable via multiple parents is rendered once at its shallowest depth, with an `"also under N"` badge listing the other parents (`D91`).
 
-* **Command palette and keymap (D120).** Every action (navigation, pane management, property edits, task toggles, migrations, constructors, transfer, W4 extension commands) registers in a typed command registry with an ID, title, category, and `when` context expression. `.notes-app/keymap.json` binds key chords to command IDs with optional `when` clauses (`D120`):
-
-  * Evaluation checks `when` against the active focus context (focused panel kind, editor selection/mode, clean/dirty state, active schema match).
-
-  * Precedence for a matching chord: user `keymap.json` entries beat built-in defaults; more specific `when` clauses (more conjuncts) beat less specific ones; later entries in `keymap.json` win ties.
+* **Command palette and keymap (D120).** Every action (navigation, pane management, property edits, task toggles, migrations, constructors, transfer, W4 extension commands) registers in a typed command registry with an ID, title, category, and `.notes-app/keymap.json` may bind key chords to command IDs with an optional boolean `when` expression. The bounded expression grammar supports `==`, `!=`, unary `!`, `&&`, `||`, and parentheses, with a limit of 4,096 bytes, 128 AST nodes, and depth 16. Its closed variables are `panel` (focused panel kind), `has_active_note`, `editor_mode`, `is_dirty`, `has_selection`, and `schema` (the active schema ID); string variables compare to quoted string literals and the other variables are booleans. Unsupported variables and operators are invalid. Evaluation uses the active focus context. Specificity is the number of atomic terms in `when` (zero when omitted); negation and parentheses do not add terms, and boolean composition sums the terms. For a matching chord, user `keymap.json` entries beat built-in defaults, higher term counts beat lower counts, and later user entries win ties.
 
   * Binding a key to `null` or `"-command.id"` unbinds a built-in default.
 
@@ -868,11 +866,13 @@ Workstreams have no fixed stage numbers after Milestone 1 and W2a/Stage 3/Stage 
 
 * **Done when.** `W2a`: switching themes changes colors and typography without shifting any line height in Live Preview (`D23`, `D102`); WebKitGTK isolation passes. `W2b`: native materials degrade cleanly when unsupported or when reduced transparency is enabled.
 
+* **Theme binding (`W2a`, `D113`).** `.notes-app/themes/bindings.json` contains one active theme reference, `{ "active": "<id>" }`, which names `.notes-app/themes/<id>.tokens.json`. A valid device-local `workspace-state.json` `active_theme` override takes precedence over that reference. With no valid override, an absent binding or a reference to an unknown theme ID selects Layer 1 base tokens and emits an info diagnostic; an unknown device-local override does the same. The binding file does not hold selectors or multiple theme rules.
+
 * **Three-layer cascade (`W2a`, `D113`).**
 
   1. **Base tokens** (shipped defaults): spacing, typography metrics, semantic surface/ink/accent/status tokens, and editor line-height variables.
 
-  2. **Theme tokens** (`.notes-app/themes/<id>.tokens.json`, selected via `.notes-app/themes/bindings.json` or device-local override): overrides surface, ink, border, and accent tokens.
+  2. **Theme tokens** (`.notes-app/themes/<id>.tokens.json`, selected by the single active reference in `.notes-app/themes/bindings.json` or a device-local `workspace-state.json` override): overrides surface, ink, border, and accent tokens.
 
   3. **Visual rules** (`.notes-app/rules/*.toml`, `W3`): per-item custom properties (`--rule-accent`, `--rule-bg`, `--rule-badge`) scoped to individual notes, rows, cards, or blocks.
 
@@ -1053,7 +1053,7 @@ Every stage and workstream ships with automated tests grouped by invariant. Diff
 | **Block moves & extraction** | Stage 2 / W1 | `Make portable` derives deterministic 8-char base32 anchor (`5.6`); cross-note block move heals referrers and recovers cleanly from simulated crash at every journal step (`5.7`); `extract_to_note` preserves catalog `block_id`s and shifts heading levels (`5.9`, `D80`). | 
 | **Formulas & oracle parity** | Stage 3 | Expression parser rejects raw SQL and enforces byte/AST/depth/10k-row limits (`6`); `effective_properties`, `file_effective_properties`, `block_ancestry`, `relation_closure`, and `note_link_metrics` (including promoted edges in `in_degree`, `D39`) match Appendix A views and code oracles (`D42`, `D104`) across randomized edit sequences; `nearest` skips seed defaults (`D71`) and detects equidistant conflicts (`D60`). | 
 | **Editor & live mirrors** | Stage 4 | Spike gate (`7.1`) passes per platform (`D107`); two views of one note converge; nested cross-note block embed saves only target note (`7.2`, `7.3`); slice split rejected via WASM Comrak (`D16`); cycle placeholder stops recursive embed (`7.4`); `Cmd+Z` undoes mixed Markdown + catalog steps in order and skips stale catalog heads (`7.6`, `D98`). | 
-| **Workbench, themes & rules** | W1, W2, W3 | Deleting all `.notes-app/layouts/*.json` and `keymap.json` leaves working fallback app (`D25`, `D89`, `D124`); recursive `row`/`column` split trees, kind-specific panel descriptors (`D124`), and `tree` defaults (`dir = "incoming"`, `depth = predicate.max_depth ?? 12`, `D125`) parse and synthesize deterministic IDs; keymap `when` specificity & user-override precedence (`D120`); Live Preview line heights invariant across themes and cursor movement (`D23`, `D102`); `[[style]]` rules emit bounded CSS variables (`W3`). | 
+| **Workbench, themes & rules** | W1, W2, W3 | Deleting all `.notes-app/layouts/*.json` and `keymap.json` leaves working fallback app (`D25`, `D89`, `D124`); recursive `row`/`column` split trees, kind-specific panel descriptors (`D124`), and `tree` defaults (`dir = "incoming"`, `depth = predicate.max_depth ?? 12`, `D125`) parse and synthesize deterministic IDs; keymap expressions validate within byte/node/depth bounds and resolve by layer, atomic-term count, and file order (`D120`); active theme IDs persist device-locally and missing/unknown references use base tokens with an info diagnostic (`D113`); the saved-view sort, keymap, migration, and theme-binding Appendix B shapes validate (`D117`); Live Preview line heights invariant across themes and cursor movement (`D23`, `D102`); `[[style]]` rules emit bounded CSS variables (`W3`). |
 | **Sandbox, CLI & collab** | W4, W5, W6, W7 | Wasmtime `Store` drops cleanly after fuel/memory/timeout trap with zero memory growth across 1,000 invocations (`D123`); CLI exit codes (`0`/`1`/`2`) and dry-run migrations (`W5`); Yrs two-peer convergence, single-writer lease materialization, and bounded exponential backoff (`W7`, `D118`). | 
 
 ## 11. Defaults, decision log, and open questions
@@ -1299,7 +1299,7 @@ Every stage and workstream ships with automated tests grouped by invariant. Diff
 
 * **D112.** *(Reserved / merged into D113)* Visual rules (`W3`) layer custom properties above theme tokens without mutating theme token files.
 
-* **D113.** Theme styling separates token definitions (`.notes-app/themes/*.tokens.json`) from active theme bindings (`.notes-app/themes/bindings.json`).
+* **D113.** Theme styling separates token definitions (`.notes-app/themes/<id>.tokens.json`) from the single active reference (`{ "active": "<id>" }`) in `.notes-app/themes/bindings.json`. Device-local `workspace-state.json` uses `active_theme` as an override. If the selected ID is unknown, or no selection exists because the binding file is absent, the app uses Layer 1 base tokens and emits an info diagnostic; a valid device-local override takes precedence.
 
 * **D114.** *(Reserved / merged into D116)* W1's layout reader, fallback host, docks, and command palette depend only on Stage 2 and W2a and may start before Stage 4.
 
@@ -1313,7 +1313,7 @@ Every stage and workstream ships with automated tests grouped by invariant. Diff
 
 * **D119.** A retired device that returns registers under a new device ID, loads the newest checkpoint, writes unpublished events to a local conflict report, and re-emits any unpublished `identity.mint` and `alias.add` events referenced by authored `^anchor`s in its synced Markdown files as a reconciliation batch under its new ID (`4.4`).
 
-* **D120.** Keymap resolution (`keymap.json` over built-in defaults) evaluates `when` clauses against the active focus context; user bindings beat built-in defaults, more specific `when` clauses (more conjuncts) beat less specific ones, and later entries in `keymap.json` win ties (`W1`).
+* **D120.** Keymap `when` is an optional boolean expression over the closed focus variables `panel`, `has_active_note`, `editor_mode`, `is_dirty`, `has_selection`, and `schema`, using `==`, `!=`, `!`, `&&`, `||`, and parentheses. Specificity is the count of atomic terms (zero when omitted; negation and parentheses do not add terms). For a matching chord, user `keymap.json` entries beat built-in defaults, higher term counts beat lower counts, and later user entries win ties (`W1`).
 
 * **D121.** A paragraph composed solely of `key:: value` lines immediately following a heading—with zero blank lines or a single blank line and no intervening block—attaches to that heading's scope; two or more blank lines detach it to the parent scope (`5.1`).
 
@@ -1737,7 +1737,7 @@ These files are normative test fixtures (`D117`) illustrating the schemas, predi
   ],
   "sort": [
     { "field": "priority", "dir": "asc" },
-    { "field": { "file": "name" }, "dir": "asc" }
+    { "file": "name", "dir": "asc" }
   ],
   "on_drop": { "set": "status" },
   "on_connect": { "predicate": "depends_on" },
@@ -1796,9 +1796,9 @@ These files are normative test fixtures (`D117`) illustrating the schemas, predi
 ```
 [
   { "key": "Mod-p", "command": "palette.open" },
-  { "key": "Mod-Shift-e", "command": "block.extract_to_note", "when": "panel:editor" },
-  { "key": "Mod-Shift-m", "command": "block.make_portable", "when": "panel:editor" },
-  { "key": "Mod-Shift-f", "command": "inspector.fill_properties", "when": "panel:record" }
+  { "key": "Mod-Shift-e", "command": "block.extract_to_note", "when": "panel == 'editor'" },
+  { "key": "Mod-Shift-m", "command": "block.make_portable", "when": "panel == 'editor'" },
+  { "key": "Mod-Shift-f", "command": "inspector.fill_properties", "when": "has_active_note" }
 ]
 ```
 
@@ -1824,8 +1824,8 @@ set = { accent = "var(--color-danger)", badge_text = "P1" }
   "id": "rename-tied-to",
   "description": "Rename tied_to predicate to depends_on and move triage_score to app storage",
   "steps": [
-    { "rename_predicate": { "from": "tied_to", "to": "depends_on" } },
-    { "change_storage": { "field": "triage_score", "from": "frontmatter", "to": "app" } }
+    { "op": "rename_predicate", "from": "tied_to", "to": "depends_on" },
+    { "op": "change_storage", "field": "triage_score", "from": "markdown", "to": "app", "placement": "frontmatter" }
   ]
 }
 ```
@@ -1834,7 +1834,7 @@ set = { accent = "var(--color-danger)", badge_text = "P1" }
 
 ```
 {
-  "default": "paper"
+  "active": "paper"
 }
 ```
 

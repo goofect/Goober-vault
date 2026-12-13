@@ -289,7 +289,7 @@ fn schemas_reject_the_shapes_the_parsers_reject() {
         ),
         (
             "keymap",
-            serde_json::json!([{ "key": "Mod-p", "command": "palette.open", "when": "sidebar" }]),
+            serde_json::json!([{ "key": "Mod-p", "command": "palette.open", "when": "" }]),
         ),
         (
             "predicates",
@@ -310,6 +310,27 @@ fn schemas_reject_the_shapes_the_parsers_reject() {
         (
             "views",
             serde_json::json!({ "id": "l", "name": "L", "kind": "list", "source": { "links_to": "focus", "links_from": "focus" } }),
+        ),
+        (
+            "views",
+            serde_json::json!({ "id": "l", "name": "L", "kind": "list", "source": "notes", "sort": [{ "field": { "file": "name" }, "dir": "asc" }] }),
+        ),
+        (
+            "views",
+            serde_json::json!({ "id": "l", "name": "L", "kind": "list", "source": "notes", "sort": [{ "field": "priority", "file": "name", "dir": "asc" }] }),
+        ),
+        (
+            "migrations",
+            serde_json::json!({ "id": "old", "steps": [{ "rename_predicate": { "from": "old", "to": "new" } }] }),
+        ),
+        (
+            "migrations",
+            serde_json::json!({ "id": "bad-storage", "steps": [{ "op": "change_storage", "field": "status", "from": "frontmatter", "to": "app" }] }),
+        ),
+        ("theme-bindings", serde_json::json!({ "default": "paper" })),
+        (
+            "theme-bindings",
+            serde_json::json!({ "active": "paper", "bindings": [] }),
         ),
         ("vault", serde_json::json!({ "vault_id": "has space" })),
         ("sync", serde_json::json!({ "index_folder": "/tmp" })),

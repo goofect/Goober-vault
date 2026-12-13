@@ -34,6 +34,10 @@ pub struct WorkspaceState {
     pub sidebar_width: u16,
     pub sidebar_hidden: bool,
     pub active_layout_id: Option<String>,
+    /// Device-local theme ID override (D113).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub active_theme: Option<String>,
     pub active_tabs: BTreeMap<String, BTreeMap<String, String>>,
     pub panel_views: BTreeMap<String, BTreeMap<String, PanelViewState>>,
     /// Device-local collapsed dock state, keyed by layout ID then dock side.
@@ -104,6 +108,8 @@ struct WorkspaceStateWire {
     sidebar_hidden: bool,
     #[serde(deserialize_with = "deserialize_present_option")]
     active_layout_id: Option<String>,
+    #[serde(default)]
+    active_theme: Option<String>,
     active_tabs: BTreeMap<String, BTreeMap<String, String>>,
     panel_views: BTreeMap<String, BTreeMap<String, PanelViewState>>,
     #[serde(default)]
@@ -136,6 +142,7 @@ impl<'de> Deserialize<'de> for WorkspaceState {
             sidebar_width: value.sidebar_width,
             sidebar_hidden: value.sidebar_hidden,
             active_layout_id: value.active_layout_id,
+            active_theme: value.active_theme,
             active_tabs: value.active_tabs,
             panel_views: value.panel_views,
             folded_docks: value.folded_docks,
@@ -154,6 +161,7 @@ impl Default for WorkspaceState {
             sidebar_width: 280,
             sidebar_hidden: false,
             active_layout_id: None,
+            active_theme: None,
             active_tabs: BTreeMap::new(),
             panel_views: BTreeMap::new(),
             folded_docks: None,
@@ -186,6 +194,16 @@ impl WorkspaceState {
             return Err(workspace_error(
                 "invalid_workspace_state",
                 "Workspace state has an invalid sidebar width.".into(),
+            ));
+        }
+        if self
+            .active_theme
+            .as_deref()
+            .is_some_and(|id| !valid_theme_id(id))
+        {
+            return Err(workspace_error(
+                "invalid_workspace_state",
+                "Workspace state has an invalid active theme ID.".into(),
             ));
         }
         if self.panel_views.len() > 256
@@ -278,6 +296,16 @@ fn valid_window(window: &WindowGeometry) -> bool {
         && (-MAX_WINDOW_COORDINATE..=MAX_WINDOW_COORDINATE).contains(&window.y)
 }
 
+fn valid_theme_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id != "."
+        && id != ".."
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+}
+
 /// The zoom one step from `current` in the direction asked. A value that is not a step
 /// (a hand-edited file is refused before this) moves to the nearest step.
 pub fn next_zoom(current: Option<u16>, change: ZoomChange) -> u16 {
@@ -335,8 +363,8 @@ fn valid_panel_view_state(panel_id: &str, state: &PanelViewState) -> bool {
                 if key.is_empty() || key.len() > 256)
         })
         && !state.sort.iter().any(|sort| {
-            matches!(&sort.field, notes_core::views::SavedViewField::Property(key)
-                if key.is_empty() || key.len() > 256)
+            matches!(sort, notes_core::views::SavedViewSort::Field { field, .. }
+                if field.is_empty() || field.len() > 256)
         })
 }
 
@@ -576,8 +604,8 @@ mod tests {
                             },
                             notes_core::views::SavedViewField::Property("status".into()),
                         ],
-                        sort: vec![notes_core::views::SavedViewSort {
-                            field: notes_core::views::SavedViewField::Property("status".into()),
+                        sort: vec![notes_core::views::SavedViewSort::Field {
+                            field: "status".into(),
                             dir: notes_core::views::SavedViewSortDirection::Asc,
                         }],
                     },
@@ -619,6 +647,42 @@ mod tests {
         assert!(legacy_state.folded_docks.is_none());
         assert!(legacy_state.dock_sizes.is_none());
         assert!(legacy_state.split_weights.is_none());
+    }
+
+    #[test]
+    fn active_theme_is_device_local_and_older_state_defaults_it_to_none() {
+        let root = tempdir().unwrap();
+        let path = root.path().join(FILE_NAME);
+        let store = WorkspaceStateStore::new(Some(path.clone()));
+        let value = WorkspaceState {
+            active_theme: Some("paper".into()),
+            ..WorkspaceState::default()
+        };
+        assert_eq!(store.write(value.clone()).unwrap(), value);
+        assert_eq!(store.read().unwrap().active_theme.as_deref(), Some("paper"));
+
+        let legacy = br#"{"format_version":4,"sidebar_width":280,"sidebar_hidden":false,"active_layout_id":null,"active_tabs":{},"panel_views":{}}"#;
+        fs::write(&path, legacy).unwrap();
+        assert_eq!(
+            WorkspaceStateStore::new(Some(path))
+                .read()
+                .unwrap()
+                .active_theme,
+            None
+        );
+    }
+
+    #[test]
+    fn rejects_an_invalid_device_local_theme_id() {
+        let store = WorkspaceStateStore::new(None);
+        let invalid = WorkspaceState {
+            active_theme: Some("../outside".into()),
+            ..WorkspaceState::default()
+        };
+        assert_eq!(
+            store.write(invalid).unwrap_err().code,
+            "invalid_workspace_state"
+        );
     }
 
     #[test]

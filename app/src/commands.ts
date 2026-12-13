@@ -7,6 +7,8 @@ import { openCommandPalette } from "./features/commands/paletteState";
 import { pickAndOpenFolder, setState, state } from "./state/vault";
 import { notifyAppearanceChanged } from "./state/appearance";
 import { errorText, host, type ZoomChange } from "./host";
+import { EditorView } from "@codemirror/view";
+import { keymapSpecificity, matchesKeymapWhen, type KeymapFocusContext } from "./keymapWhen";
 
 export interface Command {
   id: string;
@@ -176,79 +178,50 @@ function matches(chord: string, e: KeyboardEvent): boolean {
   );
 }
 
-type ScopeSpecificity = { distance: number; constraints: number; contextRank: number };
-
-function ancestorDistance(target: Element, selector: string, predicate?: (element: Element) => boolean): number | null {
-  let current: Element | null = target;
-  let distance = 0;
-  while (current) {
-    if (current.matches(selector) && (!predicate || predicate(current))) return distance;
-    current = current.parentElement;
-    distance += 1;
-  }
-  return null;
-}
-
-function specificityFor(when: string | null, event: KeyboardEvent): ScopeSpecificity | null {
-  if (when === null || when === "global") return { distance: Number.POSITIVE_INFINITY, constraints: 0, contextRank: 0 };
+function focusContextFor(event: KeyboardEvent): KeymapFocusContext {
   const target = event.target instanceof Element ? event.target : document.activeElement;
-  if (!(target instanceof Element)) return null;
+  if (!(target instanceof HTMLElement)) return { has_active_note: state.current !== null };
 
-  const conditions = when.split("&&").map((condition) => condition.trim()).filter(Boolean);
-  if (conditions.length === 0) return { distance: Number.POSITIVE_INFINITY, constraints: 0, contextRank: 0 };
-  const distances: number[] = [];
-  let contextRank = 0;
-  for (const condition of conditions) {
-    let distance: number | null = null;
-    if (condition === "editor") {
-      distance = ancestorDistance(target, ".cm-editor");
-      contextRank = Math.max(contextRank, 4);
-    } else if (condition.startsWith("panel:") && condition.length > "panel:".length) {
-      const kind = condition.slice("panel:".length);
-      distance = ancestorDistance(target, "[data-panel-kind], [data-view-kind]", (element) =>
-        element.getAttribute("data-panel-kind") === kind || element.getAttribute("data-view-kind") === kind);
-      contextRank = Math.max(contextRank, 3);
-    } else if (condition === "palette") {
-      distance = ancestorDistance(target, ".command-palette[open]");
-      contextRank = Math.max(contextRank, 2);
-    } else if (condition === "modal") {
-      distance = ancestorDistance(target, "dialog[open], [aria-modal='true']");
-      contextRank = Math.max(contextRank, 1);
-    } else {
-      return null;
-    }
-    if (distance === null) return null;
-    distances.push(distance);
-  }
-  return {
-    // A context rooted closer to the focused target is more specific (editor inside panel).
-    distance: Math.min(...distances),
-    constraints: conditions.length,
-    contextRank,
+  const editor = EditorView.findFromDOM(target);
+  const viewPanel = target.closest<HTMLElement>("[data-view-kind]");
+  const declaredPanel = target.closest<HTMLElement>("[data-panel-kind]");
+  const panel = viewPanel?.dataset.viewKind
+    ?? declaredPanel?.dataset.panelKind
+    ?? (editor ? "editor" : undefined);
+  const editorStatus = editor?.dom.closest(".editor")?.querySelector<HTMLElement>(".editor-status")?.dataset.state;
+  const schema = target.closest<HTMLElement>("[data-schema-id]")?.dataset.schemaId;
+  const context: KeymapFocusContext = {
+    has_active_note: state.current !== null,
+    is_dirty: ["dirty", "saving", "conflict", "error"].includes(editorStatus ?? ""),
   };
+  if (panel) context.panel = panel;
+  if (editor) {
+    context.editor_mode = "live_preview";
+    context.has_selection = !editor.state.selection.main.empty;
+  }
+  if (schema) context.schema = schema;
+  return context;
 }
 
 function compareBindings(
-  left: ResolvedKeyBinding & { specificity: ScopeSpecificity },
-  right: ResolvedKeyBinding & { specificity: ScopeSpecificity },
+  left: ResolvedKeyBinding & { specificity: number },
+  right: ResolvedKeyBinding & { specificity: number },
 ): number {
-  // Sort least-specific first so the final matching binding is the one whose scope
-  // contains the focused target most narrowly (editor, then panel, then global).
-  return right.specificity.distance - left.specificity.distance
-    || left.specificity.constraints - right.specificity.constraints
-    || left.specificity.contextRank - right.specificity.contextRank
-    || (left.layer === right.layer ? 0 : left.layer === "vault" ? 1 : -1)
+  return (left.layer === right.layer ? 0 : left.layer === "vault" ? 1 : -1)
+    || left.specificity - right.specificity
     || left.order - right.order;
 }
 
 export function installKeys() {
   const onKeyDown = (e: KeyboardEvent) => {
     const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+    const context = focusContextFor(e);
     const candidates = resolvedKeyBindings(commandsForCurrentWorkspace())
       .filter((binding) => matches(binding.chord, e))
-      .map((binding) => ({ ...binding, specificity: specificityFor(binding.when, e) }))
-      .filter((binding): binding is ResolvedKeyBinding & { specificity: ScopeSpecificity } => binding.specificity !== null)
-      .filter((binding) => !typing || (binding.when !== null && binding.when !== "global"))
+      .map((binding) => ({ ...binding, specificity: keymapSpecificity(binding.when) }))
+      .filter((binding): binding is ResolvedKeyBinding & { specificity: number } =>
+        binding.specificity !== null && matchesKeymapWhen(binding.when, context))
+      .filter((binding) => !typing || binding.when !== null)
       .sort(compareBindings);
     const cmd = candidates.at(-1)?.command;
     if (cmd) {
