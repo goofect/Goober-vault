@@ -569,6 +569,40 @@ describe("PropertyInspector empty slots", () => {
     expect(picker.value).toBe("[[topic/Alpha]]");
   });
 
+  it("does not let choices from separate link slots start overlapping writes", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      properties: [],
+      fields: [ownerLinkField(), { ...ownerLinkField(), key: "group" }],
+    });
+    host.linkSuggestForProperty.mockImplementation((_path: string, field: string) => Promise.resolve([
+      { path: `topic/${field}.md`, title: field, alias: null },
+    ]));
+    let resolvePatch!: (saved: boolean) => void;
+    applyMarkdownPatch.mockReturnValue(new Promise((resolve) => { resolvePatch = resolve; }));
+    await mount();
+
+    const owner = root.querySelector<HTMLInputElement>('[aria-label="owner"][role="combobox"]')!;
+    const group = root.querySelector<HTMLInputElement>('[aria-label="group"][role="combobox"]')!;
+    owner.focus();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    group.focus();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const ownerOption = owner.closest(".property-inspector-link-picker")!.querySelector<HTMLButtonElement>('[role="option"]')!;
+    const groupOption = group.closest(".property-inspector-link-picker")!.querySelector<HTMLButtonElement>('[role="option"]')!;
+    ownerOption.click();
+    expect(applyMarkdownPatch).toHaveBeenCalledTimes(1);
+    expect(group.disabled).toBe(true);
+    groupOption.click();
+    expect(applyMarkdownPatch).toHaveBeenCalledTimes(1);
+
+    resolvePatch(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(owner.value).toBe("[[topic/owner]]");
+    expect(group.value).toBe("");
+  });
+
   it("restores the saved link after a revision-checked replacement conflicts", async () => {
     applyMarkdownPatch.mockResolvedValue(false);
     host.propertyInspector.mockResolvedValue({

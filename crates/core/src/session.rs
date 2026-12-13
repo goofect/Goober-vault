@@ -5535,11 +5535,17 @@ mod tests {
         let after = fs::read(dir.path().join("item.md")).unwrap();
         assert!(after.starts_with(b"\xef\xbb\xbf"));
         assert!(after.windows(2).any(|pair| pair == b"\r\n"));
-        assert!(after
-            .iter()
-            .enumerate()
-            .all(|(index, byte)| *byte != b'\n' || index > 0 && after[index - 1] == b'\r'));
-        assert!(String::from_utf8(after.clone()).unwrap().contains("[[Alpha]]"));
+        assert!(
+            after
+                .iter()
+                .enumerate()
+                .all(|(index, byte)| *byte != b'\n' || index > 0 && after[index - 1] == b'\r')
+        );
+        assert!(
+            String::from_utf8(after.clone())
+                .unwrap()
+                .contains("[[Alpha]]")
+        );
 
         let stale = session
             .patch_property(
@@ -5562,15 +5568,62 @@ mod tests {
         let base = session.vault().read_note("item.md").unwrap().revision;
         fs::remove_file(dir.path().join("item.md")).unwrap();
 
-        assert!(session
-            .patch_property(
-                "item.md",
-                &base,
-                PropertyTarget::File,
-                "owner",
-                PropertyPatch::Add(Value::String("[[Alpha]]".into())),
-            )
-            .is_err());
+        assert!(
+            session
+                .patch_property(
+                    "item.md",
+                    &base,
+                    PropertyTarget::File,
+                    "owner",
+                    PropertyPatch::Add(Value::String("[[Alpha]]".into())),
+                )
+                .is_err()
+        );
+        assert!(!dir.path().join("item.md").exists());
+    }
+
+    #[test]
+    fn link_slot_patch_does_not_overwrite_an_unreadable_path() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("item.md"), "Entry.\n").unwrap();
+        let (_index, session, _events) = open(&dir);
+        let base = session.vault().read_note("item.md").unwrap().revision;
+        fs::remove_file(dir.path().join("item.md")).unwrap();
+        fs::create_dir(dir.path().join("item.md")).unwrap();
+
+        assert!(
+            session
+                .patch_property(
+                    "item.md",
+                    &base,
+                    PropertyTarget::File,
+                    "owner",
+                    PropertyPatch::Add(Value::String("[[Alpha]]".into())),
+                )
+                .is_err()
+        );
+        assert!(dir.path().join("item.md").is_dir());
+    }
+
+    #[test]
+    fn link_slot_patch_does_not_treat_an_evicted_note_as_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("item.md"), "Entry.\n").unwrap();
+        let (_index, session, _events) = open(&dir);
+        let mut vault = crate::vault::Vault::open(dir.path()).unwrap();
+        let base = vault.read_note("item.md").unwrap().revision;
+        vault.mark_unavailable_for_test("item.md");
+        *session.shared.vault.write().unwrap() = std::sync::Arc::new(vault);
+        fs::remove_file(dir.path().join("item.md")).unwrap();
+
+        let result = session.patch_property(
+            "item.md",
+            &base,
+            PropertyTarget::File,
+            "owner",
+            PropertyPatch::Add(Value::String("[[Alpha]]".into())),
+        );
+        assert!(matches!(result, Err(crate::Error::FileUnavailable(_))));
         assert!(!dir.path().join("item.md").exists());
     }
 
@@ -5582,15 +5635,17 @@ mod tests {
         let base = session.vault().read_note("item.md").unwrap().revision;
         let before = fs::read(dir.path().join("item.md")).unwrap();
 
-        assert!(session
-            .patch_property(
-                "item.md",
-                &base,
-                PropertyTarget::File,
-                "owner",
-                PropertyPatch::Add(Value::String("[[Alpha]]".into())),
-            )
-            .is_err());
+        assert!(
+            session
+                .patch_property(
+                    "item.md",
+                    &base,
+                    PropertyTarget::File,
+                    "owner",
+                    PropertyPatch::Add(Value::String("[[Alpha]]".into())),
+                )
+                .is_err()
+        );
         assert_eq!(fs::read(dir.path().join("item.md")).unwrap(), before);
     }
 
@@ -5604,7 +5659,11 @@ mod tests {
             r#"{"link_field":{"range":"fixture_target"}}"#,
         )
         .unwrap();
-        fs::write(dir.path().join("Current.md"), "---\nfixture_class: current\n---\n").unwrap();
+        fs::write(
+            dir.path().join("Current.md"),
+            "---\nfixture_class: current\n---\n",
+        )
+        .unwrap();
         fs::write(dir.path().join("Alpha.md"), "Alpha.\n").unwrap();
         let (_index, session, _events) = open(&dir);
 
