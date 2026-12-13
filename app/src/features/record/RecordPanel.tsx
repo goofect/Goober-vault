@@ -16,6 +16,11 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget } = 
   const [diagnostics, setDiagnostics] = createSignal<PaneDiagnostic[]>([]);
   const path = () => props.path ?? state.current;
   const vaultKey = () => state.vaultKey;
+  // The last published cursor can belong to another (pinned) editor's note.
+  const cursorLine = () => {
+    const cursor = cursorPosition();
+    return !props.path && cursor?.path === path() ? cursor?.line ?? null : null;
+  };
   const session = () => {
     const vault = vaultKey();
     const notePath = path();
@@ -25,7 +30,7 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget } = 
   createEffect(on(() => [vaultKey(), path()] as const, () => setDiagnostics([]), { defer: true }));
 
   return (
-    <section class="record-panel" aria-label="Record panel">
+    <section class="record-panel" aria-label="Record panel" data-note-path={path() ?? undefined}>
       <header class="record-panel-header">
         <h2>Record</h2>
         <For each={paneDiagnosticCounts(diagnostics())}>{(issue) => (
@@ -57,7 +62,7 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget } = 
         {(notePath) => (
           <PropertyInspector
                 path={notePath()}
-                line={props.path ? null : cursorPosition()?.line ?? null}
+                line={cursorLine()}
                 target={props.target}
                 indexVersion={state.indexVersion}
                 onDiagnostics={setDiagnostics}

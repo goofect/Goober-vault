@@ -183,6 +183,8 @@ pub struct PropertyInspector {
     pub breadcrumb: Vec<PropertyScope>,
     pub fields: Vec<InspectorField>,
     pub properties: Vec<EffectiveProperty>,
+    /// What a block target itself holds for fields that combine with farther scopes.
+    pub local: Vec<EffectiveProperty>,
     pub diagnostics: Vec<SchemaDiagnostic>,
     pub task_statuses: Vec<TaskStatusDefinition>,
     pub transitions: Vec<InspectorTransition>,
@@ -414,6 +416,72 @@ fn split_key_value(line: &str, delimiter: &str) -> Option<(String, usize, usize)
     Some((key.to_string(), start, value_end))
 }
 
+/// A top-level front matter `key:` line. Unlike `key::` lines, YAML allows quoted keys
+/// and punctuation; a key left unread here could be added a second time.
+fn split_yaml_key(line: &str) -> Option<(String, usize, usize)> {
+    let first = line.chars().next()?;
+    let (key, colon) = if matches!(first, '"' | '\'') {
+        let mut chars = line.char_indices().skip(1).peekable();
+        let close = loop {
+            let (i, c) = chars.next()?;
+            if c == '\\' && first == '"' {
+                chars.next();
+            } else if c == first {
+                // `''` is an escaped quote inside a single quoted key.
+                if first == '\'' && chars.peek().is_some_and(|&(_, next)| next == first) {
+                    chars.next();
+                } else {
+                    break i;
+                }
+            }
+        };
+        let colon = close + 1 + line[close + 1..].find(|c: char| !c.is_whitespace())?;
+        if !line[colon..].starts_with(':') {
+            return None;
+        }
+        let docs = YamlLoader::load_from_str(&line[..=close]).ok()?;
+        (docs.first()?.as_str()?.to_string(), colon)
+    } else {
+        if "[]{},#&*!|>%@`".contains(first)
+            || ["-", "?", ":"].contains(&line.split_whitespace().next()?)
+        {
+            return None;
+        }
+        let Some(colon) = line
+            .match_indices(':')
+            .map(|(i, _)| i)
+            .find(|&i| line[i + 1..].chars().next().is_none_or(char::is_whitespace))
+        else {
+            return split_key_value(line, ":");
+        };
+        let key = line[..colon].trim();
+        if key.contains(" #") {
+            return None;
+        }
+        (key.to_string(), colon)
+    };
+    let value = &line[colon + 1..];
+    let start = line.len() - value.trim_start().len();
+    Some((key, start, yaml_value_end(line, start)))
+}
+
+/// Bytes taken by indentation and a `- `, `* `, `+ ` or `1. ` list marker; 0 without one.
+fn list_marker_len(line: &str) -> usize {
+    let rest = line.trim_start();
+    let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let marker = match rest[digits..].chars().next() {
+        Some('.' | ')') if digits > 0 => digits + 1,
+        Some('-' | '*' | '+') if digits == 0 => 1,
+        _ => return 0,
+    };
+    let after = &rest[marker..];
+    if after.starts_with([' ', '\t']) {
+        line.len() - after.trim_start().len()
+    } else {
+        0
+    }
+}
+
 fn yaml_value_end(line: &str, start: usize) -> usize {
     let bytes = line.as_bytes();
     let mut quote = None;
@@ -451,7 +519,8 @@ fn block_for_offset(analysis: &Analysis, offset: usize) -> Option<&Block> {
         .blocks
         .iter()
         .filter(|b| b.byte_start as usize <= offset && offset < b.byte_end as usize)
-        .min_by_key(|b| b.byte_end - b.byte_start)
+        // A one-item list spans exactly its item: the item owns what is written there.
+        .min_by_key(|b| (b.byte_end - b.byte_start, b.kind == "list"))
 }
 
 fn block_id(block: Option<&Block>, ids: &[String]) -> (Option<String>, Option<u32>) {
@@ -478,7 +547,7 @@ pub fn extract_properties(source: &str, analysis: &Analysis, block_ids: &[String
             if line.starts_with(char::is_whitespace) || line.trim_start().starts_with('#') {
                 continue;
             }
-            let Some((key, value_start, value_end)) = split_key_value(line, ":") else {
+            let Some((key, value_start, value_end)) = split_yaml_key(line) else {
                 continue;
             };
             if value_start < key.len() + 1 {
@@ -532,16 +601,19 @@ pub fn extract_properties(source: &str, analysis: &Analysis, block_ids: &[String
 
     let mut line_property_offsets = Vec::new();
     let mut scopes = HashMap::<String, Vec<usize>>::new();
-    for &(line_start, line_end, after) in &lines {
+    for (line_index, &(line_start, line_end, after)) in lines.iter().enumerate() {
         if frontmatter.is_some_and(|(_, end)| line_start < end) {
             continue;
         }
         let line = &source[line_start..line_end];
-        let Some((key, value_start, value_end)) = split_key_value(line, "::") else {
+        let marker = list_marker_len(line);
+        let Some((key, value_start, value_end)) = split_key_value(&line[marker..], "::") else {
             continue;
         };
-        let block = block_for_offset(analysis, line_start);
-        if block.is_some_and(|b| b.kind == "code") {
+        let (value_start, value_end) = (marker + value_start, marker + value_end);
+        let block = block_for_offset(analysis, line_start + marker);
+        let key_at = line.len() - line[marker..].trim_start().len();
+        if analysis.in_code(line_start + key_at) {
             continue;
         }
         let (mut scope_id, mut ordinal) = block_id(block, block_ids);
@@ -576,9 +648,23 @@ pub fn extract_properties(source: &str, analysis: &Analysis, block_ids: &[String
                 start: (line_start + value_start) as u32,
                 end: (line_start + value_end) as u32,
             }),
-            remove_span: ByteSpan {
-                start: line_start as u32,
-                end: after.max(line_end) as u32,
+            remove_span: {
+                // Nested lines hang from the bullet, so it stays when the property goes.
+                let indent = |text: &str| text.len() - text.trim_start().len();
+                let nests = marker > 0
+                    && lines.get(line_index + 1).is_some_and(|&(start, end, _)| {
+                        let next = &source[start..end];
+                        !next.trim().is_empty() && indent(next) > indent(line)
+                    });
+                let (start, end) = if nests {
+                    (line_start + marker, line_end)
+                } else {
+                    (line_start, after.max(line_end))
+                };
+                ByteSpan {
+                    start: start as u32,
+                    end: end as u32,
+                }
             },
             conflicted: false,
         });
@@ -589,7 +675,7 @@ pub fn extract_properties(source: &str, analysis: &Analysis, block_ids: &[String
         let Some(block) = block_for_offset(analysis, offset) else {
             continue;
         };
-        if block.kind == "code" {
+        if analysis.in_code(offset) {
             continue;
         }
         if line_property_offsets
@@ -671,7 +757,19 @@ fn span_properties(slice: &str, base: usize) -> Vec<(usize, String, usize, usize
             continue;
         }
         let close = if open == '[' { b']' } else { b')' };
-        let Some(end_rel) = bytes[i + 1..].iter().position(|b| *b == close) else {
+        // Nested pairs belong to the value: `[key:: [[link]]]`.
+        let mut depth = 0usize;
+        let Some(end_rel) = bytes[i + 1..].iter().position(|&b| {
+            if b == bytes[i] {
+                depth += 1;
+            } else if b == close {
+                if depth == 0 {
+                    return true;
+                }
+                depth -= 1;
+            }
+            false
+        }) else {
             i += 1;
             continue;
         };
@@ -1083,7 +1181,13 @@ impl SchemaRegistry {
     pub(crate) fn declared_property_names(&self) -> BTreeSet<String> {
         self.documents
             .iter()
-            .flat_map(|document| document.fields.keys().cloned())
+            .flat_map(|document| {
+                let mirrors = document
+                    .fields
+                    .values()
+                    .filter_map(|field| field.mirror.clone());
+                document.fields.keys().cloned().chain(mirrors)
+            })
             .collect()
     }
 
@@ -1202,6 +1306,10 @@ impl SchemaRegistry {
                         .get(&key)
                         .cloned()
                         .unwrap_or_else(|| doc.id.clone());
+                    // One declaration reached twice through a shared parent is not a tie.
+                    if previous == source {
+                        continue;
+                    }
                     resolved.diagnostics.push(SchemaDiagnostic {
                         code: "schema_field_tie".into(),
                         message: format!(
@@ -1252,6 +1360,25 @@ impl SchemaRegistry {
             resolved.shapes.extend(composed.shapes);
             resolved.transitions.extend(composed.transitions);
             resolved.diagnostics.extend(composed.diagnostics);
+        }
+        // The index accepts only these, so anything else must not reach it.
+        for (key, field) in &mut resolved.fields {
+            if !matches!(
+                field.merge.as_str(),
+                "override" | "nearest" | "union" | "intersect" | "min" | "max"
+            ) {
+                resolved.diagnostics.push(SchemaDiagnostic {
+                    code: "unknown_merge_mode".into(),
+                    message: format!(
+                        "Field '{key}' declares unknown merge mode '{}'; 'override' is used.",
+                        field.merge
+                    ),
+                    schema_id: resolved.field_sources.get(key).cloned(),
+                    key: Some(key.clone()),
+                    span: None,
+                });
+                field.merge = "override".into();
+            }
         }
         resolved.diagnostics.extend(
             self.diagnostics
@@ -2142,8 +2269,15 @@ pub fn resolve_effective_properties(
         let spelling = properties
             .iter()
             .find(|p| p.key.to_lowercase() == *normalized)
-            .map(|p| p.key.clone())
-            .unwrap_or_else(|| normalized.clone());
+            .map(|p| &p.key)
+            .or_else(|| {
+                schema
+                    .fields
+                    .keys()
+                    .find(|key| key.to_lowercase() == *normalized)
+            })
+            .unwrap_or(normalized)
+            .clone();
         let candidates = properties
             .iter()
             .filter(|p| {
@@ -2158,62 +2292,13 @@ pub fn resolve_effective_properties(
                 .map(|(_, field)| field)
         });
         let storage = field.map(|f| f.storage.as_str()).unwrap_or("markdown");
-        let markdown = candidates
-            .iter()
-            .any(|p| p.origin != PropertyOrigin::Catalog);
-        let app = candidates
-            .iter()
-            .any(|p| p.origin == PropertyOrigin::Catalog);
-        let mixed = markdown && app;
         let scope_candidates = |scope: &Option<String>| {
             candidates
                 .iter()
-                .filter(|p| {
-                    &p.block_id == scope
-                        && (storage == "app" && p.origin == PropertyOrigin::Catalog
-                            || storage != "app" && p.origin != PropertyOrigin::Catalog)
-                })
+                .filter(|p| &p.block_id == scope)
                 .copied()
                 .collect::<Vec<_>>()
         };
-
-        if mixed
-            || (app && field.is_none())
-            || (app && storage != "app")
-            || (markdown && storage == "app")
-        {
-            let message = if app && field.is_none() {
-                format!("App-only property '{spelling}' has no schema storage declaration.")
-            } else {
-                format!("Property '{spelling}' conflicts with its declared storage.")
-            };
-            out.push(EffectiveProperty {
-                key: spelling,
-                value_type: field
-                    .and_then(|f| f.value_type)
-                    .unwrap_or(PropertyType::Text),
-                value: None,
-                source: None,
-                source_block_id: None,
-                origin: if app {
-                    PropertyOrigin::Catalog
-                } else {
-                    PropertyOrigin::Frontmatter
-                },
-                axis: None,
-                inheritance_depth: 0,
-                conflicted: true,
-                diagnostics: vec![MetadataDiagnostic {
-                    code: "storage_conflict".into(),
-                    message,
-                    block_id: None,
-                    span: None,
-                    source: None,
-                    severity: None,
-                }],
-            });
-            continue;
-        }
 
         let strategy = field
             .map(|field| field.merge.as_str())
@@ -2222,12 +2307,31 @@ pub fn resolve_effective_properties(
         let mut merged: Option<Value> = None;
         let mut blocked = false;
         let mut cleared = false;
+        let combining = matches!(strategy, "union" | "intersect" | "min" | "max");
+        let mut skipped: Option<(&ExtractedProperty, u32)> = None;
+        let mut misstored = false;
         for (scope, depth) in &scopes {
             let found = scope_candidates(scope);
             if found.is_empty() {
                 continue;
             }
+            // A value in the undeclared store, alone or beside the declared one, conflicts
+            // at this scope only (D32).
+            if let Some(&wrong) = found
+                .iter()
+                .find(|p| (p.origin == PropertyOrigin::Catalog) != (storage == "app"))
+            {
+                let app = found.iter().find(|p| p.origin == PropertyOrigin::Catalog);
+                chosen = Some((app.copied().unwrap_or(wrong), *depth, true));
+                misstored = true;
+                break;
+            }
             if found.len() > 1 || found.iter().any(|p| p.conflicted) {
+                // A conflicted scope contributes nothing to a combining mode (D103).
+                if combining {
+                    skipped.get_or_insert((found[0], *depth));
+                    continue;
+                }
                 chosen = Some((found[0], *depth, true));
                 blocked = true;
                 break;
@@ -2295,6 +2399,8 @@ pub fn resolve_effective_properties(
                 }
             }
         }
+        // With nothing left to combine, the conflict still keeps a default from filling in.
+        let chosen = chosen.or_else(|| skipped.map(|(property, depth)| (property, depth, true)));
         let Some((property, depth, conflicted)) = chosen else {
             if let Some(field) = field
                 && let Some(default) = &field.default
@@ -2323,7 +2429,21 @@ pub fn resolve_effective_properties(
         } else {
             Some(property.value.clone())
         };
-        let diagnostics = if conflicted {
+        let diagnostics = if misstored {
+            let app_only = property.origin == PropertyOrigin::Catalog && field.is_none();
+            vec![MetadataDiagnostic {
+                code: "storage_conflict".into(),
+                message: if app_only {
+                    format!("App-only property '{spelling}' has no schema storage declaration.")
+                } else {
+                    format!("Property '{spelling}' conflicts with its declared storage.")
+                },
+                block_id: property.block_id.clone(),
+                span: property.value_span.clone(),
+                source: None,
+                severity: None,
+            }]
+        } else if conflicted {
             vec![MetadataDiagnostic {
                 code: if blocked {
                     "property_merge_conflict".into()
@@ -2337,6 +2457,15 @@ pub fn resolve_effective_properties(
                 } else {
                     "Property is conflicted.".into()
                 },
+                block_id: property.block_id.clone(),
+                span: property.value_span.clone(),
+                source: None,
+                severity: None,
+            }]
+        } else if let Some((property, _)) = skipped {
+            vec![MetadataDiagnostic {
+                code: "property_conflict".into(),
+                message: "A conflicted scope was left out of the combined value.".into(),
                 block_id: property.block_id.clone(),
                 span: property.value_span.clone(),
                 source: None,
@@ -2577,11 +2706,13 @@ fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<SchemaDocument
                         .and_then(Value::as_str)
                         .unwrap_or("markdown")
                         .to_string(),
-                    merge: notes
-                        .and_then(|o| o.get("merge"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("override")
-                        .to_string(),
+                    merge: notes.and_then(|o| o.get("merge")).map_or_else(
+                        || "override".into(),
+                        |mode| {
+                            mode.as_str()
+                                .map_or_else(|| mode.to_string(), str::to_string)
+                        },
+                    ),
                     default: field.get("default").cloned(),
                     placement: notes
                         .and_then(|o| o.get("placement"))
@@ -2786,7 +2917,8 @@ fn parse_match_selectors(value: &Value) -> Vec<MatchSelector> {
 
 fn compatible_type(expected: PropertyType, actual: PropertyType) -> bool {
     expected == actual
-        || (expected == PropertyType::Enum && actual == PropertyType::Text)
+        // Membership is checked against the declared values, which may be of any scalar type.
+        || (expected == PropertyType::Enum && actual != PropertyType::List)
         || (expected == PropertyType::List && actual == PropertyType::Link)
 }
 
@@ -3448,6 +3580,16 @@ fn serialize_patch_value(value: &Value, origin: PropertyOrigin) -> String {
     }
 }
 
+/// A scalar inside a list. Every list is YAML, `key::` lines included, so a link or a
+/// comma has to be quoted to stay one item.
+fn serialize_list_item(value: &Value) -> String {
+    match value {
+        Value::String(s) if s.contains([',', '[', ']', '{', '}']) => value.to_string(),
+        Value::String(s) => yaml_string(s),
+        _ => value.to_string(),
+    }
+}
+
 /// A YAML scalar for `s`: plain when that reads back as exactly the same string,
 /// double-quoted otherwise (empty, reserved words, numbers, `: `, ` #`, links...).
 fn yaml_string(s: &str) -> String {
@@ -3555,14 +3697,13 @@ fn append_list_item(
     span: &ByteSpan,
     item_spans: &[std::ops::Range<usize>],
     value: &Value,
-    origin: PropertyOrigin,
 ) -> Result<String> {
     let start = span.start as usize;
     let end = span.end as usize;
     let raw = source
         .get(start..end)
         .ok_or_else(|| Error::UnsafePatch("list value span is outside the source".into()))?;
-    let serialized = serialize_patch_value(value, origin);
+    let serialized = serialize_list_item(value);
     let (token_start, token) = line_table(raw)
         .into_iter()
         .find_map(|(line_start, line_end, _)| {
@@ -4073,9 +4214,14 @@ fn portable_anchor_edit(
         }
         "quote" | "callout" | "table" | "code" => {
             let newline = newline_for(offsets);
-            // The block's own line terminator stays after the marker, so no blank line is
-            // added after it.
-            let addition = format!("{newline}{newline}{marker}");
+            let mut addition = format!("{newline}{newline}{marker}");
+            // Text directly below would join the marker's paragraph, so keep them apart.
+            if lines
+                .get(line_index + 1)
+                .is_some_and(|&(start, end, _)| !source[start..end].trim().is_empty())
+            {
+                addition.push_str(newline);
+            }
             replace_source_span(offsets, line_end..line_end, &addition)
         }
         "heading" => Err(Error::BlockNotPortable(
@@ -4180,14 +4326,7 @@ fn patch_source(
                 ));
             }
             if item.index == items.len() {
-                return append_list_item(
-                    source,
-                    &offsets,
-                    span,
-                    &item_spans,
-                    &item.value,
-                    property.origin,
-                );
+                return append_list_item(source, &offsets, span, &item_spans, &item.value);
             }
             let current = items.get(item.index).ok_or_else(|| {
                 Error::UnsafePatch(format!(
@@ -4216,7 +4355,7 @@ fn patch_source(
                     "anchored or tagged list items cannot be edited safely".into(),
                 ));
             }
-            let mut serialized = serialize_patch_value(&item.value, property.origin);
+            let mut serialized = serialize_list_item(&item.value);
             if range.start > 0 && source.as_bytes().get(range.start - 1) == Some(&b'-') {
                 serialized.insert(0, ' ');
             }
@@ -4292,13 +4431,15 @@ fn patch_source(
                     if let Some((_, fm_end)) = frontmatter_bounds(source, &lines) {
                         let newline = newline_for(&offsets);
                         let insert = fm_end;
-                        let text = format!("{key}: {serialized}{newline}");
+                        let text = format!("{}: {serialized}{newline}", yaml_string(key));
                         replace_source_span(&offsets, insert..insert, &text)
                     } else {
                         let bom = usize::from(source.starts_with('\u{feff}')) * 3;
                         let newline = newline_for(&offsets);
-                        let prefix =
-                            format!("---{newline}{key}: {serialized}{newline}---{newline}");
+                        let prefix = format!(
+                            "---{newline}{}: {serialized}{newline}---{newline}",
+                            yaml_string(key)
+                        );
                         replace_source_span(&offsets, bom..bom, &prefix)
                     }
                 }
@@ -4312,6 +4453,19 @@ fn patch_source(
                     let block = analysis.blocks.get(ordinal).ok_or_else(|| {
                         Error::UnsafePatch("target block has no current source range".into())
                     })?;
+                    let refused = || {
+                        Error::UnsafePatch(format!(
+                            "a property line added here would not belong to this {}",
+                            block.kind
+                        ))
+                    };
+                    // After a table, HTML or a list the line joins something else.
+                    if !matches!(
+                        block.kind,
+                        "heading" | "paragraph" | "list_item" | "quote" | "callout" | "footnote"
+                    ) {
+                        return Err(refused());
+                    }
                     let newline = newline_for(&offsets);
                     let lines = line_table(source);
                     let mut at = (block.byte_end as usize).min(source.len());
@@ -4367,7 +4521,17 @@ fn patch_source(
                             "target block ends inside a UTF-8 character".into(),
                         ));
                     }
-                    replace_source_span(&offsets, at..at, &insertion)
+                    let patched = replace_source_span(&offsets, at..at, &insertion)?;
+                    // A nested fence, or a key that lines cannot spell, leaves it unread.
+                    let analysis = analyze(&patched);
+                    if !extract_properties(&patched, &analysis, block_ids)
+                        .properties
+                        .iter()
+                        .any(|p| p.block_id.as_ref() == Some(id) && p.key.eq_ignore_ascii_case(key))
+                    {
+                        return Err(refused());
+                    }
+                    Ok(patched)
                 }
             }
         }
@@ -4906,6 +5070,131 @@ mod tests {
             key,
             &patch,
         )
+    }
+
+    #[test]
+    fn inline_span_brackets_are_balanced() {
+        for (source, value) in [
+            ("[group:: [[Beta]]]\n", "[[Beta]]"),
+            ("(group:: a (b) c)\n", "a (b) c"),
+        ] {
+            let metadata = extract_properties(source, &analyze(source), &[]);
+            assert_eq!(metadata.properties[0].value, Value::String(value.into()));
+            let span = metadata.properties[0].value_span.as_ref().unwrap();
+            assert_eq!(&source[span.start as usize..span.end as usize], value);
+        }
+    }
+
+    #[test]
+    fn list_marker_is_not_part_of_a_line_property_key() {
+        let source = "- due:: x\n  - owner:: y\n1. group:: z\n";
+        let analysis = analyze(source);
+        let ids = (0..analysis.blocks.len())
+            .map(|i| format!("b{i}"))
+            .collect::<Vec<_>>();
+        let metadata = extract_properties(source, &analysis, &ids);
+        let keys = metadata
+            .properties
+            .iter()
+            .map(|p| p.key.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(keys, ["due", "owner", "group"]);
+        let blocks = metadata
+            .properties
+            .iter()
+            .map(|p| analysis.blocks[p.block_ordinal.unwrap() as usize].line_start)
+            .collect::<Vec<_>>();
+        assert_eq!(blocks, [1, 2, 3], "each item owns its own line");
+
+        // Removing a property keeps the bullet that nested items hang from.
+        let target = PropertyTarget::Block(metadata.properties[0].block_id.clone().unwrap());
+        let patch = PropertyPatch::Remove;
+        let output = patch_source(source, &analysis, &ids, &metadata, &target, "due", &patch);
+        assert_eq!(output.unwrap(), "- \n  - owner:: y\n1. group:: z\n");
+    }
+
+    #[test]
+    fn quoted_and_punctuated_front_matter_keys_are_visible() {
+        let source = "---\n\"my key\": a\n'it''s': b\na.b: c\n---\n";
+        let metadata = extract_properties(source, &analyze(source), &[]);
+        let keys = metadata
+            .properties
+            .iter()
+            .map(|p| p.key.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(keys, ["my key", "it's", "a.b"]);
+        for key in keys {
+            let add = PropertyPatch::Add(Value::String("z".into()));
+            assert!(
+                patched(source, key, add).is_err(),
+                "{key} would be duplicated"
+            );
+        }
+    }
+
+    #[test]
+    fn code_creates_no_properties() {
+        for source in [
+            "- item\n\n  ```\n  key:: v\n  [other:: v]\n  ```\n",
+            "- ```\n  key:: v\n  ```\n",
+            "> ```\n> [key:: v]\n> ```\n",
+            "Text `[key:: v]` here.\n",
+            "- a\n  - nested `(key:: v)` here\n",
+            "> quoted `[key:: v]`\n",
+            "Text `open\nkey:: v\nclose` end.\n",
+            "| a |\n| - |\n| `[key:: v]` |\n",
+        ] {
+            let metadata = extract_properties(source, &analyze(source), &[]);
+            assert!(metadata.properties.is_empty(), "{source:?}");
+        }
+        // Code in a value or beside a property does not hide it.
+        let source = "key:: `v`\n\n`x` [other:: y]\n";
+        let metadata = extract_properties(source, &analyze(source), &[]);
+        assert_eq!(metadata.properties.len(), 2);
+    }
+
+    #[test]
+    fn a_list_wrapper_is_not_a_property_scope() {
+        let source = "# Alpha\n\n- due:: x\n";
+        let analysis = analyze(source);
+        let ids = (0..analysis.blocks.len())
+            .map(|i| format!("b{i}"))
+            .collect::<Vec<_>>();
+        let metadata = extract_properties(source, &analysis, &ids);
+        let owner = &analysis.blocks[metadata.properties[0].block_ordinal.unwrap() as usize];
+        assert_eq!(owner.kind, "list_item");
+        let parent = &analysis.blocks[owner.parent_ordinal.unwrap() as usize];
+        assert_eq!(parent.kind, "heading");
+    }
+
+    #[test]
+    fn a_list_item_is_written_so_it_reads_back_as_itself() {
+        for source in [
+            "- a\n  key:: [\"[[Alpha]]\"]\n",
+            "---\nkey: [\"[[Alpha]]\"]\n---\n",
+        ] {
+            for (index, item) in [(1, "[[Beta]]"), (1, "a, b"), (0, "[[Beta]]")] {
+                let analysis = analyze(source);
+                let ids = (0..analysis.blocks.len())
+                    .map(|i| format!("b{i}"))
+                    .collect::<Vec<_>>();
+                let metadata = extract_properties(source, &analysis, &ids);
+                let target = metadata.properties[0]
+                    .block_id
+                    .clone()
+                    .map_or(PropertyTarget::File, PropertyTarget::Block);
+                let patch = PropertyPatch::SetListItem(ListItemPatch {
+                    index,
+                    value: Value::from(item),
+                });
+                let output =
+                    patch_source(source, &analysis, &ids, &metadata, &target, "key", &patch)
+                        .unwrap();
+                let value =
+                    &extract_properties(&output, &analyze(&output), &[]).properties[0].value;
+                assert_eq!(value[index], Value::from(item), "{output:?}");
+            }
+        }
     }
 
     #[test]
@@ -6295,6 +6584,110 @@ mod tests {
     }
 
     #[test]
+    fn combining_modes_skip_a_conflicted_scope() {
+        let parents = HashMap::from([("child".to_string(), None)]);
+        let schema = schema_with_field(
+            "field",
+            serde_json::json!({"type":"array","default":["seed"],"x-notes":{"merge":"union"}}),
+        );
+        let duplicate = |item: &str| ExtractedProperty {
+            conflicted: true,
+            ..extracted(
+                Some("child"),
+                "field",
+                serde_json::json!([item]),
+                PropertyType::List,
+            )
+        };
+        let mut properties = vec![duplicate("a"), duplicate("b")];
+
+        let alone = resolve_effective_properties(Some("child"), &parents, &properties, &schema);
+        assert_eq!(alone[0].value, None, "no default behind a conflict");
+        assert!(alone[0].conflicted);
+
+        properties.push(extracted(
+            None,
+            "field",
+            serde_json::json!(["root"]),
+            PropertyType::List,
+        ));
+        let effective = resolve_effective_properties(Some("child"), &parents, &properties, &schema);
+        assert_eq!(effective[0].value, Some(serde_json::json!(["root"])));
+        assert!(!effective[0].conflicted);
+        assert_eq!(effective[0].diagnostics[0].code, "property_conflict");
+    }
+
+    #[test]
+    fn a_store_conflict_belongs_to_the_scope_that_holds_it() {
+        let parents = HashMap::from([("child".to_string(), None)]);
+        let schema = schema_with_field(
+            "field",
+            serde_json::json!({"type":"string","x-notes":{"storage":"app"}}),
+        );
+        let root = ExtractedProperty {
+            origin: PropertyOrigin::Catalog,
+            ..extracted(None, "field", Value::from("app"), PropertyType::Text)
+        };
+        let child = extracted(
+            Some("child"),
+            "field",
+            Value::from("note"),
+            PropertyType::Text,
+        );
+        let properties = [root.clone(), child];
+
+        let file = resolve_effective_properties(None, &parents, &properties, &schema);
+        assert_eq!(file[0].value, Some(Value::from("app")));
+        assert!(!file[0].conflicted);
+
+        let block = resolve_effective_properties(Some("child"), &parents, &properties, &schema);
+        assert!(block[0].conflicted);
+        assert_eq!(block[0].source_block_id.as_deref(), Some("child"));
+        assert_eq!(block[0].diagnostics[0].code, "storage_conflict");
+
+        // A nearer clean value wins over a conflicted parent.
+        let properties = [
+            extracted(None, "field", Value::from("note"), PropertyType::Text),
+            ExtractedProperty {
+                block_id: Some("child".into()),
+                ..root
+            },
+        ];
+        let block = resolve_effective_properties(Some("child"), &parents, &properties, &schema);
+        assert_eq!(block[0].value, Some(Value::from("app")));
+        assert!(!block[0].conflicted);
+    }
+
+    #[test]
+    fn a_default_only_field_keeps_its_declared_spelling() {
+        let schema = schema_with_field("myKey", serde_json::json!({"default":"v"}));
+        let effective = resolve_effective_properties(None, &HashMap::new(), &[], &schema);
+        assert_eq!(effective[0].key, "myKey");
+    }
+
+    #[test]
+    fn a_field_inherited_from_a_shared_parent_is_not_a_tie() {
+        let schema = |id: &str, body: Value| (id.to_string(), body);
+        let child = |id: &str| {
+            schema(
+                id,
+                serde_json::json!({"$id":id,"x-notes":{"match":[{"folder":"**"}],"extends":["base"]}}),
+            )
+        };
+        let registry = SchemaRegistry::from_json_documents([
+            schema(
+                "base",
+                serde_json::json!({"$id":"base","properties":{"shared":{"type":"string"}}}),
+            ),
+            child("left"),
+            child("right"),
+        ]);
+        let resolved = registry.resolve_with_tags("Alpha.md", &[], &[]);
+        assert!(resolved.fields.contains_key("shared"));
+        assert_eq!(resolved.diagnostics, []);
+    }
+
+    #[test]
     fn effective_properties_report_the_structural_axis_and_defer_declared_axes() {
         let parents = HashMap::from([("child".to_string(), None)]);
         let root_property = extracted(
@@ -6457,6 +6850,51 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn an_anchor_after_a_fence_is_separated_from_the_text_below() {
+        let source = "```\nx\n```\nNext\n";
+        let analysis = analyze(source);
+        let offsets = SourceOffsetMap::new(source.as_bytes()).unwrap();
+        let edited =
+            portable_anchor_edit(source, &offsets, &analysis, &analysis.blocks[0], "id").unwrap();
+        assert_eq!(edited, "```\nx\n```\n\n^id\n\nNext\n");
+        assert_eq!(analyze(&edited).blocks[0].anchor.as_deref(), Some("id"));
+    }
+
+    #[test]
+    fn a_block_property_is_refused_where_the_line_would_leave_the_block() {
+        let add = |source: &str, kind: &str| {
+            let analysis = analyze(source);
+            let ids = (0..analysis.blocks.len())
+                .map(|i| format!("b{i}"))
+                .collect::<Vec<_>>();
+            let block = analysis.blocks.iter().find(|b| b.kind == kind).unwrap();
+            patch_source(
+                source,
+                &analysis,
+                &ids,
+                &extract_properties(source, &analysis, &ids),
+                &PropertyTarget::Block(ids[block.ordinal as usize].clone()),
+                "key",
+                &PropertyPatch::Add(Value::String("v".into())),
+            )
+        };
+        for (source, kind) in [
+            ("| a |\n| - |\n| b |\n", "table"),
+            ("```\nx\n```\n", "code"),
+            ("<div>x</div>\n", "html"),
+            ("- a\n- b\n", "list"),
+            ("- a\n\n  ```\n  x\n  ```\n", "list_item"),
+            ("> ```\n> x\n> ```\n", "quote"),
+        ] {
+            assert!(add(source, kind).is_err(), "{kind}: {source:?}");
+        }
+        assert_eq!(add("Text\n", "paragraph").unwrap(), "Text\nkey:: v\n");
+        assert_eq!(add("- a\n", "list_item").unwrap(), "- a\nkey:: v\n");
+        assert_eq!(add("> a\n", "quote").unwrap(), "> a\nkey:: v\n");
+        assert_eq!(add("# A\n", "heading").unwrap(), "# A\nkey:: v\n");
     }
 
     #[test]

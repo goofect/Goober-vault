@@ -9,7 +9,7 @@ import { tagHighlighter, tags as t } from "@lezer/highlight";
 import { blockPreview } from "./blocks";
 import { suggestions, type Suggestions } from "./completion";
 import type { Sanitize } from "./sanitize";
-import { type EmbedContent, type ImageSource, livePreview, previewHooks, revealingSelection, touches } from "./livePreview";
+import { type EmbedContent, type ImageSource, livePreview, type PreviewHooks, previewHooks, revealingSelection, touches } from "./livePreview";
 import { obsidianMarkdown } from "./markdownSyntax";
 import type { SourceEdit } from "../../host/types";
 import { fromSession } from "./session";
@@ -21,8 +21,6 @@ export { linkAt } from "./linkTarget";
 export const fromDisk = Annotation.define<boolean>();
 
 export const readOnly = new Compartment();
-/** The file's own line separator, so the text saved back has the same line endings. */
-export const lineSeparator = new Compartment();
 
 /** Markdown syntax as `tok-*` classes, so the look lives in CSS tokens, not inline colours. */
 const markdownClasses = tagHighlighter([
@@ -65,6 +63,7 @@ export interface EditorHooks {
   suggest?: Suggestions;
   /** The Rust HTML sanitiser; without it, note HTML shows as text. */
   sanitize?: Sanitize;
+  taskStatuses?: PreviewHooks["taskStatuses"];
   /** Draws a fenced `view` block (6.3); see `PreviewHooks.viewBlock`. */
   viewBlock?(ordinal: number, body: string, container: HTMLElement, changed: () => void): () => void;
   /** Draws a fenced `view` block read-only from a saved file; see `PreviewHooks`. */
@@ -205,6 +204,7 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
       mountMirror: hooks.mountMirror,
       image: hooks.image,
       sanitize: hooks.sanitize,
+      taskStatuses: hooks.taskStatuses,
       viewBlock: hooks.viewBlock,
       staticViewBlock: hooks.staticViewBlock,
     }),
@@ -229,7 +229,6 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
       indentWithTab,
     ]),
     readOnly.of(EditorState.readOnly.of(false)),
-    lineSeparator.of(EditorState.lineSeparator.of("\n")),
     EditorView.contentAttributes.of({
       "aria-label": "Note source",
       spellcheck: "true",

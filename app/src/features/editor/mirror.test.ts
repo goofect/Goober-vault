@@ -88,4 +88,15 @@ describe("live mirror binding", () => {
     }, "text");
     expect(heading).toEqual({ from: 9, to: 40 });
   });
+
+  it("does not bind when an anchor or heading path matches more than one block", () => {
+    const block = {
+      ordinal: 1, kind: "heading", parent: null, from: 0, to: 4, anchor: "Twin",
+      heading_path: "Alpha#Entry", heading_level: 2, section_to: 4, task_status: null,
+    };
+    const parse: LiveParse = { revision: 1, blocks: [block, { ...block, ordinal: 2, from: 5, to: 9, anchor: "twin", section_to: 9 }] };
+    const content = { path: "Target.md", html: "", line: null };
+    expect(resolveMirrorRange({ ...content, anchor: "twin" }, parse, "text text")).toBeNull();
+    expect(resolveMirrorRange({ ...content, headingPath: "alpha#entry" }, parse, "text text")).toBeNull();
+  });
 });
