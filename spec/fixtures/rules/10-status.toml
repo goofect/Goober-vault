@@ -1,24 +1,26 @@
-[[rule]]
-id = "overdue"
-when = 'property("due") < today() and property("status") != "done"'
-set = { "data-overdue" = "true" }
-targets = ["block", "card", "graph-node"]
+[[style]]
+id = "status-active"
+when = 'property("status") == "active"'
+target = "card"
+set = { accent = "var(--color-accent)", badge_text = "Active", opacity = 0.8 }
 
-[[rule]]
+[[style]]
 id = "level-high"
 when = 'property("level") == "high"'
-set = { "data-level" = "high" }
+target = "row"
+set = { surface = "var(--surface-raised)", ink = "var(--ink)" }
 
-[[rule]]
+[[style]]
 id = "hub"
 when = 'in_degree > 15'
-set = { "data-hub" = "true" }
-targets = ["graph-node"]
+target = "node"
+set = { badge_icon = "hub", border = "var(--accent)" }
 
-[[rule]]
+[[style]]
 id = "stale"
 when = 'days_between(property("updated"), today()) > 90'
-set = { "data-stale" = "true" }
+target = "block"
+set = { opacity = 0.7, strikethrough = true }
 
 [[morph]]
 id = "group-columns"

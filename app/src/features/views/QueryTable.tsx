@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtual";
 import type { QueryRow, SavedViewField, SavedViewSort, SavedViewSpec } from "../../host";
+import { ruleStyleVariables } from "../rules";
 import { onAppearanceChange } from "../../state/appearance";
 import { fieldKey, fieldLabel, fieldValue, fileName } from "./viewField";
 
@@ -242,6 +243,7 @@ export function QueryTable(props: {
                     style={{
                       transform: `translateY(${item.start}px)`,
                       "grid-template-columns": `minmax(14rem, 22rem) repeat(${columns().length - 1}, minmax(12rem, 1fr))`,
+                      ...ruleStyleVariables(row().rules, "row"),
                     }}
                   >
                     <For each={columns()}>

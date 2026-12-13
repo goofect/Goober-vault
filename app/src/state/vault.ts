@@ -241,17 +241,7 @@ async function refreshKeymap() {
   try {
     const keymapFile = await host.keymapRead();
     if (seq !== keymapRefreshSeq || state.vaultKey !== vaultKey) return;
-    const unsupportedWhen = keymapFile.bindings
-      .filter((binding) => binding.when !== null && binding.when !== "editor")
-      .map(() => ({
-        path: ".notes-app/keymap.json",
-        code: "keymap_when_unsupported",
-        message: "This keymap condition is retained but not supported by the current workspace.",
-      }));
-    setState("keymapFile", {
-      ...keymapFile,
-      diagnostics: [...keymapFile.diagnostics, ...unsupportedWhen],
-    });
+    setState("keymapFile", keymapFile);
   } catch (e) {
     if (seq === keymapRefreshSeq && state.vaultKey === vaultKey) showError(e);
   }
@@ -275,7 +265,7 @@ async function refreshVaultSnapshot() {
 }
 
 export async function handleVaultEvent(event: VaultEvent) {
-  // Live-query deltas belong to whoever started the query (W3.3 rule attributes, views).
+  // Live-query deltas belong to whoever started the query (W3 styles, views).
   if (event.type === "query_updated") {
     deliverQueryDelta(event.delta);
     return;

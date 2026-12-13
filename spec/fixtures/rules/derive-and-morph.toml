@@ -8,8 +8,8 @@ id = "timeline"
 when = 'property("view_as") == "timeline"'
 morph = "timeline"
 
-[[rule]]
+[[style]]
 id = "pinned"
 when = 'property("pinned") == true'
-set = { "data-pinned" = "true", "data-tone.warm" = "1" }
-targets = ["card"]
+target = "card"
+set = { accent = "var(--color-accent)", badge_text = "Pinned" }

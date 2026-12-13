@@ -1,5 +1,5 @@
-export { isVettedAttributeName, ruleAttributes, type RuleTarget } from "./attributes";
-export { ruleLineAttributes, setRuleLineAttributes, type LineAttributes } from "./lineAttributes";
-export { followNoteRuleAttributes, liveBlockEnd, type RuleAttributeBackend } from "./noteRuleAttributes";
+export { ruleStyleAttribute, ruleStyleVariables, type RuleTarget } from "./styleTokens";
+export { ruleLineStyles, setRuleLineStyles, type LineStyles } from "./lineStyles";
+export { followNoteRuleStyles, liveBlockEnd, type RuleStyleBackend } from "./noteRuleStyles";
 export { deliverQueryDelta, onQueryDelta } from "./queryDeltas";
-export { CanvasStyleTable, STYLE_TABLE, type CanvasStyle } from "./canvasStyle";
+export { CanvasStyleTable, type CanvasStyle } from "./canvasStyle";

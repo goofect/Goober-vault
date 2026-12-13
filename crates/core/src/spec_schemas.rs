@@ -265,19 +265,19 @@ fn schemas_reject_the_shapes_the_parsers_reject() {
         ),
         (
             "rules",
-            serde_json::json!({ "rule": [{ "id": "a", "when": "1 == 1", "set": { "class": "x" } }] }),
+            serde_json::json!({ "style": [{ "id": "a", "when": "1 == 1", "target": "note", "set": { "class": "x" } }] }),
         ),
         (
             "rules",
-            serde_json::json!({ "rule": [{ "id": "a", "when": "1 == 1", "set": { "data-a--b": "x" } }] }),
+            serde_json::json!({ "style": [{ "id": "a", "when": "1 == 1", "target": "note", "set": { "opacity": 2 } }] }),
         ),
         (
             "rules",
-            serde_json::json!({ "rule": [{ "id": "a", "when": "1 == 1", "set": { "data-a": "x" }, "colour": "red" }] }),
+            serde_json::json!({ "style": [{ "id": "a", "when": "1 == 1", "target": "note", "set": { "accent": "red" }, "colour": "red" }] }),
         ),
         (
             "rules",
-            serde_json::json!({ "rule": [{ "id": "a", "when": "1 == 1", "set": { "data-a": "x" }, "targets": ["page"] }] }),
+            serde_json::json!({ "style": [{ "id": "a", "when": "1 == 1", "target": "page", "set": { "accent": "red" } }] }),
         ),
         (
             "keymap",

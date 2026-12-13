@@ -74,6 +74,19 @@ describe("QueryList", () => {
     expect(root.querySelector("[role='option']")?.getAttribute("aria-label")).toContain("status: Alpha");
   });
 
+  it("applies typed row styles as fixed custom properties", async () => {
+    const styled = {
+      ...row(0),
+      rules: { styles: [{ target: "row" as const, set: { surface: "rgb(1, 2, 3)", opacity: 0.5 } }], diagnostics: [] },
+    };
+    dispose = render(() => <QueryList view={view} rows={[styled]} />, root);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const option = root.querySelector<HTMLElement>("[role='option']")!;
+    expect(option.style.getPropertyValue("--note-surface")).toBe("rgb(1, 2, 3)");
+    expect(option.style.getPropertyValue("--note-opacity")).toBe("0.5");
+  });
+
   it("keeps focus on the same entry after reorder and opens only on Enter", async () => {
     const open = vi.fn();
     const first = row(0);

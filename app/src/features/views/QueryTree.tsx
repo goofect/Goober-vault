@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
 import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtual";
 import type { QueryRow, SavedViewEdge, SavedViewSpec } from "../../host";
+import { ruleStyleVariables } from "../rules";
 import { setState, state } from "../../state/vault";
 import { fieldLabel, fieldValue } from "./viewField";
 
@@ -309,6 +310,7 @@ export function QueryTree(props: {
                     style={{
                       transform: `translateY(${item.start}px)`,
                       "padding-left": `${node().depth * 1.25 + 0.5}rem`,
+                      ...ruleStyleVariables(row().rules, "note"),
                     }}
                     onClick={() => {
                       setActiveEntityId(row().entity_id);

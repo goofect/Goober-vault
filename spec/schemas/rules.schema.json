@@ -4,14 +4,16 @@
   "title": "Rule file",
   "description": "A .notes-app/rules/*.toml file after conversion to JSON (W3, 6.2, D114, D117).",
   "type": "object",
+  "additionalProperties": false,
   "properties": {
-    "rule": {
+    "style": {
       "type": "array",
       "items": {
         "type": "object",
         "required": [
           "id",
           "when",
+          "target",
           "set"
         ],
         "additionalProperties": false,
@@ -25,24 +27,22 @@
             "minLength": 1,
             "description": "A Stage 3 formula expression."
           },
+          "target": {
+            "enum": ["note", "block", "row", "card", "node"]
+          },
           "set": {
             "type": "object",
             "minProperties": 1,
-            "propertyNames": {
-              "pattern": "^data-[a-z0-9](?:[a-z0-9_.]|-(?!-))*(?<!-)$"
-            },
-            "additionalProperties": {
-              "type": "string"
-            }
-          },
-          "targets": {
-            "type": "array",
-            "items": {
-              "enum": [
-                "block",
-                "card",
-                "graph-node"
-              ]
+            "additionalProperties": false,
+            "properties": {
+              "accent": { "type": "string", "minLength": 1, "maxLength": 256 },
+              "surface": { "type": "string", "minLength": 1, "maxLength": 256 },
+              "ink": { "type": "string", "minLength": 1, "maxLength": 256 },
+              "border": { "type": "string", "minLength": 1, "maxLength": 256 },
+              "badge_text": { "type": "string", "minLength": 1, "maxLength": 256 },
+              "badge_icon": { "type": "string", "minLength": 1, "maxLength": 256 },
+              "opacity": { "type": "number", "minimum": 0, "maximum": 1 },
+              "strikethrough": { "type": "boolean" }
             }
           }
         }
