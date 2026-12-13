@@ -1303,6 +1303,37 @@ mod tests {
     }
 
     #[test]
+    fn runtime_watchdog_covers_guest_allocation() {
+        let wasm = wat::parse_str(
+            r#"(module
+                (memory (export "memory") 1)
+                (func (export "alloc") (param $len i32) (result i32)
+                    (if (i32.eq (local.get $len) (i32.const 2))
+                        (then (loop $forever (br $forever))))
+                    (i32.const 0))
+                (func (export "run_item") (param i32 i32) (result i64)
+                    (i64.const 0)))"#,
+        )
+        .expect("compile module with a runaway allocator");
+        let runtime = ExtensionRuntime::new_with_test_fuel(
+            &runtime_manifest(Some(Limits {
+                memory_mib: None,
+                fuel: None,
+                timeout_ms: Some(10),
+            })),
+            &wasm,
+            u64::MAX,
+        )
+        .expect("load module with a runaway allocator");
+
+        assert_eq!(
+            runtime.invoke("run_item", b"{}").unwrap_err().code,
+            "extension.timeout"
+        );
+        assert_eq!(runtime.invoke("run_item", b"null").unwrap(), b"{}");
+    }
+
+    #[test]
     fn runtime_rejects_exports_and_host_imports_with_wrong_signatures() {
         let diagnostic = match ExtensionRuntime::new(&runtime_manifest(None), b"not wasm") {
             Ok(_) => panic!("invalid WebAssembly loaded"),
