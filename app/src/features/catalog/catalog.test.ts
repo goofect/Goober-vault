@@ -4,6 +4,8 @@ import type { IdentityReview, VaultEvent } from "../../host";
 
 const host = vi.hoisted(() => ({
   blockIdentityReviews: vi.fn(),
+  noteIdentityReviews: vi.fn(),
+  noteIdentityRelink: vi.fn(),
   catalogSyncStatus: vi.fn(),
   catalogDevices: vi.fn(),
   blockIdentityRelink: vi.fn(),
@@ -41,6 +43,8 @@ const device = (id: string, over = {}) => ({ device_id: id, retired: false, is_l
 
 beforeEach(() => {
   vi.clearAllMocks();
+  host.noteIdentityReviews.mockResolvedValue([]);
+  host.noteIdentityRelink.mockResolvedValue("note:1");
   resetCatalog();
 });
 
@@ -65,6 +69,21 @@ describe("catalog events", () => {
     resetCatalog();
     expect(catalog.reviews).toEqual([]);
     expect(catalog.devices).toEqual([]);
+  });
+
+  it("refreshes note identity reviews after the index reports an external change", async () => {
+    host.blockIdentityReviews.mockResolvedValue([]);
+    host.catalogSyncStatus.mockResolvedValue({ incomplete_devices: [], ambiguous_fingerprints: [] });
+    host.catalogDevices.mockResolvedValue([]);
+    host.noteIdentityReviews
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ note_id: "note:1", from_path: "Alpha.md", candidate_paths: ["Bravo.md"] }]);
+    await loadCatalog();
+
+    handleCatalogEvent({ type: "index_updated", added: 0, changed: 1, removed: 0, renamed: 1, full: false, ms: 1 });
+    expect(host.noteIdentityReviews).toHaveBeenCalledTimes(2);
+    await Promise.resolve();
+    expect(catalog.noteIdentityReviews.map((review) => review.from_path)).toEqual(["Alpha.md"]);
   });
 
   it("does not show an error for a read that another folder made obsolete", async () => {

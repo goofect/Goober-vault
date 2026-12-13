@@ -6,6 +6,8 @@ const host = vi.hoisted(() => ({
   blockIdentityRelink: vi.fn(),
   blockIdentityDismiss: vi.fn(),
   blockIdentityReviews: vi.fn(),
+  noteIdentityReviews: vi.fn(),
+  noteIdentityRelink: vi.fn(),
   catalogSyncStatus: vi.fn(),
   catalogDevices: vi.fn(),
   catalogDeviceRetire: vi.fn(),
@@ -14,7 +16,7 @@ vi.mock("../../host", () => ({ host, errorText: String }));
 vi.mock("../../state/vault", () => ({ setState: vi.fn(), state: {}, openFolder: vi.fn() }));
 
 import { CatalogStatus } from "./CatalogStatus";
-import { catalog, handleCatalogEvent, resetCatalog, setCatalog } from "./catalog";
+import { catalog, handleCatalogEvent, loadCatalog, resetCatalog, setCatalog } from "./catalog";
 
 const fingerprint = { path: "A.md", heading_path: [], kind: "paragraph", content_hash: "h", occurrence_rank: 0 };
 
@@ -37,6 +39,33 @@ describe("CatalogStatus", () => {
   it("says nothing when there is nothing to say", () => {
     const { root, dispose } = mount();
     expect(root.textContent).toBe("");
+    dispose();
+  });
+
+  it("shows pending note identity reviews and relinks only after explicit confirmation", async () => {
+    host.blockIdentityReviews.mockResolvedValue([]);
+    host.noteIdentityReviews.mockResolvedValue([
+      { note_id: "note:1", from_path: "Alpha.md", candidate_paths: ["Bravo.md"] },
+      { note_id: "note:2", from_path: "Entry.md", candidate_paths: ["Group.md", "Topic.md"] },
+    ]);
+    host.catalogSyncStatus.mockResolvedValue({ incomplete_devices: [], ambiguous_fingerprints: [] });
+    host.catalogDevices.mockResolvedValue([]);
+    await loadCatalog();
+
+    const { root, dispose } = mount();
+    expect(root.querySelector('[role="list"][aria-label="Note identity reviews"]')).not.toBeNull();
+    expect(root.querySelectorAll('[role="listitem"]')).toHaveLength(2);
+    expect(root.textContent).toContain("Needs review");
+    expect(root.textContent).toContain("Alpha.md");
+    expect(root.textContent).toContain("Bravo.md");
+    expect(root.textContent).toContain("Entry.md");
+    expect(root.textContent).toContain("Group.md");
+    expect(root.textContent).toContain("Topic.md");
+    expect(find(root, "Relink from Entry.md")).toBeUndefined();
+    expect(host.noteIdentityRelink).not.toHaveBeenCalled();
+
+    find(root, "Relink from Alpha.md to Bravo.md")!.click();
+    expect(host.noteIdentityRelink).toHaveBeenCalledWith("Alpha.md", "Bravo.md");
     dispose();
   });
 
