@@ -157,6 +157,25 @@ describe("PropertyInspector", () => {
     expect(applyMarkdownPatch).toHaveBeenCalledWith(target, "owner", { kind: "set", value: "Bravo" }, revision);
   });
 
+  it("edits the local list of a combining field, not the combined one", async () => {
+    const list = { key: "group", value_type: "list", source_block_id: "b2", origin: "line", inheritance_depth: 0, conflicted: false, diagnostics: [] };
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      fields: [{ ...snapshot.fields[0], key: "group", value_type: "list", items: { type: "string" } }],
+      properties: [{ ...list, value: ["Alpha", "Beta"] }],
+      local: [{ ...list, value: ["Beta"] }],
+    });
+    await mount();
+
+    const rows = root.querySelector(".property-inspector-list")!;
+    expect(rows.querySelectorAll(".property-inspector-list-item")).toHaveLength(1);
+    expect(rows.querySelector<HTMLInputElement>('[aria-label="group item 1"]')!.value).toBe("Beta");
+    expect(root.querySelector(".property-inspector-inherited")!.textContent).toContain("Alpha, BetaCombined");
+    rows.querySelector<HTMLButtonElement>('[aria-label="Remove group item 1"]')!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(applyMarkdownPatch).toHaveBeenCalledWith(target, "group", { kind: "remove_list_item", value: 0 }, revision);
+  });
+
   it("does not offer demote for a Markdown-stored field", async () => {
     await mount();
     expect(root.textContent).not.toContain("Demote to app");

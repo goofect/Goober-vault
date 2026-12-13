@@ -280,6 +280,12 @@ export function PropertyInspector(props: Props) {
     );
   };
 
+  const localValue = (snapshot: PropertyInspectorData, key: string) =>
+    snapshot.local?.find((property) => property.key === key);
+  const combined = (snapshot: PropertyInspectorData, property: EffectiveProperty) => {
+    const local = localValue(snapshot, property.key);
+    return local !== undefined && JSON.stringify(local.value) !== JSON.stringify(property.value);
+  };
   const directRows = () => {
     const snapshot = data();
     if (!snapshot) return [];
@@ -295,7 +301,9 @@ export function PropertyInspector(props: Props) {
           || (value.value !== null && typeof value.value === "object" && !Array.isArray(value.value)),
       }));
     return snapshot.fields.flatMap<DirectInspectorRow>((field) => {
-      const value = snapshot.properties.find((property) => property.key === field.key);
+      // A combining field is edited against this scope's own value, never the combined one.
+      const value = localValue(snapshot, field.key)
+        ?? snapshot.properties.find((property) => property.key === field.key);
       if (value && directAt(value, snapshot.target)) return [{ field, value, slot: false }];
       const placementFits = !(snapshot.target.scope === "block" && field.placement === "frontmatter")
         && !(snapshot.target.scope === "file" && field.placement === "inline");
@@ -635,7 +643,7 @@ export function PropertyInspector(props: Props) {
   const indirectRows = () => {
     const snapshot = data();
     if (!snapshot) return [];
-    return snapshot.properties.filter((property) => !directAt(property, snapshot.target));
+    return snapshot.properties.filter((property) => !directAt(property, snapshot.target) || combined(snapshot, property));
   };
   const ruleFailures = () => {
     const snapshot = data();
@@ -648,6 +656,7 @@ export function PropertyInspector(props: Props) {
     const snapshot = data();
     if (!snapshot) return [];
     return snapshot.fields.filter((field) => {
+      if (localValue(snapshot, field.key)) return false;
       const value = snapshot.properties.find((property) => property.key === field.key);
       return !value || !directAt(value, snapshot.target);
     });
@@ -1437,10 +1446,10 @@ export function PropertyInspector(props: Props) {
                     <span class="property-inspector-key">{property.key}</span>
                     <span class="property-inspector-value">{textValue(property.value)}</span>
                     <span class="property-inspector-source">
-                      {sourceLabel(property, snapshot())}
+                      {combined(snapshot(), property) ? "Combined" : sourceLabel(property, snapshot())}
                       {property.inheritance_depth > 0 && ` · depth ${property.inheritance_depth}`}
                     </span>
-                    <Show when={overrideField(property)}>
+                    <Show when={!localValue(snapshot(), property.key) && overrideField(property)}>
                       {(field) => (
                         <button
                           class="property-inspector-transfer"

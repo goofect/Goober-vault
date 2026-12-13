@@ -183,6 +183,8 @@ pub struct PropertyInspector {
     pub breadcrumb: Vec<PropertyScope>,
     pub fields: Vec<InspectorField>,
     pub properties: Vec<EffectiveProperty>,
+    /// What a block target itself holds for fields that combine with farther scopes.
+    pub local: Vec<EffectiveProperty>,
     pub diagnostics: Vec<SchemaDiagnostic>,
     pub task_statuses: Vec<TaskStatusDefinition>,
     pub transitions: Vec<InspectorTransition>,
