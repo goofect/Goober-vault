@@ -228,6 +228,27 @@ describe("EditorSession", () => {
     expect(s.diskText()).toBeNull();
   });
 
+  it("does not lose text typed while keep-mine is preparing the file", async () => {
+    const { disk, buf, s } = setup();
+    await s.load();
+    buf.type(" mine");
+    await s.handleEvent({ type: "file_changed", path: "Note.md", revision: disk.external("theirs") });
+
+    const keeping = s.keepMine();
+    const apply = disk.applyEdits.bind(disk);
+    disk.applyEdits = async (source, batches) => {
+      const result = await apply(source, batches);
+      buf.type(" later");
+      return result;
+    };
+    await keeping;
+    disk.applyEdits = apply;
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(disk.text).toBe("hello mine later");
+    expect(s.dirty).toBe(false);
+  });
+
   it("can take the disk version instead", async () => {
     const { disk, buf, s } = setup();
     await s.load();
