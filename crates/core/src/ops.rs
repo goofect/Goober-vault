@@ -606,6 +606,18 @@ pub fn recover(root: &Path, journal_dir: &Path) -> Option<RenameReport> {
     Some(report)
 }
 
+/// The pre-rewrite path and text of each note whose links the last rename changed.
+pub(crate) fn last_rewrites(journal_dir: &Path) -> Vec<(String, String)> {
+    journal_read(journal_dir, LAST)
+        .map(|j| {
+            j.notes
+                .into_iter()
+                .map(|n| (n.before_path, n.before))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Undoes the last rename: moves it back and restores the links it rewrote, except in
 /// notes changed since. Fails if something now stands where the original was.
 pub fn undo_last_rename(root: &Path, journal_dir: &Path) -> Result<RenameReport> {
