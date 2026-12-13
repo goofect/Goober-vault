@@ -144,6 +144,7 @@ interface NoteLinkPickerProps {
 function NoteLinkPicker(props: NoteLinkPickerProps) {
   const [query, setQuery] = createSignal<string | null>(null);
   const [selected, setSelected] = createSignal<string | null>(null);
+  const [choosing, setChoosing] = createSignal(false);
   const [suggestions] = createResource(
     () => [props.path, props.field, query()?.trim() ?? "", props.openOnEmpty === true && query() !== null] as const,
     ([path, field, search, open]) => search || open
@@ -161,11 +162,17 @@ function NoteLinkPicker(props: NoteLinkPickerProps) {
   }
 
   async function choose(suggestion: LinkSuggestion) {
+    if (props.disabled || choosing()) return;
     const matches = suggestions() ?? [];
     const link = wikilink(suggestion, matches);
     setSelected(link);
     setQuery(null);
-    if (await props.onChoose(link) === false) setSelected(null);
+    setChoosing(true);
+    try {
+      if (await props.onChoose(link) === false) setSelected(null);
+    } finally {
+      setChoosing(false);
+    }
   }
 
   return (
@@ -181,7 +188,7 @@ function NoteLinkPicker(props: NoteLinkPickerProps) {
         aria-controls={listId}
         data-empty-slot={props.openOnEmpty ? "true" : undefined}
         value={query() ?? selected() ?? props.value}
-        disabled={props.disabled}
+        disabled={props.disabled || choosing()}
         onFocus={() => {
           if (props.openOnEmpty && query() === null && props.value === "") setQuery("");
         }}
@@ -209,6 +216,7 @@ function NoteLinkPicker(props: NoteLinkPickerProps) {
                 type="button"
                 role="option"
                 tabIndex={-1}
+                disabled={props.disabled || choosing()}
                 aria-selected="false"
                 onMouseDown={(event) => event.preventDefault()}
                 onKeyDown={(event) => {

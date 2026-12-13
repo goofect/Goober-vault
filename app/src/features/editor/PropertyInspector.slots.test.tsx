@@ -316,6 +316,33 @@ describe("PropertyInspector empty slots", () => {
       .toContain("changed while this edit was prepared");
   });
 
+  it("does not let a second picker choice race and clear the first selection", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      properties: [],
+      fields: [ownerLinkField()],
+    });
+    host.linkSuggestForProperty.mockResolvedValue([
+      { path: "topic/Alpha.md", title: "Alpha", alias: null },
+      { path: "topic/Bravo.md", title: "Bravo", alias: null },
+    ]);
+    let resolvePatch!: (saved: boolean) => void;
+    applyMarkdownPatch.mockReturnValue(new Promise((resolve) => { resolvePatch = resolve; }));
+    await mount();
+
+    const picker = root.querySelector<HTMLInputElement>('[aria-label="owner"][role="combobox"]')!;
+    picker.focus();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const options = [...root.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+    options[0].click();
+    options[1].click();
+    resolvePatch(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(applyMarkdownPatch).toHaveBeenCalledTimes(1);
+    expect(picker.value).toBe("[[topic/Alpha]]");
+  });
+
   it("restores the saved link after a revision-checked replacement conflicts", async () => {
     applyMarkdownPatch.mockResolvedValue(false);
     host.propertyInspector.mockResolvedValue({
