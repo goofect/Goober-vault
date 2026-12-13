@@ -112,6 +112,7 @@ impl ExtensionRuntime {
         let memory_bytes = memory_mib as usize * 1_048_576;
 
         let mut config = Config::new();
+        // Wasmtime charges bulk memory and table operations against fuel by size.
         config
             .consume_fuel(true)
             .epoch_interruption(true)
@@ -169,6 +170,8 @@ impl ExtensionRuntime {
     ) -> Result<Vec<u8>, ExtensionDiagnostic> {
         let limits = StoreLimitsBuilder::new()
             .memory_size(self.memory_bytes)
+            .table_elements(self.memory_bytes / std::mem::size_of::<usize>())
+            .tables(1)
             .memories(1)
             .build();
         let mut store = Store::new(
@@ -234,10 +237,22 @@ impl ExtensionRuntime {
             Ok(result)
         })();
         let timed_out = watchdog.stop();
-        result.map_err(|error| {
-            invocation_diagnostic(error, timed_out, store.data().memory_limit_exceeded)
-        })
+        finish_invocation(result, timed_out, store.data().memory_limit_exceeded)
     }
+}
+
+fn finish_invocation(
+    result: Result<Vec<u8>, wasmtime::Error>,
+    timed_out: bool,
+    memory_limit_exceeded: bool,
+) -> Result<Vec<u8>, ExtensionDiagnostic> {
+    if timed_out && result.is_ok() {
+        return Err(diagnostic(
+            "extension.timeout",
+            "The extension exceeded its wall-clock limit.",
+        ));
+    }
+    result.map_err(|error| invocation_diagnostic(error, timed_out, memory_limit_exceeded))
 }
 
 fn checked_limit(
@@ -449,5 +464,16 @@ fn diagnostic(code: &str, message: impl Into<String>) -> ExtensionDiagnostic {
     ExtensionDiagnostic {
         code: code.to_owned(),
         message: message.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::finish_invocation;
+
+    #[test]
+    fn expired_watchdog_rejects_a_successful_wasm_result() {
+        let diagnostic = finish_invocation(Ok(b"{}".to_vec()), true, false).unwrap_err();
+        assert_eq!(diagnostic.code, "extension.timeout");
     }
 }
