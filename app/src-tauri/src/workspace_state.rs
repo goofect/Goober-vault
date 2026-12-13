@@ -400,12 +400,15 @@ impl WorkspaceStateStore {
     }
 
     /// A write from the renderer. The window frame and zoom are host-owned (D31), so
-    /// the stored ones are kept whatever the value carries.
+    /// the stored ones are kept whatever the value carries, as is an omitted theme.
     pub fn write(&self, mut value: WorkspaceState) -> HostResult<WorkspaceState> {
         let _disk = self.disk_lock.lock().unwrap();
         let existing = self.current_locked()?;
         value.window = existing.window;
         value.zoom_percent = existing.zoom_percent;
+        // The renderer does not send the override (D113), so absent means unchanged.
+        // shortcut: nothing can clear it through this call; a theme picker needs its own.
+        value.active_theme = value.active_theme.or(existing.active_theme);
         self.store_locked(value)
     }
 
@@ -670,6 +673,20 @@ mod tests {
                 .active_theme,
             None
         );
+    }
+
+    #[test]
+    fn a_renderer_write_without_a_theme_keeps_the_stored_override() {
+        let root = tempdir().unwrap();
+        let store = WorkspaceStateStore::new(Some(root.path().join(FILE_NAME)));
+        store
+            .write(WorkspaceState {
+                active_theme: Some("paper".into()),
+                ..WorkspaceState::default()
+            })
+            .unwrap();
+        store.write(WorkspaceState::default()).unwrap();
+        assert_eq!(store.read().unwrap().active_theme.as_deref(), Some("paper"));
     }
 
     #[test]
