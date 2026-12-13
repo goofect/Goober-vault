@@ -91,6 +91,9 @@ jobs:
       - name: Bundle budget
         run: node tools/work.mjs check --budget --only budget
 
+      - name: Tool tests
+        run: node tools/work.test.mjs && node tools/lanes/test.mjs
+
   # The required status check; it passes only when both halves did.
   checks:
     needs: [rust, ui]
