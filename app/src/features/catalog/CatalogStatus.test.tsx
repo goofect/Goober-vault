@@ -233,7 +233,7 @@ describe("CatalogStatus", () => {
     find(root, "Same block as in B.md")!.click();
     expect(host.blockIdentityRelink).toHaveBeenCalledWith("x:1", "b:1");
     find(root, "Not the same block")!.click();
-    expect(host.blockIdentityDismiss).toHaveBeenCalledWith("x:1");
+    expect(host.blockIdentityDismiss).toHaveBeenCalledWith("x:1", ["b:1"]);
     dispose();
   });
 
