@@ -1,5 +1,6 @@
 import { ViewPlugin, type EditorView } from "@codemirror/view";
 import { previewHooks, revealingSelection, touches, type EmbedContent } from "./livePreview";
+import { VIEW_BLOCK_SCOPE_ID } from "../theme/scope";
 import { linkSpanAt } from "./linkTarget";
 
 const HOVER_DELAY_MS = 300;
@@ -183,6 +184,7 @@ class LinkHoverPreview {
       for (const block of previewViewBlocks(content)) {
         const box = this.view.dom.ownerDocument.createElement("div");
         box.className = "cm-lp-view-block cm-lp-view-block-static";
+        box.dataset.scopeId = VIEW_BLOCK_SCOPE_ID;
         this.popup.append(box);
         this.disposeViews.push(draw(content.path, block.line, block.body, box, HOVER_VIEW_ROWS));
       }

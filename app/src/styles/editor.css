@@ -234,20 +234,36 @@
   padding-left: calc(3 * var(--space));
   text-indent: 0;
 }
-.editor .cm-lp-view-block-label { @apply text-fg-muted; }
-.editor .cm-lp-view-block-content { @apply flex flex-col min-h-0 overflow-hidden; max-height: 20rem; }
-.editor .cm-lp-view-block-content .view-block-body { @apply flex min-h-0 flex-1 flex-col overflow-hidden; }
-.editor .cm-lp-view-block-content .view-block-message { @apply text-fg-muted italic; }
-.editor .cm-lp-view-block-static { @apply border-l-2 border-line; }
-.editor .view-block-header { @apply flex flex-wrap items-baseline gap-2 py-1; }
-.editor .view-block-caption { @apply font-semibold; }
-.editor .view-block-info { @apply text-fg-muted cursor-help; }
-.editor .view-block-save { @apply px-2 bg-bg-raised border border-line rounded-md; }
-.editor .view-block-save-status { @apply text-fg-muted; }
-.editor .view-block-static-table { @apply w-full border-collapse; }
-.editor .view-block-static-table :is(th, td) { @apply px-2 py-0.5 text-left border-b border-line; }
-.editor .view-block-static-list { @apply list-disc pl-6; }
-.editor .view-block-more { @apply text-fg-muted; }
+@scope ([data-scope-id="view-block"]) to ([data-scope-id]) {
+  .cm-lp-view-block-label { @apply text-fg-muted; }
+  .cm-lp-view-block-content { @apply flex flex-col min-h-0 overflow-hidden; max-height: 20rem; }
+  .cm-lp-view-block-content .view-block-body { @apply flex min-h-0 flex-1 flex-col overflow-hidden; }
+  .cm-lp-view-block-content .view-block-message { @apply text-fg-muted italic; }
+  :scope.cm-lp-view-block-static { @apply border-l-2 border-line; }
+  .view-block-header { @apply flex flex-wrap items-baseline gap-2 py-1; }
+  .view-block-caption { @apply font-semibold; }
+  .view-block-info { @apply text-fg-muted cursor-help; }
+  .view-block-save { @apply px-2 bg-bg-raised border border-line rounded-md; }
+  .view-block-save-status { @apply text-fg-muted; }
+  .view-block-static-table { @apply w-full border-collapse; }
+  .view-block-static-table :is(th, td) { @apply px-2 py-0.5 text-left border-b border-line; }
+  .view-block-static-list { @apply list-disc pl-6; }
+  .view-block-more { @apply text-fg-muted; }
+}
+[data-scope-id="view-block"] .cm-lp-view-block-label:not([data-scope-id="view-block"] [data-scope-id] .cm-lp-view-block-label) { @apply text-fg-muted; }
+[data-scope-id="view-block"] .cm-lp-view-block-content:not([data-scope-id="view-block"] [data-scope-id] .cm-lp-view-block-content) { @apply flex flex-col min-h-0 overflow-hidden; max-height: 20rem; }
+[data-scope-id="view-block"] .cm-lp-view-block-content .view-block-body:not([data-scope-id="view-block"] [data-scope-id] .cm-lp-view-block-content .view-block-body) { @apply flex min-h-0 flex-1 flex-col overflow-hidden; }
+[data-scope-id="view-block"] .cm-lp-view-block-content .view-block-message:not([data-scope-id="view-block"] [data-scope-id] .cm-lp-view-block-content .view-block-message) { @apply text-fg-muted italic; }
+.cm-lp-view-block-static[data-scope-id="view-block"] { @apply border-l-2 border-line; }
+[data-scope-id="view-block"] .view-block-header:not([data-scope-id="view-block"] [data-scope-id] .view-block-header) { @apply flex flex-wrap items-baseline gap-2 py-1; }
+[data-scope-id="view-block"] .view-block-caption:not([data-scope-id="view-block"] [data-scope-id] .view-block-caption) { @apply font-semibold; }
+[data-scope-id="view-block"] .view-block-info:not([data-scope-id="view-block"] [data-scope-id] .view-block-info) { @apply text-fg-muted cursor-help; }
+[data-scope-id="view-block"] .view-block-save:not([data-scope-id="view-block"] [data-scope-id] .view-block-save) { @apply px-2 bg-bg-raised border border-line rounded-md; }
+[data-scope-id="view-block"] .view-block-save-status:not([data-scope-id="view-block"] [data-scope-id] .view-block-save-status) { @apply text-fg-muted; }
+[data-scope-id="view-block"] .view-block-static-table:not([data-scope-id="view-block"] [data-scope-id] .view-block-static-table) { @apply w-full border-collapse; }
+[data-scope-id="view-block"] .view-block-static-table :is(th, td):not([data-scope-id="view-block"] [data-scope-id] .view-block-static-table :is(th, td)) { @apply px-2 py-0.5 text-left border-b border-line; }
+[data-scope-id="view-block"] .view-block-static-list:not([data-scope-id="view-block"] [data-scope-id] .view-block-static-list) { @apply list-disc pl-6; }
+[data-scope-id="view-block"] .view-block-more:not([data-scope-id="view-block"] [data-scope-id] .view-block-more) { @apply text-fg-muted; }
 
 /* Tables */
 .editor .cm-lp-table-wrap { @apply overflow-x-auto py-1 cursor-text; }
