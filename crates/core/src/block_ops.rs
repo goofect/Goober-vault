@@ -1197,31 +1197,17 @@ fn create_only_hash_after_check(
     expected_len: usize,
     after_check: impl FnOnce(),
 ) -> Result<Option<String>> {
-    let path = root.join(note);
-    let path_metadata = match fs::symlink_metadata(&path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(io_error(&path, error)),
-    };
-    if path_metadata.file_type().is_symlink() || !path_metadata.is_file() {
-        return Err(Error::InvalidPath(note.to_string()));
+    let (path, missing_parent) = validated_note_path(root, note)?;
+    if missing_parent {
+        return Ok(None);
     }
+    let parent = open_note_parent(root, note)?;
+    let name = Path::new(note)
+        .file_name()
+        .ok_or_else(|| Error::InvalidPath(note.to_string()))?;
     after_check();
 
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-    }
-    let file = match options.open(&path) {
+    let file = match open_note_file_at(&parent, name) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(io_error(&path, error)),
@@ -1248,6 +1234,10 @@ fn create_only_hash_after_check(
         .map_err(|error| io_error(&path, error))?;
     if bytes.len() != expected_len {
         return Ok(Some(String::new()));
+    }
+    let current_parent = open_note_parent(root, note)?;
+    if !note_parents_match(&parent, &current_parent).map_err(|error| io_error(&path, error))? {
+        return Err(Error::InvalidPath(note.to_string()));
     }
     Ok(Some(blake3::hash(&bytes).to_hex().to_string()))
 }
@@ -2865,6 +2855,32 @@ fn open_note_directory_at(parent: &File, name: &std::ffi::OsStr) -> io::Result<F
 }
 
 #[cfg(unix)]
+fn open_note_file_at(parent: &File, name: &std::ffi::OsStr) -> io::Result<File> {
+    use std::ffi::CString;
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::ffi::OsStrExt;
+
+    let name = CString::new(name.as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains a null byte"))?;
+    let fd = unsafe {
+        libc::openat(
+            parent.as_raw_fd(),
+            name.as_ptr(),
+            libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_RDONLY,
+        )
+    };
+    if fd == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+#[cfg(windows)]
+fn open_note_file_at(parent: &File, name: &std::ffi::OsStr) -> io::Result<File> {
+    note_directory_windows::open_file_for_read_at(parent, name)
+}
+
+#[cfg(unix)]
 fn create_note_temporary(parent: &File, name: &std::ffi::OsStr) -> io::Result<File> {
     use std::ffi::CString;
     use std::os::fd::{AsRawFd, FromRawFd};
@@ -3095,6 +3111,7 @@ mod note_directory_windows {
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
     const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const FILE_READ_DATA: u32 = 0x0000_0001;
     const FILE_READ_ATTRIBUTES: u32 = 0x0000_0080;
     const FILE_TRAVERSE: u32 = 0x0000_0020;
     const FILE_WRITE_DATA: u32 = 0x0000_0002;
@@ -3227,16 +3244,25 @@ mod note_directory_windows {
     }
 
     pub(super) fn open_directory_at(parent: &File, name: &OsStr) -> io::Result<File> {
-        let directory = open_relative(parent, name, true)?;
+        let directory = open_relative(parent, name, true, false)?;
         ensure_directory(&directory)?;
         Ok(directory)
     }
 
     pub(super) fn create_temporary(parent: &File, name: &OsStr) -> io::Result<File> {
-        open_relative(parent, name, false)
+        open_relative(parent, name, false, false)
     }
 
-    fn open_relative(parent: &File, name: &OsStr, directory: bool) -> io::Result<File> {
+    pub(super) fn open_file_for_read_at(parent: &File, name: &OsStr) -> io::Result<File> {
+        open_relative(parent, name, false, true)
+    }
+
+    fn open_relative(
+        parent: &File,
+        name: &OsStr,
+        directory: bool,
+        read_only: bool,
+    ) -> io::Result<File> {
         let mut wide = name.encode_wide().collect::<Vec<_>>();
         let name_bytes = wide
             .len()
@@ -3274,6 +3300,13 @@ mod note_directory_windows {
                 FILE_READ_ATTRIBUTES | FILE_TRAVERSE | SYNCHRONIZE,
                 FILE_OPEN,
                 FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+                0,
+            )
+        } else if read_only {
+            (
+                FILE_READ_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+                FILE_OPEN,
+                FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
                 0,
             )
         } else {
@@ -5164,6 +5197,83 @@ mod tests {
                 .unwrap()
                 .file_type()
                 .is_symlink()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn extract_recovery_refuses_destination_parent_symlink_swapped_after_check_and_keeps_source() {
+        use std::os::unix::fs::symlink;
+
+        let fixture = fixture(false);
+        let reader = fixture.index.reader().unwrap();
+        let plan = plan_block_extract(
+            &fixture.vault,
+            &fixture.catalog,
+            &reader,
+            BlockExtractRequest {
+                source: fixture.source.clone(),
+                destination: "Nested/Extracted.md".into(),
+                title: "Extracted".into(),
+                skeleton: "# Extracted\n\n".into(),
+                expected_source: fixture.source_revision.clone(),
+            },
+        )
+        .unwrap();
+        let journal = plan.journal;
+        save_journal(&fixture.journal_dir, &journal).unwrap();
+
+        let source_path = fixture.vault.root().join(&journal.source);
+        let source_before = fs::read(&source_path).unwrap();
+        let destination_path = fixture.vault.root().join(&journal.destination);
+        let parent_path = destination_path.parent().unwrap();
+        fs::create_dir(parent_path).unwrap();
+        fs::write(
+            &destination_path,
+            vec![b'x'; journal.destination_after.len()],
+        )
+        .unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(
+            outside.path().join("Extracted.md"),
+            &journal.destination_after,
+        )
+        .unwrap();
+
+        let error = create_only_hash_after_check(
+            fixture.vault.root(),
+            &journal.destination,
+            journal.destination_after.len(),
+            || {
+                fs::rename(parent_path, fixture.vault.root().join("Retained")).unwrap();
+                symlink(outside.path(), parent_path).unwrap();
+            },
+        )
+        .unwrap_err();
+
+        assert_eq!(error.code(), "invalid_path");
+        assert_eq!(fs::read(&source_path).unwrap(), source_before);
+
+        let reports = recover_block_moves(
+            &fixture.vault,
+            &fixture.catalog,
+            &reader,
+            &fixture.journal_dir,
+        )
+        .unwrap();
+
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].state, BlockMoveState::Incomplete);
+        assert_eq!(fs::read(&source_path).unwrap(), source_before);
+        assert!(
+            fs::symlink_metadata(parent_path)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(
+            fs::read(outside.path().join("Extracted.md")).unwrap(),
+            journal.destination_after.as_bytes()
         );
     }
 
