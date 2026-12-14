@@ -3763,11 +3763,11 @@ impl Index {
         Ok(pending)
     }
 
-    pub fn prepare_rebuild_with_catalog(
-        &mut self,
+    pub fn prepare_rebuild_with_catalog<'a>(
+        &'a mut self,
         vault: &Vault,
-        catalog: &Catalog,
-    ) -> Result<PendingSync<'_>> {
+        catalog: &'a Catalog,
+    ) -> Result<PendingSync<'a>> {
         let mut pending = self.prepare(vault, SyncScope::Full, true, Some(catalog))?;
         pending.report.rebuilt = Some("rebuild requested".into());
         Ok(pending)
@@ -3797,22 +3797,22 @@ impl Index {
         self.prepare(vault, scope, false, None)
     }
 
-    pub fn prepare_sync_with_catalog(
-        &mut self,
+    pub fn prepare_sync_with_catalog<'a>(
+        &'a mut self,
         vault: &Vault,
         scope: SyncScope<'_>,
-        catalog: &Catalog,
-    ) -> Result<PendingSync<'_>> {
+        catalog: &'a Catalog,
+    ) -> Result<PendingSync<'a>> {
         self.prepare(vault, scope, false, Some(catalog))
     }
 
-    fn prepare(
-        &mut self,
+    fn prepare<'a>(
+        &'a mut self,
         vault: &Vault,
         scope: SyncScope<'_>,
         clear: bool,
-        catalog: Option<&Catalog>,
-    ) -> Result<PendingSync<'_>> {
+        catalog: Option<&'a Catalog>,
+    ) -> Result<PendingSync<'a>> {
         let sync_lock = if self.memory {
             None
         } else {
@@ -4381,6 +4381,7 @@ impl Index {
             tx.execute("DELETE FROM files WHERE id=?1", [row.id])?;
             report.removed.push(path);
         }
+        let mut orphaned_identities = Vec::new();
         if catalog.is_some() {
             let mut seen = HashSet::new();
             let mut orphaned = Vec::new();
@@ -4408,6 +4409,11 @@ impl Index {
             } else {
                 current_identity_evidence(vault, &tx, &orphaned)?
             };
+            orphaned_identities.extend(
+                orphaned
+                    .iter()
+                    .map(|previous| (previous.block_id.clone(), previous.fingerprint.clone())),
+            );
             for previous in orphaned {
                 let (candidates, _matched_by, source_evidence) =
                     identity_candidates(&evidence, &previous);
@@ -4455,6 +4461,8 @@ impl Index {
             report,
             started,
             _sync_lock: sync_lock,
+            catalog,
+            orphaned_identities,
         })
     }
 }
@@ -4465,14 +4473,29 @@ pub struct PendingSync<'a> {
     pub report: SyncReport,
     started: Instant,
     _sync_lock: Option<fs::File>,
+    catalog: Option<&'a Catalog>,
+    orphaned_identities: Vec<(String, BlockFingerprint)>,
 }
 
 impl PendingSync<'_> {
     /// Makes the new index visible to readers.
     pub fn commit(self) -> Result<SyncReport> {
-        self.tx.commit()?;
-        let mut report = self.report;
-        report.ms = self.started.elapsed().as_secs_f64() * 1000.0;
+        let PendingSync {
+            tx,
+            report,
+            started,
+            _sync_lock,
+            catalog,
+            orphaned_identities,
+        } = self;
+        if let Some(catalog) = catalog {
+            for (id, fingerprint) in orphaned_identities {
+                catalog.orphan_identity(&id, &fingerprint)?;
+            }
+        }
+        tx.commit()?;
+        let mut report = report;
+        report.ms = started.elapsed().as_secs_f64() * 1000.0;
         Ok(report)
     }
 }
@@ -9424,6 +9447,24 @@ mod tests {
             .block
             .block_id
             .clone();
+        catalog
+            .set_app_property(&block_id, "status", Value::from("ready"), &[])
+            .unwrap();
+        index
+            .sync_with_catalog(&Vault::open(vault_dir.path()).unwrap(), &catalog)
+            .unwrap();
+        let block_id = index
+            .reader()
+            .unwrap()
+            .blocks("A.md")
+            .unwrap()
+            .blocks
+            .into_iter()
+            .find(|block| block.heading_path.as_deref() == Some("Heading"))
+            .unwrap()
+            .block
+            .block_id;
+        assert!(!block_id.starts_with(crate::catalog::PROVISIONAL_PREFIX));
         let cached_value: f64 = index
             .conn
             .query_row(
@@ -9460,6 +9501,16 @@ mod tests {
             .unwrap();
         assert_eq!(retained_value, 1.0, "eviction keeps the merged cache row");
         assert_eq!(index.reader().unwrap().note_count().unwrap(), 1);
+        assert_eq!(
+            catalog.app_property(&block_id, "status").value,
+            Some(Value::from("ready"))
+        );
+        assert!(
+            catalog
+                .events()
+                .iter()
+                .all(|event| event.kind != "identity.orphan")
+        );
         assert_eq!(
             index
                 .reader()
@@ -14340,10 +14391,20 @@ mod tests {
         assert_eq!(second.value, Some(Value::from(4)));
 
         index.sync_with_catalog(&vault, &catalog).unwrap();
+        let current_target_id: String = index
+            .conn
+            .query_row(
+                "SELECT b.block_id FROM blocks b JOIN files f ON f.id=b.file_id
+                 WHERE f.path='A.md' AND b.line_start=9",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_ne!(current_target_id, target_id);
         let properties = index
             .reader()
             .unwrap()
-            .effective_properties(&target_id)
+            .effective_properties(&current_target_id)
             .unwrap();
         let merged_field = properties
             .iter()
@@ -14410,6 +14471,18 @@ mod tests {
             .set_app_property(&heading_id, "field_value", Value::from("child"), &[])
             .unwrap();
         index.sync_with_catalog(&vault, &catalog).unwrap();
+        let heading_id = index
+            .reader()
+            .unwrap()
+            .blocks("A.md")
+            .unwrap()
+            .blocks
+            .into_iter()
+            .find(|block| block.heading_path.as_deref() == Some("Heading"))
+            .unwrap()
+            .block
+            .block_id;
+        assert!(!heading_id.starts_with(crate::catalog::PROVISIONAL_PREFIX));
         let view_has_root_child = |index: &Index| {
             index
                 .reader()
@@ -14503,6 +14576,160 @@ mod tests {
             view_has_root_child(&index),
             "the view did not see resumed inheritance"
         );
+    }
+
+    #[test]
+    fn block_app_value_stays_orphaned_after_catalog_append_failure_and_identical_paste() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        let local = tempfile::tempdir().unwrap();
+        let source = "\u{feff}# Group A\r\n\r\nAlpha.\r\n";
+        fs::write(vault_dir.path().join("item.md"), source).unwrap();
+        let source_bytes = fs::read(vault_dir.path().join("item.md")).unwrap();
+        let catalog_path = local.path().join("device.json");
+        let catalog = Catalog::open(vault_dir.path(), &catalog_path).unwrap();
+        let (_index_dir, mut index) = index_for(&vault_dir);
+        let vault = Vault::open(vault_dir.path()).unwrap();
+        index.sync_with_catalog(&vault, &catalog).unwrap();
+
+        let fingerprint = crate::metadata::block_fingerprints(
+            "item.md",
+            source,
+            &crate::markdown::analyze(source),
+        )
+        .into_iter()
+        .find(|fingerprint| fingerprint.kind == "paragraph")
+        .unwrap();
+        let provisional = index
+            .reader()
+            .unwrap()
+            .blocks("item.md")
+            .unwrap()
+            .blocks
+            .into_iter()
+            .find(|block| block.kind == "paragraph")
+            .unwrap()
+            .block
+            .block_id;
+        assert!(provisional.starts_with(crate::catalog::PROVISIONAL_PREFIX));
+        catalog
+            .set_app_property(&provisional, "status", Value::from("ready"), &[])
+            .unwrap();
+        assert_eq!(
+            fs::read(vault_dir.path().join("item.md")).unwrap(),
+            source_bytes
+        );
+        let old_id = catalog.identity_for(&fingerprint).unwrap().unwrap();
+        index
+            .sync_with_catalog(&Vault::open(vault_dir.path()).unwrap(), &catalog)
+            .unwrap();
+
+        let deleted = "\u{feff}# Group A\r\n\r\n";
+        fs::write(vault_dir.path().join("item.md"), deleted).unwrap();
+        let pending = index
+            .prepare_sync_with_catalog(
+                &Vault::open(vault_dir.path()).unwrap(),
+                SyncScope::Full,
+                &catalog,
+            )
+            .unwrap();
+        drop(pending);
+        assert_eq!(
+            catalog.identity_for(&fingerprint).unwrap(),
+            Some(old_id.clone())
+        );
+        assert!(
+            index
+                .reader()
+                .unwrap()
+                .blocks("item.md")
+                .unwrap()
+                .blocks
+                .iter()
+                .any(|block| block.block.block_id == old_id)
+        );
+
+        catalog.fail_next_append_for_test();
+        assert!(
+            index
+                .sync_with_catalog(&Vault::open(vault_dir.path()).unwrap(), &catalog)
+                .is_err()
+        );
+        let block_remained_after_append_failure = index
+            .reader()
+            .unwrap()
+            .blocks("item.md")
+            .unwrap()
+            .blocks
+            .iter()
+            .any(|block| block.block.block_id == old_id);
+
+        let report = index
+            .sync_with_catalog(&Vault::open(vault_dir.path()).unwrap(), &catalog)
+            .unwrap();
+        let retry_reported_orphan = report
+            .identity_reviews
+            .iter()
+            .any(|review| review.block_id == old_id);
+        let identity_was_orphaned = catalog.identity_for(&fingerprint).unwrap().is_none();
+        drop(catalog);
+
+        let catalog = Catalog::open(vault_dir.path(), &catalog_path).unwrap();
+        fs::write(vault_dir.path().join("item.md"), source).unwrap();
+        index
+            .sync_with_catalog(&Vault::open(vault_dir.path()).unwrap(), &catalog)
+            .unwrap();
+        let pasted_id = index
+            .reader()
+            .unwrap()
+            .blocks("item.md")
+            .unwrap()
+            .blocks
+            .into_iter()
+            .find(|block| block.kind == "paragraph")
+            .unwrap()
+            .block
+            .block_id;
+        let pasted_id_is_provisional = pasted_id.starts_with(crate::catalog::PROVISIONAL_PREFIX);
+        let pasted_id_is_new = pasted_id != old_id;
+        assert_eq!(
+            catalog.app_property(&old_id, "status").value,
+            Some(Value::from("ready"))
+        );
+        let pasted_value = catalog.app_property(&pasted_id, "status").value;
+        assert_eq!(
+            (
+                block_remained_after_append_failure,
+                retry_reported_orphan,
+                identity_was_orphaned,
+                pasted_id_is_provisional,
+                pasted_id_is_new,
+                pasted_value,
+            ),
+            (true, true, true, true, true, None),
+            "a failed orphan append must roll back indexing, and a retry must keep the old app value off identical pasted text"
+        );
+
+        assert_eq!(
+            catalog
+                .confirm_identity_relink(&fingerprint, &fingerprint)
+                .unwrap(),
+            old_id
+        );
+        index
+            .sync_with_catalog(&Vault::open(vault_dir.path()).unwrap(), &catalog)
+            .unwrap();
+        let confirmed_id = index
+            .reader()
+            .unwrap()
+            .blocks("item.md")
+            .unwrap()
+            .blocks
+            .into_iter()
+            .find(|block| block.kind == "paragraph")
+            .unwrap()
+            .block
+            .block_id;
+        assert_eq!(confirmed_id, old_id);
     }
 
     #[test]
@@ -15997,6 +16224,7 @@ mod tests {
             .block
             .block_id
             .clone();
+        let provisional_heading_id = heading_id.clone();
         catalog
             .set_app_property(
                 &heading_id,
@@ -16040,6 +16268,18 @@ mod tests {
         index
             .sync_with_catalog(&Vault::open(vault_dir.path()).unwrap(), &catalog)
             .unwrap();
+        let heading_id = index
+            .reader()
+            .unwrap()
+            .blocks("Alpha.md")
+            .unwrap()
+            .blocks
+            .into_iter()
+            .find(|block| block.heading_path.as_deref() == Some("Heading"))
+            .unwrap()
+            .block
+            .block_id;
+        assert_ne!(heading_id, provisional_heading_id);
 
         let file_id: i64 = index
             .conn

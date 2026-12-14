@@ -269,7 +269,7 @@ function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: 
         throw new Error("A selected card no longer resolves to its canonical note or block.");
       }
       const note = await host.noteRead(sourceLocation.path);
-      const request: SavedViewWriteBack = {
+      let request: Extract<SavedViewWriteBack, { action: "connect" }> = {
         action: "connect",
         view_id: props.view.id,
         source_path: sourceLocation.path,
@@ -282,31 +282,43 @@ function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: 
       };
       if (sourceSessionNeedsSave(sourceLocation.path)) return;
       let outcome = await host.savedViewWriteBack(request);
-      if (outcome.outcome === "confirmation_required") {
-        const value = describeExistingValue(outcome.existing);
-        const confirmed = await host.askYesNo(
-          `The current value for ${predicate} is ${value}. Replace it with a link to ${canvasNodeLabel(target)}?`,
-          "Replace existing value?",
-        );
-        if (!confirmed) {
-          setConnectStatus("Connection cancelled.");
-          return;
+      while (outcome.outcome === "domain_range_confirmation_required" || outcome.outcome === "confirmation_required") {
+        if (outcome.outcome === "domain_range_confirmation_required") {
+          const failedSides = outcome.failed_sides.map((side) => side === "domain"
+            ? "the source note is outside the declared domain"
+            : "the target note is outside the declared range");
+          const confirmed = await host.askYesNo(
+            `${failedSides.join(" and ")} for ${predicate}. Connect anyway?`,
+            "Confirm connection?",
+          );
+          if (!confirmed) {
+            setConnectStatus("Connection cancelled.");
+            return;
+          }
+          request = { ...request, confirmed_domain_range: outcome.failed_sides };
+        } else {
+          const value = describeExistingValue(outcome.existing);
+          const confirmed = await host.askYesNo(
+            `The current value for ${predicate} is ${value}. Replace it with a link to ${canvasNodeLabel(target)}?`,
+            "Replace existing value?",
+          );
+          if (!confirmed) {
+            setConnectStatus("Connection cancelled.");
+            return;
+          }
+          request = {
+            ...request,
+            replace_of: outcome.existing,
+            replace_app_revision: outcome.app_revision,
+          };
         }
         if (sourceSessionNeedsSave(sourceLocation.path)) return;
-        outcome = await host.savedViewWriteBack({
-          ...request,
-          replace_of: outcome.existing,
-          replace_app_revision: outcome.app_revision,
-        });
+        outcome = await host.savedViewWriteBack(request);
       }
       if (outcome.outcome === "conflict") {
         setConnectStatus(outcome.reason
           ? `Connection was not saved: ${outcome.reason}`
           : "Connection was not saved because the source note changed. Try again from the current view.");
-        return;
-      }
-      if (outcome.outcome === "confirmation_required") {
-        setConnectStatus("The existing value changed before it could be replaced. Start the connection again.");
         return;
       }
       setConnectStatus("Connection saved.");
