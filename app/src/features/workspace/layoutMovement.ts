@@ -120,6 +120,8 @@ function readRuntimeNode(value: unknown, groups: Map<string, RuntimeGroup>): Run
       if ("code" in parsed) return parsed;
       children.push(parsed);
     }
+    // Dockview wraps a lone group in a root branch; the layout tree has no such node.
+    if (children.length === 1 && children[0]!.type === "leaf") return children[0]!;
     return { type: "branch", children, size: node.size };
   }
   const data = record(node.data);

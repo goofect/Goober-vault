@@ -1802,7 +1802,7 @@ describe("fallback workspace", () => {
     });
     vi.stubGlobal("CSS", { supports: vi.fn().mockReturnValue(true) });
 
-    expect(dock.api.fromJSON.mock.calls[0][0].grid.root.data.activeView).toBe("panel-record");
+    expect(dock.api.fromJSON.mock.calls[0][0].grid.root.data[0].data.activeView).toBe("panel-record");
     hostMock.workspaceStateWrite.mockClear();
     expect(group.activePanel).toBe(outgoingPanel);
     incomingPanel.api.setActive();
