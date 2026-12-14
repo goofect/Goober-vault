@@ -77,7 +77,7 @@
     }
   }
 
-  [data-scope-id="canvas-card"] .spatial-canvas-card-title:not([data-scope-id="canvas-card"] [data-scope-id] .spatial-canvas-card-title) {
+  [data-scope-id="canvas-card"] .spatial-canvas-card-title:not([data-scope-id="canvas-card"] [data-scope-id]:not([data-scope-id="canvas-card"]) .spatial-canvas-card-title) {
     flex: 0 0 auto;
     overflow: hidden;
     padding: var(--space) calc(2 * var(--space));
@@ -88,17 +88,17 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  [data-scope-id="canvas-card"] .spatial-canvas-card-body:not([data-scope-id="canvas-card"] [data-scope-id] .spatial-canvas-card-body) {
+  [data-scope-id="canvas-card"] .spatial-canvas-card-body:not([data-scope-id="canvas-card"] [data-scope-id]:not([data-scope-id="canvas-card"]) .spatial-canvas-card-body) {
     min-width: 0;
     min-height: 0;
     flex: 1 1 auto;
     overflow: auto;
   }
-  [data-scope-id="canvas-card"] .spatial-canvas-card-session:focus-visible:not([data-scope-id="canvas-card"] [data-scope-id] .spatial-canvas-card-session:focus-visible) {
+  [data-scope-id="canvas-card"] .spatial-canvas-card-session:focus-visible:not([data-scope-id="canvas-card"] [data-scope-id]:not([data-scope-id="canvas-card"]) .spatial-canvas-card-session:focus-visible) {
     outline: var(--border-width) solid var(--focus-ring);
     outline-offset: calc(-1 * var(--border-width));
   }
-  [data-scope-id="canvas-card"] .spatial-canvas-card-text:not([data-scope-id="canvas-card"] [data-scope-id] .spatial-canvas-card-text) {
+  [data-scope-id="canvas-card"] .spatial-canvas-card-text:not([data-scope-id="canvas-card"] [data-scope-id]:not([data-scope-id="canvas-card"]) .spatial-canvas-card-text) {
     margin: 0;
     padding: calc(2 * var(--space));
     color: var(--text-secondary);
