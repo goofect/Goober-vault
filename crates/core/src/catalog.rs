@@ -200,6 +200,7 @@ pub struct AppPropertyWrite {
 
 /// One key of an undo or redo of app-only values (D22): a value to set again or, with
 /// `retire`, the absence the key had before, restored by retiring it (§5.1).
+/// D147 records that absence as a revision-checked remove so inheritance resumes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct AppPropertyRestore {
     pub key: String,
@@ -1350,6 +1351,34 @@ fn property_payload_for<'a>(event: &'a CatalogEvent, key: &str) -> Option<&'a Va
     } else {
         None
     }
+}
+
+fn property_value(property: &Value) -> Option<Value> {
+    if property.get("remove") == Some(&Value::Bool(true)) {
+        None
+    } else if property.get("unset") == Some(&Value::Bool(true)) {
+        Some(serde_json::json!({"unset":true}))
+    } else {
+        property.get("value").cloned()
+    }
+}
+
+fn property_set_entry(key: &str, value: &Value, parents: &[String]) -> Value {
+    let mut property = serde_json::json!({"key":key,"parents":parents});
+    if value
+        .as_object()
+        .is_some_and(|object| object.len() == 1 && object.get("unset") == Some(&Value::Bool(true)))
+    {
+        property["unset"] = Value::Bool(true);
+    } else if value
+        .as_object()
+        .is_some_and(|object| object.len() == 1 && object.get("remove") == Some(&Value::Bool(true)))
+    {
+        property["remove"] = Value::Bool(true);
+    } else {
+        property["value"] = value.clone();
+    }
+    property
 }
 
 fn property_payload_for_mut<'a>(event: &'a mut CatalogEvent, key: &str) -> Option<&'a mut Value> {
@@ -3103,8 +3132,7 @@ impl Catalog {
         let value = heads
             .last()
             .and_then(|event| property_payload_for(event, key))
-            .and_then(|property| property.get("value"))
-            .cloned();
+            .and_then(property_value);
         let ids = heads
             .iter()
             .map(|e| format!("{}:{}", e.device_id, e.sequence))
@@ -3198,11 +3226,7 @@ impl Catalog {
                     write.key
                 )));
             }
-            properties.push(serde_json::json!({
-                "key":write.key,
-                "value":write.value,
-                "parents":expected
-            }));
+            properties.push(property_set_entry(&write.key, &write.value, &expected));
         }
         self.append(
             "property.set",
@@ -3263,16 +3287,22 @@ impl Catalog {
             return Err(Error::Catalog("app-property revision conflict".into()));
         }
         self.append(
-            "property.retire",
+            "property.set",
             entity,
-            serde_json::json!({"key":key,"parents":expected}),
+            serde_json::json!({
+                "properties":[property_set_entry(
+                    key,
+                    &serde_json::json!({"remove":true}),
+                    &expected
+                )]
+            }),
         )?;
         Ok(self.app_property(entity, key))
     }
 
     /// Undo or redo of app-only values (D22). Every key's heads are checked before
     /// anything is written, so a stale key rejects the whole restore. Keys with a value
-    /// go in one `property.set` event; keys that had no value are retired. A key that
+    /// go in one `property.set` event; keys that had no value are removed. A key that
     /// should be absent and already is needs no event.
     pub fn restore_app_properties(
         &self,
@@ -3286,7 +3316,7 @@ impl Catalog {
         self.refresh_locked()?;
         let mut seen = BTreeSet::new();
         let mut properties = Vec::new();
-        let mut retires = Vec::new();
+        let mut removals = Vec::new();
         for restore in restores {
             if !seen.insert(restore.key.as_str()) {
                 return Err(Error::Catalog(format!(
@@ -3311,19 +3341,21 @@ impl Catalog {
                     "value":restore.value,
                     "parents":expected
                 }));
-            } else if current.value.is_some() {
-                retires.push(serde_json::json!({"key":restore.key,"parents":expected}));
+            } else if current.present {
+                removals.push(property_set_entry(
+                    &restore.key,
+                    &serde_json::json!({"remove":true}),
+                    &expected,
+                ));
             }
         }
+        properties.extend(removals);
         if !properties.is_empty() {
             self.append(
                 "property.set",
                 entity,
                 serde_json::json!({"properties":properties}),
             )?;
-        }
-        for payload in retires {
-            self.append("property.retire", entity, payload)?;
         }
         Ok(restores
             .iter()
@@ -4074,6 +4106,71 @@ mod tests {
     }
 
     #[test]
+    fn app_property_set_accepts_value_unset_and_remove_with_head_checks() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = open(&dir);
+        let value = catalog
+            .set_app_property("note-a", "field_status", Value::from("open"), &[])
+            .unwrap();
+
+        let unset = catalog
+            .set_app_property(
+                "note-a",
+                "field_status",
+                serde_json::json!({"unset":true}),
+                &value.heads,
+            )
+            .unwrap();
+        assert_eq!(unset.value, Some(serde_json::json!({"unset":true})));
+        assert!(unset.present);
+        let unset_event = catalog.events().pop().unwrap();
+        assert_eq!(unset_event.kind, "property.set");
+        let unset_property = &unset_event.payload["properties"][0];
+        assert_eq!(unset_property["unset"], true);
+        assert_eq!(unset_property["parents"], serde_json::json!(value.heads));
+        assert!(unset_property.get("value").is_none());
+
+        assert!(
+            catalog
+                .set_app_property(
+                    "note-a",
+                    "field_status",
+                    serde_json::json!({"unset":true}),
+                    &value.heads,
+                )
+                .is_err()
+        );
+        assert!(
+            catalog
+                .set_app_property(
+                    "note-a",
+                    "field_status",
+                    serde_json::json!({"remove":true}),
+                    &value.heads,
+                )
+                .is_err()
+        );
+
+        let removed = catalog
+            .set_app_property(
+                "note-a",
+                "field_status",
+                serde_json::json!({"remove":true}),
+                &unset.heads,
+            )
+            .unwrap();
+        assert_eq!(removed.value, None);
+        assert!(!removed.present);
+        assert!(!removed.heads.is_empty());
+        let remove_event = catalog.events().pop().unwrap();
+        assert_eq!(remove_event.kind, "property.set");
+        let remove_property = &remove_event.payload["properties"][0];
+        assert_eq!(remove_property["remove"], true);
+        assert_eq!(remove_property["parents"], serde_json::json!(unset.heads));
+        assert!(remove_property.get("value").is_none());
+    }
+
+    #[test]
     fn restoring_app_properties_checks_every_head_before_writing() {
         let dir = tempfile::tempdir().unwrap();
         let catalog = open(&dir);
@@ -4127,15 +4224,24 @@ mod tests {
             Some(Value::from("done"))
         );
 
-        // An explicit empty value is retired back to absent, not written as null.
+        // An explicit empty value is removed back to absent, not written as null.
         let restored = catalog
             .restore_app_properties("note-a", &undo(&written[0].heads, &written[1].heads))
             .unwrap();
         assert_eq!(restored[0].value, Some(Value::from("open")));
         assert_eq!(restored[1].value, None);
         assert!(!restored[1].heads.is_empty());
+        let remove_event = catalog.events().pop().unwrap();
+        assert_eq!(remove_event.kind, "property.set");
+        let remove_property = remove_event.payload["properties"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|property| property["key"] == "field_number")
+            .unwrap();
+        assert_eq!(remove_property["remove"], true);
 
-        // Redo sets the value again on top of the retirement.
+        // Redo sets the value again on top of the remove head.
         let redone = catalog
             .restore_app_properties(
                 "note-a",

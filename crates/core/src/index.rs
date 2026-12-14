@@ -13810,6 +13810,115 @@ mod tests {
     }
 
     #[test]
+    fn catalog_unset_stops_inheritance_and_remove_resumes_it_in_views_and_cache() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(vault_dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            vault_dir.path().join("A.md"),
+            "## Heading\nbody paragraph\n",
+        )
+        .unwrap();
+        fs::write(
+            vault_dir
+                .path()
+                .join(".notes-app/schemas/fixture.schema.json"),
+            r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{"field_value":{"type":"string","x-notes":{"storage":"app"}}}}"#,
+        )
+        .unwrap();
+
+        let vault = Vault::open(vault_dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&vault_dir);
+        let local = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(vault_dir.path(), &local.path().join("device.json")).unwrap();
+        let file_id = catalog.ensure_note_identity("A.md").unwrap();
+        catalog
+            .set_app_property(&file_id, "field_value", Value::from("root"), &[])
+            .unwrap();
+        index.sync_with_catalog(&vault, &catalog).unwrap();
+        let heading_id = index
+            .reader()
+            .unwrap()
+            .blocks("A.md")
+            .unwrap()
+            .blocks
+            .into_iter()
+            .find(|block| block.heading_path.as_deref() == Some("Heading"))
+            .unwrap()
+            .block
+            .block_id;
+
+        let child = catalog
+            .set_app_property(&heading_id, "field_value", Value::from("child"), &[])
+            .unwrap();
+        index.sync_with_catalog(&vault, &catalog).unwrap();
+        let unset = catalog
+            .set_app_property(
+                &heading_id,
+                "field_value",
+                serde_json::json!({"unset":true}),
+                &child.heads,
+            )
+            .unwrap();
+        index.sync_with_catalog(&vault, &catalog).unwrap();
+        let sql_value = |index: &Index, table: &str| {
+            let sql = format!(
+                "SELECT COALESCE(value_json,value_text) FROM {table} WHERE target_id=?1 AND key='field_value'"
+            );
+            let value: Option<String> = index
+                .conn
+                .query_row(&sql, [&heading_id], |row| row.get(0))
+                .optional()
+                .unwrap()
+                .flatten();
+            value.map(|value| serde_json::from_str(&value).unwrap_or_else(|_| Value::String(value)))
+        };
+
+        for table in ["effective_properties", "effective_properties_cache"] {
+            assert_ne!(
+                sql_value(&index, table).as_ref().and_then(Value::as_str),
+                Some("root"),
+                "{table} fell through unset"
+            );
+        }
+        let blocked = index
+            .reader()
+            .unwrap()
+            .effective_properties(&heading_id)
+            .unwrap()
+            .into_iter()
+            .find(|property| property.key == "field_value")
+            .unwrap();
+        assert_eq!(blocked.value, None);
+
+        let removed = catalog
+            .set_app_property(
+                &heading_id,
+                "field_value",
+                serde_json::json!({"remove":true}),
+                &unset.heads,
+            )
+            .unwrap();
+        assert_eq!(removed.value, None);
+        index.sync_with_catalog(&vault, &catalog).unwrap();
+        for table in ["effective_properties", "effective_properties_cache"] {
+            assert_eq!(
+                sql_value(&index, table),
+                Some(Value::from("root")),
+                "{table} did not resume inheritance"
+            );
+        }
+        let resumed = index
+            .reader()
+            .unwrap()
+            .effective_properties(&heading_id)
+            .unwrap()
+            .into_iter()
+            .find(|property| property.key == "field_value")
+            .unwrap();
+        assert_eq!(resumed.value, Some(Value::from("root")));
+    }
+
+    #[test]
     fn external_anchor_move_is_suggested_then_keeps_id_after_confirmation() {
         let vault_dir = tempfile::tempdir().unwrap();
         let local_dir = tempfile::tempdir().unwrap();
