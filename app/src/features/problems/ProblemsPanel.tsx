@@ -205,6 +205,8 @@ export function ProblemsPanel() {
               return (
                 <article
                   class="problems-panel-item"
+                  data-index={row.index}
+                  ref={virtual.measureElement}
                   role="listitem"
                   aria-posinset={row.index + 1}
                   aria-setsize={problems().length}
