@@ -33,6 +33,7 @@ mod constructor_create {
 mod constructors;
 mod drafts;
 mod extensions;
+mod free_form_css;
 mod property_links {
     use tauri::State;
     use tauri::async_runtime::spawn_blocking;
@@ -738,6 +739,7 @@ async fn workspace_problems(
     Ok(spawn_blocking(move || {
         let mut problems = session.workspace_problems(&today)?;
         problems.extend(extensions.problems());
+        problems.extend(free_form_css::problems(&session));
         Ok::<_, notes_core::Error>(problems)
     })
     .await??)
@@ -2199,6 +2201,8 @@ pub fn run(started: Instant) {
             workspace_state_read,
             workspace_state_write,
             shell_theme::theme_active,
+            free_form_css::free_form_css_load,
+            free_form_css::free_form_css_set_enabled,
             layouts_list,
             keymap_read,
             layout_save,

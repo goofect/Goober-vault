@@ -180,6 +180,10 @@ export const host = {
   workspaceStateWrite: (vaultKey: string, value: import("./types").WorkspaceState) =>
     invoke<import("./types").WorkspaceState>("workspace_state_write", { vaultKey, generation, value }),
   themeActive: () => read<ThemeLoad>("theme_active"),
+  /** The serialized free-form stylesheet when this device's switch is on (D156). */
+  freeFormCssLoad: () => read<import("./types").FreeFormCssLoad>("free_form_css_load"),
+  freeFormCssSetEnabled: (enabled: boolean) =>
+    invoke<import("./types").FreeFormCssLoad>("free_form_css_set_enabled", { enabled, generation }),
   layoutsList: () => read<LayoutRegistry>("layouts_list"),
   keymapRead: () => read<KeymapFile>("keymap_read"),
   layoutSave: (request: LayoutSaveRequest) =>

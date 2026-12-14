@@ -6,8 +6,9 @@ import { handleCatalogEvent, loadCatalog, resetCatalog } from "./features/catalo
 import { dispatchToEditors, flushEditors, loadDrafts } from "./features/editor";
 import { loadSplitCheck } from "./features/editor/splitCheck";
 import { loadActiveTheme } from "./features/theme/apply";
+import { loadFreeFormCss } from "./features/theme/freeFormCss";
 import { setVaultLifecycle } from "./state/lifecycle";
-import { handleVaultEvent, reopenLastFolder } from "./state/vault";
+import { handleVaultEvent, reopenLastFolder, state } from "./state/vault";
 import "./styles/index.css";
 
 // Switching folders: editors finish saving first; afterwards, text kept from conflicts in
@@ -23,11 +24,17 @@ setVaultLifecycle({
       loadDrafts(root),
       loadCatalog(),
       loadActiveTheme(true),
+      loadFreeFormCss(true),
     ]);
   },
 });
 
 installKeys();
+// The device switch lives outside the vault, so no vault event reports a change made by
+// `notes css`; looking again when the window regains focus picks it up.
+window.addEventListener("focus", () => {
+  if (state.info) void loadFreeFormCss();
+});
 const root = document.getElementById("root")!;
 void loadSplitCheck().then(() => render(() => <App />, root));
 

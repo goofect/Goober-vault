@@ -9,6 +9,7 @@ import { vaultLifecycle } from "./lifecycle";
 import { clearExtensions, refreshExtensions } from "../features/extensions/registry";
 import { deliverQueryDelta } from "../features/rules";
 import { loadActiveTheme } from "../features/theme/apply";
+import { loadFreeFormCss } from "../features/theme/freeFormCss";
 
 const LAST_FOLDER = "notes.lastFolder"; // a preference only; the vault holds all content
 
@@ -313,7 +314,9 @@ export async function handleVaultEvent(event: VaultEvent) {
     return;
   }
   if (event.type === "themes_changed") {
-    await loadActiveTheme();
+    // The free-form stylesheet and its assets live in the themes folder too.
+    setState("problemsVersion", (version) => version + 1);
+    await Promise.all([loadActiveTheme(), loadFreeFormCss()]);
     return;
   }
   if (event.type === "file_changed" || event.type === "note_saved") {

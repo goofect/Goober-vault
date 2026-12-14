@@ -7,6 +7,7 @@ const host = vi.hoisted(() => ({
   layoutsList: vi.fn(),
   keymapRead: vi.fn(),
   themeActive: vi.fn(),
+  freeFormCssLoad: vi.fn(),
   pickFolder: vi.fn(),
   indexLocationSet: vi.fn(),
   askCopyOrMove: vi.fn(),
@@ -241,6 +242,7 @@ describe("keymap refresh", () => {
 describe("theme refresh", () => {
   it("reloads and applies the active theme after an external theme edit event", async () => {
     host.vaultOpen.mockResolvedValue(opened);
+    host.freeFormCssLoad.mockResolvedValue({ enabled: false, css: "", diagnostics: [], keep_previous: false });
     host.themeActive.mockResolvedValue({
       theme_id: "paper",
       css_variables: { "--accent": "#123456" },
@@ -252,6 +254,7 @@ describe("theme refresh", () => {
     await handleVaultEvent({ type: "themes_changed" });
 
     expect(host.themeActive).toHaveBeenCalledTimes(1);
+    expect(host.freeFormCssLoad).toHaveBeenCalled();
     expect(document.documentElement.getAttribute("data-active-theme")).toBe("paper");
     const style = document.getElementById("active-theme-tokens") as HTMLStyleElement;
     const layer = style.sheet!.cssRules[0] as CSSGroupingRule;
