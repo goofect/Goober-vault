@@ -2214,18 +2214,76 @@ mod layout_generation_tests {
 
 #[cfg(test)]
 mod command_registry_tests {
-    #[test]
-    fn saved_view_spec_write_commands_are_not_registered() {
-        let source = include_str!("lib.rs");
-        let handlers = source
+    use super::HostError;
+    use notes_core::VaultSession;
+    use serde_json::json;
+
+    /// Command names as Tauri exposes them: the last segment of each registered path.
+    fn registered() -> Vec<&'static str> {
+        include_str!("lib.rs")
             .split_once(".invoke_handler(tauri::generate_handler![")
             .and_then(|(_, rest)| rest.split_once("])"))
             .map(|(handlers, _)| handlers)
-            .expect("the Tauri command registry is present");
-        let names = handlers.split(',').map(str::trim).collect::<Vec<_>>();
+            .expect("the Tauri command registry is present")
+            .split(',')
+            .filter_map(|path| path.trim().rsplit("::").next())
+            .collect()
+    }
 
+    #[test]
+    fn saved_view_spec_write_commands_are_not_registered() {
+        let names = registered();
         assert!(!names.contains(&"saved_view_validate"));
         assert!(!names.contains(&"saved_view_save"));
+    }
+
+    #[test]
+    fn view_commands_the_renderer_calls_are_registered() {
+        let names = registered();
+        for name in [
+            "view_block_run",
+            "view_block_save",
+            "layout_panel_view_save",
+        ] {
+            assert!(names.contains(&name), "{name} is not registered");
+        }
+    }
+
+    #[test]
+    fn a_stale_view_block_request_reaches_the_renderer_as_a_revision_conflict() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("item.md"), "```view\nitem-view\n```\n").unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let session = VaultSession::open(dir.path(), data.path(), |_| {}).unwrap();
+        let parse = session
+            .live_open("item-session", "item.md", None, 1)
+            .unwrap();
+        // The arguments as `host.viewBlockRun` and `host.viewBlockSave` send them.
+        let target = json!({
+            "kind": "live",
+            "note_id": "item-session",
+            "rev": parse.revision + 1,
+            "block_ordinal": 0
+        });
+        let run = serde_json::from_value(json!({
+            "path": "item.md", "target": target, "sort": null,
+            "cursor": null, "page_size": 50, "today": "2026-12-13"
+        }))
+        .unwrap();
+        let save = serde_json::from_value(json!({
+            "path": "item.md", "target": target, "sort": null, "today": "2026-12-13"
+        }))
+        .unwrap();
+
+        for error in [
+            HostError::from(session.run_view_block(&run).unwrap_err()),
+            HostError::from(session.save_view_block(&save).unwrap_err()),
+        ] {
+            assert_eq!(
+                serde_json::to_value(error).unwrap()["code"],
+                "revision_conflict"
+            );
+        }
     }
 }
 
