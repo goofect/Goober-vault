@@ -154,7 +154,7 @@ function linkField(context: CompletionContext, from: number): string | undefined
   for (let number = 2; number <= line.number; number++) {
     if (["---", "..."].includes(doc.line(number).text.trim())) return undefined;
   }
-  if (/^\s+\S[^:]*:\s*/.test(line.text)) return undefined;
+  if (!/^\s+-\s/.test(line.text) && /^\s+\S[^:]*:\s*/.test(line.text)) return undefined;
 
   for (let number = line.number; number >= 2; number--) {
     const text = doc.line(number).text;

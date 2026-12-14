@@ -47,12 +47,30 @@ describe("suggestions", () => {
     expect(calls).toEqual([["Al", "owner"]]);
 
     calls.length = 0;
+    await linkSource(source)(at('---\nowner:\n  - "[[Al'));
+    expect(calls).toEqual([["Al", "owner"]]);
+
+    calls.length = 0;
     await linkSource(source)(at("owner:: [[Al"));
     expect(calls).toEqual([["Al", "owner"]]);
 
     calls.length = 0;
     await linkSource(source)(at("A paragraph [[Al"));
     expect(calls).toEqual([["Al", undefined]]);
+  });
+
+  it("keeps field ranking for links in multiline YAML sequence values", async () => {
+    const calls: [string, string | undefined][] = [];
+    const source: Suggestions = {
+      ...index,
+      notes: async (query, field?) => {
+        calls.push([query, field]);
+        return [];
+      },
+    };
+
+    await linkSource(source)(at('---\nowner:\n  - "[[Al:pha'));
+    expect(calls).toEqual([["Al:pha", "owner"]]);
   });
 
   it("keeps empty and Unicode queries attached to BOM/CRLF frontmatter fields", async () => {
