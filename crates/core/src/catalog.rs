@@ -24,43 +24,80 @@ const CHECKPOINT_BYTES: u64 = 16 * 1024 * 1024;
 /// Prefix of IDs that were derived from a fingerprint and not yet minted.
 pub const PROVISIONAL_PREFIX: &str = "provisional:";
 const CATALOG_DIR: &str = ".notes-app/catalog";
-static CATALOG_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+static CATALOG_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<CatalogLocalLock>>>> = OnceLock::new();
 
-#[derive(Debug, Clone)]
+struct CatalogLocalLock {
+    gate: Mutex<()>,
+    file: Mutex<Option<crate::lock::LockedFile>>,
+}
+
+#[derive(Clone)]
 struct CatalogOperationLock {
     state_path: Option<PathBuf>,
-    local: Arc<Mutex<()>>,
+    local: Arc<CatalogLocalLock>,
+    #[cfg(test)]
+    blocked_test_event: Arc<Mutex<Option<std::sync::mpsc::Sender<CatalogOperationTestEvent>>>>,
+}
+
+#[cfg(test)]
+enum CatalogOperationTestEvent {
+    LockBlocked,
+    Finished(std::result::Result<(), String>),
 }
 
 struct CatalogOperationGuard<'a> {
+    local: &'a CatalogLocalLock,
     _local: MutexGuard<'a, ()>,
-    _file: Option<fs::File>,
+}
+
+impl Drop for CatalogOperationGuard<'_> {
+    fn drop(&mut self) {
+        drop(self.local.file.lock().unwrap().take());
+    }
 }
 
 impl CatalogOperationLock {
     fn lock(&self) -> Result<CatalogOperationGuard<'_>> {
-        let local = self.local.lock().unwrap();
-        let file = if let Some(state_path) = &self.state_path {
+        let local = self.local.gate.lock().unwrap();
+        if let Some(state_path) = &self.state_path {
             let parent = state_path.parent().unwrap_or_else(|| Path::new("."));
             fs::create_dir_all(parent).map_err(|error| io_error(parent, error))?;
-            let mut lock_name = state_path.file_name().unwrap_or_default().to_os_string();
-            lock_name.push(".lock");
-            let path = parent.join(lock_name);
-            let file = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create(true)
-                .truncate(false)
-                .open(&path)
-                .map_err(|error| io_error(&path, error))?;
-            file.lock().map_err(|error| io_error(&path, error))?;
-            Some(file)
-        } else {
-            None
-        };
+            let file = loop {
+                ensure_device_state(state_path).map_err(|error| io_error(state_path, error))?;
+                let file = match OpenOptions::new().read(true).write(true).open(state_path) {
+                    Ok(file) => file,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                    Err(error) => return Err(io_error(state_path, error)),
+                };
+                let file = match crate::lock::try_lock(file) {
+                    Ok(file) => file,
+                    Err(std::fs::TryLockError::WouldBlock) => {
+                        #[cfg(test)]
+                        if let Some(event) = self.blocked_test_event.lock().unwrap().as_ref() {
+                            let _ = event.send(CatalogOperationTestEvent::LockBlocked);
+                        }
+                        let file = OpenOptions::new()
+                            .read(true)
+                            .write(true)
+                            .open(state_path)
+                            .map_err(|error| io_error(state_path, error))?;
+                        crate::lock::lock(file).map_err(|error| io_error(state_path, error))?
+                    }
+                    Err(std::fs::TryLockError::Error(error)) => {
+                        return Err(io_error(state_path, error));
+                    }
+                };
+                if counter_path_matches(state_path, file.file())
+                    .map_err(|error| io_error(state_path, error))?
+                {
+                    break file;
+                }
+            };
+            *self.local.file.lock().unwrap() = Some(file);
+        }
         Ok(CatalogOperationGuard {
+            local: &self.local,
             _local: local,
-            _file: file,
         })
     }
 }
@@ -77,11 +114,18 @@ fn operation_lock(state_path: &Path) -> CatalogOperationLock {
         .lock()
         .unwrap()
         .entry(key)
-        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .or_insert_with(|| {
+            Arc::new(CatalogLocalLock {
+                gate: Mutex::new(()),
+                file: Mutex::new(None),
+            })
+        })
         .clone();
     CatalogOperationLock {
         state_path: Some(state_path.to_path_buf()),
         local,
+        #[cfg(test)]
+        blocked_test_event: Arc::new(Mutex::new(None)),
     }
 }
 
@@ -693,6 +737,129 @@ fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
         let _ = fs::remove_file(tmp);
     }
     result
+}
+
+/// Creates a complete initial device state without exposing a partial file.
+fn ensure_device_state(path: &Path) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::other("device state path has no parent directory"))?;
+    fs::create_dir_all(parent)?;
+    match fs::metadata(path) {
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+
+    let state = DeviceState {
+        device_id: uuid::Uuid::new_v4().to_string(),
+        last_sequence: 0,
+        local_counter: 0,
+    };
+    let bytes = serde_json::to_vec(&state).map_err(io::Error::other)?;
+    let tmp = parent.join(format!(
+        ".{}.{}.tmp",
+        path.file_name().unwrap_or_default().to_string_lossy(),
+        uuid::Uuid::new_v4()
+    ));
+    let result = (|| {
+        let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        match fs::hard_link(&tmp, path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(()),
+            Err(error) => return Err(error),
+        }
+        #[cfg(unix)]
+        fs::File::open(parent)?.sync_all()?;
+        Ok(())
+    })();
+    let _ = fs::remove_file(&tmp);
+    result
+}
+
+fn counter_path_matches(path: &Path, locked: &fs::File) -> io::Result<bool> {
+    let path_file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    crate::lock::same_file(&path_file, locked)
+}
+
+fn acquire_counter_lock(path: &Path) -> io::Result<crate::lock::LockedFile> {
+    loop {
+        ensure_device_state(path)?;
+        let file = OpenOptions::new().read(true).write(true).open(path)?;
+        let locked = crate::lock::lock(file)?;
+        if counter_path_matches(path, locked.file())? {
+            return Ok(locked);
+        }
+    }
+}
+
+/// Replaces device state atomically and keeps the replacement counter lock through the
+/// rest of the catalog operation.
+fn write_device_state(
+    path: &Path,
+    bytes: &[u8],
+    operation: &CatalogOperationLock,
+) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::other("device state path has no parent directory"))?;
+    let mut current_lock = operation.local.file.lock().unwrap();
+    let Some(locked_file) = current_lock.as_ref() else {
+        return Err(io::Error::other(
+            "device state writes require the counter lock",
+        ));
+    };
+    if !counter_path_matches(path, locked_file.file())? {
+        *current_lock = Some(acquire_counter_lock(path)?);
+    }
+
+    loop {
+        let tmp = parent.join(format!(
+            ".{}.{}.tmp",
+            path.file_name().unwrap_or_default().to_string_lossy(),
+            uuid::Uuid::new_v4()
+        ));
+        let result = (|| {
+            let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+            match fs::metadata(path) {
+                Ok(old) => fs::set_permissions(&tmp, old.permissions())?,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            let replacement_lock = crate::lock::lock(file)?;
+            let locked_file = current_lock
+                .as_ref()
+                .ok_or_else(|| io::Error::other("device state counter lock was lost"))?;
+            if !counter_path_matches(path, locked_file.file())? {
+                return Ok(Some(replacement_lock));
+            }
+            fs::rename(&tmp, path)?;
+            *current_lock = Some(replacement_lock);
+            #[cfg(unix)]
+            fs::File::open(parent)?.sync_all()?;
+            Ok(None)
+        })();
+        match result {
+            Ok(None) => return Ok(()),
+            Ok(Some(replacement_lock)) => {
+                drop(replacement_lock);
+                let _ = fs::remove_file(&tmp);
+                *current_lock = Some(acquire_counter_lock(path)?);
+            }
+            Err(error) => {
+                let _ = fs::remove_file(&tmp);
+                return Err(error);
+            }
+        }
+    }
 }
 
 fn checkpoint_hash(vector_clock: &BTreeMap<String, u64>) -> Result<String> {
@@ -1733,14 +1900,15 @@ impl CatalogRead {
 }
 
 /// Stores and returns a new local identity, with its own sequence and counter.
-fn new_device_state(state_path: &Path) -> Result<DeviceState> {
+fn new_device_state(state_path: &Path, operation: &CatalogOperationLock) -> Result<DeviceState> {
     let state = DeviceState {
         device_id: uuid::Uuid::new_v4().to_string(),
         last_sequence: 0,
         local_counter: 0,
     };
     let bytes = serde_json::to_vec(&state).map_err(|error| Error::Catalog(error.to_string()))?;
-    replace_file(state_path, &bytes).map_err(|error| io_error(state_path, error))?;
+    write_device_state(state_path, &bytes, operation)
+        .map_err(|error| io_error(state_path, error))?;
     Ok(state)
 }
 
@@ -1795,7 +1963,12 @@ impl Catalog {
             read,
             CatalogOperationLock {
                 state_path: None,
-                local: Arc::new(Mutex::new(())),
+                local: Arc::new(CatalogLocalLock {
+                    gate: Mutex::new(()),
+                    file: Mutex::new(None),
+                }),
+                #[cfg(test)]
+                blocked_test_event: Arc::new(Mutex::new(None)),
             },
         );
         catalog.read_only = true;
@@ -1871,9 +2044,10 @@ impl Catalog {
                 local_counter: last_local_counter(&read.events, &new_device),
                 device_id: new_device,
             };
-            replace_file(
+            write_device_state(
                 state_path,
                 &serde_json::to_vec(&state).map_err(|error| Error::Catalog(error.to_string()))?,
+                &operation,
             )
             .map_err(|error| io_error(state_path, error))?;
             let catalog = Self::from_read(vault_root, state_path, state, read, operation.clone());
@@ -1889,7 +2063,7 @@ impl Catalog {
             return Ok(catalog);
         }
         if read.has_rejected_gap(&state.device_id) && !retired && restored_registration.is_none() {
-            state = new_device_state(state_path)?;
+            state = new_device_state(state_path, &operation)?;
             return Ok(Self::from_read(
                 vault_root,
                 state_path,
@@ -1912,7 +2086,8 @@ impl Catalog {
                     .max(last_local_counter(&read.events, &state.device_id));
                 let bytes =
                     serde_json::to_vec(&state).map_err(|e| Error::Catalog(e.to_string()))?;
-                replace_file(state_path, &bytes).map_err(|e| io_error(state_path, e))?;
+                write_device_state(state_path, &bytes, &operation)
+                    .map_err(|e| io_error(state_path, e))?;
             } else {
                 let old_device = state.device_id.clone();
                 let mut unpublished: Vec<CatalogEvent> =
@@ -1935,7 +2110,8 @@ impl Catalog {
                 };
                 let bytes = serde_json::to_vec(&state)
                     .map_err(|error| Error::Catalog(error.to_string()))?;
-                replace_file(state_path, &bytes).map_err(|error| io_error(state_path, error))?;
+                write_device_state(state_path, &bytes, &operation)
+                    .map_err(|error| io_error(state_path, error))?;
                 let catalog =
                     Self::from_read(vault_root, state_path, state, read, operation.clone());
                 let mut registration = serde_json::json!({"restored_from": old_device});
@@ -1957,17 +2133,18 @@ impl Catalog {
             }
         }
         let catalog = Self::from_read(vault_root, state_path, state, read, operation.clone());
-        catalog.persist_state()?;
+        catalog.persist_state(&operation)?;
         Ok(catalog)
     }
 
-    fn persist_state(&self) -> Result<()> {
+    fn persist_state(&self, operation: &CatalogOperationLock) -> Result<()> {
         if self.read_only {
             return Ok(());
         }
         let state = self.state.lock().unwrap().clone();
         let bytes = serde_json::to_vec(&state).map_err(|e| Error::Catalog(e.to_string()))?;
-        replace_file(&self.state_path, &bytes).map_err(|e| io_error(&self.state_path, e))
+        write_device_state(&self.state_path, &bytes, operation)
+            .map_err(|e| io_error(&self.state_path, e))
     }
 
     pub fn device_id(&self) -> String {
@@ -2635,7 +2812,7 @@ impl Catalog {
         let read = read_catalog(&self.vault_root)?;
         let local = self.device_id();
         if !read.retirements.contains_key(&local) && read.has_rejected_gap(&local) {
-            *self.state.lock().unwrap() = new_device_state(&self.state_path)?;
+            *self.state.lock().unwrap() = new_device_state(&self.state_path, &self.operation)?;
         }
         let maximal = maximal_checkpoint_hashes(&read.checkpoints);
         let sync_state = read.sync_state.clone();
@@ -2776,7 +2953,7 @@ impl Catalog {
         if !self.read_only {
             let state_bytes =
                 serde_json::to_vec(&*state).map_err(|e| Error::Catalog(e.to_string()))?;
-            replace_file(&self.state_path, &state_bytes)
+            write_device_state(&self.state_path, &state_bytes, &self.operation)
                 .map_err(|e| io_error(&self.state_path, e))?;
         }
         drop(state);
@@ -4555,6 +4732,7 @@ mod tests {
             ("null", Some(Value::Null), true, Some(Value::Null)),
         ] {
             for value in [Value::from("Alpha"), Value::from("Bravo")] {
+                let _operation = catalog.operation.lock().unwrap();
                 catalog
                     .append(
                         "property.set",
@@ -5451,12 +5629,15 @@ mod tests {
 
         // Only the record arrives, cutting B off before its value: the old checkpoint
         // covers what was never published.
-        a.append(
-            "device.retire",
-            &b_id,
-            serde_json::json!({"last_sequence":1}),
-        )
-        .unwrap();
+        {
+            let _operation = a.operation.lock().unwrap();
+            a.append(
+                "device.retire",
+                &b_id,
+                serde_json::json!({"last_sequence":1}),
+            )
+            .unwrap();
+        }
         let read = read_catalog(vault.path()).unwrap();
         let sync_state = read.sync_state;
         assert!(!sync_state.incomplete_devices.contains(&b_id));
@@ -5738,29 +5919,108 @@ mod tests {
     }
 
     #[test]
-    fn event_appends_wait_for_the_counter_lock() {
+    fn d151_event_appends_wait_for_the_counter_lock_and_state_remains_readable() {
         let vault = tempfile::tempdir().unwrap();
         let local = tempfile::tempdir().unwrap();
         let state_path = local.path().join("device.json");
         let catalog = Arc::new(Catalog::open(vault.path(), &state_path).unwrap());
-        // Held the way another process holds it (D151).
         let held = OpenOptions::new()
-            .create(true)
-            .truncate(false)
+            .read(true)
             .write(true)
-            .open(local.path().join("device.json.lock"))
+            .open(&state_path)
             .unwrap();
-        held.lock().unwrap();
+        let held = crate::lock::lock(held).unwrap();
+        assert!(!fs::read(&state_path).unwrap().is_empty());
+        let (writer_event_tx, writer_event_rx) = std::sync::mpsc::channel();
+        *catalog.operation.blocked_test_event.lock().unwrap() = Some(writer_event_tx.clone());
         let writer = {
             let catalog = catalog.clone();
             std::thread::spawn(move || {
-                catalog.set_app_property("item", "status", Value::from(1), &[])
+                let result = catalog
+                    .set_app_property("item", "status", Value::from(1), &[])
+                    .map(|_| ())
+                    .map_err(|error| error.to_string());
+                let _ = writer_event_tx.send(CatalogOperationTestEvent::Finished(result));
             })
         };
-        std::thread::sleep(std::time::Duration::from_millis(200));
-        assert!(!writer.is_finished());
-        held.unlock().unwrap();
-        writer.join().unwrap().unwrap();
+        let first = writer_event_rx.recv().unwrap();
+        let blocked = matches!(first, CatalogOperationTestEvent::LockBlocked);
+        if blocked {
+            drop(held);
+            assert!(matches!(
+                writer_event_rx.recv().unwrap(),
+                CatalogOperationTestEvent::Finished(Ok(()))
+            ));
+        } else {
+            drop(held);
+            assert!(matches!(first, CatalogOperationTestEvent::Finished(Ok(()))));
+        }
+        writer.join().unwrap();
+        assert!(blocked, "catalog writes must lock device.json itself");
+        assert!(!local.path().join("device.json.lock").exists());
+
+        let held = crate::lock::lock(
+            OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&state_path)
+                .unwrap(),
+        )
+        .unwrap();
+        let (second_tx, second_rx) = std::sync::mpsc::channel();
+        *catalog.operation.blocked_test_event.lock().unwrap() = Some(second_tx.clone());
+        let second_writer = {
+            let catalog = catalog.clone();
+            std::thread::spawn(move || {
+                let result = catalog
+                    .set_app_property("item", "other", Value::from(2), &[])
+                    .map(|_| ())
+                    .map_err(|error| error.to_string());
+                let _ = second_tx.send(CatalogOperationTestEvent::Finished(result));
+            })
+        };
+        let first = second_rx.recv().unwrap();
+        let second_blocked = matches!(first, CatalogOperationTestEvent::LockBlocked);
+        if second_blocked {
+            drop(held);
+            assert!(matches!(
+                second_rx.recv().unwrap(),
+                CatalogOperationTestEvent::Finished(Ok(()))
+            ));
+        } else {
+            drop(held);
+            assert!(matches!(first, CatalogOperationTestEvent::Finished(Ok(()))));
+        }
+        second_writer.join().unwrap();
+        assert!(
+            second_blocked,
+            "the counter lock must remain held through state replacement"
+        );
+    }
+
+    #[test]
+    fn d151_device_state_replacement_publishes_a_new_complete_file() {
+        let local = tempfile::tempdir().unwrap();
+        let state_path = local.path().join("device.json");
+        let alias_path = local.path().join("device-alias.json");
+        let original = br#"{"device_id":"device-a","last_sequence":6,"local_counter":10}"#;
+        let replacement = br#"{"device_id":"device-a","last_sequence":7,"local_counter":11}"#;
+        fs::write(&state_path, original).unwrap();
+        fs::hard_link(&state_path, &alias_path).unwrap();
+        let operation = operation_lock(&state_path);
+        let guard = operation.lock().unwrap();
+
+        write_device_state(&state_path, replacement, &operation).unwrap();
+
+        assert_eq!(fs::read(&alias_path).unwrap(), original);
+        assert_eq!(fs::read(&state_path).unwrap(), replacement);
+        serde_json::from_slice::<DeviceState>(&fs::read(&state_path).unwrap()).unwrap();
+        assert!(matches!(
+            crate::lock::try_lock(fs::File::open(&state_path).unwrap()),
+            Err(std::fs::TryLockError::WouldBlock)
+        ));
+        drop(guard);
+        assert!(crate::lock::try_lock(fs::File::open(&state_path).unwrap()).is_ok());
     }
 
     #[test]
@@ -6357,7 +6617,12 @@ mod tests {
             read,
             CatalogOperationLock {
                 state_path: None,
-                local: Arc::new(Mutex::new(())),
+                local: Arc::new(CatalogLocalLock {
+                    gate: Mutex::new(()),
+                    file: Mutex::new(None),
+                }),
+                #[cfg(test)]
+                blocked_test_event: Arc::new(Mutex::new(None)),
             },
         );
 
@@ -6388,12 +6653,15 @@ mod tests {
         a.set_app_property("owner", "status", Value::from(1), &[])
             .unwrap();
         // The record alone: a checkpoint listing it would carry it past the gap.
-        a.append(
-            "device.retire",
-            &b_id,
-            serde_json::json!({"last_sequence":2}),
-        )
-        .unwrap();
+        {
+            let _operation = a.operation.lock().unwrap();
+            a.append(
+                "device.retire",
+                &b_id,
+                serde_json::json!({"last_sequence":2}),
+            )
+            .unwrap();
+        }
         let retirement = a
             .events()
             .into_iter()

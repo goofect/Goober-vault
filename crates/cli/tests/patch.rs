@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use notes_core::{Revision, SourceEdit, VaultSession};
+use rusqlite::Connection;
 
 struct TestDirectory(PathBuf);
 
@@ -313,6 +314,131 @@ fn patch_requires_replace_confirmation_and_stale_revisions_exit_two() {
 }
 
 #[test]
+fn patch_refuses_a_saved_draft_without_changing_the_note_or_draft_store() {
+    let temp = TestDirectory::new();
+    let vault_path = temp.path().join("vault");
+    let data_dir = temp.path().join("app-data");
+    let source = "---\nparent: before\n---\nEntry.\n";
+    let note_path = vault_path.join("Alpha.md");
+    fs::create_dir_all(vault_path.join(".notes-app")).unwrap();
+    fs::write(
+        vault_path.join(".notes-app/vault.json"),
+        "{\"vault_id\":\"fixture-vault\"}\n",
+    )
+    .unwrap();
+    fs::write(&note_path, source).unwrap();
+    let revision = Revision::of(source.as_bytes(), None).hash;
+    let drafts_path = data_dir.join("vaults/fixture-vault").join("drafts.sqlite");
+    fs::create_dir_all(drafts_path.parent().unwrap()).unwrap();
+    let connection = Connection::open(&drafts_path).unwrap();
+    connection
+        .execute_batch(
+            "PRAGMA journal_mode = WAL;
+             CREATE TABLE drafts (
+               path TEXT PRIMARY KEY NOT NULL,
+               text TEXT NOT NULL,
+               updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+             );
+             INSERT INTO drafts(path, text) VALUES('Alpha.md', 'unsaved text');",
+        )
+        .unwrap();
+    let drafts_before = fs::read(&drafts_path).unwrap();
+
+    let refused = invoke_patch(&vault_path, &data_dir, &revision, "after", None);
+
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert_eq!(refused.status.code(), Some(1), "stderr: {stderr}");
+    assert!(
+        stderr.contains("note_has_unsaved_draft"),
+        "stderr: {stderr}"
+    );
+    assert_eq!(fs::read(&note_path).unwrap(), source.as_bytes());
+    assert_eq!(fs::read(&drafts_path).unwrap(), drafts_before);
+    assert_eq!(
+        connection
+            .query_row("SELECT text FROM drafts WHERE path='Alpha.md'", [], |row| {
+                row.get::<_, String>(0)
+            })
+            .unwrap(),
+        "unsaved text"
+    );
+    assert!(!data_dir.join("vaults/fixture-vault/note-locks").exists());
+    assert!(
+        !data_dir
+            .join("vaults/fixture-vault/device.json.lock")
+            .exists()
+    );
+}
+
+#[test]
+fn patch_without_a_draft_database_does_not_create_one() {
+    let temp = TestDirectory::new();
+    let vault_path = temp.path().join("vault");
+    let data_dir = temp.path().join("app-data");
+    fs::create_dir_all(vault_path.join(".notes-app")).unwrap();
+    fs::write(
+        vault_path.join(".notes-app/vault.json"),
+        "{\"vault_id\":\"fixture-vault\"}\n",
+    )
+    .unwrap();
+    let source = "---\nparent: before\n---\nEntry.\n";
+    let note_path = vault_path.join("Alpha.md");
+    fs::write(&note_path, source).unwrap();
+    let revision = Revision::of(source.as_bytes(), None).hash;
+    let store_dir = data_dir.join("vaults/fixture-vault");
+    let drafts_path = store_dir.join("drafts.sqlite");
+    fs::create_dir_all(&store_dir).unwrap();
+
+    let saved = invoke_patch(&vault_path, &data_dir, &revision, "after", None);
+
+    assert_eq!(
+        saved.status.code(),
+        Some(0),
+        "patch failed: {}",
+        String::from_utf8_lossy(&saved.stderr)
+    );
+    assert!(
+        fs::read_to_string(note_path)
+            .unwrap()
+            .contains("parent: after")
+    );
+    assert!(!drafts_path.exists());
+}
+
+#[test]
+fn patch_fails_closed_on_an_unreadable_draft_database() {
+    let temp = TestDirectory::new();
+    let vault_path = temp.path().join("vault");
+    let data_dir = temp.path().join("app-data");
+    fs::create_dir_all(vault_path.join(".notes-app")).unwrap();
+    fs::write(
+        vault_path.join(".notes-app/vault.json"),
+        "{\"vault_id\":\"fixture-vault\"}\n",
+    )
+    .unwrap();
+    let source = "---\nparent: before\n---\nEntry.\n";
+    let note_path = vault_path.join("Alpha.md");
+    fs::write(&note_path, source).unwrap();
+    let revision = Revision::of(source.as_bytes(), None).hash;
+    let drafts_path = data_dir.join("vaults/fixture-vault").join("drafts.sqlite");
+    fs::create_dir_all(drafts_path.parent().unwrap()).unwrap();
+    let invalid_database = b"not a SQLite database";
+    fs::write(&drafts_path, invalid_database).unwrap();
+
+    let refused = invoke_patch(&vault_path, &data_dir, &revision, "after", None);
+
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert_eq!(refused.status.code(), Some(1), "stderr: {stderr}");
+    assert!(
+        stderr.contains("could not read draft store"),
+        "stderr: {stderr}"
+    );
+    assert_eq!(fs::read(&note_path).unwrap(), source.as_bytes());
+    assert_eq!(fs::read(&drafts_path).unwrap(), invalid_database);
+    assert!(!drafts_path.parent().unwrap().join("device.json").exists());
+}
+
+#[test]
 fn stale_revision_conflicts_exit_two_for_remove_and_task_toggle() {
     let temp = TestDirectory::new();
     let vault_path = temp.path().join("vault");
@@ -414,7 +540,7 @@ fn patch_rejects_app_stored_schema_properties_without_changing_markdown() {
 }
 
 #[test]
-fn dirty_desktop_note_conflicts_with_cli_patch_and_close_releases_the_lock() {
+fn dirty_desktop_note_uses_revision_conflict_after_a_cli_patch() {
     let temp = TestDirectory::new();
     let vault_path = temp.path().join("vault");
     let data_dir = temp.path().join("app-data");
@@ -439,31 +565,29 @@ fn dirty_desktop_note_conflicts_with_cli_patch_and_close_releases_the_lock() {
         )
         .unwrap();
 
-    let conflict = invoke_patch(&vault_path, &data_dir, &revision.hash, "after", None);
-
     assert_eq!(
-        conflict.status.code(),
-        Some(2),
-        "a dirty open note must exit as a revision conflict; stderr: {}",
-        String::from_utf8_lossy(&conflict.stderr)
-    );
-    assert!(String::from_utf8_lossy(&conflict.stderr).contains("conflict"));
-    assert!(String::from_utf8_lossy(&conflict.stderr).contains("the patch was not applied"));
-    assert_eq!(fs::read_to_string(&note_path).unwrap(), source);
-
-    desktop.live_close("desktop:Alpha.md");
-    let after_close = invoke_patch(&vault_path, &data_dir, &revision.hash, "after", None);
-    assert_eq!(
-        after_close.status.code(),
+        invoke_patch(&vault_path, &data_dir, &revision.hash, "after", None)
+            .status
+            .code(),
         Some(0),
-        "closing the note must release its lock; stderr: {}",
-        String::from_utf8_lossy(&after_close.stderr)
+        "a dirty editor without a persisted draft is protected by its revision"
     );
+    let cli_saved = fs::read_to_string(&note_path).unwrap();
+    assert!(cli_saved.contains("parent: after"));
+    let editor_save = desktop
+        .save_note("Alpha.md", &format!("{source}Unsaved.\n"), &revision)
+        .unwrap();
+    assert!(matches!(
+        editor_save,
+        notes_core::SaveOutcome::Conflict { .. }
+    ));
     assert!(
         fs::read_to_string(&note_path)
             .unwrap()
-            .contains("parent: after")
+            .contains("parent: after"),
+        "the editor's stale revision must not overwrite the CLI patch"
     );
+    assert!(!desktop.store_dir().unwrap().join("note-locks").exists());
 }
 
 #[test]
@@ -696,4 +820,12 @@ fn racing_patch_commands_with_one_revision_produce_one_save_and_one_conflict() {
     );
     let saved = fs::read_to_string(&note_path).unwrap();
     assert!(saved.contains("[[Beta]]") ^ saved.contains("[[Gamma]]"));
+    let identity: serde_json::Value =
+        serde_json::from_slice(&fs::read(vault_path.join(".notes-app/vault.json")).unwrap())
+            .unwrap();
+    let store_dir = data_dir
+        .join("vaults")
+        .join(identity["vault_id"].as_str().unwrap());
+    assert!(!store_dir.join("note-locks").exists());
+    assert!(!store_dir.join("device.json.lock").exists());
 }
