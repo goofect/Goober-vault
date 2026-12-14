@@ -69,8 +69,9 @@
   .command-palette-option kbd { color: var(--text-secondary); font: inherit; }
   .command-palette-empty { margin: calc(3 * var(--space)) 0; color: var(--text-secondary); }
 
+  /* display only while open: any display here overrides the browser's hidden closed dialog. */
+  .layout-editor[open] { display: grid; }
   .layout-editor {
-    display: grid;
     grid-template-rows: auto minmax(0, 1fr) auto;
     gap: calc(2 * var(--space));
     box-sizing: border-box;
