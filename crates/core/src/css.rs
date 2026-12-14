@@ -120,29 +120,6 @@ impl StylesheetReader {
         ));
     }
 
-    fn parse_rule_list(&mut self, input: &mut Parser<'_>) -> String {
-        let mut output = String::new();
-        let mut errors = Vec::new();
-        {
-            let rules = StyleSheetParser::new(input, self);
-            for result in rules {
-                match result {
-                    Ok(ParsedItem::Rule(rule)) => output.push_str(&rule),
-                    Ok(ParsedItem::Declaration(declaration)) if declaration.keep => {
-                        output.push_str(&declaration.css);
-                        output.push(';');
-                    }
-                    Ok(ParsedItem::Declaration(_)) => {}
-                    Err((_, _, location)) => errors.push(location),
-                }
-            }
-        }
-        for location in errors {
-            self.parse_error(location);
-        }
-        output
-    }
-
     fn parse_declaration_list(
         &mut self,
         input: &mut Parser<'_>,
@@ -206,10 +183,6 @@ impl<'i> AtRuleParser<'i> for StylesheetReader {
                 Ok(ParsedItem::Rule(String::new()))
             }
             "layer" => Ok(ParsedItem::Rule(format!("@layer{};", prelude.raw))),
-            name if !allowed_at_rule(name) => {
-                self.blocked_at_rule(name, line);
-                Ok(ParsedItem::Rule(String::new()))
-            }
             _ => Err(()),
         }
     }
@@ -229,7 +202,7 @@ impl<'i> AtRuleParser<'i> for StylesheetReader {
             consume_component_values(input)?;
             return Ok(ParsedItem::Rule(String::new()));
         }
-        if !allowed_at_rule(name) {
+        if prelude_has_blocked_address(&prelude.raw) {
             self.blocked_at_rule(name, line);
             consume_component_values(input)?;
             return Ok(ParsedItem::Rule(String::new()));
@@ -263,7 +236,8 @@ impl<'i> AtRuleParser<'i> for StylesheetReader {
                 self.parse_declaration_list(input, RuleBodyMode::Declarations)
                     .0
             }
-            _ => self.parse_rule_list(input),
+            // Rules, nested declarations (CSS nesting), and any other at-rule body.
+            _ => self.parse_declaration_list(input, RuleBodyMode::Mixed).0,
         };
         Ok(ParsedItem::Rule(format!(
             "@{name}{}{{{body}}}",
@@ -352,18 +326,10 @@ impl<'i> RuleBodyItemParser<'i, ParsedItem, ()> for StylesheetReader {
     }
 }
 
-fn allowed_at_rule(name: &str) -> bool {
-    matches!(
-        name,
-        "media"
-            | "supports"
-            | "container"
-            | "scope"
-            | "keyframes"
-            | "property"
-            | "layer"
-            | "font-face"
-    )
+fn prelude_has_blocked_address(prelude: &str) -> bool {
+    let mut parser = Parser::new(prelude);
+    let mut scanner = AddressScanner::default();
+    scan_css_value(&mut parser, &mut scanner, ValueContext::Normal).is_err() || scanner.blocked
 }
 
 fn consume_component_values(input: &mut Parser<'_>) -> Result<(), ParseError<()>> {
@@ -800,12 +766,12 @@ mod tests {
 @namespace svg url("https://example.test/svg");
 @media (min-width: 1px) { .item { color: red; } }
 @supports (display: grid) { .entry { display: grid; } }
-@unknown feature { .topic { color: blue; } }"#,
+@starting-style { .topic { opacity: 0; } }"#,
         );
 
         assert!(!loaded.css.contains("@import"));
         assert!(!loaded.css.contains("@namespace"));
-        assert!(!loaded.css.contains("@unknown"));
+        assert!(loaded.css.contains("@starting-style"));
         assert!(loaded.css.contains(".item"));
         assert!(loaded.css.contains(".entry"));
         assert_eq!(
@@ -814,7 +780,7 @@ mod tests {
                 .iter()
                 .filter(|diagnostic| diagnostic.code == "css.blocked_at_rule")
                 .count(),
-            3
+            2
         );
     }
 
@@ -966,5 +932,48 @@ mod tests {
         assert!(!loaded.css.contains("@charset"));
         assert!(loaded.css.contains(".item"));
         assert!(loaded.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn keeps_declarations_in_nested_at_rules() {
+        let loaded =
+            read_free_form_css(".item { @media (min-width: 1px) { color: red; } color: blue; }");
+
+        assert!(loaded.css.contains("@media (min-width: 1px)"));
+        assert!(loaded.css.contains("color: red"));
+        assert!(loaded.css.contains("color: blue"));
+        assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+    }
+
+    #[test]
+    fn keeps_other_at_rules_but_scans_their_addresses() {
+        let loaded = read_free_form_css(
+            "@page { margin: 1in; }\n@view-transition { navigation: auto; }\n@counter-style item { symbols: url(\"https://example.test/a.png\"); system: cyclic; }\n@supports (background: url(https://example.test/a.png)) { .entry { color: red; } }",
+        );
+
+        assert!(loaded.css.contains("@page"));
+        assert!(loaded.css.contains("@view-transition"));
+        assert!(!loaded.css.contains("example.test"));
+        assert!(loaded.css.contains("system: cyclic"));
+        assert_eq!(
+            codes_of(&loaded),
+            ["css.blocked_url", "css.blocked_at_rule"]
+        );
+    }
+
+    #[test]
+    fn a_rule_that_does_not_parse_drops_alone() {
+        let loaded = read_free_form_css(
+            ".one { color: red; }\n@media (min-width: 1px);\n.two { color: blue; }\n.three { color: green; ??? }\n.four { color: black; }",
+        );
+
+        for kept in [".one", ".two", ".three", ".four"] {
+            assert!(loaded.css.contains(kept), "dropped {kept}: {}", loaded.css);
+        }
+        assert!(!loaded.css.contains("@media"));
+    }
+
+    fn codes_of(loaded: &super::FreeFormCss) -> Vec<&str> {
+        loaded.diagnostics.iter().map(|d| d.code.as_str()).collect()
     }
 }
