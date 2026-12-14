@@ -829,25 +829,9 @@ fn active_identity_candidates_from_events(
         };
         let fingerprint = fingerprint_value.to_string();
         let id = canonical_alias(&aliases, &orphan.entity);
-        let reactivated = transitions.iter().any(|transition| {
-            if !identity_event_happens_after(transition, orphan) {
-                return false;
-            }
-            let Some(items) = transition
-                .payload
-                .get("transitions")
-                .and_then(Value::as_array)
-            else {
-                return false;
-            };
-            items.iter().any(|item| {
-                item.get("block_id")
-                    .and_then(Value::as_str)
-                    .is_some_and(|transition_id| canonical_alias(&aliases, transition_id) == id)
-                    && item.get("to").is_some_and(|to| to == fingerprint_value)
-            })
-        });
-        if !reactivated && let Some(candidates) = identities.get_mut(&fingerprint) {
+        if !identity_orphan_reactivated(orphan, &transitions, &aliases)
+            && let Some(candidates) = identities.get_mut(&fingerprint)
+        {
             candidates.remove(&id);
             if candidates.is_empty() {
                 identities.remove(&fingerprint);
@@ -855,6 +839,35 @@ fn active_identity_candidates_from_events(
         }
     }
     identities
+}
+
+fn identity_orphan_reactivated(
+    orphan: &CatalogEvent,
+    transitions: &[CatalogEvent],
+    aliases: &HashMap<String, String>,
+) -> bool {
+    let Some(fingerprint) = orphan.payload.get("fingerprint") else {
+        return false;
+    };
+    let id = canonical_alias(aliases, &orphan.entity);
+    transitions.iter().any(|transition| {
+        if !identity_event_happens_after(transition, orphan) {
+            return false;
+        }
+        let Some(items) = transition
+            .payload
+            .get("transitions")
+            .and_then(Value::as_array)
+        else {
+            return false;
+        };
+        items.iter().any(|item| {
+            item.get("block_id")
+                .and_then(Value::as_str)
+                .is_some_and(|transition_id| canonical_alias(aliases, transition_id) == id)
+                && item.get("to").is_some_and(|to| to == fingerprint)
+        })
+    })
 }
 
 fn identity_event_happens_after(after: &CatalogEvent, before: &CatalogEvent) -> bool {
@@ -2936,9 +2949,23 @@ impl Catalog {
         Ok(blake3::hash(&bytes).to_hex().to_string())
     }
 
-    /// Every durable block identity currently represented by the catalog.
+    /// Durable block identities needed for full reconciliation, including unresolved orphans.
     pub fn identity_ids(&self) -> HashSet<String> {
-        self.identities.lock().unwrap().values().cloned().collect()
+        let events = self.events.lock().unwrap().clone();
+        let aliases = alias_map_from_events(&events);
+        let transitions = identity_transitions_in_causal_order(&events).0;
+        let mut ids = identity_map_from_events(&events)
+            .into_values()
+            .collect::<HashSet<_>>();
+        for orphan in events
+            .iter()
+            .filter(|event| event.kind == "identity.orphan")
+        {
+            if !identity_orphan_reactivated(orphan, &transitions, &aliases) {
+                ids.insert(canonical_alias(&aliases, &orphan.entity));
+            }
+        }
+        ids
     }
 
     /// Fingerprints associated with each durable ID, including IDs folded through aliases.
@@ -5301,6 +5328,10 @@ mod tests {
             .unwrap();
         catalog.orphan_identity(&old_id, &fingerprint).unwrap();
         assert_eq!(catalog.identity_for(&fingerprint).unwrap(), None);
+        assert!(
+            catalog.identity_ids().contains(&old_id),
+            "full index reconciliation still needs orphaned IDs to rebuild reviews"
+        );
         assert!(
             catalog
                 .set_app_property(&provisional, "status", Value::from("later"), &[])
