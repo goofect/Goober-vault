@@ -300,10 +300,20 @@ fn string_list(
 ) -> Vec<String> {
     match object.get(key) {
         None => Vec::new(),
-        Some(Value::Array(values)) => values
+        Some(Value::Array(values)) if values.iter().all(Value::is_string) => values
             .iter()
             .filter_map(|value| value.as_str().map(str::to_string))
             .collect(),
+        Some(Value::Array(_)) => {
+            registry.diagnostics.push(PredicateDiagnostic {
+                code: "predicate_invalid_list".into(),
+                message: format!(
+                    "Predicate '{predicate}' field '{key}' must be a list of schema IDs."
+                ),
+                predicate: Some(predicate.to_string()),
+            });
+            Vec::new()
+        }
         _ => {
             registry.diagnostics.push(PredicateDiagnostic {
                 code: "predicate_invalid_list".into(),
