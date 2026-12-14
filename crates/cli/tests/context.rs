@@ -273,6 +273,45 @@ fn context_max_chars_stops_before_a_whole_note_and_counts_omissions() {
 }
 
 #[test]
+fn context_omission_counts_indexed_list_item_tasks_as_tasks() {
+    let temp = TestDirectory::new();
+    let fixture = fixture(&temp, 1200);
+    fs::write(
+        fixture.vault.join("Delta.md"),
+        "---\nstatus: active\nrelated: [\"[[Gamma]]\"]\n---\n# Delta heading\n\n- [ ] Delta task\n",
+    )
+    .unwrap();
+    rebuild_index(&fixture);
+
+    let connection = rusqlite::Connection::open(&fixture.index).unwrap();
+    assert_eq!(
+        connection
+            .execute(
+                "UPDATE blocks SET kind='list_item' WHERE file_id=(SELECT id FROM files WHERE path='Delta.md') AND task_status IS NOT NULL",
+                [],
+            )
+            .unwrap(),
+        1
+    );
+    drop(connection);
+
+    let mut spec: serde_json::Value =
+        serde_json::from_slice(&fs::read(&fixture.context).unwrap()).unwrap();
+    spec["max_chars"] = serde_json::json!(700);
+    save_spec(&fixture, &spec);
+
+    let output = invoke(&fixture, "neighborhood", "Alpha.md");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(json(&output)["omitted"]["notes"], 3);
+    assert_eq!(json(&output)["omitted"]["blocks"], 4);
+}
+
+#[test]
 fn context_rejects_an_unknown_id_and_a_hop_beyond_predicate_depth() {
     let temp = TestDirectory::new();
     let fixture = fixture(&temp, 12);
@@ -436,6 +475,36 @@ fn context_preserves_crlf_unicode_blocks_and_respects_character_limit() {
     let bounded = invoke(&fixture, "neighborhood", "Alpha.md");
     assert_eq!(bounded.status.code(), Some(0));
     assert!(String::from_utf8(bounded.stdout).unwrap().chars().count() <= max_chars);
+}
+
+#[test]
+fn context_rejects_invalid_utf8_in_selected_blocks_without_rewriting_note_bytes() {
+    let temp = TestDirectory::new();
+    let fixture = fixture(&temp, 12);
+    let mut spec: serde_json::Value =
+        serde_json::from_slice(&fs::read(&fixture.context).unwrap()).unwrap();
+    spec["hops"] = serde_json::json!([]);
+    spec["include"]["fields"] = serde_json::json!([]);
+    spec["include"]["blocks"] = serde_json::json!(["heading"]);
+    spec["max_chars"] = serde_json::json!(1000);
+    save_spec(&fixture, &spec);
+
+    let invalid_note = b"# Alpha \xff\n";
+    fs::write(fixture.vault.join("Alpha.md"), invalid_note).unwrap();
+    rebuild_index(&fixture);
+
+    let output = invoke(&fixture, "neighborhood", "Alpha.md");
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        fs::read(fixture.vault.join("Alpha.md")).unwrap(),
+        invalid_note
+    );
 }
 
 #[test]

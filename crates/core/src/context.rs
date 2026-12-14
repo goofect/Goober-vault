@@ -402,8 +402,10 @@ fn make_context_note(
                 row.note
             )));
         }
-        let text = file.text_lossy().into_owned();
-        let analysis = analyze(&text);
+        let text = file
+            .text()
+            .ok_or_else(|| invalid(format!("context note '{}' is not valid UTF-8", row.note)))?;
+        let analysis = analyze(text);
         let selected = include
             .blocks
             .iter()
