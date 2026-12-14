@@ -872,9 +872,8 @@ mod tests {
         let (response_tx, response_rx) = mpsc::sync_channel(1);
         let worker = thread::spawn(move || {
             started_tx.send(()).expect("report started host work");
-            release_rx
-                .recv()
-                .expect("wait for test to release host work");
+            // Bounded, so a wait that joins the worker fails the test instead of hanging it.
+            let _ = release_rx.recv_timeout(Duration::from_secs(5));
             let _ = response_tx.send(Ok(Vec::new()));
             finished_tx.send(()).expect("report finished host work");
         });
@@ -893,7 +892,6 @@ mod tests {
             host_timed_out: false,
             diagnostics: Vec::new(),
         };
-        let started = Instant::now();
         let response = wait_for_host_response(
             &mut data,
             context.clone(),
@@ -901,10 +899,13 @@ mod tests {
             worker,
             Instant::now(),
         );
-        let elapsed = started.elapsed();
+        assert!(
+            finished_rx.try_recv().is_err(),
+            "the timed-out host request waited for its worker"
+        );
         release_tx.send(()).expect("release blocked host work");
         finished_rx
-            .recv_timeout(Duration::from_millis(100))
+            .recv_timeout(Duration::from_secs(5))
             .expect("detached host worker completed");
 
         let response: Value = serde_json::from_slice(&response).expect("valid timeout response");
@@ -912,10 +913,6 @@ mod tests {
         assert_eq!(data.diagnostics[0].code, "extension.timeout");
         assert!(data.host_timed_out);
         assert!(context.is_cancelled());
-        assert!(
-            elapsed < Duration::from_millis(9),
-            "the timed-out host request waited after its deadline: {elapsed:?}"
-        );
     }
 
     #[test]

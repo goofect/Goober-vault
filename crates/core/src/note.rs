@@ -406,6 +406,7 @@ fn open_regular_file_with(
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
+        // Inspect the note itself, not what it points to.
         options.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
     }
     #[cfg(unix)]
@@ -417,14 +418,33 @@ fn open_regular_file_with(
     #[cfg(not(unix))]
     let file = options.open(path)?;
     let metadata = file.metadata()?;
+    // A link is not a file here. On Windows that covers every name surrogate, junctions too.
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "note is not a regular file",
+        ));
+    }
     #[cfg(windows)]
-    let is_reparse_point = {
-        use std::os::windows::fs::MetadataExt;
-        metadata.file_attributes() & 0x0000_0400 != 0
-    };
-    #[cfg(not(windows))]
-    let is_reparse_point = false;
-    if !metadata.is_file() || is_reparse_point {
+    let file = open_through_provider(path, file, &metadata)?;
+    Ok(file)
+}
+
+/// Cloud providers and deduplication mark ordinary files as reparse points. Only a normal
+/// open lets them serve the content; the inspecting handle could return stub bytes.
+#[cfg(windows)]
+fn open_through_provider(
+    path: &Path,
+    inspected: File,
+    metadata: &fs::Metadata,
+) -> io::Result<File> {
+    use std::os::windows::fs::MetadataExt;
+    if metadata.file_attributes() & 0x0000_0400 == 0 {
+        return Ok(inspected); // no FILE_ATTRIBUTE_REPARSE_POINT
+    }
+    let file = File::open(path)?;
+    // This open follows links, so refuse a path that became one since it was inspected.
+    if !fs::symlink_metadata(path)?.file_type().is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "note is not a regular file",
@@ -1013,6 +1033,85 @@ mod tests {
             vault.read_note("group/entry.md").is_err(),
             "the read must fail without returning outside bytes"
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_read_refuses_a_parent_replaced_with_a_junction_after_the_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vault");
+        let parent = root.join("group");
+        let outside = dir.path().join("outside");
+        fs::create_dir_all(&parent).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fs::write(parent.join("entry.md"), "inside").unwrap();
+        fs::write(outside.join("entry.md"), "outside bytes").unwrap();
+        let vault = Vault::open(&root).unwrap();
+
+        fs::remove_dir_all(&parent).unwrap();
+        // Unlike a symlink, a junction needs no privilege.
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&parent)
+            .arg(&outside)
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        assert!(vault.read_note("group/entry.md").is_err());
+    }
+
+    /// Stands in for a cloud file: a reparse point that is not a name surrogate. No filter
+    /// owns this tag, so only a normal open reports that nothing can serve it.
+    #[cfg(windows)]
+    #[test]
+    fn windows_read_of_a_non_link_reparse_point_uses_a_normal_open() {
+        use std::ffi::c_void;
+        use std::os::windows::io::AsRawHandle;
+
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn DeviceIoControl(
+                device: *mut c_void,
+                code: u32,
+                input: *const c_void,
+                input_size: u32,
+                output: *mut c_void,
+                output_size: u32,
+                returned: *mut u32,
+                overlapped: *mut c_void,
+            ) -> i32;
+        }
+        const FSCTL_SET_REPARSE_POINT: u32 = 0x0009_00A4;
+        const ERROR_CANT_ACCESS_FILE: i32 = 1920;
+        // REPARSE_GUID_DATA_BUFFER: tag, data length, reserved, GUID, four data bytes.
+        #[repr(C)]
+        struct ReparseData(u32, u16, u16, [u32; 4], [u8; 4]);
+
+        let dir = tempfile::tempdir().unwrap();
+        let note = dir.path().join("entry.md");
+        fs::write(&note, "stub bytes").unwrap();
+        let data = ReparseData(0x0000_0042, 4, 0, [1, 2, 3, 4], [0; 4]);
+        let file = OpenOptions::new().write(true).open(&note).unwrap();
+        let mut returned = 0;
+        let set = unsafe {
+            DeviceIoControl(
+                file.as_raw_handle().cast(),
+                FSCTL_SET_REPARSE_POINT,
+                (&raw const data).cast(),
+                size_of::<ReparseData>() as u32,
+                std::ptr::null_mut(),
+                0,
+                &mut returned,
+                std::ptr::null_mut(),
+            )
+        };
+        assert_ne!(set, 0, "{}", io::Error::last_os_error());
+        drop(file);
+
+        let error = open_regular_file(&note, Some(dir.path())).unwrap_err();
+
+        assert_eq!(error.raw_os_error(), Some(ERROR_CANT_ACCESS_FILE));
     }
 
     #[cfg(any(unix, windows))]
