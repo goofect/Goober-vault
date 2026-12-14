@@ -46,14 +46,23 @@ const result = (rows: QueryRow[], next: string | null = null, total?: number): S
   edges: [],
 });
 
-type ReadyOptions = { next?: string | null; body?: string; caption?: string | null; inline?: boolean; total?: number; info?: string };
-const ready = (kind: SavedViewSpec["kind"], rows: QueryRow[], options: ReadyOptions = {}): ViewBlockResult => ({
+type ReadyOptions = {
+  next?: string | null;
+  body?: string;
+  caption?: string | null;
+  inline?: boolean;
+  total?: number;
+  info?: string;
+  groupBy?: string;
+  groups?: SavedViewResult["groups"];
+};
+const ready = (kind: SavedViewSpec["kind"], rows: QueryRow[], options: ReadyOptions = {}): Extract<ViewBlockResult, { status: "ready" }> => ({
   status: "ready",
   body: options.body ?? "entries\n",
   caption: options.caption === undefined ? "Entries" : options.caption,
   inline: options.inline ?? false,
-  view: spec(kind),
-  result: result(rows, options.next ?? null, options.total),
+  view: { ...spec(kind), group_by: options.groupBy ?? null },
+  result: { ...result(rows, options.next ?? null, options.total), groups: options.groups ?? [] },
   diagnostics: options.info ? [{ severity: "info", code: "view_block_inline_id_ignored", message: options.info }] : [],
 });
 
@@ -126,6 +135,117 @@ describe("view blocks", () => {
     expect(container.querySelector(".saved-view-load-more")).toBeNull();
   });
 
+  it("renders core groups, counts loaded entries, and opens board entries by keyboard and pointer", async () => {
+    const first = row("Alpha/One.md");
+    const second = row("Alpha/Two.md");
+    const load = vi.fn<Load>()
+      .mockResolvedValueOnce(ready("board", [first], {
+        groupBy: "group",
+        groups: [{ value: "Alpha", entity_ids: [first.entity_id] }],
+        next: "Alpha/One.md",
+        total: 2,
+      }))
+      .mockResolvedValueOnce(ready("board", [second], {
+        groupBy: "group",
+        groups: [{ value: "Alpha", entity_ids: [second.entity_id] }],
+        total: 2,
+      }));
+    const board = mount(load);
+    await settle();
+
+    expect(board.container.querySelector(".workspace-board-heading")?.textContent).toContain("group: Alpha");
+    expect(board.container.querySelector(".workspace-board-count")?.textContent).toBe("1+");
+    board.container.querySelector<HTMLDivElement>('[role="listbox"]')?.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    expect(board.opened).toEqual([first.note]);
+
+    board.container.querySelector<HTMLButtonElement>(".saved-view-load-more")?.click();
+    await settle();
+    expect(board.container.querySelector(".workspace-board-count")?.textContent).toBe("2");
+    [...board.container.querySelectorAll<HTMLElement>(".workspace-board-card")]
+      .find((card) => card.querySelector(".workspace-board-entry")?.textContent === "Two")
+      ?.click();
+    expect(board.opened).toEqual([first.note, second.note]);
+  });
+
+  it("renders static board groups read-only and marks the shown count as partial", async () => {
+    const first = row("Alpha/One.md");
+    const second = row("Alpha/Two.md");
+    const board = mount(() => Promise.resolve(ready("board", [first, second], {
+      groupBy: "group",
+      groups: [{ value: "Alpha", entity_ids: [first.entity_id, second.entity_id] }],
+      next: "Alpha/Two.md",
+      total: 5,
+    })), { mode: "static", rowLimit: 1 });
+    await settle();
+
+    expect(board.container.querySelector(".workspace-board-heading")?.textContent).toContain("group: Alpha");
+    expect(board.container.querySelector(".workspace-board-count")?.textContent).toBe("1+");
+    expect(board.container.querySelector(".view-block-more")?.textContent).toBe("4 more entries");
+    expect(board.container.querySelector('[role="listbox"], [role="option"], button')).toBeNull();
+  });
+
+  it("renders Unicode group labels and declared fields as text", async () => {
+    const label = '<img src=x onerror="alert(1)"> Δοκιμή 東京';
+    const boardRow: QueryRow = {
+      ...row("Alpha/Éntry.md"),
+      properties: [{
+        key: "status",
+        value_type: "text",
+        value: label,
+        source: null,
+        source_block_id: null,
+        origin: "frontmatter",
+        axis: null,
+        inheritance_depth: 0,
+        conflicted: false,
+        diagnostics: [],
+      }],
+    };
+    const loaded = ready("board", [boardRow], {
+      groupBy: "status",
+      groups: [{ value: label, entity_ids: [boardRow.entity_id] }],
+    });
+    loaded.result.fields = [{ file: "name" }, "status"];
+    const board = mount(() => Promise.resolve(loaded));
+    await settle();
+
+    const groupLabel = board.container.querySelector<HTMLElement>(".workspace-board-group-label");
+    expect(groupLabel?.textContent).toBe(`status: ${label}`);
+    expect(groupLabel?.querySelector("img")).toBeNull();
+    expect(board.container.querySelector(".workspace-board-field > span:last-child")?.textContent).toBe(label);
+    expect(board.container.querySelector('[role="option"]')?.getAttribute("aria-label")).toContain(label);
+  });
+
+  it("shows the empty state when a board has no groups or entries", async () => {
+    const board = mount(() => Promise.resolve(ready("board", [], { groupBy: "status" })));
+    await settle();
+
+    expect(board.container.querySelector(".workspace-board-status")?.textContent).toBe("No entries.");
+    expect(board.container.querySelector('[role="listbox"]')).toBeNull();
+  });
+
+  it("ignores a failed page request after a newer sort query starts", async () => {
+    let rejectNext!: (reason: Error) => void;
+    const load = vi.fn<Load>()
+      .mockResolvedValueOnce(ready("table", [row("Alpha/One.md")], { next: "next", total: 2 }))
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectNext = reject; }))
+      .mockResolvedValueOnce(ready("table", [row("Alpha/Sorted.md")], { total: 1 }));
+    const table = mount(load, { path: "Racing.md" });
+    await settle();
+
+    table.container.querySelector<HTMLButtonElement>(".saved-view-load-more")?.click();
+    table.container.querySelector<HTMLElement>('[role="columnheader"]')?.click();
+    await settle();
+    expect(table.container.textContent).toContain("Sorted");
+
+    rejectNext(new Error("stale page failure"));
+    await settle();
+    expect(table.container.textContent).toContain("Sorted");
+    expect(table.container.textContent).not.toContain("stale page failure");
+  });
+
   it("sorts a table by a header for the session only, and saves an inline spec with that sort", async () => {
     const load = vi.fn<Load>((_cursor, sort) => Promise.resolve(ready("table", sort?.[0]?.dir === "desc"
       ? [row("Alpha/Two.md"), row("Alpha/One.md")]
@@ -192,9 +312,9 @@ describe("view blocks", () => {
     expect(mismatch.container.textContent).not.toContain("One");
     cleanup?.();
 
-    const board = mount(() => Promise.resolve(ready("board", [row("Alpha/One.md")])));
+    const graph = mount(() => Promise.resolve(ready("graph", [row("Alpha/One.md")])));
     await settle();
-    expect(board.container.textContent).toContain("board view renderer is not available");
+    expect(graph.container.textContent).toContain("graph view renderer is not available");
     cleanup?.();
 
     const failed = mount(() => Promise.reject(new Error("no live document")));

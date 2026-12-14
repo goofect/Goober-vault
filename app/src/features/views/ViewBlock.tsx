@@ -1,19 +1,20 @@
 // A fenced `view` block (6.3, D99). The core reads the block's body (from the open
 // session's live document, or from the saved file) and runs it; this component only draws
-// the rows. Live blocks use the view renderers and are interactive; static blocks (a static
-// mirror, a hover preview) show a capped, read-only list and say how many rows are left.
+// the rows. Live blocks use interactive view renderers; static blocks (a static mirror, a
+// hover preview) show a capped, read-only rendering and say how many rows are left.
 // The Markdown is never changed. A header sort lasts for the session and is never written.
 
 import { createEffect, createSignal, For, Match, on, onCleanup, Show, Switch } from "solid-js";
 import { render } from "solid-js/web";
 import type {
-  QueryRow, SavedViewDocument, SavedViewEdge, SavedViewField, SavedViewSort, SavedViewSpec,
+  QueryRow, SavedViewDocument, SavedViewEdge, SavedViewField, SavedViewResult, SavedViewSort, SavedViewSpec,
   ViewBlockDiagnostic, ViewBlockResult,
 } from "../../host";
 import { errorText } from "../../host";
 import { openNote, state as vault } from "../../state/vault";
 import { QueryList } from "./QueryList";
 import { ruleStyleVariables } from "../rules";
+import { QueryBoard, mergeBoardGroups } from "./QueryBoard";
 import { QueryTable } from "./QueryTable";
 import { QueryTree } from "./QueryTree";
 import { fieldKey, fieldLabel, fieldValue, fileName } from "./viewField";
@@ -27,6 +28,7 @@ type Ready = {
   inline: boolean;
   view: SavedViewSpec;
   rows: QueryRow[];
+  groups: SavedViewResult["groups"];
   edges: SavedViewEdge[];
   total: number | null;
   nextCursor: string | null;
@@ -117,6 +119,7 @@ export function ViewBlock(props: ViewBlockProps) {
       inline: result.inline,
       view: { ...result.view, fields: result.result.fields },
       rows: result.result.page.rows,
+      groups: result.result.groups,
       edges: result.result.edges,
       total: result.result.total ?? null,
       nextCursor: result.result.page.next_cursor,
@@ -134,6 +137,7 @@ export function ViewBlock(props: ViewBlockProps) {
       next = {
         ...next,
         rows: [...next.rows, ...page.rows],
+        groups: mergeBoardGroups(next.groups, page.groups),
         edges: mergeEdges(next.edges, page.edges),
         nextCursor: page.nextCursor,
       };
@@ -169,12 +173,15 @@ export function ViewBlock(props: ViewBlockProps) {
       set({
         ...current,
         rows: [...current.rows, ...next.rows],
+        groups: mergeBoardGroups(current.groups, next.groups),
         edges: mergeEdges(current.edges, next.edges),
         nextCursor: next.nextCursor,
         loadingMore: false,
       });
     } catch (error: unknown) {
-      set({ status: "message", alert: true, text: `More entries could not be loaded: ${errorText(error)}` });
+      if (page === generation) {
+        set({ status: "message", alert: true, text: `More entries could not be loaded: ${errorText(error)}` });
+      }
     }
   }
 
@@ -242,6 +249,15 @@ export function ViewBlock(props: ViewBlockProps) {
                 <Match when={ready().view.kind === "list"}>
                   <QueryList view={ready().view} rows={ready().rows} onOpenEntry={open} />
                 </Match>
+                <Match when={ready().view.kind === "board"}>
+                  <QueryBoard
+                    view={ready().view}
+                    rows={ready().rows}
+                    groups={ready().groups}
+                    partial={ready().nextCursor !== null}
+                    onOpenEntry={open}
+                  />
+                </Match>
                 <Match when={ready().view.kind === "tree" && ready().view.tree ? ready().view.tree : null}>
                   {(tree) => (
                     <QueryTree
@@ -277,35 +293,45 @@ function StaticRows(props: { ready: Ready; rows: QueryRow[]; remaining: number }
   const fields = () => props.ready.view.fields.filter((field) => typeof field === "string" || field.file !== "name");
   return (
     <>
-      <Show when={props.rows.length > 0} fallback={<p class="view-block-message" role="status">No entries.</p>}>
-        <Show
-          when={props.ready.view.kind === "table"}
-          fallback={
-            <ul class="view-block-static-list">
-              <For each={props.rows}>{(row) => <li style={ruleStyleVariables(row.rules, "row")}>{fileName(row.note)}</li>}</For>
-            </ul>
-          }
-        >
-          <table class="view-block-static-table">
-            <thead>
-              <tr>
-                <th scope="col">Name</th>
-                <For each={fields()}>{(field) => <th scope="col">{fieldLabel(field)}</th>}</For>
-              </tr>
-            </thead>
-            <tbody>
-              <For each={props.rows}>
-                {(row) => (
-                  <tr style={ruleStyleVariables(row.rules, "row")}>
-                    <td>{fileName(row.note)}</td>
-                    <For each={fields()}>{(field) => <td>{fieldValue(row, field)}</td>}</For>
-                  </tr>
-                )}
-              </For>
-            </tbody>
-          </table>
+      <Switch fallback={
+        <Show when={props.rows.length > 0} fallback={<p class="view-block-message" role="status">No entries.</p>}>
+          <ul class="view-block-static-list">
+            <For each={props.rows}>{(row) => <li style={ruleStyleVariables(row.rules, "row")}>{fileName(row.note)}</li>}</For>
+          </ul>
         </Show>
-      </Show>
+      }>
+        <Match when={props.ready.view.kind === "board"}>
+          <QueryBoard
+            view={props.ready.view}
+            rows={props.rows}
+            groups={props.ready.groups}
+            partial={props.remaining > 0}
+            readOnly
+          />
+        </Match>
+        <Match when={props.ready.view.kind === "table"}>
+          <Show when={props.rows.length > 0} fallback={<p class="view-block-message" role="status">No entries.</p>}>
+            <table class="view-block-static-table">
+              <thead>
+                <tr>
+                  <th scope="col">Name</th>
+                  <For each={fields()}>{(field) => <th scope="col">{fieldLabel(field)}</th>}</For>
+                </tr>
+              </thead>
+              <tbody>
+                <For each={props.rows}>
+                  {(row) => (
+                    <tr style={ruleStyleVariables(row.rules, "row")}>
+                      <td>{fileName(row.note)}</td>
+                      <For each={fields()}>{(field) => <td>{fieldValue(row, field)}</td>}</For>
+                    </tr>
+                  )}
+                </For>
+              </tbody>
+            </table>
+          </Show>
+        </Match>
+      </Switch>
       <Show when={props.remaining > 0}>
         <p class="view-block-more" role="status">{props.remaining === 1 ? "1 more entry" : `${props.remaining} more entries`}</p>
       </Show>
