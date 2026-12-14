@@ -1,0 +1,7 @@
+{
+  "identifier": "dev.local.notes-app.e2e",
+  "build": {
+    "beforeDevCommand": "npx vite --config spikes/stage-4/vite.config.ts --port 1430",
+    "devUrl": "http://localhost:1430/spikes/e2e/index.html"
+  }
+}
