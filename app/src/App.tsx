@@ -6,6 +6,7 @@ import { lazy, Suspense } from "solid-js";
 import { state } from "./state/vault";
 
 const Workspace = lazy(() => import("./features/workspace/Workspace").then(({ Workspace: component }) => ({ default: component })));
+const ConstructorPicker = lazy(() => import("./features/constructors/ConstructorPicker").then(({ ConstructorPicker: component }) => ({ default: component })));
 
 export function App() {
   return (
@@ -19,6 +20,9 @@ export function App() {
       <StatusBar />
       <ContextMenu />
       <CommandPalette />
+      <Suspense>
+        <ConstructorPicker />
+      </Suspense>
       <LayoutEditor />
     </div>
   );

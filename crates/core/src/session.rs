@@ -4204,6 +4204,14 @@ impl VaultSession {
         crate::metadata::schema_statuses(&self.shared.root, &self.shared.catalog)
     }
 
+    pub fn constructor_selection(
+        &self,
+        schema_hints: &[String],
+    ) -> Result<crate::constructors::ConstructorSelection> {
+        let registry = crate::metadata::SchemaRegistry::load(&self.shared.root)?;
+        Ok(registry.constructor_selection(schema_hints))
+    }
+
     pub fn schema_adopt_active(
         &self,
         schema_id: &str,

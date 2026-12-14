@@ -1,6 +1,7 @@
 //! Thin Tauri Host API over the window-independent notes-core.
 
 pub mod bindings;
+mod constructors;
 mod drafts;
 mod property_links {
     use tauri::State;
@@ -2154,6 +2155,7 @@ pub fn run(started: Instant) {
             block_move_resume,
             block_move_finish,
             block_move_dismiss,
+            constructors::constructor_selection,
             schema_status,
             schema_adopt_active,
             schema_keep_working,
