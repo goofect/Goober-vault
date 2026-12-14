@@ -10,6 +10,9 @@ node tools/lanes/run.mjs                       # all lanes until the queues or c
 node tools/lanes/run.mjs --dry-run             # print what each lane would do
 node tools/lanes/run.mjs --status              # where each lane stands and the last log lines
 node tools/lanes/run.mjs --stop B              # stop lane B after killing its agent; --resume B restarts it
+node tools/lanes/run.mjs --restart B           # new agent for lane B only, keeping its work
+node tools/lanes/run.mjs --fix B "..."         # new agent for lane B only, told to make this change
+node tools/lanes/run.mjs --reset B             # start lane B's slice over; the old work goes to a backup/ branch
 node tools/lanes/run.mjs --decide "D108"       # record a decision and release slices waiting on it
 node tools/lanes/run.mjs --revert 12           # open a pull request that reverts merged PR 12
 ```
@@ -23,6 +26,8 @@ With `"check": true` in `council`, the full check runs before each review round.
 An agent that sends no output for `stallMinutes` is stopped; its work stays in the worktree for the next try. Every agent run appends a line to `../gv-lanes/_logs/trace.jsonl` (lane, role, minutes, cost, exit code, verdict); `node tools/lanes/run.mjs --trace` sums it per role.
 
 A queue item `{ "slice": "...", "after": "FIX-D131a" }` starts only once a slice whose name starts with that text is done, or a commit on main starts with it. Builders see the last `recentCommits` (default 12) commit subjects on main. Local checks run with `--changed origin/main`: only the Rust or UI half the slice's own files can affect (docs and harness files need neither; an unknown place runs both). GitHub still runs everything. While a pull request waits, a move on main that touches none of the slice's files is merged in and pushed without a local check; the required GitHub check gates the merge. Before each review round the harness lists existing tests that the change removes or renames, and the reviewers must justify or reject each.
+
+`--restart`, `--fix` and `--reset` act on one lane while the others keep running: the harness stops that lane's agent within seconds, applies the command and starts the lane again. They also wake a lane that is waiting on you, was stopped, or finished its queue and has new items. A full check already running finishes first. `--reset` closes the slice's open pull request and never deletes work.
 
 A slice's commits survive a failed check, a rejection, a timeout or a harness restart: the next run carries on from them, and an open pull request is picked up where it was. Only a merge conflict, or a `_retry` note without `fix:`, starts the slice over from main.
 
