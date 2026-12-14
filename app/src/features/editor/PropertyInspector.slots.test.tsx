@@ -364,7 +364,7 @@ describe("PropertyInspector empty slots", () => {
     expect(root.textContent).not.toContain("Charlie");
   });
 
-  it("keeps filled link picker labels in their existing full-path format", async () => {
+  it("uses collision labels for alias suggestions in the filled link picker", async () => {
     host.propertyInspector.mockResolvedValue({
       ...snapshot,
       fields: [ownerLinkField()],
@@ -376,7 +376,7 @@ describe("PropertyInspector empty slots", () => {
       }],
     });
     host.linkSuggestForNote.mockResolvedValue([
-      { path: "topic/Alpha.md", title: "Alpha", alias: "Alpha alias" },
+      { path: "topic/Alpha.md", title: "Alpha", alias: "Alpha alias", label: "Alpha — group: local" },
       { path: "topic/Bravo.md", title: "Bravo", alias: null },
     ]);
     await mount();
@@ -387,7 +387,7 @@ describe("PropertyInspector empty slots", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(renderedLabels([...root.querySelectorAll<HTMLButtonElement>('[role="option"]')])).toEqual([
-      ["Alpha alias", "topic/Alpha.md"],
+      ["Alpha — group: local", "topic/Alpha.md"],
       ["Bravo", "topic/Bravo.md"],
     ]);
   });

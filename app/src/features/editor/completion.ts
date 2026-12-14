@@ -7,7 +7,12 @@ import { ChangeSet, type Extension } from "@codemirror/state";
 import { getTooltip, showTooltip, ViewPlugin, type Rect } from "@codemirror/view";
 
 export interface Suggestions {
-  notes(query: string): Promise<{ path: string; title: string; alias: string | null }[]>;
+  notes(query: string, field?: string, currentNote?: string): Promise<{
+    path: string;
+    title: string;
+    alias: string | null;
+    label?: string | null;
+  }[]>;
   /** Headings and blocks of the note a link names, or null if it names none. */
   anchors(note: string): Promise<{
     path?: string;
@@ -137,6 +142,29 @@ function linkName(path: string, title: string, sameTitle: number): string {
   return sameTitle > 1 ? path.replace(/\.md$/i, "") : title;
 }
 
+/** The property whose value contains this unfinished link, if the line is a property value. */
+function linkField(context: CompletionContext, from: number): string | undefined {
+  const line = context.state.doc.lineAt(from);
+  const before = line.text.slice(0, from - line.from);
+  const inline = /(?:^|\s)([^:\s]+)\s*::\s*[\s\S]*$/.exec(before);
+  if (inline) return inline[1];
+
+  const doc = context.state.doc;
+  if (doc.line(1).text.trim() !== "---" || /^\s*#/.test(line.text)) return undefined;
+  for (let number = 2; number <= line.number; number++) {
+    if (["---", "..."].includes(doc.line(number).text.trim())) return undefined;
+  }
+  if (/^\s+\S[^:]*:\s*/.test(line.text)) return undefined;
+
+  for (let number = line.number; number >= 2; number--) {
+    const text = doc.line(number).text;
+    const property = /^(?:"([^"]+)"|'([^']+)'|([^:#\s][^:]*?))\s*:\s*/.exec(text);
+    if (property) return (property[1] ?? property[2] ?? property[3]).trim();
+    if (text.trim() && !/^\s/.test(text)) return undefined;
+  }
+  return undefined;
+}
+
 /** Completes the target and, if the link is not closed yet, closes it. */
 function closing(context: CompletionContext, to: number): string {
   return context.state.sliceDoc(to, to + 2) === "]]" ? "" : "]]";
@@ -166,7 +194,7 @@ export function linkSource(s: Suggestions) {
     const hash = inner.indexOf("#");
 
     if (hash < 0) {
-      const found = await s.notes(inner);
+      const found = await s.notes(inner, linkField(context, from));
       if (context.aborted) return null;
       const counts = new Map<string, number>();
       for (const n of found) counts.set(n.title.toLowerCase(), (counts.get(n.title.toLowerCase()) ?? 0) + 1);
@@ -174,8 +202,10 @@ export function linkSource(s: Suggestions) {
         const name = linkName(n.path, n.title, counts.get(n.title.toLowerCase()) ?? 1);
         const text = n.alias ? `${name}|${n.alias}` : name;
         return {
-          label: n.alias ?? n.title,
-          detail: n.alias ? n.title : n.path.includes("/") ? n.path.slice(0, n.path.lastIndexOf("/")) : undefined,
+          label: n.alias && n.label ? n.label : n.alias ?? n.title,
+          detail: n.alias
+            ? n.label ? n.path : n.title
+            : n.path.includes("/") ? n.path.slice(0, n.path.lastIndexOf("/")) : undefined,
           apply: (view, _c, f, t) => {
             const insert = text + closing(context, t);
             view.dispatch({ changes: { from: f, to: t, insert }, selection: { anchor: f + insert.length } });

@@ -31,6 +31,51 @@ describe("suggestions", () => {
     ]);
   });
 
+  it("uses the active link field for ranking and leaves prose unranked", async () => {
+    const calls: [string, string | undefined][] = [];
+    const source: Suggestions = {
+      ...index,
+      notes: async (query, field?) => {
+        calls.push([query, field]);
+        return [];
+      },
+    };
+
+    await linkSource(source)(at("---\nowner: \"[[Al"));
+    expect(calls).toEqual([["Al", "owner"]]);
+
+    calls.length = 0;
+    await linkSource(source)(at("owner:: [[Al"));
+    expect(calls).toEqual([["Al", "owner"]]);
+
+    calls.length = 0;
+    await linkSource(source)(at("A paragraph [[Al"));
+    expect(calls).toEqual([["Al", undefined]]);
+  });
+
+  it("uses a collision label while keeping alias insertion intact", async () => {
+    const candidate = {
+      path: "topic/Alpha.md",
+      title: "Alpha",
+      alias: "Shared name",
+      label: "Alpha — group: local",
+    };
+    const context = at("[[Shared");
+    const result = (await linkSource({ ...index, notes: async () => [candidate] })(context))!;
+
+    expect(result.options[0]?.label).toBe("Alpha — group: local");
+    const fakeView = {
+      state: context.state,
+      dispatch(spec: Parameters<EditorState["update"]>[0]) {
+        fakeView.state = fakeView.state.update(spec).state;
+      },
+    };
+    const view = fakeView as unknown as EditorView;
+    const apply = result.options[0]!.apply as (view: EditorView, completion: never, from: number, to: number) => void;
+    apply(view, undefined as never, result.from, context.pos);
+    expect(view.state.doc.toString()).toBe("[[Alpha|Shared name]]");
+  });
+
   it("offers headings after #, block IDs after #^", async () => {
     const h = (await linkSource(index)(at("[[Fixture#se")))!;
     expect(h.options.map((o) => o.apply)).toEqual(["Section]]"]);
