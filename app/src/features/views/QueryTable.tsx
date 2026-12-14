@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtual";
 import type { QueryRow, SavedViewField, SavedViewSort, SavedViewSpec } from "../../host";
-import { ruleStyleVariables } from "../rules";
+import { ruleStyleTags, ruleStyleVariables } from "../rules";
 import { onAppearanceChange } from "../../state/appearance";
 import { fieldKey, fieldLabel, fieldValue, fileName } from "./viewField";
 
@@ -248,6 +248,7 @@ export function QueryTable(props: {
                     class="query-table-row"
                     role="row"
                     aria-rowindex={item.index + 2}
+                    data-style={ruleStyleTags(row().rules, "row")}
                     style={{
                       transform: `translateY(${item.start}px)`,
                       "grid-template-columns": columnTemplate(),

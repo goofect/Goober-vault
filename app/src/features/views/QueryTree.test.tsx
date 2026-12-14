@@ -78,6 +78,17 @@ describe("QueryTree", () => {
     expect(nodes[0].getAttribute("aria-expanded")).toBe("true");
   });
 
+  it("emits note style tags on the tree item root", async () => {
+    const styled: QueryRow = {
+      ...row("entry.md"),
+      rules: { styles: [{ target: "note", set: { style_tag: ["tree-note"] } }], diagnostics: [] },
+    };
+    dispose = render(() => <QueryTree view={view} rows={[styled]} edges={[]} focusedNote="entry.md" />, root);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(root.querySelector<HTMLElement>("[role='treeitem']")?.getAttribute("data-style")).toBe("tree-note");
+  });
+
   it("follows incoming edges and navigates and collapses with the keyboard", async () => {
     const incomingView = { ...view, tree: { ...view.tree, dir: "incoming" } };
     const rows = [row("entry.md"), row("item.md"), row("group.md")];

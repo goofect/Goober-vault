@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtual";
 import type { QueryRow, SavedViewField, SavedViewGroup, SavedViewSpec } from "../../host";
-import { ruleStyleVariables } from "../rules";
+import { ruleStyleTags, ruleStyleVariables } from "../rules";
 import { fieldKey, fieldLabel, fieldValue, fileName } from "./viewField";
 
 type BoardView = Pick<SavedViewSpec, "name" | "fields" | "group_by" | "column_field">;
@@ -176,7 +176,8 @@ function BoardColumn(props: {
                   aria-selected={props.readOnly ? undefined : focusedEntityId() === row().entity_id}
                   aria-label={boardAccessibleName(row(), props.fields)}
                   title={row().note}
-                  style={{ transform: `translateY(${item.start}px)`, ...ruleStyleVariables(row().rules, "row") }}
+                  data-style={ruleStyleTags(row().rules, "card")}
+                  style={{ transform: `translateY(${item.start}px)`, ...ruleStyleVariables(row().rules, "card") }}
                   onClick={props.readOnly ? undefined : () => {
                     setFocusedEntityId(row().entity_id);
                     scroller.focus();

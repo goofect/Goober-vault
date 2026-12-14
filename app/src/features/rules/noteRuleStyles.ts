@@ -1,8 +1,8 @@
 // Follows one note's block styles through live query deltas. Each update is mapped to the
-// block's current lines before CodeMirror receives the fixed custom properties.
+// block's current lines before CodeMirror receives fixed custom properties and style tags.
 
 import type { FormulaDiagnostic, NoteBlocks, QueryDelta, QueryRequest, QueryRow, QuerySubscription } from "../../host";
-import { ruleStyleVariables } from "./styleTokens";
+import { ruleStyleTags, ruleStyleVariables } from "./styleTokens";
 import type { LineStyles } from "./lineStyles";
 import { captureQueryDeltas, onQueryDelta } from "./queryDeltas";
 
@@ -49,8 +49,12 @@ export function followNoteRuleStyles(options: FollowOptions): () => void {
     options.onDiagnostics?.([...diagnostics.values()]);
 
     const styled = currentRows
-      .map((row) => ({ row, variables: ruleStyleVariables(row.rules, "block") }))
-      .filter(({ variables }) => Object.keys(variables).length > 0);
+      .map((row) => ({
+        row,
+        variables: ruleStyleVariables(row.rules, "block"),
+        styleTags: ruleStyleTags(row.rules, "block"),
+      }))
+      .filter(({ variables, styleTags }) => Object.keys(variables).length > 0 || Boolean(styleTags));
     if (!styled.length) {
       options.apply([]);
       return;
@@ -65,11 +69,16 @@ export function followNoteRuleStyles(options: FollowOptions): () => void {
     if (stopped || mine !== generation) return;
     const lines = new Map(listing.blocks.map((block) => [block.block.block_id, block]));
     const entries: LineStyles[] = [];
-    for (const { row, variables } of styled) {
+    for (const { row, variables, styleTags } of styled) {
       const block = row.block_id ? lines.get(row.block_id) : undefined;
       if (!block) continue;
       const end = options.blockEnd?.(block.line, block.kind) ?? block.line;
-      entries.push({ from: block.line, to: Math.max(block.line, end), variables });
+      entries.push({
+        from: block.line,
+        to: Math.max(block.line, end),
+        variables,
+        ...(styleTags ? { styleTags } : {}),
+      });
     }
     entries.sort((a, b) => a.from - b.from);
     options.apply(entries);
