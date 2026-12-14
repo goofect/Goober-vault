@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
 import { createSignal } from "solid-js";
-import type { GraphCanvas, SavedViewDocument, SavedViewEdge, SavedViewResult } from "../../host";
+import type { GraphCanvas, QueryRow, SavedViewDocument, SavedViewEdge, SavedViewResult } from "../../host";
 import { handleVaultEvent, setState, state } from "../../state/vault";
 
 const hostMock = vi.hoisted(() => ({
@@ -198,6 +198,103 @@ afterEach(() => {
 });
 
 describe("CanvasPanel", () => {
+  it("applies node rules from every saved-view page to the matching canonical note card", async () => {
+    const resultPage = (rows: QueryRow[], next_cursor: string | null): SavedViewResult => ({
+      view_id: "spatial",
+      fields: [],
+      default_fields: [],
+      available_fields: [],
+      total: 3,
+      page: { rows, next_cursor },
+      groups: [],
+      edges: [],
+    });
+    const cardRule: QueryRow = {
+      entity_id: "Bravo.md",
+      note: "Bravo.md",
+      modified: null,
+      block_id: null,
+      kind: null,
+      properties: [],
+      formulas: {},
+      rules: {
+        styles: [{ target: "card", set: { surface: "rgb(0, 200, 0)" } }],
+        diagnostics: [],
+      },
+    };
+    const nodeRule: QueryRow = {
+      entity_id: "Moved/Alpha.md",
+      note: "Moved/Alpha.md",
+      modified: null,
+      block_id: null,
+      kind: null,
+      properties: [],
+      formulas: {},
+      rules: {
+        styles: [{
+          target: "node",
+          set: {
+            surface: "rgb(240, 240, 240)",
+            ink: "rgb(10, 10, 10)",
+            border: "rgb(200, 0, 0)",
+            opacity: 0.5,
+            strikethrough: true,
+            badge_text: "P1",
+            badge_icon: '"★"',
+          },
+        }],
+        diagnostics: [],
+      },
+    };
+    const blockNodeRule: QueryRow = {
+      entity_id: "block-canonical",
+      note: "Moved/Alpha.md",
+      modified: null,
+      block_id: "block-canonical",
+      kind: null,
+      properties: [],
+      formulas: {},
+      rules: {
+        styles: [{ target: "node", set: { surface: "rgb(0, 0, 200)", badge_text: "Block" } }],
+        diagnostics: [],
+      },
+    };
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("styled", 0, { file: "Old/Alpha.md", canonical_id: "note-styled" }),
+      node("plain", 200, { file: "Bravo.md", canonical_id: "note-plain" }),
+      node("block-styled", 300, { file: "Old/Alpha.md", subpath: "#^block-canonical", canonical_id: "block-canonical" }),
+    ]));
+    hostMock.embedLoad.mockImplementation(() => new Promise(() => {}));
+    hostMock.noteIdentityPath.mockImplementation(async (id: string) => id === "note-styled" ? "Moved/Alpha.md" : "Bravo.md");
+    hostMock.blockIdentityPath.mockResolvedValue("Moved/Alpha.md");
+    hostMock.savedViewRun.mockImplementation(async (request: { cursor: string | null }) => request.cursor
+      ? resultPage([nodeRule, blockNodeRule], null)
+      : resultPage([cardRule], "Bravo.md"));
+    mount();
+
+    await vi.waitFor(() => expect(hostMock.savedViewRun).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(root.querySelector<HTMLElement>('[data-canvas-node-id="styled"]')?.style.backgroundColor)
+      .toBe("rgb(240, 240, 240)"));
+    const styled = root.querySelector<HTMLElement>('[data-canvas-node-id="styled"]')!;
+    const plain = root.querySelector<HTMLElement>('[data-canvas-node-id="plain"]')!;
+    const blockStyled = root.querySelector<HTMLElement>('[data-canvas-node-id="block-styled"]')!;
+
+    expect(styled.style.borderColor).toBe("rgb(200, 0, 0)");
+    expect(styled.style.borderWidth).toBe("1px");
+    expect(styled.style.opacity).toBe("0.5");
+    expect(styled.querySelector(".spatial-canvas-card-label")?.getAttribute("style")).toContain("line-through");
+    expect(styled.querySelector(".spatial-canvas-card-rule-badge")?.textContent).toBe("P1");
+    expect(styled.querySelector(".spatial-canvas-card-rule-icon")?.getAttribute("style"))
+      .toContain("--canvas-rule-badge-icon");
+    expect(blockStyled.style.backgroundColor).toBe("rgb(0, 0, 200)");
+    expect(blockStyled.querySelector(".spatial-canvas-card-rule-badge")?.textContent).toBe("Block");
+    expect(plain.style.backgroundColor).toBe("");
+    expect(plain.querySelector(".spatial-canvas-card-rule-badge")).toBeNull();
+    expect(hostMock.savedViewRun).toHaveBeenCalledTimes(2);
+    expect(hostMock.noteIdentityPath).toHaveBeenCalledWith("note-styled");
+    expect(hostMock.blockIdentityPath).toHaveBeenCalledWith("block-canonical");
+  });
+
   it("keeps declared edges and a DOM minimap when canvas rendering is unavailable", async () => {
     const edge: SavedViewEdge = {
       predicate: "declared relation",
