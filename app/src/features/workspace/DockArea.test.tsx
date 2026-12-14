@@ -348,6 +348,56 @@ describe("D86 dock area", () => {
     expect(onFoldChange).toHaveBeenCalledWith("dock-left", true);
   });
 
+  it("unfolds a dock through a workspace transition from a pointer action", () => {
+    const { onFoldChange } = mount(true);
+    let transitionUpdate: (() => void) | undefined;
+    const startViewTransition = vi.fn((update: () => void) => {
+      transitionUpdate = update;
+      return {};
+    });
+    vi.stubGlobal("CSS", { supports: vi.fn().mockReturnValue(true) });
+    detachTransitionRoot = attachWorkspaceTransitionRoot({ startViewTransition } as unknown as HTMLElement);
+
+    root.querySelector<HTMLButtonElement>(".workspace-dock-fold")!.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, detail: 1 }),
+    );
+
+    expect(startViewTransition).toHaveBeenCalledOnce();
+    expect(onFoldChange).not.toHaveBeenCalled();
+    transitionUpdate!();
+    expect(onFoldChange).toHaveBeenCalledWith("dock-left", false);
+  });
+
+  it("unfolds a dock immediately for a pointer action when reduced motion is requested", () => {
+    const { onFoldChange } = mount(true);
+    const startViewTransition = vi.fn();
+    vi.stubGlobal("CSS", { supports: vi.fn().mockReturnValue(true) });
+    vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({ matches: true }));
+    detachTransitionRoot = attachWorkspaceTransitionRoot({ startViewTransition } as unknown as HTMLElement);
+
+    root.querySelector<HTMLButtonElement>(".workspace-dock-fold")!.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, detail: 1 }),
+    );
+
+    expect(startViewTransition).not.toHaveBeenCalled();
+    expect(onFoldChange).toHaveBeenCalledWith("dock-left", false);
+  });
+
+  it("folds a dock immediately for a pointer action when reduced motion is requested", () => {
+    const { onFoldChange } = mount(false);
+    const startViewTransition = vi.fn();
+    vi.stubGlobal("CSS", { supports: vi.fn().mockReturnValue(true) });
+    vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({ matches: true }));
+    detachTransitionRoot = attachWorkspaceTransitionRoot({ startViewTransition } as unknown as HTMLElement);
+
+    root.querySelector<HTMLButtonElement>(".workspace-dock-fold")!.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, detail: 1 }),
+    );
+
+    expect(startViewTransition).not.toHaveBeenCalled();
+    expect(onFoldChange).toHaveBeenCalledWith("dock-left", true);
+  });
+
   it("folds a dock immediately when activated from the keyboard", () => {
     const { onFoldChange } = mount(false);
     const startViewTransition = vi.fn();
