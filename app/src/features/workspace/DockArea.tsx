@@ -4,6 +4,7 @@ import { host, type LayoutDock, type LayoutNode, type LayoutPanelEntry } from ".
 import { state } from "../../state/vault";
 import { acceptsPanelDrop, createPanelGroupDragGhost, draggedPanelId } from "./workspaceDnd";
 import { runWorkspaceTransition, skipWorkspaceTransition } from "./workspaceTransition";
+import { frameTask } from "./frameTask";
 import { installSplitKeyboardResize } from "./splitKeyboardResize";
 import { FileIcon, FilesIcon, FolderIcon, FolderOpenIcon, ImageIcon, NewFolderIcon, NewNoteIcon, NoteIcon, SearchIcon, TagIcon, TrashIcon } from "../icons";
 
@@ -175,12 +176,24 @@ export function DockArea(props: DockAreaProps) {
       hostElement,
       () => props.onChanged(props.dock.id, dock, "resize"),
     );
+    let laidOutWidth = -1;
+    let laidOutHeight = -1;
     const resize = () => {
-      if (hostElement.clientWidth > 0 && hostElement.clientHeight > 0) {
-        dock.layout(hostElement.clientWidth, hostElement.clientHeight);
+      const width = hostElement.clientWidth;
+      const height = hostElement.clientHeight;
+      if (width <= 0 || height <= 0) {
+        laidOutWidth = -1;
+        laidOutHeight = -1;
+        return;
       }
+      if (width === laidOutWidth && height === laidOutHeight) return;
+      laidOutWidth = width;
+      laidOutHeight = height;
+      dock.layout(width, height);
     };
-    const observer = new ResizeObserver(resize);
+    // Scheduled, not run in the callback: laying out the dock resizes what the observer watches.
+    const resizeFrame = frameTask(resize);
+    const observer = new ResizeObserver(resizeFrame.schedule);
     observer.observe(hostElement);
     const moveListener = dock.onDidMovePanel(({ panel, to }) => props.onChanged(props.dock.id, dock, "move", {
       id: panel.id,
@@ -253,6 +266,7 @@ export function DockArea(props: DockAreaProps) {
     onCleanup(() => {
       detachSplitKeyboardResize();
       observer.disconnect();
+      resizeFrame.cancel();
       moveListener.dispose();
       layoutListener.dispose();
       activeListener.dispose();
