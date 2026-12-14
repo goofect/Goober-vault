@@ -284,7 +284,9 @@ describe("CanvasPanel", () => {
 
     await vi.waitFor(() => expect(root.querySelector(".spatial-canvas-world")?.getAttribute("data-edge-renderer")).toBe("canvas2d"));
     await vi.waitFor(() => expect(context.fillText).toHaveBeenCalledWith("declared relation", expect.any(Number), expect.any(Number)));
-    expect(root.querySelector(".spatial-canvas-minimap")?.hasAttribute("hidden")).toBe(true);
+    const minimap = root.querySelector<HTMLElement>(".spatial-canvas-minimap")!;
+    expect(minimap.hidden).toBe(true);
+    expect(getComputedStyle(minimap).display).toBe("none");
   });
 
   it("fits the minimap inside a short viewport", async () => {
@@ -358,6 +360,119 @@ describe("CanvasPanel", () => {
     expect(queue.writeBuffer).toHaveBeenCalledTimes(2);
     expect(queue.submit).toHaveBeenCalledTimes(2);
     expect(root.querySelector('[data-canvas-edge-predicate="declared relation"]')).not.toBeNull();
+  });
+
+  it("keeps Canvas2D selected when device loss races WebGPU setup", async () => {
+    const context2d = {
+      clearRect: vi.fn(),
+      setTransform: vi.fn(),
+      setLineDash: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
+      strokeText: vi.fn(),
+      fillText: vi.fn(),
+      fillRect: vi.fn(),
+      strokeRect: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
+    const device = {
+      queue: { writeBuffer: vi.fn(), submit: vi.fn() },
+      lost: Promise.resolve({ reason: "destroyed" }),
+      createShaderModule: vi.fn(() => ({})),
+      createRenderPipeline: vi.fn(() => ({})),
+      createBuffer: vi.fn(() => ({ destroy: vi.fn() })),
+      createCommandEncoder: vi.fn(() => ({ beginRenderPass: vi.fn(() => ({
+        setPipeline: vi.fn(),
+        setVertexBuffer: vi.fn(),
+        draw: vi.fn(),
+        end: vi.fn(),
+      })), finish: () => ({}) })),
+      destroy: vi.fn(),
+    };
+    const gpuContext = {
+      configure: vi.fn(),
+      getCurrentTexture: () => ({ createView: () => ({}) }),
+    };
+    vi.stubGlobal("navigator", {
+      gpu: {
+        requestAdapter: vi.fn().mockResolvedValue({ requestDevice: async () => device }),
+        getPreferredCanvasFormat: () => "bgra8unorm",
+      },
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(((kind: string) => {
+      if (kind === "2d") return context2d;
+      return kind === "webgpu" ? gpuContext : null;
+    }) as HTMLCanvasElement["getContext"]);
+    vi.spyOn(window, "getComputedStyle").mockImplementation(() => ({
+      color: "rgb(10, 20, 30)",
+      font: "12px system-ui",
+    }) as CSSStyleDeclaration);
+    mount();
+
+    await vi.waitFor(() => expect(device.destroy).toHaveBeenCalledOnce());
+    expect(root.querySelector(".spatial-canvas-world")?.getAttribute("data-edge-renderer")).toBe("canvas2d");
+  });
+
+  it("releases a WebGPU device that resolves after the canvas unmounts", async () => {
+    const context2d = {
+      clearRect: vi.fn(),
+      setTransform: vi.fn(),
+      setLineDash: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
+      strokeText: vi.fn(),
+      fillText: vi.fn(),
+      fillRect: vi.fn(),
+      strokeRect: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
+    const pass = {
+      setPipeline: vi.fn(),
+      setVertexBuffer: vi.fn(),
+      draw: vi.fn(),
+      end: vi.fn(),
+    };
+    const device = {
+      queue: { writeBuffer: vi.fn(), submit: vi.fn() },
+      lost: new Promise<never>(() => {}),
+      createShaderModule: vi.fn(() => ({})),
+      createRenderPipeline: vi.fn(() => ({})),
+      createBuffer: vi.fn(() => ({ destroy: vi.fn() })),
+      createCommandEncoder: vi.fn(() => ({ beginRenderPass: () => pass, finish: () => ({}) })),
+      destroy: vi.fn(),
+    };
+    let resolveDevice!: (value: typeof device) => void;
+    const pendingDevice = new Promise<typeof device>((resolve) => { resolveDevice = resolve; });
+    const requestDevice = vi.fn(() => pendingDevice);
+    const gpuContext = {
+      configure: vi.fn(),
+      getCurrentTexture: () => ({ createView: () => ({}) }),
+    };
+    vi.stubGlobal("navigator", {
+      gpu: {
+        requestAdapter: vi.fn().mockResolvedValue({ requestDevice }),
+        getPreferredCanvasFormat: () => "bgra8unorm",
+      },
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(((kind: string) => {
+      if (kind === "2d") return context2d;
+      return kind === "webgpu" ? gpuContext : null;
+    }) as HTMLCanvasElement["getContext"]);
+    vi.spyOn(window, "getComputedStyle").mockImplementation(() => ({
+      color: "rgb(10, 20, 30)",
+      font: "12px system-ui",
+    }) as CSSStyleDeclaration);
+    mount();
+
+    await vi.waitFor(() => expect(requestDevice).toHaveBeenCalledOnce());
+    const unmount = dispose;
+    dispose = undefined;
+    unmount?.();
+    resolveDevice(device);
+
+    await vi.waitFor(() => expect(device.destroy).toHaveBeenCalledOnce());
   });
 
   it("falls back to SVG when a Canvas2D draw fails", async () => {

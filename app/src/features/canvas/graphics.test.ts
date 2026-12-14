@@ -153,6 +153,42 @@ describe("canvas graphics", () => {
     expect(buildGpuLineVertices([], 0, 80)).toHaveLength(0);
   });
 
+  it("keeps Unicode predicate labels intact and clears empty edge input", () => {
+    const positioned = edge("relación — 🧭", 10, 20, 90, 60);
+    const clearRect = vi.fn();
+    const stroke = vi.fn();
+    const fillText = vi.fn();
+    const context = {
+      clearRect,
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke,
+      strokeText: vi.fn(),
+      fillText,
+    } as unknown as CanvasRenderingContext2D;
+    const style: CanvasDrawStyle = {
+      edgeColor: "rgb(10, 20, 30)",
+      labelColor: "rgb(40, 50, 60)",
+      surfaceColor: "rgb(255, 255, 255)",
+      labelFont: "12px system-ui",
+      lineWidth: 1,
+      arrowLength: 6,
+      arrowWidth: 3,
+    };
+
+    drawCanvasEdges(context, [positioned], { left: 0, top: 0, width: 100, height: 80 }, style);
+    expect(fillText).toHaveBeenCalledWith("relación — 🧭", 50, 36);
+
+    clearRect.mockClear();
+    stroke.mockClear();
+    fillText.mockClear();
+    drawCanvasEdges(context, [], { left: 0, top: 0, width: 100, height: 80 }, style);
+    expect(clearRect).toHaveBeenCalledWith(0, 0, 100, 80);
+    expect(stroke).not.toHaveBeenCalled();
+    expect(fillText).not.toHaveBeenCalled();
+  });
+
   it("keeps minimap nodes translucent in premultiplied WebGPU output", () => {
     const bounds: CanvasWorldBounds = { left: 0, top: 0, width: 40, height: 30 };
     const layout = canvasMiniMapLayout([node("Alpha", 0, 0)], bounds, {
@@ -227,10 +263,13 @@ describe("canvas graphics", () => {
       { x1: 0, y1: 10, x2: 20, y2: 20, color: "rgb(10, 20, 30)" },
       { x1: 0, y1: 20, x2: 20, y2: 30, color: "rgb(10, 20, 30)" },
     ]);
+    renderers!.renderers[0]!.draw([]);
     expect(context.configure).toHaveBeenCalledWith({ device, format: "bgra8unorm", alphaMode: "premultiplied" });
     expect(createBuffer).toHaveBeenCalledTimes(2);
     expect(createBuffer.mock.results[0]!.value.destroy).toHaveBeenCalledOnce();
     expect(device.queue.writeBuffer).toHaveBeenCalledTimes(2);
+    expect(device.queue.submit).toHaveBeenCalledTimes(3);
+    expect(pass.draw).toHaveBeenCalledTimes(2);
     expect(pass.draw).toHaveBeenCalledWith(2);
     renderers!.destroy();
     expect(createBuffer.mock.results[1]!.value.destroy).toHaveBeenCalledOnce();

@@ -90,6 +90,10 @@
     cursor: pointer;
   }
 
+  .spatial-canvas-minimap[hidden] {
+    display: none;
+  }
+
   .spatial-canvas-minimap:focus-visible {
     outline: var(--focus-ring);
     outline-offset: var(--border-width);

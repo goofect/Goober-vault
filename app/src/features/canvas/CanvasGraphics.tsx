@@ -39,6 +39,7 @@ export function CanvasGraphics(props: {
   let surfaceColorSwatch!: HTMLSpanElement;
   let viewportColorSwatch!: HTMLSpanElement;
   let gpuRenderers: WebGpuLineRenderers | null = null;
+  let gpuDeviceLost = false;
   let disposed = false;
 
   const [mode, setMode] = createSignal<CanvasRendererMode>("dom");
@@ -74,12 +75,13 @@ export function CanvasGraphics(props: {
     setMode("canvas2d");
     void createWebGpuLineRenderers([gpuEdgeCanvas, gpuMinimapCanvas], undefined, () => {
       if (disposed) return;
+      gpuDeviceLost = true;
       gpuRenderers?.destroy();
       gpuRenderers = null;
       setMode("canvas2d");
     }).then((renderers) => {
       if (!renderers) return;
-      if (disposed) {
+      if (disposed || gpuDeviceLost) {
         renderers.destroy();
         return;
       }
