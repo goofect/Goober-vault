@@ -1,0 +1,6 @@
+{
+  "build": {
+    "beforeDevCommand": "npx vite --config spikes/stage-4/vite.config.ts",
+    "devUrl": "http://localhost:1420/spikes/editor-styling/index.html"
+  }
+}
