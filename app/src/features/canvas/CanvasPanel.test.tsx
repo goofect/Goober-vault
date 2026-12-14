@@ -2,20 +2,26 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
 import { createSignal } from "solid-js";
-import type { GraphCanvas, SavedViewDocument } from "../../host";
+import type { GraphCanvas, SavedViewDocument, SavedViewEdge, SavedViewResult } from "../../host";
 import { handleVaultEvent, setState, state } from "../../state/vault";
 
 const hostMock = vi.hoisted(() => ({
   savedViewRead: vi.fn(),
+  savedViewRun: vi.fn(),
+  savedViewWriteBack: vi.fn(),
+  noteRead: vi.fn(),
+  askYesNo: vi.fn(),
   vaultSnapshot: vi.fn(),
   noteIdentityPath: vi.fn(),
   blockIdentityPath: vi.fn(),
   embedLoad: vi.fn(),
 }));
 const mirrorMock = vi.hoisted(() => ({ mountLiveMirror: vi.fn() }));
+const editorRegistryMock = vi.hoisted(() => ({ editorSessionFor: vi.fn() }));
 
 vi.mock("../../host", () => ({ host: hostMock, errorText: (error: unknown) => String(error) }));
 vi.mock("../editor/mirror", () => mirrorMock);
+vi.mock("../editor/registry", () => editorRegistryMock);
 
 import { CanvasPanel } from "./CanvasPanel";
 
@@ -39,6 +45,7 @@ function node(id: string, x: number, fields: Record<string, unknown> = {}) {
 function documentWith(
   nodes: ReturnType<typeof node>[],
   positions: NonNullable<GraphCanvas["positions"]> = {},
+  options: { edgePredicates?: string[]; onConnect?: SavedViewDocument["view"]["on_connect"] } = {},
 ): SavedViewDocument {
   const view = {
     id: "spatial",
@@ -50,10 +57,10 @@ function documentWith(
     group_by: null,
     column_field: null,
     tree: null,
-    edge_predicates: [],
+    edge_predicates: options.edgePredicates ?? [],
     rules: [],
     on_drop: null,
-    on_connect: null,
+    on_connect: options.onConnect ?? null,
     nodes,
     edges: [],
     positions,
@@ -65,6 +72,26 @@ function mount(viewId = "spatial") {
   root = document.createElement("div");
   document.body.append(root);
   dispose = render(() => <CanvasPanel viewId={viewId} vaultKey="vault" vaultRoot="/vault" />, root);
+}
+
+function pointerEvent(type: string, pointerId = 1, clientX = 0, clientY = 0) {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperties(event, {
+    pointerId: { value: pointerId },
+    button: { value: 0 },
+    clientX: { value: clientX },
+    clientY: { value: clientY },
+  });
+  return event;
+}
+
+function useNotePaths() {
+  hostMock.noteIdentityPath.mockImplementation(async (id: string) => {
+    if (id === "note-first") return "Alpha.md";
+    if (id === "note-second") return "Bravo.md";
+    return null;
+  });
+  hostMock.blockIdentityPath.mockResolvedValue(null);
 }
 
 async function focusCard(id = "first") {
@@ -122,6 +149,28 @@ beforeEach(() => {
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0));
   vi.stubGlobal("cancelAnimationFrame", (id: number) => clearTimeout(id));
   hostMock.savedViewRead.mockResolvedValue(documentWith([node("first", 0, { canonical_id: "note-first" })]));
+  hostMock.savedViewRun.mockResolvedValue({
+    view_id: "spatial",
+    fields: [],
+    default_fields: [],
+    available_fields: [],
+    page: { rows: [], next_cursor: null },
+    groups: [],
+    edges: [],
+  } satisfies SavedViewResult);
+  hostMock.savedViewWriteBack.mockResolvedValue({
+    outcome: "saved",
+    revision: { size: 0, mtime_ms: null, hash: "0".repeat(64) },
+  });
+  hostMock.noteRead.mockResolvedValue({
+    path: "Alpha.md",
+    text: "",
+    revision: { size: 5, mtime_ms: 1, hash: "source" },
+    note_entity_id: "note-first",
+    lossy: false,
+    vault_read_only: false,
+  });
+  hostMock.askYesNo.mockResolvedValue(true);
   hostMock.vaultSnapshot.mockResolvedValue({ info: null, entries: [], diagnostics: [] });
   hostMock.noteIdentityPath.mockResolvedValue("Alpha.md");
   hostMock.blockIdentityPath.mockResolvedValue("Alpha.md");
@@ -130,6 +179,8 @@ beforeEach(() => {
     note: { html: '<p data-sourcepos="1:1-1:12">Static card</p>' },
     slice: null,
   }));
+  editorRegistryMock.editorSessionFor.mockReturnValue(undefined);
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   setState("indexVersion", 0);
   setState("noteIdentityVersion", 0);
   setState("lastFileRename", null);
@@ -141,11 +192,328 @@ afterEach(() => {
   dispose?.();
   dispose = undefined;
   root?.remove();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
 
 describe("CanvasPanel", () => {
+  it("keeps declared edges and a DOM minimap when canvas rendering is unavailable", async () => {
+    const edge: SavedViewEdge = {
+      predicate: "declared relation",
+      source: "Alpha.md",
+      target: "Bravo.md",
+      origins: ["authored"],
+    };
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+      node("second", 200, { file: "Bravo.md", canonical_id: "note-second" }),
+    ]));
+    hostMock.savedViewRun.mockResolvedValue({ edges: [edge] });
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector('[data-canvas-edge-predicate="declared relation"]')).not.toBeNull());
+    expect(root.querySelector(".spatial-canvas-world")?.getAttribute("data-edge-renderer")).toBe("dom");
+    expect(root.querySelector(".spatial-canvas-minimap")?.getAttribute("aria-label"))
+      .toContain("arrow keys");
+    expect(root.querySelector('[data-canvas-minimap-node="first"]')).not.toBeNull();
+  });
+
+  it("draws edges and minimap nodes with Canvas2D when WebGPU is unavailable", async () => {
+    const edge: SavedViewEdge = {
+      predicate: "declared relation",
+      source: "Alpha.md",
+      target: "Bravo.md",
+      origins: ["authored"],
+    };
+    const context = {
+      clearRect: vi.fn(),
+      setTransform: vi.fn(),
+      setLineDash: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
+      strokeText: vi.fn(),
+      fillText: vi.fn(),
+      fillRect: vi.fn(),
+      strokeRect: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+      node("second", 200, { file: "Bravo.md", canonical_id: "note-second" }),
+    ]));
+    hostMock.savedViewRun.mockResolvedValue({ edges: [edge] });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(((kind: string) => kind === "2d" ? context : null) as HTMLCanvasElement["getContext"]);
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector(".spatial-canvas-world")?.getAttribute("data-edge-renderer")).toBe("canvas2d"));
+    expect(context.fillText).toHaveBeenCalledWith("declared relation", expect.any(Number), expect.any(Number));
+    expect(context.fillRect).toHaveBeenCalled();
+    expect(root.querySelector(".spatial-canvas-minimap-dom")).toBeNull();
+  });
+
+  it("keeps Canvas2D edges when the minimap does not fit the viewport", async () => {
+    observedSize = { width: 100, height: 300 };
+    const edge: SavedViewEdge = {
+      predicate: "declared relation",
+      source: "Alpha.md",
+      target: "Bravo.md",
+      origins: ["authored"],
+    };
+    const context = {
+      clearRect: vi.fn(),
+      setTransform: vi.fn(),
+      setLineDash: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
+      strokeText: vi.fn(),
+      fillText: vi.fn(),
+      fillRect: vi.fn(),
+      strokeRect: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+      node("second", 200, { file: "Bravo.md", canonical_id: "note-second" }),
+    ]));
+    hostMock.savedViewRun.mockResolvedValue({ edges: [edge] });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(((kind: string) => kind === "2d" ? context : null) as HTMLCanvasElement["getContext"]);
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector(".spatial-canvas-world")?.getAttribute("data-edge-renderer")).toBe("canvas2d"));
+    await vi.waitFor(() => expect(context.fillText).toHaveBeenCalledWith("declared relation", expect.any(Number), expect.any(Number)));
+    const minimap = root.querySelector<HTMLElement>(".spatial-canvas-minimap")!;
+    expect(minimap.hidden).toBe(true);
+    expect(getComputedStyle(minimap).display).toBe("none");
+  });
+
+  it("fits the minimap inside a short viewport", async () => {
+    observedSize = { width: 400, height: 100 };
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector(".spatial-canvas-minimap")?.hasAttribute("hidden")).toBe(false));
+    const minimap = root.querySelector<HTMLElement>(".spatial-canvas-minimap")!;
+    const bottom = Number.parseFloat(minimap.style.top) + Number.parseFloat(minimap.style.height);
+
+    expect(bottom).toBeLessThanOrEqual(observedSize.height - 8);
+  });
+
+  it("uses WebGPU for edge and minimap lines when the device is available", async () => {
+    const edge: SavedViewEdge = {
+      predicate: "declared relation",
+      source: "Alpha.md",
+      target: "Bravo.md",
+      origins: ["authored"],
+    };
+    const context2d = {
+      clearRect: vi.fn(),
+      setTransform: vi.fn(),
+      strokeText: vi.fn(),
+      fillText: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
+    const pass = {
+      setPipeline: vi.fn(),
+      setVertexBuffer: vi.fn(),
+      draw: vi.fn(),
+      end: vi.fn(),
+    };
+    const queue = { writeBuffer: vi.fn(), submit: vi.fn() };
+    const device = {
+      queue,
+      lost: new Promise<never>(() => {}),
+      createShaderModule: vi.fn(() => ({})),
+      createRenderPipeline: vi.fn(() => ({})),
+      createBuffer: vi.fn(() => ({ destroy: vi.fn() })),
+      createCommandEncoder: vi.fn(() => ({ beginRenderPass: () => pass, finish: () => ({}) })),
+      destroy: vi.fn(),
+    };
+    const gpuContext = {
+      configure: vi.fn(),
+      getCurrentTexture: () => ({ createView: () => ({}) }),
+    };
+    vi.stubGlobal("navigator", {
+      gpu: {
+        requestAdapter: vi.fn().mockResolvedValue({ requestDevice: async () => device }),
+        getPreferredCanvasFormat: () => "bgra8unorm",
+      },
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(((kind: string) => {
+      if (kind === "2d") return context2d;
+      return kind === "webgpu" ? gpuContext : null;
+    }) as HTMLCanvasElement["getContext"]);
+    vi.spyOn(window, "getComputedStyle").mockImplementation(() => ({
+      color: "rgb(10, 20, 30)",
+      font: "12px system-ui",
+    }) as CSSStyleDeclaration);
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+      node("second", 200, { file: "Bravo.md", canonical_id: "note-second" }),
+    ]));
+    hostMock.savedViewRun.mockResolvedValue({ edges: [edge] });
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector(".spatial-canvas-world")?.getAttribute("data-edge-renderer")).toBe("webgpu"));
+    expect(root.querySelector(".spatial-canvas-minimap")?.getAttribute("data-renderer")).toBe("webgpu");
+    expect(gpuContext.configure).toHaveBeenCalledTimes(2);
+    expect(queue.writeBuffer).toHaveBeenCalledTimes(2);
+    expect(queue.submit).toHaveBeenCalledTimes(2);
+    expect(root.querySelector('[data-canvas-edge-predicate="declared relation"]')).not.toBeNull();
+  });
+
+  it("keeps Canvas2D selected when device loss races WebGPU setup", async () => {
+    const context2d = {
+      clearRect: vi.fn(),
+      setTransform: vi.fn(),
+      setLineDash: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
+      strokeText: vi.fn(),
+      fillText: vi.fn(),
+      fillRect: vi.fn(),
+      strokeRect: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
+    const device = {
+      queue: { writeBuffer: vi.fn(), submit: vi.fn() },
+      lost: Promise.resolve({ reason: "destroyed" }),
+      createShaderModule: vi.fn(() => ({})),
+      createRenderPipeline: vi.fn(() => ({})),
+      createBuffer: vi.fn(() => ({ destroy: vi.fn() })),
+      createCommandEncoder: vi.fn(() => ({ beginRenderPass: vi.fn(() => ({
+        setPipeline: vi.fn(),
+        setVertexBuffer: vi.fn(),
+        draw: vi.fn(),
+        end: vi.fn(),
+      })), finish: () => ({}) })),
+      destroy: vi.fn(),
+    };
+    const gpuContext = {
+      configure: vi.fn(),
+      getCurrentTexture: () => ({ createView: () => ({}) }),
+    };
+    vi.stubGlobal("navigator", {
+      gpu: {
+        requestAdapter: vi.fn().mockResolvedValue({ requestDevice: async () => device }),
+        getPreferredCanvasFormat: () => "bgra8unorm",
+      },
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(((kind: string) => {
+      if (kind === "2d") return context2d;
+      return kind === "webgpu" ? gpuContext : null;
+    }) as HTMLCanvasElement["getContext"]);
+    vi.spyOn(window, "getComputedStyle").mockImplementation(() => ({
+      color: "rgb(10, 20, 30)",
+      font: "12px system-ui",
+    }) as CSSStyleDeclaration);
+    mount();
+
+    await vi.waitFor(() => expect(device.destroy).toHaveBeenCalledOnce());
+    expect(root.querySelector(".spatial-canvas-world")?.getAttribute("data-edge-renderer")).toBe("canvas2d");
+  });
+
+  it("releases a WebGPU device that resolves after the canvas unmounts", async () => {
+    const context2d = {
+      clearRect: vi.fn(),
+      setTransform: vi.fn(),
+      setLineDash: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
+      strokeText: vi.fn(),
+      fillText: vi.fn(),
+      fillRect: vi.fn(),
+      strokeRect: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
+    const pass = {
+      setPipeline: vi.fn(),
+      setVertexBuffer: vi.fn(),
+      draw: vi.fn(),
+      end: vi.fn(),
+    };
+    const device = {
+      queue: { writeBuffer: vi.fn(), submit: vi.fn() },
+      lost: new Promise<never>(() => {}),
+      createShaderModule: vi.fn(() => ({})),
+      createRenderPipeline: vi.fn(() => ({})),
+      createBuffer: vi.fn(() => ({ destroy: vi.fn() })),
+      createCommandEncoder: vi.fn(() => ({ beginRenderPass: () => pass, finish: () => ({}) })),
+      destroy: vi.fn(),
+    };
+    let resolveDevice!: (value: typeof device) => void;
+    const pendingDevice = new Promise<typeof device>((resolve) => { resolveDevice = resolve; });
+    const requestDevice = vi.fn(() => pendingDevice);
+    const gpuContext = {
+      configure: vi.fn(),
+      getCurrentTexture: () => ({ createView: () => ({}) }),
+    };
+    vi.stubGlobal("navigator", {
+      gpu: {
+        requestAdapter: vi.fn().mockResolvedValue({ requestDevice }),
+        getPreferredCanvasFormat: () => "bgra8unorm",
+      },
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(((kind: string) => {
+      if (kind === "2d") return context2d;
+      return kind === "webgpu" ? gpuContext : null;
+    }) as HTMLCanvasElement["getContext"]);
+    vi.spyOn(window, "getComputedStyle").mockImplementation(() => ({
+      color: "rgb(10, 20, 30)",
+      font: "12px system-ui",
+    }) as CSSStyleDeclaration);
+    mount();
+
+    await vi.waitFor(() => expect(requestDevice).toHaveBeenCalledOnce());
+    const unmount = dispose;
+    dispose = undefined;
+    unmount?.();
+    resolveDevice(device);
+
+    await vi.waitFor(() => expect(device.destroy).toHaveBeenCalledOnce());
+  });
+
+  it("falls back to SVG when a Canvas2D draw fails", async () => {
+    const edge: SavedViewEdge = {
+      predicate: "declared relation",
+      source: "Alpha.md",
+      target: "Bravo.md",
+      origins: ["authored"],
+    };
+    const context = {
+      clearRect: vi.fn(() => { throw new Error("context lost"); }),
+    } as unknown as CanvasRenderingContext2D;
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+      node("second", 200, { file: "Bravo.md", canonical_id: "note-second" }),
+    ]));
+    hostMock.savedViewRun.mockResolvedValue({ edges: [edge] });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(((kind: string) => kind === "2d" ? context : null) as HTMLCanvasElement["getContext"]);
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector(".spatial-canvas-world")?.getAttribute("data-edge-renderer")).toBe("dom"));
+    expect(root.querySelector('[data-canvas-edge-predicate="declared relation"]')).not.toBeNull();
+  });
+
+  it("lets keyboard users pan from the minimap without smooth scrolling", async () => {
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+      node("second", 900, { file: "Bravo.md", canonical_id: "note-second" }),
+    ]));
+    mount();
+    await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="first"]')).not.toBeNull());
+
+    const viewport = root.querySelector<HTMLElement>(".spatial-canvas-viewport")!;
+    const minimap = root.querySelector<HTMLButtonElement>(".spatial-canvas-minimap")!;
+    const event = new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true });
+    minimap.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(viewport.scrollLeft).toBeGreaterThan(0));
+  });
+
   it("uses canonical positions for display and viewport culling", async () => {
     hostMock.savedViewRead.mockResolvedValue(documentWith([
       node("anchor", 0, { type: "text", text: "Anchor" }),
@@ -167,6 +535,340 @@ describe("CanvasPanel", () => {
     expect(card.dataset.scopeId).toBe("canvas-card");
     expect(card.style.left).toBe("900px");
     expect(card.style.top).toBe("40px");
+  });
+
+  it("draws the core-selected edges when the view uses its default predicate set", async () => {
+    const edge: SavedViewEdge = {
+      predicate: "relation",
+      source: "./Alpha.md",
+      target: "Bravo.md",
+      origins: ["authored"],
+    };
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+      node("second", 200, { file: "Bravo.md", canonical_id: "note-second" }),
+    ]));
+    hostMock.savedViewRun.mockResolvedValue({ edges: [edge] });
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector('[data-canvas-edge-predicate="relation"]')).not.toBeNull());
+    expect(hostMock.savedViewRun).toHaveBeenCalledWith({
+      id: "spatial",
+      focused_note: null,
+      cursor: null,
+      page_size: 1000,
+    });
+    expect(root.querySelector('[data-canvas-edge-predicate="relation"]')?.getAttribute("aria-label"))
+      .toContain("relation");
+    expect(root.querySelector<SVGSVGElement>(".spatial-canvas-edges")?.style.width).toBe("300px");
+  });
+
+  it("refreshes projected edges when the index changes", async () => {
+    const edge: SavedViewEdge = {
+      predicate: "relation",
+      source: "Alpha.md",
+      target: "Bravo.md",
+      origins: ["authored"],
+    };
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+      node("second", 200, { file: "Bravo.md", canonical_id: "note-second" }),
+    ], {}, { edgePredicates: ["relation"] }));
+    hostMock.savedViewRun.mockResolvedValueOnce({ edges: [] }).mockResolvedValueOnce({ edges: [edge] });
+    mount();
+    await vi.waitFor(() => expect(hostMock.savedViewRun).toHaveBeenCalledTimes(1));
+
+    setState("indexVersion", 1);
+
+    await vi.waitFor(() => expect(root.querySelector('[data-canvas-edge-predicate="relation"]')).not.toBeNull());
+    expect(hostMock.savedViewRun).toHaveBeenCalledTimes(2);
+  });
+
+  it("reprojects edges when a canonical endpoint's path is renamed", async () => {
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+      node("second", 200, { file: "Bravo.md", canonical_id: "note-second" }),
+    ]));
+    hostMock.savedViewRun.mockResolvedValue({ edges: [{
+      predicate: "relation",
+      source: "Moved\\Alpha.md",
+      target: "Bravo.md",
+      origins: ["authored"],
+    }] });
+    mount();
+
+    await vi.waitFor(() => expect(hostMock.savedViewRun).toHaveBeenCalledTimes(1));
+    expect(root.querySelector('[data-canvas-edge-predicate="relation"]')).toBeNull();
+
+    await publishFileRename("Alpha.md", "Moved\\Alpha.md");
+    await publishIndexUpdate();
+
+    await vi.waitFor(() => expect(root.querySelector('[data-canvas-edge-predicate="relation"]')).not.toBeNull());
+  });
+
+  it("connects cards through the keyboard target action using canonical note paths", async () => {
+    useNotePaths();
+    editorRegistryMock.editorSessionFor.mockReturnValue({ status: () => ({ kind: "clean" }) });
+    const revision = { size: 5, mtime_ms: 1, hash: "source" };
+    hostMock.noteRead.mockResolvedValue({
+      path: "Alpha.md",
+      text: "",
+      revision,
+      note_entity_id: "note-first",
+      lossy: false,
+      vault_read_only: false,
+    });
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+      node("second", 200, { file: "Bravo.md", canonical_id: "note-second" }),
+    ], {}, { onConnect: { predicate: null, prompt_predicates: ["relation"] } }));
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="second"]')).not.toBeNull());
+    root.querySelector<HTMLButtonElement>('button[aria-label="Connect from Alpha.md"]')!.click();
+    root.querySelector<HTMLButtonElement>('button[aria-label="Connect to Bravo.md"]')!.click();
+
+    await vi.waitFor(() => expect(hostMock.savedViewWriteBack).toHaveBeenCalledTimes(1));
+    expect(editorRegistryMock.editorSessionFor).toHaveBeenCalledWith("vault", "Alpha.md");
+    expect(root.querySelector('[aria-label="Predicate"]')).toBeNull();
+    expect(hostMock.savedViewWriteBack).toHaveBeenCalledWith({
+      action: "connect",
+      view_id: "spatial",
+      source_path: "Alpha.md",
+      target_path: "Bravo.md",
+      base: revision,
+      target: { scope: "file" },
+      predicate: "relation",
+      replace_of: null,
+      replace_app_revision: null,
+    });
+  });
+
+  it("does not connect a source note with unsaved editor changes", async () => {
+    useNotePaths();
+    editorRegistryMock.editorSessionFor.mockReturnValue({ status: () => ({ kind: "dirty" }) });
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+      node("second", 200, { file: "Bravo.md", canonical_id: "note-second" }),
+    ], {}, { onConnect: { predicate: "relation", prompt_predicates: [] } }));
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="second"]')).not.toBeNull());
+    root.querySelector<HTMLButtonElement>('button[aria-label="Connect from Alpha.md"]')!.click();
+    root.querySelector<HTMLButtonElement>('button[aria-label="Connect to Bravo.md"]')!.click();
+
+    await vi.waitFor(() => expect(root.textContent).toContain("Save Alpha.md first"));
+    expect(editorRegistryMock.editorSessionFor).toHaveBeenCalledWith("vault", "Alpha.md");
+    expect(hostMock.savedViewWriteBack).not.toHaveBeenCalled();
+  });
+
+  it("writes a block-scoped connection from the dragged origin block", async () => {
+    hostMock.noteIdentityPath.mockImplementation(async (id: string) => id === "note-second" ? "Bravo.md" : null);
+    hostMock.blockIdentityPath.mockImplementation(async (id: string) => id === "block-first" ? "Alpha.md" : null);
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "block-first", subpath: "#^block-first" }),
+      node("second", 200, { file: "Bravo.md", canonical_id: "note-second" }),
+    ], {}, { onConnect: { predicate: "relation", prompt_predicates: [] } }));
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="second"]')).not.toBeNull());
+    const source = root.querySelector<HTMLButtonElement>('button[aria-label="Connect from Alpha.md"]')!;
+    source.dispatchEvent(pointerEvent("pointerdown"));
+    window.dispatchEvent(pointerEvent("pointermove", 1, 260, 42));
+    expect(root.querySelector<SVGLineElement>(".spatial-canvas-edge-preview")?.getAttribute("x2")).toBe("260");
+    root.querySelector<HTMLElement>('[data-canvas-node-id="second"]')!.dispatchEvent(pointerEvent("pointerup", 1, 250, 40));
+
+    await vi.waitFor(() => expect(hostMock.savedViewWriteBack).toHaveBeenCalledTimes(1));
+    expect(hostMock.savedViewWriteBack).toHaveBeenCalledWith(expect.objectContaining({
+      action: "connect",
+      source_path: "Alpha.md",
+      target_path: "Bravo.md",
+      target: { scope: "block", block_id: "block-first" },
+    }));
+  });
+
+  it("asks for a predicate when the view declares multiple connect choices", async () => {
+    useNotePaths();
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+      node("second", 200, { file: "Bravo.md", canonical_id: "note-second" }),
+    ], {}, { onConnect: { predicate: null, prompt_predicates: ["relation", "other_relation"] } }));
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="second"]')).not.toBeNull());
+    root.querySelector<HTMLButtonElement>('button[aria-label="Connect from Alpha.md"]')!.click();
+    root.querySelector<HTMLButtonElement>('button[aria-label="Connect to Bravo.md"]')!.click();
+
+    const select = root.querySelector<HTMLSelectElement>('[aria-label="Predicate"]')!;
+    expect(Array.from(select.options).map((option) => option.value)).toEqual(["relation", "other_relation"]);
+    select.value = "other_relation";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    root.querySelector<HTMLButtonElement>('button[aria-label="Connect cards"]')!.click();
+
+    await vi.waitFor(() => expect(hostMock.savedViewWriteBack).toHaveBeenCalledTimes(1));
+    expect(hostMock.savedViewWriteBack).toHaveBeenCalledWith(expect.objectContaining({ predicate: "other_relation" }));
+  });
+
+  it("confirms a cardinality-one replacement with the value and revision returned by core", async () => {
+    useNotePaths();
+    const existing = "[[Old]]";
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+      node("second", 200, { file: "Bravo.md", canonical_id: "note-second" }),
+    ], {}, { onConnect: { predicate: "relation", prompt_predicates: [] } }));
+    hostMock.savedViewWriteBack
+      .mockResolvedValueOnce({ outcome: "confirmation_required", existing, app_revision: ["head-1"] })
+      .mockResolvedValueOnce({ outcome: "saved", revision: { size: 0, mtime_ms: null, hash: "saved" } });
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="second"]')).not.toBeNull());
+    root.querySelector<HTMLButtonElement>('button[aria-label="Connect from Alpha.md"]')!.click();
+    root.querySelector<HTMLButtonElement>('button[aria-label="Connect to Bravo.md"]')!.click();
+
+    await vi.waitFor(() => expect(hostMock.askYesNo).toHaveBeenCalledTimes(1));
+    expect(hostMock.askYesNo.mock.calls[0]?.[0]).toContain(existing);
+    expect(hostMock.savedViewWriteBack).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      replace_of: existing,
+      replace_app_revision: ["head-1"],
+    }));
+  });
+
+  it("rechecks the source session before writing a confirmed replacement", async () => {
+    useNotePaths();
+    const sourceStatus: { current: { kind: "clean" | "dirty" } } = { current: { kind: "clean" } };
+    editorRegistryMock.editorSessionFor.mockReturnValue({ status: () => sourceStatus.current });
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+      node("second", 200, { file: "Bravo.md", canonical_id: "note-second" }),
+    ], {}, { onConnect: { predicate: "relation", prompt_predicates: [] } }));
+    hostMock.savedViewWriteBack.mockResolvedValueOnce({
+      outcome: "confirmation_required",
+      existing: "[[Old]]",
+      app_revision: ["head-1"],
+    });
+    let confirmReplacement: ((confirmed: boolean) => void) | undefined;
+    hostMock.askYesNo.mockImplementation(() => new Promise<boolean>((resolve) => {
+      confirmReplacement = resolve;
+    }));
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="second"]')).not.toBeNull());
+    root.querySelector<HTMLButtonElement>('button[aria-label="Connect from Alpha.md"]')!.click();
+    root.querySelector<HTMLButtonElement>('button[aria-label="Connect to Bravo.md"]')!.click();
+
+    await vi.waitFor(() => expect(hostMock.askYesNo).toHaveBeenCalledTimes(1));
+    sourceStatus.current = { kind: "dirty" };
+    confirmReplacement?.(true);
+
+    await vi.waitFor(() => expect(root.textContent).toContain("Save Alpha.md first"));
+    expect(hostMock.savedViewWriteBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a stale connection conflict without retrying the write", async () => {
+    useNotePaths();
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+      node("second", 200, { file: "Bravo.md", canonical_id: "note-second" }),
+    ], {}, { onConnect: { predicate: "relation", prompt_predicates: [] } }));
+    hostMock.savedViewWriteBack.mockResolvedValue({
+      outcome: "conflict",
+      disk: null,
+      reason: "The source changed.",
+    });
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="second"]')).not.toBeNull());
+    root.querySelector<HTMLButtonElement>('button[aria-label="Connect from Alpha.md"]')!.click();
+    root.querySelector<HTMLButtonElement>('button[aria-label="Connect to Bravo.md"]')!.click();
+
+    await vi.waitFor(() => expect(root.textContent).toContain("The source changed."));
+    expect(hostMock.savedViewWriteBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not send duplicate connection actions while the first write is pending", async () => {
+    useNotePaths();
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+      node("second", 200, { file: "Bravo.md", canonical_id: "note-second" }),
+    ], {}, { onConnect: { predicate: "relation", prompt_predicates: [] } }));
+    let completeWrite: ((result: unknown) => void) | undefined;
+    hostMock.savedViewWriteBack.mockImplementation(() => new Promise((resolve) => {
+      completeWrite = resolve;
+    }));
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="second"]')).not.toBeNull());
+    root.querySelector<HTMLButtonElement>('button[aria-label="Connect from Alpha.md"]')!.click();
+    const targetAction = root.querySelector<HTMLButtonElement>('button[aria-label="Connect to Bravo.md"]')!;
+    targetAction.click();
+    targetAction.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+
+    await vi.waitFor(() => expect(hostMock.savedViewWriteBack).toHaveBeenCalledTimes(1));
+    expect(root.querySelector<HTMLButtonElement>('button[aria-label="Connect from Alpha.md"]')?.disabled).toBe(true);
+    expect(hostMock.savedViewWriteBack).toHaveBeenCalledTimes(1);
+
+    completeWrite?.({
+      outcome: "saved",
+      revision: { size: 0, mtime_ms: null, hash: "saved" },
+    });
+    await vi.waitFor(() => expect(root.textContent).toContain("Connection saved."));
+  });
+
+  it("reports a card whose canonical note no longer resolves without writing", async () => {
+    hostMock.noteIdentityPath.mockResolvedValue(null);
+    hostMock.blockIdentityPath.mockResolvedValue(null);
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+      node("second", 200, { file: "Bravo.md", canonical_id: "note-second" }),
+    ], {}, { onConnect: { predicate: "relation", prompt_predicates: [] } }));
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="second"]')).not.toBeNull());
+    root.querySelector<HTMLButtonElement>('button[aria-label="Connect from Alpha.md"]')!.click();
+    root.querySelector<HTMLButtonElement>('button[aria-label="Connect to Bravo.md"]')!.click();
+
+    await vi.waitFor(() => expect(root.textContent).toContain("A selected card no longer resolves"));
+    expect(hostMock.savedViewWriteBack).not.toHaveBeenCalled();
+  });
+
+  it("shows an empty-canvas message without drawing edges or connect controls", async () => {
+    hostMock.savedViewRead.mockResolvedValue(documentWith([]));
+    hostMock.savedViewRun.mockResolvedValue({ edges: [{
+      predicate: "relation",
+      source: "Alpha.md",
+      target: "Bravo.md",
+      origins: ["authored"],
+    }] });
+    mount();
+
+    await vi.waitFor(() => expect(root.textContent).toContain("This canvas has no cards."));
+    expect(root.querySelector(".spatial-canvas-edges")).toBeNull();
+    expect(root.querySelector(".spatial-canvas-connect-control")).toBeNull();
+    expect(hostMock.savedViewWriteBack).not.toHaveBeenCalled();
+  });
+
+  it("reports an invalid declared canvas instead of showing connect controls", async () => {
+    hostMock.savedViewRead.mockRejectedValue(new Error("invalid on_connect declaration"));
+    mount();
+
+    await vi.waitFor(() => expect(root.textContent).toContain("Canvas could not be loaded"));
+    expect(root.textContent).toContain("invalid on_connect declaration");
+    expect(root.querySelector(".spatial-canvas-connect-control")).toBeNull();
+    expect(hostMock.savedViewWriteBack).not.toHaveBeenCalled();
+  });
+
+  it("keeps the cards visible and reports an edge-query failure", async () => {
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+    ], {}, { edgePredicates: ["relation"] }));
+    hostMock.savedViewRun.mockRejectedValue(new Error("offline"));
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="first"]')).not.toBeNull());
+    await vi.waitFor(() => {
+      expect(root.textContent).toContain("Canvas connections could not be loaded");
+      expect(root.textContent).toContain("offline");
+    });
   });
 
   it("mounts a live editor only while focused and restores its selection after blur", async () => {

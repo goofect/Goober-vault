@@ -10,6 +10,7 @@ import type { LayoutRegistry, LayoutSaveRequest, LayoutSaveTextRequest, LayoutDo
 import type { KeymapFile } from "./types";
 import type { ViewBlockResult } from "./types";
 import type { ConstructorSelection } from "./types";
+import type { ExtensionCommandRun, ExtensionImportNote, ExtensionInfo, ExtensionPatch, ExtensionPatchOutcome } from "./types";
 import type { ThemeLoad } from "./types";
 
 export type * from "./types";
@@ -109,6 +110,10 @@ export const host = {
   /** Tree, totals and diagnostics, read together from one vault session. */
   vaultSnapshot: () => read<VaultSnapshot>("vault_snapshot"),
   treeList: () => read<TreeEntry[]>("tree_list"),
+  async pickFile(title: string, extensions: string[]): Promise<string | null> {
+    const picked = await open({ multiple: false, title, filters: [{ name: title, extensions }] });
+    return typeof picked === "string" ? picked : null;
+  },
   vaultInfo: () => read<VaultInfo>("vault_info"),
   diagnostics: () => read<Diagnostic[]>("vault_diagnostics"),
   workspaceProblems: () => read<WorkspaceProblem[]>("workspace_problems", { today: localToday() }),
@@ -120,6 +125,8 @@ export const host = {
   blockIdentityPath: (blockId: string) => read<string | null>("block_identity_path", { blockId }),
   noteIdentityRelink: (fromPath: string, toPath: string) =>
     invoke<string>("note_identity_relink", { fromPath, toPath }),
+  noteIdentityDismiss: (noteId: string, candidatePaths: string[]) =>
+    invoke<void>("note_identity_dismiss", { noteId, candidatePaths }),
   noteRender: (path: string) => read<Rendered>("note_render", { path }),
   noteRead: (path: string) => read<NoteSource>("note_read", { path }),
   noteCheck: (path: string, base: Revision) => read<NoteState>("note_check", { path, base }),
@@ -222,7 +229,8 @@ export const host = {
   blockIdentityReviews: () => read<IdentityReview[]>("block_identity_reviews"),
   blockIdentityRelink: (blockId: string, candidateId: string) =>
     invoke<string>("block_identity_relink", { blockId, candidateId }),
-  blockIdentityDismiss: (blockId: string) => invoke<void>("block_identity_dismiss", { blockId }),
+  blockIdentityDismiss: (blockId: string, candidateIds: string[]) =>
+    invoke<void>("block_identity_dismiss_review", { blockId, candidateIds }),
   catalogSyncStatus: () => read<CatalogSyncState>("catalog_sync_status"),
   catalogDevices: () => read<CatalogDeviceState[]>("catalog_devices"),
   catalogDeviceRetire: (deviceId: string, confirmed: boolean) =>
@@ -338,6 +346,19 @@ export const host = {
     invoke<BlockMoveFinish>("block_move_finish", { moveId, confirmed }),
   blockMoveDismiss: (moveId: string) => invoke<void>("block_move_dismiss", { moveId }),
   schemaStatus: () => read<SchemaStatus[]>("schema_status"),
+  extensionsList: () => read<ExtensionInfo[]>("extensions_list"),
+  extensionSetEnabled: (id: string, enabled: boolean) =>
+    invoke<void>("extension_set_enabled", { id, enabled, generation }),
+  extensionRunCommand: (id: string, entrypoint: string, note: string | null) =>
+    invoke<ExtensionCommandRun>("extension_run_command", { id, entrypoint, note, today: localToday(), generation }),
+  extensionApplyPatches: (patches: ExtensionPatch[]) =>
+    invoke<ExtensionPatchOutcome[]>("extension_apply_patches", { patches, generation }),
+  extensionImportPlan: (id: string, entrypoint: string, file: string) =>
+    invoke<ExtensionImportNote[]>("extension_import_plan", { id, entrypoint, file, today: localToday(), generation }),
+  extensionImportApply: (notes: ExtensionImportNote[]) =>
+    invoke<string[]>("extension_import_apply", { notes, generation }),
+  extensionExport: (id: string, entrypoint: string, note: string, folder: string) =>
+    invoke<string[]>("extension_export", { id, entrypoint, note, folder, today: localToday(), generation }),
   constructorSelection: (schemaHints: string[]) => read<ConstructorSelection>(
     "constructor_selection",
     { schemaHints },

@@ -14,6 +14,7 @@ tauri-build = { version = "2.8.0", features = [] }
 
 [dependencies]
 notes-core.workspace = true
+notes-ext = { path = "../../crates/ext" }
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2.13.0", features = [] }
@@ -24,3 +25,4 @@ ts-rs.workspace = true
 
 [dev-dependencies]
 tempfile = "3.27.0"
+wat = "1"

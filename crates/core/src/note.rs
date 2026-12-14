@@ -173,10 +173,15 @@ fn read_hydrated_file_in_root(
     wait_for_hydration_result(receiver, HYDRATION_TIMEOUT)
 }
 
-fn read_file_bounded_in_root(path: &Path, root: Option<&Path>) -> io::Result<NoteFile> {
+pub(crate) fn read_file_bounded_in_root(
+    path: &Path,
+    root: Option<&Path>,
+    max_size: Option<u64>,
+) -> io::Result<NoteFile> {
     let result = match root {
-        Some(root) => read_hydrated_file_in_root(path, Some(root), None),
-        None => read_hydrated_file(path),
+        Some(root) => read_hydrated_file_in_root(path, Some(root), max_size),
+        None if max_size.is_none() => read_hydrated_file(path),
+        None => read_file(path, None, max_size),
     };
     result.map_err(|failure| match failure {
         HydrationFailure::QueueFull => io::Error::new(
@@ -591,12 +596,29 @@ fn same_open_file(path: &Path, locked: &File, root: Option<&Path>) -> io::Result
     crate::lock::same_file(&path_file, locked)
 }
 
+pub(crate) fn can_lock_file_in_root(path: &Path, root: &Path) -> io::Result<bool> {
+    let file = open_regular_file(path, Some(root))?;
+    match crate::lock::try_lock(file) {
+        Ok(_locked) => Ok(true),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(false),
+        Err(std::fs::TryLockError::Error(error))
+            if matches!(
+                error.kind(),
+                io::ErrorKind::Unsupported | io::ErrorKind::PermissionDenied
+            ) =>
+        {
+            Ok(true)
+        }
+        Err(std::fs::TryLockError::Error(error)) => Err(error),
+    }
+}
+
 pub(crate) fn write_atomic(
     path: &Path,
     bytes: &[u8],
     expected_hash: &str,
 ) -> io::Result<Option<Revision>> {
-    write_atomic_with_root(path, None, bytes, expected_hash)
+    write_atomic_with_root(path, None, bytes, expected_hash, None)
 }
 
 pub(crate) fn write_atomic_in_root(
@@ -605,7 +627,17 @@ pub(crate) fn write_atomic_in_root(
     bytes: &[u8],
     expected_hash: &str,
 ) -> io::Result<Option<Revision>> {
-    write_atomic_with_root(path, Some(root), bytes, expected_hash)
+    write_atomic_with_root(path, Some(root), bytes, expected_hash, None)
+}
+
+pub(crate) fn write_atomic_in_root_bounded(
+    path: &Path,
+    root: &Path,
+    bytes: &[u8],
+    expected_hash: &str,
+    max_size: u64,
+) -> io::Result<Option<Revision>> {
+    write_atomic_with_root(path, Some(root), bytes, expected_hash, Some(max_size))
 }
 
 fn write_atomic_with_root(
@@ -613,6 +645,7 @@ fn write_atomic_with_root(
     root: Option<&Path>,
     bytes: &[u8],
     expected_hash: &str,
+    max_size: Option<u64>,
 ) -> io::Result<Option<Revision>> {
     let dir = path
         .parent()
@@ -635,7 +668,9 @@ fn write_atomic_with_root(
         let locked_file = match crate::lock::try_lock(note_file) {
             Ok(file) => Some(file),
             Err(std::fs::TryLockError::WouldBlock) => {
-                return Ok(Some(read_file_bounded_in_root(path, root)?.revision));
+                return Ok(Some(
+                    read_file_bounded_in_root(path, root, max_size)?.revision,
+                ));
             }
             Err(std::fs::TryLockError::Error(error))
                 if matches!(
@@ -650,10 +685,12 @@ fn write_atomic_with_root(
         if let Some(locked_file) = &locked_file
             && !same_open_file(path, locked_file.file(), root)?
         {
-            return Ok(Some(read_file_bounded_in_root(path, root)?.revision));
+            return Ok(Some(
+                read_file_bounded_in_root(path, root, max_size)?.revision,
+            ));
         }
         let lock_supported = locked_file.is_some();
-        let current = read_file_bounded_in_root(path, root)?;
+        let current = read_file_bounded_in_root(path, root, max_size)?;
         if current.revision.hash != expected_hash {
             return Ok(Some(current.revision));
         }
@@ -667,7 +704,7 @@ fn write_atomic_with_root(
         note_write_window_test_hook();
         // Recheck after preparing the temporary file, as close to replacement as possible.
         // Revision checks still cover folders that cannot lock note files.
-        let current = read_file_bounded_in_root(path, root)?;
+        let current = read_file_bounded_in_root(path, root, max_size)?;
         if current.revision.hash != expected_hash
             || (lock_supported
                 && !same_open_file(path, locked_file.as_ref().unwrap().file(), root)?)

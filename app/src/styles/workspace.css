@@ -52,9 +52,39 @@
   .workspace-panel-move button:focus-visible { outline: var(--focus-ring); }
   .workspace-panel-body { @apply flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden; }
   .workspace-panel-body > * { @apply h-full min-h-0 min-w-0 flex-1; }
+  .workspace-board-shell { @apply flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden; background: var(--surface-base); color: var(--text-primary); }
+  .workspace-board-scroll { @apply min-h-0 min-w-0 flex-1 overflow-auto; padding: var(--space); }
+  .workspace-board-columns { @apply flex min-h-full w-max items-stretch; gap: calc(2 * var(--space)); }
+  .workspace-board-column { @apply flex min-h-0 flex-col overflow-hidden; inline-size: calc(40 * var(--space)); min-inline-size: calc(28 * var(--space)); border: var(--border-width) solid var(--border-subtle); background: var(--surface-elevated); color: var(--text-primary); }
+  .workspace-board-heading { @apply m-0 flex shrink-0 items-baseline justify-between; gap: var(--space); padding: calc(2 * var(--space)); border-bottom: var(--border-width) solid var(--border-subtle); font-size: var(--label-size); }
+  .workspace-board-group-label { min-inline-size: 0; overflow-wrap: anywhere; }
+  .workspace-board-count { @apply shrink-0 whitespace-nowrap; color: var(--text-secondary); font-size: var(--label-size); font-variant-numeric: tabular-nums; }
+  .workspace-board-cards { @apply min-h-0 flex-1 overflow-hidden; --workspace-board-card-height: calc(4 * var(--row-height)); }
+  .workspace-board-list { @apply relative h-full min-h-0 overflow-auto; background: var(--surface-elevated); }
+  .workspace-board-list:focus-visible { outline: var(--focus-ring); outline-offset: calc(-1 * var(--border-width)); }
+  .workspace-board-canvas { @apply relative min-w-full; }
+  .workspace-board-card { @apply absolute flex flex-col overflow-hidden text-left; inset-block-start: 0; inset-inline: var(--space); gap: var(--space); height: var(--workspace-board-card-height); padding: var(--space); border: var(--border-width) solid var(--border-subtle); background: var(--surface-base); color: var(--text-primary); cursor: pointer; }
+  .workspace-board-card[aria-selected="true"] { background: var(--selection); box-shadow: inset var(--border-width) 0 var(--accent); }
+  .workspace-board-card::after { content: var(--rule-badge-text, none); position: absolute; inset-block-start: var(--space); inset-inline-end: var(--space); }
+  .workspace-board-entry { @apply overflow-hidden text-ellipsis whitespace-nowrap font-semibold; }
+  .workspace-board-path { @apply overflow-hidden text-ellipsis whitespace-nowrap text-fg-muted; font-size: var(--label-size); }
+  .workspace-board-fields { @apply flex min-h-0 flex-wrap overflow-hidden; gap: var(--space); }
+  .workspace-board-field { @apply flex min-w-0 items-baseline overflow-hidden; gap: var(--space); }
+  .workspace-board-field-name { @apply shrink-0 overflow-hidden text-ellipsis whitespace-nowrap text-fg-muted; max-inline-size: calc(16 * var(--space)); font-size: var(--label-size); }
+  .workspace-board-field > span:last-child { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap; }
+  .workspace-board-status { @apply m-0; padding: calc(2 * var(--space)); color: var(--text-secondary); font-size: var(--label-size); }
+  .workspace-board-load-more { @apply shrink-0 border-t border-line bg-bg-raised text-fg; min-height: var(--row-height); padding: var(--space) calc(2 * var(--space)); }
+  .workspace-board-load-more:focus-visible { outline: var(--focus-ring); outline-offset: calc(-1 * var(--border-width)); }
   .problems-panel { @apply flex min-h-0 flex-col overflow-hidden bg-bg text-fg; }
   .problems-panel-header { @apply flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-2; }
   .problems-panel-header h2 { @apply m-0 text-label font-semibold; }
+  .problems-panel-reviews { @apply shrink-0 border-b border-line px-3 py-2; }
+  .problems-panel-reviews h3 { @apply mb-2 mt-0 text-label font-semibold; }
+  .problems-panel-review-list { @apply m-0 flex max-h-64 flex-col gap-2 overflow-auto p-0; list-style: none; }
+  .problems-panel-review-list > li { @apply min-w-0 border-b border-line pb-2; overflow-wrap: anywhere; }
+  .problems-panel-review-list strong { @apply block text-fg; overflow-wrap: anywhere; }
+  .problems-panel-review-list span { @apply text-fg-muted; overflow-wrap: anywhere; }
+  .problems-panel-review-list button { @apply min-h-8 min-w-0 text-left; overflow-wrap: anywhere; }
   .problems-panel-header span, .problems-panel-status { @apply text-label text-fg-muted; }
   .problems-panel-status, .problems-panel-error { @apply m-0 px-3 py-2; }
   .problems-panel-scroll { @apply min-h-0 flex-1 overflow-auto; }

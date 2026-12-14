@@ -7,6 +7,7 @@ import { panelStateHash } from "./layoutProjection";
 
 const hostMock = vi.hoisted(() => ({ workspaceStateRead: vi.fn(), workspaceStateWrite: vi.fn(), layoutSave: vi.fn(), noteIdentityPath: vi.fn(), workspaceProblems: vi.fn() }));
 const savedViewPanelMock = vi.hoisted(() => ({ capture: vi.fn() }));
+const boardPanelMock = vi.hoisted(() => ({ capture: vi.fn() }));
 const canvasPanelMock = vi.hoisted(() => ({ capture: vi.fn() }));
 const dock = vi.hoisted(() => ({ createDockview: vi.fn(), resizeCallback: undefined as ResizeObserverCallback | undefined, layoutCallback: undefined as ((event: { reasons: ReadonlySet<string> }) => void) | undefined, activePanelCallback: undefined as ((event: { panel: { id: string; group: { id: string } } | undefined; origin: "user" | "api" }) => void) | undefined, moveCallback: undefined as ((event: { panel: { id: string; title?: string }; to: { id: string } }) => void) | undefined, api: undefined as any, areaApis: [] as Array<{ element: HTMLElement; api: any }>, componentFactory: undefined as unknown, componentFactories: [] as unknown[], containerSize: { width: 0, height: 0 }, workspaceElement: undefined as HTMLElement | undefined }));
 
@@ -21,13 +22,25 @@ vi.mock("../../host", () => ({
 vi.mock("../note-view/NoteView", () => ({ NoteView: (props: { path?: string }) => <main class="note-pane" data-path={props.path}>Note</main> }));
 vi.mock("../record/RecordPanel", () => ({ RecordPanel: (props: { path?: string; target?: unknown }) => <aside class="record-panel" data-path={props.path}>Record</aside> }));
 vi.mock("../views/SavedViewPanel", () => ({
-  SavedViewPanel: (props: { layoutId?: string; panelId?: string; source?: unknown; followFocus?: boolean; kind?: string; name?: string }) => {
+  SavedViewPanel: (props: { layoutId?: string; panelId?: string; source?: unknown; followFocus?: boolean; kind?: string; name?: string; target?: unknown }) => {
     savedViewPanelMock.capture(props);
     const element = document.createElement("section");
     element.className = "saved-view-test-panel";
     element.dataset.source = String(props.source);
     element.dataset.followFocus = String(props.followFocus);
     element.dataset.kind = props.kind;
+    element.dataset.name = props.name;
+    return element;
+  },
+}));
+vi.mock("./BoardPanel", () => ({
+  BoardPanel: (props: { layoutId?: string; panelId?: string; followFocus?: boolean; name?: string }) => {
+    boardPanelMock.capture(props);
+    const element = document.createElement("section");
+    element.className = "board-test-panel";
+    element.dataset.layoutId = props.layoutId;
+    element.dataset.panelId = props.panelId;
+    element.dataset.followFocus = String(props.followFocus);
     element.dataset.name = props.name;
     return element;
   },
@@ -333,6 +346,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   document.documentElement.style.setProperty("--dock-resize-step", "16px");
   savedViewPanelMock.capture.mockReset();
+  boardPanelMock.capture.mockReset();
   canvasPanelMock.capture.mockReset();
   hostMock.layoutSave.mockReset();
   localStorage.clear();
@@ -595,6 +609,10 @@ describe("fallback workspace", () => {
     const view = createComponent({ name: "list" });
     const list = createComponent({ name: "list" });
     const table = createComponent({ name: "table" });
+    const board = createComponent({ name: "board" });
+    const tree = createComponent({ name: "tree" });
+    const graph = createComponent({ name: "graph" });
+    const inlineGraph = createComponent({ name: "graph" });
     const declaredNote = createComponent({ name: "note" });
     const declaredRecord = createComponent({ name: "record" });
     const diagnostics = createComponent({ name: "diagnostics" });
@@ -606,6 +624,7 @@ describe("fallback workspace", () => {
     expect(view.element.dataset.panelKind).toBe("list");
     expect(list.element.dataset.panelKind).toBe("list");
     expect(table.element.dataset.panelKind).toBe("table");
+    expect(board.element.dataset.panelKind).toBe("board");
     expect(diagnostics.element.dataset.panelKind).toBe("diagnostics");
     expect(createComponent({ name: "conflicts" }).element.dataset.panelKind).toBe("conflicts");
     expect(unavailableLayout.element.dataset.panelKind).toBeUndefined();
@@ -618,6 +637,10 @@ describe("fallback workspace", () => {
       view.element,
       list.element,
       table.element,
+      board.element,
+      tree.element,
+      graph.element,
+      inlineGraph.element,
       declaredNote.element,
       declaredRecord.element,
       diagnostics.element,
@@ -631,6 +654,10 @@ describe("fallback workspace", () => {
     view.init({ params: { source: { view: "Alpha" }, followFocus: false, panelName: "Alpha" } });
     list.init({ params: { source: { tag: "Alpha" }, followFocus: false, panelName: "Bravo" } });
     table.init({ params: { source: { folder: "/" }, followFocus: false, panelName: "item" } });
+    board.init({ params: { layoutId: "layout-a", panelId: "panel-board", source: { view: "view-a" }, followFocus: true, panelName: "Board" } });
+    tree.init({ params: { layoutId: "layout-a", panelId: "panel-tree", source: { view: "view-a" }, followFocus: false, target: { note: "entry-id" }, panelName: "Tree" } });
+    graph.init({ params: { source: { view: "saved-graph" }, panelName: "Graph" } });
+    inlineGraph.init({ params: { source: { folder: "/" }, panelName: "Inline graph" } });
     declaredNote.init({ params: { followFocus: true } });
     declaredRecord.init({ params: { followFocus: true } });
     diagnostics.init({ params: { followFocus: true } });
@@ -649,6 +676,30 @@ describe("fallback workspace", () => {
     expect(content.querySelector(".saved-view-test-panel")?.getAttribute("data-follow-focus")).toBe("false");
     expect(content.querySelectorAll(".saved-view-test-panel[data-kind='list']")).toHaveLength(2);
     expect(content.querySelectorAll(".saved-view-test-panel[data-kind='table']")).toHaveLength(1);
+    expect(savedViewPanelMock.capture).toHaveBeenCalledWith(expect.objectContaining({
+      kind: "tree",
+      target: { note: "entry-id" },
+    }));
+    expect(content.querySelector<HTMLElement>(".board-test-panel")?.dataset).toMatchObject({
+      layoutId: "layout-a",
+      panelId: "panel-board",
+      followFocus: "true",
+      name: "Board",
+    });
+    expect(boardPanelMock.capture).toHaveBeenCalledWith({
+      layoutId: "layout-a",
+      panelId: "panel-board",
+      followFocus: true,
+      name: "Board",
+    });
+    expect(canvasPanelMock.capture).toHaveBeenCalledWith({
+      viewId: "saved-graph",
+      vaultKey: "",
+      vaultRoot: "",
+    });
+    expect(graph.element.querySelector(".canvas-test-panel")).not.toBeNull();
+    expect(inlineGraph.element.querySelector('[role="status"]')?.textContent).toBe("Graph panels need a saved view.");
+    expect(savedViewPanelMock.capture).not.toHaveBeenCalledWith(expect.objectContaining({ kind: "graph" }));
     expect(content.querySelector(".layout-placeholder h2")?.textContent).toBe("Unavailable panel");
     expect(content.querySelector(".layout-placeholder [role='status']")?.textContent).toBe("This entry is not readable.");
 
@@ -658,6 +709,10 @@ describe("fallback workspace", () => {
     view.dispose();
     list.dispose();
     table.dispose();
+    board.dispose();
+    tree.dispose();
+    graph.dispose();
+    inlineGraph.dispose();
     declaredNote.dispose();
     declaredRecord.dispose();
     diagnostics.dispose();
