@@ -1554,11 +1554,11 @@ fn keep_source_block(journal: &mut MoveJournal, reason: &str) {
 /// nothing the planned removal would not have left.
 fn only_removals(kept: &str, current: &str) -> bool {
     let mut unused = std::collections::HashMap::<&str, usize>::new();
-    for line in kept.lines() {
+    for line in kept.split(['\r', '\n']) {
         *unused.entry(line).or_default() += 1;
     }
     current
-        .lines()
+        .split(['\r', '\n'])
         .filter(|line| !line.trim().is_empty())
         .all(|line| match unused.get_mut(line) {
             Some(count) if *count > 0 => {
