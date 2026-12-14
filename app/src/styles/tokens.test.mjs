@@ -60,6 +60,8 @@ describe("theme token contract", () => {
       "text-secondary",
       "accent",
       "accent-contrast",
+      "danger-bg",
+      "danger-contrast",
       "focus-ring",
       "backdrop-scrim",
       "density-scale",
@@ -75,5 +77,25 @@ describe("theme token contract", () => {
     const compact = tokens.match(/:root\[data-density="compact"\]\s*\{([^}]*)\}/s)?.[1] ?? "";
     expect(compact).toContain("--density-scale: 0.875;");
     expect(compact).toContain("--row-height: 24.5px;");
+  });
+
+  it("uses contrast-validated theme colors for hover states", () => {
+    const components = read("./components.css");
+    const primaryHover = components.match(/\.button\[data-kind="primary"\]:hover\s*\{([^}]*)\}/)?.[1] ?? "";
+    const linkHover = components.match(/\.link-button:hover\s*\{([^}]*)\}/)?.[1] ?? "";
+
+    expect(primaryHover).toContain("background: var(--accent)");
+    expect(primaryHover).toContain("border-color: var(--accent)");
+    expect(primaryHover).toContain("color: var(--accent-contrast)");
+    expect(linkHover).toContain("color: var(--accent)");
+  });
+
+  it("uses the themed accent for editor and Live Preview link hovers", () => {
+    const editor = read("./editor.css");
+    const actionHover = editor.match(/\.editor-action\[data-kind="link"\]:hover\s*\{([^}]*)\}/)?.[1] ?? "";
+    const livePreviewHover = editor.match(/\.editor \.cm-lp-link:hover\s*\{([^}]*)\}/)?.[1] ?? "";
+
+    expect(actionHover).toContain("color: var(--accent);");
+    expect(livePreviewHover).toContain("color: var(--accent);");
   });
 });

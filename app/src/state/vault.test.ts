@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const host = vi.hoisted(() => ({
   vaultOpen: vi.fn(),
   vaultSnapshot: vi.fn(),
   layoutsList: vi.fn(),
   keymapRead: vi.fn(),
+  themeActive: vi.fn(),
   pickFolder: vi.fn(),
   indexLocationSet: vi.fn(),
   askCopyOrMove: vi.fn(),
@@ -42,6 +43,11 @@ beforeEach(() => {
   host.vaultSnapshot.mockResolvedValue({ info, entries: [], diagnostics: [] });
   host.layoutsList.mockResolvedValue({ layouts: [], diagnostics: [] });
   host.keymapRead.mockResolvedValue({ bindings: [], diagnostics: [] });
+});
+
+afterEach(() => {
+  document.documentElement.removeAttribute("data-active-theme");
+  document.getElementById("active-theme-tokens")?.remove();
 });
 
 describe("opening a vault", () => {
@@ -196,6 +202,28 @@ describe("keymap refresh", () => {
     await staleRefresh;
     expect(state.vaultKey).toBe("vault-b");
     expect(state.keymapFile).toEqual(second);
+  });
+});
+
+describe("theme refresh", () => {
+  it("reloads and applies the active theme after an external theme edit event", async () => {
+    host.vaultOpen.mockResolvedValue(opened);
+    host.themeActive.mockResolvedValue({
+      theme_id: "paper",
+      css_variables: { "--accent": "#123456" },
+      diagnostics: [],
+    });
+    const { handleVaultEvent, openFolder } = await load();
+
+    await openFolder("/vaults/Alpha");
+    await handleVaultEvent({ type: "themes_changed" });
+
+    expect(host.themeActive).toHaveBeenCalledTimes(1);
+    expect(document.documentElement.getAttribute("data-active-theme")).toBe("paper");
+    const style = document.getElementById("active-theme-tokens") as HTMLStyleElement;
+    const layer = style.sheet!.cssRules[0] as CSSGroupingRule;
+    const rule = layer.cssRules[0] as CSSStyleRule;
+    expect(rule.style.getPropertyValue("--accent")).toBe("#123456");
   });
 });
 

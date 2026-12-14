@@ -389,6 +389,8 @@ pub enum VaultEvent {
     LayoutsChanged,
     /// The declared keymap changed outside this session and should be re-read.
     KeymapChanged,
+    /// Theme tokens or bindings changed outside this session and should be re-read.
+    ThemesChanged,
     /// This app's own save, now indexed.
     NoteSaved {
         path: String,
@@ -834,6 +836,10 @@ fn is_layout_path(path: &str) -> bool {
 
 fn is_keymap_path(path: &str) -> bool {
     path == ".notes-app/keymap.json"
+}
+
+fn is_theme_path(path: &str) -> bool {
+    path == ".notes-app/themes" || path.starts_with(".notes-app/themes/")
 }
 
 fn note_identity_snapshots(
@@ -2505,6 +2511,9 @@ impl VaultSession {
                         }
                         if visible.iter().any(|path| is_keymap_path(path)) {
                             settings_events.push(VaultEvent::KeymapChanged);
+                        }
+                        if visible.iter().any(|path| is_theme_path(path)) {
+                            settings_events.push(VaultEvent::ThemesChanged);
                         }
                         if !settings_events.is_empty() {
                             (shared.sink)(settings_events);
@@ -9383,6 +9392,71 @@ mod tests {
             session.keymap().bindings[0].command.as_deref(),
             Some("command-b")
         );
+    }
+
+    #[test]
+    fn an_external_theme_binding_edit_notifies_the_open_session_for_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let themes = dir.path().join(".notes-app/themes");
+        fs::create_dir_all(&themes).unwrap();
+        let path = themes.join("bindings.json");
+        let write = |theme: &str| {
+            fs::write(&path, format!(r#"{{"default":"{theme}"}}"#)).unwrap();
+        };
+        write("Alpha");
+        let (_index_dir, session, events) = open(&dir);
+        session.watch().unwrap();
+        write("Bravo");
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut notified = false;
+        while Instant::now() < deadline {
+            if let Ok(batch) = events.recv_timeout(Duration::from_millis(100))
+                && batch
+                    .iter()
+                    .any(|event| matches!(event, VaultEvent::ThemesChanged))
+            {
+                notified = true;
+                break;
+            }
+        }
+        assert!(
+            notified,
+            "the changed theme binding should request a reload"
+        );
+    }
+
+    #[test]
+    fn an_external_theme_token_edit_notifies_the_open_session_for_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let themes = dir.path().join(".notes-app/themes");
+        fs::create_dir_all(&themes).unwrap();
+        let path = themes.join("Alpha.tokens.json");
+        let write = |name: &str| {
+            fs::write(
+                &path,
+                format!(r#"{{"id":"Alpha","name":"{name}","tokens":{{}}}}"#),
+            )
+            .unwrap();
+        };
+        write("Alpha");
+        let (_index_dir, session, events) = open(&dir);
+        session.watch().unwrap();
+        write("Bravo");
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut notified = false;
+        while Instant::now() < deadline {
+            if let Ok(batch) = events.recv_timeout(Duration::from_millis(100))
+                && batch
+                    .iter()
+                    .any(|event| matches!(event, VaultEvent::ThemesChanged))
+            {
+                notified = true;
+                break;
+            }
+        }
+        assert!(notified, "the changed theme tokens should request a reload");
     }
 
     #[test]

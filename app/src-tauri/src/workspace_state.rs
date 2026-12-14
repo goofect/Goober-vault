@@ -719,6 +719,21 @@ mod tests {
     }
 
     #[test]
+    fn a_leading_dot_theme_id_keeps_the_state_readable_for_the_loader_to_report() {
+        let store = WorkspaceStateStore::new(None);
+        store
+            .write(WorkspaceState {
+                active_theme: Some(".hidden".into()),
+                ..WorkspaceState::default()
+            })
+            .unwrap();
+        assert_eq!(
+            store.read().unwrap().active_theme.as_deref(),
+            Some(".hidden")
+        );
+    }
+
+    #[test]
     fn rejects_an_invalid_device_local_theme_id() {
         let store = WorkspaceStateStore::new(None);
         let invalid = WorkspaceState {

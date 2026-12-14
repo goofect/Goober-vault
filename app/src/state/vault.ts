@@ -7,6 +7,7 @@ import { errorText, host } from "../host";
 import type { Diagnostic, Hit, KeymapFile, LayoutRegistry, Metrics, TreeEntry, VaultEvent, VaultInfo } from "../host";
 import { vaultLifecycle } from "./lifecycle";
 import { deliverQueryDelta } from "../features/rules";
+import { loadActiveTheme } from "../features/theme/apply";
 
 const LAST_FOLDER = "notes.lastFolder"; // a preference only; the vault holds all content
 
@@ -306,6 +307,10 @@ export async function handleVaultEvent(event: VaultEvent) {
   }
   if (event.type === "keymap_changed") {
     await refreshKeymap();
+    return;
+  }
+  if (event.type === "themes_changed") {
+    await loadActiveTheme();
     return;
   }
   if (event.type === "file_changed" || event.type === "note_saved") {

@@ -10,6 +10,7 @@ import type { LayoutRegistry, LayoutSaveRequest, LayoutSaveTextRequest, LayoutDo
 import type { KeymapFile } from "./types";
 import type { ViewBlockResult } from "./types";
 import type { ConstructorSelection } from "./types";
+import type { ThemeLoad } from "./types";
 
 export type * from "./types";
 
@@ -171,6 +172,7 @@ export const host = {
   windowZoom: (change: import("./types").ZoomChange) => invoke<number>("window_zoom", { change }),
   workspaceStateWrite: (vaultKey: string, value: import("./types").WorkspaceState) =>
     invoke<import("./types").WorkspaceState>("workspace_state_write", { vaultKey, generation, value }),
+  themeActive: () => read<ThemeLoad>("theme_active"),
   layoutsList: () => read<LayoutRegistry>("layouts_list"),
   keymapRead: () => read<KeymapFile>("keymap_read"),
   layoutSave: (request: LayoutSaveRequest) =>
