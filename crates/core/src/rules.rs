@@ -239,7 +239,7 @@ impl RuleFile {
             .lines()
             .enumerate()
             .filter_map(|(index, line)| {
-                let line = line.trim();
+                let line = line.strip_prefix('\u{feff}').unwrap_or(line).trim();
                 let rest = line.strip_prefix(&header)?;
                 let rest = rest.trim_start();
                 (rest.is_empty() || rest.starts_with('#'))
@@ -1386,6 +1386,43 @@ set = { accent = "gray" }
                 .as_deref(),
             Some(["single".to_string()].as_slice())
         );
+    }
+
+    #[test]
+    fn style_tags_handle_crlf_unicode_names_and_empty_arrays() {
+        let source = concat!(
+            "[[style]]\r\n",
+            "id = \"note\"\r\n",
+            "when = '1 == 1'\r\n",
+            "target = \"note\"\r\n",
+            "set = { accent = \"red\", style_tag = [\"alpha\", \"éclair\"] }\r\n\r\n",
+            "[[style]]\r\n",
+            "id = \"empty\"\r\n",
+            "when = '1 == 1'\r\n",
+            "target = \"row\"\r\n",
+            "set = { style_tag = [] }\r\n",
+        );
+        let source = format!("\u{feff}{source}");
+        let root = vault_with(&[("10-style.toml", &source)]);
+        let registry = RuleRegistry::load(root.path());
+
+        assert_eq!(registry.rules.len(), 2);
+        assert_eq!(codes(&registry), ["style_invalid_tag"]);
+        assert_eq!(
+            registry.diagnostics[0].path.as_deref(),
+            Some(".notes-app/rules/10-style.toml")
+        );
+        assert_eq!(registry.diagnostics[0].line, Some(1));
+
+        let mut engine = FormulaEngine::default();
+        let result = registry.evaluate(&mut engine, &data(&[], "2026-12-11"));
+        let note = result.for_target(RuleTarget::Note).unwrap();
+        assert_eq!(note.accent.as_deref(), Some("red"));
+        assert_eq!(
+            note.style_tag.as_deref(),
+            Some(["alpha".to_string()].as_slice())
+        );
+        assert!(result.for_target(RuleTarget::Row).is_none());
     }
 
     #[test]

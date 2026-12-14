@@ -48,9 +48,10 @@ describe("typed rule styles", () => {
   });
 
   it("drops malformed, duplicate, and excess host tags at the renderer boundary", () => {
-    const tags = ["alpha", "bad_name", "beta", "alpha", "linebreak\n", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota"];
+    const tags = ["alpha", "bad_name", "beta", "alpha", "linebreak\n", "éclair", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota"];
     const rules = evaluation([{ target: "node", set: { style_tag: tags } as never }]);
     expect(ruleStyleTags(rules, "node")).toBe("alpha beta gamma delta epsilon zeta eta theta");
+    expect(ruleStyleTags(evaluation([{ target: "node", set: { style_tag: [] } }]), "node")).toBeUndefined();
   });
 
   it("rejects unsafe or malformed host values and serializes only custom properties", () => {
