@@ -371,6 +371,74 @@ fn patch_refuses_a_saved_draft_without_changing_the_note_or_draft_store() {
 }
 
 #[test]
+fn patch_without_a_draft_database_does_not_create_one() {
+    let temp = TestDirectory::new();
+    let vault_path = temp.path().join("vault");
+    let data_dir = temp.path().join("app-data");
+    fs::create_dir_all(vault_path.join(".notes-app")).unwrap();
+    fs::write(
+        vault_path.join(".notes-app/vault.json"),
+        "{\"vault_id\":\"fixture-vault\"}\n",
+    )
+    .unwrap();
+    let source = "---\nparent: before\n---\nEntry.\n";
+    let note_path = vault_path.join("Alpha.md");
+    fs::write(&note_path, source).unwrap();
+    let revision = Revision::of(source.as_bytes(), None).hash;
+    let store_dir = data_dir.join("vaults/fixture-vault");
+    let drafts_path = store_dir.join("drafts.sqlite");
+    fs::create_dir_all(&store_dir).unwrap();
+
+    let saved = invoke_patch(&vault_path, &data_dir, &revision, "after", None);
+
+    assert_eq!(
+        saved.status.code(),
+        Some(0),
+        "patch failed: {}",
+        String::from_utf8_lossy(&saved.stderr)
+    );
+    assert!(
+        fs::read_to_string(note_path)
+            .unwrap()
+            .contains("parent: after")
+    );
+    assert!(!drafts_path.exists());
+}
+
+#[test]
+fn patch_fails_closed_on_an_unreadable_draft_database() {
+    let temp = TestDirectory::new();
+    let vault_path = temp.path().join("vault");
+    let data_dir = temp.path().join("app-data");
+    fs::create_dir_all(vault_path.join(".notes-app")).unwrap();
+    fs::write(
+        vault_path.join(".notes-app/vault.json"),
+        "{\"vault_id\":\"fixture-vault\"}\n",
+    )
+    .unwrap();
+    let source = "---\nparent: before\n---\nEntry.\n";
+    let note_path = vault_path.join("Alpha.md");
+    fs::write(&note_path, source).unwrap();
+    let revision = Revision::of(source.as_bytes(), None).hash;
+    let drafts_path = data_dir.join("vaults/fixture-vault").join("drafts.sqlite");
+    fs::create_dir_all(drafts_path.parent().unwrap()).unwrap();
+    let invalid_database = b"not a SQLite database";
+    fs::write(&drafts_path, invalid_database).unwrap();
+
+    let refused = invoke_patch(&vault_path, &data_dir, &revision, "after", None);
+
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert_eq!(refused.status.code(), Some(1), "stderr: {stderr}");
+    assert!(
+        stderr.contains("could not read draft store"),
+        "stderr: {stderr}"
+    );
+    assert_eq!(fs::read(&note_path).unwrap(), source.as_bytes());
+    assert_eq!(fs::read(&drafts_path).unwrap(), invalid_database);
+    assert!(!drafts_path.parent().unwrap().join("device.json").exists());
+}
+
+#[test]
 fn stale_revision_conflicts_exit_two_for_remove_and_task_toggle() {
     let temp = TestDirectory::new();
     let vault_path = temp.path().join("vault");

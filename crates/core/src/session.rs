@@ -6457,6 +6457,7 @@ mod tests {
         let (saved_tx, saved_rx) = mpsc::channel();
         let saving_session = Arc::clone(&session);
         let barrier_requests = session.shared.index_barrier_requests.load(Ordering::SeqCst);
+        let deadline = Instant::now() + Duration::from_secs(10);
         let saving = std::thread::spawn(move || {
             let result = saving_session.save_note("target.md", "saved\n", &base);
             let _ = saved_tx.send(result);
@@ -6469,6 +6470,9 @@ mod tests {
             }
             if let Ok(result) = saved_rx.try_recv() {
                 break Some(result);
+            }
+            if Instant::now() >= deadline {
+                break None;
             }
             std::thread::yield_now();
         };
