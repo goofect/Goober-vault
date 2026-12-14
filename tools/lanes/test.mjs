@@ -180,5 +180,5 @@ try {
   console.log('harness test passed');
 } finally {
   child?.kill('SIGKILL');
-  fs.rmSync(tmp, { recursive: true, force: true });
+  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); // a stopped child may still be writing
 }
