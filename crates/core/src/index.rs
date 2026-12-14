@@ -42,8 +42,8 @@ use crate::formula::{
 use crate::markdown::{Analysis, AnchorStatus, LinkKind, analyze, link_name};
 use crate::metadata::{
     DiagnosticSeverity, EffectiveProperty, ExtractedProperty, FieldSchema, Metadata,
-    PropertyOrigin, PropertyType, ResolvedSchema, SchemaRegistry, WorkspaceProblem,
-    block_fingerprints, extract_properties, resolve_effective_properties,
+    MetadataDiagnostic, PropertyOrigin, PropertyType, ResolvedSchema, SchemaRegistry,
+    WorkspaceProblem, block_fingerprints, extract_properties, resolve_effective_properties,
 };
 use crate::note::{NoteFile, Revision};
 use crate::query::{QueryFilter, QueryOperator, QueryPage, QueryRequest, QueryRow, QueryScope};
@@ -156,7 +156,7 @@ pub struct PropertyKey {
 }
 
 /// Bump when the schema changes; an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 20;
+const SCHEMA_VERSION: i64 = 21;
 /// Notes read and parsed in parallel per step, so only this many bodies are in memory.
 const CHUNK: usize = 16;
 const STATEMENT_CACHE_CAPACITY: usize = 128;
@@ -368,7 +368,7 @@ CREATE TABLE field_rules(
   items_json TEXT CHECK(items_json IS NULL OR json_valid(items_json)),
   object_value INTEGER NOT NULL DEFAULT 0 CHECK(object_value IN (0,1)),
   relation_cardinality TEXT CHECK(relation_cardinality IS NULL OR relation_cardinality IN ('one','many')),
-  merge_mode TEXT NOT NULL DEFAULT 'override' CHECK(merge_mode IN ('override','nearest','union','intersect','min','max')),
+  merge_mode TEXT NOT NULL DEFAULT 'override' CHECK(merge_mode IN ('override','union','intersect','min','max')),
   storage TEXT NOT NULL DEFAULT 'markdown' CHECK(storage IN ('markdown','app')),
   schema_id TEXT,
   default_json TEXT CHECK(default_json IS NULL OR json_valid(default_json)),
@@ -421,22 +421,205 @@ CREATE VIEW block_ancestry AS
       WHERE b.parent_id IS NOT NULL AND w.depth<256
   ) SELECT block_id,ancestor_id,depth FROM walk;
 CREATE VIEW property_candidates AS
-  SELECT a.block_id AS target_id,p.key,p.property_id,a.depth FROM block_ancestry a JOIN properties p ON p.block_id=a.ancestor_id
-  UNION ALL
-  SELECT b.block_id,p.key,p.property_id,1+(SELECT MAX(x.depth) FROM block_ancestry x WHERE x.block_id=b.block_id)
-    FROM blocks b JOIN properties p ON p.file_id=b.file_id AND p.block_id IS NULL;
-CREATE VIEW effective_properties AS
-  WITH ranked AS (
-    SELECT c.target_id,c.key,c.property_id,c.depth,
-      ROW_NUMBER() OVER(PARTITION BY c.target_id,c.key ORDER BY c.depth,p.conflict DESC,p.property_id) AS rn
-    FROM property_candidates c JOIN properties p ON p.property_id=c.property_id
+  WITH candidates AS (
+    SELECT b.file_id,a.block_id AS target_id,p.block_id AS source_block_id,p.key,p.property_id,a.depth
+      FROM block_ancestry a JOIN blocks b ON b.block_id=a.block_id
+      JOIN properties p ON p.block_id=a.ancestor_id
+    UNION ALL
+    SELECT b.file_id,b.block_id,p.block_id AS source_block_id,p.key,p.property_id,
+           1+(SELECT MAX(x.depth) FROM block_ancestry x WHERE x.block_id=b.block_id)
+      FROM blocks b JOIN properties p ON p.file_id=b.file_id AND p.block_id IS NULL
   )
-  SELECT r.target_id,r.key,p.value_type,
-    CASE WHEN p.conflict=1 THEN NULL ELSE p.value_text END AS value_text,
-    CASE WHEN p.conflict=1 THEN NULL ELSE p.value_num END AS value_num,
-    CASE WHEN p.conflict=1 THEN NULL ELSE p.value_json END AS value_json,
-    p.block_id AS source_block_id,p.origin,r.depth AS inheritance_depth,p.conflict AS has_conflict
-  FROM ranked r JOIN properties p ON p.property_id=r.property_id WHERE r.rn=1;
+  SELECT file_id,target_id,source_block_id,
+         FIRST_VALUE(key) OVER(
+           PARTITION BY file_id,target_id,key COLLATE NOCASE ORDER BY property_id
+         ) AS key,
+         property_id,depth
+    FROM candidates;
+CREATE VIEW scope_property_states AS
+  WITH grouped AS (
+    SELECT c.file_id,c.target_id,c.key,c.source_block_id,c.depth,
+           COALESCE(fr.merge_mode,'override') AS merge_mode,
+           COALESCE(fr.storage,'markdown') AS storage,
+           CASE WHEN fr.object_value=1 THEN NULL ELSE fr.value_type END AS declared_type,
+           COUNT(*) AS entry_count,
+           MAX(p.conflict) AS property_conflict,
+           MAX(CASE WHEN (COALESCE(fr.storage,'markdown')='app' AND p.origin<>'catalog')
+                          OR (COALESCE(fr.storage,'markdown')<>'app' AND p.origin='catalog')
+                    THEN 1 ELSE 0 END) AS storage_conflict,
+           MAX(CASE WHEN (p.origin<>'catalog' AND p.value_text='!unset')
+                         OR (p.origin='catalog' AND p.value_json='{\"unset\":true}')
+                    THEN 1 ELSE 0 END) AS unset_value,
+           COALESCE(MIN(CASE WHEN p.origin='catalog' THEN p.property_id END),MIN(p.property_id)) AS property_id
+      FROM property_candidates c
+      JOIN properties p ON p.property_id=c.property_id
+      LEFT JOIN field_rules fr ON fr.file_id=c.file_id AND fr.key=c.key COLLATE NOCASE
+     GROUP BY c.file_id,c.target_id,c.key COLLATE NOCASE,c.source_block_id,c.depth,
+              COALESCE(fr.merge_mode,'override'),COALESCE(fr.storage,'markdown'),
+              fr.value_type,fr.object_value
+  )
+  SELECT g.file_id,g.target_id,g.key,g.source_block_id,g.depth,g.merge_mode,g.storage,
+         g.declared_type,g.entry_count,g.property_conflict,g.storage_conflict,g.unset_value,
+         p.property_id,p.value_type,p.value_text,p.value_num,p.value_json,p.origin,
+         CASE WHEN g.storage_conflict=1 THEN 'storage_conflict'
+              WHEN g.property_conflict=1 OR g.entry_count>1 THEN 'duplicate_conflict'
+              WHEN g.unset_value=1 THEN 'unset'
+              ELSE 'valid' END AS status,
+         CASE WHEN g.merge_mode IN ('union','intersect')
+                    THEN p.value_type='list' AND json_type(p.value_json)='array'
+              WHEN g.merge_mode IN ('min','max')
+                    THEN (COALESCE(g.declared_type,p.value_type)='number'
+                          AND p.value_type='number' AND p.value_num IS NOT NULL)
+                      OR (COALESCE(g.declared_type,p.value_type)='date' AND p.value_text IS NOT NULL
+                          AND p.value_text=substr(p.value_text,1,10)
+                          AND length(CAST(p.value_text AS BLOB))=10
+                          AND substr(p.value_text,1,10) GLOB '????-??-??'
+                          AND p.value_num IS NOT NULL
+                          AND date(substr(p.value_text,1,10))=substr(p.value_text,1,10))
+                      -- value_num is derived by Rust's RFC3339 parser, so SQL accepts the same datetimes.
+                      OR (COALESCE(g.declared_type,p.value_type)='datetime'
+                          AND p.value_text IS NOT NULL AND p.value_num IS NOT NULL)
+              ELSE 1 END AS type_fits
+    FROM grouped g JOIN properties p ON p.property_id=g.property_id;
+CREATE VIEW effective_properties_override AS
+  WITH ranked AS (
+    SELECT s.*,ROW_NUMBER() OVER(
+      PARTITION BY target_id,key ORDER BY depth
+    ) AS rn
+      FROM scope_property_states s
+     WHERE merge_mode='override'
+  )
+  SELECT target_id,key,COALESCE(declared_type,value_type) AS value_type,
+         CASE WHEN status='valid' THEN value_text END AS value_text,
+         CASE WHEN status='valid' THEN value_num END AS value_num,
+         CASE WHEN status='valid' THEN value_json END AS value_json,
+         source_block_id,origin,depth AS inheritance_depth,
+         CASE WHEN status IN ('storage_conflict','duplicate_conflict') THEN 1 ELSE 0 END AS has_conflict
+    FROM ranked WHERE rn=1;
+CREATE VIEW merge_contributors AS
+  WITH bounded AS (
+    SELECT s.*,
+           MIN(CASE WHEN status='unset' THEN depth END) OVER(
+             PARTITION BY target_id,key
+           ) AS unset_depth
+      FROM scope_property_states s
+     WHERE merge_mode<>'override'
+  )
+  SELECT target_id,key,merge_mode,declared_type,property_id,value_type,value_text,value_num,
+         value_json,source_block_id,origin,depth
+    FROM bounded
+   WHERE status='valid' AND type_fits=1 AND (unset_depth IS NULL OR depth<unset_depth);
+CREATE VIEW effective_list_properties AS
+  WITH contributors AS (
+    SELECT * FROM merge_contributors WHERE merge_mode IN ('union','intersect')
+  ), scopes AS (
+    SELECT target_id,key,merge_mode,COUNT(*) AS scope_count,MIN(depth) AS depth
+      FROM contributors GROUP BY target_id,key,merge_mode
+  ), sources AS (
+    SELECT *,ROW_NUMBER() OVER(PARTITION BY target_id,key,merge_mode ORDER BY depth,property_id) AS rn
+      FROM contributors
+  ), items AS (
+    SELECT DISTINCT c.target_id,c.key,c.merge_mode,c.depth,j.type AS item_type,j.value AS item_value
+      FROM contributors c JOIN json_each(c.value_json) j
+  ), counted AS (
+    SELECT target_id,key,merge_mode,item_type,item_value,COUNT(DISTINCT depth) AS scope_count
+      FROM items GROUP BY target_id,key,merge_mode,item_type,item_value
+  )
+  SELECT s.target_id,s.key,COALESCE(src.declared_type,'list') AS value_type,
+         NULL AS value_text,NULL AS value_num,
+         COALESCE((
+           SELECT json_group_array(
+                    CASE WHEN i.item_type IN ('array','object') THEN json(i.item_value)
+                         WHEN i.item_type='true' THEN json('true')
+                         WHEN i.item_type='false' THEN json('false')
+                         ELSE i.item_value END
+                  )
+             FROM counted i
+            WHERE i.target_id=s.target_id AND i.key=s.key AND i.merge_mode=s.merge_mode
+              AND (s.merge_mode='union' OR i.scope_count=s.scope_count)
+         ),'[]') AS value_json,
+         src.source_block_id,src.origin,s.depth AS inheritance_depth,0 AS has_conflict
+    FROM scopes s JOIN sources src
+      ON src.target_id=s.target_id AND src.key=s.key AND src.merge_mode=s.merge_mode AND src.rn=1;
+CREATE VIEW effective_extreme_properties AS
+  WITH ranked AS (
+    SELECT c.*,
+           MIN(c.depth) OVER (PARTITION BY target_id,key,merge_mode) AS nearest_depth,
+           ROW_NUMBER() OVER(
+      PARTITION BY target_id,key,merge_mode
+      ORDER BY CASE WHEN merge_mode='min' THEN value_num END ASC,
+               CASE WHEN merge_mode='max' THEN value_num END DESC,
+               depth,property_id
+    ) AS rn
+      FROM merge_contributors c WHERE merge_mode IN ('min','max')
+  )
+  SELECT target_id,key,COALESCE(declared_type,value_type) AS value_type,value_text,value_num,value_json,
+         source_block_id,origin,nearest_depth AS inheritance_depth,0 AS has_conflict
+    FROM ranked WHERE rn=1;
+CREATE VIEW effective_merge_empty_properties AS
+  WITH bounded AS (
+    SELECT s.*,
+           MIN(CASE WHEN status='unset' THEN depth END) OVER(
+             PARTITION BY target_id,key
+           ) AS unset_depth,
+           ROW_NUMBER() OVER(
+             PARTITION BY target_id,key
+             ORDER BY CASE WHEN status IN ('storage_conflict','duplicate_conflict') THEN 0 ELSE 1 END,
+                      depth
+           ) AS rn
+      FROM scope_property_states s
+     WHERE merge_mode<>'override'
+  )
+  SELECT b.target_id,b.key,COALESCE(b.declared_type,b.value_type) AS value_type,
+         NULL AS value_text,NULL AS value_num,NULL AS value_json,
+         b.source_block_id,b.origin,b.depth AS inheritance_depth,
+         CASE WHEN b.status IN ('storage_conflict','duplicate_conflict') THEN 1 ELSE 0 END AS has_conflict
+    FROM bounded b
+   WHERE b.rn=1 AND b.unset_depth IS NULL
+     AND NOT EXISTS(
+       SELECT 1 FROM merge_contributors c WHERE c.target_id=b.target_id AND c.key=b.key
+     );
+CREATE VIEW effective_unset_properties AS
+  WITH ranked AS (
+    SELECT s.*,ROW_NUMBER() OVER(PARTITION BY target_id,key ORDER BY depth) AS rn
+      FROM scope_property_states s
+     WHERE merge_mode<>'override' AND status='unset'
+  )
+  SELECT r.target_id,r.key,COALESCE(r.declared_type,r.value_type) AS value_type,
+         NULL AS value_text,NULL AS value_num,NULL AS value_json,
+         r.source_block_id,r.origin,r.depth AS inheritance_depth,0 AS has_conflict
+    FROM ranked r
+   WHERE r.rn=1 AND NOT EXISTS(
+     SELECT 1 FROM merge_contributors c WHERE c.target_id=r.target_id AND c.key=r.key
+   );
+CREATE VIEW effective_properties AS
+  WITH resolved AS (
+    SELECT target_id,key,value_type,value_text,value_num,value_json,source_block_id,origin,
+           inheritance_depth,has_conflict FROM effective_properties_override
+    UNION ALL
+    SELECT target_id,key,value_type,value_text,value_num,value_json,source_block_id,origin,
+           inheritance_depth,has_conflict FROM effective_list_properties
+    UNION ALL
+    SELECT target_id,key,value_type,value_text,value_num,value_json,source_block_id,origin,
+           inheritance_depth,has_conflict FROM effective_extreme_properties
+    UNION ALL
+    SELECT target_id,key,value_type,value_text,value_num,value_json,source_block_id,origin,
+           inheritance_depth,has_conflict FROM effective_merge_empty_properties
+    UNION ALL
+    SELECT target_id,key,value_type,value_text,value_num,value_json,source_block_id,origin,
+           inheritance_depth,has_conflict FROM effective_unset_properties
+  ), depth_limited AS (
+    SELECT DISTINCT a.block_id AS target_id
+      FROM block_ancestry a JOIN blocks ancestor ON ancestor.block_id=a.ancestor_id
+     WHERE a.depth=256
+  )
+  SELECT r.target_id,r.key,r.value_type,
+         CASE WHEN d.target_id IS NULL THEN r.value_text END AS value_text,
+         CASE WHEN d.target_id IS NULL THEN r.value_num END AS value_num,
+         CASE WHEN d.target_id IS NULL THEN r.value_json END AS value_json,
+         r.source_block_id,r.origin,r.inheritance_depth,r.has_conflict,
+         d.target_id IS NOT NULL AS limit_exceeded
+    FROM resolved r LEFT JOIN depth_limited d ON d.target_id=r.target_id;
 CREATE TABLE block_ancestry_cache(
   block_id TEXT NOT NULL,
   ancestor_id TEXT NOT NULL,
@@ -456,6 +639,7 @@ CREATE TABLE effective_properties_cache(
   origin TEXT NOT NULL,
   inheritance_depth INTEGER NOT NULL,
   has_conflict INTEGER NOT NULL,
+  limit_exceeded INTEGER NOT NULL,
   PRIMARY KEY(target_id,key)
 ) WITHOUT ROWID;
 CREATE INDEX effective_properties_cache_by_key
@@ -924,36 +1108,6 @@ fn remove_db(path: &Path) {
     }
 }
 
-struct CacheProperty {
-    id: i64,
-    block_id: Option<String>,
-    key: String,
-    value_type: String,
-    value_text: Option<String>,
-    value_num: Option<f64>,
-    value_json: Option<String>,
-    origin: String,
-    conflict: bool,
-}
-
-fn choose_cache_property<'a>(
-    selected: &mut HashMap<&'a str, (u32, &'a CacheProperty)>,
-    candidate: &'a CacheProperty,
-    depth: u32,
-) {
-    let replace = selected
-        .get(candidate.key.as_str())
-        .is_none_or(|(current_depth, current)| {
-            depth < *current_depth
-                || (depth == *current_depth
-                    && (candidate.conflict && !current.conflict
-                        || (candidate.conflict == current.conflict && candidate.id < current.id)))
-        });
-    if replace {
-        selected.insert(&candidate.key, (depth, candidate));
-    }
-}
-
 fn delete_query_caches_for_file(tx: &Transaction<'_>, file_id: i64) -> rusqlite::Result<()> {
     tx.execute(
         "DELETE FROM block_ancestry_cache
@@ -968,57 +1122,418 @@ fn delete_query_caches_for_file(tx: &Transaction<'_>, file_id: i64) -> rusqlite:
     Ok(())
 }
 
+fn is_unset_property(property: &ExtractedProperty) -> bool {
+    if property.origin == PropertyOrigin::Catalog {
+        is_catalog_unset_value(&property.value)
+    } else {
+        property.value.as_str() == Some("!unset")
+    }
+}
+
+fn resolve_index_effective_properties(
+    target: Option<&str>,
+    parents: &HashMap<String, Option<String>>,
+    properties: &[ExtractedProperty],
+    schema: &ResolvedSchema,
+) -> Vec<EffectiveProperty> {
+    let mut scope_depths = HashMap::<Option<String>, u32>::new();
+    let mut scope_limit_exceeded = false;
+    if let Some(target) = target {
+        let mut current = Some(target.to_string());
+        let mut depth = 0;
+        let mut seen = HashSet::new();
+        while let Some(scope) = current {
+            if depth > 256 || !seen.insert(scope.clone()) {
+                break;
+            }
+            scope_limit_exceeded |= depth == 256;
+            current = parents.get(&scope).cloned().flatten();
+            scope_depths.insert(Some(scope), depth);
+            depth += 1;
+        }
+        scope_depths.insert(None, depth);
+    } else {
+        scope_depths.insert(None, 0);
+    }
+    // Only the target's chain takes part: another scope must not choose a key's spelling
+    // (Appendix A takes it from the target's candidates).
+    let properties = properties
+        .iter()
+        .filter(|property| scope_depths.contains_key(&property.block_id))
+        .cloned()
+        .collect::<Vec<_>>();
+
+    let mut remove = HashSet::<usize>::new();
+    let mut ignored = BTreeMap::<String, Vec<MetadataDiagnostic>>::new();
+    let mut fallback = HashMap::<String, (ExtractedProperty, u32, bool)>::new();
+    let mut nearest_contributor_depth = HashMap::<String, u32>::new();
+    let mut unset_keys = HashSet::<String>::new();
+    for (key, field) in &schema.fields {
+        if !matches!(field.merge.as_str(), "union" | "intersect" | "min" | "max") {
+            continue;
+        }
+        let normalized = key.to_lowercase();
+        let mut scopes = HashMap::<Option<String>, Vec<usize>>::new();
+        for (index, property) in properties.iter().enumerate() {
+            if property.key.eq_ignore_ascii_case(key) {
+                scopes
+                    .entry(property.block_id.clone())
+                    .or_default()
+                    .push(index);
+            }
+        }
+        let unset_depth = scopes
+            .iter()
+            .filter_map(|(scope, indices)| {
+                if indices.len() != 1 {
+                    return None;
+                }
+                let property = &properties[indices[0]];
+                (is_unset_property(property)
+                    && !property.conflicted
+                    && (property.origin == PropertyOrigin::Catalog) == (field.storage == "app"))
+                    .then(|| scope_depths.get(scope).copied())
+                    .flatten()
+            })
+            .min();
+        if unset_depth.is_some() {
+            unset_keys.insert(normalized.clone());
+        }
+        for (scope, indices) in scopes {
+            let depth = scope_depths.get(&scope).copied().unwrap_or(0);
+            if unset_depth.is_some_and(|unset_depth| depth >= unset_depth) {
+                continue;
+            }
+            let values = indices
+                .iter()
+                .map(|index| &properties[*index])
+                .collect::<Vec<_>>();
+            let misplaced = values.iter().find(|property| {
+                (property.origin == PropertyOrigin::Catalog) != (field.storage == "app")
+            });
+            if let Some(property) = misplaced {
+                let name = scope.as_deref().unwrap_or("file root");
+                ignored
+                    .entry(normalized.clone())
+                    .or_default()
+                    .push(MetadataDiagnostic {
+                        code: "storage_conflict".into(),
+                        message: format!(
+                            "The '{}' merge ignored scope '{name}' for key '{key}' because its stored value conflicts with the declared storage.",
+                            field.merge
+                        ),
+                        block_id: scope.clone(),
+                        span: property.value_span.clone(),
+                        source: None,
+                        severity: None,
+                    });
+                let replace =
+                    fallback
+                        .get(&normalized)
+                        .is_none_or(|(_, current_depth, current_conflict)| {
+                            !current_conflict || depth < *current_depth
+                        });
+                if replace {
+                    let source = values
+                        .iter()
+                        .find(|property| property.origin == PropertyOrigin::Catalog)
+                        .copied()
+                        .unwrap_or(*property);
+                    fallback.insert(normalized.clone(), (source.clone(), depth, true));
+                }
+                remove.extend(indices);
+                continue;
+            }
+            if values.len() != 1 || values[0].conflicted {
+                let source = values
+                    .iter()
+                    .find(|property| property.origin == PropertyOrigin::Catalog)
+                    .copied()
+                    .unwrap_or(values[0]);
+                let replace =
+                    fallback
+                        .get(&normalized)
+                        .is_none_or(|(_, current_depth, current_conflict)| {
+                            !current_conflict || depth < *current_depth
+                        });
+                if replace {
+                    fallback.insert(normalized.clone(), (source.clone(), depth, true));
+                }
+                continue;
+            }
+            if is_unset_property(values[0]) {
+                continue;
+            }
+            let property = values[0];
+            if merge_value_fits(&field.merge, field.value_type, property) {
+                nearest_contributor_depth
+                    .entry(normalized.clone())
+                    .and_modify(|nearest| *nearest = (*nearest).min(depth))
+                    .or_insert(depth);
+                continue;
+            }
+
+            let name = scope.as_deref().unwrap_or("file root");
+            ignored
+                .entry(normalized.clone())
+                .or_default()
+                .push(MetadataDiagnostic {
+                    code: "merge_value_type".into(),
+                    message: format!(
+                        "The '{}' merge ignored scope '{name}' for key '{key}' because its stored value type does not fit the mode.",
+                        field.merge
+                    ),
+                    block_id: scope.clone(),
+                    span: property.value_span.clone(),
+                    source: None,
+                    severity: Some(DiagnosticSeverity::Info),
+                });
+            let replace =
+                fallback
+                    .get(&normalized)
+                    .is_none_or(|(_, current_depth, current_conflict)| {
+                        !*current_conflict && depth < *current_depth
+                    });
+            if replace {
+                fallback.insert(normalized.clone(), (property.clone(), depth, false));
+            }
+            remove.extend(indices);
+        }
+    }
+
+    let mut filtered = properties
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !remove.contains(index))
+        .map(|(_, property)| property.clone())
+        .collect::<Vec<_>>();
+    for property in &mut filtered {
+        if is_unset_property(property) {
+            property.value = Value::String("!unset".into());
+        } else if property.origin == PropertyOrigin::Catalog
+            && property.value.as_str() == Some("!unset")
+        {
+            property.value = Value::Null;
+        }
+    }
+    let list_merge_keys = schema
+        .fields
+        .iter()
+        .filter(|(_, field)| matches!(field.merge.as_str(), "union" | "intersect"))
+        .map(|(key, _)| key.to_lowercase())
+        .collect::<HashSet<_>>();
+    for property in &mut filtered {
+        if !list_merge_keys.contains(&property.key.to_lowercase()) {
+            continue;
+        }
+        let Some(items) = property.value.as_array_mut() else {
+            continue;
+        };
+        let mut unique = Vec::with_capacity(items.len());
+        for item in std::mem::take(items) {
+            if !unique.contains(&item) {
+                unique.push(item);
+            }
+        }
+        *items = unique;
+    }
+    let temporal_keys = schema
+        .fields
+        .iter()
+        .filter(|(key, field)| {
+            matches!(field.merge.as_str(), "min" | "max")
+                && (matches!(
+                    field.value_type,
+                    Some(PropertyType::Date) | Some(PropertyType::Datetime)
+                ) || properties.iter().any(|property| {
+                    property.key.eq_ignore_ascii_case(key)
+                        && matches!(
+                            property.value_type,
+                            PropertyType::Date | PropertyType::Datetime
+                        )
+                }))
+        })
+        .map(|(key, _)| key.to_lowercase())
+        .collect::<HashSet<_>>();
+    let temporal_value_type = |key: &str, value_type| {
+        schema
+            .fields
+            .iter()
+            .find(|(field_key, _)| field_key.eq_ignore_ascii_case(key))
+            .and_then(|(_, field)| {
+                matches!(
+                    field.value_type,
+                    Some(PropertyType::Date) | Some(PropertyType::Datetime)
+                )
+                .then_some(field.value_type)
+                .flatten()
+            })
+            .unwrap_or(value_type)
+    };
+    for property in &mut filtered {
+        if temporal_keys.contains(&property.key.to_lowercase()) {
+            let value_type = temporal_value_type(&property.key, property.value_type);
+            if let Some(value) = indexed_value_number(value_type, &property.value) {
+                property.value = Value::from(value);
+            }
+        }
+    }
+    let mut resolved = resolve_effective_properties(target, parents, &filtered, schema);
+    for property in &mut resolved {
+        if property.conflicted
+            || property.origin != PropertyOrigin::Catalog
+            || property.value != Some(Value::Null)
+            || !schema.fields.iter().any(|(key, field)| {
+                key.eq_ignore_ascii_case(&property.key) && field.merge == "override"
+            })
+        {
+            continue;
+        }
+        if properties.iter().any(|source| {
+            source.origin == PropertyOrigin::Catalog
+                && source.block_id == property.source_block_id
+                && source.key.eq_ignore_ascii_case(&property.key)
+                && source.value.as_str() == Some("!unset")
+        }) {
+            property.value = Some(Value::String("!unset".into()));
+        }
+    }
+    for property in &mut resolved {
+        if let Some(depth) = nearest_contributor_depth.get(&property.key.to_lowercase()) {
+            property.inheritance_depth = *depth;
+        }
+        if !temporal_keys.contains(&property.key.to_lowercase()) || property.value.is_none() {
+            continue;
+        }
+        if let Some(source) = properties.iter().find(|candidate| {
+            candidate.key.eq_ignore_ascii_case(&property.key)
+                && candidate.block_id == property.source_block_id
+                && candidate.origin == property.origin
+                && indexed_value_number(
+                    temporal_value_type(&candidate.key, candidate.value_type),
+                    &candidate.value,
+                )
+                .is_some()
+        }) {
+            property.value = Some(source.value.clone());
+        }
+    }
+    for (key, mut diagnostics) in ignored {
+        diagnostics.sort_by(|left, right| {
+            scope_depths
+                .get(&left.block_id)
+                .cmp(&scope_depths.get(&right.block_id))
+                .then_with(|| left.code.cmp(&right.code))
+                .then_with(|| left.message.cmp(&right.message))
+        });
+        let Some((template, depth, conflict)) = fallback.remove(&key) else {
+            continue;
+        };
+        if let Some(property) = resolved
+            .iter_mut()
+            .find(|property| property.key.eq_ignore_ascii_case(&key))
+        {
+            if !nearest_contributor_depth.contains_key(&key) && !unset_keys.contains(&key) {
+                property.value = None;
+                property.conflicted = conflict;
+                property.source_block_id = template.block_id.clone();
+                property.origin = template.origin;
+                property.inheritance_depth = depth;
+                property.axis = (depth > 0).then(|| "structural".into());
+                property.source = None;
+            }
+            property.diagnostics.extend(diagnostics);
+        } else {
+            let value_type = schema
+                .fields
+                .iter()
+                .find(|(field_key, _)| field_key.eq_ignore_ascii_case(&key))
+                .and_then(|(_, field)| field.value_type)
+                .unwrap_or(template.value_type);
+            resolved.push(EffectiveProperty {
+                key: template.key,
+                value_type,
+                value: None,
+                source: None,
+                source_block_id: template.block_id,
+                origin: template.origin,
+                axis: (depth > 0).then(|| "structural".into()),
+                inheritance_depth: depth,
+                conflicted: conflict,
+                diagnostics,
+            });
+        }
+    }
+    if scope_limit_exceeded {
+        for property in &mut resolved {
+            property.value = None;
+            property.diagnostics.push(MetadataDiagnostic {
+                code: "scope_depth_limit".into(),
+                message: format!(
+                    "Structural inheritance for key '{}' from scope '{}' exceeded the 256-depth limit; no effective value is available.",
+                    property.key,
+                    target.unwrap_or("file root")
+                ),
+                block_id: target.map(str::to_owned),
+                span: None,
+                source: None,
+                severity: Some(DiagnosticSeverity::Info),
+            });
+        }
+    }
+    resolved
+}
+
+fn merge_value_fits(
+    strategy: &str,
+    declared_type: Option<PropertyType>,
+    property: &ExtractedProperty,
+) -> bool {
+    match strategy {
+        "union" | "intersect" => {
+            property.value_type == PropertyType::List && property.value.is_array()
+        }
+        "min" | "max" => match declared_type.unwrap_or(property.value_type) {
+            PropertyType::Number => property.value.as_f64().is_some(),
+            PropertyType::Date => property.value.as_str().is_some_and(|value| {
+                value.len() == 10 && chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").is_ok()
+            }),
+            PropertyType::Datetime => property
+                .value
+                .as_str()
+                .is_some_and(|value| chrono::DateTime::parse_from_rfc3339(value).is_ok()),
+            _ => false,
+        },
+        _ => true,
+    }
+}
+
+fn indexed_value_number(value_type: PropertyType, value: &Value) -> Option<f64> {
+    match value_type {
+        PropertyType::Number => value.as_f64(),
+        PropertyType::Date => value
+            .as_str()
+            .and_then(|value| chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").ok())
+            .and_then(|date| date.and_hms_opt(0, 0, 0))
+            .map(|date| date.and_utc().timestamp_millis() as f64),
+        PropertyType::Datetime => value
+            .as_str()
+            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+            .map(|date| date.timestamp_millis() as f64),
+        _ => value.as_f64(),
+    }
+}
+
 fn refresh_note_query_caches(
     tx: &Transaction<'_>,
     file_id: i64,
     analysis: &Analysis,
     block_ids: &[String],
 ) -> rusqlite::Result<()> {
-    let properties = {
-        let mut stmt = tx.prepare_cached(
-            "SELECT property_id,block_id,key,value_type,value_text,value_num,value_json,origin,conflict
-               FROM properties WHERE file_id=?1 ORDER BY property_id",
-        )?;
-        stmt.query_map([file_id], |row| {
-            Ok(CacheProperty {
-                id: row.get(0)?,
-                block_id: row.get(1)?,
-                key: row.get(2)?,
-                value_type: row.get(3)?,
-                value_text: row.get(4)?,
-                value_num: row.get(5)?,
-                value_json: row.get(6)?,
-                origin: row.get(7)?,
-                conflict: row.get(8)?,
-            })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?
-    };
-    let mut by_block = HashMap::<String, Vec<&CacheProperty>>::new();
-    let mut at_file = Vec::new();
-    for property in &properties {
-        if let Some(block_id) = property.block_id.as_ref() {
-            by_block.entry(block_id.clone()).or_default().push(property);
-        } else {
-            at_file.push(property);
-        }
-    }
-
     let mut insert_ancestry = tx.prepare_cached(
         "INSERT INTO block_ancestry_cache(block_id,ancestor_id,depth) VALUES(?1,?2,?3)",
     )?;
-    let mut insert_effective = tx.prepare_cached(
-        "INSERT INTO effective_properties_cache(
-           target_id,key,value_type,value_text,value_num,value_json,source_block_id,
-           origin,inheritance_depth,has_conflict)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-    )?;
-
-    let mut ancestry = Vec::<(usize, u32)>::with_capacity(16);
-    let mut selected = HashMap::<&str, (u32, &CacheProperty)>::with_capacity(at_file.len());
     for (ordinal, target_id) in block_ids.iter().enumerate() {
-        ancestry.clear();
-        selected.clear();
         let mut current = Some((ordinal, 0u32));
         while let Some((ancestor_ordinal, depth)) = current {
             if depth > 256 {
@@ -1028,52 +1543,145 @@ fn refresh_note_query_caches(
                 break;
             };
             insert_ancestry.execute(params![target_id, ancestor_id, depth])?;
-            ancestry.push((ancestor_ordinal, depth));
             current = analysis
                 .blocks
                 .get(ancestor_ordinal)
                 .and_then(|block| block.parent_ordinal)
                 .map(|parent| (parent as usize, depth + 1));
         }
+    }
+    drop(insert_ancestry);
 
-        for (ancestor_ordinal, depth) in &ancestry {
-            if let Some(ancestor_id) = block_ids.get(*ancestor_ordinal) {
-                for property in by_block.get(ancestor_id).into_iter().flatten() {
-                    choose_cache_property(&mut selected, property, *depth);
-                }
+    let has_properties: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM properties WHERE file_id=?1)",
+        [file_id],
+        |row| row.get(0),
+    )?;
+    if !has_properties {
+        return Ok(());
+    }
+
+    let reader = IndexReader::borrowed(tx);
+    let IndexedPropertyData {
+        parents,
+        properties,
+        schema,
+        property_json,
+    } = reader
+        .indexed_property_data(file_id)
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+    let merge_modes = schema
+        .fields
+        .iter()
+        .map(|(key, field)| (key.to_lowercase(), field.merge.as_str()))
+        .collect::<HashMap<_, _>>();
+    let mut insert_effective = tx.prepare_cached(
+        "INSERT INTO effective_properties_cache(
+           target_id,key,value_type,value_text,value_num,value_json,source_block_id,
+           origin,inheritance_depth,has_conflict,limit_exceeded
+         ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+    )?;
+    let mut by_scope = HashMap::<Option<&str>, Vec<usize>>::new();
+    for (index, property) in properties.iter().enumerate() {
+        let scope = property.block_id.as_deref();
+        by_scope.entry(scope).or_default().push(index);
+    }
+    for target_id in block_ids {
+        // Only the chain's properties, so a block's cost does not grow with the whole note.
+        let mut chain = by_scope.get(&None).cloned().unwrap_or_default();
+        let mut scope = Some(target_id.as_str());
+        for _ in 0..=256 {
+            let Some(id) = scope else { break };
+            chain.extend(by_scope.get(&Some(id)).into_iter().flatten());
+            scope = parents.get(id).and_then(Option::as_deref);
+        }
+        if chain.is_empty() {
+            continue;
+        }
+        // Property order decides a key's spelling.
+        chain.sort_unstable();
+        chain.dedup();
+        let local = chain
+            .iter()
+            .map(|&index| properties[index].clone())
+            .collect::<Vec<_>>();
+        let resolved =
+            resolve_index_effective_properties(Some(target_id), &parents, &local, &schema);
+        for property in resolved {
+            if matches!(
+                property.origin,
+                PropertyOrigin::Default | PropertyOrigin::Virtual
+            ) {
+                continue;
             }
-        }
-        let file_depth = ancestry.iter().map(|(_, depth)| *depth).max().unwrap_or(0) + 1;
-        for property in &at_file {
-            choose_cache_property(&mut selected, property, file_depth);
-        }
-        for (key, (depth, property)) in selected.drain() {
-            let value_text = if property.conflict {
-                None
-            } else {
-                property.value_text.as_deref()
+            let value_type = match property.value_type {
+                PropertyType::Text => "text",
+                PropertyType::Number => "number",
+                PropertyType::Boolean => "boolean",
+                PropertyType::Date => "date",
+                PropertyType::Datetime => "datetime",
+                PropertyType::Link => "link",
+                PropertyType::Enum => "enum",
+                PropertyType::List => "list",
             };
-            let value_num = if property.conflict {
-                None
-            } else {
-                property.value_num
+            let origin = match property.origin {
+                PropertyOrigin::Frontmatter => "frontmatter",
+                PropertyOrigin::Line => "line",
+                PropertyOrigin::Span => "span",
+                PropertyOrigin::Catalog => "catalog",
+                PropertyOrigin::Virtual | PropertyOrigin::Default => unreachable!(),
             };
-            let value_json = if property.conflict {
-                None
+            let value_text = property.value.as_ref().and_then(|value| match value {
+                Value::String(value) => Some(value.clone()),
+                Value::Bool(value) => Some(value.to_string()),
+                _ => None,
+            });
+            let merge_mode = merge_modes
+                .get(&property.key.to_lowercase())
+                .copied()
+                .unwrap_or("override");
+            let value_num = property
+                .value
+                .as_ref()
+                .and_then(|value| match property.value_type {
+                    PropertyType::Number => value.as_f64(),
+                    PropertyType::Date | PropertyType::Datetime
+                        if matches!(merge_mode, "min" | "max") =>
+                    {
+                        indexed_value_number(property.value_type, value)
+                    }
+                    _ => None,
+                });
+            let value_json = if matches!(merge_mode, "union" | "intersect") {
+                property.value.as_ref().map(Value::to_string)
+            } else if property.value.is_some() {
+                property_json
+                    .get(&(
+                        property.source_block_id.clone(),
+                        property.key.to_lowercase(),
+                        origin.to_string(),
+                    ))
+                    .cloned()
+                    .flatten()
             } else {
-                property.value_json.as_deref()
+                None
             };
+            let limit_exceeded = property
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "scope_depth_limit");
             insert_effective.execute(params![
                 target_id,
-                key,
-                property.value_type,
+                property.key,
+                value_type,
                 value_text,
                 value_num,
                 value_json,
-                property.block_id,
-                property.origin,
-                depth,
-                property.conflict,
+                property.source_block_id,
+                origin,
+                property.inheritance_depth,
+                property.conflicted,
+                limit_exceeded
             ])?;
         }
     }
@@ -1103,6 +1711,9 @@ fn relation_property_value(
             .as_deref()
             .and_then(|value| value.parse::<bool>().ok())
             .map(Value::Bool),
+        PropertyType::Text if text.is_none() => json
+            .as_deref()
+            .and_then(|value| serde_json::from_str(value).ok()),
         _ => text.map(Value::String),
     }
 }
@@ -2221,8 +2832,21 @@ struct NoteWriteOptions<'a> {
     app_properties: &'a HashMap<String, Vec<AppPropertyEntry>>,
     schemas: &'a SchemaRegistry,
     task_statuses: &'a crate::metadata::TaskStatusMap,
-    refresh_query_caches: bool,
     lossy: bool,
+}
+
+fn catalog_property_value(value: Option<Value>) -> Value {
+    match value {
+        Some(value) if is_catalog_unset_value(&value) => Value::String("!unset".into()),
+        Some(value) => value,
+        None => Value::Null,
+    }
+}
+
+fn is_catalog_unset_value(value: &Value) -> bool {
+    value
+        .as_object()
+        .is_some_and(|object| object.len() == 1 && object.get("unset") == Some(&Value::Bool(true)))
 }
 
 fn write_note(
@@ -2343,7 +2967,7 @@ fn write_note(
             if entry.state.value.is_none() && !entry.state.conflicted {
                 continue;
             }
-            let value = entry.state.value.clone().unwrap_or(Value::Null);
+            let value = catalog_property_value(entry.state.value.clone());
             metadata
                 .properties
                 .push(crate::metadata::ExtractedProperty {
@@ -2363,7 +2987,7 @@ fn write_note(
                 if entry.state.value.is_none() && !entry.state.conflicted {
                     continue;
                 }
-                let value = entry.state.value.clone().unwrap_or(Value::Null);
+                let value = catalog_property_value(entry.state.value.clone());
                 metadata
                     .properties
                     .push(crate::metadata::ExtractedProperty {
@@ -2405,10 +3029,32 @@ fn write_note(
             .iter()
             .map(|tag| tag.name.clone())
             .collect::<Vec<_>>();
-        let resolved =
+        let mut resolved =
             options
                 .schemas
                 .resolve_with_tags(&entry.path, &metadata.properties, &body_tags);
+        let nearest_fields = resolved
+            .fields
+            .iter()
+            .filter_map(|(key, field)| (field.merge == "nearest").then_some(key.clone()))
+            .collect::<Vec<_>>();
+        for key in nearest_fields {
+            let schema_id = resolved.field_sources.get(&key).cloned();
+            if let Some(field) = resolved.fields.get_mut(&key) {
+                field.merge = "override".into();
+            }
+            resolved
+                .diagnostics
+                .push(crate::metadata::SchemaDiagnostic {
+                    code: "unknown_merge_mode".into(),
+                    message: format!(
+                        "Field '{key}' declares unknown merge mode 'nearest'; 'override' is used."
+                    ),
+                    schema_id,
+                    key: Some(key),
+                    span: None,
+                });
+        }
         let mut schema_match_stmt = tx.prepare_cached(
             "INSERT INTO schema_matches(file_id,schema_id,ordinal) VALUES(?1,?2,?3)",
         )?;
@@ -2457,11 +3103,43 @@ fn write_note(
                 .as_str()
                 .map(str::to_string)
                 .or_else(|| p.value.as_bool().map(|v| v.to_string()));
-            let value_num = p.value.as_f64();
+            let merge_field = resolved.fields.get(&p.key).or_else(|| {
+                resolved
+                    .fields
+                    .iter()
+                    .find(|(key, _)| key.eq_ignore_ascii_case(&p.key))
+                    .map(|(_, field)| field)
+            });
+            let merge_type = merge_field
+                .and_then(|field| field.value_type)
+                .unwrap_or(property_type);
+            let value_num = p.value.as_f64().or_else(|| {
+                merge_field
+                    .filter(|field| matches!(field.merge.as_str(), "min" | "max"))
+                    .and_then(|_| indexed_value_number(merge_type, &p.value))
+            });
+            let catalog_unset = p.origin == PropertyOrigin::Catalog
+                && options
+                    .app_properties
+                    .get(p.block_id.as_deref().unwrap_or(entry.path.as_str()))
+                    .is_some_and(|entries| {
+                        entries.iter().any(|entry| {
+                            entry.key.eq_ignore_ascii_case(&p.key)
+                                && entry
+                                    .state
+                                    .value
+                                    .as_ref()
+                                    .is_some_and(is_catalog_unset_value)
+                        })
+                    });
             // Non-text enum values keep their JSON type: text alone would drop numbers.
-            let value_json = (matches!(property_type, PropertyType::List | PropertyType::Link)
-                || (property_type == PropertyType::Enum && !p.value.is_string()))
-            .then(|| p.value.to_string());
+            let value_json = catalog_unset
+                .then(|| r#"{"unset":true}"#.to_string())
+                .or_else(|| {
+                    (matches!(property_type, PropertyType::List | PropertyType::Link)
+                        || (property_type == PropertyType::Enum && !p.value.is_string()))
+                    .then(|| p.value.to_string())
+                });
             stmt.execute(params![
                 id,
                 p.block_id,
@@ -2707,51 +3385,14 @@ fn write_note(
     for (kind, message) in &analysis.diagnostics {
         stmt.execute(params![id, kind.as_str(), message])?;
     }
-    if options.refresh_query_caches {
-        refresh_note_query_caches(tx, id, analysis, options.block_ids)?;
-    }
+    refresh_note_query_caches(tx, id, analysis, options.block_ids)?;
     Ok(id)
 }
 
-fn refresh_all_note_query_caches(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+fn rebuild_note_query_cache_indexes(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     tx.execute_batch(
-        "DELETE FROM block_ancestry_cache;
-         DELETE FROM effective_properties_cache;
-         INSERT INTO block_ancestry_cache(block_id,ancestor_id,depth)
-           SELECT block_id,ancestor_id,depth FROM block_ancestry;
-         CREATE INDEX block_ancestry_cache_by_ancestor
+        "CREATE INDEX block_ancestry_cache_by_ancestor
            ON block_ancestry_cache(ancestor_id,block_id);
-         WITH property_candidates AS (
-           SELECT a.block_id AS target_id,p.property_id,p.key,p.value_type,p.value_text,
-                  p.value_num,p.value_json,p.block_id AS source_block_id,p.origin,
-                  p.conflict,a.depth
-             FROM block_ancestry_cache a
-             JOIN properties p ON p.block_id=a.ancestor_id
-           UNION ALL
-           SELECT b.block_id AS target_id,p.property_id,p.key,p.value_type,p.value_text,
-                  p.value_num,p.value_json,p.block_id AS source_block_id,p.origin,
-                  p.conflict,1+COALESCE((
-                    SELECT MAX(a.depth) FROM block_ancestry_cache a
-                     WHERE a.block_id=b.block_id
-                  ),0) AS depth
-             FROM blocks b
-             JOIN properties p ON p.file_id=b.file_id AND p.block_id IS NULL
-         ), ranked AS (
-           SELECT *,ROW_NUMBER() OVER(
-             PARTITION BY target_id,key ORDER BY depth,conflict DESC,property_id
-           ) AS rn
-             FROM property_candidates
-         )
-         INSERT INTO effective_properties_cache(
-           target_id,key,value_type,value_text,value_num,value_json,source_block_id,
-           origin,inheritance_depth,has_conflict
-         )
-           SELECT target_id,key,value_type,
-                  CASE WHEN conflict=1 THEN NULL ELSE value_text END,
-                  CASE WHEN conflict=1 THEN NULL ELSE value_num END,
-                  CASE WHEN conflict=1 THEN NULL ELSE value_json END,
-                  source_block_id,origin,depth,conflict
-             FROM ranked WHERE rn=1;
          CREATE INDEX effective_properties_cache_by_key
            ON effective_properties_cache(key,target_id);",
     )
@@ -3622,7 +4263,6 @@ impl Index {
                                 app_properties: &app_properties,
                                 schemas: &schemas,
                                 task_statuses: &task_statuses,
-                                refresh_query_caches: !bulk_rebuild_note_caches,
                                 lossy,
                             },
                         )?;
@@ -3641,7 +4281,6 @@ impl Index {
                                 app_properties: &app_properties,
                                 schemas: &schemas,
                                 task_statuses: &task_statuses,
-                                refresh_query_caches: !bulk_rebuild_note_caches,
                                 lossy,
                             },
                         )?;
@@ -3668,7 +4307,6 @@ impl Index {
                                     app_properties: &app_properties,
                                     schemas: &schemas,
                                     task_statuses: &task_statuses,
-                                    refresh_query_caches: !bulk_rebuild_note_caches,
                                     lossy,
                                 },
                             )?;
@@ -3686,7 +4324,6 @@ impl Index {
                                     app_properties: &app_properties,
                                     schemas: &schemas,
                                     task_statuses: &task_statuses,
-                                    refresh_query_caches: !bulk_rebuild_note_caches,
                                     lossy,
                                 },
                             )?;
@@ -3754,7 +4391,7 @@ impl Index {
             }
         }
         if bulk_rebuild_note_caches {
-            refresh_all_note_query_caches(&tx)?;
+            rebuild_note_query_cache_indexes(&tx)?;
         }
         refresh_relation_caches(
             &tx,
@@ -3820,6 +4457,13 @@ impl Deref for BorrowedConnection<'_> {
     fn deref(&self) -> &Self::Target {
         self.0
     }
+}
+
+struct IndexedPropertyData {
+    parents: HashMap<String, Option<String>>,
+    properties: Vec<ExtractedProperty>,
+    schema: ResolvedSchema,
+    property_json: HashMap<(Option<String>, String, String), Option<String>>,
 }
 
 pub struct IndexReader<C = OwnedConnection> {
@@ -4141,7 +4785,9 @@ where
         let mut statement = self.conn.prepare_cached(
             "SELECT key FROM properties
                  GROUP BY key
-                 HAVING SUM(CASE WHEN value_text='!unset' THEN 0 ELSE 1 END) > 0
+                 HAVING SUM(CASE WHEN (origin<>'catalog' AND value_text='!unset')
+                                      OR (origin='catalog' AND value_json='{\"unset\":true}')
+                                 THEN 0 ELSE 1 END) > 0
                  UNION SELECT key FROM field_rules",
         )?;
         let indexed = statement.query_map([], |row| row.get::<_, String>(0))?;
@@ -5081,7 +5727,7 @@ where
                 },
             );
         }
-        Ok(resolve_effective_properties(
+        Ok(resolve_index_effective_properties(
             None,
             &HashMap::new(),
             &properties,
@@ -6663,8 +7309,8 @@ where
         )?)
     }
 
-    /// Effective values for a block, nearest scope first. Duplicate conflicts are returned
-    /// with no value and do not fall through to a parent.
+    /// Effective values for a block. Override conflicts stop inheritance; combining modes
+    /// skip conflicted scopes and report their diagnostics.
     pub fn effective_properties(&self, block_id: &str) -> Result<Vec<EffectiveProperty>> {
         self.resolve_block_properties(block_id, false)
     }
@@ -6689,6 +7335,32 @@ where
             return Ok(Vec::new());
         };
 
+        let IndexedPropertyData {
+            mut parents,
+            mut properties,
+            mut schema,
+            ..
+        } = self.indexed_property_data(file_id)?;
+        if local_only {
+            parents.clear();
+            schema.fields.retain(|_, field| field.merge != "override");
+            properties.retain(|property| {
+                property.block_id.as_deref() == Some(canonical_id.as_str())
+                    && schema
+                        .fields
+                        .keys()
+                        .any(|key| key.eq_ignore_ascii_case(&property.key))
+            });
+        }
+        let mut resolved =
+            resolve_index_effective_properties(Some(&canonical_id), &parents, &properties, &schema);
+        if local_only {
+            resolved.retain(|property| property.origin != PropertyOrigin::Default);
+        }
+        Ok(resolved)
+    }
+
+    fn indexed_property_data(&self, file_id: i64) -> Result<IndexedPropertyData> {
         let mut parents = HashMap::new();
         let mut stmt = self
             .conn
@@ -6708,6 +7380,7 @@ where
                     span_start,span_end,conflict
              FROM properties WHERE file_id=?1 ORDER BY property_id",
         )?;
+        let mut property_json = HashMap::new();
         let rows = stmt.query_map([file_id], |row| {
             Ok((
                 row.get::<_, Option<String>>(0)?,
@@ -6724,6 +7397,9 @@ where
         })?;
         for row in rows {
             let (block_id, key, origin, kind, text, number, json, start, end, conflicted) = row?;
+            let json_source = (block_id.clone(), key.to_lowercase(), origin.clone());
+            let raw_json = json.clone();
+            let catalog_unset = origin == "catalog" && json.as_deref() == Some(r#"{"unset":true}"#);
             let origin = match origin.as_str() {
                 "frontmatter" => PropertyOrigin::Frontmatter,
                 "line" => PropertyOrigin::Line,
@@ -6734,17 +7410,22 @@ where
             };
             let value_type = PropertyType::parse(&kind)
                 .ok_or_else(|| Error::Catalog(format!("unknown indexed property type '{kind}'")))?;
-            let value = match value_type {
-                PropertyType::Number => number.map(Value::from),
-                PropertyType::Boolean => text
-                    .as_deref()
-                    .and_then(|value| value.parse::<bool>().ok())
-                    .map(Value::Bool),
-                PropertyType::List | PropertyType::Link | PropertyType::Enum => json
-                    .as_deref()
+            let value = if catalog_unset {
+                json.as_deref()
                     .and_then(|value| serde_json::from_str(value).ok())
-                    .or_else(|| text.map(Value::String)),
-                _ => text.map(Value::String),
+            } else {
+                match value_type {
+                    PropertyType::Number => number.map(Value::from),
+                    PropertyType::Boolean => text
+                        .as_deref()
+                        .and_then(|value| value.parse::<bool>().ok())
+                        .map(Value::Bool),
+                    PropertyType::List | PropertyType::Link | PropertyType::Enum => json
+                        .as_deref()
+                        .and_then(|value| serde_json::from_str(value).ok())
+                        .or_else(|| text.map(Value::String)),
+                    _ => text.map(Value::String),
+                }
             }
             .unwrap_or(Value::Null);
             let span = start
@@ -6761,12 +7442,13 @@ where
                 remove_span: span.unwrap_or(crate::metadata::ByteSpan { start: 0, end: 0 }),
                 conflicted,
             });
+            property_json.insert(json_source, raw_json);
         }
         drop(stmt);
 
         let mut schema = ResolvedSchema::default();
         let mut stmt = self.conn.prepare_cached(
-            "SELECT key,value_type,items_json,relation_cardinality,merge_mode,storage,schema_id,default_json,placement,
+            "SELECT key,value_type,object_value,items_json,relation_cardinality,merge_mode,storage,schema_id,default_json,placement,
                     enum_json,minimum,maximum,auto_link,canonicalize_aliases,widget,
                     formula,mirror,disambiguate_json,relation
              FROM field_rules WHERE file_id=?1",
@@ -6775,29 +7457,31 @@ where
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
+                row.get::<_, bool>(2)?,
                 row.get::<_, Option<String>>(3)?,
-                row.get::<_, String>(4)?,
+                row.get::<_, Option<String>>(4)?,
                 row.get::<_, String>(5)?,
-                row.get::<_, Option<String>>(6)?,
+                row.get::<_, String>(6)?,
                 row.get::<_, Option<String>>(7)?,
                 row.get::<_, Option<String>>(8)?,
-                row.get::<_, String>(9)?,
-                row.get::<_, Option<f64>>(10)?,
+                row.get::<_, Option<String>>(9)?,
+                row.get::<_, String>(10)?,
                 row.get::<_, Option<f64>>(11)?,
-                row.get::<_, bool>(12)?,
+                row.get::<_, Option<f64>>(12)?,
                 row.get::<_, bool>(13)?,
-                row.get::<_, Option<String>>(14)?,
+                row.get::<_, bool>(14)?,
                 row.get::<_, Option<String>>(15)?,
                 row.get::<_, Option<String>>(16)?,
-                row.get::<_, String>(17)?,
-                row.get::<_, bool>(18)?,
+                row.get::<_, Option<String>>(17)?,
+                row.get::<_, String>(18)?,
+                row.get::<_, bool>(19)?,
             ))
         })?;
         for row in rows {
             let (
                 key,
                 kind,
+                inferred_type,
                 items_json,
                 relation_cardinality,
                 merge,
@@ -6821,7 +7505,7 @@ where
             schema.fields.insert(
                 key.clone(),
                 FieldSchema {
-                    value_type: Some(value_type),
+                    value_type: (!inferred_type).then_some(value_type),
                     items: items_json
                         .as_deref()
                         .map(serde_json::from_str)
@@ -6861,25 +7545,12 @@ where
                 schema.field_sources.insert(key, source);
             }
         }
-        if local_only {
-            parents.clear();
-            schema
-                .fields
-                .retain(|_, field| !matches!(field.merge.as_str(), "override" | "nearest"));
-            properties.retain(|property| {
-                property.block_id.as_deref() == Some(canonical_id.as_str())
-                    && schema
-                        .fields
-                        .keys()
-                        .any(|key| key.eq_ignore_ascii_case(&property.key))
-            });
-        }
-        let mut resolved =
-            resolve_effective_properties(Some(&canonical_id), &parents, &properties, &schema);
-        if local_only {
-            resolved.retain(|property| property.origin != PropertyOrigin::Default);
-        }
-        Ok(resolved)
+        Ok(IndexedPropertyData {
+            parents,
+            properties,
+            schema,
+            property_json,
+        })
     }
 
     /// The schema fields and effective values for one selected note scope. With no explicit
@@ -8516,10 +9187,21 @@ mod tests {
     }
 
     #[test]
-    fn rebuilding_with_an_unavailable_note_keeps_its_index_rows_and_block_identity() {
+    fn rebuilding_with_an_unavailable_note_keeps_its_effective_cache_and_block_identity() {
         let vault_dir = tempfile::tempdir().unwrap();
         let index_dir = tempfile::tempdir().unwrap();
-        fs::write(vault_dir.path().join("A.md"), "A paragraph.\n").unwrap();
+        let schemas = vault_dir.path().join(".notes-app/schemas");
+        fs::create_dir_all(&schemas).unwrap();
+        fs::write(
+            schemas.join("fixture.schema.json"),
+            r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{"entry":{"type":"number","x-notes":{"merge":"min"}}}}"#,
+        )
+        .unwrap();
+        fs::write(
+            vault_dir.path().join("A.md"),
+            "---\nentry: 1\n---\n## Heading\nentry:: 2\n",
+        )
+        .unwrap();
         let catalog =
             Catalog::open(vault_dir.path(), &index_dir.path().join("device.json")).unwrap();
         let (mut index, _) = Index::open(&index_dir.path().join("index.sqlite")).unwrap();
@@ -8527,7 +9209,23 @@ mod tests {
             .sync_with_catalog(&Vault::open(vault_dir.path()).unwrap(), &catalog)
             .unwrap();
         let before = index.reader().unwrap().blocks("A.md").unwrap();
-        let block_id = before.blocks[0].block.block_id.clone();
+        let block_id = before
+            .blocks
+            .iter()
+            .find(|block| block.heading_path.as_deref() == Some("Heading"))
+            .unwrap()
+            .block
+            .block_id
+            .clone();
+        let cached_value: f64 = index
+            .conn
+            .query_row(
+                "SELECT value_num FROM effective_properties_cache WHERE target_id=?1 AND key='entry'",
+                [&block_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(cached_value, 1.0);
 
         let mut unavailable = Vault::open(vault_dir.path()).unwrap();
         unavailable.mark_unavailable_for_test("A.md");
@@ -8535,7 +9233,25 @@ mod tests {
         index.rebuild_with_catalog(&unavailable, &catalog).unwrap();
 
         let after = index.reader().unwrap().blocks("A.md").unwrap();
-        assert_eq!(after.blocks[0].block.block_id, block_id);
+        assert_eq!(
+            after
+                .blocks
+                .iter()
+                .find(|block| block.heading_path.as_deref() == Some("Heading"))
+                .unwrap()
+                .block
+                .block_id,
+            block_id
+        );
+        let retained_value: f64 = index
+            .conn
+            .query_row(
+                "SELECT value_num FROM effective_properties_cache WHERE target_id=?1 AND key='entry'",
+                [&block_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(retained_value, 1.0, "eviction keeps the merged cache row");
         assert_eq!(index.reader().unwrap().note_count().unwrap(), 1);
         assert_eq!(
             index
@@ -10623,18 +11339,18 @@ mod tests {
             (
                 "effective properties",
                 "SELECT EXISTS(SELECT target_id,key,value_type,value_text,value_num,value_json,
-                                      source_block_id,origin,inheritance_depth,has_conflict
+                                      source_block_id,origin,inheritance_depth,has_conflict,limit_exceeded
                                  FROM effective_properties
                                 EXCEPT
                                SELECT target_id,key,value_type,value_text,value_num,value_json,
-                                      source_block_id,origin,inheritance_depth,has_conflict
+                                      source_block_id,origin,inheritance_depth,has_conflict,limit_exceeded
                                  FROM effective_properties_cache)
                     OR EXISTS(SELECT target_id,key,value_type,value_text,value_num,value_json,
-                                      source_block_id,origin,inheritance_depth,has_conflict
+                                      source_block_id,origin,inheritance_depth,has_conflict,limit_exceeded
                                  FROM effective_properties_cache
                                 EXCEPT
                                SELECT target_id,key,value_type,value_text,value_num,value_json,
-                                      source_block_id,origin,inheritance_depth,has_conflict
+                                      source_block_id,origin,inheritance_depth,has_conflict,limit_exceeded
                                  FROM effective_properties)",
             ),
             (
@@ -12496,7 +13212,8 @@ mod tests {
             dir.path().join(".notes-app/schemas/entry.schema.json"),
             r#"{"$id":"entry","x-notes":{"match":[{"folder":"**"}]},"properties":{
               "group":{"type":"array","x-notes":{"merge":"Union"}},
-              "owner":{"type":"string","x-notes":{"merge":1}}}}"#,
+              "owner":{"type":"string","x-notes":{"merge":1}},
+              "entry":{"type":"string","x-notes":{"merge":"nearest"}}}}"#,
         )
         .unwrap();
         fs::write(dir.path().join("Alpha.md"), "Entry.\n").unwrap();
@@ -12516,7 +13233,18 @@ mod tests {
             .filter_map(|d| d.key.as_deref())
             .collect::<Vec<_>>();
         keys.sort();
-        assert_eq!(keys, ["group", "owner"]);
+        assert_eq!(keys, ["entry", "group", "owner"]);
+        assert_eq!(
+            index
+                .conn
+                .query_row(
+                    "SELECT merge_mode FROM field_rules WHERE key='entry'",
+                    [],
+                    |row| row.get::<_, String>(0),
+                )
+                .unwrap(),
+            "override"
+        );
     }
 
     #[test]
@@ -13702,7 +14430,6 @@ mod tests {
         assert!(!property.conflicted, "{:?}", property.diagnostics);
         assert_eq!(property.value, Some(serde_json::json!(["[[Bravo]]"])));
     }
-
     #[test]
     fn validation_reports_duplicate_schema_ids() {
         let dir = audit_vault(&[
@@ -13872,6 +14599,1582 @@ mod tests {
         let report = super::validate_vault(&Vault::open(dir.path()).unwrap()).unwrap();
         assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
         assert!(!dir.path().join(".notes-app").exists());
+    }
+
+    #[test]
+    fn merge_type_mismatch_does_not_expose_seed_default_across_oracles() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        let schemas = vault_dir.path().join(".notes-app/schemas");
+        fs::create_dir_all(&schemas).unwrap();
+        fs::write(
+            schemas.join("fixture.schema.json"),
+            r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{"entry":{"type":"array","default":["fallback"],"x-notes":{"merge":"union"}}}}"#,
+        )
+        .unwrap();
+        fs::write(
+            vault_dir.path().join("Alpha.md"),
+            "## Heading\nentry:: invalid\n",
+        )
+        .unwrap();
+
+        let vault = Vault::open(vault_dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&vault_dir);
+        index.sync(&vault).unwrap();
+        let heading_id = index
+            .reader()
+            .unwrap()
+            .blocks("Alpha.md")
+            .unwrap()
+            .blocks
+            .into_iter()
+            .find(|block| block.heading_path.as_deref() == Some("Heading"))
+            .unwrap()
+            .block
+            .block_id;
+
+        for table in ["effective_properties", "effective_properties_cache"] {
+            let sql = format!("SELECT value_json FROM {table} WHERE target_id=?1 AND key='entry'");
+            let value: Option<String> = index
+                .conn
+                .query_row(&sql, [&heading_id], |row| row.get(0))
+                .optional()
+                .unwrap()
+                .flatten();
+            assert_eq!(value, None, "{table} has no contributing scope");
+        }
+        let entry = index
+            .reader()
+            .unwrap()
+            .effective_properties(&heading_id)
+            .unwrap()
+            .into_iter()
+            .find(|property| property.key == "entry")
+            .unwrap();
+        assert!(
+            entry.value.is_none(),
+            "ignored values do not activate defaults"
+        );
+        assert!(entry.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "merge_value_type"
+                && diagnostic.severity == Some(DiagnosticSeverity::Info)
+                && diagnostic.message.contains("entry")
+                && diagnostic.message.contains(&heading_id)
+        }));
+    }
+
+    #[test]
+    fn a_sibling_scope_does_not_change_the_effective_key_spelling() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        fs::write(
+            vault_dir.path().join("Alpha.md"),
+            "## One\nField_entry:: 1\n## Two\nfield_entry:: 2\n",
+        )
+        .unwrap();
+        let vault = Vault::open(vault_dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&vault_dir);
+        index.sync(&vault).unwrap();
+        let heading_id = index
+            .reader()
+            .unwrap()
+            .blocks("Alpha.md")
+            .unwrap()
+            .blocks
+            .into_iter()
+            .find(|block| block.heading_path.as_deref() == Some("Two"))
+            .unwrap()
+            .block
+            .block_id;
+
+        for table in ["effective_properties", "effective_properties_cache"] {
+            let sql = format!("SELECT key FROM {table} WHERE target_id=?1");
+            let key: String = index
+                .conn
+                .query_row(&sql, [&heading_id], |row| row.get(0))
+                .unwrap();
+            assert_eq!(key, "field_entry", "{table}");
+        }
+        let properties = index
+            .reader()
+            .unwrap()
+            .effective_properties(&heading_id)
+            .unwrap();
+        assert_eq!(properties[0].key, "field_entry");
+    }
+
+    #[test]
+    fn conflicted_or_misstored_unset_does_not_stop_a_combining_merge() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        let schemas = vault_dir.path().join(".notes-app/schemas");
+        fs::create_dir_all(&schemas).unwrap();
+        fs::write(
+            schemas.join("fixture.schema.json"),
+            r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{
+              "field_duplicate_unset":{"type":"array","x-notes":{"merge":"union"}},
+              "field_store_unset_union":{"type":"array","x-notes":{"merge":"union","storage":"app"}}
+            }}"#,
+        )
+        .unwrap();
+        fs::write(
+            vault_dir.path().join("Alpha.md"),
+            "---\nfield_duplicate_unset: [Alpha]\n---\n## Heading\nfield_duplicate_unset:: !unset\nfield_duplicate_unset:: [Beta]\nfield_store_unset_union:: !unset\n",
+        )
+        .unwrap();
+
+        let vault = Vault::open(vault_dir.path()).unwrap();
+        let local = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(vault_dir.path(), &local.path().join("device.json")).unwrap();
+        let note_id = catalog.ensure_note_identity("Alpha.md").unwrap();
+        catalog
+            .set_app_property(
+                &note_id,
+                "field_store_unset_union",
+                serde_json::json!(["Root"]),
+                &[],
+            )
+            .unwrap();
+
+        let (_index_dir, mut index) = index_for(&vault_dir);
+        index.sync_with_catalog(&vault, &catalog).unwrap();
+        let heading_id = index
+            .reader()
+            .unwrap()
+            .blocks("Alpha.md")
+            .unwrap()
+            .blocks
+            .into_iter()
+            .find(|block| block.heading_path.as_deref() == Some("Heading"))
+            .unwrap()
+            .block
+            .block_id;
+
+        let sql_values = |table: &str| {
+            let sql = format!("SELECT key,value_json,has_conflict FROM {table} WHERE target_id=?1");
+            let mut stmt = index.conn.prepare(&sql).unwrap();
+            stmt.query_map([&heading_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, bool>(2)?,
+                ))
+            })
+            .unwrap()
+            .map(|row| {
+                let (key, value, conflicted) = row.unwrap();
+                let value = value.and_then(|value| serde_json::from_str(&value).ok());
+                (key, (value, conflicted))
+            })
+            .collect::<BTreeMap<_, _>>()
+        };
+        let expected = BTreeMap::from([
+            (
+                "field_duplicate_unset".into(),
+                (Some(serde_json::json!(["Alpha"])), false),
+            ),
+            (
+                "field_store_unset_union".into(),
+                (Some(serde_json::json!(["Root"])), false),
+            ),
+        ]);
+        assert_eq!(sql_values("effective_properties"), expected);
+        assert_eq!(sql_values("effective_properties_cache"), expected);
+        let rust_values = index
+            .reader()
+            .unwrap()
+            .effective_properties(&heading_id)
+            .unwrap()
+            .into_iter()
+            .map(|property| (property.key, (property.value, property.conflicted)))
+            .collect::<BTreeMap<_, _>>();
+        assert_eq!(rust_values, expected);
+
+        let resolved = index
+            .reader()
+            .unwrap()
+            .effective_properties(&heading_id)
+            .unwrap();
+        assert!(
+            resolved
+                .iter()
+                .find(|property| property.key == "field_duplicate_unset")
+                .unwrap()
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "property_conflict")
+        );
+        assert!(
+            resolved
+                .iter()
+                .find(|property| property.key == "field_store_unset_union")
+                .unwrap()
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "storage_conflict")
+        );
+    }
+
+    #[test]
+    fn case_insensitive_date_merge_matches_views_cache_and_resolver() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        let schemas = vault_dir.path().join(".notes-app/schemas");
+        fs::create_dir_all(&schemas).unwrap();
+        fs::write(
+            schemas.join("fixture.schema.json"),
+            r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{"entry":{"type":"string","format":"date","x-notes":{"merge":"min"}}}}"#,
+        )
+        .unwrap();
+        fs::write(
+            vault_dir.path().join("Alpha.md"),
+            "---\nentry: 2024-02-01\n---\n## Heading\nENTRY:: 2024-01-01\n",
+        )
+        .unwrap();
+
+        let vault = Vault::open(vault_dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&vault_dir);
+        index.sync(&vault).unwrap();
+        let heading_id = index
+            .reader()
+            .unwrap()
+            .blocks("Alpha.md")
+            .unwrap()
+            .blocks
+            .into_iter()
+            .find(|block| block.heading_path.as_deref() == Some("Heading"))
+            .unwrap()
+            .block
+            .block_id;
+
+        let sql_value = |table: &str| {
+            index
+                .conn
+                .query_row(
+                    &format!("SELECT value_text FROM {table} WHERE target_id=?1 AND key='entry'"),
+                    [&heading_id],
+                    |row| row.get::<_, String>(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(sql_value("effective_properties"), "2024-01-01");
+        assert_eq!(sql_value("effective_properties_cache"), "2024-01-01");
+        assert_eq!(
+            index
+                .reader()
+                .unwrap()
+                .effective_properties(&heading_id)
+                .unwrap()
+                .into_iter()
+                .find(|property| property.key.eq_ignore_ascii_case("entry"))
+                .and_then(|property| property.value),
+            Some(Value::String("2024-01-01".into()))
+        );
+    }
+
+    #[test]
+    fn datetime_min_merge_uses_epoch_millisecond_tie_order_across_oracles() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        let schemas = vault_dir.path().join(".notes-app/schemas");
+        fs::create_dir_all(&schemas).unwrap();
+        fs::write(
+            schemas.join("fixture.schema.json"),
+            r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{"entry":{"type":"string","format":"date-time","x-notes":{"merge":"min"}}}}"#,
+        )
+        .unwrap();
+        fs::write(
+            vault_dir.path().join("Alpha.md"),
+            "---\nentry: \"2024-01-01T00:00:00.000100Z\"\n---\n## Heading\nentry:: \"2024-01-01T00:00:00.000900Z\"\n",
+        )
+        .unwrap();
+
+        let vault = Vault::open(vault_dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&vault_dir);
+        index.sync(&vault).unwrap();
+        let heading_id = index
+            .reader()
+            .unwrap()
+            .blocks("Alpha.md")
+            .unwrap()
+            .blocks
+            .into_iter()
+            .find(|block| block.heading_path.as_deref() == Some("Heading"))
+            .unwrap()
+            .block
+            .block_id;
+
+        let mut stmt = index
+            .conn
+            .prepare("SELECT value_num FROM properties WHERE key='entry' ORDER BY value_num")
+            .unwrap();
+        let millisecond_values = stmt
+            .query_map([], |row| row.get::<_, f64>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(millisecond_values.len(), 2);
+        assert_eq!(millisecond_values[0], millisecond_values[1]);
+
+        for table in ["effective_properties", "effective_properties_cache"] {
+            let value: String = index
+                .conn
+                .query_row(
+                    &format!("SELECT value_text FROM {table} WHERE target_id=?1 AND key='entry'"),
+                    [&heading_id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(value, "2024-01-01T00:00:00.000900Z", "{table}");
+        }
+        assert_eq!(
+            index
+                .reader()
+                .unwrap()
+                .effective_properties(&heading_id)
+                .unwrap()
+                .into_iter()
+                .find(|property| property.key == "entry")
+                .and_then(|property| property.value),
+            Some(Value::String("2024-01-01T00:00:00.000900Z".into()))
+        );
+    }
+
+    #[test]
+    fn effective_property_scope_limit_does_not_return_a_partial_merge() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        let schemas = vault_dir.path().join(".notes-app/schemas");
+        fs::create_dir_all(&schemas).unwrap();
+        fs::write(
+            schemas.join("fixture.schema.json"),
+            r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{"entry":{"type":"array","default":["fallback"],"x-notes":{"merge":"union"}}}}"#,
+        )
+        .unwrap();
+        fs::write(vault_dir.path().join("Alpha.md"), "## Heading\n").unwrap();
+
+        let vault = Vault::open(vault_dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&vault_dir);
+        index.sync(&vault).unwrap();
+        let heading_id = index
+            .reader()
+            .unwrap()
+            .blocks("Alpha.md")
+            .unwrap()
+            .blocks
+            .into_iter()
+            .find(|block| block.heading_path.as_deref() == Some("Heading"))
+            .unwrap()
+            .block
+            .block_id;
+        let file_id: i64 = index
+            .conn
+            .query_row("SELECT id FROM files WHERE path='Alpha.md'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let max_ordinal: i64 = index
+            .conn
+            .query_row(
+                "SELECT COALESCE(MAX(ordinal),-1) FROM blocks WHERE file_id=?1",
+                [file_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+
+        for depth in (1..=256).rev() {
+            let block_id = format!("scope-{depth}");
+            let parent_id = (depth < 256).then(|| format!("scope-{}", depth + 1));
+            index
+                .conn
+                .execute(
+                    "INSERT INTO blocks(block_id,file_id,parent_id,ordinal,kind,task_status,
+                       line_start,line_end,byte_start,byte_end,anchor,anchor_status,heading_path)
+                     VALUES(?1,?2,?3,?4,'paragraph',NULL,1,1,0,0,NULL,NULL,NULL)",
+                    params![block_id, file_id, parent_id, max_ordinal + 258 - depth],
+                )
+                .unwrap();
+        }
+        index
+            .conn
+            .execute(
+                "UPDATE blocks SET parent_id='scope-1' WHERE block_id=?1",
+                [&heading_id],
+            )
+            .unwrap();
+        index
+            .conn
+            .execute(
+                "INSERT INTO properties(file_id,block_id,key,origin,value_type,value_text,
+                   value_num,value_json,span_start,span_end,conflict)
+                 VALUES(?1,'scope-256','entry','line','list',NULL,NULL,'[\"far\"]',NULL,NULL,0)",
+                [file_id],
+            )
+            .unwrap();
+        let tx = index.conn.transaction().unwrap();
+        delete_query_caches_for_file(&tx, file_id).unwrap();
+        refresh_note_query_caches(
+            &tx,
+            file_id,
+            &Analysis::default(),
+            std::slice::from_ref(&heading_id),
+        )
+        .unwrap();
+        tx.commit().unwrap();
+
+        let resolved = index
+            .reader()
+            .unwrap()
+            .effective_properties(&heading_id)
+            .unwrap();
+        assert!(
+            resolved.iter().any(|property| property.key == "entry"),
+            "Rust resolver omitted the boundary property: {resolved:?}"
+        );
+        for table in ["effective_properties", "effective_properties_cache"] {
+            let sql = format!(
+                "SELECT value_json,limit_exceeded,source_block_id,origin,inheritance_depth
+                   FROM {table}
+                  WHERE target_id=?1 AND key='entry'"
+            );
+            let row = index
+                .conn
+                .query_row(&sql, [&heading_id], |row| {
+                    Ok((
+                        row.get::<_, Option<String>>(0)?,
+                        row.get::<_, bool>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, u32>(4)?,
+                    ))
+                })
+                .optional()
+                .unwrap();
+            let Some((value, limit_exceeded, source, origin, depth)) = row else {
+                panic!("{table} omitted the depth-limited property row");
+            };
+            assert!(value.is_none(), "{table} must not expose a partial union");
+            assert!(limit_exceeded, "{table} must report the ancestry limit");
+            assert_eq!(source.as_deref(), Some("scope-256"), "{table} source");
+            assert_eq!(origin, "line", "{table} origin");
+            assert_eq!(depth, 256, "{table} depth");
+        }
+        let entry = resolved
+            .into_iter()
+            .find(|property| property.key == "entry")
+            .expect("Rust resolver must keep the depth-limited property row");
+        assert!(entry.value.is_none());
+        assert!(!entry.conflicted);
+        assert_eq!(entry.source_block_id.as_deref(), Some("scope-256"));
+        assert_eq!(entry.origin, PropertyOrigin::Line);
+        assert_eq!(entry.inheritance_depth, 256);
+        assert!(entry.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "scope_depth_limit"
+                && diagnostic.severity == Some(DiagnosticSeverity::Info)
+                && diagnostic.message.contains("256")
+        }));
+    }
+
+    #[test]
+    fn invalid_schema_and_empty_scopes_keep_effective_properties_consistent() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        let schemas = vault_dir.path().join(".notes-app/schemas");
+        fs::create_dir_all(&schemas).unwrap();
+        fs::write(
+            schemas.join("fixture.schema.json"),
+            r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{"entry":{"type":"array","x-notes":{"merge":"union"}}}"#,
+        )
+        .unwrap();
+        fs::write(
+            vault_dir.path().join("Alpha.md"),
+            "---\nentry: root\n---\n## Heading\nentry:: near\n",
+        )
+        .unwrap();
+        fs::write(vault_dir.path().join("Blank.md"), "## Heading\nitem\n").unwrap();
+
+        let vault = Vault::open(vault_dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&vault_dir);
+        index.sync(&vault).unwrap();
+        assert!(
+            SchemaRegistry::load(vault_dir.path())
+                .unwrap()
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "invalid_schema")
+        );
+
+        let target_id = |path: &str| {
+            index
+                .reader()
+                .unwrap()
+                .blocks(path)
+                .unwrap()
+                .blocks
+                .into_iter()
+                .find(|block| block.heading_path.as_deref() == Some("Heading"))
+                .unwrap()
+                .block
+                .block_id
+        };
+        let sql_value = |table: &str, target: &str| {
+            index
+                .conn
+                .query_row(
+                    &format!("SELECT value_text FROM {table} WHERE target_id=?1 AND key='entry'"),
+                    [target],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .optional()
+                .unwrap()
+                .flatten()
+        };
+
+        let alpha = target_id("Alpha.md");
+        assert_eq!(
+            sql_value("effective_properties", &alpha).as_deref(),
+            Some("near")
+        );
+        assert_eq!(
+            sql_value("effective_properties_cache", &alpha).as_deref(),
+            Some("near")
+        );
+        let resolved = index
+            .reader()
+            .unwrap()
+            .effective_properties(&alpha)
+            .unwrap();
+        assert_eq!(
+            resolved
+                .iter()
+                .find(|property| property.key == "entry")
+                .and_then(|property| property.value.as_ref()),
+            Some(&Value::String("near".into()))
+        );
+
+        let blank = target_id("Blank.md");
+        assert_eq!(sql_value("effective_properties", &blank), None);
+        assert_eq!(sql_value("effective_properties_cache", &blank), None);
+        assert!(
+            index
+                .reader()
+                .unwrap()
+                .effective_properties(&blank)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn effective_merge_views_cache_and_resolver_match_d103() {
+        // Seed defaults stay at resolver read time; catalog {"unset":true} clears the app value under D28.
+        let vault_dir = tempfile::tempdir().unwrap();
+        let schemas = vault_dir.path().join(".notes-app/schemas");
+        fs::create_dir_all(&schemas).unwrap();
+        fs::write(
+            schemas.join("fixture.schema.json"),
+            r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{
+              "field_override":{"type":"string"},
+              "field_override_unset":{"type":"string"},
+              "field_enum_unset":{"enum":["Alpha","Beta"]},
+              "field_union":{"type":"array","x-notes":{"merge":"union"}},
+              "field_text_union":{"type":"string","x-notes":{"merge":"union"}},
+              "field_union_duplicates":{"type":"array","x-notes":{"merge":"union"}},
+              "field_intersect":{"type":"array","x-notes":{"merge":"intersect"}},
+              "field_empty_intersect":{"type":"array","x-notes":{"merge":"intersect"}},
+              "field_null_intersect":{"type":"array","x-notes":{"merge":"intersect"}},
+              "field_min":{"type":"number","x-notes":{"merge":"min"}},
+              "field_min_ignored":{"type":"number","x-notes":{"merge":"min"}},
+              "field_max":{"type":"number","x-notes":{"merge":"max"}},
+              "field_inferred_min":{"x-notes":{"merge":"min"}},
+              "field_inferred_max":{"x-notes":{"merge":"max"}},
+              "field_inferred_date_min":{"x-notes":{"merge":"min"}},
+              "field_inferred_date_max":{"x-notes":{"merge":"max"}},
+              "field_inferred_datetime_min":{"x-notes":{"merge":"min"}},
+              "field_inferred_datetime_max":{"x-notes":{"merge":"max"}},
+              "field_inferred_temporal_min":{"x-notes":{"merge":"min"}},
+              "field_date_min":{"type":"string","format":"date","x-notes":{"merge":"min"}},
+              "field_datetime":{"type":"string","format":"date-time","x-notes":{"merge":"max"}},
+              "field_datetime_min":{"type":"string","format":"date-time","x-notes":{"merge":"min"}},
+              "field_datetime_max":{"type":"string","format":"date-time","x-notes":{"merge":"max"}},
+              "field_datetime_lower_z_max":{"type":"string","format":"date-time","x-notes":{"merge":"max"}},
+              "field_datetime_lower_t_max":{"type":"string","format":"date-time","x-notes":{"merge":"max"}},
+              "field_unset":{"type":"array","x-notes":{"merge":"union"}},
+              "field_unset_invalid_parent":{"type":"array","x-notes":{"merge":"union"}},
+              "field_unset_parent":{"type":"array","x-notes":{"merge":"union"}},
+              "field_unset_after_invalid":{"type":"array","x-notes":{"merge":"union"}},
+              "field_app_unset":{"type":"array","x-notes":{"merge":"union","storage":"app"}},
+              "field_app_literal_unset":{"type":"string","x-notes":{"storage":"app"}},
+              "field_invalid":{"type":"array","x-notes":{"merge":"union"}},
+              "field_duplicate":{"type":"array","x-notes":{"merge":"union"}},
+              "field_store_union":{"type":"array","x-notes":{"merge":"union","storage":"app"}},
+              "field_empty_fallback":{"type":"array","x-notes":{"merge":"union","storage":"app"}},
+              "field_store_override":{"type":"string","x-notes":{"storage":"app"}}
+            }}"#,
+        )
+        .unwrap();
+        fs::write(
+            vault_dir.path().join(".notes-app/predicates.json"),
+            r#"{"promoted":{"promote":[{"where":"property(\"field_unset\") == \"!unset\""},{"where":"property(\"field_enum_unset\") == \"!unset\""},{"where":"property(\"field_app_unset\") == \"!unset\""}]}}"#,
+        )
+        .unwrap();
+        fs::write(
+            vault_dir.path().join("Alpha.md"),
+            format!(
+                "\u{feff}{}",
+                "---\nfield_override: root\nfield_override_unset: root\nfield_enum_unset: Alpha\nfield_union: [Alpha, Shared, \"Café\", true, true, false, null, 1, 1]\nfield_text_union: [Alpha]\nfield_union_duplicates: [Alpha, Alpha]\nfield_intersect: [Alpha, Shared, true, true, false, null, 1, 1, 2]\nfield_empty_intersect: [Alpha]\nfield_null_intersect: [Alpha]\nfield_min: 3\nfield_max: 10\nfield_inferred_min: 3\nfield_inferred_max: 10\nfield_inferred_date_min: 2024-02-01\nfield_inferred_date_max: 2024-01-01\nfield_inferred_datetime_min: \"2024-01-01T00:30:00+01:00\"\nfield_inferred_datetime_max: \"2024-01-01T00:30:00+01:00\"\nfield_inferred_temporal_min: 2024-01-01\nfield_date_min: 2024-02-01\nfield_datetime: \"2024-01-02T00:00:00Z\"\nfield_unset: [Alpha]\nfield_unset_invalid_parent: invalid\nfield_unset_parent: \"!unset\"\nfield_invalid: [Alpha]\nfield_duplicate: [Alpha]\n---\n## Heading\nfield_override:: near\nfield_override_unset:: !unset\nfield_enum_unset:: !unset\nFIELD_UNION:: [Beta, Shared, \"雪\", false, true, 1, 1, null, 2]\nfield_text_union:: [Beta]\nfield_union_duplicates:: [Beta, Beta]\nfield_intersect:: [Shared, Beta, true, false, null, 1, 1, 3]\nfield_empty_intersect:: []\nfield_null_intersect:: null\nfield_unset_invalid_parent:: !unset\nfield_unset_parent:: [near]\nfield_min:: 8\nfield_max:: 2\nfield_inferred_min:: 8\nfield_inferred_max:: 2\nfield_inferred_date_min:: 2024-01-01\nfield_inferred_date_max:: 2024-02-01\nfield_inferred_datetime_min:: \"2023-12-31T23:45:00Z\"\nfield_inferred_datetime_max:: \"2023-12-31T23:45:00Z\"\nfield_inferred_temporal_min:: \"2024-01-02T00:00:00Z\"\nfield_date_min:: 2024-01-01suffix\nfield_datetime:: 42\nfield_unset:: !unset\nfield_invalid:: not_a_list\nfield_duplicate:: [Beta]\nfield_duplicate:: [Gamma]\nfield_store_union:: [wrong]\nfield_store_override:: wrong\n\n[[Target]]\n".replace('\n', "\r\n")
+            ),
+        )
+        .unwrap();
+        let alpha_path = vault_dir.path().join("Alpha.md");
+        let alpha = fs::read_to_string(&alpha_path)
+            .unwrap()
+            .replace(
+                "field_unset_parent: \"!unset\"\r\nfield_invalid:",
+                "field_unset_parent: \"!unset\"\r\nfield_unset_after_invalid: \"!unset\"\r\nfield_invalid:",
+            )
+            .replace(
+                "field_unset_parent:: [near]\r\nfield_min::",
+                "field_unset_parent:: [near]\r\nfield_unset_after_invalid:: invalid\r\nfield_min::",
+            )
+            .replace(
+                "field_duplicate: [Alpha]\r\n---",
+                "field_duplicate: [Alpha]\r\nfield_empty_fallback: [far]\r\n---",
+            )
+            .replace(
+                "field_min:: 8\r\nfield_max:: 2",
+                "field_min:: 8\r\nfield_min_ignored:: [item]\r\nfield_max:: 2",
+            );
+        fs::write(alpha_path, alpha).unwrap();
+        fs::write(
+            vault_dir.path().join("Target.md"),
+            "---\nfield_union: [root]\nfield_datetime_min: \"2024-01-01T00:30:00+01:00\"\nfield_datetime_max: \"2024-01-01T00:30:00+01:00\"\nfield_datetime_lower_z_max: \"2025-01-01T00:00:00z\"\nfield_datetime_lower_t_max: \"2025-01-01t00:00:00Z\"\n---\n## Offset\nfield_datetime_min:: \"2023-12-31T23:45:00Z\"\nfield_datetime_max:: \"2023-12-31T23:45:00Z\"\nfield_datetime_lower_z_max:: \"2024-12-31T23:30:00Z\"\nfield_datetime_lower_t_max:: \"2024-12-31T23:30:00Z\"\n",
+        )
+        .unwrap();
+
+        let vault = Vault::open(vault_dir.path()).unwrap();
+        let local = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(vault_dir.path(), &local.path().join("device.json")).unwrap();
+        let note_id = catalog.ensure_note_identity("Alpha.md").unwrap();
+        catalog
+            .set_app_property(
+                &note_id,
+                "field_store_union",
+                serde_json::json!(["root"]),
+                &[],
+            )
+            .unwrap();
+        catalog
+            .set_app_property(
+                &note_id,
+                "field_store_override",
+                Value::String("root".into()),
+                &[],
+            )
+            .unwrap();
+        catalog
+            .set_app_property(
+                &note_id,
+                "field_app_unset",
+                serde_json::json!(["Alpha"]),
+                &[],
+            )
+            .unwrap();
+        catalog
+            .set_app_property(
+                &note_id,
+                "field_app_literal_unset",
+                Value::String("root".into()),
+                &[],
+            )
+            .unwrap();
+        catalog
+            .set_app_property(
+                &note_id,
+                "field_empty_fallback",
+                serde_json::json!(["root"]),
+                &[],
+            )
+            .unwrap();
+
+        let (_index_dir, mut index) = index_for(&vault_dir);
+        index.sync_with_catalog(&vault, &catalog).unwrap();
+        let blocks = index.reader().unwrap().blocks("Alpha.md").unwrap();
+        let heading_id = blocks
+            .blocks
+            .iter()
+            .find(|block| block.heading_path.as_deref() == Some("Heading"))
+            .unwrap()
+            .block
+            .block_id
+            .clone();
+        catalog
+            .set_app_property(
+                &heading_id,
+                "field_empty_fallback",
+                Value::String("nearer".into()),
+                &[],
+            )
+            .unwrap();
+        catalog
+            .set_app_property(
+                &heading_id,
+                "field_store_union",
+                serde_json::json!(["near"]),
+                &[],
+            )
+            .unwrap();
+        catalog
+            .set_app_property(
+                &heading_id,
+                "field_store_override",
+                Value::String("near".into()),
+                &[],
+            )
+            .unwrap();
+        catalog
+            .set_app_property(
+                &heading_id,
+                "field_app_unset",
+                serde_json::json!({"unset":true}),
+                &[],
+            )
+            .unwrap();
+        catalog
+            .set_app_property(
+                &heading_id,
+                "field_app_literal_unset",
+                Value::String("!unset".into()),
+                &[],
+            )
+            .unwrap();
+        index
+            .sync_with_catalog(&Vault::open(vault_dir.path()).unwrap(), &catalog)
+            .unwrap();
+
+        let file_id: i64 = index
+            .conn
+            .query_row("SELECT id FROM files WHERE path='Alpha.md'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        for (name, sql, index_name) in [
+            (
+                "blocks",
+                "SELECT block_id,parent_id FROM blocks WHERE file_id=?1",
+                "USING INDEX",
+            ),
+            (
+                "empty-properties check",
+                "SELECT EXISTS(SELECT 1 FROM properties WHERE file_id=?1)",
+                "properties_by_file_id",
+            ),
+            (
+                "properties",
+                "SELECT block_id,key,origin,value_type,value_text,value_num,value_json,
+                        span_start,span_end,conflict
+                   FROM properties WHERE file_id=?1 ORDER BY property_id",
+                "properties_by_file_id",
+            ),
+            (
+                "field rules",
+                "SELECT key,value_type,object_value,items_json,relation_cardinality,merge_mode,
+                        storage,schema_id,default_json,placement,enum_json,minimum,maximum,
+                        auto_link,canonicalize_aliases,widget,formula,mirror,disambiguate_json,relation
+                   FROM field_rules WHERE file_id=?1",
+                "PRIMARY KEY",
+            ),
+        ] {
+            let mut stmt = index
+                .conn
+                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                .unwrap();
+            let plan = stmt
+                .query_map([file_id], |row| row.get::<_, String>(3))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap();
+            assert!(
+                plan.iter().any(|line| line.contains(index_name)),
+                "{name} cache-input query lost its index: {plan:?}"
+            );
+            eprintln!("{name} cache-input query plan: {plan:?}");
+        }
+
+        fn normalize(value: Value) -> Value {
+            match value {
+                Value::Number(number) => Value::from(number.as_f64().unwrap()),
+                Value::Array(mut items) => {
+                    items = items.into_iter().map(normalize).collect();
+                    items.sort_by_key(Value::to_string);
+                    Value::Array(items)
+                }
+                value => value,
+            }
+        }
+        let sql_values = |table: &str| {
+            let sql = format!(
+                "SELECT key,value_type,value_text,value_num,value_json,has_conflict
+                   FROM {table} WHERE target_id=?1"
+            );
+            let mut stmt = index.conn.prepare(&sql).unwrap();
+            stmt.query_map([&heading_id], |row| {
+                let key = row.get::<_, String>(0)?;
+                let value_type = row.get::<_, String>(1)?;
+                let text = row.get::<_, Option<String>>(2)?;
+                let number = row.get::<_, Option<f64>>(3)?;
+                let json = row.get::<_, Option<String>>(4)?;
+                let conflicted = row.get::<_, bool>(5)?;
+                let value = if conflicted {
+                    None
+                } else {
+                    match value_type.as_str() {
+                        "number" => number.map(Value::from),
+                        "boolean" => text
+                            .as_deref()
+                            .and_then(|value| value.parse::<bool>().ok())
+                            .map(Value::Bool),
+                        "list" | "link" | "enum" => json
+                            .as_deref()
+                            .and_then(|value| serde_json::from_str(value).ok())
+                            .or_else(|| text.map(Value::String)),
+                        _ => json
+                            .as_deref()
+                            .and_then(|value| serde_json::from_str(value).ok())
+                            .or_else(|| text.map(Value::String)),
+                    }
+                };
+                Ok((key, value, conflicted))
+            })
+            .unwrap()
+            .map(|row| row.unwrap())
+            .map(|(key, value, conflicted)| (key, (value.map(normalize), conflicted)))
+            .collect::<BTreeMap<_, _>>()
+        };
+        let rust_values = index
+            .reader()
+            .unwrap()
+            .effective_properties(&heading_id)
+            .unwrap()
+            .into_iter()
+            .map(|property| {
+                (
+                    property.key,
+                    (property.value.map(normalize), property.conflicted),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let sql_depths = |table: &str| {
+            let sql = format!("SELECT key,inheritance_depth FROM {table} WHERE target_id=?1");
+            let mut stmt = index.conn.prepare(&sql).unwrap();
+            stmt.query_map([&heading_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?))
+            })
+            .unwrap()
+            .map(|row| row.unwrap())
+            .collect::<BTreeMap<_, _>>()
+        };
+        let rust_depths = index
+            .reader()
+            .unwrap()
+            .effective_properties(&heading_id)
+            .unwrap()
+            .into_iter()
+            .map(|property| (property.key, property.inheritance_depth))
+            .collect::<BTreeMap<_, _>>();
+        let expected = BTreeMap::<String, (Option<Value>, bool)>::from([
+            (
+                "field_override".into(),
+                (Some(Value::String("near".into())), false),
+            ),
+            ("field_override_unset".into(), (None, false)),
+            ("field_enum_unset".into(), (None, false)),
+            (
+                "field_union".into(),
+                (
+                    Some(serde_json::json!([
+                        "Alpha", "Beta", "Café", "Shared", "雪", 1.0, 2.0, false, null, true
+                    ])),
+                    false,
+                ),
+            ),
+            (
+                "field_text_union".into(),
+                (Some(serde_json::json!(["Alpha", "Beta"])), false),
+            ),
+            (
+                "field_union_duplicates".into(),
+                (Some(serde_json::json!(["Alpha", "Beta"])), false),
+            ),
+            (
+                "field_intersect".into(),
+                (
+                    Some(serde_json::json!(["Shared", 1.0, false, null, true])),
+                    false,
+                ),
+            ),
+            (
+                "field_empty_intersect".into(),
+                (Some(serde_json::json!([])), false),
+            ),
+            (
+                "field_null_intersect".into(),
+                (Some(serde_json::json!(["Alpha"])), false),
+            ),
+            ("field_min".into(), (Some(Value::from(3.0)), false)),
+            ("field_min_ignored".into(), (None, false)),
+            ("field_max".into(), (Some(Value::from(10.0)), false)),
+            ("field_inferred_min".into(), (Some(Value::from(3.0)), false)),
+            (
+                "field_inferred_max".into(),
+                (Some(Value::from(10.0)), false),
+            ),
+            (
+                "field_inferred_date_min".into(),
+                (Some(Value::String("2024-01-01".into())), false),
+            ),
+            (
+                "field_inferred_date_max".into(),
+                (Some(Value::String("2024-02-01".into())), false),
+            ),
+            (
+                "field_inferred_datetime_min".into(),
+                (
+                    Some(Value::String("2024-01-01T00:30:00+01:00".into())),
+                    false,
+                ),
+            ),
+            (
+                "field_inferred_datetime_max".into(),
+                (Some(Value::String("2023-12-31T23:45:00Z".into())), false),
+            ),
+            (
+                "field_inferred_temporal_min".into(),
+                (Some(Value::String("2024-01-01".into())), false),
+            ),
+            (
+                "field_date_min".into(),
+                (Some(Value::String("2024-02-01".into())), false),
+            ),
+            (
+                "field_datetime".into(),
+                (Some(Value::String("2024-01-02T00:00:00Z".into())), false),
+            ),
+            ("field_unset".into(), (None, false)),
+            ("field_unset_invalid_parent".into(), (None, false)),
+            (
+                "field_unset_parent".into(),
+                (Some(serde_json::json!(["near"])), false),
+            ),
+            ("field_unset_after_invalid".into(), (None, false)),
+            ("field_app_unset".into(), (None, false)),
+            (
+                "field_app_literal_unset".into(),
+                (Some(Value::String("!unset".into())), false),
+            ),
+            (
+                "field_invalid".into(),
+                (Some(serde_json::json!(["Alpha"])), false),
+            ),
+            (
+                "field_duplicate".into(),
+                (Some(serde_json::json!(["Alpha"])), false),
+            ),
+            (
+                "field_store_union".into(),
+                (Some(serde_json::json!(["root"])), false),
+            ),
+            ("field_empty_fallback".into(), (None, true)),
+            ("field_store_override".into(), (None, true)),
+        ]);
+        let union_scope_count: i64 = index
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM scope_property_states
+                  WHERE target_id=?1 AND key='field_union'",
+                [&heading_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            union_scope_count, 2,
+            "case variants share one key across scopes"
+        );
+        let (stored_date, date_type_fits): (String, bool) = index
+            .conn
+            .query_row(
+                "SELECT value_text,type_fits FROM scope_property_states
+                  WHERE target_id=?1 AND key='field_date_min' AND source_block_id=?1",
+                [&heading_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(stored_date, "2024-01-01suffix");
+        assert!(
+            !date_type_fits,
+            "a date suffix cannot fit the declared date type"
+        );
+        let view_values = sql_values("effective_properties");
+        let cache_values = sql_values("effective_properties_cache");
+        assert_eq!(view_values, expected, "Appendix A view");
+        assert_eq!(cache_values, expected, "effective-property cache");
+        assert_eq!(rust_values, expected, "Rust resolver");
+        for table in ["effective_properties", "effective_properties_cache"] {
+            let value_json: Option<String> = index
+                .conn
+                .query_row(
+                    &format!("SELECT value_json FROM {table} WHERE target_id=?1 AND key='field_min_ignored'"),
+                    [&heading_id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(value_json, None, "{table} omits a rejected merge value");
+        }
+        let sql_provenance = |table: &str, key: &str| {
+            index
+                .conn
+                .query_row(
+                    &format!(
+                        "SELECT source_block_id,origin,inheritance_depth,has_conflict
+                           FROM {table} WHERE target_id=?1 AND key=?2"
+                    ),
+                    [&heading_id, key],
+                    |row| {
+                        Ok((
+                            row.get::<_, Option<String>>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, u32>(2)?,
+                            row.get::<_, bool>(3)?,
+                        ))
+                    },
+                )
+                .unwrap()
+        };
+        let expected_fallback = (None, "catalog".to_string(), 1, true);
+        let view_fallback = sql_provenance("effective_properties", "field_empty_fallback");
+        let cache_fallback = sql_provenance("effective_properties_cache", "field_empty_fallback");
+        assert_eq!(
+            view_fallback, cache_fallback,
+            "Appendix A chooses the conflicted scope for an empty merge"
+        );
+        assert_eq!(
+            view_fallback, expected_fallback,
+            "the conflicted scope wins over a nearer wrong-typed value"
+        );
+        let fallback = index
+            .reader()
+            .unwrap()
+            .effective_properties(&heading_id)
+            .unwrap()
+            .into_iter()
+            .find(|property| property.key == "field_empty_fallback")
+            .unwrap();
+        assert_eq!(
+            (
+                fallback.source_block_id.clone(),
+                fallback.origin,
+                fallback.inheritance_depth,
+                fallback.conflicted,
+            ),
+            (
+                view_fallback.0.clone(),
+                PropertyOrigin::Catalog,
+                view_fallback.2,
+                view_fallback.3,
+            ),
+            "Rust resolver provenance matches the SQL view and refreshed cache"
+        );
+        assert_eq!(view_fallback.1, "catalog");
+        let expected_unset = (None, "frontmatter".to_string(), 1, false);
+        for table in ["effective_properties", "effective_properties_cache"] {
+            assert_eq!(
+                sql_provenance(table, "field_unset_after_invalid"),
+                expected_unset,
+                "{table} keeps the unset barrier provenance"
+            );
+        }
+        let unset_after_invalid = index
+            .reader()
+            .unwrap()
+            .effective_properties(&heading_id)
+            .unwrap()
+            .into_iter()
+            .find(|property| property.key == "field_unset_after_invalid")
+            .unwrap();
+        assert_eq!(unset_after_invalid.source_block_id, None);
+        assert_eq!(unset_after_invalid.origin, PropertyOrigin::Frontmatter);
+        assert_eq!(unset_after_invalid.inheritance_depth, 1);
+        assert!(!unset_after_invalid.conflicted);
+        for table in ["effective_properties", "effective_properties_cache"] {
+            let value_type: String = index
+                .conn
+                .query_row(
+                    &format!("SELECT value_type FROM {table} WHERE target_id=?1 AND key='field_text_union'"),
+                    [&heading_id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(value_type, "text", "{table} keeps the schema type");
+        }
+        let rust_value_type = index
+            .reader()
+            .unwrap()
+            .effective_properties(&heading_id)
+            .unwrap()
+            .into_iter()
+            .find(|property| property.key == "field_text_union")
+            .unwrap()
+            .value_type;
+        assert_eq!(rust_value_type, crate::metadata::PropertyType::Text);
+        let offset_heading = index
+            .reader()
+            .unwrap()
+            .blocks("Target.md")
+            .unwrap()
+            .blocks
+            .into_iter()
+            .find(|block| block.heading_path.as_deref() == Some("Offset"))
+            .unwrap()
+            .block
+            .block_id;
+        let lower_t_value = "2025-01-01t00:00:00Z";
+        assert!(chrono::DateTime::parse_from_rfc3339(lower_t_value).is_ok());
+        for (key, expected_value) in [
+            ("field_datetime_min", Some("2024-01-01T00:30:00+01:00")),
+            ("field_datetime_max", Some("2023-12-31T23:45:00Z")),
+            ("field_datetime_lower_z_max", Some("2025-01-01T00:00:00z")),
+            ("field_datetime_lower_t_max", Some(lower_t_value)),
+        ] {
+            let read_sql_value = |table: &str| {
+                let sql = format!("SELECT value_text FROM {table} WHERE target_id=?1 AND key=?2");
+                index
+                    .conn
+                    .query_row(&sql, [&offset_heading, key], |row| {
+                        row.get::<_, Option<String>>(0)
+                    })
+                    .unwrap()
+            };
+            let view_value = read_sql_value("effective_properties");
+            let cache_value = read_sql_value("effective_properties_cache");
+            let resolver_property = index
+                .reader()
+                .unwrap()
+                .effective_properties(&offset_heading)
+                .unwrap()
+                .into_iter()
+                .find(|property| property.key == key)
+                .unwrap();
+            assert_eq!(
+                view_value.as_deref(),
+                expected_value,
+                "Appendix A view for {key}"
+            );
+            assert_eq!(
+                cache_value.as_deref(),
+                expected_value,
+                "effective-property cache for {key}"
+            );
+            assert_eq!(
+                resolver_property.value,
+                expected_value.map(|value| Value::String(value.into())),
+                "Rust resolver for {key}: {resolver_property:?}"
+            );
+        }
+        let view_depths = sql_depths("effective_properties");
+        let cache_depths = sql_depths("effective_properties_cache");
+        assert_eq!(view_depths, cache_depths, "effective-property cache depths");
+        assert_eq!(view_depths, rust_depths, "Rust resolver depths");
+        for (key, expected_depth) in [
+            ("field_override", 0),
+            ("field_union", 0),
+            ("field_intersect", 0),
+            ("field_min", 0),
+            ("field_max", 0),
+            ("field_override_unset", 0),
+            ("field_unset", 0),
+        ] {
+            assert_eq!(
+                view_depths.get(key),
+                Some(&expected_depth),
+                "depth for {key}"
+            );
+        }
+        let storage_source: (Option<String>, String) = index
+            .conn
+            .query_row(
+                "SELECT source_block_id,origin FROM effective_properties
+                  WHERE target_id=?1 AND key='field_store_override'",
+                [&heading_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(storage_source, (Some(heading_id.clone()), "catalog".into()));
+
+        let resolved = index
+            .reader()
+            .unwrap()
+            .effective_properties(&heading_id)
+            .unwrap();
+        let invalid = resolved
+            .iter()
+            .find(|property| property.key == "field_invalid")
+            .unwrap();
+        assert!(invalid.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "merge_value_type"
+                && diagnostic.severity == Some(DiagnosticSeverity::Info)
+                && diagnostic.message.contains("field_invalid")
+                && diagnostic.message.contains(&heading_id)
+        }));
+        let datetime = resolved
+            .iter()
+            .find(|property| property.key == "field_datetime")
+            .unwrap();
+        assert!(datetime.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "merge_value_type"
+                && diagnostic.severity == Some(DiagnosticSeverity::Info)
+                && diagnostic.message.contains("field_datetime")
+                && diagnostic.message.contains(&heading_id)
+        }));
+        let date = resolved
+            .iter()
+            .find(|property| property.key == "field_date_min")
+            .unwrap();
+        assert!(date.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "merge_value_type"
+                && diagnostic.severity == Some(DiagnosticSeverity::Info)
+                && diagnostic.message.contains("field_date_min")
+                && diagnostic.message.contains(&heading_id)
+        }));
+        let ignored_min = resolved
+            .iter()
+            .find(|property| property.key == "field_min_ignored")
+            .unwrap();
+        assert_eq!(ignored_min.value, None);
+        assert!(ignored_min.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "merge_value_type"
+                && diagnostic.severity == Some(DiagnosticSeverity::Info)
+                && diagnostic.message.contains("field_min_ignored")
+                && diagnostic.message.contains(&heading_id)
+        }));
+        let null_intersect = resolved
+            .iter()
+            .find(|property| property.key == "field_null_intersect")
+            .unwrap();
+        assert!(null_intersect.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "merge_value_type"
+                && diagnostic.severity == Some(DiagnosticSeverity::Info)
+                && diagnostic.message.contains("field_null_intersect")
+                && diagnostic.message.contains(&heading_id)
+        }));
+        let unset_invalid_parent = resolved
+            .iter()
+            .find(|property| property.key == "field_unset_invalid_parent")
+            .unwrap();
+        assert!(unset_invalid_parent.diagnostics.is_empty());
+        let duplicate = resolved
+            .iter()
+            .find(|property| property.key == "field_duplicate")
+            .unwrap();
+        assert!(
+            duplicate
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "property_conflict")
+        );
+        let storage = resolved
+            .iter()
+            .find(|property| property.key == "field_store_union")
+            .unwrap();
+        assert!(storage.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "storage_conflict"
+                && diagnostic.message.contains("field_store_union")
+                && diagnostic.message.contains(&heading_id)
+        }));
+        let storage_override = resolved
+            .iter()
+            .find(|property| property.key == "field_store_override")
+            .unwrap();
+        assert!(storage_override.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "storage_conflict"
+                && diagnostic.block_id.as_deref() == Some(heading_id.as_str())
+        }));
+        let promoted: i64 = index
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM relation_edge_sources WHERE origin='promoted'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(promoted, 0, "promotion must not see the !unset sentinel");
+
+        let file_id: i64 = index
+            .conn
+            .query_row("SELECT id FROM files WHERE path='Target.md'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let max_ordinal: i64 = index
+            .conn
+            .query_row(
+                "SELECT COALESCE(MAX(ordinal),-1) FROM blocks WHERE file_id=?1",
+                [file_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        for depth in (1..=256).rev() {
+            let block_id = format!("boundary-{depth}");
+            let parent_id = (depth < 256).then(|| format!("boundary-{}", depth + 1));
+            index
+                .conn
+                .execute(
+                    "INSERT INTO blocks(block_id,file_id,parent_id,ordinal,kind,task_status,
+                       line_start,line_end,byte_start,byte_end,anchor,anchor_status,heading_path)
+                     VALUES(?1,?2,?3,?4,'paragraph',NULL,1,1,0,0,NULL,NULL,NULL)",
+                    params![block_id, file_id, parent_id, max_ordinal + 257 - depth],
+                )
+                .unwrap();
+        }
+        index
+            .conn
+            .execute(
+                "UPDATE blocks SET parent_id='boundary-1' WHERE block_id=?1",
+                [&offset_heading],
+            )
+            .unwrap();
+        index
+            .conn
+            .execute(
+                "INSERT INTO properties(file_id,block_id,key,origin,value_type,value_text,
+                   value_num,value_json,span_start,span_end,conflict)
+                 VALUES(?1,'boundary-256','field_union','line','list',NULL,NULL,'[\"far\"]',NULL,NULL,0)",
+                [file_id],
+            )
+            .unwrap();
+        let tx = index.conn.transaction().unwrap();
+        delete_query_caches_for_file(&tx, file_id).unwrap();
+        refresh_note_query_caches(
+            &tx,
+            file_id,
+            &Analysis::default(),
+            std::slice::from_ref(&offset_heading),
+        )
+        .unwrap();
+        tx.commit().unwrap();
+
+        let depth_row = |table: &str| {
+            let sql = format!(
+                "SELECT value_json,limit_exceeded,source_block_id,origin,inheritance_depth
+                   FROM {table}
+                  WHERE target_id=?1 AND key='field_union'"
+            );
+            index
+                .conn
+                .query_row(&sql, [&offset_heading], |row| {
+                    Ok((
+                        row.get::<_, Option<String>>(0)?,
+                        row.get::<_, bool>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, u32>(4)?,
+                    ))
+                })
+                .optional()
+                .unwrap()
+                .unwrap_or_else(|| panic!("{table} omitted the depth-limited property row"))
+        };
+        let view_depth_row = depth_row("effective_properties");
+        let cache_depth_row = depth_row("effective_properties_cache");
+        assert_eq!(
+            view_depth_row, cache_depth_row,
+            "refreshed cache matches the view"
+        );
+        assert_eq!(
+            view_depth_row,
+            (None, true, Some("boundary-256".into()), "line".into(), 256),
+            "the SQL view keeps a diagnostic row without a partial value"
+        );
+        let boundary_union = index
+            .reader()
+            .unwrap()
+            .effective_properties(&offset_heading)
+            .unwrap()
+            .into_iter()
+            .find(|property| property.key == "field_union")
+            .expect("Rust resolver must keep the depth-limited property row");
+        let limit_reported = boundary_union.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "scope_depth_limit"
+                && diagnostic.severity == Some(DiagnosticSeverity::Info)
+        });
+        assert_eq!(
+            (
+                boundary_union.value.is_none(),
+                limit_reported,
+                boundary_union.source_block_id.as_deref(),
+                boundary_union.origin,
+                boundary_union.inheritance_depth,
+            ),
+            (
+                view_depth_row.0.is_none(),
+                view_depth_row.1,
+                view_depth_row.2.as_deref(),
+                PropertyOrigin::Line,
+                view_depth_row.4,
+            ),
+            "Rust resolver, SQL view, and refreshed cache agree at the depth limit"
+        );
+    }
+
+    #[test]
+    fn depth_limited_provenance_matches_views_cache_and_resolver_in_every_mode() {
+        const MODES: [&str; 5] = ["override", "union", "intersect", "min", "max"];
+        // (name, [(scope, number)]); an empty scope is the file root.
+        let placements: [(&str, &[(&str, i64)]); 7] = [
+            ("boundary", &[("scope-256", 1)]),
+            ("root", &[("", 1)]),
+            ("boundary_low", &[("scope-256", 1), ("", 5)]),
+            ("boundary_high", &[("scope-256", 5), ("", 1)]),
+            ("tie", &[("scope-256", 1), ("", 1)]),
+            ("near", &[("scope-10", 3), ("scope-256", 1), ("", 5)]),
+            ("near_root", &[("scope-10", 3), ("", 1)]),
+        ];
+        let vault_dir = tempfile::tempdir().unwrap();
+        let schemas = vault_dir.path().join(".notes-app/schemas");
+        fs::create_dir_all(&schemas).unwrap();
+        let mut fields = serde_json::Map::new();
+        for mode in MODES {
+            for (name, _) in placements {
+                let kind = if matches!(mode, "union" | "intersect") {
+                    "array"
+                } else {
+                    "number"
+                };
+                fields.insert(
+                    format!("{mode}_{name}"),
+                    serde_json::json!({"type":kind,"x-notes":{"merge":mode}}),
+                );
+            }
+        }
+        fs::write(
+            schemas.join("fixture.schema.json"),
+            serde_json::json!({"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":fields})
+                .to_string(),
+        )
+        .unwrap();
+        fs::write(vault_dir.path().join("Alpha.md"), "## Heading\n").unwrap();
+        let vault = Vault::open(vault_dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&vault_dir);
+        index.sync(&vault).unwrap();
+        let heading_id = index.reader().unwrap().blocks("Alpha.md").unwrap().blocks[0]
+            .block
+            .block_id
+            .clone();
+        let file_id: i64 = index
+            .conn
+            .query_row("SELECT id FROM files WHERE path='Alpha.md'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        for depth in (1..=256).rev() {
+            index
+                .conn
+                .execute(
+                    "INSERT INTO blocks(block_id,file_id,parent_id,ordinal,kind,task_status,
+                       line_start,line_end,byte_start,byte_end,anchor,anchor_status,heading_path)
+                     VALUES(?1,?2,?3,?4,'paragraph',NULL,1,1,0,0,NULL,NULL,NULL)",
+                    params![
+                        format!("scope-{depth}"),
+                        file_id,
+                        (depth < 256).then(|| format!("scope-{}", depth + 1)),
+                        1000 - depth
+                    ],
+                )
+                .unwrap();
+        }
+        index
+            .conn
+            .execute(
+                "UPDATE blocks SET parent_id='scope-1' WHERE block_id=?1",
+                [&heading_id],
+            )
+            .unwrap();
+        for mode in MODES {
+            for (name, scopes) in placements {
+                for (scope, number) in scopes {
+                    let list = matches!(mode, "union" | "intersect");
+                    index
+                        .conn
+                        .execute(
+                            "INSERT INTO properties(file_id,block_id,key,origin,value_type,
+                               value_num,value_json,conflict)
+                             VALUES(?1,?2,?3,'line',?4,?5,?6,0)",
+                            params![
+                                file_id,
+                                (!scope.is_empty()).then_some(*scope),
+                                format!("{mode}_{name}"),
+                                if list { "list" } else { "number" },
+                                (!list).then_some(*number),
+                                list.then(|| format!("[{number}]")),
+                            ],
+                        )
+                        .unwrap();
+                }
+            }
+        }
+        let tx = index.conn.transaction().unwrap();
+        delete_query_caches_for_file(&tx, file_id).unwrap();
+        refresh_note_query_caches(
+            &tx,
+            file_id,
+            &Analysis::default(),
+            std::slice::from_ref(&heading_id),
+        )
+        .unwrap();
+        tx.commit().unwrap();
+
+        type Row = (String, bool, Option<String>, u32, bool);
+        let rows = |table: &str| -> BTreeSet<Row> {
+            let sql = format!(
+                "SELECT key,limit_exceeded,source_block_id,inheritance_depth,has_conflict
+                   FROM {table} WHERE target_id=?1"
+            );
+            index
+                .conn
+                .prepare(&sql)
+                .unwrap()
+                .query_map([&heading_id], |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                })
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        let view = rows("effective_properties");
+        assert_eq!(view.len(), MODES.len() * placements.len());
+        assert_eq!(view, rows("effective_properties_cache"), "cache");
+        let resolved = index
+            .reader()
+            .unwrap()
+            .effective_properties(&heading_id)
+            .unwrap()
+            .into_iter()
+            .map(|p| {
+                let limited = p.value.is_none()
+                    && p.diagnostics.iter().any(|d| d.code == "scope_depth_limit");
+                (
+                    p.key,
+                    limited,
+                    p.source_block_id,
+                    p.inheritance_depth,
+                    p.conflicted,
+                )
+            })
+            .collect::<BTreeSet<Row>>();
+        let only_view = view.difference(&resolved).collect::<Vec<_>>();
+        let only_rust = resolved.difference(&view).collect::<Vec<_>>();
+        assert!(
+            only_view.is_empty() && only_rust.is_empty(),
+            "view only: {only_view:#?}\nresolver only: {only_rust:#?}"
+        );
     }
 }
 

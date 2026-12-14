@@ -2289,7 +2289,7 @@ pub fn resolve_effective_properties(
         let mut depth = 0u32;
         let mut seen = HashSet::new();
         while let Some(id) = current {
-            if depth >= 256 || !seen.insert(id.clone()) {
+            if depth > 256 || !seen.insert(id.clone()) {
                 break;
             }
             current = parents.get(&id).cloned().flatten();
