@@ -532,9 +532,9 @@ export async function mountLiveMirror(options: MirrorOptions): Promise<() => voi
     let resolveSequence = 0;
     createRoot((dispose) => {
       disposeRoot = dispose;
-      let currentTheme = document.documentElement.dataset.theme;
+      let currentTheme = document.documentElement.dataset.colorScheme ?? document.documentElement.dataset.theme;
       onAppearanceChange(() => {
-        const nextTheme = document.documentElement.dataset.theme;
+        const nextTheme = document.documentElement.dataset.colorScheme ?? document.documentElement.dataset.theme;
         if (nextTheme === currentTheme) return;
         currentTheme = nextTheme;
         view?.dispatch({ effects: themeChanged.of(null) });

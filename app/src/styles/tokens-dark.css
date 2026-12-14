@@ -1,6 +1,6 @@
 /* Dark semantic tokens. System dark applies unless the person chose light. */
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
+  :root:not([data-color-scheme="light"]):not([data-theme="light"]) {
     color-scheme: dark;
     --surface-base: #161616;
     --surface-elevated: #1e1e1e;
@@ -22,7 +22,8 @@
     --shadow: 0 8px 24px rgb(0 0 0 / 0.5), 0 0 0 1px rgb(255 255 255 / 0.04);
   }
 }
-:root[data-theme="dark"] {
+:root[data-color-scheme="dark"],
+:root:not([data-color-scheme])[data-theme="dark"] {
   color-scheme: dark;
   --surface-base: #161616;
   --surface-elevated: #1e1e1e;

@@ -30,10 +30,20 @@ function focus(selector: string) {
 
 function toggleTheme() {
   const root = document.documentElement;
+  if (!root.dataset.colorScheme && root.dataset.activeTheme) {
+    root.dataset.colorScheme = root.dataset.theme === "light" || root.dataset.theme === "dark"
+      ? root.dataset.theme
+      : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  }
+  if (root.dataset.colorScheme) root.dataset.theme = root.dataset.colorScheme;
   const dark =
     root.dataset.theme === "dark" ||
     (!root.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
   root.dataset.theme = dark ? "light" : "dark";
+  if (root.dataset.colorScheme) {
+    root.dataset.colorScheme = root.dataset.theme;
+    if (root.dataset.activeTheme) root.dataset.theme = root.dataset.activeTheme;
+  }
   notifyAppearanceChanged();
 }
 

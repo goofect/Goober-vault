@@ -14,6 +14,7 @@ export function App() {
   return (
     <div
       class="app"
+      data-part="workbench"
       aria-busy={state.opening}
     >
       <Suspense fallback={<div class="workspace" aria-label="Workspace" aria-busy="true" />}>

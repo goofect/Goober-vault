@@ -171,6 +171,14 @@ export function DockArea(props: DockAreaProps) {
       createComponent: props.createComponent,
       createGroupDragGhostComponent: createPanelGroupDragGhost,
     });
+    const markTabs = () => {
+      hostElement.querySelectorAll<HTMLElement>(".dv-tab").forEach((tab) => {
+        tab.dataset.part = "tab";
+      });
+    };
+    const tabsObserver = new MutationObserver(markTabs);
+    tabsObserver.observe(hostElement, { childList: true, subtree: true });
+    markTabs();
     const detachSplitKeyboardResize = installSplitKeyboardResize(
       hostElement,
       () => props.onChanged(props.dock.id, dock, "resize"),
@@ -253,6 +261,7 @@ export function DockArea(props: DockAreaProps) {
     onCleanup(() => {
       detachSplitKeyboardResize();
       observer.disconnect();
+      tabsObserver.disconnect();
       moveListener.dispose();
       layoutListener.dispose();
       activeListener.dispose();
@@ -341,6 +350,7 @@ export function DockArea(props: DockAreaProps) {
   return (
     <section
       class={`workspace-dock workspace-dock-${props.dock.side}`}
+      data-part="dock"
       classList={{ "workspace-dock-folded": props.folded, "workspace-dock-strip-always": props.dock.strip === "always", "workspace-dock-drag-over": dragOver() }}
       role="region"
       aria-label={`Dock ${props.dock.id}`}

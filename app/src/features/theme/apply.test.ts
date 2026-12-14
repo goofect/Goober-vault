@@ -4,11 +4,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { render } from "solid-js/web";
 import { host, type ThemeLoad } from "../../host";
+import { commands } from "../../commands";
 import { applyTheme, applyThemeForGeneration, loadActiveTheme } from "./apply";
 import { ThemeDiagnostics } from "./ThemeDiagnostics";
 import "../../styles/tokens.css";
 
 const editorCss = readFileSync("src/styles/editor.css", "utf8");
+const toggleTheme = commands.find((command) => command.id === "toggle-theme")!.run;
 
 const theme = (themeId: string | null, cssVariables: Record<string, string>): ThemeLoad => ({
   theme_id: themeId,
@@ -21,6 +23,8 @@ afterEach(() => {
   vi.restoreAllMocks();
   document.getElementById("active-theme-tokens")?.remove();
   document.getElementById("editor-test-styles")?.remove();
+  document.documentElement.removeAttribute("data-theme");
+  document.documentElement.removeAttribute("data-color-scheme");
   document.documentElement.removeAttribute("data-active-theme");
   document.documentElement.removeAttribute("style");
 });
@@ -30,6 +34,7 @@ describe("active theme application", () => {
     applyTheme(theme("paper", { "--surface-base": "#faf8f5", "--accent": "#2b5b84" }));
 
     const root = document.documentElement;
+    expect(root.getAttribute("data-theme")).toBe("paper");
     expect(root.getAttribute("data-active-theme")).toBe("paper");
     expect(root.getAttribute("style")).toBeNull();
     const style = document.getElementById("active-theme-tokens") as HTMLStyleElement;
@@ -38,6 +43,19 @@ describe("active theme application", () => {
     expect(style.sheet!.cssRules[0].cssText).toContain("@layer tokens");
     expect(rule.style.getPropertyValue("--surface-base")).toBe("#faf8f5");
     expect(rule.style.getPropertyValue("--accent")).toBe("#2b5b84");
+  });
+
+  it("keeps the active theme hook stable while switching the color scheme", () => {
+    applyTheme(theme("paper", { "--accent": "#2b5b84" }));
+    document.documentElement.dataset.colorScheme = "light";
+
+    toggleTheme();
+    expect(document.documentElement.dataset.theme).toBe("paper");
+    expect(document.documentElement.dataset.colorScheme).toBe("dark");
+
+    toggleTheme();
+    expect(document.documentElement.dataset.theme).toBe("paper");
+    expect(document.documentElement.dataset.colorScheme).toBe("light");
   });
 
   it("sets the error banner message color from its contrast token", () => {
@@ -91,6 +109,7 @@ describe("active theme application", () => {
     applyTheme(theme(null, {}));
 
     expect(document.documentElement.hasAttribute("data-active-theme")).toBe(false);
+    expect(document.documentElement.hasAttribute("data-theme")).toBe(false);
     expect(document.getElementById("active-theme-tokens")).toBeNull();
     expect(document.documentElement.getAttribute("style")).toBeNull();
   });
