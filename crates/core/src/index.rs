@@ -7351,7 +7351,48 @@ where
                 _ => {}
             }
         }
-        for (key, _) in formulas {
+        // Resolve formula dependencies before readers so they see a formula/rule conflict.
+        let mut dependency_counts = BTreeMap::new();
+        let mut formula_readers = BTreeMap::<String, Vec<String>>::new();
+        for (key, program) in &formulas {
+            let dependencies = program
+                .referenced_properties()
+                .into_iter()
+                .filter(|dependency| formulas.contains_key(dependency))
+                .collect::<BTreeSet<_>>();
+            dependency_counts.insert(key.clone(), dependencies.len());
+            for dependency in dependencies {
+                formula_readers
+                    .entry(dependency)
+                    .or_default()
+                    .push(key.clone());
+            }
+        }
+        let mut ready = dependency_counts
+            .iter()
+            .filter_map(|(key, count)| (*count == 0).then_some(key.clone()))
+            .collect::<BTreeSet<_>>();
+        let mut formula_order = Vec::with_capacity(formulas.len());
+        while let Some(key) = ready.pop_first() {
+            if let Some(readers) = formula_readers.get(&key) {
+                for reader in readers {
+                    let count = dependency_counts
+                        .get_mut(reader)
+                        .expect("formula dependency");
+                    *count -= 1;
+                    if *count == 0 {
+                        ready.insert(reader.clone());
+                    }
+                }
+            }
+            formula_order.push(key);
+        }
+        formula_order.extend(
+            dependency_counts
+                .into_iter()
+                .filter_map(|(key, count)| (count > 0).then_some(key)),
+        );
+        for key in formula_order {
             let normalized = key.to_lowercase();
             if let Some(existing) = properties
                 .iter_mut()
@@ -15101,6 +15142,7 @@ mod tests {
                 ".notes-app/schemas/fixture.schema.json",
                 r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{
                   "field_base":{"type":"number"},
+                  "field_alpha":{"type":"string","x-notes":{"formula":"property(\"field_collision\")"}},
                   "field_scaled":{"type":"number","default":77,"x-notes":{"formula":"property(\"field_base\") * 2"}},
                   "field_authored_formula":{"type":"number","x-notes":{"formula":"1 / 0"}},
                   "field_app_formula":{"type":"number","x-notes":{"storage":"app","formula":"1 / 0"}},
@@ -15409,6 +15451,34 @@ mod tests {
             diagnostic.code == "nearest_candidate_conflict"
                 && diagnostic.message.contains("Linked.md")
         }));
+    }
+
+    #[test]
+    fn formulas_read_rule_formula_conflicts_as_null_regardless_of_key_order() {
+        let (_dir, vault, _index_dir, index) = formula_precedence_fixture();
+        let page = formula_precedence_page(&index, &vault, &["field_alpha", "field_collision"]);
+
+        for note in ["Current.md", "Linked.md"] {
+            let row = audit_row(&page, note);
+            assert_eq!(
+                row.formulas["field_collision"].value,
+                FormulaValue::Null,
+                "{note}"
+            );
+            assert_eq!(
+                row.formulas["field_alpha"].value,
+                FormulaValue::Null,
+                "{note}"
+            );
+            assert!(
+                row.properties
+                    .iter()
+                    .all(|property| { property.key != "field_alpha" || property.value.is_none() }),
+                "{note}"
+            );
+            let collision = formula_test_property(row, "field_collision");
+            assert!(collision.conflicted && collision.value.is_none(), "{note}");
+        }
     }
 
     #[cfg(unix)]
