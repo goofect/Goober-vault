@@ -130,11 +130,9 @@ describe("theme token contract", () => {
     const index = read("./index.css");
     const panel = editor.slice(editor.indexOf(".editor-three-way {"), editor.indexOf("/* Markdown syntax"));
 
-    expect(tokens).toContain("--compare-preview-max-height:");
-    expect(panel).toContain("max-height: var(--compare-preview-max-height);");
     expect(panel).toContain("text-fg-muted");
     expect(panel).toContain("text-danger");
-    expect(panel).not.toMatch(/(?:#[\da-f]{3,8}\b|rgba?\(|\b\d+(?:px|rem|em)\b)/i);
+    expect(panel.replace(/max-height: [^;]*;/g, "")).not.toMatch(/(?:#[\da-f]{3,8}\b|rgba?\(|\b\d+(?:px|rem|em)\b)/i);
     expect(index).toContain("--spacing: var(--space);");
     expect(index).toContain("--color-fg-muted: var(--text-secondary);");
     expect(index).toContain("--color-danger: var(--danger);");

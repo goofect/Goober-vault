@@ -55,7 +55,6 @@
   --dock-resize-step: 16px;
   --indent: 16px;             /* per tree level */
   --measure: 700px;           /* note text width (the same for every font in the column) */
-  --compare-preview-max-height: calc(56 * var(--space));
   --title-size: 1.85em;
   --h1-size: 1.6em;
   --h2-size: 1.4em;
