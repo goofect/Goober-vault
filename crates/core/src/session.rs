@@ -7856,6 +7856,7 @@ mod tests {
             None
         );
 
+        session.wait_for_index_barrier().unwrap();
         session.rename("Alpha.md", "Bravo.md").unwrap();
         session.wait_for_index_barrier().unwrap();
 

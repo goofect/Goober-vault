@@ -82,6 +82,12 @@ function sourceNeedsReference(source: SavedViewSource): boolean {
   return source.links_to !== null || source.links_from !== null;
 }
 
+function targetNoteId(target: unknown): string | null {
+  if (target === null || typeof target !== "object" || Array.isArray(target)) return null;
+  const note = (target as Record<string, unknown>).note;
+  return typeof note === "string" && note.trim() ? note : null;
+}
+
 function isRenderableView(view: SavedViewSpec): view is RenderableView {
   return view.kind === "table" || view.kind === "list" || (view.kind === "tree" && view.tree !== null);
 }
@@ -163,6 +169,7 @@ export function SavedViewPanel(props: {
   followFocus: boolean;
   kind?: PanelKind;
   name?: string;
+  target?: unknown;
   tree?: SavedViewTree;
   getPanelPreferences?: () => PanelPreferences | null;
   onPanelPreferencesChange?: (value: PanelPreferences | null) => void;
@@ -199,7 +206,12 @@ export function SavedViewPanel(props: {
     const panelPreferences = props.getPanelPreferences?.() ?? null;
     const vaultKey = state.vaultKey;
     const focusedNote = followFocus ? state.current : null;
-    const loadKey = JSON.stringify([vaultKey, layoutId, panelId, kind, source, followFocus, focusedNote, panelTree, reload()]);
+    const target = props.target;
+    const pinnedNoteId = kind === "tree" && !followFocus ? targetNoteId(target) : null;
+    const identityVersion = pinnedNoteId ? state.noteIdentityVersion : null;
+    const loadKey = JSON.stringify([
+      vaultKey, layoutId, panelId, kind, source, followFocus, focusedNote, target, identityVersion, panelTree, reload(),
+    ]);
     const existing = untrack(panelState);
     if (existing.status === "ready" && existing.loadKey === loadKey) {
       const wantedFields = panelPreferences?.fields ?? existing.defaultFields;
@@ -227,10 +239,28 @@ export function SavedViewPanel(props: {
     setControlError(null);
     void (async () => {
       try {
-        const referenceNote = focusedNote;
+        let referenceNote = focusedNote;
+        if (kind === "tree" && !followFocus && target !== undefined) {
+          if (!pinnedNoteId) {
+            setPanelState({ status: "message", text: "This tree target is invalid." });
+            return;
+          }
+          try {
+            referenceNote = await host.noteIdentityPath(pinnedNoteId);
+          } catch {
+            referenceNote = null;
+          }
+          if (sequence !== requestSequence
+            || state.vaultKey !== vaultKey
+            || state.noteIdentityVersion !== identityVersion) return;
+          if (!referenceNote) {
+            setPanelState({ status: "message", text: "Pinned note unavailable. Relink this panel in the layout." });
+            return;
+          }
+        }
         const needsReference = source === "focus"
           || (source && typeof source === "object" && !Array.isArray(source) && Object.hasOwn(source, "focus"));
-        if (!followFocus && needsReference) {
+        if (!followFocus && needsReference && !referenceNote) {
           setPanelState({ status: "message", text: "This source needs a reference note." });
           return;
         }
@@ -277,11 +307,11 @@ export function SavedViewPanel(props: {
           return;
         }
         if (sourceNeedsReference(view.source)) {
-          if (!followFocus) {
+          if (!referenceNote && !followFocus) {
             setPanelState({ status: "message", text: "This saved view needs a reference note. Enable follow focus for this panel." });
             return;
           }
-          if (referenceNote === null) {
+          if (!referenceNote) {
             setPanelState({ status: "message", text: "Open a note to show this saved view." });
             return;
           }
