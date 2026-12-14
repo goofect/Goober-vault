@@ -123,6 +123,7 @@ export type * from "./RuleStyleTokens";
 export type * from "./RuleTarget";
 export type * from "./SaveOutcome";
 export type * from "./SavedViewConnect";
+export type * from "./SavedViewConnectFailureSide";
 export type * from "./SavedViewDiagnostic";
 export type * from "./SavedViewDocument";
 export type * from "./SavedViewDrop";
