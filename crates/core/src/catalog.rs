@@ -5070,11 +5070,12 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "Question for D130: how is a deleted fingerprint durably retired before exact text is pasted back?"]
+    #[ignore = "Question: which durable catalog representation retires an externally deleted fingerprint while preserving explicit relink?"]
     fn deleted_block_reinserted_at_same_fingerprint_needs_new_identity() {
         let vault = tempfile::tempdir().unwrap();
         let local = tempfile::tempdir().unwrap();
-        let catalog = Catalog::open(vault.path(), &local.path().join("device.json")).unwrap();
+        let state_path = local.path().join("device.json");
+        let catalog = Catalog::open(vault.path(), &state_path).unwrap();
         let source = "# Group A\n\nAlpha.\n";
         fs::write(vault.path().join("item.md"), source).unwrap();
         let analysis = crate::markdown::analyze(source);
@@ -5089,13 +5090,31 @@ mod tests {
             .unwrap();
         let old_id = catalog.identity_for(&fingerprint).unwrap().unwrap();
 
-        fs::write(vault.path().join("item.md"), "# Group A\n\n").unwrap();
+        let deleted_source = "# Group A\n\n";
+        fs::write(vault.path().join("item.md"), deleted_source).unwrap();
+        let deleted_analysis = crate::markdown::analyze(deleted_source);
+        catalog
+            .identities_or_provisional_groups(&[Some(crate::metadata::block_fingerprints(
+                "item.md",
+                deleted_source,
+                &deleted_analysis,
+            ))])
+            .unwrap();
+        drop(catalog);
+
+        let catalog = Catalog::open(vault.path(), &state_path).unwrap();
         fs::write(vault.path().join("item.md"), source).unwrap();
         let later_id = catalog
-            .identities_or_provisional(std::slice::from_ref(&fingerprint))
+            .identities_or_provisional_groups(&[Some(vec![fingerprint.clone()])])
+            .unwrap()[0]
+            .as_ref()
             .unwrap()[0]
             .clone();
         assert_ne!(later_id, old_id);
+        assert_eq!(
+            catalog.app_property(&old_id, "status").value,
+            Some(Value::from("ready"))
+        );
         assert_eq!(catalog.app_property(&later_id, "status").value, None);
     }
 
