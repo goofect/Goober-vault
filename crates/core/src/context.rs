@@ -559,7 +559,7 @@ fn invalid(message: impl Into<String>) -> Error {
 mod tests {
     use std::fs;
 
-    use super::{ContextRequest, compile};
+    use super::{ContextRequest, compile, selected_block_count};
     use crate::{Error, Vault, index::Index};
 
     #[test]
@@ -592,5 +592,43 @@ mod tests {
             },
         );
         assert!(matches!(result, Err(Error::FileUnavailable(_))));
+    }
+
+    #[test]
+    fn task_blocks_keep_the_index_kind_and_context_counts_them_as_tasks() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root.join(".notes-app/contexts")).unwrap();
+        fs::write(root.join(".notes-app/predicates.json"), "{}").unwrap();
+        fs::write(
+            root.join(".notes-app/contexts/nearby.json"),
+            r#"{"id":"nearby","name":"Nearby","hops":[],"include":{"fields":[],"blocks":["task"]},"max_chars":1000,"format":"json"}"#,
+        )
+        .unwrap();
+        fs::write(root.join("Alpha.md"), "- [?] One item\n").unwrap();
+
+        let vault = Vault::open(root).unwrap();
+        let mut index = Index::open_in_memory().unwrap();
+        index.sync(&vault).unwrap();
+        let reader = index.reader().unwrap();
+
+        let blocks = reader.blocks("Alpha.md").unwrap();
+        assert!(blocks.blocks.iter().any(|block| block.kind == "list_item"));
+
+        let packet = compile(
+            &vault,
+            &reader,
+            &ContextRequest {
+                context_id: "nearby".into(),
+                note_path: "Alpha.md".into(),
+            },
+        )
+        .unwrap();
+        let json: serde_json::Value = serde_json::from_str(&packet.text).unwrap();
+        assert_eq!(json["notes"][0]["blocks"][0]["kind"], "task");
+        assert_eq!(
+            selected_block_count(&vault, &reader, "Alpha.md", &["task".into()]).unwrap(),
+            1
+        );
     }
 }
