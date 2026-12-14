@@ -115,3 +115,6 @@ jobs:
 
       - name: Exercise Windows filesystem and attribute checks
         run: cargo test -p notes-core storage::tests
+
+      - name: Exercise note and device-state locking (D151)
+        run: cargo test -p notes-core d151_
