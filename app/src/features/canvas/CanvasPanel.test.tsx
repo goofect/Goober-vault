@@ -68,6 +68,32 @@ function documentWith(
   return { view: view as unknown as SavedViewDocument["view"], hash: "revision" };
 }
 
+function queryResult(rows: QueryRow[], next_cursor: string | null = null): SavedViewResult {
+  return {
+    view_id: "spatial",
+    fields: [],
+    default_fields: [],
+    available_fields: [],
+    total: rows.length,
+    page: { rows, next_cursor },
+    groups: [],
+    edges: [],
+  };
+}
+
+function nodeStyleRow(entity_id: string, note: string, surface: string, block_id: string | null = null): QueryRow {
+  return {
+    entity_id,
+    note,
+    modified: null,
+    block_id,
+    kind: null,
+    properties: [],
+    formulas: {},
+    rules: { styles: [{ target: "node", set: { surface } }], diagnostics: [] },
+  };
+}
+
 function mount(viewId = "spatial") {
   root = document.createElement("div");
   document.body.append(root);
@@ -293,6 +319,56 @@ describe("CanvasPanel", () => {
     expect(hostMock.savedViewRun).toHaveBeenCalledTimes(2);
     expect(hostMock.noteIdentityPath).toHaveBeenCalledWith("note-styled");
     expect(hostMock.blockIdentityPath).toHaveBeenCalledWith("block-canonical");
+  });
+
+  it("clears a previous node style when the refreshed result has no matching rows", async () => {
+    hostMock.savedViewRun
+      .mockResolvedValueOnce(queryResult([nodeStyleRow("Alpha.md", "Alpha.md", "rgb(0, 200, 0)")]))
+      .mockResolvedValueOnce(queryResult([]));
+    mount();
+
+    const card = await vi.waitFor(() => {
+      const element = root.querySelector<HTMLElement>('[data-canvas-node-id="first"]');
+      expect(element?.style.backgroundColor).toBe("rgb(0, 200, 0)");
+      return element!;
+    });
+
+    setState("indexVersion", 1);
+
+    await vi.waitFor(() => expect(hostMock.savedViewRun).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(card.style.backgroundColor).toBe(""));
+  });
+
+  it("discards partial node styles when a later saved-view page fails", async () => {
+    hostMock.savedViewRun
+      .mockResolvedValueOnce(queryResult([nodeStyleRow("Alpha.md", "Alpha.md", "rgb(0, 200, 0)")], "next"))
+      .mockRejectedValueOnce(new Error("query row limit exceeded"));
+    mount();
+
+    await vi.waitFor(() => expect(root.textContent).toContain("Canvas styles could not be loaded: Error: query row limit exceeded"));
+
+    expect(root.querySelector<HTMLElement>('[data-canvas-node-id="first"]')?.style.backgroundColor).toBe("");
+  });
+
+  it("keeps the newest node styles when saved-view refreshes overlap", async () => {
+    let resolveOlder!: (result: SavedViewResult) => void;
+    let resolveNewer!: (result: SavedViewResult) => void;
+    hostMock.savedViewRun
+      .mockImplementationOnce(() => new Promise<SavedViewResult>((resolve) => { resolveOlder = resolve; }))
+      .mockImplementationOnce(() => new Promise<SavedViewResult>((resolve) => { resolveNewer = resolve; }));
+    mount();
+    await vi.waitFor(() => expect(hostMock.savedViewRun).toHaveBeenCalledTimes(1));
+
+    setState("indexVersion", 1);
+    await vi.waitFor(() => expect(hostMock.savedViewRun).toHaveBeenCalledTimes(2));
+    resolveNewer(queryResult([nodeStyleRow("Alpha.md", "Alpha.md", "rgb(0, 200, 0)")]));
+    await vi.waitFor(() => expect(root.querySelector<HTMLElement>('[data-canvas-node-id="first"]')?.style.backgroundColor)
+      .toBe("rgb(0, 200, 0)"));
+
+    resolveOlder(queryResult([nodeStyleRow("Alpha.md", "Alpha.md", "rgb(200, 0, 0)")]));
+    await settle();
+
+    expect(root.querySelector<HTMLElement>('[data-canvas-node-id="first"]')?.style.backgroundColor).toBe("rgb(0, 200, 0)");
   });
 
   it("keeps declared edges and a DOM minimap when canvas rendering is unavailable", async () => {
@@ -1492,6 +1568,9 @@ describe("CanvasPanel", () => {
 
   it("does not fall back to a stale file path when a canonical note identity is unavailable", async () => {
     hostMock.noteIdentityPath.mockResolvedValue(null);
+    hostMock.savedViewRun.mockResolvedValue(queryResult([
+      nodeStyleRow("Old/Alpha.md", "Old/Alpha.md", "rgb(200, 0, 0)"),
+    ]));
     hostMock.savedViewRead.mockResolvedValue(documentWith([node("missing", 0, {
       canonical_id: "note-missing",
       file: "Old/Alpha.md",
@@ -1502,6 +1581,7 @@ describe("CanvasPanel", () => {
 
     expect(mirrorMock.mountLiveMirror).not.toHaveBeenCalled();
     expect(root.querySelector(".spatial-canvas-card [role=status]")?.textContent).toMatch(/unavailable/i);
+    expect(root.querySelector<HTMLElement>('[data-canvas-node-id="missing"]')?.style.backgroundColor).toBe("");
   });
 
   it("keeps a canonical card unavailable when its identity lookup fails", async () => {
@@ -1602,6 +1682,9 @@ describe("CanvasPanel", () => {
   it("keeps an evicted block unavailable when loading its current path fails", async () => {
     hostMock.blockIdentityPath.mockResolvedValue("Moved/Alpha.md");
     hostMock.embedLoad.mockRejectedValue(new Error("file unavailable"));
+    hostMock.savedViewRun.mockResolvedValue(queryResult([
+      nodeStyleRow("block-current", "Moved/Alpha.md", "rgb(0, 0, 200)", "block-current"),
+    ]));
     hostMock.savedViewRead.mockResolvedValue(documentWith([node("evicted", 0, {
       subpath: "#^block-current",
       canonical_id: "block-current",
@@ -1614,6 +1697,7 @@ describe("CanvasPanel", () => {
     expect(hostMock.embedLoad).toHaveBeenCalledWith("Moved/Alpha.md#^block-current", "Moved/Alpha.md");
     expect(mirrorMock.mountLiveMirror).not.toHaveBeenCalled();
     expect(root.querySelector(".spatial-canvas-card [role=status]")?.textContent).toMatch(/file unavailable/i);
+    expect(root.querySelector<HTMLElement>('[data-canvas-node-id="evicted"]')?.style.backgroundColor).toBe("rgb(0, 0, 200)");
   });
 
   it("does not mount a live mirror for a non-note card", async () => {
