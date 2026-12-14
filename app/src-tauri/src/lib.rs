@@ -1,6 +1,7 @@
 //! Thin Tauri Host API over the window-independent notes-core.
 
 pub mod bindings;
+mod constructor_create;
 mod constructors;
 mod drafts;
 mod extensions;
@@ -2234,6 +2235,8 @@ pub fn run(started: Instant) {
             block_move_finish,
             block_move_dismiss,
             constructors::constructor_selection,
+            constructor_create::constructor_schema_hints,
+            constructor_create::constructor_create,
             extensions::extensions_list,
             extensions::extension_set_enabled,
             extensions::extension_run_command,

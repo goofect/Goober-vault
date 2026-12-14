@@ -4666,6 +4666,23 @@ where
             .optional()?)
     }
 
+    /// Returns the predicates for unresolved source edges covering a source byte offset.
+    pub(crate) fn unresolved_relation_predicates_at(
+        &self,
+        path: &str,
+        byte_offset: u32,
+    ) -> Result<Vec<String>> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT DISTINCT predicate FROM relation_edge_sources
+             WHERE source_path=?1 AND target_path IS NULL
+               AND span_start <= ?2 AND span_end > ?2
+             ORDER BY predicate",
+        )?;
+        Ok(statement
+            .query_map((path, byte_offset), |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     /// The IDs of the schemas a note matches, in matching order (D10).
     pub fn note_schema_ids(&self, path: &str) -> Result<Vec<String>> {
         let mut statement = self.conn.prepare_cached(
