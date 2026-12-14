@@ -171,6 +171,7 @@
         "app/src-tauri/src/shell*.rs",
         "docs/spikes/w2b*.md",
         "app/src/features/canvas/CanvasPanel.tsx",
+        "app/src/features/canvas/CanvasPanel.test.tsx",
         "app/src/features/canvas/canvas.css",
         "docs/spikes/w2a*.md"
       ],
