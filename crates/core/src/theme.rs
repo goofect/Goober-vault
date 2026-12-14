@@ -66,6 +66,19 @@ pub struct ThemeLoad {
     pub theme_id: Option<String>,
     pub css_variables: BTreeMap<String, String>,
     pub diagnostics: Vec<ThemeDiagnostic>,
+    /// Native shell selection; intentionally excluded from the Host API and CSS.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub window_material: WindowMaterial,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowMaterial {
+    None,
+    Auto,
+    Vibrancy,
+    Mica,
+    Acrylic,
 }
 
 #[derive(Deserialize)]
@@ -108,6 +121,7 @@ fn fallback(diagnostics: Vec<ThemeDiagnostic>) -> ThemeLoad {
         theme_id: None,
         css_variables: BTreeMap::new(),
         diagnostics,
+        window_material: WindowMaterial::None,
     }
 }
 
@@ -203,12 +217,26 @@ pub fn load_theme(theme_directory: &Path, active_theme_override: Option<&str>) -
     let parsed = serde_json::from_slice::<Value>(json_payload(&bytes)).map_err(|error| {
         ThemeError::invalid(format!("The theme file is not valid JSON: {error}."))
     });
+    let (window_material, unknown_window_material) = parsed
+        .as_ref()
+        .map_or((WindowMaterial::None, false), |document| {
+            parse_window_material(document)
+        });
+    if unknown_window_material {
+        diagnostics.push(diagnostic(
+            theme_relative.clone(),
+            ThemeDiagnosticKind::InvalidTheme,
+            ThemeDiagnosticSeverity::Info,
+            "The `--window-material` token is unknown; native window materials are disabled.",
+        ));
+    }
     let result = parsed.and_then(|document| parse_theme(&document, &selected_id));
     match result {
         Ok(css_variables) => ThemeLoad {
             theme_id: Some(selected_id),
             css_variables,
             diagnostics,
+            window_material,
         },
         Err(error) => {
             diagnostics.push(diagnostic(
@@ -229,6 +257,24 @@ fn valid_theme_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+}
+
+fn parse_window_material(document: &Value) -> (WindowMaterial, bool) {
+    let Some(value) = document
+        .get("tokens")
+        .and_then(Value::as_object)
+        .and_then(|tokens| tokens.get("--window-material"))
+    else {
+        return (WindowMaterial::None, false);
+    };
+    match value.as_str() {
+        Some("none") => (WindowMaterial::None, false),
+        Some("auto") => (WindowMaterial::Auto, false),
+        Some("vibrancy") => (WindowMaterial::Vibrancy, false),
+        Some("mica") => (WindowMaterial::Mica, false),
+        Some("acrylic") => (WindowMaterial::Acrylic, false),
+        _ => (WindowMaterial::None, true),
+    }
 }
 
 fn read_json_bytes(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, String> {
@@ -529,6 +575,9 @@ fn parse_flat_theme(
     let mut css_variables = BTreeMap::new();
     let mut color_values = BTreeMap::new();
     for (name, value) in tokens {
+        if name == "--window-material" {
+            continue;
+        }
         if name == "--text-size" {
             css_variables.insert(name.clone(), flat_dimension_css(value)?);
             continue;
@@ -568,7 +617,7 @@ fn parse_flat_theme(
             color_values.insert((*css_name).to_string(), color.clone());
         }
     }
-    if css_variables.is_empty() {
+    if css_variables.is_empty() && !tokens.contains_key("--window-material") {
         return Err(ThemeError::invalid(
             "The token file does not define any supported semantic theme tokens.",
         ));
@@ -1261,8 +1310,9 @@ mod tests {
 
     use super::{
         MAX_BINDINGS_BYTES, MAX_THEME_BYTES, MAX_THEME_TOKENS, ThemeColor, ThemeDiagnosticKind,
-        WindowsDeclarationKind, WindowsReadPlan, check_contrast, load_theme,
-        read_json_bytes_with_availability, windows_cloud_files_reparse_tag, windows_read_plan,
+        ThemeDiagnosticSeverity, WindowMaterial, WindowsDeclarationKind, WindowsReadPlan,
+        check_contrast, load_theme, read_json_bytes_with_availability,
+        windows_cloud_files_reparse_tag, windows_read_plan,
     };
 
     #[cfg(windows)]
@@ -1410,6 +1460,136 @@ mod tests {
                 ("--border-subtle".into(), "#dedbd6".into()),
                 ("--text-size".into(), "14px".into()),
             ])
+        );
+        assert_eq!(loaded.window_material, WindowMaterial::None);
+        assert!(
+            serde_json::to_value(&loaded)
+                .unwrap()
+                .get("window_material")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn window_material_tokens_are_shell_only_and_device_override_wins() {
+        let values = [
+            ("none", WindowMaterial::None),
+            ("auto", WindowMaterial::Auto),
+            ("vibrancy", WindowMaterial::Vibrancy),
+            ("mica", WindowMaterial::Mica),
+            ("acrylic", WindowMaterial::Acrylic),
+        ];
+        let alpha = r##"{"id":"Alpha","name":"Alpha","tokens":{"--window-material":"none"}}"##;
+        let beta = r##"{"id":"Beta","name":"Beta","tokens":{"--window-material":"mica"}}"##;
+        let selected = themes(
+            &[
+                ("bindings.json", &write_binding("Alpha")),
+                ("Alpha.tokens.json", alpha),
+                ("Beta.tokens.json", beta),
+            ],
+            Some("Beta"),
+        );
+        assert_eq!(selected.theme_id.as_deref(), Some("Beta"));
+        assert_eq!(selected.window_material, WindowMaterial::Mica);
+        assert!(selected.css_variables.is_empty());
+
+        for (value, expected) in values {
+            let document = format!(
+                r##"{{"id":"Alpha","name":"Alpha","tokens":{{"--window-material":"{value}"}}}}"##
+            );
+            let loaded = themes(&[("Alpha.tokens.json", &document)], Some("Alpha"));
+            assert_eq!(loaded.window_material, expected, "value {value}");
+            assert!(
+                loaded.css_variables.is_empty(),
+                "value {value} is shell-only"
+            );
+            assert!(loaded.diagnostics.is_empty(), "value {value}");
+        }
+    }
+
+    #[test]
+    fn window_material_token_parses_after_bom_and_with_crlf_and_unicode() {
+        let document = VALID_THEME
+            .replace("Alpha Theme", "Café 🧭")
+            .replace(
+                "\"--text-size\": \"14px\"",
+                "\"--text-size\": \"14px\",\n        \"--window-material\": \"vibrancy\"",
+            )
+            .replace('\n', "\r\n");
+        let document = format!("\u{feff}{document}");
+        let loaded = themes(&[("Alpha.tokens.json", &document)], Some("Alpha"));
+
+        assert_eq!(loaded.theme_id.as_deref(), Some("Alpha"));
+        assert_eq!(loaded.window_material, WindowMaterial::Vibrancy);
+        assert_eq!(
+            loaded.css_variables.get("--text-size").map(String::as_str),
+            Some("14px")
+        );
+        assert!(!loaded.css_variables.contains_key("--window-material"));
+        assert!(loaded.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn malformed_window_material_values_report_info_and_disable_the_effect() {
+        for value in ["null", "false", "0", "[]", "{}", "\"\"", "\"Mica\""] {
+            let document = format!(
+                r##"{{"id":"Alpha","name":"Café 🧭","tokens":{{"--window-material":{value},"--border-subtle":"#e2e2de"}}}}"##
+            );
+            let loaded = themes(&[("Alpha.tokens.json", &document)], Some("Alpha"));
+
+            assert_eq!(loaded.theme_id.as_deref(), Some("Alpha"), "{value}");
+            assert_eq!(loaded.window_material, WindowMaterial::None, "{value}");
+            assert_eq!(loaded.diagnostics.len(), 1, "{value}");
+            assert_eq!(
+                loaded.diagnostics[0].severity,
+                ThemeDiagnosticSeverity::Info,
+                "{value}"
+            );
+            assert!(!loaded.css_variables.contains_key("--window-material"));
+            assert_eq!(
+                loaded
+                    .css_variables
+                    .get("--border-subtle")
+                    .map(String::as_str),
+                Some("#e2e2de"),
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_window_material_reports_info_and_falls_back_to_none() {
+        let document = r##"{
+          "id": "Alpha",
+          "name": "Alpha",
+          "tokens": {
+            "--window-material": "blur",
+            "--border-subtle": "#e2e2de"
+          }
+        }"##;
+        let loaded = themes(&[("Alpha.tokens.json", document)], Some("Alpha"));
+
+        assert_eq!(loaded.theme_id.as_deref(), Some("Alpha"));
+        assert_eq!(loaded.window_material, WindowMaterial::None);
+        assert_eq!(
+            loaded
+                .css_variables
+                .get("--border-subtle")
+                .map(String::as_str),
+            Some("#e2e2de")
+        );
+        assert_eq!(loaded.diagnostics.len(), 1);
+        assert_eq!(
+            loaded.diagnostics[0].path,
+            ".notes-app/themes/Alpha.tokens.json"
+        );
+        assert_eq!(
+            loaded.diagnostics[0].kind,
+            ThemeDiagnosticKind::InvalidTheme
+        );
+        assert_eq!(
+            loaded.diagnostics[0].severity,
+            ThemeDiagnosticSeverity::Info
         );
     }
 

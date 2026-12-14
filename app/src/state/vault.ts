@@ -6,6 +6,7 @@ import { createStore, reconcile } from "solid-js/store";
 import { errorText, host } from "../host";
 import type { Diagnostic, Hit, KeymapFile, LayoutRegistry, Metrics, TreeEntry, VaultEvent, VaultInfo } from "../host";
 import { vaultLifecycle } from "./lifecycle";
+import { clearExtensions, refreshExtensions } from "../features/extensions/registry";
 import { deliverQueryDelta } from "../features/rules";
 import { loadActiveTheme } from "../features/theme/apply";
 
@@ -216,6 +217,8 @@ export async function openFolder(path: string) {
     await refreshVaultSnapshot();
     await refreshLayouts();
     await refreshKeymap();
+    clearExtensions();
+    void refreshExtensions();
     void vaultLifecycle().opened(info.root).catch(showError);
     batch(() => {
       setState({ expanded: {}, cursor: null, current: null, treeParents: null, query: "", hits: [] });
