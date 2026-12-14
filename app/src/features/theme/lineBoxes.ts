@@ -22,6 +22,10 @@ export interface LineBoxProbeReport {
   status: "pass" | "fail";
 }
 
+function hasRenderedLineBoxes(heights: number[]): boolean {
+  return heights.length > 0 && heights.every((height) => Number.isFinite(height) && height > 0);
+}
+
 /** Runs browser actions in order and fails on any changed line count or exact line height. */
 export async function probeRenderedLineBoxInvariant(
   root: ParentNode,
@@ -30,13 +34,16 @@ export async function probeRenderedLineBoxInvariant(
 ): Promise<LineBoxProbeReport> {
   await settleLayout();
   const baseline = renderedLineBoxHeights(root);
+  const baselineIsMeasurable = hasRenderedLineBoxes(baseline);
   const results: LineBoxProbeResult[] = [];
 
   for (const { action, run } of actions) {
     await run();
     await settleLayout();
     const heights = renderedLineBoxHeights(root);
-    const unchanged = baseline.length === heights.length
+    const unchanged = baselineIsMeasurable
+      && hasRenderedLineBoxes(heights)
+      && baseline.length === heights.length
       && baseline.every((height, index) => height === heights[index]);
     results.push({ action, status: unchanged ? "pass" : "fail", heights });
   }
@@ -44,6 +51,8 @@ export async function probeRenderedLineBoxInvariant(
   return {
     baseline,
     results,
-    status: results.some(({ status }) => status === "fail") ? "fail" : "pass",
+    status: !baselineIsMeasurable || results.length === 0 || results.some(({ status }) => status === "fail")
+      ? "fail"
+      : "pass",
   };
 }
