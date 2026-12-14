@@ -155,6 +155,18 @@ afterEach(() => {
 });
 
 describe("D86 dock area", () => {
+  it("marks Dockview tabs and the dock root with their supported hooks", async () => {
+    mount(false);
+    const dockRoot = root.querySelector(".workspace-dock-root")!;
+    const tab = document.createElement("div");
+    tab.className = "dv-tab";
+    dockRoot.append(tab);
+    await new Promise<void>((resolve) => queueMicrotask(resolve));
+
+    expect(root.querySelector('[data-part="dock"]')).not.toBeNull();
+    expect(tab.dataset.part).toBe("tab");
+  });
+
   it("provides Dockview with the declared tab-group drag ghost", () => {
     mount(false);
     expect(dockMock.createDockview.mock.calls[0][1]).toEqual(expect.objectContaining({

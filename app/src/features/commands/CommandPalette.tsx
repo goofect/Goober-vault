@@ -69,6 +69,7 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
   return (
     <dialog
       class="command-palette"
+      data-part="palette"
       aria-labelledby="command-palette-title"
       onClose={() => {
         setQuery("");

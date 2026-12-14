@@ -69,7 +69,7 @@ function onTabsKeyDown(event: KeyboardEvent & { currentTarget: HTMLElement }) {
 /** The folder's name (click to open another), the search field, and files or tags. */
 export function Sidebar() {
   return (
-    <nav class="sidebar" aria-label={state.info?.name ?? "Folder"} hidden={hidden() || !state.info}>
+    <nav class="sidebar" data-part="sidebar" aria-label={state.info?.name ?? "Folder"} hidden={hidden() || !state.info}>
       <header class="sidebar-head">
         <button class="vault-switch" title="Open another folder (Mod+O)" onClick={() => void pickAndOpenFolder()}>
           <span class="vault-switch-name">{state.info?.name ?? "Open folder"}</span>

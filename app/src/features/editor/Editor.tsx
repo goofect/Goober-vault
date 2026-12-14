@@ -97,9 +97,9 @@ export function Editor(props: EditorProps) {
   let unregisterFocus: (() => void) | undefined;
   /** The vault's status map (D15), as the index holds it. */
   const [taskStatuses, setTaskStatuses] = createSignal<readonly TaskStatusDefinition[]>();
-  let currentTheme = document.documentElement.dataset.theme;
+  let currentTheme = document.documentElement.dataset.colorScheme ?? document.documentElement.dataset.theme;
   onAppearanceChange(() => {
-    const nextTheme = document.documentElement.dataset.theme;
+    const nextTheme = document.documentElement.dataset.colorScheme ?? document.documentElement.dataset.theme;
     if (nextTheme === currentTheme) return;
     currentTheme = nextTheme;
     view?.dispatch({ effects: themeChanged.of(null) });
@@ -424,12 +424,13 @@ export function Editor(props: EditorProps) {
   return (
     <section
       class="editor"
+      data-part="editor"
       aria-label="Editor"
       data-note-path={session()?.path() ?? props.path}
       data-schema-ids={JSON.stringify(schemaIds())}
       data-schema-id={schemaIds().length === 1 ? schemaIds()[0] : undefined}
     >
-      <header class="editor-bar">
+      <header class="editor-bar" data-part="titlebar">
         <nav class="editor-path" aria-label="Location">
           <For each={crumbs(session()?.path() ?? props.path)}>
             {(part) => <span class="editor-crumb">{part} /</span>}

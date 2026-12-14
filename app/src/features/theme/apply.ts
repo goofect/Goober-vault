@@ -27,9 +27,17 @@ export function applyTheme(theme: ThemeLoad | null, { typography = false } = {})
   );
   const root = document.documentElement;
   if (!theme?.theme_id || Object.keys(theme.css_variables).length === 0) {
+    if (!root.dataset.colorScheme && (root.dataset.theme === "light" || root.dataset.theme === "dark")) {
+      root.dataset.colorScheme = root.dataset.theme;
+    }
+    root.removeAttribute("data-theme");
     root.removeAttribute("data-active-theme");
     document.getElementById(STYLE_ID)?.remove();
     return;
+  }
+
+  if (!root.dataset.colorScheme && (root.dataset.theme === "light" || root.dataset.theme === "dark")) {
+    root.dataset.colorScheme = root.dataset.theme;
   }
 
   let style = document.getElementById(STYLE_ID) as HTMLStyleElement | null;
@@ -45,6 +53,7 @@ export function applyTheme(theme: ThemeLoad | null, { typography = false } = {})
     if (!typography && (name === "--text-size" || name === "--font-text")) continue;
     rule.style.setProperty(name, value);
   }
+  root.setAttribute("data-theme", theme.theme_id);
   root.setAttribute("data-active-theme", theme.theme_id);
 }
 

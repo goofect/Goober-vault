@@ -80,7 +80,7 @@ export function StatusBar() {
   });
 
   return (
-    <footer class="status-bar">
+    <footer class="status-bar" data-part="statusbar">
       <Show when={state.readOnly && state.info}>
         <Show when={identityIssue()}>
           {(issue) => (

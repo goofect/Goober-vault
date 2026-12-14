@@ -68,8 +68,9 @@ describe("theme token contract", () => {
     ]) {
       expect(root).toContain(`--${name}:`);
     }
-    expect(dark).toContain(":root:not([data-theme=\"light\"])");
-    expect(dark).toContain(':root[data-theme="dark"]');
+    expect(dark).toContain(':root:not([data-color-scheme="light"]):not([data-theme="light"])');
+    expect(dark).toContain(':root[data-color-scheme="dark"]');
+    expect(dark).toContain(':root:not([data-color-scheme])[data-theme="dark"]');
     expect(root).toContain("--space: calc(4px * var(--density-scale));");
     expect(root).toContain("--row-height: 28px;");
     expect(root).toContain("--field-height: calc(32px * var(--density-scale));");
@@ -124,7 +125,7 @@ describe("default theme contrast (WCAG 2.1 AA)", () => {
   const alphaOf = (block) => Number(block.match(/--selection:\s*rgb\([^/]*\/\s*([\d.]+)\)/)?.[1]);
 
   const light = read("./tokens.css").match(/:root\s*\{([^}]*)\}/s)[1];
-  const dark = read("./tokens-dark.css").match(/:root\[data-theme="dark"\]\s*\{([^}]*)\}/s)[1];
+  const dark = read("./tokens-dark.css").match(/:root\[data-color-scheme="dark"\][^{]*\{([^}]*)\}/s)[1];
   const themes = { light: [hexes(light), alphaOf(light)], dark: [{ ...hexes(light), ...hexes(dark) }, alphaOf(dark)] };
 
   for (const [name, [t, alpha]] of Object.entries(themes)) {
