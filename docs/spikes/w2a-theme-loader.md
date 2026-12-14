@@ -38,6 +38,14 @@ probe page alone applies the candidate fixed line box (`--editor-text-size`,
 
 | WebView | Result |
 | --- | --- |
-| macOS WKWebView | not run |
+| macOS WKWebView | pass (macOS 27.0.1, 2026-12-13) |
 | Windows WebView2 | not run |
 | Linux WebKitGTK | not run |
+
+The first macOS run failed: the heading line was 25.8 px with one theme and
+22.7 px with the other. CodeMirror's `img.cm-widgetBuffer` beside hidden syntax
+is 1em tall and aligned to the text top, which stands above a heading's fixed
+line box. The probe's candidate rules now give it `height: 0.7em` on the
+baseline in heading lines, and every measurement is 22.39 px. The app will need
+the same rule with the fixed line box. Cursor appearance beside hidden heading
+syntax was not checked. Typography stays deferred until Windows and Linux pass.
