@@ -18,6 +18,7 @@ vi.mock("../../host", () => ({
 }));
 
 import { setState } from "../../state/vault";
+import { notifyAppearanceChanged } from "../../state/appearance";
 import { resetCatalog, setCatalog } from "../catalog/catalog";
 import { ProblemsPanel } from "./ProblemsPanel";
 
@@ -34,8 +35,10 @@ function problem(index: number): WorkspaceProblem {
 let root: HTMLDivElement;
 let dispose: (() => void) | undefined;
 const originalRect = HTMLElement.prototype.getBoundingClientRect;
+const offsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
 const clientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
 const clientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+const originalRowHeight = document.documentElement.style.getPropertyValue("--row-height");
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -51,6 +54,15 @@ beforeEach(() => {
     toJSON() {},
   };
   HTMLElement.prototype.getBoundingClientRect = () => rect as DOMRect;
+  Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+    configurable: true,
+    get() {
+      if (!this.classList.contains("problems-panel-item")) return 0;
+      if (this.textContent?.includes("説明🙂")) return 180;
+      const rowHeight = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row-height"));
+      return (Number.isFinite(rowHeight) && rowHeight > 0 ? rowHeight : 28) * 3;
+    },
+  });
   Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 240 });
   Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 720 });
   setState({ vaultKey: "Alpha", indexVersion: 0, problemsVersion: 0, diagnostics: [] });
@@ -63,15 +75,85 @@ afterEach(() => {
   dispose = undefined;
   root.remove();
   HTMLElement.prototype.getBoundingClientRect = originalRect;
+  if (offsetHeight) Object.defineProperty(HTMLElement.prototype, "offsetHeight", offsetHeight);
+  else Reflect.deleteProperty(HTMLElement.prototype, "offsetHeight");
   if (clientHeight) Object.defineProperty(HTMLElement.prototype, "clientHeight", clientHeight);
   else Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
   if (clientWidth) Object.defineProperty(HTMLElement.prototype, "clientWidth", clientWidth);
   else Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
+  if (originalRowHeight) document.documentElement.style.setProperty("--row-height", originalRowHeight);
+  else document.documentElement.style.removeProperty("--row-height");
   vi.unstubAllGlobals();
   setState({ vaultKey: null, indexVersion: 0, problemsVersion: 0, diagnostics: [] });
 });
 
 describe("ProblemsPanel", () => {
+  it("sizes virtual rows from the semantic row-height token", async () => {
+    document.documentElement.style.setProperty("--row-height", "40px");
+    hostMock.workspaceProblems.mockResolvedValueOnce(Array.from({ length: 1_000 }, (_, index) => problem(index)));
+    dispose = render(() => <ProblemsPanel />, root);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const canvas = root.querySelector<HTMLElement>(".problems-panel-canvas")!;
+    expect(parseFloat(canvas.style.height)).toBe(120_000);
+  });
+
+  it("remeasures virtual rows after the semantic density token changes", async () => {
+    document.documentElement.style.setProperty("--row-height", "40px");
+    hostMock.workspaceProblems.mockResolvedValueOnce(Array.from({ length: 1_000 }, (_, index) => problem(index)));
+    dispose = render(() => <ProblemsPanel />, root);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    document.documentElement.style.setProperty("--row-height", "32px");
+    notifyAppearanceChanged();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const canvas = root.querySelector<HTMLElement>(".problems-panel-canvas")!;
+    expect(parseFloat(canvas.style.height)).toBe(96_000);
+  });
+
+  it("positions rows after the measured height of wrapped Unicode diagnostics", async () => {
+    const longMessage = "説明🙂 ".repeat(160);
+    hostMock.workspaceProblems.mockResolvedValueOnce([
+      { ...problem(0), path: "entries/項目-🗒️.md", message: longMessage },
+      ...Array.from({ length: 11 }, (_, index) => problem(index + 1)),
+    ]);
+    dispose = render(() => <ProblemsPanel />, root);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const rows = [...root.querySelectorAll<HTMLElement>(".problems-panel-item")];
+    const second = rows.find((row) => row.getAttribute("aria-posinset") === "2")!;
+    expect(rows[0].textContent).toContain("項目-🗒️.md");
+    expect(rows[0].textContent).toContain(longMessage);
+    expect(second.style.transform).toBe("translateY(180px)");
+  });
+
+  it("keeps mounted row measurements after appearance changes without token changes", async () => {
+    const longMessage = "説明🙂 ".repeat(160);
+    hostMock.workspaceProblems.mockResolvedValueOnce([
+      { ...problem(0), path: "entries/entry-long.md", message: longMessage },
+      ...Array.from({ length: 11 }, (_, index) => problem(index + 1)),
+    ]);
+    dispose = render(() => <ProblemsPanel />, root);
+    await hostMock.workspaceProblems.mock.results[0].value;
+    await Promise.resolve();
+
+    const second = root.querySelector<HTMLElement>("[aria-posinset='2']")!;
+    expect(second.style.transform).toBe("translateY(180px)");
+    notifyAppearanceChanged();
+
+    expect(second.style.transform).toBe("translateY(180px)");
+  });
+
+  it("shows an empty state and hides the list for an empty result", async () => {
+    hostMock.workspaceProblems.mockResolvedValueOnce([]);
+    dispose = render(() => <ProblemsPanel />, root);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(root.querySelector(".problems-panel-status")?.textContent).toBe("No problems found.");
+    expect(root.querySelector<HTMLElement>(".problems-panel-scroll")?.hidden).toBe(true);
+    expect(root.querySelectorAll("[role='listitem']")).toHaveLength(0);
+  });
+
   it("keeps the DOM bounded and labels severity and row position for a large result", async () => {
     hostMock.workspaceProblems.mockResolvedValueOnce(Array.from({ length: 10_000 }, (_, index) => problem(index)));
     dispose = render(() => <ProblemsPanel />, root);
@@ -82,8 +164,14 @@ describe("ProblemsPanel", () => {
     expect(rows.length).toBeGreaterThan(8);
     expect(rows.length).toBeLessThan(100);
     expect(list.getAttribute("aria-label")).toBe("Active diagnostics");
+    expect(list.tabIndex).toBe(0);
+    expect(root.querySelector("[role='listitem']")?.getAttribute("aria-posinset")).toBe("1");
     expect(root.querySelector("[role='listitem']")?.getAttribute("aria-setsize")).toBe("10000");
     expect(root.querySelector("[role='listitem']")?.getAttribute("aria-label")).toContain("warning");
+    expect([...root.querySelectorAll(".problems-panel-severity")].map((label) => label.textContent?.trim()))
+      .toContain("warning");
+    expect([...root.querySelectorAll(".problems-panel-severity")].map((label) => label.textContent?.trim()))
+      .toContain("error");
     expect(root.querySelector(".problems-panel-header")?.textContent).toContain("10,000 diagnostics");
   });
 
@@ -98,6 +186,24 @@ describe("ProblemsPanel", () => {
 
     expect(hostMock.workspaceProblems).toHaveBeenCalledTimes(2);
     expect(root.textContent).toContain("entries/entry-1.md");
+  });
+
+  it("keeps the newest result when workspace problem requests race", async () => {
+    const resolve: Array<(problems: WorkspaceProblem[]) => void> = [];
+    hostMock.workspaceProblems.mockImplementation(() => new Promise((done) => resolve.push(done)));
+    dispose = render(() => <ProblemsPanel />, root);
+    await new Promise((done) => setTimeout(done, 0));
+    setState("problemsVersion", 1);
+    await new Promise((done) => setTimeout(done, 0));
+
+    expect(resolve).toHaveLength(2);
+    resolve[1]([problem(2)]);
+    await new Promise((done) => setTimeout(done, 0));
+    resolve[0]([problem(1)]);
+    await new Promise((done) => setTimeout(done, 0));
+
+    expect(root.textContent).toContain("entries/entry-2.md");
+    expect(root.textContent).not.toContain("entries/entry-1.md");
   });
 
   it("reports an endpoint failure in the panel", async () => {

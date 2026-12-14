@@ -102,9 +102,9 @@
   .problems-panel-header span, .problems-panel-status { @apply text-label text-fg-muted; }
   .problems-panel-status, .problems-panel-error { @apply m-0 px-3 py-2; }
   .problems-panel-scroll { @apply min-h-0 flex-1 overflow-auto; }
-  .problems-panel-scroll:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+  .problems-panel-scroll:focus-visible { outline: var(--focus-ring); outline-offset: calc(-1 * var(--border-width)); }
   .problems-panel-canvas { @apply relative w-full; }
-  .problems-panel-item { @apply absolute left-0 top-0 w-full border-b border-line px-3 py-2; min-height: 72px; }
+  .problems-panel-item { @apply absolute left-0 top-0 w-full border-b border-line px-3 py-2; min-height: calc(3 * var(--row-height)); }
   .problems-panel-item-heading { @apply flex flex-wrap items-baseline gap-2 text-label; }
   .problems-panel-item-heading strong { @apply text-fg; overflow-wrap: anywhere; }
   .problems-panel-item-heading > span:last-child { @apply text-fg-muted; text-transform: capitalize; }
