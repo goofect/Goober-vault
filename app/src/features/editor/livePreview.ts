@@ -15,6 +15,7 @@ import { type EditorState, type Extension, Facet, type Range, StateEffect, State
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
 import type { SyntaxNode, Tree } from "@lezer/common";
 import type { TaskStatusDefinition } from "../../host/types";
+import { VIEW_BLOCK_SCOPE_ID } from "../theme/scope";
 import { renderMath } from "./math";
 import { readFrontMatter } from "./properties";
 import { cleaned, openingAttributes, requestClean, type Sanitize } from "./sanitize";
@@ -87,6 +88,7 @@ export function drawStaticViewBlocks(
     if (!Number.isFinite(line)) continue;
     const box = document.createElement("div");
     box.className = "cm-lp-view-block cm-lp-view-block-static";
+    box.dataset.scopeId = VIEW_BLOCK_SCOPE_ID;
     const content = document.createElement("div");
     content.className = "cm-lp-view-block-content";
     box.append(content);

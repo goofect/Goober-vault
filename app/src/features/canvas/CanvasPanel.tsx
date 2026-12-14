@@ -6,6 +6,7 @@ import { mountLiveMirror } from "../editor/mirror";
 import type { MirrorOptions } from "../editor/mirror";
 import { drawStaticViewBlocks, showSection, STATIC_VIEW_ROWS } from "../editor/livePreview";
 import { mountStaticViewBlock } from "../editor/viewBlocks";
+import { CANVAS_CARD_SCOPE_ID } from "../theme/scope";
 import "./canvas.css";
 import { CANVAS_CARD_OVERSCAN, canvasWorldBounds, effectiveCanvasNodes, visibleCanvasNodes } from "./viewport";
 
@@ -173,6 +174,7 @@ function CanvasCard(props: {
   return (
     <article
       class="spatial-canvas-card"
+      data-scope-id={CANVAS_CARD_SCOPE_ID}
       data-canvas-node-id={props.node.id}
       data-canonical-id={props.node.canonical_id}
       aria-label={label()}

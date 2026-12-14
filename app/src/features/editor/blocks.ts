@@ -28,6 +28,7 @@ import {
 import { requestClean } from "./sanitize";
 import { renderMath } from "./math";
 import { type FrontMatter, readFrontMatter } from "./properties";
+import { VIEW_BLOCK_SCOPE_ID } from "../theme/scope";
 
 type Block =
   | { kind: "properties"; from: number; to: number; fm: FrontMatter; firstLineEnd: number }
@@ -495,6 +496,7 @@ class ViewBlockWidget extends WidgetType {
   ignoreEvent() { return true; }
   toDOM(view: EditorView) {
     const box = el("div", "cm-lp-view-block");
+    box.dataset.scopeId = VIEW_BLOCK_SCOPE_ID;
     const label = el("button", "cm-lp-view-block-label", "View");
     label.type = "button";
     label.title = "Edit the view block";
