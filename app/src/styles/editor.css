@@ -118,7 +118,7 @@
 /* The text column: the measure wide, centred, with the page's padding around it. */
 .editor-scroll {
   @apply flex flex-col flex-1 min-w-0 min-h-0 overflow-auto items-center;
-  padding: calc(8 * var(--space)) calc(6 * var(--space)) calc(12 * var(--space));
+  padding: calc(12 * var(--space)) calc(8 * var(--space));
 }
 .editor-scroll > * { width: 100%; max-width: var(--measure); }
 .editor-surface { @apply min-w-0; }
@@ -406,6 +406,5 @@
   overflow: hidden;
 }
 .backlink[aria-selected="true"] { background: var(--selection); outline: 1px solid var(--accent); }
-.backlink-path { @apply flex-1 truncate text-accent; }
+.backlink-path { @apply flex-1 truncate text-accent underline underline-offset-3; }
 .backlink-lines { @apply text-fg-muted; }
-@media (any-hover: hover) { .backlink:hover .backlink-path { @apply underline; } }
