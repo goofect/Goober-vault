@@ -1,8 +1,9 @@
+import { Text } from "@codemirror/state";
 import { describe, expect, it, vi } from "vitest";
 import type { QueryDelta, QueryRow, RuleEvaluation } from "../../host";
 import { deliverQueryDelta } from "./queryDeltas";
 import type { LineStyles } from "./lineStyles";
-import { followNoteRuleStyles, type RuleStyleBackend } from "./noteRuleStyles";
+import { followNoteRuleStyles, liveBlockEnd, type RuleStyleBackend } from "./noteRuleStyles";
 
 const rules = (value: string): RuleEvaluation => ({
   styles: [{ target: "block", set: { accent: value } }],
@@ -189,5 +190,14 @@ describe("following a note's rule styles", () => {
     expect(onDiagnostics).toHaveBeenLastCalledWith([failed.rules!.diagnostics[0]]);
     stop();
     expect(onDiagnostics).toHaveBeenLastCalledWith([]);
+  });
+});
+
+describe("liveBlockEnd", () => {
+  it("finds the end of a multi-line task item the index calls a task", () => {
+    const doc = Text.of(["- [ ] Alpha", "  more", "", "Bravo"]);
+    // The live parse (core's live.rs) reports the task item as a list item.
+    const parse = { blocks: [{ kind: "list_item", from: 0, to: 18 }] };
+    expect(liveBlockEnd(parse, doc, 1, "task")).toBe(2);
   });
 });
