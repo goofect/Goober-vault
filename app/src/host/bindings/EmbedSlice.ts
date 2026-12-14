@@ -3,5 +3,10 @@
 /**
  * Current identity and location hints for a requested embed slice. The editor uses the
  * authored anchor or heading path to re-resolve offsets from `LiveParse` after changes.
+ * For unanchored canonical blocks, the ordinal resolves the initial live range.
  */
-export type EmbedSlice = { block_id: string | null, anchor: string | null, heading_path: string | null, line: number | null, ambiguous: boolean, };
+export type EmbedSlice = { block_id: string | null,
+/**
+ * The current indexed block ordinal, used to bind unanchored IDs to a LiveParse range.
+ */
+ordinal: number | null, anchor: string | null, heading_path: string | null, line: number | null, ambiguous: boolean, };
