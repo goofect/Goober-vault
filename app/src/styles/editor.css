@@ -122,6 +122,27 @@
 }
 .editor-scroll > * { width: 100%; max-width: var(--measure); }
 .editor-surface { @apply min-w-0; }
+.editor-block-drag-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 50;
+  max-width: min(var(--measure), calc(100vw - 4 * var(--space)));
+  overflow: hidden;
+  padding: var(--space) calc(2 * var(--space));
+  border: calc(var(--space) / 4) solid var(--border-subtle);
+  border-radius: var(--radius-small);
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  box-shadow: var(--shadow);
+  font-family: var(--font-ui);
+  font-size: var(--label-size);
+  line-height: var(--line-height);
+  pointer-events: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transform: translateX(-200%);
+}
 .editor-title {
   @apply block mb-4 p-0 bg-transparent text-fg font-text font-bold border-0;
   font-size: var(--title-size);
