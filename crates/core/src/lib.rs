@@ -6,6 +6,7 @@
 pub mod block_ops;
 pub mod catalog;
 pub mod census;
+pub mod collab;
 pub mod constructors;
 pub mod context;
 pub mod css;
