@@ -45,6 +45,7 @@ impl VaultSession {
                 note_key,
                 doc,
                 base_source,
+                collab: None,
             },
         );
         Ok(parse)
@@ -63,7 +64,16 @@ impl VaultSession {
         let session = docs
             .get_mut(key)
             .ok_or_else(|| Error::Live(format!("no live document is open for {key}")))?;
-        session.doc.apply(batches, revision)?;
+        if let Some(binding) = session.collab.as_mut() {
+            let mut next_doc = session.doc.clone();
+            next_doc.apply(batches, revision)?;
+            binding
+                .apply_local_batches(batches)
+                .map_err(|error| Error::Live(error.to_string()))?;
+            session.doc = next_doc;
+        } else {
+            session.doc.apply(batches, revision)?;
+        }
         Ok(session.doc.parse())
     }
 

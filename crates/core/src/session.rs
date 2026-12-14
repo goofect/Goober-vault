@@ -850,6 +850,8 @@ struct LiveSession {
     note_key: String,
     doc: crate::live::LiveDoc,
     base_source: String,
+    /// Created only after an explicit W7 bind; ordinary editor sessions stay local.
+    collab: Option<crate::collab::YrsSessionBinding>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -2207,6 +2209,7 @@ fn publish_move_report(shared: &Shared, report: BlockMoveReport) {
 }
 
 mod catalog;
+mod collab;
 mod edits;
 mod files;
 mod live;
