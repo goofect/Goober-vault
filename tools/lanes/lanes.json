@@ -160,10 +160,7 @@
         "W5 step 3: JSON output for every subcommand, stable bytes and documented exit codes",
         "W5 step 4: migration runner, notes migrate plan and apply (5.8)",
         "W5 step 5: notes context (D127), read-only, identical bytes on repeated runs",
-        {
-          "slice": "W7 step 1: Yrs document binding to Stage 4 sessions (7.2)",
-          "waitFor": "W7 design"
-        },
+        "W7 step 1: Yrs document binding to Stage 4 sessions (7.2)",
         "W7 step 2: append-only Yrs update log writer and reader",
         "W7 step 3: lease-based single-writer Markdown materializer with write tokens",
         "W7 step 4: bounded backoff retry (D118)",
