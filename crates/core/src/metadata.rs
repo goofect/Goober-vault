@@ -11,6 +11,7 @@ use unicode_normalization::UnicodeNormalization;
 use yaml_rust2::{Yaml, YamlLoader};
 
 use crate::catalog::{BlockFingerprint, Catalog};
+use crate::constructors::{ConstructorDefinition, ConstructorSelection, constructor_selection};
 use crate::formula::{FormulaData, FormulaEngine, FormulaValue};
 use crate::markdown::{Analysis, AnchorStatus, Block, analyze};
 use crate::note::{Revision, SaveOutcome};
@@ -834,6 +835,7 @@ fn is_schema_level_diagnostic(diagnostic: &SchemaDiagnostic) -> bool {
             | "transition_guard_compile"
             | "transition_guard_unavailable_name"
             | "unsupported_schema_keyword_info"
+            | "constructor_invalid"
     )
 }
 
@@ -1039,6 +1041,8 @@ pub struct ResolvedSchema {
 #[derive(Debug, Clone)]
 struct SchemaDocument {
     id: String,
+    constructor: Option<ConstructorDefinition>,
+    constructor_diagnostic: Option<SchemaDiagnostic>,
     unsupported_keywords: Vec<String>,
     selectors: Vec<MatchSelector>,
     extends: Vec<String>,
@@ -1142,6 +1146,9 @@ impl SchemaRegistry {
                                 &doc.unsupported_keywords,
                             ));
                     }
+                    if let Some(diagnostic) = &doc.constructor_diagnostic {
+                        registry.diagnostics.push(diagnostic.clone());
+                    }
                     registry.documents.push(doc);
                 }
                 Err(e) => registry.diagnostics.push(SchemaDiagnostic {
@@ -1164,6 +1171,24 @@ impl SchemaRegistry {
         Ok(registry)
     }
 
+    pub fn constructor_selection(&self, schema_hints: &[String]) -> ConstructorSelection {
+        let mut counts = HashMap::<&str, usize>::new();
+        for document in &self.documents {
+            *counts.entry(&document.id).or_default() += 1;
+        }
+        let duplicates = counts
+            .into_iter()
+            .filter_map(|(schema_id, count)| (count > 1).then_some(schema_id))
+            .collect::<HashSet<_>>();
+        let constructors = self
+            .documents
+            .iter()
+            .filter(|document| !duplicates.contains(document.id.as_str()))
+            .filter_map(|document| document.constructor.clone())
+            .collect();
+        constructor_selection(constructors, schema_hints)
+    }
+
     pub fn from_json_documents(documents: impl IntoIterator<Item = (String, Value)>) -> Self {
         let mut registry = Self::default();
         let mut hasher = blake3::Hasher::new();
@@ -1179,6 +1204,9 @@ impl SchemaRegistry {
                                 &doc.id,
                                 &doc.unsupported_keywords,
                             ));
+                    }
+                    if let Some(diagnostic) = &doc.constructor_diagnostic {
+                        registry.diagnostics.push(diagnostic.clone());
                     }
                     registry.documents.push(doc);
                 }
@@ -2531,6 +2559,7 @@ fn compare_merge_values(left: &Value, right: &Value) -> Option<std::cmp::Orderin
 }
 
 fn parse_schema(bytes: &[u8], path: &Path) -> Result<SchemaDocument> {
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     let value: Value = serde_json::from_slice(bytes)
         .map_err(|e| Error::Catalog(format!("{}: {e}", path.display())))?;
     let fallback = path
@@ -2606,6 +2635,16 @@ fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<SchemaDocument
         .unwrap_or(fallback_id)
         .to_string();
     let notes = value.get("x-notes").and_then(Value::as_object);
+    let constructor = ConstructorDefinition::parse(fallback_id, value);
+    let constructor_diagnostic = notes
+        .is_some_and(|notes| notes.contains_key("constructor") && constructor.is_none())
+        .then(|| SchemaDiagnostic {
+            code: "constructor_invalid".into(),
+            message: "x-notes.constructor needs a non-empty string path; properties must be an object and body a string when present.".into(),
+            schema_id: Some(id.clone()),
+            key: Some("constructor".into()),
+            span: None,
+        });
     let selectors = notes
         .and_then(|notes| notes.get("match"))
         .map(parse_match_selectors)
@@ -2789,6 +2828,8 @@ fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<SchemaDocument
     }
     Ok(SchemaDocument {
         id,
+        constructor,
+        constructor_diagnostic,
         unsupported_keywords,
         selectors,
         extends,
