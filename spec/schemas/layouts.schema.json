@@ -146,6 +146,31 @@
           ]
         },
         {
+          "properties": {
+            "kind": { "const": "tree" },
+            "source": { "$ref": "#/$defs/viewSource" },
+            "follow_focus": { "type": "boolean" },
+            "target": { "$ref": "#/$defs/panelTarget" },
+            "predicate": { "type": "string", "minLength": 1 },
+            "dir": { "enum": ["incoming", "outgoing"] },
+            "depth": { "type": "integer", "minimum": 1, "maximum": 32 }
+          },
+          "required": ["kind", "source", "target"],
+          "allOf": [
+            { "not": { "properties": { "follow_focus": { "const": true } }, "required": ["follow_focus"] } },
+            { "not": { "properties": { "target": { "required": ["scope"] } }, "required": ["target"] } },
+            { "not": { "anyOf": [{ "required": ["scope"] }, { "required": ["view"] }] } },
+            {
+              "if": {
+                "properties": { "source": { "type": "object", "required": ["view"] } },
+                "required": ["source"]
+              },
+              "then": { "not": { "anyOf": [{ "required": ["predicate"] }, { "required": ["dir"] }, { "required": ["depth"] }] } },
+              "else": { "required": ["predicate"] }
+            }
+          ]
+        },
+        {
           "properties": { "kind": { "const": "canvas" }, "view": { "type": "string", "pattern": "\\S" } },
           "required": ["kind", "view"],
           "not": { "anyOf": [{ "required": ["source"] }, { "required": ["scope"] }, { "required": ["target"] }, { "required": ["follow_focus"] }] }

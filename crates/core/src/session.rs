@@ -51,6 +51,205 @@ const MAX_DELAY: Duration = Duration::from_millis(1000);
 /// Retry a WAL truncate periodically while the writer has no work queued.
 const IDLE_CHECKPOINT_INTERVAL: Duration = Duration::from_secs(30);
 const WRITE_RETRIES: u32 = 3;
+const DISMISSED_REVIEWS_FILE: &str = "dismissed-reviews.json";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum DismissedReviewKind {
+    BlockOrphan,
+    NoteRelink,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+struct DismissedReview {
+    kind: DismissedReviewKind,
+    identity: String,
+    candidates: Vec<String>,
+}
+
+impl DismissedReview {
+    fn new(kind: DismissedReviewKind, identity: String, mut candidates: Vec<String>) -> Self {
+        candidates.sort();
+        candidates.dedup();
+        Self {
+            kind,
+            identity,
+            candidates,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct DismissedReviewsFile {
+    #[serde(default)]
+    reviews: Vec<DismissedReview>,
+}
+
+fn load_dismissed_reviews(path: &Path) -> Result<BTreeSet<DismissedReview>> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
+        Err(source) => {
+            return Err(Error::Io {
+                path: path.to_path_buf(),
+                source,
+            });
+        }
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(Error::UnsafePatch(format!(
+            "{} must be a regular file",
+            path.display()
+        )));
+    }
+    let bytes = fs::read(path).map_err(|source| Error::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let stored: DismissedReviewsFile = serde_json::from_slice(&bytes)
+        .map_err(|error| Error::Catalog(format!("invalid {}: {error}", path.display())))?;
+    Ok(stored
+        .reviews
+        .into_iter()
+        .map(|review| DismissedReview::new(review.kind, review.identity, review.candidates))
+        .collect())
+}
+
+#[cfg(windows)]
+fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+
+    const MOVEFILE_REPLACE_EXISTING: u32 = 1;
+    const MOVEFILE_WRITE_THROUGH: u32 = 8;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn MoveFileExW(source: *const u16, destination: *const u16, flags: u32) -> i32;
+    }
+
+    let source = source
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect::<Vec<_>>();
+    let destination = destination
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect::<Vec<_>>();
+    // Windows rename does not replace an existing destination.
+    if unsafe {
+        MoveFileExW(
+            source.as_ptr(),
+            destination.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    } == 0
+    {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
+    fs::rename(source, destination)
+}
+
+fn write_dismissed_reviews(path: &Path, reviews: &BTreeSet<DismissedReview>) -> Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| Error::Catalog("dismissal file has no parent directory".into()))?;
+    let bytes = serde_json::to_vec_pretty(&DismissedReviewsFile {
+        reviews: reviews.iter().cloned().collect(),
+    })
+    .map_err(|error| Error::Catalog(error.to_string()))?;
+    let temporary = parent.join(format!(".dismissed-reviews-{}.tmp", uuid::Uuid::new_v4()));
+    let result = (|| -> std::io::Result<()> {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        drop(file);
+        replace_file(&temporary, path)?;
+        #[cfg(unix)]
+        fs::File::open(parent)?.sync_all()?;
+        Ok(())
+    })();
+    if let Err(source) = result {
+        let _ = fs::remove_file(&temporary);
+        return Err(Error::Io {
+            path: path.to_path_buf(),
+            source,
+        });
+    }
+    Ok(())
+}
+
+fn persist_dismissed_review(
+    store_dir: &Path,
+    review: DismissedReview,
+) -> Result<BTreeSet<DismissedReview>> {
+    let path = store_dir.join(DISMISSED_REVIEWS_FILE);
+    let lock_path = store_dir.join("dismissed-reviews.lock");
+    let metadata = match fs::symlink_metadata(&lock_path) {
+        Ok(metadata) => Some(metadata),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(source) => {
+            return Err(Error::Io {
+                path: lock_path.clone(),
+                source,
+            });
+        }
+    };
+    if metadata.is_some_and(|metadata| metadata.file_type().is_symlink() || !metadata.is_file()) {
+        return Err(Error::UnsafePatch(format!(
+            "{} must be a regular file",
+            lock_path.display()
+        )));
+    }
+    let lock_file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .map_err(|source| Error::Io {
+            path: lock_path,
+            source,
+        })?;
+    let _lock = crate::lock::lock(lock_file).map_err(|source| Error::Io {
+        path: store_dir.join("dismissed-reviews.lock"),
+        source,
+    })?;
+    let mut reviews = load_dismissed_reviews(&path)?;
+    reviews.insert(review);
+    write_dismissed_reviews(&path, &reviews)?;
+    Ok(reviews)
+}
+
+fn block_review_dismissal(review: &IdentityReview) -> DismissedReview {
+    DismissedReview::new(
+        DismissedReviewKind::BlockOrphan,
+        review.block_id.clone(),
+        review
+            .candidates
+            .iter()
+            .map(|candidate| candidate.block_id.clone())
+            .collect(),
+    )
+}
+
+fn note_review_dismissal(review: &NoteIdentityReview) -> DismissedReview {
+    DismissedReview::new(
+        DismissedReviewKind::NoteRelink,
+        review.note_id.clone(),
+        review.candidate_paths.clone(),
+    )
+}
 
 fn property_entity(catalog: &Catalog, path: &str, target: &PropertyTarget) -> Result<String> {
     match target {
@@ -520,6 +719,8 @@ struct Shared {
     pending_saves: Mutex<HashMap<String, String>>,
     /// Orphaned durable block IDs awaiting an explicit relink or dismissal.
     identity_reviews: Mutex<HashMap<String, IdentityReview>>,
+    /// Candidate sets the person dismissed, kept outside the synced vault.
+    dismissed_reviews: Mutex<BTreeSet<DismissedReview>>,
     catalog_sync_state: Mutex<CatalogSyncState>,
     schema_status: Mutex<Vec<crate::metadata::SchemaStatus>>,
     /// Serializes app-originated file writes before they are sent to the index queue.
@@ -1018,6 +1219,38 @@ fn is_rule_vocabulary_path(path: &str) -> bool {
 }
 
 impl Shared {
+    fn refresh_dismissed_reviews(&self) -> Result<bool> {
+        let Some(store_dir) = self.storage.store_dir.as_deref() else {
+            return Ok(false);
+        };
+        let mut current = self.dismissed_reviews.lock().unwrap();
+        let loaded = load_dismissed_reviews(&store_dir.join(DISMISSED_REVIEWS_FILE))?;
+        if *current == loaded {
+            Ok(false)
+        } else {
+            *current = loaded;
+            Ok(true)
+        }
+    }
+
+    fn identity_reviews(&self) -> Vec<IdentityReview> {
+        let dismissed = self.dismissed_reviews.lock().unwrap().clone();
+        let mut reviews = self
+            .identity_reviews
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|review| !dismissed.contains(&block_review_dismissal(review)))
+            .cloned()
+            .collect::<Vec<_>>();
+        reviews.sort_by(|a, b| {
+            a.from_path
+                .cmp(&b.from_path)
+                .then_with(|| a.block_id.cmp(&b.block_id))
+        });
+        reviews
+    }
+
     fn diagnostics(&self) -> Vec<Diagnostic> {
         let mut out = self.vault.read().unwrap().diagnostics();
         out.extend(
@@ -1265,7 +1498,7 @@ impl Shared {
         drop(memory_gate);
         self.hydration_diagnostics.lock().unwrap().clear();
         *self.last_report.lock().unwrap() = Some(report.clone());
-        let mut identity_reviews_changed = false;
+        let mut identity_reviews_changed = self.refresh_dismissed_reviews()?;
         if !report.identity_reviews.is_empty() {
             let mut reviews = self.identity_reviews.lock().unwrap();
             for review in &report.identity_reviews {
@@ -1367,19 +1600,9 @@ impl Shared {
             }
         }
         if identity_reviews_changed {
-            let mut reviews = self
-                .identity_reviews
-                .lock()
-                .unwrap()
-                .values()
-                .cloned()
-                .collect::<Vec<_>>();
-            reviews.sort_by(|a, b| {
-                a.from_path
-                    .cmp(&b.from_path)
-                    .then_with(|| a.block_id.cmp(&b.block_id))
+            events.push(VaultEvent::IdentityReviewUpdated {
+                reviews: self.identity_reviews(),
             });
-            events.push(VaultEvent::IdentityReviewUpdated { reviews });
         }
         if catalog_state_changed {
             events.push(VaultEvent::CatalogSyncUpdated {
@@ -2144,6 +2367,7 @@ impl VaultSession {
             path: store_dir.clone(),
             source,
         })?;
+        let dismissed_reviews = load_dismissed_reviews(&store_dir.join(DISMISSED_REVIEWS_FILE))?;
         let path = store_dir.join(INDEX_FILE);
         let storage_paths = StoragePaths {
             data_dir: data_dir.clone(),
@@ -2215,6 +2439,7 @@ impl VaultSession {
                     .map(|review| (review.block_id.clone(), review))
                     .collect(),
             ),
+            dismissed_reviews: Mutex::new(dismissed_reviews),
             catalog_sync_state: Mutex::new(initial_catalog_sync_state),
             schema_status: Mutex::new(initial_schema_status),
             save_lock: Mutex::new(()),
@@ -2296,6 +2521,25 @@ impl VaultSession {
             Ok(_) => identity_failure,
             Err(error) => Some(error),
         };
+        let dismissed_reviews = if storage.data_dir.as_os_str().is_empty() {
+            BTreeSet::new()
+        } else {
+            match (
+                storage.data_dir.canonicalize().ok(),
+                crate::identity::read_vault_id(&root),
+            ) {
+                (Some(data_dir), Ok(Some(vault_id))) if !data_dir.starts_with(&root) => {
+                    let store_dir = crate::identity::store_dir(&data_dir, &vault_id);
+                    match store_dir.canonicalize() {
+                        Ok(store_dir) if !store_dir.starts_with(&root) => {
+                            load_dismissed_reviews(&store_dir.join(DISMISSED_REVIEWS_FILE))?
+                        }
+                        _ => BTreeSet::new(),
+                    }
+                }
+                _ => BTreeSet::new(),
+            }
+        };
         let key = crate::identity::in_memory_vault_id();
         let identity_diagnostic = identity_error.map(|error| Diagnostic {
             path: format!(".notes-app/{}", crate::identity::VAULT_FILE),
@@ -2346,6 +2590,7 @@ impl VaultSession {
                     .map(|review| (review.block_id.clone(), review.clone()))
                     .collect(),
             ),
+            dismissed_reviews: Mutex::new(dismissed_reviews),
             schema_status: Mutex::new(schema_status),
             save_lock: Mutex::new(()),
             move_gate: Mutex::new(()),
@@ -2820,6 +3065,15 @@ impl VaultSession {
     }
 
     pub fn note_identity_reviews(&self) -> Result<Vec<NoteIdentityReview>> {
+        let dismissed = self.shared.dismissed_reviews.lock().unwrap().clone();
+        Ok(self
+            .current_note_identity_reviews()?
+            .into_iter()
+            .filter(|review| !dismissed.contains(&note_review_dismissal(review)))
+            .collect())
+    }
+
+    fn current_note_identity_reviews(&self) -> Result<Vec<NoteIdentityReview>> {
         let _published = self.shared.published.read().unwrap();
         let vault = self.vault();
         let current_paths = vault
@@ -2861,6 +3115,34 @@ impl VaultSession {
         }
         reviews.sort_by(|a, b| a.from_path.cmp(&b.from_path));
         Ok(reviews)
+    }
+
+    /// Dismisses one note relink review only while its displayed candidates are current.
+    pub fn dismiss_note_identity_review(
+        &self,
+        note_id: &str,
+        candidate_paths: &[String],
+    ) -> Result<()> {
+        self.writable()?;
+        self.wait_for_index_barrier()?;
+        let review = self
+            .current_note_identity_reviews()?
+            .into_iter()
+            .find(|review| review.note_id == note_id)
+            .ok_or_else(|| Error::Catalog("note identity review is no longer available".into()))?;
+        let dismissal = note_review_dismissal(&review);
+        let expected = DismissedReview::new(
+            DismissedReviewKind::NoteRelink,
+            note_id.to_string(),
+            candidate_paths.to_vec(),
+        );
+        if dismissal != expected {
+            return Err(Error::StalePlan(
+                "note identity review candidates changed; refresh the review".into(),
+            ));
+        }
+        self.persist_review_dismissal(dismissal)?;
+        Ok(())
     }
 
     /// Confirms an external note move only when the selected path is the sole current
@@ -5703,41 +5985,72 @@ impl VaultSession {
 
     /// Orphaned durable identities and their exact current candidates.
     pub fn identity_reviews(&self) -> Vec<IdentityReview> {
-        let mut reviews = self
-            .shared
-            .identity_reviews
-            .lock()
-            .unwrap()
-            .values()
-            .cloned()
-            .collect::<Vec<_>>();
-        reviews.sort_by(|a, b| {
-            a.from_path
-                .cmp(&b.from_path)
-                .then_with(|| a.block_id.cmp(&b.block_id))
-        });
-        reviews
+        self.shared.identity_reviews()
     }
 
     /// Drops a review the person decided not to act on. The block's ID stays in the
-    /// catalog; the review returns only if that ID disappears again.
+    /// catalog; dismissal is scoped to this review's candidate set.
     pub fn dismiss_identity_review(&self, block_id: &str) -> Result<()> {
-        self.writable()?;
-        let removed = self
+        let candidates = self
             .shared
             .identity_reviews
             .lock()
             .unwrap()
-            .remove(block_id)
-            .is_some();
-        if !removed {
-            return Err(Error::Catalog(
-                "identity review is no longer available".into(),
+            .get(block_id)
+            .map(|review| {
+                review
+                    .candidates
+                    .iter()
+                    .map(|candidate| candidate.block_id.clone())
+                    .collect::<Vec<_>>()
+            })
+            .ok_or_else(|| Error::Catalog("identity review is no longer available".into()))?;
+        self.dismiss_identity_review_for_candidates(block_id, &candidates)
+    }
+
+    /// Dismisses a block review only while the displayed candidate IDs are current.
+    pub fn dismiss_identity_review_for_candidates(
+        &self,
+        block_id: &str,
+        candidate_ids: &[String],
+    ) -> Result<()> {
+        self.writable()?;
+        self.wait_for_index_barrier()?;
+        let review = self
+            .shared
+            .identity_reviews
+            .lock()
+            .unwrap()
+            .get(block_id)
+            .cloned()
+            .ok_or_else(|| Error::Catalog("identity review is no longer available".into()))?;
+        let dismissal = block_review_dismissal(&review);
+        let expected = DismissedReview::new(
+            DismissedReviewKind::BlockOrphan,
+            block_id.to_string(),
+            candidate_ids.to_vec(),
+        );
+        if dismissal != expected {
+            return Err(Error::StalePlan(
+                "block identity review candidates changed; refresh the review".into(),
             ));
         }
+        self.persist_review_dismissal(dismissal)?;
         (self.shared.sink)(vec![VaultEvent::IdentityReviewUpdated {
             reviews: self.identity_reviews(),
         }]);
+        Ok(())
+    }
+
+    fn persist_review_dismissal(&self, review: DismissedReview) -> Result<()> {
+        let store_dir = self
+            .shared
+            .storage
+            .store_dir
+            .as_deref()
+            .ok_or(Error::ReadOnly)?;
+        let reviews = persist_dismissed_review(store_dir, review)?;
+        *self.shared.dismissed_reviews.lock().unwrap() = reviews;
         Ok(())
     }
 
@@ -5753,6 +6066,17 @@ impl VaultSession {
             .get(block_id)
             .cloned()
             .ok_or_else(|| Error::Catalog("identity review is no longer available".into()))?;
+        if self
+            .shared
+            .dismissed_reviews
+            .lock()
+            .unwrap()
+            .contains(&block_review_dismissal(&review))
+        {
+            return Err(Error::Catalog(
+                "identity review is no longer available".into(),
+            ));
+        }
         let candidate = review
             .candidates
             .iter()
@@ -7532,6 +7856,7 @@ mod tests {
             None
         );
 
+        session.wait_for_index_barrier().unwrap();
         session.rename("Alpha.md", "Bravo.md").unwrap();
         session.wait_for_index_barrier().unwrap();
 
@@ -7793,6 +8118,349 @@ mod tests {
             Some(Value::String("ready".into()))
         );
         assert!(session.note_identity_reviews().unwrap().is_empty());
+    }
+
+    #[test]
+    fn block_identity_reviews_survive_restart_and_dismissal_tracks_candidates() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = "old wording ^move-me\n";
+        fs::write(dir.path().join("Alpha.md"), source).unwrap();
+        let (index_dir, session, _events) = open(&dir);
+        let old_fingerprint = block_fingerprints("Alpha.md", source, &analyze(source))[0].clone();
+        let old_id = session
+            .shared
+            .catalog
+            .mint_identity(&old_fingerprint)
+            .unwrap();
+        session.reconcile();
+        session.wait_for_index_barrier().unwrap();
+
+        fs::write(dir.path().join("Alpha.md"), "").unwrap();
+        fs::write(dir.path().join("Bravo.md"), source).unwrap();
+        session.reconcile();
+        session.wait_for_index_barrier().unwrap();
+        let original_candidates = session.identity_reviews()[0]
+            .candidates
+            .iter()
+            .map(|candidate| candidate.block_id.clone())
+            .collect::<Vec<_>>();
+        let dismissal_file = session.store_dir().unwrap().join("dismissed-reviews.json");
+        drop(session);
+
+        let reopened = VaultSession::open(dir.path(), index_dir.path(), |_| {}).unwrap();
+        assert_eq!(
+            reopened.identity_reviews().len(),
+            1,
+            "open recomputes the orphan review"
+        );
+        reopened.dismiss_identity_review(&old_id).unwrap();
+        assert!(reopened.identity_reviews().is_empty());
+        assert!(
+            dismissal_file.exists(),
+            "dismissal is stored in per-vault app data"
+        );
+        drop(reopened);
+
+        let read_only = VaultSession::open_with(
+            dir.path(),
+            &SessionStorage {
+                data_dir: index_dir.path().to_path_buf(),
+                read_only: true,
+                ..SessionStorage::default()
+            },
+            |_| {},
+        )
+        .unwrap();
+        assert!(read_only.identity_reviews().is_empty());
+        drop(read_only);
+
+        let reopened = VaultSession::open(dir.path(), index_dir.path(), |_| {}).unwrap();
+        assert!(
+            reopened.identity_reviews().is_empty(),
+            "dismissal survives restart"
+        );
+        fs::write(dir.path().join("Charlie.md"), source).unwrap();
+        reopened.reconcile();
+        reopened.wait_for_index_barrier().unwrap();
+        let reviews = reopened.identity_reviews();
+        assert_eq!(
+            reviews.len(),
+            1,
+            "a changed candidate set brings the review back"
+        );
+        assert_eq!(reviews[0].block_id, old_id);
+        assert_eq!(reviews[0].candidates.len(), 2);
+        assert!(matches!(
+            reopened.dismiss_identity_review_for_candidates(&old_id, &original_candidates),
+            Err(Error::StalePlan(_))
+        ));
+        assert_eq!(reopened.identity_reviews().len(), 1);
+
+        fs::remove_file(dir.path().join("Bravo.md")).unwrap();
+        fs::remove_file(dir.path().join("Charlie.md")).unwrap();
+        reopened.reconcile();
+        reopened.wait_for_index_barrier().unwrap();
+        let reviews = reopened.identity_reviews();
+        assert_eq!(reviews.len(), 1);
+        assert!(reviews[0].candidates.is_empty());
+    }
+
+    #[test]
+    fn block_review_dismissal_rechecks_candidates_after_pending_reconciliation() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = "old wording ^move-me\n";
+        fs::write(dir.path().join("Alpha.md"), source).unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let fingerprint = block_fingerprints("Alpha.md", source, &analyze(source))[0].clone();
+        let old_id = session.shared.catalog.mint_identity(&fingerprint).unwrap();
+        session.reconcile();
+        session.wait_for_index_barrier().unwrap();
+
+        fs::write(dir.path().join("Alpha.md"), "").unwrap();
+        fs::write(dir.path().join("Bravo.md"), source).unwrap();
+        session.reconcile();
+        session.wait_for_index_barrier().unwrap();
+        let original_candidates = session.identity_reviews()[0]
+            .candidates
+            .iter()
+            .map(|candidate| candidate.block_id.clone())
+            .collect::<Vec<_>>();
+
+        fs::write(dir.path().join("Charlie.md"), source).unwrap();
+        session.reconcile();
+        let barriers_before_dismissal =
+            session.shared.index_barrier_requests.load(Ordering::SeqCst);
+        assert!(matches!(
+            session.dismiss_identity_review_for_candidates(&old_id, &original_candidates),
+            Err(Error::StalePlan(_))
+        ));
+        assert!(
+            session.shared.index_barrier_requests.load(Ordering::SeqCst)
+                > barriers_before_dismissal,
+            "dismissal waits for queued reconciliation before checking candidates"
+        );
+        assert_eq!(session.identity_reviews()[0].candidates.len(), 2);
+        assert!(
+            load_dismissed_reviews(&session.store_dir().unwrap().join(DISMISSED_REVIEWS_FILE))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn note_identity_reviews_survive_restart_and_match_dismissed_candidate_sets() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "Entry.\n").unwrap();
+        let (index_dir, session, _events) = open(&dir);
+        let note_id = session.note_identity_id("Alpha.md").unwrap().unwrap();
+        session
+            .set_app_property("Alpha.md", "status", Value::String("ready".into()), &[])
+            .unwrap();
+        fs::rename(dir.path().join("Alpha.md"), dir.path().join("Bravo.md")).unwrap();
+        session.reconcile();
+        session.wait_for_index_barrier().unwrap();
+        let reviews = session.note_identity_reviews().unwrap();
+        assert_eq!(reviews.len(), 1);
+        assert_eq!(reviews[0].note_id, note_id);
+        let dismissal_file = session.store_dir().unwrap().join("dismissed-reviews.json");
+        drop(session);
+
+        let reopened = VaultSession::open(dir.path(), index_dir.path(), |_| {}).unwrap();
+        let review = reopened.note_identity_reviews().unwrap().remove(0);
+        assert_eq!(review.note_id, note_id, "open recomputes the relink review");
+        reopened
+            .dismiss_note_identity_review(&note_id, &review.candidate_paths)
+            .unwrap();
+        assert!(reopened.note_identity_reviews().unwrap().is_empty());
+        assert!(
+            dismissal_file.exists(),
+            "dismissal is stored in per-vault app data"
+        );
+        drop(reopened);
+
+        let reopened = VaultSession::open(dir.path(), index_dir.path(), |_| {}).unwrap();
+        assert!(reopened.note_identity_reviews().unwrap().is_empty());
+
+        fs::write(dir.path().join("Charlie.md"), "Entry.\n").unwrap();
+        reopened.reconcile();
+        reopened.wait_for_index_barrier().unwrap();
+        let reviews = reopened.note_identity_reviews().unwrap();
+        assert_eq!(
+            reviews.len(),
+            1,
+            "a changed candidate set brings the review back"
+        );
+        assert_eq!(reviews[0].note_id, note_id);
+        assert_eq!(reviews[0].candidate_paths, ["Bravo.md", "Charlie.md"]);
+        assert!(matches!(
+            reopened.dismiss_note_identity_review(&note_id, &["Bravo.md".to_string()]),
+            Err(Error::StalePlan(_))
+        ));
+        assert_eq!(reopened.note_identity_reviews().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn note_identity_review_returns_when_an_empty_candidate_set_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), b"").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let note_id = session.note_identity_id("Alpha.md").unwrap().unwrap();
+        session
+            .set_app_property("Alpha.md", "status", Value::String("ready".into()), &[])
+            .unwrap();
+
+        fs::remove_file(dir.path().join("Alpha.md")).unwrap();
+        session.reconcile();
+        session.wait_for_index_barrier().unwrap();
+        let review = session.note_identity_reviews().unwrap().remove(0);
+        assert!(review.candidate_paths.is_empty());
+        session
+            .dismiss_note_identity_review(&note_id, &review.candidate_paths)
+            .unwrap();
+        assert!(session.note_identity_reviews().unwrap().is_empty());
+
+        fs::write(dir.path().join("Bravo.md"), b"").unwrap();
+        session.reconcile();
+        session.wait_for_index_barrier().unwrap();
+        let reviews = session.note_identity_reviews().unwrap();
+        assert_eq!(reviews.len(), 1);
+        assert_eq!(reviews[0].candidate_paths, ["Bravo.md"]);
+    }
+
+    #[test]
+    fn unavailable_source_note_does_not_become_a_relink_review() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "Entry.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        session
+            .set_app_property("Alpha.md", "status", Value::String("ready".into()), &[])
+            .unwrap();
+        fs::write(dir.path().join("Bravo.md"), "Entry.\n").unwrap();
+
+        let mut unavailable = Vault::open(dir.path()).unwrap();
+        unavailable.mark_unavailable_for_test("Alpha.md");
+        fs::remove_file(dir.path().join("Alpha.md")).unwrap();
+        *session.shared.vault.write().unwrap() = std::sync::Arc::new(unavailable);
+
+        assert!(session.current_note_identity_reviews().unwrap().is_empty());
+    }
+
+    #[test]
+    fn note_identity_review_matches_bom_crlf_content_at_a_unicode_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = b"\xEF\xBB\xBF# Alpha\r\n\r\nUnicode \xE2\x9C\xA8.\r\n";
+        fs::write(dir.path().join("Alpha.md"), source).unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let note_id = session.note_identity_id("Alpha.md").unwrap().unwrap();
+        session
+            .set_app_property("Alpha.md", "status", Value::String("ready".into()), &[])
+            .unwrap();
+
+        fs::create_dir_all(dir.path().join("Group")).unwrap();
+        fs::rename(
+            dir.path().join("Alpha.md"),
+            dir.path().join("Group/Éntry.md"),
+        )
+        .unwrap();
+        session.reconcile();
+        session.wait_for_index_barrier().unwrap();
+
+        let reviews = session.note_identity_reviews().unwrap();
+        assert_eq!(reviews.len(), 1);
+        assert_eq!(reviews[0].note_id, note_id);
+        assert_eq!(reviews[0].candidate_paths, ["Group/Éntry.md"]);
+        assert_eq!(fs::read(dir.path().join("Group/Éntry.md")).unwrap(), source);
+    }
+
+    #[test]
+    fn dismissed_review_loading_handles_missing_and_unusable_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(DISMISSED_REVIEWS_FILE);
+        assert!(load_dismissed_reviews(&path).unwrap().is_empty());
+
+        fs::create_dir(&path).unwrap();
+        assert!(matches!(
+            load_dismissed_reviews(&path),
+            Err(Error::UnsafePatch(_))
+        ));
+        fs::remove_dir(&path).unwrap();
+
+        fs::write(&path, b"not json").unwrap();
+        assert!(matches!(
+            load_dismissed_reviews(&path),
+            Err(Error::Catalog(_))
+        ));
+        assert_eq!(fs::read(&path).unwrap(), b"not json");
+    }
+
+    #[test]
+    fn concurrent_review_dismissals_keep_both_persisted_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+        let mut workers = Vec::new();
+        for identity in ["block:alpha", "block:bravo"] {
+            let store_dir = dir.path().to_path_buf();
+            let barrier = barrier.clone();
+            let identity = identity.to_string();
+            workers.push(std::thread::spawn(move || {
+                barrier.wait();
+                persist_dismissed_review(
+                    &store_dir,
+                    DismissedReview::new(
+                        DismissedReviewKind::BlockOrphan,
+                        identity,
+                        vec!["block:candidate".into()],
+                    ),
+                )
+                .unwrap()
+            }));
+        }
+        barrier.wait();
+        for worker in workers {
+            worker.join().unwrap();
+        }
+
+        let reviews = load_dismissed_reviews(&dir.path().join(DISMISSED_REVIEWS_FILE)).unwrap();
+        assert_eq!(reviews.len(), 2);
+        assert!(
+            reviews
+                .iter()
+                .any(|review| review.identity == "block:alpha")
+        );
+        assert!(
+            reviews
+                .iter()
+                .any(|review| review.identity == "block:bravo")
+        );
+    }
+
+    #[test]
+    fn sequential_review_dismissals_keep_existing_records() {
+        let dir = tempfile::tempdir().unwrap();
+        for identity in ["block:alpha", "block:bravo"] {
+            persist_dismissed_review(
+                dir.path(),
+                DismissedReview::new(
+                    DismissedReviewKind::BlockOrphan,
+                    identity.into(),
+                    vec!["block:candidate".into()],
+                ),
+            )
+            .unwrap();
+        }
+
+        let reviews = load_dismissed_reviews(&dir.path().join(DISMISSED_REVIEWS_FILE)).unwrap();
+        assert_eq!(reviews.len(), 2);
+        assert!(
+            reviews
+                .iter()
+                .any(|review| review.identity == "block:alpha")
+        );
+        assert!(
+            reviews
+                .iter()
+                .any(|review| review.identity == "block:bravo")
+        );
     }
 
     #[test]

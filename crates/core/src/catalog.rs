@@ -2871,6 +2871,11 @@ impl Catalog {
         Ok(blake3::hash(&bytes).to_hex().to_string())
     }
 
+    /// Every durable block identity currently represented by the catalog.
+    pub fn identity_ids(&self) -> HashSet<String> {
+        self.identities.lock().unwrap().values().cloned().collect()
+    }
+
     /// Fingerprints associated with each durable ID, including IDs folded through aliases.
     /// The index uses this when it needs to review a block that disappeared externally.
     pub fn identity_fingerprints_by_id(
@@ -3226,6 +3231,63 @@ impl Catalog {
 
     pub fn events(&self) -> Vec<CatalogEvent> {
         self.events.lock().unwrap().clone()
+    }
+
+    /// Returns the durable result recorded for a migration ID, if one has run.
+    pub fn migration_application(&self, migration_id: &str) -> Option<(String, Value)> {
+        self.events()
+            .into_iter()
+            .find(|event| event.kind == "migration.apply" && event.entity == migration_id)
+            .map(|event| {
+                (
+                    event
+                        .payload
+                        .get("spec_hash")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                    event.payload.get("outcome").cloned().unwrap_or(Value::Null),
+                )
+            })
+    }
+
+    /// Records a migration result once. The spec hash check and append share the device
+    /// counter lock, so two CLI processes cannot publish different results for one ID.
+    pub fn record_migration_application(
+        &self,
+        migration_id: &str,
+        spec_hash: &str,
+        outcome: Value,
+    ) -> Result<bool> {
+        if self.read_only {
+            return Err(Error::ReadOnly);
+        }
+        let _operation = self.operation.lock()?;
+        self.refresh_locked()?;
+        if let Some(event) = self
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|event| event.kind == "migration.apply" && event.entity == migration_id)
+        {
+            if event.payload.get("spec_hash").and_then(Value::as_str) == Some(spec_hash) {
+                return Ok(false);
+            }
+            return Err(Error::Catalog(format!(
+                "migration '{migration_id}' was already recorded with a different spec"
+            )));
+        }
+        self.append(
+            "migration.apply",
+            migration_id,
+            serde_json::json!({
+                "migration_id": migration_id,
+                "spec_hash": spec_hash,
+                "outcome": outcome,
+            }),
+        )?;
+        Ok(true)
     }
 
     /// Reloads synced event files. Each device contributes only its contiguous prefix.

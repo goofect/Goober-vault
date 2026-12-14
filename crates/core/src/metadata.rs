@@ -3766,6 +3766,10 @@ fn yaml_string(s: &str) -> String {
     }
 }
 
+pub(crate) fn migration_key_yaml_string(s: &str) -> String {
+    yaml_string(s)
+}
+
 fn newline_for(offsets: &SourceOffsetMap) -> &'static str {
     match offsets.dominant_terminator() {
         LineTerminator::Lf => "\n",
@@ -5076,6 +5080,39 @@ fn prepare_property_patch_source(
         patch,
     )?;
     Ok(PreparedPropertyPatch { text, identity })
+}
+
+/// Prepares one migration property patch without minting block identities or writing a
+/// note. The migration runner journals the resulting text before its revision-checked save.
+pub(crate) fn migration_property_patch_text(
+    catalog: &Catalog,
+    _path: &str,
+    source: &str,
+    ids: &[String],
+    target: PropertyTarget,
+    key: &str,
+    patch: PropertyPatch,
+) -> Result<String> {
+    let analysis = analyze(source);
+    let block_ids = ids
+        .iter()
+        .map(|id| catalog.resolve_identity(id))
+        .collect::<Result<Vec<_>>>()?;
+    let target = match target {
+        PropertyTarget::File => PropertyTarget::File,
+        PropertyTarget::Block(id) => {
+            let wanted = catalog.resolve_identity(&id)?;
+            let ordinal = block_ids
+                .iter()
+                .position(|candidate| candidate == &wanted)
+                .ok_or_else(|| Error::BlockGone("the target block is no longer present".into()))?;
+            PropertyTarget::Block(block_ids[ordinal].clone())
+        }
+    };
+    let metadata = extract_properties(source, &analysis, &block_ids);
+    patch_source(
+        source, &analysis, &block_ids, &metadata, &target, key, &patch,
+    )
 }
 
 fn single_editor_edit(before: &str, after: &str) -> Option<SourceEdit> {
