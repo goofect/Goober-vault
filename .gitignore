@@ -9,3 +9,4 @@ app/public/generated/comrak-wasm/
 .claude/settings.local.json
 .claude/output-styles/
 __pycache__/
+app/spikes/e2e/fixture.json

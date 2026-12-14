@@ -2760,6 +2760,7 @@ dependencies = [
  "blake3",
  "chrono",
  "comrak",
+ "cssparser",
  "jsonschema",
  "libc",
  "notify",
