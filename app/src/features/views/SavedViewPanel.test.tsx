@@ -7,8 +7,8 @@ import type { PanelViewState, QueryRow, SavedViewDocument, SavedViewEdge, SavedV
 const hostMock = vi.hoisted(() => ({
   savedViewRead: vi.fn(),
   layoutPanelViewRun: vi.fn(),
+  layoutPanelViewSave: vi.fn(),
   noteIdentityPath: vi.fn(),
-  savedViewSave: vi.fn(),
   savedViewWriteBack: vi.fn(),
 }));
 
@@ -94,6 +94,12 @@ const originalRect = HTMLElement.prototype.getBoundingClientRect;
 const clientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
 const clientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
 
+it("does not expose renderer methods that send a saved view spec", async () => {
+  const { host } = await vi.importActual<typeof import("../../host")>("../../host");
+  expect(host).not.toHaveProperty("savedViewValidate");
+  expect(host).not.toHaveProperty("savedViewSave");
+});
+
 async function settle() {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
@@ -142,7 +148,7 @@ describe("SavedViewPanel", () => {
     expect(root.querySelector("[role='grid']")?.getAttribute("aria-label")).toBe("View Alpha");
     expect(root.textContent).toContain("entry");
     expect(root.querySelector(".query-table-cell[title='entry.md']")).not.toBeNull();
-    expect(hostMock.savedViewSave).not.toHaveBeenCalled();
+    expect(hostMock.layoutPanelViewSave).not.toHaveBeenCalled();
     expect(hostMock.savedViewWriteBack).not.toHaveBeenCalled();
   });
 
@@ -240,8 +246,13 @@ describe("SavedViewPanel", () => {
         ["status", "group"],
         defaultFields,
       ));
-    hostMock.savedViewSave.mockImplementation(async (request: { view: SavedViewSpec }) => ({
-      view: request.view,
+    hostMock.layoutPanelViewSave.mockImplementation(async (request: {
+      id: string;
+      name: string;
+      fields: SavedViewSpec["fields"];
+      sort: SavedViewSpec["sort"];
+    }) => ({
+      view: { ...makeView(request.id), name: request.name, fields: request.fields, sort: request.sort },
       hash: "saved-hash",
     }));
     const onPanelPreferencesChange = vi.fn();
@@ -278,15 +289,48 @@ describe("SavedViewPanel", () => {
     root.querySelector<HTMLButtonElement>('.saved-view-save-form button[type="submit"]')!.click();
     await settle();
 
-    const request = hostMock.savedViewSave.mock.calls[0][0];
-    expect(request.expected_hash).toBeNull();
-    expect(request.view.id).toBe("entries");
-    expect(request.view.fields).toEqual([
+    const request = hostMock.layoutPanelViewSave.mock.calls[0][0];
+    expect(request).toMatchObject({ layout_id: "main", panel_id: "item-panel", id: "entries", name: "Entries" });
+    expect(request.fields).toEqual([
       { file: "name" }, { file: "path" }, { file: "modified" }, "status", "group",
     ]);
-    expect(request.view.sort[0]).toEqual({ field: "group", dir: "asc" });
+    expect(request.sort[0]).toEqual({ field: "group", dir: "asc" });
     expect(onPanelPreferencesChange).toHaveBeenCalledTimes(savedPreferenceCallCount);
     expect(root.textContent).toContain("Saved entries.json");
+  });
+
+  it("saves an expression panel by layout and panel IDs without sending its expression", async () => {
+    const expression = 'property("status") == "ready"';
+    hostMock.layoutPanelViewSave.mockImplementation(async (request: { id: string }) => ({
+      view: makeView(request.id),
+      hash: "saved-hash",
+    }));
+    dispose = render(() => (
+      <TestSavedViewPanel
+        kind="table"
+        source={{ expression }}
+        followFocus={false}
+      />
+    ), root);
+    await settle();
+
+    root.querySelector<HTMLButtonElement>(".saved-view-save-button")!.click();
+    await settle();
+    root.querySelector<HTMLButtonElement>('.saved-view-save-form button[type="submit"]')!.click();
+    await settle();
+
+    expect(hostMock.layoutPanelViewSave).toHaveBeenCalledWith({
+      layout_id: "main",
+      panel_id: "item-panel",
+      id: "view",
+      name: "View",
+      fields: [{ file: "name" }, "status"],
+      sort: [
+        { field: { file: "name" }, dir: "asc" },
+        { field: { file: "path" }, dir: "asc" },
+      ],
+    });
+    expect(JSON.stringify(hostMock.layoutPanelViewSave.mock.calls[0][0])).not.toContain(expression);
   });
 
   it("sends only column and sort changes for a saved view, and reset reads the view again", async () => {

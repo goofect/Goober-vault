@@ -14,7 +14,7 @@ const host = vi.hoisted(() => ({
     blocks: [],
     view_blocks: [...source.matchAll(/^(?: {0,3})(?:`{3,}|~{3,})[^\S\r\n]*view(?:\s|$)/gm)].map((match) => match.index!),
   })),
-  liveEdit: vi.fn(async (_k: string, revision: number) => ({ revision, blocks: [], view_blocks: [] })),
+  liveEdit: vi.fn(async (_k: string, revision: number) => ({ revision, blocks: [], view_blocks: [] as number[] })),
   liveClose: vi.fn(async () => {}),
   noteIdentityId: vi.fn(async () => null),
   noteSchemaIds: vi.fn(async () => [] as string[]),
@@ -105,6 +105,31 @@ describe("Editor theme changes", () => {
       expect(widget()).not.toBe(before);
       expect(view.plugin(livePreviewPlugin)?.decorations).not.toBe(beforeInline);
     });
+  });
+});
+
+describe("Editor view blocks", () => {
+  it("keeps a distant view widget while typed prose waits for its parse", async () => {
+    const source = "```view\nitem\n```\n\nprose";
+    const { view } = await open("Entry.md", source);
+    const widget = () => {
+      let found: unknown;
+      blockDecorations(view.state).between(0, view.state.doc.length, (_from, _to, deco) => {
+        if (deco.spec.widget) found = deco.spec.widget;
+      });
+      return found;
+    };
+    await vi.waitFor(() => expect(widget()).toBeDefined());
+    const before = widget();
+    host.liveEdit.mockImplementationOnce(async (_key: string, revision: number) =>
+      ({ revision, blocks: [], view_blocks: [0] }));
+
+    view.dispatch({ changes: { from: source.length, insert: " more" } });
+    expect(widget()).toBe(before); // the parse is stale here
+
+    await vi.waitFor(() => expect(host.liveEdit).toHaveBeenCalled());
+    await Promise.resolve();
+    expect(widget()).toBe(before);
   });
 });
 

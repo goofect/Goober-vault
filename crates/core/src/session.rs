@@ -3056,37 +3056,34 @@ impl VaultSession {
         self.live.lock().unwrap().remove(key);
     }
 
-    /// The body of the fenced `view` block a request names, from the session's live
-    /// document or from the saved file (D99). `None` when no such block exists.
+    /// The body of the fenced `view` block a request names in its core-parsed live
+    /// revision (D132). `None` when no such block exists.
     fn view_block_body(
         &self,
-        path: &str,
         target: &crate::view_block::ViewBlockTarget,
-    ) -> Result<Option<String>> {
+    ) -> std::result::Result<Option<String>, crate::view_block::ViewBlockError> {
         use crate::view_block::{VIEW_FENCE_INFO, ViewBlockTarget};
         match target {
-            ViewBlockTarget::Live { key, from, ordinal } => {
+            ViewBlockTarget::Live {
+                note_id,
+                rev,
+                block_ordinal,
+            } => {
                 let docs = self.live.lock().unwrap();
-                let doc = docs
-                    .get(key)
-                    .ok_or_else(|| Error::Live(format!("no live document is open for {key}")))?;
+                let doc = docs.get(note_id).ok_or_else(|| {
+                    Error::Live(format!("no live document is open for {note_id}"))
+                })?;
+                let current = doc.doc.revision();
+                if current != *rev {
+                    return Err(crate::view_block::ViewBlockError::RevisionConflict {
+                        requested: *rev,
+                        current,
+                    });
+                }
                 Ok(
                     crate::markdown::fenced_code_blocks(doc.doc.source(), VIEW_FENCE_INFO)
                         .into_iter()
-                        .filter(|block| doc.doc.editor_offset(block.byte_start as usize) >= *from)
-                        .nth(*ordinal as usize)
-                        .map(|block| block.body),
-                )
-            }
-            ViewBlockTarget::Saved { line } => {
-                let note = self.read_note_source(path)?;
-                if note.lossy {
-                    return Err(Error::InvalidEncoding(path.to_string()));
-                }
-                Ok(
-                    crate::markdown::fenced_code_blocks(&note.text, VIEW_FENCE_INFO)
-                        .into_iter()
-                        .find(|block| block.line == *line)
+                        .nth(*block_ordinal as usize)
                         .map(|block| block.body),
                 )
             }
@@ -3151,10 +3148,10 @@ impl VaultSession {
     pub fn run_view_block(
         &self,
         request: &crate::view_block::ViewBlockRequest,
-    ) -> Result<crate::view_block::ViewBlockResult> {
+    ) -> crate::view_block::ViewBlockRunOutcome {
         use crate::view_block::{ViewBlockDiagnostic, ViewBlockResult, ViewBlockSeverity};
 
-        let Some(body) = self.view_block_body(&request.path, &request.target)? else {
+        let Some(body) = self.view_block_body(&request.target)? else {
             return Ok(ViewBlockResult::Problem {
                 body: None,
                 diagnostic: ViewBlockDiagnostic {
@@ -3212,7 +3209,7 @@ impl VaultSession {
                     message,
                 },
             }),
-            Err(error) => Err(error),
+            Err(error) => Err(error.into()),
         }
     }
 
@@ -3223,13 +3220,11 @@ impl VaultSession {
     pub fn save_view_block(
         &self,
         request: &crate::view_block::ViewBlockSaveRequest,
-    ) -> Result<crate::views::SavedViewDocument> {
+    ) -> crate::view_block::ViewBlockSaveOutcome {
+        let body = self.view_block_body(&request.target)?.ok_or_else(|| {
+            Error::InvalidQuery("this view block is not in the note's current parse".into())
+        })?;
         self.writable()?;
-        let body = self
-            .view_block_body(&request.path, &request.target)?
-            .ok_or_else(|| {
-                Error::InvalidQuery("this view block is not in the note's current parse".into())
-            })?;
         let crate::view_block::ResolvedViewBlock {
             mut view,
             inline,
@@ -3239,9 +3234,9 @@ impl VaultSession {
             .view_block_spec(&body)?
             .map_err(|diagnostic| Error::InvalidQuery(diagnostic.message))?;
         if !inline {
-            return Err(Error::InvalidQuery(
-                "this view block already draws a saved view".into(),
-            ));
+            return Err(
+                Error::InvalidQuery("this view block already draws a saved view".into()).into(),
+            );
         }
         if let Some(sort) = request.sort.clone().filter(|sort| !sort.is_empty()) {
             view.sort = sort;
@@ -3264,12 +3259,13 @@ impl VaultSession {
                 expected_hash: None,
             }) {
                 Err(Error::StalePlan(_)) => continue,
-                result => return result,
+                result => return result.map_err(Into::into),
             }
         }
         Err(Error::StalePlan(
             "every generated ID for this view is taken; give the block a different name".into(),
-        ))
+        )
+        .into())
     }
 
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<Hit>> {
@@ -3770,12 +3766,11 @@ impl VaultSession {
             .run_saved_view(&vault, request)
     }
 
-    /// Resolves a declared layout panel from disk and runs it with only the device-local
-    /// column and sort overrides supplied by the renderer.
-    pub fn run_layout_panel_view(
+    fn layout_panel_view_spec(
         &self,
-        request: &crate::views::LayoutPanelViewRequest,
-    ) -> Result<crate::views::SavedViewResult> {
+        layout_id: &str,
+        panel_id: &str,
+    ) -> Result<crate::views::SavedViewSpec> {
         fn find_panels<'a>(
             node: &'a crate::layouts::LayoutNode,
             panel_id: &str,
@@ -3797,31 +3792,25 @@ impl VaultSession {
             }
         }
 
-        let layout = crate::layouts::read_layout(&self.shared.root, &request.layout_id).map_err(
-            |message| {
-                Error::InvalidQuery(format!(
-                    "layout '{}' could not be read: {message}",
-                    request.layout_id
-                ))
-            },
-        )?;
+        let layout =
+            crate::layouts::read_layout(&self.shared.root, layout_id).map_err(|message| {
+                Error::InvalidQuery(format!("layout '{layout_id}' could not be read: {message}"))
+            })?;
         let mut found = Vec::new();
-        find_panels(&layout.spec.root, &request.panel_id, &mut found);
+        find_panels(&layout.spec.root, panel_id, &mut found);
         for dock in &layout.spec.docks {
-            find_panels(&dock.root, &request.panel_id, &mut found);
+            find_panels(&dock.root, panel_id, &mut found);
         }
         let panel = match found.as_slice() {
             [panel] => *panel,
             [] => {
                 return Err(Error::InvalidQuery(format!(
-                    "panel '{}' is missing from layout '{}'",
-                    request.panel_id, request.layout_id
+                    "panel '{panel_id}' is missing from layout '{layout_id}'"
                 )));
             }
             _ => {
                 return Err(Error::InvalidQuery(format!(
-                    "panel '{}' appears more than once in layout '{}'",
-                    request.panel_id, request.layout_id
+                    "panel '{panel_id}' appears more than once in layout '{layout_id}'"
                 )));
             }
         };
@@ -3834,53 +3823,45 @@ impl VaultSession {
             "graph" => crate::views::SavedViewKind::Graph,
             _ => {
                 return Err(Error::InvalidQuery(format!(
-                    "panel '{}' in layout '{}' is not a view panel",
-                    request.panel_id, request.layout_id
+                    "panel '{panel_id}' in layout '{layout_id}' is not a view panel"
                 )));
             }
         };
         let id = panel.id().ok_or_else(|| {
             Error::InvalidQuery(format!(
-                "panel '{}' in layout '{}' has no ID",
-                request.panel_id, request.layout_id
+                "panel '{panel_id}' in layout '{layout_id}' has no ID"
             ))
         })?;
         let name = panel.name().ok_or_else(|| {
             Error::InvalidQuery(format!(
-                "panel '{}' in layout '{}' has no name",
-                request.panel_id, request.layout_id
+                "panel '{panel_id}' in layout '{layout_id}' has no name"
             ))
         })?;
         let source = panel.raw().get("source").ok_or_else(|| {
             Error::InvalidQuery(format!(
-                "panel '{}' in layout '{}' has an invalid source",
-                request.panel_id, request.layout_id
+                "panel '{panel_id}' in layout '{layout_id}' has an invalid source"
             ))
         })?;
         let source_object = source.as_object().ok_or_else(|| {
             Error::InvalidQuery(format!(
-                "panel '{}' in layout '{}' has an invalid source",
-                request.panel_id, request.layout_id
+                "panel '{panel_id}' in layout '{layout_id}' has an invalid source"
             ))
         })?;
         let mut source_entries = source_object.iter();
         let Some((source_kind, source_value)) = source_entries.next() else {
             return Err(Error::InvalidQuery(format!(
-                "panel '{}' in layout '{}' has an invalid source",
-                request.panel_id, request.layout_id
+                "panel '{panel_id}' in layout '{layout_id}' has an invalid source"
             )));
         };
         if source_entries.next().is_some() {
             return Err(Error::InvalidQuery(format!(
-                "panel '{}' in layout '{}' has an invalid source",
-                request.panel_id, request.layout_id
+                "panel '{panel_id}' in layout '{layout_id}' has an invalid source"
             )));
         }
         let view = if source_kind == "view" {
             let view_id = source_value.as_str().ok_or_else(|| {
                 Error::InvalidQuery(format!(
-                    "panel '{}' in layout '{}' has an invalid saved view ID",
-                    request.panel_id, request.layout_id
+                    "panel '{panel_id}' in layout '{layout_id}' has an invalid saved view ID"
                 ))
             })?;
             crate::views::SavedViewRegistry::load(&self.shared.root)
@@ -3888,8 +3869,7 @@ impl VaultSession {
                 .cloned()
                 .ok_or_else(|| {
                     Error::InvalidQuery(format!(
-                        "saved view '{view_id}' referenced by panel '{}' in layout '{}' is missing or invalid",
-                        request.panel_id, request.layout_id
+                        "saved view '{view_id}' referenced by panel '{panel_id}' in layout '{layout_id}' is missing or invalid"
                     ))
                 })?
         } else {
@@ -3898,8 +3878,7 @@ impl VaultSession {
             } else {
                 let source_value = source_value.as_str().ok_or_else(|| {
                     Error::InvalidQuery(format!(
-                        "panel '{}' in layout '{}' has an invalid source",
-                        request.panel_id, request.layout_id
+                        "panel '{panel_id}' in layout '{layout_id}' has an invalid source"
                     ))
                 })?;
                 let mut selector = crate::views::SavedViewSelector {
@@ -3918,8 +3897,7 @@ impl VaultSession {
                     "expression" => selector.expression = Some(source_value.into()),
                     _ => {
                         return Err(Error::InvalidQuery(format!(
-                            "panel '{}' in layout '{}' has an unsupported source",
-                            request.panel_id, request.layout_id
+                            "panel '{panel_id}' in layout '{layout_id}' has an unsupported source"
                         )));
                     }
                 }
@@ -3946,7 +3924,16 @@ impl VaultSession {
                 canvas: crate::graph::GraphCanvas::default(),
             }
         };
+        Ok(view)
+    }
 
+    /// Resolves a declared layout panel from disk and runs it with only the device-local
+    /// column and sort overrides supplied by the renderer.
+    pub fn run_layout_panel_view(
+        &self,
+        request: &crate::views::LayoutPanelViewRequest,
+    ) -> Result<crate::views::SavedViewResult> {
+        let view = self.layout_panel_view_spec(&request.layout_id, &request.panel_id)?;
         self.run_saved_view(&crate::views::SavedViewRequest {
             id: view.id.clone(),
             focused_note: request.focused_note.clone(),
@@ -3955,6 +3942,23 @@ impl VaultSession {
             today: request.today.clone(),
             view: Some(view),
             overrides: request.overrides.clone(),
+        })
+    }
+
+    /// Saves a declared panel using its source from the layout file, without receiving its
+    /// expression text from the renderer.
+    pub fn save_layout_panel_view(
+        &self,
+        request: crate::views::LayoutPanelViewSaveRequest,
+    ) -> Result<crate::views::SavedViewDocument> {
+        let mut view = self.layout_panel_view_spec(&request.layout_id, &request.panel_id)?;
+        view.id = request.id;
+        view.name = request.name;
+        view.fields = request.fields;
+        view.sort = request.sort;
+        self.save_saved_view(crate::views::SavedViewSaveRequest {
+            view,
+            expected_hash: None,
         })
     }
 
@@ -8017,6 +8021,52 @@ mod tests {
     }
 
     #[test]
+    fn saving_an_expression_panel_resolves_its_source_from_the_layout() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/layouts")).unwrap();
+        let expression = r#"property("status") == "ready""#;
+        fs::write(
+            dir.path().join(".notes-app/layouts/main.json"),
+            format!(
+                r#"{{"format":2,"id":"main","root":{{"tabs":[{{"id":"item-panel","name":"Entries","kind":"table","source":{{"expression":{}}},"follow_focus":false}}]}}}}"#,
+                serde_json::to_string(expression).unwrap()
+            ),
+        )
+        .unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let session = VaultSession::open(dir.path(), data.path(), |_| {}).unwrap();
+        let request = crate::views::LayoutPanelViewSaveRequest {
+            layout_id: "main".into(),
+            panel_id: "item-panel".into(),
+            id: "item-copy".into(),
+            name: "Item copy".into(),
+            fields: Vec::new(),
+            sort: Vec::new(),
+        };
+        let request_json = serde_json::to_value(&request).unwrap();
+        assert!(!request_json.to_string().contains(expression));
+        let mut request_with_expression = request_json;
+        request_with_expression
+            .as_object_mut()
+            .unwrap()
+            .insert("expression".into(), Value::String(expression.into()));
+        assert!(
+            serde_json::from_value::<crate::views::LayoutPanelViewSaveRequest>(
+                request_with_expression
+            )
+            .is_err()
+        );
+
+        let saved = session.save_layout_panel_view(request).unwrap();
+        assert!(matches!(
+            saved.view.source,
+            crate::views::SavedViewSource::Selector(selector)
+                if selector.expression.as_deref() == Some(expression)
+        ));
+        assert_eq!(saved.view.id, "item-copy");
+    }
+
+    #[test]
     fn layout_saves_preserve_unknown_members_and_reject_stale_revisions() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("Alpha.md"), "item\n").unwrap();
@@ -10633,7 +10683,7 @@ mod tests {
     }
 
     #[test]
-    fn fenced_view_blocks_run_from_the_live_document_or_the_saved_file() {
+    fn fenced_view_blocks_run_from_live_and_static_editor_sessions() {
         use crate::view_block::{ViewBlockRequest, ViewBlockResult, ViewBlockTarget};
         use crate::views::{IntrinsicFileField as File, SavedViewField as Field};
 
@@ -10686,12 +10736,42 @@ mod tests {
             page_size: 10,
             today: "2026-12-09".into(),
         };
-        let live = |from, ordinal| ViewBlockTarget::Live {
-            key: "vault:Host.md".into(),
-            from,
-            ordinal,
+        let live = |block_ordinal| ViewBlockTarget::Live {
+            note_id: "vault:Host.md".into(),
+            rev: session.live_parse("vault:Host.md").unwrap().revision,
+            block_ordinal,
         };
         let run = |target| session.run_view_block(&request(target, None)).unwrap();
+        assert_eq!(
+            session
+                .run_view_block(&request(
+                    ViewBlockTarget::Live {
+                        note_id: "vault:Host.md".into(),
+                        rev: 0,
+                        block_ordinal: 0,
+                    },
+                    None,
+                ))
+                .unwrap_err()
+                .code(),
+            "revision_conflict"
+        );
+        assert_eq!(
+            session
+                .save_view_block(&crate::view_block::ViewBlockSaveRequest {
+                    path: "Host.md".into(),
+                    target: ViewBlockTarget::Live {
+                        note_id: "vault:Host.md".into(),
+                        rev: 0,
+                        block_ordinal: 1,
+                    },
+                    sort: None,
+                    today: "2026-12-09".into(),
+                })
+                .unwrap_err()
+                .code(),
+            "revision_conflict"
+        );
         let ready = |result: ViewBlockResult| match result {
             ViewBlockResult::Ready {
                 body,
@@ -10712,7 +10792,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
 
-        let (body, caption, inline, result, _) = ready(run(live(0, 0)));
+        let (body, caption, inline, result, _) = ready(run(live(0)));
         assert_eq!(
             (body.as_str(), caption.as_deref(), inline),
             ("entries\n", Some("Entries"), false)
@@ -10721,13 +10801,13 @@ mod tests {
 
         // An inline spec: its name is the caption, its id is ignored with an info note,
         // and "focus" is the note that holds the block.
-        let (_, caption, inline, result, diagnostics) = ready(run(live(0, 1)));
+        let (_, caption, inline, result, diagnostics) = ready(run(live(1)));
         assert_eq!((caption.as_deref(), inline), (Some("Linked"), true));
         assert_eq!(notes(&result), ["Alpha/One.md"]);
         assert_eq!(diagnostics[0].code, "view_block_inline_id_ignored");
 
         // Only kind and source: the D96 table defaults and the name-then-path sort.
-        let (_, caption, _, result, _) = ready(run(live(0, 2)));
+        let (_, caption, _, result, _) = ready(run(live(2)));
         assert_eq!(caption, None);
         assert_eq!(
             result.fields[..3],
@@ -10745,29 +10825,26 @@ mod tests {
             (3, "view_block_unknown_view"),
             (4, "view_block_member_missing"),
         ] {
-            let ViewBlockResult::Problem { body, diagnostic } = run(live(0, ordinal)) else {
+            let ViewBlockResult::Problem { body, diagnostic } = run(live(ordinal)) else {
                 panic!("block {ordinal} should draw a placeholder");
             };
             assert!(body.is_some());
             assert_eq!(diagnostic.code, code);
         }
-        assert!(diagnostic_message(run(live(0, 4))).contains("`column_field`"));
+        assert!(diagnostic_message(run(live(4))).contains("`column_field`"));
         assert!(matches!(
-            run(live(0, 5)),
+            run(live(5)),
             ViewBlockResult::Problem { body: None, .. }
         ));
 
-        // A mirror counts from its slice start: the fence on line 11 starts at offset 89
-        // of the LF-normalized editor text.
-        let editor = host.replace("\r\n", "\n");
-        let third = editor.match_indices("```view").nth(1).unwrap().0 as u32;
-        let (body, ..) = ready(run(live(third, 0)));
+        // The mirrored fence is the third view block in the core parse of the whole note.
+        let (body, ..) = ready(run(live(2)));
         assert!(body.contains("\"table\""), "{body}");
 
         // A session sort applies to this run only.
         let sorted = session
             .run_view_block(&request(
-                live(0, 0),
+                live(0),
                 Some(vec![crate::views::SavedViewSort {
                     field: crate::views::SavedViewField::File { file: File::Name },
                     dir: crate::views::SavedViewSortDirection::Desc,
@@ -10776,8 +10853,8 @@ mod tests {
             .unwrap();
         assert_eq!(notes(&ready(sorted).3), ["Alpha/Two.md", "Alpha/One.md"]);
 
-        // Unsaved editor text is what a live block runs; the saved file is what a static
-        // block (by source line) runs.
+        // Unsaved editor text is what a live block runs; a separate static editor session
+        // keeps the parse of the saved file.
         session
             .live_edit(
                 "vault:Host.md",
@@ -10789,20 +10866,28 @@ mod tests {
                 }]],
             )
             .unwrap();
-        assert!(matches!(run(live(0, 0)), ViewBlockResult::Problem { .. }));
-        let (body, ..) = ready(run(ViewBlockTarget::Saved { line: 3 }));
+        assert!(matches!(run(live(0)), ViewBlockResult::Problem { .. }));
+        let static_parse = session
+            .live_open("vault:StaticHost.md", "Host.md", None, 1)
+            .unwrap();
+        let static_target = |block_ordinal| ViewBlockTarget::Live {
+            note_id: "vault:StaticHost.md".into(),
+            rev: static_parse.revision,
+            block_ordinal,
+        };
+        let (body, ..) = ready(run(static_target(0)));
         assert_eq!(body, "entries\n");
         assert!(matches!(
-            run(ViewBlockTarget::Saved { line: 4 }),
+            run(static_target(99)),
             ViewBlockResult::Problem { body: None, .. }
         ));
         assert_eq!(
             session
                 .run_view_block(&request(
                     ViewBlockTarget::Live {
-                        key: "vault:Other.md".into(),
-                        from: 0,
-                        ordinal: 0,
+                        note_id: "vault:Other.md".into(),
+                        rev: 1,
+                        block_ordinal: 0,
                     },
                     None,
                 ))
@@ -10816,7 +10901,7 @@ mod tests {
         let save = |ordinal| {
             session.save_view_block(&crate::view_block::ViewBlockSaveRequest {
                 path: "Host.md".into(),
-                target: live(0, ordinal),
+                target: live(ordinal),
                 sort: None,
                 today: "2026-12-09".into(),
             })
@@ -10860,6 +10945,377 @@ mod tests {
             crate::view_block::ViewBlockResult::Problem { diagnostic, .. } => diagnostic.message,
             crate::view_block::ViewBlockResult::Ready { .. } => String::new(),
         }
+    }
+
+    #[test]
+    fn a_stale_view_block_save_conflicts_in_a_read_only_vault() {
+        use crate::view_block::{ViewBlockSaveRequest, ViewBlockTarget};
+
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("item.md"), "```view\nitem-view\n```\n").unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let storage = SessionStorage {
+            data_dir: data.path().to_path_buf(),
+            read_only: true,
+            ..SessionStorage::default()
+        };
+        let session = VaultSession::open_with(dir.path(), &storage, |_| {}).unwrap();
+        let parse = session
+            .live_open("item-session", "item.md", None, 1)
+            .unwrap();
+
+        let error = session
+            .save_view_block(&ViewBlockSaveRequest {
+                path: "item.md".into(),
+                target: ViewBlockTarget::Live {
+                    note_id: "item-session".into(),
+                    rev: parse.revision + 1,
+                    block_ordinal: 0,
+                },
+                sort: None,
+                today: "2026-12-13".into(),
+            })
+            .unwrap_err();
+        assert_eq!(error.code(), "revision_conflict");
+    }
+
+    #[test]
+    fn a_fence_inside_a_multiline_comment_does_not_shift_the_live_view_ordinal() {
+        use crate::view_block::{ViewBlockRequest, ViewBlockResult, ViewBlockTarget};
+
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/views")).unwrap();
+        fs::create_dir_all(dir.path().join("group")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/views/item-view.json"),
+            r#"{"id":"item-view","name":"Item","kind":"list","source":{"folder":"group"}}"#,
+        )
+        .unwrap();
+        fs::write(dir.path().join("group/entry.md"), "Entry.\n").unwrap();
+        let source = [
+            "%%",
+            "```view",
+            "missing-view",
+            "```",
+            "%%",
+            "",
+            "```view",
+            "item-view",
+            "```",
+            "",
+        ]
+        .join("\n");
+        fs::write(dir.path().join("item.md"), &source).unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let session = VaultSession::open(dir.path(), data.path(), |_| {}).unwrap();
+        let parse = session
+            .live_open("item-session", "item.md", None, 1)
+            .unwrap();
+
+        let result = session
+            .run_view_block(&ViewBlockRequest {
+                path: "item.md".into(),
+                target: ViewBlockTarget::Live {
+                    note_id: "item-session".into(),
+                    rev: parse.revision,
+                    block_ordinal: 0,
+                },
+                sort: None,
+                cursor: None,
+                page_size: 10,
+                today: "2026-12-13".into(),
+            })
+            .unwrap();
+        let ViewBlockResult::Ready { body, .. } = result else {
+            panic!("the comment fence must not run as a view block: {result:?}");
+        };
+        assert_eq!(body, "item-view\n");
+    }
+
+    #[test]
+    fn live_view_blocks_follow_comrak_comment_boundaries() {
+        use crate::view_block::{ViewBlockRequest, ViewBlockResult, ViewBlockTarget};
+
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/views")).unwrap();
+        fs::create_dir_all(dir.path().join("group")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/views/item-view.json"),
+            r#"{"id":"item-view","name":"Item","kind":"list","source":{"folder":"group"}}"#,
+        )
+        .unwrap();
+        fs::write(dir.path().join("group/entry.md"), "Entry.\n").unwrap();
+        let source = [
+            "> %%",
+            "> item comment",
+            "> ```view",
+            "> hidden-view",
+            "> ```",
+            "> %%",
+            "",
+            "```view",
+            "item-view",
+            "```",
+            "",
+            "%%",
+            "item comment",
+            "text %% text",
+            "```view",
+            "hidden-view",
+            "```",
+            "%%",
+            "",
+            "```view",
+            "item-view",
+            "```",
+            "",
+        ]
+        .join("\n");
+        fs::write(dir.path().join("item.md"), &source).unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let session = VaultSession::open(dir.path(), data.path(), |_| {}).unwrap();
+        let parse = session
+            .live_open("item-session", "item.md", None, 1)
+            .unwrap();
+        let expected_positions = [source.find("```view\nitem-view").unwrap() as u32, {
+            let after_inline = source.find("text %% text").unwrap();
+            (after_inline + source[after_inline..].find("```view\nhidden-view").unwrap()) as u32
+        }];
+        assert_eq!(parse.view_blocks, expected_positions);
+
+        for (block_ordinal, expected_position) in expected_positions.into_iter().enumerate() {
+            let result = session
+                .run_view_block(&ViewBlockRequest {
+                    path: "item.md".into(),
+                    target: ViewBlockTarget::Live {
+                        note_id: "item-session".into(),
+                        rev: parse.revision,
+                        block_ordinal: block_ordinal as u32,
+                    },
+                    sort: None,
+                    cursor: None,
+                    page_size: 10,
+                    today: "2026-12-13".into(),
+                })
+                .unwrap();
+            match (block_ordinal, result) {
+                (0, ViewBlockResult::Ready { body, .. }) => assert_eq!(body, "item-view\n"),
+                (
+                    1,
+                    ViewBlockResult::Problem {
+                        body: Some(body), ..
+                    },
+                ) => {
+                    assert_eq!(body, "hidden-view\n")
+                }
+                (_, result) => {
+                    panic!("core-reported block at {expected_position} had no body: {result:?}")
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_live_view_block_uses_its_core_ordinal_after_bom_crlf_and_unicode_text() {
+        use crate::view_block::{ViewBlockRequest, ViewBlockResult, ViewBlockTarget};
+
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/views")).unwrap();
+        fs::create_dir_all(dir.path().join("group")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/views/item-view.json"),
+            r#"{"id":"item-view","name":"Item","kind":"list","source":{"folder":"group"}}"#,
+        )
+        .unwrap();
+        fs::write(dir.path().join("group/entry.md"), "Entry.\n").unwrap();
+        let source = "\u{feff}🧭 café\r\n\r\n```view\r\nmissing-view\r\n```\r\n\r\n```view\r\nitem-view\r\n```\r\n";
+        fs::write(dir.path().join("item.md"), source).unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let session = VaultSession::open(dir.path(), data.path(), |_| {}).unwrap();
+        let parse = session
+            .live_open("item-session", "item.md", None, 1)
+            .unwrap();
+        assert_eq!(parse.view_blocks.len(), 2);
+
+        let result = session
+            .run_view_block(&ViewBlockRequest {
+                path: "item.md".into(),
+                target: ViewBlockTarget::Live {
+                    note_id: "item-session".into(),
+                    rev: parse.revision,
+                    block_ordinal: 1,
+                },
+                sort: None,
+                cursor: None,
+                page_size: 10,
+                today: "2026-12-13".into(),
+            })
+            .unwrap();
+        let ViewBlockResult::Ready { body, .. } = result else {
+            panic!("the second core-parsed view block should run: {result:?}");
+        };
+        assert_eq!(body, "item-view\n");
+    }
+
+    #[test]
+    fn live_view_block_run_and_save_reject_a_revision_that_became_stale() {
+        use crate::source_offset::SourceEdit;
+        use crate::view_block::{ViewBlockRequest, ViewBlockSaveRequest, ViewBlockTarget};
+
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/views")).unwrap();
+        fs::create_dir_all(dir.path().join("group")).unwrap();
+        fs::write(dir.path().join("group/entry.md"), "Entry.\n").unwrap();
+        let source = "```view\n{\"name\":\"Item view\",\"kind\":\"list\",\"source\":{\"folder\":\"group\"}}\n```\n";
+        fs::write(dir.path().join("item.md"), source).unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let session = VaultSession::open(dir.path(), data.path(), |_| {}).unwrap();
+        let parsed = session
+            .live_open("item-session", "item.md", None, 1)
+            .unwrap();
+        let target = ViewBlockTarget::Live {
+            note_id: "item-session".into(),
+            rev: parsed.revision,
+            block_ordinal: 0,
+        };
+        session
+            .live_edit(
+                "item-session",
+                parsed.revision + 1,
+                &[vec![SourceEdit {
+                    from: source.len() as u32,
+                    to: source.len() as u32,
+                    insert: "\n".into(),
+                }]],
+            )
+            .unwrap();
+
+        assert_eq!(
+            session
+                .run_view_block(&ViewBlockRequest {
+                    path: "item.md".into(),
+                    target: target.clone(),
+                    sort: None,
+                    cursor: None,
+                    page_size: 10,
+                    today: "2026-12-13".into(),
+                })
+                .unwrap_err()
+                .code(),
+            "revision_conflict"
+        );
+        assert_eq!(
+            session
+                .save_view_block(&ViewBlockSaveRequest {
+                    path: "item.md".into(),
+                    target,
+                    sort: None,
+                    today: "2026-12-13".into(),
+                })
+                .unwrap_err()
+                .code(),
+            "revision_conflict"
+        );
+    }
+
+    #[test]
+    fn stale_view_block_save_is_a_revision_conflict_in_a_read_only_session() {
+        use crate::source_offset::SourceEdit;
+        use crate::view_block::{ViewBlockSaveRequest, ViewBlockTarget};
+
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("group")).unwrap();
+        fs::write(dir.path().join("group/entry.md"), "Entry.\n").unwrap();
+        let source = "```view\n{\"kind\":\"list\",\"source\":{\"folder\":\"group\"}}\n```\n";
+        fs::write(dir.path().join("item.md"), source).unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let storage = SessionStorage {
+            data_dir: data.path().to_path_buf(),
+            read_only: true,
+            ..SessionStorage::default()
+        };
+        let session = VaultSession::open_with(dir.path(), &storage, |_| {}).unwrap();
+        let parsed = session
+            .live_open("item-session", "item.md", None, 1)
+            .unwrap();
+        session
+            .live_edit(
+                "item-session",
+                parsed.revision + 1,
+                &[vec![SourceEdit {
+                    from: source.len() as u32,
+                    to: source.len() as u32,
+                    insert: "\n".into(),
+                }]],
+            )
+            .unwrap();
+
+        let error = session
+            .save_view_block(&ViewBlockSaveRequest {
+                path: "item.md".into(),
+                target: ViewBlockTarget::Live {
+                    note_id: "item-session".into(),
+                    rev: parsed.revision,
+                    block_ordinal: 0,
+                },
+                sort: None,
+                today: "2026-12-13".into(),
+            })
+            .unwrap_err();
+        assert_eq!(error.code(), "revision_conflict");
+    }
+
+    #[test]
+    fn static_view_block_session_does_not_parse_lossy_note_text() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("item.md"), b"```view\nitem-view\n```\n\xff").unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let session = VaultSession::open(dir.path(), data.path(), |_| {}).unwrap();
+
+        let result = session
+            .live_open("item-session", "item.md", None, 1)
+            .unwrap_err();
+        assert_eq!(result.code(), "invalid_encoding");
+    }
+
+    #[test]
+    fn view_block_reports_an_invalid_declared_view_file() {
+        use crate::view_block::{ViewBlockRequest, ViewBlockResult, ViewBlockTarget};
+
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/views")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/views/item-view.json"),
+            "{invalid",
+        )
+        .unwrap();
+        fs::write(dir.path().join("item.md"), "```view\nitem-view\n```\n").unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let session = VaultSession::open(dir.path(), data.path(), |_| {}).unwrap();
+        let parse = session
+            .live_open("item-session", "item.md", None, 1)
+            .unwrap();
+
+        let result = session
+            .run_view_block(&ViewBlockRequest {
+                path: "item.md".into(),
+                target: ViewBlockTarget::Live {
+                    note_id: "item-session".into(),
+                    rev: parse.revision,
+                    block_ordinal: 0,
+                },
+                sort: None,
+                cursor: None,
+                page_size: 10,
+                today: "2026-12-13".into(),
+            })
+            .unwrap();
+        let ViewBlockResult::Problem { body, diagnostic } = result else {
+            panic!("an invalid declared view should produce a diagnostic: {result:?}");
+        };
+        assert_eq!(body.as_deref(), Some("item-view\n"));
+        assert_eq!(diagnostic.code, "view_block_unknown_view");
+        assert!(diagnostic.message.contains("invalid"));
     }
 
     #[test]
