@@ -4094,11 +4094,36 @@ impl Index {
             .filter_map(|(entry, row)| row.as_ref().map(|_| entry.path.clone()))
             .collect::<HashSet<_>>();
         identity_paths.extend(gone.iter().map(|(path, _)| path.clone()));
-        let previous_identities = if let Some(catalog) = catalog {
+        let mut previous_identities = if let Some(catalog) = catalog {
             previous_block_identities(&self.conn, &identity_paths, clear, catalog)?
         } else {
             Vec::new()
         };
+        if matches!(scope, SyncScope::Full)
+            && let Some(catalog) = catalog
+        {
+            // A disappeared block no longer has an index row after its first review pass.
+            // On open and full reconciliation, recover its last catalog fingerprint so
+            // the review can be derived again from the current files.
+            let already_seen = previous_identities
+                .iter()
+                .map(|identity| identity.block_id.clone())
+                .collect::<HashSet<_>>();
+            let fingerprints = catalog.identity_fingerprints_by_id(&catalog.identity_ids())?;
+            for (block_id, fingerprints) in fingerprints {
+                if already_seen.contains(&block_id) {
+                    continue;
+                }
+                if let Some(fingerprint) = fingerprints.into_iter().next() {
+                    previous_identities.push(PreviousBlockIdentity {
+                        block_id,
+                        path: fingerprint.path.clone(),
+                        anchor: None,
+                        fingerprint,
+                    });
+                }
+            }
+        }
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM task_statuses", [])?;
         {

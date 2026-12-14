@@ -78,6 +78,13 @@
   .problems-panel { @apply flex min-h-0 flex-col overflow-hidden bg-bg text-fg; }
   .problems-panel-header { @apply flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-2; }
   .problems-panel-header h2 { @apply m-0 text-label font-semibold; }
+  .problems-panel-reviews { @apply shrink-0 border-b border-line px-3 py-2; }
+  .problems-panel-reviews h3 { @apply mb-2 mt-0 text-label font-semibold; }
+  .problems-panel-review-list { @apply m-0 flex max-h-64 flex-col gap-2 overflow-auto p-0; list-style: none; }
+  .problems-panel-review-list > li { @apply min-w-0 border-b border-line pb-2; overflow-wrap: anywhere; }
+  .problems-panel-review-list strong { @apply block text-fg; overflow-wrap: anywhere; }
+  .problems-panel-review-list span { @apply text-fg-muted; overflow-wrap: anywhere; }
+  .problems-panel-review-list button { @apply min-h-8 min-w-0 text-left; overflow-wrap: anywhere; }
   .problems-panel-header span, .problems-panel-status { @apply text-label text-fg-muted; }
   .problems-panel-status, .problems-panel-error { @apply m-0 px-3 py-2; }
   .problems-panel-scroll { @apply min-h-0 flex-1 overflow-auto; }

@@ -14,6 +14,7 @@ const host = vi.hoisted(() => ({
   blockIdentityRelink: vi.fn(),
   blockIdentityDismiss: vi.fn(),
   catalogDeviceRetire: vi.fn(),
+  noteIdentityDismiss: vi.fn(),
   pickFolder: vi.fn(),
   vaultImport: vi.fn(),
   vaultExportObsidian: vi.fn(),
@@ -30,7 +31,7 @@ vi.mock("../../state/vault", async () => {
 });
 
 import { state } from "../../state/vault";
-import { catalog, dismiss, handleCatalogEvent, loadCatalog, relink, resetCatalog, retireDevice } from "./catalog";
+import { catalog, dismiss, dismissNoteIdentity, handleCatalogEvent, loadCatalog, relink, resetCatalog, retireDevice } from "./catalog";
 import { backupWorkspace, exportObsidian, importVault, restoreDrafts } from "./transfer";
 
 const fingerprint = { path: "A.md", heading_path: [], kind: "paragraph", content_hash: "h", occurrence_rank: 0 };
@@ -122,7 +123,12 @@ describe("catalog actions", () => {
   it("dismisses a review and retires a device only through the host", async () => {
     host.blockIdentityDismiss.mockResolvedValue(undefined);
     await dismiss(review("x:1"));
-    expect(host.blockIdentityDismiss).toHaveBeenCalledWith("x:1");
+    expect(host.blockIdentityDismiss).toHaveBeenCalledWith("x:1", ["b:1"]);
+    host.noteIdentityDismiss.mockResolvedValue(undefined);
+    const noteReview = { note_id: "note:1", from_path: "Alpha.md", candidate_paths: ["Bravo.md"] };
+    host.noteIdentityReviews.mockResolvedValue([]);
+    await dismissNoteIdentity(noteReview);
+    expect(host.noteIdentityDismiss).toHaveBeenCalledWith("note:1", ["Bravo.md"]);
     host.catalogDeviceRetire.mockResolvedValue([device("d1", { is_local: true }), device("d2", { retired: true })]);
     await retireDevice("d2");
     expect(host.catalogDeviceRetire).toHaveBeenCalledWith("d2", true);

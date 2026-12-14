@@ -125,6 +125,8 @@ export const host = {
   blockIdentityPath: (blockId: string) => read<string | null>("block_identity_path", { blockId }),
   noteIdentityRelink: (fromPath: string, toPath: string) =>
     invoke<string>("note_identity_relink", { fromPath, toPath }),
+  noteIdentityDismiss: (noteId: string, candidatePaths: string[]) =>
+    invoke<void>("note_identity_dismiss", { noteId, candidatePaths }),
   noteRender: (path: string) => read<Rendered>("note_render", { path }),
   noteRead: (path: string) => read<NoteSource>("note_read", { path }),
   noteCheck: (path: string, base: Revision) => read<NoteState>("note_check", { path, base }),
@@ -227,7 +229,8 @@ export const host = {
   blockIdentityReviews: () => read<IdentityReview[]>("block_identity_reviews"),
   blockIdentityRelink: (blockId: string, candidateId: string) =>
     invoke<string>("block_identity_relink", { blockId, candidateId }),
-  blockIdentityDismiss: (blockId: string) => invoke<void>("block_identity_dismiss", { blockId }),
+  blockIdentityDismiss: (blockId: string, candidateIds: string[]) =>
+    invoke<void>("block_identity_dismiss_review", { blockId, candidateIds }),
   catalogSyncStatus: () => read<CatalogSyncState>("catalog_sync_status"),
   catalogDevices: () => read<CatalogDeviceState[]>("catalog_devices"),
   catalogDeviceRetire: (deviceId: string, confirmed: boolean) =>
