@@ -212,6 +212,7 @@ describe("CatalogStatus", () => {
 
     const { root, dispose } = mount();
     const list = root.querySelector('[role="list"][aria-label="Catalog sync diagnostics"]');
+    expect(list?.parentElement?.querySelector("summary")?.textContent).toContain("2 catalog sync diagnostics");
     expect(list?.textContent).toContain(diagnostics[0]);
     expect(list?.textContent).toContain(diagnostics[1]);
     dispose();
