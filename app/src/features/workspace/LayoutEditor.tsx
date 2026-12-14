@@ -1,6 +1,9 @@
 import { createMemo, createSignal, For, onCleanup, onMount, Show, type Accessor } from "solid-js";
 import { errorText, host, type LayoutDocument } from "../../host";
 import { setState, state } from "../../state/vault";
+import { LayoutPreviewView } from "./LayoutPreviewView";
+import { layoutPreview } from "./layoutPreview";
+import { fallbackLayoutDocument, fallbackLayoutRaw } from "./fallbackLayout";
 import {
   addLayoutNode,
   deleteLayoutNode,
@@ -17,6 +20,36 @@ import {
 } from "./layoutTree";
 
 type LayoutEditRequest = { layoutId?: unknown };
+
+const PANEL_KINDS = [
+  "editor", "file_tree", "record", "list", "table", "board", "tree", "graph", "diagnostics", "conflicts", "canvas",
+] as const;
+const VIEW_SOURCES = ["view", "folder", "tag", "schema", "expression", "focus"] as const;
+const VIEW_PANEL_KINDS = new Set(["list", "table", "board", "tree", "graph"]);
+
+function object(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+function valueAtPath(value: unknown, path: readonly (string | number)[]): unknown {
+  let current = value;
+  for (const segment of path) {
+    if (Array.isArray(current) && typeof segment === "number") current = current[segment];
+    else current = object(current)?.[segment as string];
+  }
+  return current;
+}
+
+function findOutlineNode(nodes: readonly LayoutOutlineNode[], key: string): LayoutOutlineNode | null {
+  for (const node of nodes) {
+    if (node.key === key) return node;
+    const child = findOutlineNode(node.children, key);
+    if (child) return child;
+  }
+  return null;
+}
 
 function formatJson(value: unknown): string {
   return JSON.stringify(value, null, 2) ?? "{}";
@@ -89,6 +122,7 @@ function LayoutOutlineList(props: {
 export function LayoutEditor() {
   let dialog!: HTMLDialogElement;
   let editor!: HTMLTextAreaElement;
+  let layoutIdInput: HTMLInputElement | undefined;
   let opener: HTMLElement | null = null;
   let openedForVault: string | null = null;
   const [layout, setLayout] = createSignal<LayoutDocument | null>(null);
@@ -96,6 +130,15 @@ export function LayoutEditor() {
   const [selectedNode, setSelectedNode] = createSignal("root");
   const [message, setMessage] = createSignal("");
   const [saving, setSaving] = createSignal(false);
+  const [creating, setCreating] = createSignal(false);
+  const [fallbackDraft, setFallbackDraft] = createSignal(false);
+  const draftDocument = createMemo(() => {
+    try {
+      return object(JSON.parse(text()));
+    } catch {
+      return null;
+    }
+  });
   const outline = createMemo(() => {
     try {
       return layoutOutline(JSON.parse(text()));
@@ -108,6 +151,33 @@ export function LayoutEditor() {
     const nodes = outline();
     return hasOutlineKey(nodes, selected) ? selected : nodes[0]?.key ?? "";
   });
+  const selectedOutlineNode = createMemo(() => findOutlineNode(outline(), selectedOutlineKey()));
+  const selectedPanel = createMemo(() => {
+    const selected = selectedOutlineNode();
+    if (selected?.kind !== "panel") return null;
+    try {
+      return object(valueAtPath(JSON.parse(text()), selected.targetPath));
+    } catch {
+      return null;
+    }
+  });
+  const selectedSourceMode = () => {
+    const source = object(selectedPanel()?.source);
+    return VIEW_SOURCES.find((mode) =>
+      mode === "focus" ? source?.focus === true : typeof source?.[mode] === "string",
+    ) ?? "";
+  };
+  const selectedSourceValue = () => {
+    const mode = selectedSourceMode();
+    return mode && mode !== "focus" ? String(object(selectedPanel()?.source)?.[mode] ?? "") : "";
+  };
+  const preview = createMemo(() => {
+    try {
+      return layoutPreview(JSON.parse(text()));
+    } catch {
+      return null;
+    }
+  });
   const treeCapabilities = createMemo(() => {
     try {
       return layoutTreeCapabilities(JSON.parse(text()), selectedOutlineKey());
@@ -117,6 +187,70 @@ export function LayoutEditor() {
   });
 
   const canEdit = () => !state.readOnly && !saving() && !layout()?.read_only;
+
+  const updateSelectedPanel = (update: (panel: Record<string, unknown>) => void) => {
+    if (!canEdit()) return;
+    const selected = selectedOutlineNode();
+    if (selected?.kind !== "panel") return;
+    try {
+      const raw = JSON.parse(text()) as unknown;
+      const draft = JSON.parse(JSON.stringify(raw)) as unknown;
+      const panel = object(valueAtPath(draft, selected.targetPath));
+      if (!panel) return;
+      update(panel);
+      setText(formatJson(draft));
+      setMessage("Layout changes are in the unsaved draft. Save to keep them.");
+    } catch {
+      // Invalid JSON stays available in the text editor without a partial form edit.
+    }
+  };
+
+  const setPanelMember = (member: string, value: unknown) => updateSelectedPanel((panel) => {
+    if (value === undefined) delete panel[member];
+    else panel[member] = value;
+  });
+
+  const setDocumentMember = (member: string, value: string, preserveEmpty = false) => {
+    if (!canEdit()) return;
+    try {
+      const draft = JSON.parse(text()) as unknown;
+      const document = object(draft);
+      if (!document) return;
+      if (preserveEmpty || value.trim()) document[member] = value;
+      else delete document[member];
+      setText(formatJson(draft));
+      setMessage("Layout changes are in the unsaved draft. Save to keep them.");
+    } catch {
+      // Invalid JSON stays available in the text editor without a partial form edit.
+    }
+  };
+
+  const setPanelTargetMember = (member: string, value: string) => updateSelectedPanel((panel) => {
+    const target = object(panel.target) ?? {};
+    if (value.trim()) target[member] = value;
+    else delete target[member];
+    if (Object.keys(target).length > 0) panel.target = target;
+    else delete panel.target;
+  });
+
+  const setSourceMode = (mode: string) => updateSelectedPanel((panel) => {
+    const source = { ...(object(panel.source) ?? {}) };
+    for (const sourceMode of VIEW_SOURCES) delete source[sourceMode];
+    if (mode === "focus") source.focus = true;
+    else if (VIEW_SOURCES.includes(mode as typeof VIEW_SOURCES[number])) source[mode] = "";
+    if (Object.keys(source).length > 0) panel.source = source;
+    else delete panel.source;
+  });
+
+  const setSourceValue = (value: string) => {
+    const mode = selectedSourceMode();
+    if (!mode || mode === "focus") return;
+    updateSelectedPanel((panel) => {
+      const source = { ...(object(panel.source) ?? {}) };
+      source[mode] = value;
+      panel.source = source;
+    });
+  };
 
   const applyTreeEdit = (
     operation: (raw: unknown, key: string) => LayoutTreeEdit | null,
@@ -140,14 +274,24 @@ export function LayoutEditor() {
 
   const open = (event: Event) => {
     const layoutId = (event as CustomEvent<LayoutEditRequest>).detail?.layoutId;
-    if (typeof layoutId !== "string" || dialog.open) return;
-    const layoutDocument = state.layoutRegistry?.layouts.find((candidate) => candidate.spec.id === layoutId);
+    if ((layoutId !== null && typeof layoutId !== "string") || dialog.open) return;
+    const registry = state.layoutRegistry;
+    if (!registry) {
+      setState("notice", "The layout list is still loading. Try again in a moment.");
+      return;
+    }
+    const isFallback = layoutId === null;
+    const layoutDocument = isFallback
+      ? { ...fallbackLayoutDocument(0.2), read_only: false, raw: fallbackLayoutRaw() }
+      : registry.layouts.find((candidate) => candidate.spec.id === layoutId);
     if (!layoutDocument) {
       setState("notice", "The selected layout is no longer available.");
       return;
     }
     opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     openedForVault = state.vaultKey;
+    setCreating(isFallback);
+    setFallbackDraft(isFallback);
     setLayout(layoutDocument);
     setText(formatJson(layoutDocument.raw));
     setSelectedNode("root");
@@ -189,28 +333,57 @@ export function LayoutEditor() {
       setMessage("The open vault changed. Close this editor and open the layout again.");
       return;
     }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text()) as unknown;
+    } catch {
+      setMessage("Enter valid JSON before saving.");
+      return;
+    }
+    const document = object(raw);
+    const id = creating() ? document?.id : current.spec.id;
+    if (typeof id !== "string" || !id.trim()) {
+      setMessage("Enter a layout ID before saving.");
+      return;
+    }
     setSaving(true);
     setMessage("");
     try {
-      JSON.parse(text());
       const saved = await host.layoutSaveText({
-        id: current.spec.id,
+        id,
         raw_json: text(),
-        expected_hash: current.hash,
+        expected_hash: creating() ? null : current.hash,
       });
-      if (
-        state.vaultKey === openedForVault &&
-        state.layoutRegistry?.layouts.some((document) => document.spec.id === current.spec.id)
-      ) {
-        updateRegistry(saved);
+      if (state.vaultKey === openedForVault) {
+        if (creating() || state.layoutRegistry?.layouts.some((candidate) => candidate.spec.id === current.spec.id)) {
+          updateRegistry(saved);
+        }
+        if (creating()) setState("activeLayoutId", saved.spec.id);
       }
       setLayout(saved);
       setText(formatJson(saved.raw));
       dialog.close();
     } catch (error: unknown) {
-      setMessage(error instanceof SyntaxError ? "Enter valid JSON before saving." : errorText(error));
+      setMessage(errorText(error));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const saveAsNew = () => {
+    if (!canEdit()) return;
+    try {
+      const draft = JSON.parse(text()) as unknown;
+      const document = object(draft);
+      if (!document) return;
+      document.id = "";
+      setText(formatJson(draft));
+      setCreating(true);
+      setFallbackDraft(false);
+      setMessage("Choose a new layout ID, then create this layout as a separate file.");
+      queueMicrotask(() => layoutIdInput?.focus());
+    } catch {
+      setMessage("Enter valid JSON before creating a copy.");
     }
   };
 
@@ -228,6 +401,8 @@ export function LayoutEditor() {
       }}
       onClose={() => {
         setMessage("");
+        setCreating(false);
+        setFallbackDraft(false);
         const previous = opener;
         opener = null;
         if (previous?.isConnected) previous.focus();
@@ -237,11 +412,17 @@ export function LayoutEditor() {
       <Show when={layout()}>
         {(current) => (
           <>
-            <h2 id="layout-editor-title">Edit layout: {current().spec.name || current().spec.id}</h2>
+            <h2 id="layout-editor-title">
+              {creating()
+                ? fallbackDraft()
+                  ? "Create layout from fallback"
+                  : "Create layout copy"
+                : `Edit layout: ${current().spec.name || current().spec.id}`}
+            </h2>
             <div class="layout-editor-body">
               <nav class="layout-editor-outline" aria-label="Layout structure">
                 <h3>Structure</h3>
-                <Show when={outline().length > 0} fallback={<p>Structure appears when the JSON is valid.</p>}>
+                <Show when={outline().length > 0} fallback={<p>Structure is unavailable for this draft.</p>}>
                   <LayoutOutlineList
                     nodes={outline()}
                     selectedKey={selectedOutlineKey}
@@ -326,28 +507,220 @@ export function LayoutEditor() {
                   </button>
                 </div>
               </nav>
-              <div class="layout-editor-json-column">
-                <label for="layout-editor-json">Layout JSON</label>
-                <textarea
-                  id="layout-editor-json"
-                  spellcheck={false}
-                  aria-describedby="layout-editor-message"
-                  value={text()}
-                  readOnly={current().read_only || state.readOnly || saving()}
-                  onInput={(event) => setText(event.currentTarget.value)}
-                  ref={editor}
-                />
-                <p id="layout-editor-message" class="layout-editor-message" role="status">{message()}</p>
+              <div class="layout-editor-content">
+                <section class="layout-editor-properties" aria-label="Layout and panel properties">
+                  <h3>Layout file</h3>
+                  <Show when={creating()}>
+                    <label>
+                      Layout ID
+                      <input
+                        aria-label="Layout ID"
+                        value={typeof draftDocument()?.id === "string" ? String(draftDocument()?.id) : ""}
+                        onInput={(event) => setDocumentMember("id", event.currentTarget.value, true)}
+                        disabled={!canEdit()}
+                        spellcheck={false}
+                        ref={(element) => { layoutIdInput = element; }}
+                      />
+                    </label>
+                  </Show>
+                  <label>
+                    Layout name
+                    <input
+                      aria-label="Layout name"
+                      value={typeof draftDocument()?.name === "string" ? String(draftDocument()?.name) : ""}
+                      onInput={(event) => setDocumentMember("name", event.currentTarget.value)}
+                      disabled={!canEdit()}
+                    />
+                  </label>
+                  <h3>Panel properties</h3>
+                  <Show when={selectedPanel()} fallback={<p>Select a panel in the structure to edit its declared fields.</p>}>
+                    {(panel) => (
+                      <>
+                        <label>
+                          Panel kind
+                          <select
+                            aria-label="Panel kind"
+                            value={String(panel().kind ?? "")}
+                            onChange={(event) => setPanelMember("kind", event.currentTarget.value)}
+                            disabled={!canEdit()}
+                          >
+                            <Show when={!PANEL_KINDS.some((kind) => kind === panel().kind)}>
+                              <option value={String(panel().kind ?? "")}>{`Unsupported: ${String(panel().kind ?? "unspecified")}`}</option>
+                            </Show>
+                            <For each={PANEL_KINDS}>{(kind) => <option value={kind}>{kind}</option>}</For>
+                          </select>
+                        </label>
+                        <label>
+                          Panel ID
+                          <input
+                            aria-label="Panel ID"
+                            value={typeof panel().id === "string" ? String(panel().id) : ""}
+                            onInput={(event) => setPanelMember("id", event.currentTarget.value.trim() ? event.currentTarget.value : undefined)}
+                            disabled={!canEdit()}
+                          />
+                        </label>
+                        <label>
+                          Panel name
+                          <input
+                            aria-label="Panel name"
+                            value={typeof panel().name === "string" ? String(panel().name) : ""}
+                            onInput={(event) => setPanelMember("name", event.currentTarget.value.trim() ? event.currentTarget.value : undefined)}
+                            disabled={!canEdit()}
+                          />
+                        </label>
+                        <Show when={panel().kind === "editor" || panel().kind === "record"}>
+                          <label class="layout-editor-check-field">
+                            <input
+                              type="checkbox"
+                              aria-label="Follow focus"
+                              checked={panel().follow_focus === true || (panel().follow_focus === undefined && panel().kind === "record")}
+                              onChange={(event) => setPanelMember("follow_focus", event.currentTarget.checked)}
+                              disabled={!canEdit()}
+                            />
+                            Follow focus
+                          </label>
+                          <fieldset class="layout-editor-property-group">
+                            <legend>Target</legend>
+                            <label>
+                              Note
+                              <input
+                                aria-label="Target note"
+                                value={typeof object(panel().target)?.note === "string" ? String(object(panel().target)?.note) : ""}
+                                onInput={(event) => setPanelTargetMember("note", event.currentTarget.value)}
+                                disabled={!canEdit()}
+                              />
+                            </label>
+                            <label>
+                              Scope
+                              <input
+                                aria-label="Target scope"
+                                value={typeof object(panel().target)?.scope === "string" ? String(object(panel().target)?.scope) : ""}
+                                onInput={(event) => setPanelTargetMember("scope", event.currentTarget.value)}
+                                disabled={!canEdit()}
+                              />
+                            </label>
+                          </fieldset>
+                        </Show>
+                        <Show when={VIEW_PANEL_KINDS.has(String(panel().kind))}>
+                          <label class="layout-editor-check-field">
+                            <input
+                              type="checkbox"
+                              aria-label="Follow focus"
+                              checked={panel().follow_focus === true}
+                              onChange={(event) => setPanelMember("follow_focus", event.currentTarget.checked)}
+                              disabled={!canEdit()}
+                            />
+                            Follow focus
+                          </label>
+                          <fieldset class="layout-editor-property-group">
+                            <legend>Source</legend>
+                            <label>
+                              Source kind
+                              <select
+                                aria-label="Source kind"
+                                value={selectedSourceMode()}
+                                onChange={(event) => setSourceMode(event.currentTarget.value)}
+                                disabled={!canEdit()}
+                              >
+                                <option value="">Choose a source</option>
+                                <For each={VIEW_SOURCES}>{(source) => <option value={source}>{source}</option>}</For>
+                              </select>
+                            </label>
+                            <Show when={selectedSourceMode() && selectedSourceMode() !== "focus"}>
+                              <label>
+                                Source value
+                                <input
+                                  aria-label="Source value"
+                                  value={selectedSourceValue()}
+                                  onInput={(event) => setSourceValue(event.currentTarget.value)}
+                                  disabled={!canEdit()}
+                                />
+                              </label>
+                            </Show>
+                          </fieldset>
+                        </Show>
+                        <Show when={panel().kind === "tree"}>
+                          <label>
+                            Predicate
+                            <input
+                              aria-label="Tree predicate"
+                              value={typeof panel().predicate === "string" ? String(panel().predicate) : ""}
+                              onInput={(event) => setPanelMember("predicate", event.currentTarget.value.trim() ? event.currentTarget.value : undefined)}
+                              disabled={!canEdit()}
+                            />
+                          </label>
+                          <label>
+                            Direction
+                            <select
+                              aria-label="Tree direction"
+                              value={typeof panel().dir === "string" ? String(panel().dir) : "incoming"}
+                              onChange={(event) => setPanelMember("dir", event.currentTarget.value)}
+                              disabled={!canEdit()}
+                            >
+                              <option value="incoming">incoming</option>
+                              <option value="outgoing">outgoing</option>
+                            </select>
+                          </label>
+                          <label>
+                            Depth
+                            <input
+                              type="number"
+                              aria-label="Tree depth"
+                              value={typeof panel().depth === "number" ? String(panel().depth) : ""}
+                              onInput={(event) => setPanelMember("depth", event.currentTarget.value === "" ? undefined : Number(event.currentTarget.value))}
+                              disabled={!canEdit()}
+                            />
+                          </label>
+                        </Show>
+                        <Show when={panel().kind === "canvas"}>
+                          <label>
+                            View
+                            <input
+                              aria-label="Canvas view"
+                              value={typeof panel().view === "string" ? String(panel().view) : ""}
+                              onInput={(event) => setPanelMember("view", event.currentTarget.value.trim() ? event.currentTarget.value : undefined)}
+                              disabled={!canEdit()}
+                            />
+                          </label>
+                        </Show>
+                      </>
+                    )}
+                  </Show>
+                </section>
+                <LayoutPreviewView value={preview()} />
+                <div class="layout-editor-json-column">
+                  <label for="layout-editor-json">Layout JSON</label>
+                  <textarea
+                    id="layout-editor-json"
+                    spellcheck={false}
+                    aria-describedby="layout-editor-message"
+                    value={text()}
+                    readOnly={current().read_only || state.readOnly || saving()}
+                    onInput={(event) => setText(event.currentTarget.value)}
+                    ref={editor}
+                  />
+                  <p id="layout-editor-message" class="layout-editor-message" role="status">{message()}</p>
+                </div>
               </div>
             </div>
             <div class="layout-editor-actions">
               <button type="button" onClick={() => dialog.close()} disabled={saving()}>Cancel</button>
+              <Show when={!creating() && !current().read_only}>
+                <button
+                  type="button"
+                  aria-label="Save as new layout"
+                  onClick={saveAsNew}
+                  disabled={!canEdit()}
+                >
+                  Save as new layout
+                </button>
+              </Show>
               <button
                 type="button"
                 onClick={() => void save()}
                 disabled={saving() || current().read_only || state.readOnly}
               >
-                {saving() ? "Saving…" : "Save"}
+                {saving() ? "Saving…" : creating() ? "Create layout" : "Save"}
               </button>
             </div>
           </>
