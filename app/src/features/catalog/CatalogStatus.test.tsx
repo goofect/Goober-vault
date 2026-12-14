@@ -40,9 +40,17 @@ beforeEach(() => {
 });
 
 describe("CatalogStatus", () => {
-  it("says nothing when there is nothing to say", () => {
+  it("says nothing when the catalog has no incomplete moves", async () => {
+    host.blockIdentityReviews.mockResolvedValue([]);
+    host.noteIdentityReviews.mockResolvedValue([]);
+    host.catalogSyncStatus.mockResolvedValue({ incomplete_devices: [], ambiguous_fingerprints: [] });
+    host.catalogDevices.mockResolvedValue([]);
+    host.blockMovesIncomplete.mockResolvedValue([]);
+    await loadCatalog();
+
     const { root, dispose } = mount();
     expect(root.textContent).toBe("");
+    expect(host.blockMovesIncomplete).toHaveBeenCalledOnce();
     dispose();
   });
 
@@ -86,6 +94,39 @@ describe("CatalogStatus", () => {
     dispose();
   });
 
+  it("prevents Finish and Dismiss from racing on the same move", async () => {
+    host.blockIdentityReviews.mockResolvedValue([]);
+    host.noteIdentityReviews.mockResolvedValue([]);
+    host.catalogSyncStatus.mockResolvedValue({ incomplete_devices: [], ambiguous_fingerprints: [] });
+    host.catalogDevices.mockResolvedValue([]);
+    host.blockMovesIncomplete.mockResolvedValue([
+      { move_id: "move:1", source: "Alpha.md", destination: "Bravo.md", anchor: "part-a", reason: "revision_changed", pending_notes: [] },
+    ]);
+    let resolveFinish!: (value: { kind: "changed"; notes: [] }) => void;
+    const pendingFinish = new Promise<{ kind: "changed"; notes: [] }>((resolve) => {
+      resolveFinish = resolve;
+    });
+    host.blockMoveFinish.mockReturnValue(pendingFinish);
+    await loadCatalog();
+
+    const { root, dispose } = mount();
+    const finish = find(root, "Finish")!;
+    const dismiss = find(root, "Dismiss")!;
+    finish.click();
+
+    expect(host.blockMoveFinish).toHaveBeenCalledTimes(1);
+    expect(finish.disabled).toBe(true);
+    expect(dismiss.disabled).toBe(true);
+    dismiss.click();
+    expect(host.blockMoveDismiss).not.toHaveBeenCalled();
+
+    resolveFinish({ kind: "changed", notes: [] });
+    await pendingFinish;
+    await Promise.resolve();
+    await Promise.resolve();
+    dispose();
+  });
+
   it("requires confirmation of changed notes before finishing the move", async () => {
     host.blockIdentityReviews.mockResolvedValue([]);
     host.noteIdentityReviews.mockResolvedValue([]);
@@ -97,7 +138,8 @@ describe("CatalogStatus", () => {
       ])
       .mockResolvedValueOnce([]);
     host.blockMoveFinish
-      .mockResolvedValueOnce({ kind: "changed", notes: [{ note: "Entry.md", hash: "current-hash" }] })
+      .mockResolvedValueOnce({ kind: "changed", notes: [{ note: "Entry-東京.md", hash: "current-hash-1" }] })
+      .mockResolvedValueOnce({ kind: "changed", notes: [{ note: "Entry-東京.md", hash: "current-hash-2" }] })
       .mockResolvedValueOnce({ kind: "finished", report: {} });
     await loadCatalog();
 
@@ -107,12 +149,19 @@ describe("CatalogStatus", () => {
     finish!.click();
     await Promise.resolve();
     await Promise.resolve();
-    expect(root.textContent).toContain("Entry.md changed since this move was planned.");
-    find(root, "Confirm changed notes and finish")!.click();
+    expect(root.textContent).toContain("Entry-東京.md changed since this move was planned.");
+    const confirm = find(root, "Confirm changed notes and finish")!;
+    await vi.waitFor(() => expect(confirm.disabled).toBe(false));
+    confirm.click();
     await Promise.resolve();
     await Promise.resolve();
-    expect(host.blockMoveFinish).toHaveBeenLastCalledWith("move:1", { "Entry.md": "current-hash" });
-    expect(catalog.incompleteMoves).toEqual([]);
+    expect(host.blockMoveFinish).toHaveBeenLastCalledWith("move:1", { "Entry-東京.md": "current-hash-1" });
+    await vi.waitFor(() => expect(confirm.disabled).toBe(false));
+    confirm.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(host.blockMoveFinish).toHaveBeenLastCalledWith("move:1", { "Entry-東京.md": "current-hash-2" });
+    await vi.waitFor(() => expect(catalog.incompleteMoves).toEqual([]));
     dispose();
   });
 

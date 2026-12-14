@@ -75,10 +75,21 @@ function NoteIdentityReviewItem(props: { review: NoteIdentityReview }) {
 
 function IncompleteMoveItem(props: { move: IncompleteBlockMove }) {
   const [changed, setChanged] = createSignal<BlockMoveChangedNote[] | null>(null);
-  const finish = async (confirmed: Record<string, string> = {}) => {
+  const [pending, setPending] = createSignal(false);
+  const run = async (action: () => Promise<void>) => {
+    if (pending()) return;
+    setPending(true);
+    try {
+      await action();
+    } finally {
+      setPending(false);
+    }
+  };
+  const finish = (confirmed: Record<string, string> = {}) => run(async () => {
     const outcome = await finishIncompleteBlockMove(props.move.move_id, confirmed);
     setChanged(outcome?.kind === "changed" ? outcome.notes : null);
-  };
+  });
+  const dismiss = () => run(() => dismissBlockMove(props.move.move_id));
   const confirmed = () => Object.fromEntries((changed() ?? []).map((note) => [note.note, note.hash]));
 
   return (
@@ -89,10 +100,10 @@ function IncompleteMoveItem(props: { move: IncompleteBlockMove }) {
         <span>Waiting on: {props.move.pending_notes.join(", ")}</span>
       </Show>
       <div class="review-actions">
-        <button class="link-button" type="button" onClick={() => void finish()}>
+        <button class="link-button" type="button" disabled={pending()} onClick={() => void finish()}>
           Finish
         </button>
-        <button class="link-button" type="button" onClick={() => void dismissBlockMove(props.move.move_id)}>
+        <button class="link-button" type="button" disabled={pending()} onClick={() => void dismiss()}>
           Dismiss
         </button>
       </div>
@@ -103,7 +114,7 @@ function IncompleteMoveItem(props: { move: IncompleteBlockMove }) {
             {(note) => <li role="listitem">{note.note} changed since this move was planned.</li>}
           </For>
         </ul>
-        <button class="link-button" type="button" onClick={() => void finish(confirmed())}>
+        <button class="link-button" type="button" disabled={pending()} onClick={() => void finish(confirmed())}>
           Confirm changed notes and finish
         </button>
       </Show>
