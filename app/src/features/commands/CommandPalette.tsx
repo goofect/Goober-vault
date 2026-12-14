@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { commandsForCurrentWorkspace, keyLabelsForCommand, type Command } from "../../commands";
 import { registerPaletteOpener } from "./paletteState";
 
@@ -24,6 +24,12 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
     const term = query().trim().toLocaleLowerCase();
     return availableCommands().filter((command) => command.id !== "palette.open")
       .filter((command) => `${command.title} ${command.id}`.toLocaleLowerCase().includes(term));
+  });
+
+  // Arrow keys can move past the visible part of a long list: keep the active option in view.
+  createEffect(() => {
+    const id = visibleCommands().length > 0 ? `command-palette-option-${activeIndex()}` : null;
+    if (id) document.getElementById(id)?.scrollIntoView?.({ block: "nearest" });
   });
 
   const open = () => {

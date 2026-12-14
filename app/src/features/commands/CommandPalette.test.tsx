@@ -106,6 +106,24 @@ describe("command palette", () => {
     expect(dialog.open).toBe(false);
   });
 
+  it("scrolls the arrow-key option into view in a long list", () => {
+    const scrolled: string[] = [];
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      value(this: HTMLElement) { scrolled.push(this.id); },
+    });
+    try {
+      const items: Command[] = Array.from({ length: 30 }, (_, index) => ({ id: `item-${index}`, title: `Action ${index}`, run: () => {} }));
+      dispose = render(() => <CommandPalette commands={items} />, root);
+      registeredCommands.find((command) => command.id === "palette.open")!.run();
+      const input = root.querySelector<HTMLInputElement>("input")!;
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+      expect(scrolled.at(-1)).toBe("command-palette-option-29");
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+    }
+  });
+
   it("offers a toggle command for each dock in the active declared layout", () => {
     const document: LayoutDocument = {
       spec: {
