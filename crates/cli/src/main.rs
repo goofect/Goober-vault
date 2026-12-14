@@ -21,6 +21,9 @@ use notes_core::{
 #[derive(Parser)]
 #[command(name = "notes", version, about = "Tools over a vault folder")]
 struct Cli {
+    /// Print one stable JSON value for the selected command.
+    #[arg(long, global = true)]
+    json: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -30,9 +33,6 @@ enum Command {
     /// Validate the vault through the core's parser, schemas, predicates, and catalog.
     Validate {
         vault: PathBuf,
-        /// Print the deterministic diagnostic report as JSON.
-        #[arg(long)]
-        json: bool,
         /// Exit with code 1 when validation diagnostics are present.
         #[arg(long)]
         strict: bool,
@@ -58,9 +58,6 @@ enum Command {
         /// Path to a JSON QueryRequest file.
         #[arg(long = "request-file")]
         request_file: PathBuf,
-        /// Print the stable QueryPage JSON shape instead of a readable table.
-        #[arg(long)]
-        json: bool,
     },
     /// Patch a Markdown property or task using the core's revision-checked path.
     Patch {
@@ -103,12 +100,7 @@ enum Command {
         note: String,
     },
     /// Count which Markdown syntax the vault uses.
-    Census {
-        vault: PathBuf,
-        /// Print JSON instead of a table.
-        #[arg(long)]
-        json: bool,
-    },
+    Census { vault: PathBuf },
     /// Rebuild or inspect the derived SQLite index.
     Index {
         #[command(subcommand)]
@@ -244,13 +236,17 @@ fn open_index(vault: &Vault, path: &std::path::Path) -> Result<IndexReader, Stri
     IndexReader::open(&path).map_err(|e| e.to_string())
 }
 
+fn emit_json(value: serde_json::Value) -> Result<(), String> {
+    println!(
+        "{}",
+        serde_json::to_string(&value).map_err(|error| error.to_string())?
+    );
+    Ok(())
+}
+
 fn print_query_page(page: &QueryPage, json: bool) -> Result<(), String> {
     if json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(page).map_err(|e| e.to_string())?
-        );
-        return Ok(());
+        return emit_json(serde_json::to_value(page).map_err(|e| e.to_string())?);
     }
 
     println!("NOTE\tPROPERTIES\tFORMULAS");
@@ -305,12 +301,7 @@ fn print_query_page(page: &QueryPage, json: bool) -> Result<(), String> {
 
 fn print_validation_report(diagnostics: &[WorkspaceProblem], json: bool) -> Result<(), String> {
     if json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&serde_json::json!({"diagnostics": diagnostics}))
-                .map_err(|e| e.to_string())?
-        );
-        return Ok(());
+        return emit_json(serde_json::json!({"diagnostics": diagnostics}));
     }
 
     println!("PATH\tSEVERITY\tCODE\tKEY\tMESSAGE");
@@ -337,6 +328,11 @@ fn print_validation_report(diagnostics: &[WorkspaceProblem], json: bool) -> Resu
 enum CliError {
     Failure(String),
     Conflict(String),
+    WithOutput {
+        message: String,
+        output: serde_json::Value,
+        exit_code: u8,
+    },
 }
 
 impl From<String> for CliError {
@@ -364,9 +360,19 @@ struct PatchOptions {
     replace: Option<String>,
 }
 
-fn report_save_outcome(outcome: SaveOutcome, expected_revision: &str) -> Result<(), CliError> {
+fn report_save_outcome(
+    outcome: SaveOutcome,
+    expected_revision: &str,
+    json: bool,
+) -> Result<(), CliError> {
     match outcome {
-        SaveOutcome::Saved { revision } => println!("revision\t{}", revision.hash),
+        SaveOutcome::Saved { revision } => {
+            if json {
+                emit_json(serde_json::json!({"revision": revision.hash}))?;
+            } else {
+                println!("revision\t{}", revision.hash);
+            }
+        }
         SaveOutcome::Conflict { disk } => {
             return Err(CliError::Conflict(format!(
                 "patch conflict: expected {expected_revision}, current {}",
@@ -377,7 +383,22 @@ fn report_save_outcome(outcome: SaveOutcome, expected_revision: &str) -> Result<
     Ok(())
 }
 
-fn patch_note(options: PatchOptions) -> Result<(), CliError> {
+fn open_patch_session<T>(
+    note: &str,
+    mut check_draft: impl FnMut() -> Result<bool, String>,
+    open_session: impl FnOnce() -> Result<T, String>,
+) -> Result<T, CliError> {
+    if check_draft().map_err(CliError::Failure)? {
+        return Err(format!("note_has_unsaved_draft: {note} has an unsaved draft").into());
+    }
+    let session = open_session().map_err(CliError::Failure)?;
+    if check_draft().map_err(CliError::Failure)? {
+        return Err(format!("note_has_unsaved_draft: {note} has an unsaved draft").into());
+    }
+    Ok(session)
+}
+
+fn patch_note(options: PatchOptions, json: bool) -> Result<(), CliError> {
     let PatchOptions {
         vault,
         note,
@@ -413,8 +434,14 @@ fn patch_note(options: PatchOptions) -> Result<(), CliError> {
     } else {
         PropertyTarget::Block(scope)
     };
-    let session =
-        VaultSession::open(&vault, &data_dir, |_| {}).map_err(|error| error.to_string())?;
+    let session = open_patch_session(
+        &note,
+        || {
+            notes_core::session::note_has_unsaved_draft(&vault, &data_dir, &note)
+                .map_err(|error| error.to_string())
+        },
+        || VaultSession::open(&vault, &data_dir, |_| {}).map_err(|error| error.to_string()),
+    )?;
     if toggle_task {
         return report_save_outcome(
             session
@@ -428,6 +455,7 @@ fn patch_note(options: PatchOptions) -> Result<(), CliError> {
                 )
                 .map_err(|error| error.to_string())?,
             &expected_revision,
+            json,
         );
     }
     let key = key.ok_or("--key is required for a property patch")?;
@@ -437,6 +465,7 @@ fn patch_note(options: PatchOptions) -> Result<(), CliError> {
                 .patch_property(&note, &base, target, &key, PropertyPatch::Remove)
                 .map_err(|error| error.to_string())?,
             &expected_revision,
+            json,
         );
     }
     let value = serde_json::Value::String(value.ok_or("--value is required for a property patch")?);
@@ -452,7 +481,13 @@ fn patch_note(options: PatchOptions) -> Result<(), CliError> {
         )
         .map_err(|error| error.to_string())?;
     match outcome {
-        PropertyPatchOutcome::Saved { revision } => println!("revision\t{}", revision.hash),
+        PropertyPatchOutcome::Saved { revision } => {
+            if json {
+                emit_json(serde_json::json!({"revision": revision.hash}))?;
+            } else {
+                println!("revision\t{}", revision.hash);
+            }
+        }
         PropertyPatchOutcome::Conflict { disk } => {
             return Err(CliError::Conflict(format!(
                 "patch conflict: the patch was not applied; expected revision {expected_revision}, current disk revision {}",
@@ -564,54 +599,86 @@ const DELIBERATE_SKIPS: [&str; 3] = [
     "not a regular file or folder",
 ];
 
-fn print_import_report(report: notes_core::transfer::ImportReport) -> Result<(), String> {
-    let mut copied = report.copied;
-    let mut skipped = report.skipped;
-    let mut renamed = report.renamed;
-    let mut mismatched = report.mismatched;
-    let mismatched_count = mismatched.len();
+fn normalize_import_report(
+    mut report: notes_core::transfer::ImportReport,
+) -> (notes_core::transfer::ImportReport, Option<String>) {
+    let mismatched_count = report.mismatched.len();
     // Every other skip means a file that should have been copied was not.
-    let failed_count = skipped
+    let failed_count = report
+        .skipped
         .iter()
         .filter(|item| !DELIBERATE_SKIPS.contains(&item.reason.as_str()))
         .count();
-    copied.sort();
-    skipped.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.reason.cmp(&b.reason)));
-    renamed.sort();
-    mismatched.sort();
+    report.copied.sort();
+    report
+        .skipped
+        .sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.reason.cmp(&b.reason)));
+    report.renamed.sort();
+    report.mismatched.sort();
+    let failure = if mismatched_count != 0 {
+        Some(format!(
+            "transfer integrity verification failed for {mismatched_count} file(s)"
+        ))
+    } else if failed_count != 0 {
+        Some(format!("transfer could not copy {failed_count} file(s)"))
+    } else {
+        None
+    };
+    (report, failure)
+}
 
-    println!("copied\t{}", copied.len());
-    for path in copied {
+fn print_import_report_normalized(
+    report: notes_core::transfer::ImportReport,
+    failure: Option<String>,
+) -> Result<(), String> {
+    println!("copied\t{}", report.copied.len());
+    for path in report.copied {
         println!("copied_path\t{}", quote(&path)?);
     }
-    println!("skipped\t{}", skipped.len());
-    for item in skipped {
+    println!("skipped\t{}", report.skipped.len());
+    for item in report.skipped {
         println!(
             "skipped_path\t{}\t{}",
             quote(&item.path)?,
             quote(&item.reason)?
         );
     }
-    println!("renamed\t{}", renamed.len());
-    for (from, to) in renamed {
+    println!("renamed\t{}", report.renamed.len());
+    for (from, to) in report.renamed {
         println!("renamed_path\t{}\t{}", quote(&from)?, quote(&to)?);
     }
-    println!("mismatched\t{}", mismatched.len());
-    for path in mismatched {
+    println!("mismatched\t{}", report.mismatched.len());
+    for path in report.mismatched {
         println!("mismatched_path\t{}", quote(&path)?);
     }
-    if mismatched_count != 0 {
-        return Err(format!(
-            "transfer integrity verification failed for {mismatched_count} file(s)"
-        ));
-    }
-    if failed_count != 0 {
-        return Err(format!("transfer could not copy {failed_count} file(s)"));
-    }
-    Ok(())
+    failure.map_or(Ok(()), Err)
 }
 
-fn print_catalog_conflicts(catalog: &Catalog) -> Result<(), String> {
+fn print_import_report(report: notes_core::transfer::ImportReport) -> Result<(), String> {
+    let (report, failure) = normalize_import_report(report);
+    print_import_report_normalized(report, failure)
+}
+
+fn report_import(report: notes_core::transfer::ImportReport, json: bool) -> Result<(), CliError> {
+    if !json {
+        return print_import_report(report).map_err(Into::into);
+    }
+    let (report, failure) = normalize_import_report(report);
+    let output = serde_json::json!({
+        "ok": failure.is_none(),
+        "report": serde_json::to_value(&report).map_err(|error| error.to_string())?,
+    });
+    if let Some(message) = failure {
+        return Err(CliError::WithOutput {
+            message,
+            output,
+            exit_code: 1,
+        });
+    }
+    emit_json(output).map_err(Into::into)
+}
+
+fn print_catalog_conflicts(catalog: &Catalog, json: bool) -> Result<(), String> {
     let state = catalog.sync_state();
     let mut incomplete = state.incomplete_devices;
     let mut ambiguous = state.ambiguous_fingerprints;
@@ -624,6 +691,14 @@ fn print_catalog_conflicts(catalog: &Catalog) -> Result<(), String> {
         .filter(|entry| entry.state.conflicted)
         .collect::<Vec<_>>();
     properties.sort_by(|a, b| a.entity.cmp(&b.entity).then_with(|| a.key.cmp(&b.key)));
+    let properties = properties
+        .into_iter()
+        .map(|entry| {
+            let mut heads = entry.state.heads;
+            heads.sort();
+            (entry.entity, entry.key, heads)
+        })
+        .collect::<Vec<_>>();
 
     let events = catalog.events();
     let schema_ids = events
@@ -631,14 +706,33 @@ fn print_catalog_conflicts(catalog: &Catalog) -> Result<(), String> {
         .filter(|event| event.kind == "schema.version")
         .map(|event| event.entity.clone())
         .collect::<std::collections::BTreeSet<_>>();
-    let schema_conflicts = schema_ids
+    let mut schema_conflicts = schema_ids
         .into_iter()
         .filter_map(|id| {
-            let heads = catalog.schema_heads(&id);
+            let mut heads = catalog.schema_heads(&id);
+            heads.sort();
             (heads.len() > 1).then_some((id, heads))
         })
         .collect::<Vec<_>>();
+    schema_conflicts.sort_by(|a, b| a.0.cmp(&b.0));
     let count = incomplete.len() + ambiguous.len() + properties.len() + schema_conflicts.len();
+
+    if json {
+        return emit_json(serde_json::json!({
+            "conflicts": count,
+            "incomplete_devices": incomplete,
+            "ambiguous_fingerprints": ambiguous,
+            "property_conflicts": properties.iter().map(|(entity, key, heads)| serde_json::json!({
+                "entity": entity,
+                "key": key,
+                "heads": heads,
+            })).collect::<Vec<_>>(),
+            "schema_conflicts": schema_conflicts.iter().map(|(id, heads)| serde_json::json!({
+                "id": id,
+                "heads": heads,
+            })).collect::<Vec<_>>(),
+        }));
+    }
 
     println!("conflicts\t{count}");
     for device in incomplete {
@@ -647,13 +741,11 @@ fn print_catalog_conflicts(catalog: &Catalog) -> Result<(), String> {
     for fingerprint in ambiguous {
         println!("ambiguous_fingerprint\t{}", quote(&fingerprint)?);
     }
-    for entry in properties {
-        let mut heads = entry.state.heads;
-        heads.sort();
+    for (entity, key, heads) in properties {
         println!(
             "property_conflict\t{}\t{}\t{}",
-            quote(&entry.entity)?,
-            quote(&entry.key)?,
+            quote(&entity)?,
+            quote(&key)?,
             serde_json::to_string(&heads).map_err(|error| error.to_string())?
         );
     }
@@ -667,43 +759,70 @@ fn print_catalog_conflicts(catalog: &Catalog) -> Result<(), String> {
     Ok(())
 }
 
-fn print_catalog_devices(catalog: &Catalog) -> Result<(), String> {
+fn print_catalog_devices(catalog: &Catalog, json: bool) -> Result<(), String> {
+    let mut devices = catalog
+        .devices()
+        .into_iter()
+        .map(|device| {
+            (
+                device.device_id,
+                device.retired,
+                device.last_sequence,
+                device.acknowledged_checkpoints,
+            )
+        })
+        .collect::<Vec<_>>();
+    devices.sort_by(|a, b| a.0.cmp(&b.0));
+    if json {
+        return emit_json(serde_json::json!({
+            "devices": devices.iter().map(|(device_id, retired, last_sequence, acknowledged_checkpoints)| serde_json::json!({
+                "device_id": device_id,
+                "retired": retired,
+                "last_sequence": last_sequence,
+                "acknowledged_checkpoints": acknowledged_checkpoints,
+            })).collect::<Vec<_>>(),
+        }));
+    }
     println!("device\tretired\tlast_sequence\tacknowledged_checkpoints");
-    for device in catalog.devices() {
+    for (device_id, retired, last_sequence, acknowledged_checkpoints) in devices {
         println!(
             "{}\t{}\t{}\t{}",
-            quote(&device.device_id)?,
-            device.retired,
-            device.last_sequence,
-            serde_json::to_string(&device.acknowledged_checkpoints)
-                .map_err(|error| error.to_string())?
+            quote(&device_id)?,
+            retired,
+            last_sequence,
+            serde_json::to_string(&acknowledged_checkpoints).map_err(|error| error.to_string())?
         );
     }
     Ok(())
 }
 
-fn print_doctor(
+fn doctor_report(
     vault: &Vault,
     index_path: &std::path::Path,
     settings_dir: &std::path::Path,
-) -> Result<bool, String> {
+) -> Result<(bool, serde_json::Value, Vec<String>), String> {
     let settings = sync_settings(settings_dir);
     let mut failed = false;
+    let mut lines = Vec::new();
+    let mut sqlite_error = None;
     match notes_core::index::ensure_supported_sqlite_version() {
-        Ok(()) => println!("sqlite\tsupported"),
+        Ok(()) => lines.push("sqlite\tsupported".into()),
         Err(error) => {
-            println!("sqlite\tunsupported\t{}", quote(&error.to_string())?);
+            let error = error.to_string();
+            lines.push(format!("sqlite\tunsupported\t{}", quote(&error)?));
+            sqlite_error = Some(error);
             failed = true;
         }
     }
     let mut settings_problems = settings.problems.clone();
     settings_problems.sort();
     failed |= !settings_problems.is_empty();
-    for problem in settings_problems {
-        println!("sync_settings\tignored\t{}", quote(&problem)?);
+    for problem in &settings_problems {
+        lines.push(format!("sync_settings\tignored\t{}", quote(problem)?));
     }
 
     let draft_path = index_path.with_file_name("drafts.sqlite");
+    let mut storage = Vec::new();
     for (name, path) in [("index", index_path), ("drafts", draft_path.as_path())] {
         let location =
             notes_core::index::inspect_storage_location(path, vault.root(), &settings.sync_roots);
@@ -713,17 +832,18 @@ fn print_doctor(
             FilesystemKind::Fuse => "fuse",
             FilesystemKind::Unknown => "unknown",
         };
-        println!(
-            "storage\t{name}\t{}\t{filesystem}\t{}",
-            if location.unresolved_symlink {
-                "unresolved_symlink"
-            } else if location.inside_vault {
-                "inside_vault"
-            } else {
-                "outside_vault"
-            },
-            quote(&location.path.to_string_lossy())?
-        );
+        let state = if location.unresolved_symlink {
+            "unresolved_symlink"
+        } else if location.inside_vault {
+            "inside_vault"
+        } else {
+            "outside_vault"
+        };
+        let path_text = location.path.to_string_lossy().into_owned();
+        lines.push(format!(
+            "storage\t{name}\t{state}\t{filesystem}\t{}",
+            quote(&path_text)?
+        ));
         if location.inside_vault
             || location.unresolved_symlink
             || matches!(
@@ -734,15 +854,27 @@ fn print_doctor(
         {
             failed = true;
         }
-        if let Some((root, reason)) = location.sync_root {
-            println!(
+        let sync_root = if let Some((root, reason)) = location.sync_root {
+            let root = root.to_string_lossy().into_owned();
+            lines.push(format!(
                 "sync_root\t{name}\t{}\t{}",
-                quote(&root.to_string_lossy())?,
+                quote(&root)?,
                 quote(&reason)?
-            );
-        }
+            ));
+            Some(serde_json::json!({"path": root, "reason": reason}))
+        } else {
+            None
+        };
+        storage.push(serde_json::json!({
+            "name": name,
+            "location": state,
+            "filesystem": filesystem,
+            "path": path_text,
+            "sync_root": sync_root,
+        }));
     }
 
+    let mut encodings = Vec::new();
     let mut notes = vault
         .notes()
         .map(|entry| entry.path.clone())
@@ -750,26 +882,31 @@ fn print_doctor(
     notes.sort();
     for path in notes {
         match vault.read_note_source(&path) {
-            Ok(source) => println!(
-                "encoding\t{}\t{}",
-                quote(&path)?,
-                if source.lossy {
+            Ok(source) => {
+                let status = if source.lossy {
                     "invalid_utf8"
                 } else {
                     "valid_utf8"
-                }
-            ),
+                };
+                lines.push(format!("encoding\t{}\t{status}", quote(&path)?));
+                encodings.push(serde_json::json!({"path": path, "status": status}));
+            }
             Err(error) => {
-                println!(
+                let error = error.to_string();
+                lines.push(format!(
                     "encoding\t{}\tunavailable\t{}",
                     quote(&path)?,
-                    quote(&error.to_string())?
+                    quote(&error)?
+                ));
+                encodings.push(
+                    serde_json::json!({"path": path, "status": "unavailable", "error": error}),
                 );
                 failed = true;
             }
         }
     }
 
+    let mut vault_diagnostics = Vec::new();
     let mut diagnostics = vault.diagnostics();
     diagnostics.sort_by(|a, b| {
         a.path
@@ -786,13 +923,38 @@ fn print_doctor(
             failed = true;
         }
         if diagnostic.kind != notes_core::vault::DiagnosticKind::NotUtf8 {
-            println!(
+            lines.push(format!(
                 "vault_diagnostic\t{}\t{:?}\t{}",
                 quote(&diagnostic.path)?,
                 diagnostic.kind,
                 quote(&diagnostic.message)?
-            );
+            ));
+            vault_diagnostics.push(serde_json::json!({
+                "path": diagnostic.path,
+                "kind": format!("{:?}", diagnostic.kind),
+                "message": diagnostic.message,
+            }));
         }
+    }
+    let report = serde_json::json!({
+        "ok": !failed,
+        "sqlite": {"supported": sqlite_error.is_none(), "error": sqlite_error},
+        "sync_settings": settings_problems,
+        "storage": storage,
+        "encodings": encodings,
+        "vault_diagnostics": vault_diagnostics,
+    });
+    Ok((failed, report, lines))
+}
+
+fn print_doctor(
+    vault: &Vault,
+    index_path: &std::path::Path,
+    settings_dir: &std::path::Path,
+) -> Result<bool, String> {
+    let (failed, _, lines) = doctor_report(vault, index_path, settings_dir)?;
+    for line in lines {
+        println!("{line}");
     }
     Ok(failed)
 }
@@ -801,6 +963,7 @@ fn rebuild_index(
     vault_path: &std::path::Path,
     index_path: &std::path::Path,
     settings_dir: &std::path::Path,
+    json: bool,
 ) -> Result<(), CliError> {
     let vault = Vault::open(vault_path).map_err(|error| error.to_string())?;
     let settings = sync_settings(settings_dir);
@@ -817,18 +980,9 @@ fn rebuild_index(
     let state_path = app_store_path(&vault, &state_path, &settings)?;
     let (mut index, recovered) = Index::open(&index_path).map_err(|error| error.to_string())?;
     let catalog = Catalog::open(vault.root(), &state_path).map_err(|error| error.to_string())?;
-    if let Some(reason) = recovered {
-        println!("index_recovered\t{}", quote(&reason)?);
-    }
     let report = index
         .rebuild_with_catalog(&vault, &catalog)
         .map_err(|error| error.to_string())?;
-    println!("status\trebuilt");
-    println!("added\t{}", report.added.len());
-    println!("changed\t{}", report.changed.len());
-    println!("unchanged\t{}", report.unchanged);
-    println!("hashed\t{}", report.hashed);
-    println!("identity_reviews\t{}", report.identity_reviews.len());
     let mut unreadable = vault
         .diagnostics()
         .into_iter()
@@ -841,6 +995,45 @@ fn rebuild_index(
         })
         .collect::<Vec<_>>();
     unreadable.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.message.cmp(&b.message)));
+    let output = serde_json::json!({
+        "ok": unreadable.is_empty(),
+        "status": "rebuilt",
+        "added": report.added.len(),
+        "changed": report.changed.len(),
+        "unchanged": report.unchanged,
+        "hashed": report.hashed,
+        "identity_reviews": report.identity_reviews.len(),
+        "recovered": recovered,
+        "unreadable": unreadable.iter().map(|diagnostic| serde_json::json!({
+            "path": diagnostic.path,
+            "message": diagnostic.message,
+        })).collect::<Vec<_>>(),
+    });
+    if !unreadable.is_empty() {
+        let message = format!(
+            "index rebuild encountered {} unreadable vault entry(ies)",
+            unreadable.len()
+        );
+        if json {
+            return Err(CliError::WithOutput {
+                message,
+                output,
+                exit_code: 1,
+            });
+        }
+    }
+    if json {
+        return emit_json(output).map_err(Into::into);
+    }
+    if let Some(reason) = recovered {
+        println!("index_recovered\t{}", quote(&reason)?);
+    }
+    println!("status\trebuilt");
+    println!("added\t{}", report.added.len());
+    println!("changed\t{}", report.changed.len());
+    println!("unchanged\t{}", report.unchanged);
+    println!("hashed\t{}", report.hashed);
+    println!("identity_reviews\t{}", report.identity_reviews.len());
     for diagnostic in &unreadable {
         println!(
             "unreadable\t{}\t{}",
@@ -862,31 +1055,55 @@ fn inspect_index(
     vault_path: &std::path::Path,
     index_path: &std::path::Path,
     settings_dir: &std::path::Path,
+    json: bool,
 ) -> Result<(), CliError> {
     let vault = Vault::open(vault_path).map_err(|error| error.to_string())?;
     let settings = sync_settings(settings_dir);
     let index_path = app_store_path(&vault, index_path, &settings)?;
     if !index_path.exists() {
-        println!("status\tmissing");
-        println!("path\t{}", quote(&index_path.to_string_lossy())?);
+        if json {
+            emit_json(serde_json::json!({
+                "status": "missing",
+                "path": index_path.to_string_lossy(),
+            }))?;
+        } else {
+            println!("status\tmissing");
+            println!("path\t{}", quote(&index_path.to_string_lossy())?);
+        }
         return Ok(());
     }
     if notes_core::index::current_schema_is_complete(&index_path)
         .map_err(|error| error.to_string())?
         == Some(false)
     {
-        println!("status\tnot_ready");
-        println!("path\t{}", quote(&index_path.to_string_lossy())?);
-        println!("reason\tincomplete_schema");
+        if json {
+            emit_json(serde_json::json!({
+                "status": "not_ready",
+                "path": index_path.to_string_lossy(),
+                "reason": "incomplete_schema",
+            }))?;
+        } else {
+            println!("status\tnot_ready");
+            println!("path\t{}", quote(&index_path.to_string_lossy())?);
+            println!("reason\tincomplete_schema");
+        }
         return Ok(());
     }
     let _reader = IndexReader::open(&index_path).map_err(|error| error.to_string())?;
     let size = std::fs::metadata(&index_path)
         .map_err(|error| format!("cannot inspect index file: {error}"))?
         .len();
-    println!("status\tready");
-    println!("path\t{}", quote(&index_path.to_string_lossy())?);
-    println!("bytes\t{size}");
+    if json {
+        emit_json(serde_json::json!({
+            "status": "ready",
+            "path": index_path.to_string_lossy(),
+            "bytes": size,
+        }))?;
+    } else {
+        println!("status\tready");
+        println!("path\t{}", quote(&index_path.to_string_lossy())?);
+        println!("bytes\t{size}");
+    }
     Ok(())
 }
 
@@ -894,6 +1111,7 @@ fn checkpoint_catalog(
     vault_path: &std::path::Path,
     index_path: &std::path::Path,
     settings_dir: &std::path::Path,
+    json: bool,
 ) -> Result<(), CliError> {
     let vault = Vault::open(vault_path).map_err(|error| error.to_string())?;
     let settings = sync_settings(settings_dir);
@@ -914,34 +1132,51 @@ fn checkpoint_catalog(
     let hash = catalog
         .checkpoint_now()
         .map_err(|error| error.to_string())?;
-    println!("checkpoint\t{hash}");
+    if json {
+        emit_json(serde_json::json!({"checkpoint": hash}))?;
+    } else {
+        println!("checkpoint\t{hash}");
+    }
     Ok(())
 }
 
 fn run(cli: Cli) -> Result<(), CliError> {
+    let json = cli.json;
     match cli.command {
-        Command::Validate {
-            vault,
-            json,
-            strict,
-        } => {
+        Command::Validate { vault, strict } => {
             let vault = Vault::open(&vault).map_err(|e| e.to_string())?;
             let report = notes_core::index::validate_vault(&vault).map_err(|e| e.to_string())?;
-            print_validation_report(&report.diagnostics, json)?;
-            if strict
+            let strict_failure = strict
                 && report
                     .diagnostics
                     .iter()
-                    .any(|diagnostic| diagnostic.severity != Some(DiagnosticSeverity::Info))
-            {
-                return Err("validation errors found".into());
+                    .any(|diagnostic| diagnostic.severity != Some(DiagnosticSeverity::Info));
+            if json {
+                let output = serde_json::json!({"diagnostics": report.diagnostics});
+                if strict_failure {
+                    return Err(CliError::WithOutput {
+                        message: "validation errors found".into(),
+                        output,
+                        exit_code: 1,
+                    });
+                }
+                emit_json(output)?;
+            } else {
+                print_validation_report(&report.diagnostics, false)?;
+                if strict_failure {
+                    return Err("validation errors found".into());
+                }
             }
         }
         Command::Tree { vault } => {
             let v = open(&vault)?;
-            for e in v.entries() {
-                let slash = if e.kind == EntryKind::Folder { "/" } else { "" };
-                println!("{}{}{}", "  ".repeat(e.depth as usize), e.name, slash);
+            if json {
+                emit_json(serde_json::to_value(v.entries()).map_err(|error| error.to_string())?)?;
+            } else {
+                for e in v.entries() {
+                    let slash = if e.kind == EntryKind::Folder { "/" } else { "" };
+                    println!("{}{}{}", "  ".repeat(e.depth as usize), e.name, slash);
+                }
             }
         }
         Command::Search {
@@ -954,15 +1189,21 @@ fn run(cli: Cli) -> Result<(), CliError> {
             let index = open_index(&v, &index)?;
             let t = Instant::now();
             let hits = search(&v, &index, &query, limit).map_err(|e| e.to_string())?;
-            eprintln!(
-                "{} hits in {:.2} ms",
-                hits.len(),
-                t.elapsed().as_secs_f64() * 1000.0
-            );
-            for h in hits {
-                match h.line {
-                    Some(l) => println!("{}:{}  {}", h.path, l, h.snippet),
-                    None => println!("{}", h.path),
+            if !json {
+                eprintln!(
+                    "{} hits in {:.2} ms",
+                    hits.len(),
+                    t.elapsed().as_secs_f64() * 1000.0
+                );
+            }
+            if json {
+                emit_json(serde_json::to_value(&hits).map_err(|error| error.to_string())?)?;
+            } else {
+                for h in hits {
+                    match h.line {
+                        Some(l) => println!("{}:{}  {}", h.path, l, h.snippet),
+                        None => println!("{}", h.path),
+                    }
                 }
             }
         }
@@ -970,7 +1211,6 @@ fn run(cli: Cli) -> Result<(), CliError> {
             vault,
             index,
             request_file,
-            json,
         } => {
             let v = open(&vault)?;
             let index = open_index(&v, &index)?;
@@ -992,58 +1232,68 @@ fn run(cli: Cli) -> Result<(), CliError> {
             toggle_task,
             rev,
             replace,
-        } => patch_note(PatchOptions {
-            vault,
-            note,
-            data_dir,
-            scope,
-            key,
-            value,
-            remove,
-            toggle_task,
-            expected_revision: rev,
-            replace,
-        })?,
+        } => patch_note(
+            PatchOptions {
+                vault,
+                note,
+                data_dir,
+                scope,
+                key,
+                value,
+                remove,
+                toggle_task,
+                expected_revision: rev,
+                replace,
+            },
+            json,
+        )?,
         Command::Render { vault, note } => {
             let v = open(&vault)?;
             let r = v.render_note(&note).map_err(|e| e.to_string())?;
-            eprintln!("rendered {} bytes in {:.2} ms", r.bytes, r.render_ms);
-            println!("{}", r.html);
+            if json {
+                emit_json(serde_json::json!({
+                    "path": r.path,
+                    "html": r.html,
+                    "bytes": r.bytes,
+                    "lossy": r.lossy,
+                }))?;
+            } else {
+                eprintln!("rendered {} bytes in {:.2} ms", r.bytes, r.render_ms);
+                println!("{}", r.html);
+            }
         }
-        Command::Census { vault, json } => {
+        Command::Census { vault } => {
             let v = open(&vault)?;
             let c = census(&v);
             if json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&c).map_err(|e| e.to_string())?
-                );
-                return Ok(());
-            }
-            println!("{:<22} {:>12} {:>8}", "FEATURE", "OCCURRENCES", "NOTES");
-            for (name, f) in &c.features {
-                println!("{:<22} {:>12} {:>8}", name, f.occurrences, f.notes);
-            }
-            let list = |title: &str, m: &std::collections::BTreeMap<String, u64>| {
-                if !m.is_empty() {
-                    let mut v: Vec<_> = m.iter().collect();
-                    v.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
-                    let s: Vec<_> = v.iter().take(15).map(|(k, n)| format!("{k} {n}")).collect();
-                    println!("\n{title}: {}", s.join(", "));
+                emit_json(serde_json::to_value(c).map_err(|e| e.to_string())?)?;
+            } else {
+                println!("{:<22} {:>12} {:>8}", "FEATURE", "OCCURRENCES", "NOTES");
+                for (name, f) in &c.features {
+                    println!("{:<22} {:>12} {:>8}", name, f.occurrences, f.notes);
                 }
-            };
-            list("Code languages", &c.code_languages);
-            list("Callout types", &c.callout_types);
-            list("Frontmatter keys", &c.frontmatter_keys);
-            list("Attachment types", &c.attachment_types);
-            if let Some((p, b)) = &c.largest_note {
-                println!("\nLargest note: {p} ({:.1} KB)", *b as f64 / 1e3);
-            }
-            if !c.notes_over_50k_words.is_empty() {
-                println!(
-                    "Notes over 50,000 words: {}",
-                    c.notes_over_50k_words.join(", ")
-                );
+                let list = |title: &str, m: &std::collections::BTreeMap<String, u64>| {
+                    if !m.is_empty() {
+                        let mut v: Vec<_> = m.iter().collect();
+                        v.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+                        let s: Vec<_> =
+                            v.iter().take(15).map(|(k, n)| format!("{k} {n}")).collect();
+                        println!("\n{title}: {}", s.join(", "));
+                    }
+                };
+                list("Code languages", &c.code_languages);
+                list("Callout types", &c.callout_types);
+                list("Frontmatter keys", &c.frontmatter_keys);
+                list("Attachment types", &c.attachment_types);
+                if let Some((p, b)) = &c.largest_note {
+                    println!("\nLargest note: {p} ({:.1} KB)", *b as f64 / 1e3);
+                }
+                if !c.notes_over_50k_words.is_empty() {
+                    println!(
+                        "Notes over 50,000 words: {}",
+                        c.notes_over_50k_words.join(", ")
+                    );
+                }
             }
         }
         Command::Index { command } => match command {
@@ -1051,23 +1301,25 @@ fn run(cli: Cli) -> Result<(), CliError> {
                 vault,
                 index,
                 settings_dir,
-            } => rebuild_index(&vault, &index, &settings_dir)?,
+            } => rebuild_index(&vault, &index, &settings_dir, json)?,
             IndexCommand::Status {
                 vault,
                 index,
                 settings_dir,
-            } => inspect_index(&vault, &index, &settings_dir)?,
+            } => inspect_index(&vault, &index, &settings_dir, json)?,
         },
         Command::Transfer { command } => {
             match command {
                 TransferCommand::Import {
                     source,
                     destination,
-                } => print_import_report(
+                } => report_import(
                     import_vault(&source, &destination).map_err(|error| error.to_string())?,
+                    json,
                 )?,
-                TransferCommand::Export { vault, destination } => print_import_report(
+                TransferCommand::Export { vault, destination } => report_import(
                     export_obsidian(&vault, &destination).map_err(|error| error.to_string())?,
+                    json,
                 )?,
                 TransferCommand::Backup {
                     vault,
@@ -1113,15 +1365,22 @@ fn run(cli: Cli) -> Result<(), CliError> {
                     .map_err(|error| error.to_string())?;
                     let mut files = report.files;
                     files.sort_by(|a, b| a.path.cmp(&b.path));
-                    println!("manifest\t{}", report.manifest_blake3);
-                    println!("files\t{}", files.len());
-                    for file in files {
-                        println!(
-                            "file\t{}\t{}\t{}",
-                            quote(&file.path)?,
-                            file.size,
-                            file.blake3
-                        );
+                    if json {
+                        emit_json(serde_json::json!({
+                            "manifest_blake3": report.manifest_blake3,
+                            "files": files,
+                        }))?;
+                    } else {
+                        println!("manifest\t{}", report.manifest_blake3);
+                        println!("files\t{}", files.len());
+                        for file in files {
+                            println!(
+                                "file\t{}\t{}\t{}",
+                                quote(&file.path)?,
+                                file.size,
+                                file.blake3
+                            );
+                        }
                     }
                 }
             }
@@ -1131,18 +1390,18 @@ fn run(cli: Cli) -> Result<(), CliError> {
                 vault,
                 index,
                 settings_dir,
-            } => checkpoint_catalog(&vault, &index, &settings_dir)?,
+            } => checkpoint_catalog(&vault, &index, &settings_dir, json)?,
             CatalogCommand::Conflicts { vault } => {
                 let vault = Vault::open(&vault).map_err(|error| error.to_string())?;
                 let catalog =
                     Catalog::open_read_only(vault.root()).map_err(|error| error.to_string())?;
-                print_catalog_conflicts(&catalog)?;
+                print_catalog_conflicts(&catalog, json)?;
             }
             CatalogCommand::Devices { vault } => {
                 let vault = Vault::open(&vault).map_err(|error| error.to_string())?;
                 let catalog =
                     Catalog::open_read_only(vault.root()).map_err(|error| error.to_string())?;
-                print_catalog_devices(&catalog)?;
+                print_catalog_devices(&catalog, json)?;
             }
         },
         Command::Doctor {
@@ -1151,7 +1410,17 @@ fn run(cli: Cli) -> Result<(), CliError> {
             settings_dir,
         } => {
             let vault = Vault::open(&vault).map_err(|error| error.to_string())?;
-            if print_doctor(&vault, &index, &settings_dir)? {
+            if json {
+                let (failed, output, _) = doctor_report(&vault, &index, &settings_dir)?;
+                if failed {
+                    return Err(CliError::WithOutput {
+                        message: "doctor found storage or file-read errors".into(),
+                        output,
+                        exit_code: 1,
+                    });
+                }
+                emit_json(output)?;
+            } else if print_doctor(&vault, &index, &settings_dir)? {
                 return Err("doctor found storage or file-read errors".into());
             }
         }
@@ -1159,30 +1428,68 @@ fn run(cli: Cli) -> Result<(), CliError> {
     Ok(())
 }
 
+fn exit_for_error(error: CliError, json: bool) -> ExitCode {
+    let (message, exit_code, output) = match error {
+        CliError::Failure(message) => (message, 1, None),
+        CliError::Conflict(message) => (message, 2, None),
+        CliError::WithOutput {
+            message,
+            output,
+            exit_code,
+        } => (message, exit_code, Some(output)),
+    };
+    if json {
+        let value = match output {
+            Some(serde_json::Value::Object(mut output)) => {
+                output.insert("exit_code".into(), exit_code.into());
+                serde_json::Value::Object(output)
+            }
+            Some(output) => serde_json::json!({
+                "output": output,
+                "exit_code": exit_code,
+            }),
+            None => serde_json::json!({
+                "error": message,
+                "exit_code": exit_code,
+            }),
+        };
+        let _ = emit_json(value);
+    } else {
+        eprintln!("error: {message}");
+    }
+    ExitCode::from(exit_code)
+}
+
 fn main() -> ExitCode {
+    let json_requested = std::env::args_os()
+        .skip(1)
+        .any(|argument| argument == std::ffi::OsStr::new("--json"));
     // Map bad arguments to invalid input (1); exit code 2 is reserved for conflicts.
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(error) => {
-            let _ = error.print();
             // `--help` and `--version` arrive as errors that print to stdout.
-            return if error.use_stderr() {
-                ExitCode::FAILURE
-            } else {
-                ExitCode::SUCCESS
-            };
+            if !error.use_stderr() {
+                let _ = error.print();
+                return ExitCode::SUCCESS;
+            }
+            if json_requested {
+                let value = serde_json::json!({
+                    "error": "invalid_arguments",
+                    "message": error.to_string(),
+                    "exit_code": 1,
+                });
+                let _ = emit_json(value);
+                return ExitCode::FAILURE;
+            }
+            let _ = error.print();
+            return ExitCode::FAILURE;
         }
     };
+    let json = cli.json;
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(CliError::Failure(e)) => {
-            eprintln!("error: {e}");
-            ExitCode::FAILURE
-        }
-        Err(CliError::Conflict(e)) => {
-            eprintln!("error: {e}");
-            ExitCode::from(2)
-        }
+        Err(error) => exit_for_error(error, json),
     }
 }
 
@@ -1218,6 +1525,27 @@ mod tests {
     }
 
     #[test]
+    fn patch_session_checks_for_a_draft_after_opening_the_session() {
+        let draft_exists = std::cell::Cell::new(false);
+        let result = open_patch_session(
+            "Alpha.md",
+            || Ok(draft_exists.get()),
+            || {
+                draft_exists.set(true);
+                Ok(())
+            },
+        );
+
+        match result {
+            Err(CliError::Failure(message)) => {
+                assert!(message.contains("note_has_unsaved_draft"));
+                assert!(message.contains("Alpha.md"));
+            }
+            _ => panic!("a draft created while opening the session must block the patch"),
+        }
+    }
+
+    #[test]
     fn doctor_reports_a_note_that_disappears_after_the_vault_scan() {
         let temp = TestDirectory::new();
         let vault_path = temp.0.join("vault");
@@ -1227,6 +1555,10 @@ mod tests {
         let vault = Vault::open(&vault_path).unwrap();
         std::fs::remove_file(vault_path.join("Alpha.md")).unwrap();
 
+        let (failed, report, _) =
+            doctor_report(&vault, &temp.0.join("index.sqlite"), &temp.0).unwrap();
+        assert!(failed);
+        assert_eq!(report["encodings"][0]["status"], "unavailable");
         assert!(print_doctor(&vault, &temp.0.join("index.sqlite"), &temp.0).unwrap());
     }
 

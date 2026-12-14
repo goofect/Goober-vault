@@ -22,6 +22,20 @@ use crate::markdown::render_markdown;
 use crate::vault::{DiagnosticKind, EntryKind, TreeEntry, Vault, mtime_ms};
 use crate::{Error, Result};
 
+#[cfg(test)]
+thread_local! {
+    static NOTE_WRITE_WINDOW_TEST_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn note_write_window_test_hook() {
+    NOTE_WRITE_WINDOW_TEST_HOOK.with(|hook| {
+        if let Some(hook) = hook.borrow_mut().take() {
+            hook();
+        }
+    });
+}
+
 const HYDRATION_WORKERS: usize = 4;
 const HYDRATION_QUEUE: usize = 32;
 /// The most indexer threads that may wait on content reads at once: half the queue, so
@@ -122,16 +136,16 @@ fn hydration_sender() -> &'static SyncSender<HydrationJob> {
     })
 }
 
-pub(crate) fn read_hydrated_file(path: &Path) -> std::result::Result<NoteFile, HydrationFailure> {
-    read_hydrated_file_in_root(path, None, None)
-}
-
 fn read_hydrated_file_with_max_size(
     path: &Path,
     root: &Path,
     max_size: Option<u64>,
 ) -> std::result::Result<NoteFile, HydrationFailure> {
     read_hydrated_file_in_root(path, Some(root), max_size)
+}
+
+pub(crate) fn read_hydrated_file(path: &Path) -> std::result::Result<NoteFile, HydrationFailure> {
+    read_hydrated_file_in_root(path, None, None)
 }
 
 fn read_hydrated_file_in_root(
@@ -159,8 +173,12 @@ fn read_hydrated_file_in_root(
     wait_for_hydration_result(receiver, HYDRATION_TIMEOUT)
 }
 
-fn read_file_bounded(path: &Path) -> io::Result<NoteFile> {
-    read_hydrated_file(path).map_err(|failure| match failure {
+fn read_file_bounded_in_root(path: &Path, root: Option<&Path>) -> io::Result<NoteFile> {
+    let result = match root {
+        Some(root) => read_hydrated_file_in_root(path, Some(root), None),
+        None => read_hydrated_file(path),
+    };
+    result.map_err(|failure| match failure {
         HydrationFailure::QueueFull => io::Error::new(
             io::ErrorKind::WouldBlock,
             "the bounded content-read queue is full",
@@ -568,8 +586,31 @@ fn revision_file(path: &Path, root: Option<&Path>) -> io::Result<Revision> {
 
 /// Writes through a hidden temporary file in the same folder, then renames it over the
 /// note, so a crash leaves either the old file or the new one, never half of each.
+fn same_open_file(path: &Path, locked: &File, root: Option<&Path>) -> io::Result<bool> {
+    let path_file = open_regular_file(path, root)?;
+    crate::lock::same_file(&path_file, locked)
+}
+
 pub(crate) fn write_atomic(
     path: &Path,
+    bytes: &[u8],
+    expected_hash: &str,
+) -> io::Result<Option<Revision>> {
+    write_atomic_with_root(path, None, bytes, expected_hash)
+}
+
+pub(crate) fn write_atomic_in_root(
+    path: &Path,
+    root: &Path,
+    bytes: &[u8],
+    expected_hash: &str,
+) -> io::Result<Option<Revision>> {
+    write_atomic_with_root(path, Some(root), bytes, expected_hash)
+}
+
+fn write_atomic_with_root(
+    path: &Path,
+    root: Option<&Path>,
     bytes: &[u8],
     expected_hash: &str,
 ) -> io::Result<Option<Revision>> {
@@ -586,17 +627,51 @@ pub(crate) fn write_atomic(
         .unwrap_or(0);
     let tmp = dir.join(format!(".{name}.{}.{nanos}.tmp", std::process::id()));
     let result = (|| -> io::Result<Option<Revision>> {
+        let note_file = match OpenOptions::new().read(true).write(true).open(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => File::open(path)?,
+            Err(error) => return Err(error),
+        };
+        let locked_file = match crate::lock::try_lock(note_file) {
+            Ok(file) => Some(file),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Ok(Some(read_file_bounded_in_root(path, root)?.revision));
+            }
+            Err(std::fs::TryLockError::Error(error))
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::Unsupported | io::ErrorKind::PermissionDenied
+                ) =>
+            {
+                None
+            }
+            Err(std::fs::TryLockError::Error(error)) => return Err(error),
+        };
+        if let Some(locked_file) = &locked_file
+            && !same_open_file(path, locked_file.file(), root)?
+        {
+            return Ok(Some(read_file_bounded_in_root(path, root)?.revision));
+        }
+        let lock_supported = locked_file.is_some();
+        let current = read_file_bounded_in_root(path, root)?;
+        if current.revision.hash != expected_hash {
+            return Ok(Some(current.revision));
+        }
         let mut f = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
         f.write_all(bytes)?;
         if let Ok(old) = fs::metadata(path) {
             fs::set_permissions(&tmp, old.permissions())?;
         }
         f.sync_all()?;
+        #[cfg(test)]
+        note_write_window_test_hook();
         // Recheck after preparing the temporary file, as close to replacement as possible.
-        // There is no portable filesystem compare-and-swap, so external writers must still
-        // coordinate for protection against a change in the final check/rename interval.
-        let current = read_file_bounded(path)?;
-        if current.revision.hash != expected_hash {
+        // Revision checks still cover folders that cannot lock note files.
+        let current = read_file_bounded_in_root(path, root)?;
+        if current.revision.hash != expected_hash
+            || (lock_supported
+                && !same_open_file(path, locked_file.as_ref().unwrap().file(), root)?)
+        {
             return Ok(Some(current.revision));
         }
         crate::write_token::issue_bytes(path, bytes);
@@ -789,7 +864,7 @@ impl Vault {
                 revision: disk.revision,
             });
         }
-        match write_atomic(&path, text.as_bytes(), &base.hash) {
+        match write_atomic_in_root(&path, self.root(), text.as_bytes(), &base.hash) {
             Ok(Some(disk)) => return Ok(SaveOutcome::Conflict { disk }),
             Ok(None) => {}
             Err(source)
@@ -821,6 +896,160 @@ mod tests {
     use super::*;
     use crate::vault::tests::sample;
 
+    #[test]
+    fn d151_save_conflicts_when_another_writer_holds_the_note_file_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vault");
+        fs::create_dir(&root).unwrap();
+        let path = root.join("entry.md");
+        let source = "entry\n";
+        fs::write(&path, source).unwrap();
+        let vault = Vault::open(&root).unwrap();
+        let base = Revision::of(source.as_bytes(), None);
+        let held = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        let _held = crate::lock::lock(held).unwrap();
+
+        let result = vault.save_note("entry.md", "changed\n", &base).unwrap();
+
+        assert!(matches!(
+            result,
+            SaveOutcome::Conflict { ref disk } if disk.hash == base.hash
+        ));
+        assert_eq!(fs::read_to_string(&path).unwrap(), source);
+    }
+
+    #[test]
+    fn d151_note_file_remains_readable_and_writable_while_locked() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("entry.md");
+        let source = "entry\n";
+        fs::write(&path, source).unwrap();
+        let held = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        let held = crate::lock::lock(held).unwrap();
+
+        assert_eq!(fs::read(&path).unwrap(), source.as_bytes());
+        let mut writer = OpenOptions::new().write(true).open(&path).unwrap();
+        writer.write_all(source.as_bytes()).unwrap();
+        drop(writer);
+        drop(held);
+    }
+
+    #[test]
+    fn d151_save_refuses_to_replace_a_path_that_no_longer_names_the_locked_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vault");
+        fs::create_dir(&root).unwrap();
+        let path = root.join("entry.md");
+        let previous = root.join("entry.previous.md");
+        let source = "entry\n";
+        fs::write(&path, source).unwrap();
+        let vault = Vault::open(&root).unwrap();
+        let base = Revision::of(source.as_bytes(), None);
+        let hook_path = path.clone();
+        let hook_previous = previous.clone();
+        let hook_source = source.to_string();
+        NOTE_WRITE_WINDOW_TEST_HOOK.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move || {
+                fs::rename(&hook_path, &hook_previous).unwrap();
+                fs::write(&hook_path, &hook_source).unwrap();
+            }));
+        });
+
+        let result = vault.save_note("entry.md", "changed\n", &base).unwrap();
+
+        assert!(matches!(result, SaveOutcome::Conflict { ref disk } if disk.hash == base.hash));
+        assert_eq!(fs::read_to_string(&path).unwrap(), source);
+        assert_eq!(fs::read_to_string(previous).unwrap(), source);
+    }
+
+    #[test]
+    fn d151_save_refuses_to_replace_a_note_that_becomes_a_symlink_to_the_locked_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vault");
+        fs::create_dir(&root).unwrap();
+        let path = root.join("entry.md");
+        let previous = root.join("entry.previous.md");
+        let probe = root.join("probe.md");
+        let source = "entry\n";
+        fs::write(&path, source).unwrap();
+        if !symlink_succeeded_or_is_unavailable(create_test_file_symlink(&path, &probe)) {
+            return;
+        }
+        fs::remove_file(probe).unwrap();
+        let vault = Vault::open(&root).unwrap();
+        let base = Revision::of(source.as_bytes(), None);
+        let hook_path = path.clone();
+        let hook_previous = previous.clone();
+        NOTE_WRITE_WINDOW_TEST_HOOK.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move || {
+                fs::rename(&hook_path, &hook_previous).unwrap();
+                create_test_file_symlink(&hook_previous, &hook_path).unwrap();
+            }));
+        });
+
+        let result = vault.save_note("entry.md", "changed\n", &base);
+
+        assert!(result.is_err(), "a symbolic-link path must be refused");
+        assert!(
+            fs::symlink_metadata(&path)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(fs::read_to_string(previous).unwrap(), source);
+    }
+
+    #[test]
+    fn save_refuses_to_replace_a_note_beneath_a_parent_replaced_with_a_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vault");
+        let parent = root.join("group");
+        let outside = dir.path().join("outside");
+        let probe = root.join("probe");
+        let probe_target = dir.path().join("probe-target");
+        fs::create_dir_all(&parent).unwrap();
+        let path = parent.join("entry.md");
+        let source = "entry\n";
+        fs::write(&path, source).unwrap();
+        fs::create_dir(&probe_target).unwrap();
+        if !symlink_succeeded_or_is_unavailable(create_test_dir_symlink(&probe_target, &probe)) {
+            return;
+        }
+        remove_test_dir_symlink(&probe).unwrap();
+        let vault = Vault::open(&root).unwrap();
+        let base = Revision::of(source.as_bytes(), None);
+        let hook_parent = parent.clone();
+        let hook_outside = outside.clone();
+        NOTE_WRITE_WINDOW_TEST_HOOK.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move || {
+                fs::rename(&hook_parent, &hook_outside).unwrap();
+                create_test_dir_symlink(&hook_outside, &hook_parent).unwrap();
+            }));
+        });
+
+        let result = vault.save_note("group/entry.md", "changed\n", &base);
+
+        assert!(result.is_err(), "a parent symbolic link must be refused");
+        assert!(
+            fs::symlink_metadata(&parent)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(
+            fs::read_to_string(outside.join("entry.md")).unwrap(),
+            source
+        );
+    }
+
     #[cfg(unix)]
     fn create_test_file_symlink(target: &Path, link: &Path) -> io::Result<()> {
         std::os::unix::fs::symlink(target, link)
@@ -836,9 +1065,19 @@ mod tests {
         std::os::unix::fs::symlink(target, link)
     }
 
+    #[cfg(unix)]
+    fn remove_test_dir_symlink(path: &Path) -> io::Result<()> {
+        fs::remove_file(path)
+    }
+
     #[cfg(windows)]
     fn create_test_dir_symlink(target: &Path, link: &Path) -> io::Result<()> {
         std::os::windows::fs::symlink_dir(target, link)
+    }
+
+    #[cfg(windows)]
+    fn remove_test_dir_symlink(path: &Path) -> io::Result<()> {
+        fs::remove_dir(path)
     }
 
     fn symlink_succeeded_or_is_unavailable(result: io::Result<()>) -> bool {

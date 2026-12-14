@@ -24,43 +24,80 @@ const CHECKPOINT_BYTES: u64 = 16 * 1024 * 1024;
 /// Prefix of IDs that were derived from a fingerprint and not yet minted.
 pub const PROVISIONAL_PREFIX: &str = "provisional:";
 const CATALOG_DIR: &str = ".notes-app/catalog";
-static CATALOG_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+static CATALOG_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<CatalogLocalLock>>>> = OnceLock::new();
 
-#[derive(Debug, Clone)]
+struct CatalogLocalLock {
+    gate: Mutex<()>,
+    file: Mutex<Option<crate::lock::LockedFile>>,
+}
+
+#[derive(Clone)]
 struct CatalogOperationLock {
     state_path: Option<PathBuf>,
-    local: Arc<Mutex<()>>,
+    local: Arc<CatalogLocalLock>,
+    #[cfg(test)]
+    blocked_test_event: Arc<Mutex<Option<std::sync::mpsc::Sender<CatalogOperationTestEvent>>>>,
+}
+
+#[cfg(test)]
+enum CatalogOperationTestEvent {
+    LockBlocked,
+    Finished(std::result::Result<(), String>),
 }
 
 struct CatalogOperationGuard<'a> {
+    local: &'a CatalogLocalLock,
     _local: MutexGuard<'a, ()>,
-    _file: Option<fs::File>,
+}
+
+impl Drop for CatalogOperationGuard<'_> {
+    fn drop(&mut self) {
+        drop(self.local.file.lock().unwrap().take());
+    }
 }
 
 impl CatalogOperationLock {
     fn lock(&self) -> Result<CatalogOperationGuard<'_>> {
-        let local = self.local.lock().unwrap();
-        let file = if let Some(state_path) = &self.state_path {
+        let local = self.local.gate.lock().unwrap();
+        if let Some(state_path) = &self.state_path {
             let parent = state_path.parent().unwrap_or_else(|| Path::new("."));
             fs::create_dir_all(parent).map_err(|error| io_error(parent, error))?;
-            let mut lock_name = state_path.file_name().unwrap_or_default().to_os_string();
-            lock_name.push(".lock");
-            let path = parent.join(lock_name);
-            let file = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create(true)
-                .truncate(false)
-                .open(&path)
-                .map_err(|error| io_error(&path, error))?;
-            file.lock().map_err(|error| io_error(&path, error))?;
-            Some(file)
-        } else {
-            None
-        };
+            let file = loop {
+                ensure_device_state(state_path).map_err(|error| io_error(state_path, error))?;
+                let file = match OpenOptions::new().read(true).write(true).open(state_path) {
+                    Ok(file) => file,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                    Err(error) => return Err(io_error(state_path, error)),
+                };
+                let file = match crate::lock::try_lock(file) {
+                    Ok(file) => file,
+                    Err(std::fs::TryLockError::WouldBlock) => {
+                        #[cfg(test)]
+                        if let Some(event) = self.blocked_test_event.lock().unwrap().as_ref() {
+                            let _ = event.send(CatalogOperationTestEvent::LockBlocked);
+                        }
+                        let file = OpenOptions::new()
+                            .read(true)
+                            .write(true)
+                            .open(state_path)
+                            .map_err(|error| io_error(state_path, error))?;
+                        crate::lock::lock(file).map_err(|error| io_error(state_path, error))?
+                    }
+                    Err(std::fs::TryLockError::Error(error)) => {
+                        return Err(io_error(state_path, error));
+                    }
+                };
+                if counter_path_matches(state_path, file.file())
+                    .map_err(|error| io_error(state_path, error))?
+                {
+                    break file;
+                }
+            };
+            *self.local.file.lock().unwrap() = Some(file);
+        }
         Ok(CatalogOperationGuard {
+            local: &self.local,
             _local: local,
-            _file: file,
         })
     }
 }
@@ -77,11 +114,18 @@ fn operation_lock(state_path: &Path) -> CatalogOperationLock {
         .lock()
         .unwrap()
         .entry(key)
-        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .or_insert_with(|| {
+            Arc::new(CatalogLocalLock {
+                gate: Mutex::new(()),
+                file: Mutex::new(None),
+            })
+        })
         .clone();
     CatalogOperationLock {
         state_path: Some(state_path.to_path_buf()),
         local,
+        #[cfg(test)]
+        blocked_test_event: Arc::new(Mutex::new(None)),
     }
 }
 
@@ -359,38 +403,31 @@ fn identity_candidates_from_events(events: &[CatalogEvent]) -> HashMap<String, B
                     }
                 }
             }
-            "identity.transition" => {
-                if let Some(transitions) =
-                    event.payload.get("transitions").and_then(Value::as_array)
-                {
-                    for transition in transitions {
-                        if let (Some(from), Some(to), Some(id)) = (
-                            transition.get("from"),
-                            transition.get("to"),
-                            transition.get("block_id").and_then(Value::as_str),
-                        ) {
-                            remove_identity_candidate(&mut identities, &from.to_string(), id);
-                            identities
-                                .entry(to.to_string())
-                                .or_default()
-                                .insert(id.to_string());
-                        }
-                    }
-                } else if let Some(to) = event.payload.get("to") {
-                    if let Some(from) = event.payload.get("from") {
-                        remove_identity_candidate(
-                            &mut identities,
-                            &from.to_string(),
-                            &event.entity,
-                        );
-                    }
+            _ => {}
+        }
+    }
+    let (transitions, _) = identity_transitions_in_causal_order(events);
+    for event in transitions {
+        if let Some(items) = event.payload.get("transitions").and_then(Value::as_array) {
+            for transition in items {
+                if let (Some(_from), Some(to), Some(id)) = (
+                    transition.get("from"),
+                    transition.get("to"),
+                    transition.get("block_id").and_then(Value::as_str),
+                ) {
+                    remove_identity_id(&mut identities, id);
                     identities
                         .entry(to.to_string())
                         .or_default()
-                        .insert(event.entity.clone());
+                        .insert(id.to_string());
                 }
             }
-            _ => {}
+        } else if let Some(to) = event.payload.get("to") {
+            remove_identity_id(&mut identities, &event.entity);
+            identities
+                .entry(to.to_string())
+                .or_default()
+                .insert(event.entity.clone());
         }
     }
     let aliases = alias_map_from_events(events);
@@ -404,6 +441,179 @@ fn identity_candidates_from_events(events: &[CatalogEvent]) -> HashMap<String, B
             (fingerprint, canonical)
         })
         .collect()
+}
+
+fn identity_transition_clock(event: &CatalogEvent) -> Option<BTreeMap<String, u64>> {
+    let values = event.payload.get("vector_clock")?.as_object()?;
+    values
+        .iter()
+        .map(|(device, sequence)| Some((device.clone(), sequence.as_u64()?)))
+        .collect()
+}
+
+fn cyclic_transition_indices(outgoing: &[BTreeSet<usize>]) -> BTreeSet<usize> {
+    #[allow(clippy::too_many_arguments)]
+    fn visit(
+        node: usize,
+        outgoing: &[BTreeSet<usize>],
+        next_index: &mut usize,
+        indices: &mut [Option<usize>],
+        lowlinks: &mut [usize],
+        stack: &mut Vec<usize>,
+        on_stack: &mut [bool],
+        cyclic: &mut BTreeSet<usize>,
+    ) {
+        let index = *next_index;
+        *next_index += 1;
+        indices[node] = Some(index);
+        lowlinks[node] = index;
+        stack.push(node);
+        on_stack[node] = true;
+        for next in &outgoing[node] {
+            if indices[*next].is_none() {
+                visit(
+                    *next, outgoing, next_index, indices, lowlinks, stack, on_stack, cyclic,
+                );
+                lowlinks[node] = lowlinks[node].min(lowlinks[*next]);
+            } else if on_stack[*next] {
+                lowlinks[node] = lowlinks[node].min(indices[*next].unwrap());
+            }
+        }
+        if lowlinks[node] == index {
+            let mut component = Vec::new();
+            while let Some(member) = stack.pop() {
+                on_stack[member] = false;
+                component.push(member);
+                if member == node {
+                    break;
+                }
+            }
+            if component.len() > 1 || outgoing[node].contains(&node) {
+                cyclic.extend(component);
+            }
+        }
+    }
+
+    let mut next_index = 0;
+    let mut indices = vec![None; outgoing.len()];
+    let mut lowlinks = vec![0; outgoing.len()];
+    let mut stack = Vec::new();
+    let mut on_stack = vec![false; outgoing.len()];
+    let mut cyclic = BTreeSet::new();
+    for node in 0..outgoing.len() {
+        if indices[node].is_none() {
+            visit(
+                node,
+                outgoing,
+                &mut next_index,
+                &mut indices,
+                &mut lowlinks,
+                &mut stack,
+                &mut on_stack,
+                &mut cyclic,
+            );
+        }
+    }
+    cyclic
+}
+
+/// Vector-clock order is a partial order; device and sequence make concurrent events stable.
+fn identity_transitions_in_causal_order(
+    events: &[CatalogEvent],
+) -> (Vec<CatalogEvent>, Vec<String>) {
+    let transitions = events
+        .iter()
+        .filter(|event| event.kind == "identity.transition")
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut outgoing = vec![BTreeSet::<usize>::new(); transitions.len()];
+    let mut indegree = vec![0usize; transitions.len()];
+    let mut add_edge = |from: usize, to: usize| {
+        if outgoing[from].insert(to) {
+            indegree[to] += 1;
+        }
+    };
+    let clocks = transitions
+        .iter()
+        .map(identity_transition_clock)
+        .collect::<Vec<_>>();
+    for left in 0..transitions.len() {
+        for right in (left + 1)..transitions.len() {
+            let a = &transitions[left];
+            let b = &transitions[right];
+            if a.device_id == b.device_id && a.sequence != b.sequence {
+                if a.sequence < b.sequence {
+                    add_edge(left, right);
+                } else {
+                    add_edge(right, left);
+                }
+            }
+            if let (Some(a_clock), Some(b_clock)) = (&clocks[left], &clocks[right]) {
+                let a_before_b =
+                    clock_dominates(b_clock, a_clock) && !clock_dominates(a_clock, b_clock);
+                let b_before_a =
+                    clock_dominates(a_clock, b_clock) && !clock_dominates(b_clock, a_clock);
+                if a_before_b {
+                    add_edge(left, right);
+                } else if b_before_a {
+                    add_edge(right, left);
+                }
+            }
+        }
+    }
+    drop(add_edge);
+
+    let cyclic = cyclic_transition_indices(&outgoing);
+    let mut remaining_indegree = vec![0usize; transitions.len()];
+    for (from, destinations) in outgoing.iter().enumerate() {
+        if cyclic.contains(&from) {
+            continue;
+        }
+        for destination in destinations {
+            if !cyclic.contains(destination) {
+                remaining_indegree[*destination] += 1;
+            }
+        }
+    }
+    let mut ready = BTreeSet::new();
+    for (index, event) in transitions.iter().enumerate() {
+        if !cyclic.contains(&index) && remaining_indegree[index] == 0 {
+            ready.insert((event.device_id.clone(), event.sequence, index));
+        }
+    }
+    let mut ordered = Vec::with_capacity(transitions.len());
+    while let Some((_, _, index)) = ready.pop_first() {
+        ordered.push(transitions[index].clone());
+        for next in &outgoing[index] {
+            if cyclic.contains(next) {
+                continue;
+            }
+            remaining_indegree[*next] -= 1;
+            if remaining_indegree[*next] == 0 {
+                let event = &transitions[*next];
+                ready.insert((event.device_id.clone(), event.sequence, *next));
+            }
+        }
+    }
+    let mut diagnostics = Vec::new();
+    if !cyclic.is_empty() {
+        let devices = cyclic
+            .iter()
+            .map(|index| transitions[*index].device_id.clone())
+            .collect::<BTreeSet<_>>();
+        diagnostics.push(format!(
+            "identity.transition causal clock cycle among devices {}; transitions in the cycle were ignored.",
+            devices.into_iter().collect::<Vec<_>>().join(", ")
+        ));
+    }
+    (ordered, diagnostics)
+}
+
+fn remove_identity_id(identities: &mut HashMap<String, BTreeSet<String>>, block_id: &str) {
+    identities.retain(|_, candidates| {
+        candidates.remove(block_id);
+        !candidates.is_empty()
+    });
 }
 
 fn alias_map_from_events(events: &[CatalogEvent]) -> HashMap<String, String> {
@@ -533,19 +743,6 @@ fn canonical_alias(aliases: &HashMap<String, String>, id: &str) -> String {
         current = next.clone();
     }
     current
-}
-
-fn remove_identity_candidate(
-    identities: &mut HashMap<String, BTreeSet<String>>,
-    fingerprint: &str,
-    block_id: &str,
-) {
-    if let Some(candidates) = identities.get_mut(fingerprint) {
-        candidates.remove(block_id);
-        if candidates.is_empty() {
-            identities.remove(fingerprint);
-        }
-    }
 }
 
 fn identity_map_from_events(events: &[CatalogEvent]) -> HashMap<String, String> {
@@ -695,6 +892,129 @@ fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     result
 }
 
+/// Creates a complete initial device state without exposing a partial file.
+fn ensure_device_state(path: &Path) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::other("device state path has no parent directory"))?;
+    fs::create_dir_all(parent)?;
+    match fs::metadata(path) {
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+
+    let state = DeviceState {
+        device_id: uuid::Uuid::new_v4().to_string(),
+        last_sequence: 0,
+        local_counter: 0,
+    };
+    let bytes = serde_json::to_vec(&state).map_err(io::Error::other)?;
+    let tmp = parent.join(format!(
+        ".{}.{}.tmp",
+        path.file_name().unwrap_or_default().to_string_lossy(),
+        uuid::Uuid::new_v4()
+    ));
+    let result = (|| {
+        let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        match fs::hard_link(&tmp, path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(()),
+            Err(error) => return Err(error),
+        }
+        #[cfg(unix)]
+        fs::File::open(parent)?.sync_all()?;
+        Ok(())
+    })();
+    let _ = fs::remove_file(&tmp);
+    result
+}
+
+fn counter_path_matches(path: &Path, locked: &fs::File) -> io::Result<bool> {
+    let path_file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    crate::lock::same_file(&path_file, locked)
+}
+
+fn acquire_counter_lock(path: &Path) -> io::Result<crate::lock::LockedFile> {
+    loop {
+        ensure_device_state(path)?;
+        let file = OpenOptions::new().read(true).write(true).open(path)?;
+        let locked = crate::lock::lock(file)?;
+        if counter_path_matches(path, locked.file())? {
+            return Ok(locked);
+        }
+    }
+}
+
+/// Replaces device state atomically and keeps the replacement counter lock through the
+/// rest of the catalog operation.
+fn write_device_state(
+    path: &Path,
+    bytes: &[u8],
+    operation: &CatalogOperationLock,
+) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::other("device state path has no parent directory"))?;
+    let mut current_lock = operation.local.file.lock().unwrap();
+    let Some(locked_file) = current_lock.as_ref() else {
+        return Err(io::Error::other(
+            "device state writes require the counter lock",
+        ));
+    };
+    if !counter_path_matches(path, locked_file.file())? {
+        *current_lock = Some(acquire_counter_lock(path)?);
+    }
+
+    loop {
+        let tmp = parent.join(format!(
+            ".{}.{}.tmp",
+            path.file_name().unwrap_or_default().to_string_lossy(),
+            uuid::Uuid::new_v4()
+        ));
+        let result = (|| {
+            let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+            match fs::metadata(path) {
+                Ok(old) => fs::set_permissions(&tmp, old.permissions())?,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            let replacement_lock = crate::lock::lock(file)?;
+            let locked_file = current_lock
+                .as_ref()
+                .ok_or_else(|| io::Error::other("device state counter lock was lost"))?;
+            if !counter_path_matches(path, locked_file.file())? {
+                return Ok(Some(replacement_lock));
+            }
+            fs::rename(&tmp, path)?;
+            *current_lock = Some(replacement_lock);
+            #[cfg(unix)]
+            fs::File::open(parent)?.sync_all()?;
+            Ok(None)
+        })();
+        match result {
+            Ok(None) => return Ok(()),
+            Ok(Some(replacement_lock)) => {
+                drop(replacement_lock);
+                let _ = fs::remove_file(&tmp);
+                *current_lock = Some(acquire_counter_lock(path)?);
+            }
+            Err(error) => {
+                let _ = fs::remove_file(&tmp);
+                return Err(error);
+            }
+        }
+    }
+}
+
 fn checkpoint_hash(vector_clock: &BTreeMap<String, u64>) -> Result<String> {
     let bytes = serde_json::to_vec(vector_clock).map_err(|e| Error::Catalog(e.to_string()))?;
     Ok(blake3::hash(&bytes).to_hex().to_string())
@@ -793,16 +1113,23 @@ fn compact_checkpoint_state(events: &[CatalogEvent]) -> Result<Vec<CatalogEvent>
     }
     state.extend(heads.into_values());
 
-    // These event kinds already represent compact current state or small immutable graphs.
-    // Keeping them preserves device acknowledgements, schema ancestry and future event kinds.
+    let (ordered_transitions, _) = identity_transitions_in_causal_order(events);
+    let applied_transitions = ordered_transitions
+        .iter()
+        .map(|event| (event.device_id.as_str(), event.sequence))
+        .collect::<BTreeSet<_>>();
+    // Keep clock cycles so later opens can report them instead of losing the diagnostic.
     state.extend(
         events
             .iter()
             .filter(|event| {
+                if event.kind == "identity.transition" {
+                    return !applied_transitions
+                        .contains(&(event.device_id.as_str(), event.sequence));
+                }
                 !matches!(
                     event.kind.as_str(),
                     "identity.mint"
-                        | "identity.transition"
                         | "checkpoint.identities"
                         | "property.set"
                         | "property.resolve"
@@ -999,22 +1326,50 @@ fn read_catalog_from(root: &Path, use_fallbacks: bool) -> Result<(CatalogRead, b
         .iter()
         .filter_map(|hash| checkpoints.get(hash))
         .collect::<Vec<_>>();
-    let mut vector_clock = BTreeMap::<String, u64>::new();
-    let mut lamport = 0u64;
+    // Incomparable snapshots can disagree about a block's location. D139 keeps their
+    // covered event files until a dominating checkpoint exists, so replay from their latest
+    // shared checkpoint, or from the event log when the branches have no shared checkpoint.
+    let checkpoint_merge = maximal.len() > 1;
+    let replay_base = if checkpoint_merge {
+        let common = checkpoints
+            .values()
+            .filter(|candidate| {
+                maximal
+                    .iter()
+                    .all(|latest| clock_dominates(&latest.vector_clock, &candidate.vector_clock))
+            })
+            .collect::<Vec<_>>();
+        common
+            .iter()
+            .find(|candidate| {
+                !common.iter().any(|other| {
+                    candidate.vector_clock != other.vector_clock
+                        && clock_dominates(&other.vector_clock, &candidate.vector_clock)
+                })
+            })
+            .copied()
+    } else {
+        None
+    };
+    let mut checkpoint_vector_clock = BTreeMap::<String, u64>::new();
     let mut base_state = Vec::new();
-    for checkpoint in maximal {
-        lamport = lamport.max(checkpoint.lamport);
+    let mut checkpoint_lamport = 0u64;
+    for checkpoint in &maximal {
+        checkpoint_lamport = checkpoint_lamport.max(checkpoint.lamport);
         for (device, sequence) in &checkpoint.vector_clock {
-            vector_clock
+            checkpoint_vector_clock
                 .entry(device.clone())
                 .and_modify(|current| *current = (*current).max(*sequence))
                 .or_insert(*sequence);
         }
         base_state.extend(checkpoint.state.iter().cloned());
     }
+    let lamport = checkpoint_lamport;
+    let mut vector_clock = checkpoint_vector_clock.clone();
     let mut events = compact_checkpoint_state(&base_state)?;
     let mut tail_events = Vec::new();
     let mut tail_stats = HashMap::<String, (u64, u64)>::new();
+    let identity_history_files = checkpoint_merge.then(|| sequence_files_by_device.clone());
     for (device_id, sequence_files) in sequence_files_by_device {
         let base = vector_clock.get(&device_id).copied().unwrap_or_default();
         let mut expected = base.saturating_add(1);
@@ -1134,6 +1489,69 @@ fn read_catalog_from(root: &Path, use_fallbacks: bool) -> Result<(CatalogRead, b
             }
         }
     }
+    if checkpoint_merge {
+        let mut identity_history = Vec::new();
+        if let Some(base) = replay_base {
+            identity_history.extend(
+                base.state
+                    .iter()
+                    .filter(|event| is_identity_replay_event(event))
+                    .cloned(),
+            );
+        }
+        for checkpoint in &maximal {
+            identity_history.extend(
+                checkpoint
+                    .state
+                    .iter()
+                    .filter(|event| {
+                        event.kind != "checkpoint.identities" && is_identity_replay_event(event)
+                    })
+                    .cloned(),
+            );
+        }
+        let replay_base_clock = replay_base
+            .map(|checkpoint| checkpoint.vector_clock.clone())
+            .unwrap_or_default();
+        let mut replay_through_clock = checkpoint_vector_clock.clone();
+        for (device, cutoff) in &retirements {
+            if let Some(covered) = replay_through_clock.get_mut(device) {
+                *covered = (*covered).min(*cutoff);
+            }
+        }
+        let (replayed, replay_incomplete, replay_diagnostics) = replay_identity_events_from_files(
+            identity_history_files
+                .as_ref()
+                .expect("merge history files"),
+            &replay_base_clock,
+            &replay_through_clock,
+        )?;
+        identity_history.extend(replayed);
+        identity_history.extend(
+            tail_events
+                .iter()
+                .filter(|event| is_identity_replay_event(event))
+                .cloned(),
+        );
+        incomplete.extend(replay_incomplete);
+        diagnostics.extend(replay_diagnostics);
+        let mut seen = BTreeSet::new();
+        identity_history.retain(|event| {
+            let id = if event.sequence == 0 {
+                format!("{}:{}:{}", event.device_id, event.kind, event.entity)
+            } else {
+                format!("{}:{}", event.device_id, event.sequence)
+            };
+            seen.insert(id)
+        });
+        events.retain(|event| {
+            !matches!(
+                event.kind.as_str(),
+                "checkpoint.identities" | "identity.mint" | "identity.transition"
+            )
+        });
+        events.extend(identity_history);
+    }
     for (device, covered) in &rejected_checkpoint_coverage {
         let loaded = vector_clock.get(device).copied().unwrap_or_default();
         if loaded < *covered && !incomplete.contains(device) {
@@ -1173,6 +1591,8 @@ fn read_catalog_from(root: &Path, use_fallbacks: bool) -> Result<(CatalogRead, b
         events.retain(|event| !after_retirement(event));
         tail_events.retain(|event| !after_retirement(event));
     }
+    let (_, identity_diagnostics) = identity_transitions_in_causal_order(&events);
+    diagnostics.extend(identity_diagnostics);
     // The clock and Lamport time count only applied events, so that no checkpoint made
     // here covers, and lets pruning delete, what a retired device never published.
     for (device, cutoff) in &retirements {
@@ -1220,6 +1640,125 @@ fn parse_hashed_catalog_event(line: &[u8]) -> Option<CatalogEvent> {
         return None;
     }
     serde_json::from_value(value).ok()
+}
+
+fn is_identity_replay_event(event: &CatalogEvent) -> bool {
+    matches!(
+        event.kind.as_str(),
+        "identity.mint" | "identity.transition" | "checkpoint.identities" | "alias.add"
+    ) || (event.kind == "device.register" && event.payload.get("identity_reconciliation").is_some())
+}
+
+fn replay_identity_events_from_files(
+    files: &BTreeMap<String, BTreeMap<u64, Vec<PathBuf>>>,
+    after: &BTreeMap<String, u64>,
+    through: &BTreeMap<String, u64>,
+) -> Result<(Vec<CatalogEvent>, BTreeSet<String>, Vec<String>)> {
+    let mut events = Vec::new();
+    let mut incomplete = BTreeSet::new();
+    let mut diagnostics = Vec::new();
+    for (device, covered) in through {
+        let after = after.get(device).copied().unwrap_or_default();
+        if *covered <= after {
+            continue;
+        }
+        let Some(sequence_files) = files.get(device) else {
+            incomplete.insert(device.clone());
+            diagnostics.push(format!(
+                "Cannot replay incomparable checkpoint history for {device} through sequence {covered}: loaded only through {after}."
+            ));
+            continue;
+        };
+        let mut expected = after.saturating_add(1);
+        let mut stopped = false;
+        for (first_sequence, paths) in sequence_files {
+            if stopped || first_sequence > covered {
+                break;
+            }
+            let mut paths = paths.clone();
+            paths.sort();
+            for path in paths {
+                if stopped {
+                    break;
+                }
+                let is_segment = path
+                    .extension()
+                    .is_some_and(|extension| extension == "ndjson");
+                if !is_segment {
+                    if first_sequence <= &after {
+                        continue;
+                    }
+                    if first_sequence != &expected {
+                        stopped = true;
+                        break;
+                    }
+                    let bytes = fs::read(&path).map_err(|error| io_error(&path, error))?;
+                    let event: CatalogEvent = match serde_json::from_slice(&bytes) {
+                        Ok(event) => event,
+                        Err(_) => {
+                            stopped = true;
+                            break;
+                        }
+                    };
+                    if event.format_version != FORMAT_VERSION
+                        || event.device_id != *device
+                        || event.sequence != *first_sequence
+                    {
+                        stopped = true;
+                        break;
+                    }
+                    if is_identity_replay_event(&event) {
+                        events.push(event);
+                    }
+                    expected = expected.saturating_add(1);
+                    continue;
+                }
+
+                let bytes = fs::read(&path).map_err(|error| io_error(&path, error))?;
+                let mut line_sequence = *first_sequence;
+                for raw_line in bytes.split_inclusive(|byte| *byte == b'\n') {
+                    if line_sequence <= after {
+                        line_sequence = line_sequence.saturating_add(1);
+                        continue;
+                    }
+                    if line_sequence > *covered {
+                        break;
+                    }
+                    if !raw_line.ends_with(b"\n") || line_sequence != expected {
+                        stopped = true;
+                        break;
+                    }
+                    let line = raw_line[..raw_line.len() - 1]
+                        .strip_suffix(b"\r")
+                        .unwrap_or(&raw_line[..raw_line.len() - 1]);
+                    let Some(event) = parse_hashed_catalog_event(line) else {
+                        stopped = true;
+                        break;
+                    };
+                    if event.format_version != FORMAT_VERSION
+                        || event.device_id != *device
+                        || event.sequence != line_sequence
+                    {
+                        stopped = true;
+                        break;
+                    }
+                    if is_identity_replay_event(&event) {
+                        events.push(event);
+                    }
+                    expected = expected.saturating_add(1);
+                    line_sequence = line_sequence.saturating_add(1);
+                }
+            }
+        }
+        if stopped || expected <= *covered {
+            incomplete.insert(device.clone());
+            diagnostics.push(format!(
+                "Cannot replay incomparable checkpoint history for {device} through sequence {covered}: loaded only through {}.",
+                expected.saturating_sub(1)
+            ));
+        }
+    }
+    Ok((events, incomplete, diagnostics))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1363,8 +1902,8 @@ fn property_value(property: &Value) -> Option<Value> {
     }
 }
 
-fn property_set_entry(key: &str, value: &Value, parents: &[String]) -> Value {
-    let mut property = serde_json::json!({"key":key,"parents":parents});
+fn property_set_entry(key: &str, value: &Value, heads: &[String]) -> Value {
+    let mut property = serde_json::json!({"key":key,"heads":heads});
     if value
         .as_object()
         .is_some_and(|object| object.len() == 1 && object.get("unset") == Some(&Value::Bool(true)))
@@ -1377,6 +1916,8 @@ fn property_set_entry(key: &str, value: &Value, parents: &[String]) -> Value {
         property["remove"] = Value::Bool(true);
     } else {
         property["value"] = value.clone();
+        property["value_type"] =
+            serde_json::to_value(crate::metadata::property_type(value)).unwrap();
     }
     property
 }
@@ -1396,15 +1937,30 @@ fn property_payload_for_mut<'a>(event: &'a mut CatalogEvent, key: &str) -> Optio
     }
 }
 
-/// The event IDs one property write superseded.
+/// The event IDs one property write superseded, including legacy and compacted ancestry.
 fn property_parents(property: &Value) -> impl Iterator<Item = &str> {
     property
-        .get("parents")
-        .or_else(|| property.get("resolves"))
+        .get("heads")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
+        .chain(
+            property
+                .get("parents")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str),
+        )
+        .chain(
+            property
+                .get("resolves")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str),
+        )
 }
 
 fn property_keys_in_event(event: &CatalogEvent) -> Vec<&str> {
@@ -1716,14 +2272,15 @@ impl CatalogRead {
 }
 
 /// Stores and returns a new local identity, with its own sequence and counter.
-fn new_device_state(state_path: &Path) -> Result<DeviceState> {
+fn new_device_state(state_path: &Path, operation: &CatalogOperationLock) -> Result<DeviceState> {
     let state = DeviceState {
         device_id: uuid::Uuid::new_v4().to_string(),
         last_sequence: 0,
         local_counter: 0,
     };
     let bytes = serde_json::to_vec(&state).map_err(|error| Error::Catalog(error.to_string()))?;
-    replace_file(state_path, &bytes).map_err(|error| io_error(state_path, error))?;
+    write_device_state(state_path, &bytes, operation)
+        .map_err(|error| io_error(state_path, error))?;
     Ok(state)
 }
 
@@ -1778,7 +2335,12 @@ impl Catalog {
             read,
             CatalogOperationLock {
                 state_path: None,
-                local: Arc::new(Mutex::new(())),
+                local: Arc::new(CatalogLocalLock {
+                    gate: Mutex::new(()),
+                    file: Mutex::new(None),
+                }),
+                #[cfg(test)]
+                blocked_test_event: Arc::new(Mutex::new(None)),
             },
         );
         catalog.read_only = true;
@@ -1854,9 +2416,10 @@ impl Catalog {
                 local_counter: last_local_counter(&read.events, &new_device),
                 device_id: new_device,
             };
-            replace_file(
+            write_device_state(
                 state_path,
                 &serde_json::to_vec(&state).map_err(|error| Error::Catalog(error.to_string()))?,
+                &operation,
             )
             .map_err(|error| io_error(state_path, error))?;
             let catalog = Self::from_read(vault_root, state_path, state, read, operation.clone());
@@ -1872,7 +2435,7 @@ impl Catalog {
             return Ok(catalog);
         }
         if read.has_rejected_gap(&state.device_id) && !retired && restored_registration.is_none() {
-            state = new_device_state(state_path)?;
+            state = new_device_state(state_path, &operation)?;
             return Ok(Self::from_read(
                 vault_root,
                 state_path,
@@ -1895,7 +2458,8 @@ impl Catalog {
                     .max(last_local_counter(&read.events, &state.device_id));
                 let bytes =
                     serde_json::to_vec(&state).map_err(|e| Error::Catalog(e.to_string()))?;
-                replace_file(state_path, &bytes).map_err(|e| io_error(state_path, e))?;
+                write_device_state(state_path, &bytes, &operation)
+                    .map_err(|e| io_error(state_path, e))?;
             } else {
                 let old_device = state.device_id.clone();
                 let mut unpublished: Vec<CatalogEvent> =
@@ -1918,7 +2482,8 @@ impl Catalog {
                 };
                 let bytes = serde_json::to_vec(&state)
                     .map_err(|error| Error::Catalog(error.to_string()))?;
-                replace_file(state_path, &bytes).map_err(|error| io_error(state_path, error))?;
+                write_device_state(state_path, &bytes, &operation)
+                    .map_err(|error| io_error(state_path, error))?;
                 let catalog =
                     Self::from_read(vault_root, state_path, state, read, operation.clone());
                 let mut registration = serde_json::json!({"restored_from": old_device});
@@ -1940,17 +2505,18 @@ impl Catalog {
             }
         }
         let catalog = Self::from_read(vault_root, state_path, state, read, operation.clone());
-        catalog.persist_state()?;
+        catalog.persist_state(&operation)?;
         Ok(catalog)
     }
 
-    fn persist_state(&self) -> Result<()> {
+    fn persist_state(&self, operation: &CatalogOperationLock) -> Result<()> {
         if self.read_only {
             return Ok(());
         }
         let state = self.state.lock().unwrap().clone();
         let bytes = serde_json::to_vec(&state).map_err(|e| Error::Catalog(e.to_string()))?;
-        replace_file(&self.state_path, &bytes).map_err(|e| io_error(&self.state_path, e))
+        write_device_state(&self.state_path, &bytes, operation)
+            .map_err(|e| io_error(&self.state_path, e))
     }
 
     pub fn device_id(&self) -> String {
@@ -2618,9 +3184,10 @@ impl Catalog {
         let read = read_catalog(&self.vault_root)?;
         let local = self.device_id();
         if !read.retirements.contains_key(&local) && read.has_rejected_gap(&local) {
-            *self.state.lock().unwrap() = new_device_state(&self.state_path)?;
+            *self.state.lock().unwrap() = new_device_state(&self.state_path, &self.operation)?;
         }
         let maximal = maximal_checkpoint_hashes(&read.checkpoints);
+        let sync_complete = read.sync_state.incomplete_devices.is_empty();
         let sync_state = read.sync_state.clone();
         *self.lamport.lock().unwrap() = read.lamport;
         *self.identities.lock().unwrap() = identity_map_from_events(&read.events);
@@ -2636,7 +3203,7 @@ impl Catalog {
         let device_id = self.device_id();
         // A retired device's acknowledgement would be one more event it never publishes.
         let retired = self.retirements().contains_key(&device_id);
-        for hash in maximal.into_iter().filter(|_| !retired) {
+        for hash in maximal.into_iter().filter(|_| !retired && sync_complete) {
             let acked = has_checkpoint_ack(&self.events.lock().unwrap(), &device_id, &hash);
             if !acked {
                 self.append("device.ack", &hash, serde_json::json!({"checkpoint":hash}))?;
@@ -2668,6 +3235,7 @@ impl Catalog {
     }
 
     fn append_raw(&self, kind: &str, entity: &str, payload: Value) -> Result<CatalogEvent> {
+        let mut payload = payload;
         #[cfg(test)]
         if self
             .fail_next_append
@@ -2730,6 +3298,12 @@ impl Catalog {
             .unwrap()
             .checked_add(1)
             .ok_or_else(|| Error::Catalog("catalog Lamport clock exhausted".into()))?;
+        if kind == "identity.transition" {
+            let mut vector_clock = self.vector_clock.lock().unwrap().clone();
+            vector_clock.insert(state.device_id.clone(), sequence);
+            payload["vector_clock"] =
+                serde_json::to_value(vector_clock).map_err(|e| Error::Catalog(e.to_string()))?;
+        }
         let event = CatalogEvent {
             format_version: FORMAT_VERSION,
             device_id: state.device_id.clone(),
@@ -2759,7 +3333,7 @@ impl Catalog {
         if !self.read_only {
             let state_bytes =
                 serde_json::to_vec(&*state).map_err(|e| Error::Catalog(e.to_string()))?;
-            replace_file(&self.state_path, &state_bytes)
+            write_device_state(&self.state_path, &state_bytes, &self.operation)
                 .map_err(|e| io_error(&self.state_path, e))?;
         }
         drop(state);
@@ -3260,7 +3834,7 @@ impl Catalog {
         }
         let mut payload = serde_json::json!({
             "key": key,
-            "parents": expected,
+            "heads": expected,
             "resolves": expected,
         });
         if let Some(value) = value {
@@ -3735,6 +4309,103 @@ mod tests {
         }
     }
 
+    fn identity_snapshot(entries: &[(&BlockFingerprint, &str)]) -> CatalogEvent {
+        CatalogEvent {
+            format_version: FORMAT_VERSION,
+            device_id: "checkpoint".into(),
+            sequence: 0,
+            lamport: 0,
+            kind: "checkpoint.identities".into(),
+            entity: "blocks".into(),
+            payload: serde_json::json!({
+                "identities":entries.iter().map(|(fingerprint, block_id)| {
+                    serde_json::json!({
+                        "fingerprint":serde_json::from_str::<Value>(&fingerprint.key().unwrap()).unwrap(),
+                        "block_id":block_id,
+                    })
+                }).collect::<Vec<_>>()
+            }),
+        }
+    }
+
+    fn identity_transition_event(
+        device_id: &str,
+        sequence: u64,
+        lamport: u64,
+        vector_clock: Option<BTreeMap<String, u64>>,
+        block_id: &str,
+        from: &BlockFingerprint,
+        to: &BlockFingerprint,
+    ) -> CatalogEvent {
+        let mut payload = serde_json::json!({
+            "transitions":[{
+                "block_id":block_id,
+                "from":serde_json::from_str::<Value>(&from.key().unwrap()).unwrap(),
+                "to":serde_json::from_str::<Value>(&to.key().unwrap()).unwrap(),
+            }]
+        });
+        if let Some(vector_clock) = vector_clock {
+            payload["vector_clock"] = serde_json::to_value(vector_clock).unwrap();
+        }
+        CatalogEvent {
+            format_version: FORMAT_VERSION,
+            device_id: device_id.into(),
+            sequence,
+            lamport,
+            kind: "identity.transition".into(),
+            entity: "blocks".into(),
+            payload,
+        }
+    }
+
+    fn identity_mint_event(
+        device_id: &str,
+        sequence: u64,
+        lamport: u64,
+        block_id: &str,
+        fingerprint: &BlockFingerprint,
+    ) -> CatalogEvent {
+        CatalogEvent {
+            format_version: FORMAT_VERSION,
+            device_id: device_id.into(),
+            sequence,
+            lamport,
+            kind: "identity.mint".into(),
+            entity: block_id.into(),
+            payload: serde_json::json!({
+                "fingerprint":serde_json::from_str::<Value>(&fingerprint.key().unwrap()).unwrap()
+            }),
+        }
+    }
+
+    fn write_test_checkpoint(
+        root: &Path,
+        owner: &str,
+        vector_clock: BTreeMap<String, u64>,
+        state: Vec<CatalogEvent>,
+    ) {
+        let checkpoint = CatalogCheckpoint {
+            format_version: FORMAT_VERSION,
+            vector_clock,
+            lamport: 0,
+            retirements: BTreeMap::new(),
+            state,
+        };
+        let hash = checkpoint_hash(&checkpoint.vector_clock).unwrap();
+        let path = root
+            .join(CATALOG_DIR)
+            .join(owner)
+            .join(format!("checkpoint-{hash}.json"));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, serde_json::to_vec(&checkpoint).unwrap()).unwrap();
+    }
+
+    fn write_test_event(root: &Path, event: &CatalogEvent) {
+        let path = event_path(root, &event.device_id, event.sequence);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, serde_json::to_vec(event).unwrap()).unwrap();
+    }
+
     fn hashed_event_line(event: &CatalogEvent) -> Vec<u8> {
         let mut value = serde_json::to_value(event).unwrap();
         let hash = blake3::hash(&serde_json::to_vec(&value).unwrap())
@@ -4108,6 +4779,11 @@ mod tests {
         let value = catalog
             .set_app_property("note-a", "field_status", Value::from("open"), &[])
             .unwrap();
+        let value_event = catalog.events().pop().unwrap();
+        let value_property = &value_event.payload["properties"][0];
+        assert_eq!(value_property["value"], "open");
+        assert_eq!(value_property["heads"], serde_json::json!([]));
+        assert!(value_property.get("parents").is_none());
 
         let unset = catalog
             .set_app_property(
@@ -4123,7 +4799,9 @@ mod tests {
         assert_eq!(unset_event.kind, "property.set");
         let unset_property = &unset_event.payload["properties"][0];
         assert_eq!(unset_property["unset"], true);
-        assert_eq!(unset_property["parents"], serde_json::json!(value.heads));
+        assert_eq!(unset_property["heads"], serde_json::json!(value.heads));
+        assert!(unset_property.get("parents").is_none());
+        assert!(unset_property.get("value_type").is_none());
         assert!(unset_property.get("value").is_none());
 
         assert!(
@@ -4162,8 +4840,39 @@ mod tests {
         assert_eq!(remove_event.kind, "property.set");
         let remove_property = &remove_event.payload["properties"][0];
         assert_eq!(remove_property["remove"], true);
-        assert_eq!(remove_property["parents"], serde_json::json!(unset.heads));
+        assert_eq!(remove_property["heads"], serde_json::json!(unset.heads));
+        assert!(remove_property.get("parents").is_none());
+        assert!(remove_property.get("value_type").is_none());
         assert!(remove_property.get("value").is_none());
+
+        assert!(value_property.get("value_type").is_some());
+    }
+
+    #[test]
+    fn property_reader_accepts_legacy_parents_events() {
+        let event = |sequence, parents| CatalogEvent {
+            format_version: FORMAT_VERSION,
+            device_id: "device-a".into(),
+            sequence,
+            lamport: sequence,
+            kind: "property.set".into(),
+            entity: "item".into(),
+            payload: serde_json::json!({
+                "properties":[{"key":"status","value":"ready","parents":parents}]
+            }),
+        };
+        let events = vec![
+            event(1, serde_json::json!([])),
+            event(2, serde_json::json!(["device-a:1"])),
+        ];
+
+        let heads = property_heads_from_events(&events, "item", "status");
+        assert_eq!(heads.len(), 1);
+        assert_eq!(heads[0].sequence, 2);
+        assert_eq!(
+            property_payload_for(&heads[0], "status").unwrap()["value"],
+            "ready"
+        );
     }
 
     #[test]
@@ -4500,6 +5209,7 @@ mod tests {
             ("null", Some(Value::Null), true, Some(Value::Null)),
         ] {
             for value in [Value::from("Alpha"), Value::from("Bravo")] {
+                let _operation = catalog.operation.lock().unwrap();
                 catalog
                     .append(
                         "property.set",
@@ -4515,6 +5225,10 @@ mod tests {
             let resolved = catalog
                 .resolve_app_property("note-a", key, resolution, &conflicted.heads)
                 .unwrap();
+            let event = catalog.events().pop().unwrap();
+            assert_eq!(event.kind, "property.resolve");
+            assert_eq!(event.payload["heads"], serde_json::json!(conflicted.heads));
+            assert!(event.payload.get("parents").is_none());
             assert!(!resolved.conflicted);
             assert_eq!(resolved.present, expected_present);
             assert_eq!(resolved.value, expected_value);
@@ -4840,6 +5554,228 @@ mod tests {
             merged.app_property("note-b", "field_number").value,
             Some(Value::from(5))
         );
+    }
+
+    #[test]
+    fn incomparable_checkpoints_replay_block_moves_in_both_load_orders() {
+        let initial = BlockFingerprint::new("item.md", &[], "paragraph", "base", 0);
+        let moved_a = BlockFingerprint::new("item.md", &[], "paragraph", "Alpha", 0);
+        let moved_b = BlockFingerprint::new("item.md", &[], "paragraph", "Beta", 0);
+        let populate = |root: &Path, reverse: bool, shared_checkpoint: bool| {
+            let mut checkpoints = vec![
+                (
+                    "device-a",
+                    BTreeMap::from([("device-a".into(), 2)]),
+                    identity_snapshot(&[(&moved_a, "block-1")]),
+                ),
+                (
+                    "device-b",
+                    BTreeMap::from([("device-a".into(), 1), ("device-b".into(), 1)]),
+                    identity_snapshot(&[(&moved_b, "block-1")]),
+                ),
+            ];
+            if shared_checkpoint {
+                checkpoints.push((
+                    "device-a",
+                    BTreeMap::from([("device-a".into(), 1)]),
+                    identity_snapshot(&[(&initial, "block-1")]),
+                ));
+            }
+            if reverse {
+                checkpoints.reverse();
+            }
+            for (owner, vector_clock, state) in checkpoints {
+                write_test_checkpoint(root, owner, vector_clock, vec![state]);
+            }
+            write_test_event(
+                root,
+                &identity_mint_event("device-a", 1, 1, "block-1", &initial),
+            );
+            // These concurrent moves share the initial location. Lamport order says B then A;
+            // D139 orders them by device ID, so B is the final location.
+            write_test_event(
+                root,
+                &identity_transition_event(
+                    "device-a",
+                    2,
+                    90,
+                    Some(BTreeMap::from([("device-a".into(), 2)])),
+                    "block-1",
+                    &initial,
+                    &moved_a,
+                ),
+            );
+            write_test_event(
+                root,
+                &identity_transition_event(
+                    "device-b",
+                    1,
+                    10,
+                    Some(BTreeMap::from([
+                        ("device-a".into(), 1),
+                        ("device-b".into(), 1),
+                    ])),
+                    "block-1",
+                    &initial,
+                    &moved_b,
+                ),
+            );
+        };
+        let first = tempfile::tempdir().unwrap();
+        let second = tempfile::tempdir().unwrap();
+        let shared = tempfile::tempdir().unwrap();
+        populate(first.path(), false, false);
+        populate(second.path(), true, false);
+        populate(shared.path(), true, true);
+
+        let first_locations = identity_map_from_events(&read_catalog(first.path()).unwrap().events);
+        let second_locations =
+            identity_map_from_events(&read_catalog(second.path()).unwrap().events);
+        let shared_locations =
+            identity_map_from_events(&read_catalog(shared.path()).unwrap().events);
+        assert_eq!(first_locations, second_locations);
+        assert_eq!(first_locations, shared_locations);
+        assert_eq!(first_locations.get(&moved_a.key().unwrap()), None);
+        assert_eq!(
+            first_locations
+                .get(&moved_b.key().unwrap())
+                .map(String::as_str),
+            Some("block-1")
+        );
+    }
+
+    #[test]
+    fn clockless_identity_transitions_are_concurrent_with_clocked_transitions() {
+        let initial = BlockFingerprint::new("item.md", &[], "paragraph", "base", 0);
+        let moved_a = BlockFingerprint::new("item.md", &[], "paragraph", "Alpha", 0);
+        let moved_a_again = BlockFingerprint::new("item.md", &[], "paragraph", "Gamma", 0);
+        let moved_b = BlockFingerprint::new("item.md", &[], "paragraph", "Beta", 0);
+        let events = vec![
+            identity_snapshot(&[(&initial, "block-1")]),
+            identity_transition_event(
+                "device-b",
+                1,
+                1,
+                Some(BTreeMap::from([("device-b".into(), 1)])),
+                "block-1",
+                &initial,
+                &moved_b,
+            ),
+            identity_transition_event("device-a", 2, 3, None, "block-1", &moved_a, &moved_a_again),
+            identity_transition_event("device-a", 1, 2, None, "block-1", &initial, &moved_a),
+        ];
+        let locations = identity_map_from_events(&events);
+        assert_eq!(locations.get(&moved_a.key().unwrap()), None);
+        assert_eq!(locations.get(&moved_a_again.key().unwrap()), None);
+        assert_eq!(
+            locations.get(&moved_b.key().unwrap()).map(String::as_str),
+            Some("block-1")
+        );
+    }
+
+    #[test]
+    fn app_written_identity_transitions_record_the_vector_clock() {
+        let vault = tempfile::tempdir().unwrap();
+        write_test_event(vault.path(), &test_event("device-b", 1));
+        let local = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(vault.path(), &local.path().join("device.json")).unwrap();
+        let local_device = catalog.device_id();
+        let from = BlockFingerprint::new("item.md", &[], "paragraph", "base", 0);
+        let to = BlockFingerprint::new("item.md", &[], "paragraph", "Alpha", 0);
+        catalog.transition_identity("block-1", &from, &to).unwrap();
+
+        let transition = catalog
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|event| event.kind == "identity.transition")
+            .cloned()
+            .unwrap();
+        let expected = BTreeMap::from([
+            (local_device, transition.sequence),
+            ("device-b".to_string(), 1),
+        ]);
+        assert_eq!(
+            transition.payload.get("vector_clock"),
+            Some(&serde_json::to_value(expected).unwrap())
+        );
+    }
+
+    #[test]
+    fn cyclic_identity_transition_clocks_are_ignored_with_a_sync_diagnostic() {
+        let initial = BlockFingerprint::new("item.md", &[], "paragraph", "base", 0);
+        let moved_a = BlockFingerprint::new("item.md", &[], "paragraph", "Alpha", 0);
+        let moved_b = BlockFingerprint::new("item.md", &[], "paragraph", "Beta", 0);
+        let moved_c = BlockFingerprint::new("item.md", &[], "paragraph", "Gamma", 0);
+        let vault = tempfile::tempdir().unwrap();
+        write_test_checkpoint(
+            vault.path(),
+            "device-a",
+            BTreeMap::new(),
+            vec![identity_snapshot(&[(&initial, "block-1")])],
+        );
+        for event in [
+            identity_transition_event(
+                "device-a",
+                1,
+                10,
+                Some(BTreeMap::from([
+                    ("device-a".into(), 2),
+                    ("device-b".into(), 1),
+                ])),
+                "block-1",
+                &initial,
+                &moved_a,
+            ),
+            identity_transition_event(
+                "device-a",
+                2,
+                20,
+                Some(BTreeMap::from([("device-a".into(), 1)])),
+                "block-1",
+                &moved_a,
+                &moved_b,
+            ),
+            identity_transition_event(
+                "device-b",
+                1,
+                1,
+                Some(BTreeMap::from([
+                    ("device-a".into(), 1),
+                    ("device-b".into(), 1),
+                ])),
+                "block-1",
+                &moved_b,
+                &moved_c,
+            ),
+        ] {
+            write_test_event(vault.path(), &event);
+        }
+
+        let read = read_catalog(vault.path()).unwrap();
+        let locations = identity_map_from_events(&read.events);
+        assert_eq!(
+            locations.get(&initial.key().unwrap()).map(String::as_str),
+            Some("block-1")
+        );
+        assert_eq!(locations.get(&moved_a.key().unwrap()), None);
+        assert_eq!(locations.get(&moved_b.key().unwrap()), None);
+        assert_eq!(locations.get(&moved_c.key().unwrap()), None);
+        assert_eq!(
+            compact_checkpoint_state(&read.events)
+                .unwrap()
+                .iter()
+                .filter(|event| event.kind == "identity.transition")
+                .count(),
+            3
+        );
+        let diagnostics = read.sync_state.diagnostics.unwrap_or_default();
+        assert!(diagnostics.iter().any(|message| {
+            message.contains("cycle")
+                && message.contains("device-a")
+                && message.contains("device-b")
+        }));
     }
 
     #[test]
@@ -5392,12 +6328,15 @@ mod tests {
 
         // Only the record arrives, cutting B off before its value: the old checkpoint
         // covers what was never published.
-        a.append(
-            "device.retire",
-            &b_id,
-            serde_json::json!({"last_sequence":1}),
-        )
-        .unwrap();
+        {
+            let _operation = a.operation.lock().unwrap();
+            a.append(
+                "device.retire",
+                &b_id,
+                serde_json::json!({"last_sequence":1}),
+            )
+            .unwrap();
+        }
         let read = read_catalog(vault.path()).unwrap();
         let sync_state = read.sync_state;
         assert!(!sync_state.incomplete_devices.contains(&b_id));
@@ -5679,29 +6618,108 @@ mod tests {
     }
 
     #[test]
-    fn event_appends_wait_for_the_counter_lock() {
+    fn d151_event_appends_wait_for_the_counter_lock_and_state_remains_readable() {
         let vault = tempfile::tempdir().unwrap();
         let local = tempfile::tempdir().unwrap();
         let state_path = local.path().join("device.json");
         let catalog = Arc::new(Catalog::open(vault.path(), &state_path).unwrap());
-        // Held the way another process holds it (D151).
         let held = OpenOptions::new()
-            .create(true)
-            .truncate(false)
+            .read(true)
             .write(true)
-            .open(local.path().join("device.json.lock"))
+            .open(&state_path)
             .unwrap();
-        held.lock().unwrap();
+        let held = crate::lock::lock(held).unwrap();
+        assert!(!fs::read(&state_path).unwrap().is_empty());
+        let (writer_event_tx, writer_event_rx) = std::sync::mpsc::channel();
+        *catalog.operation.blocked_test_event.lock().unwrap() = Some(writer_event_tx.clone());
         let writer = {
             let catalog = catalog.clone();
             std::thread::spawn(move || {
-                catalog.set_app_property("item", "status", Value::from(1), &[])
+                let result = catalog
+                    .set_app_property("item", "status", Value::from(1), &[])
+                    .map(|_| ())
+                    .map_err(|error| error.to_string());
+                let _ = writer_event_tx.send(CatalogOperationTestEvent::Finished(result));
             })
         };
-        std::thread::sleep(std::time::Duration::from_millis(200));
-        assert!(!writer.is_finished());
-        held.unlock().unwrap();
-        writer.join().unwrap().unwrap();
+        let first = writer_event_rx.recv().unwrap();
+        let blocked = matches!(first, CatalogOperationTestEvent::LockBlocked);
+        if blocked {
+            drop(held);
+            assert!(matches!(
+                writer_event_rx.recv().unwrap(),
+                CatalogOperationTestEvent::Finished(Ok(()))
+            ));
+        } else {
+            drop(held);
+            assert!(matches!(first, CatalogOperationTestEvent::Finished(Ok(()))));
+        }
+        writer.join().unwrap();
+        assert!(blocked, "catalog writes must lock device.json itself");
+        assert!(!local.path().join("device.json.lock").exists());
+
+        let held = crate::lock::lock(
+            OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&state_path)
+                .unwrap(),
+        )
+        .unwrap();
+        let (second_tx, second_rx) = std::sync::mpsc::channel();
+        *catalog.operation.blocked_test_event.lock().unwrap() = Some(second_tx.clone());
+        let second_writer = {
+            let catalog = catalog.clone();
+            std::thread::spawn(move || {
+                let result = catalog
+                    .set_app_property("item", "other", Value::from(2), &[])
+                    .map(|_| ())
+                    .map_err(|error| error.to_string());
+                let _ = second_tx.send(CatalogOperationTestEvent::Finished(result));
+            })
+        };
+        let first = second_rx.recv().unwrap();
+        let second_blocked = matches!(first, CatalogOperationTestEvent::LockBlocked);
+        if second_blocked {
+            drop(held);
+            assert!(matches!(
+                second_rx.recv().unwrap(),
+                CatalogOperationTestEvent::Finished(Ok(()))
+            ));
+        } else {
+            drop(held);
+            assert!(matches!(first, CatalogOperationTestEvent::Finished(Ok(()))));
+        }
+        second_writer.join().unwrap();
+        assert!(
+            second_blocked,
+            "the counter lock must remain held through state replacement"
+        );
+    }
+
+    #[test]
+    fn d151_device_state_replacement_publishes_a_new_complete_file() {
+        let local = tempfile::tempdir().unwrap();
+        let state_path = local.path().join("device.json");
+        let alias_path = local.path().join("device-alias.json");
+        let original = br#"{"device_id":"device-a","last_sequence":6,"local_counter":10}"#;
+        let replacement = br#"{"device_id":"device-a","last_sequence":7,"local_counter":11}"#;
+        fs::write(&state_path, original).unwrap();
+        fs::hard_link(&state_path, &alias_path).unwrap();
+        let operation = operation_lock(&state_path);
+        let guard = operation.lock().unwrap();
+
+        write_device_state(&state_path, replacement, &operation).unwrap();
+
+        assert_eq!(fs::read(&alias_path).unwrap(), original);
+        assert_eq!(fs::read(&state_path).unwrap(), replacement);
+        serde_json::from_slice::<DeviceState>(&fs::read(&state_path).unwrap()).unwrap();
+        assert!(matches!(
+            crate::lock::try_lock(fs::File::open(&state_path).unwrap()),
+            Err(std::fs::TryLockError::WouldBlock)
+        ));
+        drop(guard);
+        assert!(crate::lock::try_lock(fs::File::open(&state_path).unwrap()).is_ok());
     }
 
     #[test]
@@ -6298,7 +7316,12 @@ mod tests {
             read,
             CatalogOperationLock {
                 state_path: None,
-                local: Arc::new(Mutex::new(())),
+                local: Arc::new(CatalogLocalLock {
+                    gate: Mutex::new(()),
+                    file: Mutex::new(None),
+                }),
+                #[cfg(test)]
+                blocked_test_event: Arc::new(Mutex::new(None)),
             },
         );
 
@@ -6329,12 +7352,15 @@ mod tests {
         a.set_app_property("owner", "status", Value::from(1), &[])
             .unwrap();
         // The record alone: a checkpoint listing it would carry it past the gap.
-        a.append(
-            "device.retire",
-            &b_id,
-            serde_json::json!({"last_sequence":2}),
-        )
-        .unwrap();
+        {
+            let _operation = a.operation.lock().unwrap();
+            a.append(
+                "device.retire",
+                &b_id,
+                serde_json::json!({"last_sequence":2}),
+            )
+            .unwrap();
+        }
         let retirement = a
             .events()
             .into_iter()
