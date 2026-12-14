@@ -121,7 +121,7 @@ describe("layout JSON outline", () => {
       root: {
         type: "row",
         children: [{
-          tabs: [{ id: "item", kind: "list", source: { view: "Alpha" }, extension: { keep: true } }],
+          tabs: [{ id: "item", name: "Café 🌱", kind: "list", source: { view: "Alpha" }, extension: { label: "東京" } }],
         }],
       },
       future_member: { keep: true },
@@ -134,8 +134,8 @@ describe("layout JSON outline", () => {
         type: "row",
         children: [{
           tabs: [
-            { id: "item", kind: "list", source: { view: "Alpha" }, extension: { keep: true } },
-            { kind: "list", source: { view: "Alpha" }, extension: { keep: true } },
+            { id: "item", name: "Café 🌱", kind: "list", source: { view: "Alpha" }, extension: { label: "東京" } },
+            { name: "Café 🌱", kind: "list", source: { view: "Alpha" }, extension: { label: "東京" } },
           ],
         }],
       },

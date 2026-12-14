@@ -221,6 +221,9 @@ export function LayoutEditor() {
     <dialog
       class="layout-editor"
       aria-labelledby="layout-editor-title"
+      onCancel={(event) => {
+        if (saving()) event.preventDefault();
+      }}
       onClose={() => {
         setMessage("");
         const previous = opener;
@@ -328,7 +331,7 @@ export function LayoutEditor() {
                   spellcheck={false}
                   aria-describedby="layout-editor-message"
                   value={text()}
-                  readOnly={current().read_only || state.readOnly}
+                  readOnly={current().read_only || state.readOnly || saving()}
                   onInput={(event) => setText(event.currentTarget.value)}
                   ref={editor}
                 />
@@ -336,7 +339,7 @@ export function LayoutEditor() {
               </div>
             </div>
             <div class="layout-editor-actions">
-              <button type="button" onClick={() => dialog.close()}>Cancel</button>
+              <button type="button" onClick={() => dialog.close()} disabled={saving()}>Cancel</button>
               <button
                 type="button"
                 onClick={() => void save()}

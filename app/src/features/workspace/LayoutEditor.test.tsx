@@ -149,6 +149,52 @@ describe("layout JSON editor", () => {
     expect(hostMock.layoutSaveText).not.toHaveBeenCalled();
   });
 
+  it("saves a CRLF-formatted JSON draft", async () => {
+    openEditor();
+    const rawJson = JSON.stringify(layout().raw, null, 2).replace(/\n/g, "\r\n");
+    const textarea = root.querySelector<HTMLTextAreaElement>("textarea")!;
+    textarea.value = rawJson;
+    const draft = textarea.value;
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    hostMock.layoutSaveText.mockResolvedValue({ ...layout(), raw: JSON.parse(draft) });
+
+    root.querySelector<HTMLButtonElement>(".layout-editor-actions button:last-child")!.click();
+    await vi.waitFor(() => expect(hostMock.layoutSaveText).toHaveBeenCalledOnce());
+    expect(hostMock.layoutSaveText).toHaveBeenCalledWith({
+      id: "layout-main",
+      raw_json: draft,
+      expected_hash: "hash-before",
+    });
+  });
+
+  it("keeps a BOM-prefixed draft available without applying tree edits or saving invalid JSON", async () => {
+    openEditor();
+    const rawJson = `\uFEFF${JSON.stringify(layout().raw, null, 2)}`;
+    const textarea = root.querySelector<HTMLTextAreaElement>("textarea")!;
+    textarea.value = rawJson;
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+
+    expect(root.querySelector<HTMLButtonElement>("button[aria-label='Add tab group']")?.disabled).toBe(true);
+    root.querySelector<HTMLButtonElement>(".layout-editor-actions button:last-child")!.click();
+    await vi.waitFor(() => expect(root.querySelector('[role="status"]')?.textContent).toContain("valid JSON"));
+    expect(textarea.value).toBe(rawJson);
+    expect(hostMock.layoutSaveText).not.toHaveBeenCalled();
+  });
+
+  it("keeps an empty draft local and does not send it to the host", async () => {
+    openEditor();
+    const textarea = root.querySelector<HTMLTextAreaElement>("textarea")!;
+    textarea.value = "";
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+
+    expect(root.querySelectorAll("[role='treeitem']")).toHaveLength(0);
+    expect(root.querySelector<HTMLButtonElement>("button[aria-label='Add tab group']")?.disabled).toBe(true);
+    root.querySelector<HTMLButtonElement>(".layout-editor-actions button:last-child")!.click();
+    await vi.waitFor(() => expect(root.querySelector('[role="status"]')?.textContent).toContain("valid JSON"));
+    expect(textarea.value).toBe("");
+    expect(hostMock.layoutSaveText).not.toHaveBeenCalled();
+  });
+
   it("removes the selected panel from the draft and leaves saving explicit", () => {
     openEditor();
     const panelItem = [...root.querySelectorAll<HTMLLIElement>("[role='treeitem']")]
@@ -196,18 +242,100 @@ describe("layout JSON editor", () => {
 
   it("shows a stale revision conflict and leaves the draft open", async () => {
     openEditor();
+    const splitItem = [...root.querySelectorAll<HTMLLIElement>("[role='treeitem']")]
+      .find((item) => item.getAttribute("aria-label") === "Split (row)")!;
+    splitItem.click();
+    root.querySelector<HTMLButtonElement>("button[aria-label='Add column split']")!.click();
+    const draft = root.querySelector<HTMLTextAreaElement>("textarea")!.value;
     hostMock.layoutSaveText.mockRejectedValue({ code: "revision_conflict", message: "layout changed on disk" });
     root.querySelector<HTMLButtonElement>(".layout-editor-actions button:last-child")!.click();
     await vi.waitFor(() => expect(root.querySelector('[role="status"]')?.textContent).toContain("layout changed on disk"));
     expect(root.querySelector("dialog")?.open).toBe(true);
+    expect(root.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe(draft);
+    expect(hostMock.layoutSaveText).toHaveBeenCalledWith({
+      id: "layout-main",
+      raw_json: draft,
+      expected_hash: "hash-before",
+    });
   });
 
-  it("keeps a newer-format layout readable but does not offer writes", () => {
+  it("keeps the draft when the layout file becomes unavailable before save", async () => {
+    openEditor();
+    const splitItem = [...root.querySelectorAll<HTMLLIElement>("[role='treeitem']")]
+      .find((item) => item.getAttribute("aria-label") === "Split (row)")!;
+    splitItem.click();
+    root.querySelector<HTMLButtonElement>("button[aria-label='Add column split']")!.click();
+    const draft = root.querySelector<HTMLTextAreaElement>("textarea")!.value;
+    hostMock.layoutSaveText.mockRejectedValue(new Error("layout file is unavailable"));
+
+    root.querySelector<HTMLButtonElement>(".layout-editor-actions button:last-child")!.click();
+    await vi.waitFor(() => expect(root.querySelector('[role="status"]')?.textContent).toContain("layout file is unavailable"));
+    expect(root.querySelector("dialog")?.open).toBe(true);
+    expect(root.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe(draft);
+  });
+
+  it("locks the draft and prevents cancellation while a save is in flight", async () => {
+    openEditor();
+    const splitItem = [...root.querySelectorAll<HTMLLIElement>("[role='treeitem']")]
+      .find((item) => item.getAttribute("aria-label") === "Split (row)")!;
+    splitItem.click();
+    let resolveSave!: (saved: LayoutDocument) => void;
+    hostMock.layoutSaveText.mockReturnValue(new Promise<LayoutDocument>((resolve) => {
+      resolveSave = resolve;
+    }));
+
+    const saveButton = root.querySelector<HTMLButtonElement>(".layout-editor-actions button:last-child")!;
+    saveButton.click();
+
+    expect(hostMock.layoutSaveText).toHaveBeenCalledOnce();
+    expect(root.querySelector<HTMLTextAreaElement>("textarea")?.readOnly).toBe(true);
+    expect(root.querySelector<HTMLButtonElement>(".layout-editor-actions button:first-child")?.disabled).toBe(true);
+    expect([...root.querySelectorAll<HTMLButtonElement>(".layout-editor-tree-actions button")]
+      .every((button) => button.disabled)).toBe(true);
+    const cancelEvent = new Event("cancel", { cancelable: true });
+    root.querySelector("dialog")!.dispatchEvent(cancelEvent);
+    expect(cancelEvent.defaultPrevented).toBe(true);
+
+    saveButton.click();
+    expect(hostMock.layoutSaveText).toHaveBeenCalledOnce();
+    resolveSave(layout());
+    await vi.waitFor(() => expect(root.querySelector("dialog")?.open).toBe(false));
+  });
+
+  it("keeps an oversized draft open after the host reports the layout size limit", async () => {
+    openEditor();
+    const rawJson = JSON.stringify({
+      ...layout().raw as Record<string, unknown>,
+      future_member: { value: "x".repeat(1_048_600) },
+    });
+    const textarea = root.querySelector<HTMLTextAreaElement>("textarea")!;
+    textarea.value = rawJson;
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    hostMock.layoutSaveText.mockRejectedValue(new Error("layout file exceeds the 1048576-byte size limit"));
+
+    root.querySelector<HTMLButtonElement>(".layout-editor-actions button:last-child")!.click();
+    await vi.waitFor(() => expect(root.querySelector('[role="status"]')?.textContent).toContain("1048576-byte size limit"));
+    expect(root.querySelector("dialog")?.open).toBe(true);
+    expect(textarea.value).toBe(rawJson);
+    expect(hostMock.layoutSaveText).toHaveBeenCalledOnce();
+  });
+
+  it("reports a layout that disappeared before the editor opened", () => {
+    setState("layoutRegistry", { layouts: [], diagnostics: [] });
+    openEditor();
+
+    expect(root.querySelector("dialog")?.open).toBe(false);
+    expect(state.notice).toContain("no longer available");
+  });
+
+  it("keeps a newer-format layout readable but disables writes and tree edits", () => {
     const newer = { ...layout(), read_only: true };
     setState("layoutRegistry", { layouts: [newer], diagnostics: [] });
     openEditor();
     expect(root.querySelector("textarea")?.hasAttribute("readonly")).toBe(true);
     expect(root.querySelector<HTMLButtonElement>(".layout-editor-actions button:last-child")?.disabled).toBe(true);
+    expect([...root.querySelectorAll<HTMLButtonElement>(".layout-editor-tree-actions button")]
+      .every((button) => button.disabled)).toBe(true);
     expect(root.querySelector('[role="status"]')?.textContent).toContain("read-only");
   });
 });
