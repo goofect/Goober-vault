@@ -120,7 +120,8 @@ describe("internal link hover previews", () => {
 
   it("uses CSS anchors without reading the target rectangle when supported", async () => {
     vi.useFakeTimers();
-    vi.stubGlobal("CSS", { supports: () => true });
+    const supports = vi.fn(() => true);
+    vi.stubGlobal("CSS", { supports });
     const embed = vi.fn(async (target: string) => ({ path: `${target}.md`, html: "<p>Alpha</p>", line: null }));
     const source = "See [[item]]";
     const { view, parent } = viewOf(source, embed);
@@ -141,6 +142,7 @@ describe("internal link hover previews", () => {
       expect(link.classList.contains("cm-lp-link-preview-anchor")).toBe(true);
       expect(popup.classList.contains("cm-link-preview-anchor")).toBe(true);
       expect(measure).not.toHaveBeenCalled();
+      expect(supports).toHaveBeenCalledWith("position-area: block-end span-inline-end");
     } finally {
       view.destroy();
       parent.remove();
