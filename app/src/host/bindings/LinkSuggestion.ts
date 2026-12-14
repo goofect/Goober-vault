@@ -7,4 +7,8 @@ export type LinkSuggestion = { path: string, title: string,
 /**
  * The alias that matched, when it was not the name.
  */
-alias: string | null, };
+alias: string | null,
+/**
+ * The target name plus its own link-field keys, for a colliding alias.
+ */
+label: string | null, };

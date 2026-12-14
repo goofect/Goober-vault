@@ -245,10 +245,10 @@ function NoteLinkPicker(props: NoteLinkPickerProps) {
                 }}
                 onClick={() => choose(suggestion)}
               >
-                <span>{suggestion.alias ?? suggestion.title}</span>
+                <span>{suggestion.label ?? suggestion.alias ?? suggestion.title}</span>
                 {props.openOnEmpty
                   ? suggestion.alias
-                    ? <span class="property-inspector-muted">{suggestion.title}</span>
+                    ? <span class="property-inspector-muted">{suggestion.label ? suggestion.path : suggestion.title}</span>
                     : suggestion.path.includes("/")
                       ? <span class="property-inspector-muted">{suggestion.path.slice(0, suggestion.path.lastIndexOf("/"))}</span>
                       : null

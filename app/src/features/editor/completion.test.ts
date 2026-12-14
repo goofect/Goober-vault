@@ -16,8 +16,10 @@ const index: Suggestions = {
 };
 
 function at(text: string, explicit = false) {
-  const state = EditorState.create({ doc: text, selection: { anchor: text.length } });
-  return new CompletionContext(state, text.length, explicit);
+  const initial = EditorState.create({ doc: text });
+  const position = initial.doc.length;
+  const state = initial.update({ selection: { anchor: position } }).state;
+  return new CompletionContext(state, position, explicit);
 }
 
 describe("suggestions", () => {
@@ -29,6 +31,160 @@ describe("suggestions", () => {
       ["Fixture", "Old"],
       ["Road alias", "Road"],
     ]);
+  });
+
+  it("uses the active link field for ranking and leaves prose unranked", async () => {
+    const calls: [string, string | undefined][] = [];
+    const source: Suggestions = {
+      ...index,
+      notes: async (query, field?) => {
+        calls.push([query, field]);
+        return [];
+      },
+    };
+
+    await linkSource(source)(at("---\nowner: \"[[Al"));
+    expect(calls).toEqual([["Al", "owner"]]);
+
+    calls.length = 0;
+    await linkSource(source)(at('---\nowner:\n  - "[[Al'));
+    expect(calls).toEqual([["Al", "owner"]]);
+
+    calls.length = 0;
+    await linkSource(source)(at("owner:: [[Al"));
+    expect(calls).toEqual([["Al", "owner"]]);
+
+    calls.length = 0;
+    await linkSource(source)(at("A paragraph [[Al"));
+    expect(calls).toEqual([["Al", undefined]]);
+  });
+
+  it("uses the key from an unclosed inline field span containing a wiki link", async () => {
+    const calls: [string, string | undefined][] = [];
+    const source: Suggestions = {
+      ...index,
+      notes: async (query, field?) => {
+        calls.push([query, field]);
+        return [];
+      },
+    };
+
+    await linkSource(source)(at("text [owner:: [[Al"));
+    await linkSource(source)(at("text [owner:: [[Target]] then [[Al"));
+    await linkSource(source)(at("text (owner:: [[Al"));
+    await linkSource(source)(at("text [group:: (owner:: [[Al"));
+    expect(calls).toEqual([
+      ["Al", "owner"],
+      ["Al", "owner"],
+      ["Al", "owner"],
+      ["Al", "owner"],
+    ]);
+  });
+
+  it("treats prose after a closed inline field span as unranked", async () => {
+    const calls: [string, string | undefined][] = [];
+    const source: Suggestions = {
+      ...index,
+      notes: async (query, field?) => {
+        calls.push([query, field]);
+        return [];
+      },
+    };
+
+    await linkSource(source)(at("[owner:: x] then prose [[Al"));
+    expect(calls).toEqual([["Al", undefined]]);
+  });
+
+  it("keeps line properties working with and without a list marker", async () => {
+    const calls: [string, string | undefined][] = [];
+    const source: Suggestions = {
+      ...index,
+      notes: async (query, field?) => {
+        calls.push([query, field]);
+        return [];
+      },
+    };
+
+    await linkSource(source)(at("owner:: [[Al"));
+    await linkSource(source)(at("- owner:: [[Al"));
+    expect(calls).toEqual([["Al", "owner"], ["Al", "owner"]]);
+  });
+
+  it("keeps field ranking for links in multiline YAML sequence values", async () => {
+    const calls: [string, string | undefined][] = [];
+    const source: Suggestions = {
+      ...index,
+      notes: async (query, field?) => {
+        calls.push([query, field]);
+        return [];
+      },
+    };
+
+    await linkSource(source)(at('---\nowner:\n  - "[[Al:pha'));
+    expect(calls).toEqual([["Al:pha", "owner"]]);
+  });
+
+  it("keeps empty and Unicode queries attached to BOM/CRLF frontmatter fields", async () => {
+    const calls: [string, string | undefined][] = [];
+    const source: Suggestions = {
+      ...index,
+      notes: async (query, field?) => {
+        calls.push([query, field]);
+        return [];
+      },
+    };
+
+    await linkSource(source)(at("\uFEFF---\r\nowner: [["));
+    expect(calls).toEqual([["", "owner"]]);
+
+    calls.length = 0;
+    await linkSource(source)(at("\uFEFF---\r\nowner: \"[[東京"));
+    expect(calls).toEqual([["東京", "owner"]]);
+  });
+
+  it("discards an older completion when a newer request resolves first", async () => {
+    type Results = Awaited<ReturnType<Suggestions["notes"]>>;
+    const pending = new Map<string, (results: Results) => void>();
+    const source: Suggestions = {
+      ...index,
+      notes: (query) => new Promise((resolve) => pending.set(query, resolve)),
+    };
+
+    const older = at("owner: [[Al");
+    let olderAborted = false;
+    Object.defineProperty(older, "aborted", { get: () => olderAborted });
+    const olderResult = linkSource(source)(older);
+    const newerResult = linkSource(source)(at("owner: [[Alp"));
+
+    olderAborted = true;
+    pending.get("Alp")!([{ path: "Alpha.md", title: "Alpha", alias: null }]);
+    expect((await newerResult)?.options.map((option) => option.label)).toEqual(["Alpha"]);
+
+    pending.get("Al")!([{ path: "Alpine.md", title: "Alpine", alias: null }]);
+    expect(await olderResult).toBeNull();
+  });
+
+  it("uses a collision label while keeping alias insertion intact", async () => {
+    const candidate = {
+      path: "topic/Alpha.md",
+      title: "Alpha",
+      alias: "Shared name",
+      label: "Alpha — group: local",
+    };
+    const context = at("[[Shared");
+    const result = (await linkSource({ ...index, notes: async () => [candidate] })(context))!;
+
+    expect(result.options[0]?.label).toBe("Alpha — group: local");
+    const fakeView = {
+      state: context.state,
+      dispatch(spec: Parameters<EditorState["update"]>[0]) {
+        fakeView.state = fakeView.state.update(spec).state;
+      },
+    };
+    const view = fakeView as unknown as EditorView;
+    const apply = result.options[0]!.apply as (view: EditorView, completion: never, from: number, to: number) => void;
+    apply(view, undefined as never, result.from, context.pos);
+    expect(view.state.doc.toString()).toBe("[[Alpha|Shared name]]");
   });
 
   it("offers headings after #, block IDs after #^", async () => {
