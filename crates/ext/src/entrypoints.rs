@@ -819,6 +819,8 @@ fn remove_created_directory(directory: &CreatedImportDirectory) {
 }
 
 #[cfg(unix)]
+// `st_dev` is i32 on macOS and u64 on Linux, so the cast is needed on only one.
+#[allow(clippy::unnecessary_cast)]
 fn entry_matches_identity(
     parent: &ImportDirectory,
     name: &std::ffi::OsStr,
