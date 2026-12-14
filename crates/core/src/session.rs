@@ -6098,6 +6098,44 @@ mod tests {
         (idx, s, rx)
     }
 
+    fn write_connect_fixture(dir: &tempfile::TempDir, source: &[u8], target: &str) {
+        fs::create_dir_all(dir.path().join(".notes-app/views")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/views/graph.json"),
+            r#"{
+              "id":"graph","name":"Graph","kind":"graph","source":"notes",
+              "on_connect":{"predicate":"related"}
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            r#"{"related":{"cardinality":"many"}}"#,
+        )
+        .unwrap();
+        fs::write(dir.path().join("Alpha.md"), source).unwrap();
+        let target_path = dir.path().join(target);
+        fs::create_dir_all(target_path.parent().unwrap()).unwrap();
+        fs::write(target_path, "Target.\n").unwrap();
+    }
+
+    fn connect_request(
+        source_path: &str,
+        target_path: &str,
+        base: Revision,
+    ) -> crate::views::SavedViewWriteBack {
+        crate::views::SavedViewWriteBack::Connect {
+            view_id: "graph".into(),
+            source_path: source_path.into(),
+            target_path: target_path.into(),
+            base,
+            target: PropertyTarget::File,
+            predicate: "related".into(),
+            replace_of: None,
+            replace_app_revision: None,
+        }
+    }
+
     #[test]
     fn property_link_suggestions_use_the_range_and_field_ranking() {
         let dir = tempfile::tempdir().unwrap();
@@ -8991,6 +9029,192 @@ mod tests {
             }),
             Err(Error::InvalidQuery(_))
         ));
+    }
+
+    #[test]
+    fn saved_view_connect_preserves_bom_crlf_and_unicode_target_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = "\u{feff}---\r\nfield_state: 'before' # keep\r\n---\r\nAlpha.\r\n";
+        write_connect_fixture(&dir, source.as_bytes(), "Grøup/東京.md");
+        let (_index, session, _events) = open(&dir);
+        let base = session.read_note_source("Alpha.md").unwrap().revision;
+
+        let result = session
+            .saved_view_write_back(connect_request("Alpha.md", "Grøup/東京.md", base))
+            .unwrap();
+
+        assert!(matches!(
+            result,
+            crate::views::SavedViewWriteBackOutcome::Saved { .. }
+        ));
+        let bytes = fs::read(dir.path().join("Alpha.md")).unwrap();
+        assert!(bytes.starts_with(&[0xef, 0xbb, 0xbf]));
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(text.contains("field_state: 'before' # keep"));
+        assert!(text.contains("[[Grøup/東京]]"));
+        assert!(!text.replace("\r\n", "").contains('\n'));
+    }
+
+    #[test]
+    fn saved_view_connect_adds_a_relation_to_an_empty_note() {
+        let dir = tempfile::tempdir().unwrap();
+        write_connect_fixture(&dir, b"", "Bravo.md");
+        let (_index, session, _events) = open(&dir);
+        let base = session.read_note_source("Alpha.md").unwrap().revision;
+
+        let result = session
+            .saved_view_write_back(connect_request("Alpha.md", "Bravo.md", base))
+            .unwrap();
+
+        assert!(matches!(
+            result,
+            crate::views::SavedViewWriteBackOutcome::Saved { .. }
+        ));
+        assert!(
+            fs::read_to_string(dir.path().join("Alpha.md"))
+                .unwrap()
+                .contains("[[Bravo]]")
+        );
+    }
+
+    #[test]
+    fn saved_view_connect_rejects_stale_missing_unreadable_and_evicted_sources() {
+        let stale_dir = tempfile::tempdir().unwrap();
+        write_connect_fixture(&stale_dir, b"Alpha.\n", "Bravo.md");
+        let (_index, session, _events) = open(&stale_dir);
+        let base = session.read_note_source("Alpha.md").unwrap().revision;
+        session
+            .save_note("Alpha.md", "External edit.\n", &base)
+            .unwrap();
+
+        let stale = session
+            .saved_view_write_back(connect_request("Alpha.md", "Bravo.md", base))
+            .unwrap();
+        assert!(matches!(
+            stale,
+            crate::views::SavedViewWriteBackOutcome::Conflict { .. }
+        ));
+        assert_eq!(
+            fs::read_to_string(stale_dir.path().join("Alpha.md")).unwrap(),
+            "External edit.\n"
+        );
+
+        let missing_dir = tempfile::tempdir().unwrap();
+        write_connect_fixture(&missing_dir, b"Alpha.\n", "Bravo.md");
+        let (_index, missing_session, _events) = open(&missing_dir);
+        let missing_base = missing_session
+            .read_note_source("Alpha.md")
+            .unwrap()
+            .revision;
+        fs::remove_file(missing_dir.path().join("Alpha.md")).unwrap();
+        assert!(matches!(
+            missing_session.saved_view_write_back(connect_request(
+                "Alpha.md",
+                "Bravo.md",
+                missing_base,
+            )),
+            Err(Error::NotANote(_))
+        ));
+        assert!(!missing_dir.path().join("Alpha.md").exists());
+
+        let unreadable_dir = tempfile::tempdir().unwrap();
+        write_connect_fixture(&unreadable_dir, b"Alpha.\n\xff\n", "Bravo.md");
+        let (_index, unreadable_session, _events) = open(&unreadable_dir);
+        let unreadable_base = unreadable_session
+            .read_note_source("Alpha.md")
+            .unwrap()
+            .revision;
+        let unreadable_before = fs::read(unreadable_dir.path().join("Alpha.md")).unwrap();
+        assert!(
+            unreadable_session
+                .saved_view_write_back(connect_request("Alpha.md", "Bravo.md", unreadable_base,))
+                .is_err()
+        );
+        assert_eq!(
+            fs::read(unreadable_dir.path().join("Alpha.md")).unwrap(),
+            unreadable_before
+        );
+
+        let evicted_dir = tempfile::tempdir().unwrap();
+        write_connect_fixture(&evicted_dir, b"Alpha.\n", "Bravo.md");
+        let (_index, evicted_session, _events) = open(&evicted_dir);
+        let evicted_base = evicted_session
+            .read_note_source("Alpha.md")
+            .unwrap()
+            .revision;
+        let mut unavailable = crate::vault::Vault::open(evicted_dir.path()).unwrap();
+        unavailable.mark_unavailable_for_test("Alpha.md");
+        *evicted_session.shared.vault.write().unwrap() = Arc::new(unavailable);
+        fs::remove_file(evicted_dir.path().join("Alpha.md")).unwrap();
+
+        assert!(matches!(
+            evicted_session.saved_view_write_back(connect_request(
+                "Alpha.md",
+                "Bravo.md",
+                evicted_base,
+            )),
+            Err(Error::FileUnavailable(_))
+        ));
+        assert!(!evicted_dir.path().join("Alpha.md").exists());
+    }
+
+    #[test]
+    fn racing_saved_view_connections_do_not_overwrite_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        write_connect_fixture(&dir, b"Alpha.\n", "Bravo.md");
+        fs::write(dir.path().join("Charlie.md"), "Other target.\n").unwrap();
+        let (_index, session, _events) = open(&dir);
+        let base = session.read_note_source("Alpha.md").unwrap().revision;
+        let barrier = std::sync::Barrier::new(3);
+
+        let (left, right) = std::thread::scope(|scope| {
+            let left_barrier = &barrier;
+            let left_session = &session;
+            let left_base = base.clone();
+            let left = scope.spawn(move || {
+                left_barrier.wait();
+                left_session
+                    .saved_view_write_back(connect_request("Alpha.md", "Bravo.md", left_base))
+                    .unwrap()
+            });
+            let right_barrier = &barrier;
+            let right_session = &session;
+            let right = scope.spawn(move || {
+                right_barrier.wait();
+                right_session
+                    .saved_view_write_back(connect_request("Alpha.md", "Charlie.md", base))
+                    .unwrap()
+            });
+            barrier.wait();
+            (left.join().unwrap(), right.join().unwrap())
+        });
+
+        let outcomes = [left, right];
+        assert_eq!(
+            outcomes
+                .iter()
+                .filter(|outcome| matches!(
+                    outcome,
+                    crate::views::SavedViewWriteBackOutcome::Saved { .. }
+                ))
+                .count(),
+            1
+        );
+        assert_eq!(
+            outcomes
+                .iter()
+                .filter(|outcome| matches!(
+                    outcome,
+                    crate::views::SavedViewWriteBackOutcome::Conflict { .. }
+                ))
+                .count(),
+            1
+        );
+        let written = fs::read_to_string(dir.path().join("Alpha.md")).unwrap();
+        assert_ne!(
+            written.contains("[[Bravo]]"),
+            written.contains("[[Charlie]]")
+        );
     }
 
     #[test]

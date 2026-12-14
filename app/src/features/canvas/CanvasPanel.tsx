@@ -1,14 +1,15 @@
-import { batch, createEffect, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js";
-import { errorText, host, type CanvasNode, type EmbedLoad, type GraphCanvas, type SavedViewSpec } from "../../host";
+import { batch, createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
+import { errorText, host, type CanvasNode, type EmbedLoad, type GraphCanvas, type PropertyTarget, type SavedViewEdge, type SavedViewSpec, type SavedViewWriteBack } from "../../host";
 import { followLink, state } from "../../state/vault";
 import type { EmbedContent } from "../editor";
+import { editorSessionFor } from "../editor/registry";
 import { mountLiveMirror } from "../editor/mirror";
 import type { MirrorOptions } from "../editor/mirror";
 import { drawStaticViewBlocks, showSection, STATIC_VIEW_ROWS } from "../editor/livePreview";
 import { mountStaticViewBlock } from "../editor/viewBlocks";
 import { CANVAS_CARD_SCOPE_ID } from "../theme/scope";
 import "./canvas.css";
-import { CANVAS_CARD_OVERSCAN, canvasWorldBounds, effectiveCanvasNodes, visibleCanvasNodes } from "./viewport";
+import { CANVAS_CARD_OVERSCAN, canvasWorldBounds, effectiveCanvasNodes, normalizeCanvasPath, visibleCanvasEdges, visibleCanvasNodes } from "./viewport";
 
 // GraphCanvas is serialized flat beside SavedViewSpec's declared fields.
 type CanvasView = SavedViewSpec & GraphCanvas;
@@ -79,11 +80,76 @@ export function CanvasPanel(props: { viewId: string; vaultKey: string; vaultRoot
 
 function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: string }) {
   let viewportElement!: HTMLDivElement;
+  let pointerPreviewLine: SVGLineElement | undefined;
   let frame: number | undefined;
-  const nodes = createMemo(() => effectiveCanvasNodes(props.view.nodes ?? [], props.view.positions));
+  let edgeRequest = 0;
+  const [renamedPaths, setRenamedPaths] = createSignal<Record<string, string>>({});
+  createEffect(on(() => props.vaultKey, () => setRenamedPaths({}), { defer: true }));
+  createEffect(on(() => state.lastFileRename, (rename) => {
+    if (!rename) return;
+    setRenamedPaths((current) => {
+      let next: Record<string, string> | undefined;
+      for (const node of props.view.nodes ?? []) {
+        if (node.type !== "file" || !node.file) continue;
+        const currentPath = current[node.id] ?? node.file;
+        if (normalizeCanvasPath(currentPath) !== normalizeCanvasPath(rename.from)) continue;
+        next ??= { ...current };
+        next[node.id] = rename.to;
+      }
+      return next ?? current;
+    });
+  }, { defer: true }));
+  const nodes = createMemo(() => {
+    const paths = renamedPaths();
+    return effectiveCanvasNodes(props.view.nodes ?? [], props.view.positions).map((node) => {
+      const file = paths[node.id];
+      return file ? { ...node, file } : node;
+    });
+  });
   const bounds = createMemo(() => canvasWorldBounds(nodes()));
   const [viewport, setViewport] = createSignal({ left: 0, top: 0, width: 0, height: 0 });
   const visible = createMemo(() => visibleCanvasNodes(nodes(), viewport(), bounds(), CANVAS_CARD_OVERSCAN));
+  const [projectedEdges, setProjectedEdges] = createSignal<SavedViewEdge[]>([]);
+  const [edgeError, setEdgeError] = createSignal<string | null>(null);
+  const [connectingFrom, setConnectingFrom] = createSignal<CanvasNode | null>(null);
+  const [pointerConnection, setPointerConnection] = createSignal<{ source: CanvasNode; pointerId: number } | null>(null);
+  const [predicatePrompt, setPredicatePrompt] = createSignal<{
+    source: CanvasNode;
+    target: CanvasNode;
+    predicates: string[];
+    selected: string;
+  } | null>(null);
+  const [connectStatus, setConnectStatus] = createSignal<string | null>(null);
+  const [writingConnection, setWritingConnection] = createSignal(false);
+  const positionedEdges = createMemo(() => visibleCanvasEdges(
+    projectedEdges(),
+    nodes(),
+    viewport(),
+    bounds(),
+    CANVAS_CARD_OVERSCAN,
+  ));
+  const connectPredicates = () => {
+    const action = props.view.on_connect;
+    if (!action) return [];
+    return action.predicate ? [action.predicate] : action.prompt_predicates;
+  };
+  const canConnect = (node: CanvasNode) => node.type === "file" && Boolean(node.canonical_id) && connectPredicates().length > 0;
+  const sourceSessionNeedsSave = (path: string) => {
+    const session = editorSessionFor(props.vaultKey, path);
+    if (!session || session.status().kind === "clean") return false;
+    setConnectStatus(`Save ${path} first before connecting cards.`);
+    return true;
+  };
+  const feedback = () => {
+    const source = connectingFrom();
+    return [
+      edgeError(),
+      connectStatus(),
+      source
+        ? `Connecting from ${canvasNodeLabel(source)}. Drag to another card or choose its Connect to action. Press Escape to cancel.`
+        : null,
+    ].filter(Boolean).join(" ");
+  };
   const viewStates = new Map<string, NonNullable<MirrorOptions["viewState"]>>();
   const viewStateFor = (nodeId: string) => {
     let viewState = viewStates.get(nodeId);
@@ -116,8 +182,181 @@ function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: 
     });
   };
 
+  const refreshEdges = async () => {
+    const sequence = ++edgeRequest;
+    setEdgeError(null);
+    try {
+      const result = await host.savedViewRun({
+        id: props.view.id,
+        focused_note: null,
+        cursor: null,
+        page_size: 1000,
+      });
+      if (sequence === edgeRequest) setProjectedEdges(result.edges);
+    } catch (error: unknown) {
+      if (sequence === edgeRequest) {
+        setProjectedEdges([]);
+        setEdgeError(`Canvas connections could not be loaded: ${errorText(error)}`);
+      }
+    }
+  };
+
+  createEffect(on(() => state.indexVersion, () => { void refreshEdges(); }));
+
+  const writeConnection = async (source: CanvasNode, target: CanvasNode, predicate: string) => {
+    if (writingConnection()) return;
+    setWritingConnection(true);
+    setConnectStatus(null);
+    try {
+      const sourceLocation = await connectionLocation(source);
+      const targetLocation = await connectionLocation(target);
+      if (!sourceLocation || !targetLocation) {
+        throw new Error("A selected card no longer resolves to its canonical note or block.");
+      }
+      const note = await host.noteRead(sourceLocation.path);
+      const request: SavedViewWriteBack = {
+        action: "connect",
+        view_id: props.view.id,
+        source_path: sourceLocation.path,
+        target_path: targetLocation.path,
+        base: note.revision,
+        target: sourceLocation.target,
+        predicate,
+        replace_of: null,
+        replace_app_revision: null,
+      };
+      if (sourceSessionNeedsSave(sourceLocation.path)) return;
+      let outcome = await host.savedViewWriteBack(request);
+      if (outcome.outcome === "confirmation_required") {
+        const value = describeExistingValue(outcome.existing);
+        const confirmed = await host.askYesNo(
+          `The current value for ${predicate} is ${value}. Replace it with a link to ${canvasNodeLabel(target)}?`,
+          "Replace existing value?",
+        );
+        if (!confirmed) {
+          setConnectStatus("Connection cancelled.");
+          return;
+        }
+        if (sourceSessionNeedsSave(sourceLocation.path)) return;
+        outcome = await host.savedViewWriteBack({
+          ...request,
+          replace_of: outcome.existing,
+          replace_app_revision: outcome.app_revision,
+        });
+      }
+      if (outcome.outcome === "conflict") {
+        setConnectStatus(outcome.reason
+          ? `Connection was not saved: ${outcome.reason}`
+          : "Connection was not saved because the source note changed. Try again from the current view.");
+        return;
+      }
+      if (outcome.outcome === "confirmation_required") {
+        setConnectStatus("The existing value changed before it could be replaced. Start the connection again.");
+        return;
+      }
+      setConnectStatus("Connection saved.");
+      await refreshEdges();
+    } catch (error: unknown) {
+      setConnectStatus(`Connection could not be saved: ${errorText(error)}`);
+    } finally {
+      setWritingConnection(false);
+      setConnectingFrom(null);
+      setPredicatePrompt(null);
+      setPointerConnection(null);
+    }
+  };
+
+  const chooseTarget = (source: CanvasNode, target: CanvasNode) => {
+    if (!canConnect(source) || !canConnect(target)) {
+      setConnectStatus("Connections need file cards with resolved note or block identities.");
+      return;
+    }
+    const predicates = connectPredicates();
+    setConnectingFrom(null);
+    setConnectStatus(null);
+    if (predicates.length === 1) {
+      void writeConnection(source, target, predicates[0]!);
+    } else if (predicates.length > 1) {
+      setPredicatePrompt({ source, target, predicates, selected: predicates[0]! });
+    }
+  };
+
+  const beginKeyboardConnection = (node: CanvasNode) => {
+    if (writingConnection()) return;
+    setConnectStatus(null);
+    setPredicatePrompt(null);
+    setConnectingFrom((current) => current?.id === node.id ? null : node);
+  };
+
+  const beginPointerConnection = (node: CanvasNode, event: PointerEvent) => {
+    if (event.button !== 0 || !canConnect(node) || writingConnection()) return;
+    event.preventDefault();
+    setConnectStatus(null);
+    setPredicatePrompt(null);
+    setConnectingFrom(node);
+    setPointerConnection({ source: node, pointerId: event.pointerId });
+  };
+
+  const updatePointerPreview = (event: PointerEvent) => {
+    const active = pointerConnection();
+    if (!active || active.pointerId !== event.pointerId || !pointerPreviewLine || !viewportElement) return;
+    const rect = viewportElement.getBoundingClientRect();
+    const sourceX = active.source.x - bounds().left + active.source.width / 2;
+    const sourceY = active.source.y - bounds().top + active.source.height / 2;
+    const targetX = event.clientX - rect.left + viewportElement.scrollLeft;
+    const targetY = event.clientY - rect.top + viewportElement.scrollTop;
+    pointerPreviewLine.setAttribute("x1", String(sourceX));
+    pointerPreviewLine.setAttribute("y1", String(sourceY));
+    pointerPreviewLine.setAttribute("x2", String(targetX));
+    pointerPreviewLine.setAttribute("y2", String(targetY));
+  };
+
+  const finishPointerConnection = (event: PointerEvent) => {
+    const active = pointerConnection();
+    if (!active || active.pointerId !== event.pointerId) return;
+    setPointerConnection(null);
+    const pointElement = typeof document.elementFromPoint === "function"
+      ? document.elementFromPoint(event.clientX, event.clientY)
+      : null;
+    const targetElement = pointElement?.closest<HTMLElement>("[data-canvas-node-id]")
+      ?? (event.target instanceof Element ? event.target.closest<HTMLElement>("[data-canvas-node-id]") : null);
+    const targetId = targetElement?.dataset.canvasNodeId;
+    if (!targetId) {
+      setConnectingFrom(null);
+      setConnectStatus("Connection cancelled.");
+      return;
+    }
+    const target = nodes().find((node) => node.id === targetId);
+    if (!target) {
+      setConnectingFrom(null);
+      setConnectStatus("Connection cancelled.");
+      return;
+    }
+    if (target.id === active.source.id) {
+      setConnectingFrom(active.source);
+      return;
+    }
+    chooseTarget(active.source, target);
+  };
+
+  const cancelPointerConnection = (event: PointerEvent) => {
+    const active = pointerConnection();
+    if (!active || active.pointerId !== event.pointerId) return;
+    setPointerConnection(null);
+    setConnectingFrom(null);
+    setConnectStatus("Connection cancelled.");
+  };
+
   onMount(() => {
     measure();
+    window.addEventListener("pointermove", updatePointerPreview);
+    window.addEventListener("pointerup", finishPointerConnection);
+    window.addEventListener("pointercancel", cancelPointerConnection);
+    onCleanup(() => {
+      window.removeEventListener("pointermove", updatePointerPreview);
+      window.removeEventListener("pointerup", finishPointerConnection);
+      window.removeEventListener("pointercancel", cancelPointerConnection);
+    });
     if (typeof ResizeObserver !== "undefined") {
       const observer = new ResizeObserver(scheduleMeasure);
       observer.observe(viewportElement);
@@ -130,36 +369,176 @@ function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: 
       if (frame !== undefined && typeof cancelAnimationFrame !== "undefined") cancelAnimationFrame(frame);
     });
   });
+  onCleanup(() => { edgeRequest++; });
 
   return (
     <div
-      class="spatial-canvas-viewport"
-      ref={viewportElement}
-      role="region"
-      aria-label={props.view.name}
-      tabIndex={0}
-      onScroll={scheduleMeasure}
+      class="spatial-canvas-stage"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || writingConnection()) return;
+        if (!connectingFrom() && !predicatePrompt()) return;
+        event.preventDefault();
+        event.stopPropagation();
+        setConnectingFrom(null);
+        setPointerConnection(null);
+        setPredicatePrompt(null);
+        setConnectStatus("Connection cancelled.");
+      }}
     >
-      <Show when={hasViewport()} fallback={<p class="spatial-canvas-message" role="status">Canvas viewport is unavailable.</p>}>
-        <Show when={nodes().length > 0} fallback={<p class="spatial-canvas-message" role="status">This canvas has no cards.</p>}>
-          <div class="spatial-canvas-world" style={{ width: `${bounds().width}px`, height: `${bounds().height}px` }}>
-            <For each={visible()}>
-              {(node) => (
-                <CanvasCard
-                  node={node}
-                  left={bounds().left}
-                  top={bounds().top}
-                  viewState={viewStateFor(node.id)}
-                  vaultKey={props.vaultKey}
-                  vaultRoot={props.vaultRoot}
-                />
-              )}
-            </For>
-          </div>
+      <div
+        class="spatial-canvas-viewport"
+        ref={viewportElement}
+        role="region"
+        aria-label={props.view.name}
+        tabIndex={0}
+        onScroll={scheduleMeasure}
+      >
+        <Show when={hasViewport()} fallback={<p class="spatial-canvas-message" role="status">Canvas viewport is unavailable.</p>}>
+          <Show when={nodes().length > 0} fallback={<p class="spatial-canvas-message" role="status">This canvas has no cards.</p>}>
+            <div class="spatial-canvas-world" style={{ width: `${bounds().width}px`, height: `${bounds().height}px` }}>
+              <Show when={positionedEdges().length > 0 || pointerConnection()}>
+                <svg
+                  class="spatial-canvas-edges"
+                  viewBox={`0 0 ${bounds().width} ${bounds().height}`}
+                  style={{ width: `${bounds().width}px`, height: `${bounds().height}px` }}
+                  role="group"
+                  aria-label="Canvas connections"
+                >
+                  <defs>
+                    <marker id={`spatial-canvas-arrow-${props.view.id}`} markerWidth="4" markerHeight="4" refX="4" refY="2" orient="auto" markerUnits="strokeWidth">
+                      <path d="M 0 0 L 4 2 L 0 4 z" />
+                    </marker>
+                  </defs>
+                  <Show when={pointerConnection()}>
+                    <line
+                      class="spatial-canvas-edge-preview"
+                      ref={(element) => { pointerPreviewLine = element; }}
+                      marker-end={`url(#spatial-canvas-arrow-${props.view.id})`}
+                    />
+                  </Show>
+                  <For each={positionedEdges()}>
+                    {(positioned) => (
+                      <g
+                        data-canvas-edge-predicate={positioned.edge.predicate}
+                        role="img"
+                        aria-label={`${positioned.edge.predicate} from ${canvasNodeLabel(positioned.source)} to ${canvasNodeLabel(positioned.target)}`}
+                      >
+                        <title>{positioned.edge.predicate}</title>
+                        <line
+                          class="spatial-canvas-edge"
+                          x1={positioned.x1}
+                          y1={positioned.y1}
+                          x2={positioned.x2}
+                          y2={positioned.y2}
+                          marker-end={`url(#spatial-canvas-arrow-${props.view.id})`}
+                        />
+                        <text class="spatial-canvas-edge-label" x={positioned.labelX} y={positioned.labelY}>
+                          {positioned.edge.predicate}
+                        </text>
+                      </g>
+                    )}
+                  </For>
+                </svg>
+              </Show>
+              <For each={visible()}>
+                {(node) => (
+                  <CanvasCard
+                    node={node}
+                    left={bounds().left}
+                    top={bounds().top}
+                    viewState={viewStateFor(node.id)}
+                    vaultKey={props.vaultKey}
+                    vaultRoot={props.vaultRoot}
+                    canConnect={canConnect(node)}
+                    connectionActive={Boolean(connectingFrom())}
+                    connectingFrom={connectingFrom()?.id === node.id}
+                    writing={writingConnection()}
+                    onStartConnect={(event) => {
+                      if (event.detail !== 0) return;
+                      beginKeyboardConnection(node);
+                    }}
+                    onStartPointerConnect={(event) => beginPointerConnection(node, event)}
+                    onConnectTo={() => {
+                      const source = connectingFrom();
+                      if (source) chooseTarget(source, node);
+                    }}
+                  />
+                )}
+              </For>
+            </div>
+          </Show>
         </Show>
+      </div>
+      <Show when={feedback() || predicatePrompt()}>
+        <div class="spatial-canvas-feedback">
+          <Show when={feedback()}>
+            {(message) => <p role="status" aria-live="polite">{message()}</p>}
+          </Show>
+          <Show when={predicatePrompt()}>
+            {(prompt) => (
+              <div class="spatial-canvas-predicate-prompt" role="group" aria-label="Choose a predicate">
+                <label>
+                  Predicate
+                  <select
+                    aria-label="Predicate"
+                    value={prompt().selected}
+                    disabled={writingConnection()}
+                    onChange={(event) => setPredicatePrompt((current) => current
+                      ? { ...current, selected: event.currentTarget.value }
+                      : current)}
+                  >
+                    <For each={prompt().predicates}>{(predicate) => <option value={predicate}>{predicate}</option>}</For>
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  class="editor-action spatial-canvas-connect-control"
+                  aria-label="Connect cards"
+                  disabled={writingConnection()}
+                  onClick={() => void writeConnection(prompt().source, prompt().target, prompt().selected)}
+                >
+                  Connect
+                </button>
+                <button
+                  type="button"
+                  class="editor-action spatial-canvas-connect-control"
+                  disabled={writingConnection()}
+                  onClick={() => {
+                    setPredicatePrompt(null);
+                    setConnectStatus("Connection cancelled.");
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </Show>
+        </div>
       </Show>
     </div>
   );
+}
+
+async function connectionLocation(node: CanvasNode): Promise<{ path: string; target: PropertyTarget } | null> {
+  const canonicalId = node.canonical_id;
+  if (!canonicalId) return null;
+  const notePath = await host.noteIdentityPath(canonicalId);
+  if (notePath) return { path: notePath, target: { scope: "file" } };
+  const blockPath = await host.blockIdentityPath(canonicalId);
+  return blockPath ? { path: blockPath, target: { scope: "block", block_id: canonicalId } } : null;
+}
+
+function canvasNodeLabel(node: CanvasNode): string {
+  return node.label || node.file || node.id;
+}
+
+function describeExistingValue(value: unknown): string {
+  if (typeof value === "string") return value;
+  try {
+    return JSON.stringify(value) ?? String(value);
+  } catch {
+    return String(value);
+  }
 }
 
 function CanvasCard(props: {
@@ -169,8 +548,15 @@ function CanvasCard(props: {
   viewState: NonNullable<MirrorOptions["viewState"]>;
   vaultKey: string;
   vaultRoot: string;
+  canConnect: boolean;
+  connectionActive: boolean;
+  connectingFrom: boolean;
+  writing: boolean;
+  onStartConnect: (event: MouseEvent) => void;
+  onStartPointerConnect: (event: PointerEvent) => void;
+  onConnectTo: () => void;
 }) {
-  const label = () => props.node.label || props.node.file || props.node.id;
+  const label = () => canvasNodeLabel(props.node);
   return (
     <article
       class="spatial-canvas-card"
@@ -186,7 +572,32 @@ function CanvasCard(props: {
         height: `${props.node.height}px`,
       }}
     >
-      <header class="spatial-canvas-card-title">{label()}</header>
+      <header class="spatial-canvas-card-title">
+        <span class="spatial-canvas-card-label">{label()}</span>
+        <Show when={props.canConnect && (!props.connectionActive || props.connectingFrom)}>
+          <button
+            type="button"
+            class="editor-action spatial-canvas-connect-control"
+            aria-label={props.connectingFrom ? `Cancel connection from ${label()}` : `Connect from ${label()}`}
+            disabled={props.writing}
+            onPointerDown={props.onStartPointerConnect}
+            onClick={props.onStartConnect}
+          >
+            {props.connectingFrom ? "Cancel" : "Connect"}
+          </button>
+        </Show>
+        <Show when={props.canConnect && props.connectionActive && !props.connectingFrom}>
+          <button
+            type="button"
+            class="editor-action spatial-canvas-connect-control"
+            aria-label={`Connect to ${label()}`}
+            disabled={props.writing}
+            onClick={props.onConnectTo}
+          >
+            Connect to
+          </button>
+        </Show>
+      </header>
       <Switch>
         <Match when={props.node.type === "file"}>
           <CanvasFileCard node={props.node} viewState={props.viewState} vaultKey={props.vaultKey} vaultRoot={props.vaultRoot} />
