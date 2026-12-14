@@ -78,7 +78,9 @@
         {
           "slice": "W1: exit criteria pass end to end",
           "after": "W1: constructors part 2"
-        }
+        },
+        "W1b.1 layout edits: read slice W1b.1 in docs/build-playbook.md and the sections of docs/free-form-css.md it names",
+        "W1b.2 layout maker sheet: read slice W1b.2 in docs/build-playbook.md and the sections of docs/free-form-css.md it names"
       ]
     },
     "A3": {
@@ -180,13 +182,20 @@
         "app/src/features/canvas/CanvasPanel.tsx",
         "app/src/features/canvas/CanvasPanel.test.tsx",
         "app/src/features/canvas/canvas.css",
-        "docs/spikes/w2a*.md"
+        "docs/spikes/w2a*.md", "app/src/features/style-maker/**", "app/src/features/free-form/**", "crates/core/src/css*.rs", "crates/core/Cargo.toml", "app/src-tauri/src/css*.rs", "crates/cli/**", "app/src/features/workspace/**", "app/src/features/commands/**", "docs/development.md", "docs/audit/w2c.md"
       ],
       "queue": [
         "W2a: @scope isolation for view blocks and canvas cards, with the [data-scope-id] fallback where @scope is missing (D102). No extension widget is mounted yet: do not build one, and say so in your final message",
         "W2a: Live Preview probe: switching themes and moving the cursor change no line height (D23, D102, D107); build on docs/spikes/editor-styling.md and finish what it leaves",
         "W2b: native window materials on chrome surfaces behind opt-in tokens, with the opaque editor backing, the contrast check and the reduced-transparency fallback (D115)",
-        "W2b.1 window material token || FILES app/src/features/theme*, app/src-tauri/src/shell*.rs, app/src-tauri/tauri.conf.json, app/src-tauri/src/lib.rs. ROADMAP W2b 'Native shell', D113, D154; docs/build-playbook.md W2b.1; docs/spikes/w2b-platform.md. REQUIRED: build what the playbook slice says for --window-material (none, auto, vibrancy, mica, acrylic), chrome surfaces only, editor and reading surfaces stay opaque, none when unavailable, unknown or reduced transparency. A platform you did not run stays not run (D107). If macOS needs transparency or a private API flag in the config, say so plainly in your final message."
+        "W2b.1 window material token || FILES app/src/features/theme*, app/src-tauri/src/shell*.rs, app/src-tauri/tauri.conf.json, app/src-tauri/src/lib.rs. ROADMAP W2b 'Native shell', D113, D154; docs/build-playbook.md W2b.1; docs/spikes/w2b-platform.md. REQUIRED: build what the playbook slice says for --window-material (none, auto, vibrancy, mica, acrylic), chrome surfaces only, editor and reading surfaces stay opaque, none when unavailable, unknown or reduced transparency. A platform you did not run stays not run (D107). If macOS needs transparency or a private API flag in the config, say so plainly in your final message.",
+        "W2c.2 stylesheet reader: read slice W2c.2 in docs/build-playbook.md and the sections of docs/free-form-css.md it names",
+        {"slice": "W2c.1 hooks and protected rules: read slice W2c.1 in docs/build-playbook.md and the sections of docs/free-form-css.md it names", "after": "W3.1 style tag"},
+        "W2c.3 switch, loading and reload: read slice W2c.3 in docs/build-playbook.md and the sections of docs/free-form-css.md it names",
+        "W2c.4 height check and recovery: read slice W2c.4 in docs/build-playbook.md and the sections of docs/free-form-css.md it names",
+        "W2c.5 notes css CLI: read slice W2c.5 in docs/build-playbook.md and the sections of docs/free-form-css.md it names",
+        "W2c.6 style maker tokens and marked blocks: read slice W2c.6 in docs/build-playbook.md and the sections of docs/free-form-css.md it names",
+        "W2c.7 style maker leaving and undo: read slice W2c.7 in docs/build-playbook.md and the sections of docs/free-form-css.md it names"
       ]
     },
     "D": {
@@ -214,7 +223,7 @@
         "crates/core/src/graph*.rs",
         "docs/spikes/w6*.md",
         "docs/spikes/w7*.md",
-        "app/src/features/workspace/**", "app/src/features/rules/**", "crates/core/src/rules.rs"
+        "app/src/features/workspace/**", "app/src/features/rules/**", "crates/core/src/rules.rs", "app/src/features/views/**", "app/src/features/file-tree/**", "app/src/features/backlinks/**", "app/src/features/record/**"
       ],
       "queue": [
         "W6 step 3: edge layer with on_connect write-back (6.3, D56, D63)",
