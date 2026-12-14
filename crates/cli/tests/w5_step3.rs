@@ -48,18 +48,7 @@ fn invoke_json(args: &[OsString]) -> Output {
         .unwrap()
 }
 
-fn successful_json(args: &[OsString]) -> (Output, serde_json::Value) {
-    let output = invoke_json(args);
-    assert_eq!(
-        output.status.code(),
-        Some(0),
-        "command failed: {}\n{}",
-        args.iter()
-            .map(|arg| arg.to_string_lossy())
-            .collect::<Vec<_>>()
-            .join(" "),
-        String::from_utf8_lossy(&output.stderr)
-    );
+fn json_value(output: &Output) -> serde_json::Value {
     let value = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
         panic!(
             "stdout was not one JSON value: {error}: {:?}",
@@ -72,6 +61,22 @@ fn successful_json(args: &[OsString]) -> (Output, serde_json::Value) {
         output.stdout, stable_bytes,
         "JSON was not compact and stable"
     );
+    value
+}
+
+fn successful_json(args: &[OsString]) -> (Output, serde_json::Value) {
+    let output = invoke_json(args);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "command failed: {}\n{}",
+        args.iter()
+            .map(|arg| arg.to_string_lossy())
+            .collect::<Vec<_>>()
+            .join(" "),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value = json_value(&output);
     (output, value)
 }
 
@@ -280,12 +285,20 @@ fn json_errors_keep_the_documented_exit_codes() {
         path_arg(&temp.path().join("missing-vault")),
     ]));
     assert_eq!(invalid.status.code(), Some(1));
-    let invalid: serde_json::Value = serde_json::from_slice(&invalid.stdout).unwrap();
-    assert_eq!(invalid["exit_code"], 1);
+    let invalid_value = json_value(&invalid);
+    assert_eq!(
+        invalid.stdout,
+        invoke_json(&args([
+            word("validate"),
+            path_arg(&temp.path().join("missing-vault")),
+        ]))
+        .stdout
+    );
+    assert_eq!(invalid_value["exit_code"], 1);
 
     let bad_arguments = invoke_json(&args([word("tree")]));
     assert_eq!(bad_arguments.status.code(), Some(1));
-    let bad_arguments: serde_json::Value = serde_json::from_slice(&bad_arguments.stdout).unwrap();
+    let bad_arguments = json_value(&bad_arguments);
     assert_eq!(bad_arguments["exit_code"], 1);
 
     let vault = temp.path().join("vault");
@@ -301,8 +314,295 @@ fn json_errors_keep_the_documented_exit_codes() {
         path_arg(&settings),
     ]));
     assert_eq!(doctor.status.code(), Some(1));
-    let doctor: serde_json::Value = serde_json::from_slice(&doctor.stdout).unwrap();
+    let doctor = json_value(&doctor);
     assert!(!doctor["ok"].as_bool().unwrap());
     assert_eq!(doctor["storage"][0]["location"], "inside_vault");
     assert_eq!(doctor["exit_code"], 1);
+}
+
+#[test]
+fn json_patch_preserves_bom_crlf_unicode_and_rejects_a_stale_revision() {
+    let temp = TestDirectory::new();
+    let vault = temp.path().join("vault");
+    let note_path = vault.join("entry-Δ.md");
+    let data_dir = temp.path().join("app-data");
+    let source = "\u{feff}---\r\nstatus: active\r\n---\r\nCafé 🧭\r\n";
+    fs::create_dir_all(&vault).unwrap();
+    fs::write(&note_path, source.as_bytes()).unwrap();
+    let revision = Revision::of(source.as_bytes(), None).hash;
+    let patch = args([
+        word("patch"),
+        path_arg(&vault),
+        word("entry-Δ.md"),
+        word("--data-dir"),
+        path_arg(&data_dir),
+        word("--scope"),
+        word("file"),
+        word("--key"),
+        word("status"),
+        word("--value"),
+        word("café 🌱"),
+        word("--rev"),
+        word(&revision),
+    ]);
+
+    let (_, saved) = successful_json(&patch);
+    let patched = fs::read(&note_path).unwrap();
+    assert!(patched.starts_with(b"\xef\xbb\xbf"));
+    assert!(
+        patched
+            .windows("Café 🧭".len())
+            .any(|part| part == "Café 🧭".as_bytes())
+    );
+    assert!(
+        patched
+            .windows("café 🌱".len())
+            .any(|part| part == "café 🌱".as_bytes())
+    );
+    assert!(
+        patched
+            .iter()
+            .enumerate()
+            .all(|(index, byte)| { *byte != b'\n' || (index > 0 && patched[index - 1] == b'\r') })
+    );
+    assert_eq!(saved["revision"], Revision::of(&patched, None).hash);
+
+    let conflict = invoke_json(&patch);
+    assert_eq!(conflict.status.code(), Some(2));
+    let conflict_value = json_value(&conflict);
+    assert_eq!(conflict_value["exit_code"], 2);
+    assert_eq!(fs::read(&note_path).unwrap(), patched);
+}
+
+#[test]
+fn json_mode_returns_empty_results_and_stable_bytes_for_an_empty_vault() {
+    let temp = TestDirectory::new();
+    let vault_path = temp.path().join("vault");
+    let index_path = temp.path().join("index/vault.sqlite");
+    let request_path = temp.path().join("request.json");
+    fs::create_dir(&vault_path).unwrap();
+    let vault = Vault::open(&vault_path).unwrap();
+    let (mut index, _) = Index::open(&index_path).unwrap();
+    index.sync(&vault).unwrap();
+    drop(index);
+    fs::write(
+        &request_path,
+        br#"{"scope":"notes","filters":[],"formula_ids":[],"cursor":null,"page_size":10,"today":"2026-12-11"}"#,
+    )
+    .unwrap();
+
+    let commands = [
+        args([word("validate"), path_arg(&vault_path)]),
+        args([word("tree"), path_arg(&vault_path)]),
+        args([
+            word("search"),
+            path_arg(&vault_path),
+            word(""),
+            word("--index"),
+            path_arg(&index_path),
+        ]),
+        args([
+            word("query"),
+            path_arg(&vault_path),
+            word("--index"),
+            path_arg(&index_path),
+            word("--request-file"),
+            path_arg(&request_path),
+        ]),
+        args([word("census"), path_arg(&vault_path)]),
+    ];
+    let values = commands
+        .iter()
+        .map(|command| {
+            let (first, value) = successful_json(command);
+            let (second, _) = successful_json(command);
+            assert_eq!(first.stdout, second.stdout);
+            value
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(values[0]["diagnostics"], serde_json::json!([]));
+    assert_eq!(values[1], serde_json::json!([]));
+    assert_eq!(values[2], serde_json::json!([]));
+    assert_eq!(values[3]["rows"], serde_json::json!([]));
+    assert_eq!(values[4]["notes"], 0);
+}
+
+#[test]
+fn json_errors_cover_invalid_declarations_missing_notes_and_query_limits() {
+    let temp = TestDirectory::new();
+    let vault = temp.path().join("vault");
+    let index_path = temp.path().join("index/vault.sqlite");
+    let settings = temp.path().join("settings");
+    fs::create_dir_all(vault.join(".notes-app/schemas")).unwrap();
+    fs::create_dir(&settings).unwrap();
+    fs::write(vault.join(".notes-app/schemas/broken.schema.json"), "{").unwrap();
+    let core_vault = Vault::open(&vault).unwrap();
+    let (mut index, _) = Index::open(&index_path).unwrap();
+    index.sync(&core_vault).unwrap();
+    drop(index);
+
+    let validation = invoke_json(&args([word("validate"), path_arg(&vault)]));
+    assert_eq!(validation.status.code(), Some(0));
+    let validation_value = json_value(&validation);
+    assert!(
+        validation_value["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| { item["code"] == "invalid_schema" })
+    );
+
+    let strict = invoke_json(&args([
+        word("validate"),
+        path_arg(&vault),
+        word("--strict"),
+    ]));
+    assert_eq!(strict.status.code(), Some(1));
+    let strict_value = json_value(&strict);
+    assert_eq!(strict_value["diagnostics"], validation_value["diagnostics"]);
+    assert_eq!(strict_value["exit_code"], 1);
+
+    let missing_note = invoke_json(&args([
+        word("render"),
+        path_arg(&vault),
+        word("missing.md"),
+    ]));
+    assert_eq!(missing_note.status.code(), Some(1));
+    assert_eq!(json_value(&missing_note)["exit_code"], 1);
+
+    let request_path = temp.path().join("oversized-request.json");
+    fs::write(
+        &request_path,
+        br#"{"scope":"notes","filters":[],"formula_ids":[],"cursor":null,"page_size":1001,"today":"2026-12-11"}"#,
+    )
+    .unwrap();
+    let oversized = invoke_json(&args([
+        word("query"),
+        path_arg(&vault),
+        word("--index"),
+        path_arg(&index_path),
+        word("--request-file"),
+        path_arg(&request_path),
+    ]));
+    assert_eq!(oversized.status.code(), Some(1));
+    assert_eq!(json_value(&oversized)["exit_code"], 1);
+}
+
+#[test]
+fn json_output_is_not_enabled_by_a_positional_value_named_json() {
+    let temp = TestDirectory::new();
+    let output = Command::new(env!("CARGO_BIN_EXE_notes"))
+        .args(["tree", "--", "--json"])
+        .current_dir(temp.path())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        output.stdout.is_empty(),
+        "unexpected JSON mode: {:?}",
+        output.stdout
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).starts_with("error:"));
+}
+
+#[test]
+fn racing_json_patch_commands_produce_one_save_and_one_conflict() {
+    let temp = TestDirectory::new();
+    let vault = temp.path().join("vault");
+    let data_dir = temp.path().join("app-data");
+    let source = "---\nstatus: initial\n---\nA neutral entry.\n";
+    fs::create_dir_all(&vault).unwrap();
+    fs::write(vault.join("entry.md"), source).unwrap();
+    let revision = Revision::of(source.as_bytes(), None).hash;
+    let start = std::sync::Arc::new(std::sync::Barrier::new(3));
+    let patch = |value: &'static str| {
+        args([
+            word("patch"),
+            path_arg(&vault),
+            word("entry.md"),
+            word("--data-dir"),
+            path_arg(&data_dir),
+            word("--scope"),
+            word("file"),
+            word("--key"),
+            word("status"),
+            word("--value"),
+            word(value),
+            word("--rev"),
+            word(&revision),
+        ])
+    };
+    let run = |value, start: std::sync::Arc<std::sync::Barrier>| {
+        let command = patch(value);
+        std::thread::spawn(move || {
+            start.wait();
+            invoke_json(&command)
+        })
+    };
+    let first = run("one", start.clone());
+    let second = run("two", start.clone());
+    start.wait();
+    let outputs = [first.join().unwrap(), second.join().unwrap()];
+    assert_eq!(
+        outputs
+            .iter()
+            .filter(|output| output.status.code() == Some(0))
+            .count(),
+        1
+    );
+    assert_eq!(
+        outputs
+            .iter()
+            .filter(|output| output.status.code() == Some(2))
+            .count(),
+        1
+    );
+    for output in &outputs {
+        let value = json_value(output);
+        match output.status.code() {
+            Some(0) => assert!(value["revision"].as_str().is_some()),
+            Some(2) => assert_eq!(value["exit_code"], 2),
+            code => panic!("unexpected exit code: {code:?}"),
+        }
+    }
+    let saved = fs::read_to_string(vault.join("entry.md")).unwrap();
+    assert!(saved.contains("status: one") ^ saved.contains("status: two"));
+}
+
+#[cfg(unix)]
+#[test]
+fn json_patch_reports_unreadable_notes_as_input_errors() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = TestDirectory::new();
+    let vault = temp.path().join("vault");
+    let note_path = vault.join("entry.md");
+    let source = "---\nstatus: active\n---\nA neutral entry.\n";
+    fs::create_dir_all(&vault).unwrap();
+    fs::write(&note_path, source).unwrap();
+    fs::set_permissions(&note_path, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::File::open(&note_path).is_ok() {
+        fs::set_permissions(&note_path, fs::Permissions::from_mode(0o644)).unwrap();
+        return;
+    }
+    let patch = args([
+        word("patch"),
+        path_arg(&vault),
+        word("entry.md"),
+        word("--data-dir"),
+        path_arg(&temp.path().join("app-data")),
+        word("--scope"),
+        word("file"),
+        word("--key"),
+        word("status"),
+        word("--value"),
+        word("updated"),
+        word("--rev"),
+        word(&Revision::of(source.as_bytes(), None).hash),
+    ]);
+    let output = invoke_json(&patch);
+    fs::set_permissions(&note_path, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(json_value(&output)["exit_code"], 1);
+    assert_eq!(fs::read(&note_path).unwrap(), source.as_bytes());
 }

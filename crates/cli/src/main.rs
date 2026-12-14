@@ -1486,9 +1486,10 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let json = cli.json;
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) => exit_for_error(error, json_requested),
+        Err(error) => exit_for_error(error, json),
     }
 }
 
@@ -1554,6 +1555,10 @@ mod tests {
         let vault = Vault::open(&vault_path).unwrap();
         std::fs::remove_file(vault_path.join("Alpha.md")).unwrap();
 
+        let (failed, report, _) =
+            doctor_report(&vault, &temp.0.join("index.sqlite"), &temp.0).unwrap();
+        assert!(failed);
+        assert_eq!(report["encodings"][0]["status"], "unavailable");
         assert!(print_doctor(&vault, &temp.0.join("index.sqlite"), &temp.0).unwrap());
     }
 
