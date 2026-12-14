@@ -5,6 +5,9 @@
 //                            node tools/lanes/run.mjs --decide "D108"
 //                            node tools/lanes/run.mjs --stop A      (stop one lane, others keep going)
 //                            node tools/lanes/run.mjs --resume A    (let a stopped lane run again)
+//                            node tools/lanes/run.mjs --restart A   (new agent for lane A, keeping its work)
+//                            node tools/lanes/run.mjs --fix A "..." (new agent for lane A, told to make this change)
+//                            node tools/lanes/run.mjs --reset A     (start lane A's slice over; old work kept on a backup branch)
 //                            node tools/lanes/run.mjs --revert 123  (undo merged pull request #123 with a new one)
 // Needs: the codex CLI signed in, gh signed in.
 // Nothing is written inside the repo: worktrees, logs and state live in lanes.json "worktrees".
@@ -86,6 +89,20 @@ if (opt('--resume')) {
   console.log(`lane ${opt('--resume')} may run again; start the harness for it`);
   process.exit(0);
 }
+// --restart, --fix and --reset leave a file in _control/ for the running harness, which stops that one
+// lane, applies it and starts the lane again. Only the harness writes the state, so nothing is lost.
+const controlDir = path.join(root, '_control');
+for (const action of ['restart', 'fix', 'reset']) {
+  if (!flag(`--${action}`)) continue;
+  const id = opt(`--${action}`), text = action === 'fix' ? args[args.indexOf('--fix') + 2] : undefined;
+  if (!cfg.lanes[id] || (action === 'fix' && !text?.trim())) { console.log(cfg.lanes[id] ? '--fix needs the change in quotes after the lane' : `no such lane: ${id}`); process.exit(1); }
+  fs.mkdirSync(controlDir, { recursive: true });
+  const file = path.join(controlDir, id);
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify({ action, text }));
+  fs.renameSync(`${file}.tmp`, file);
+  console.log(`asked lane ${id} to ${action}; a running harness does it within seconds, otherwise the next start does`);
+  process.exit(0);
+}
 // --revert 123 undoes merged pull request #123 with a new pull request; it never rewrites main.
 if (opt('--revert')) {
   const n = opt('--revert');
@@ -101,7 +118,8 @@ if (opt('--revert')) {
   console.log(sh('gh', ['pr', 'create', '--base', cfg.base, '--head', `revert/${n}`, '--title', `Revert #${n}`, '--body', `Reverts #${n}.`], dir).out.trim());
   process.exit(0);
 }
-const stopAsked = (id) => fs.existsSync(path.join(stopDir, id));
+// A waiting command stops the lane the same way, until the harness has applied it.
+const stopAsked = (id) => fs.existsSync(path.join(stopDir, id)) || fs.existsSync(path.join(controlDir, id));
 
 // Shared files (Host bindings, core session.rs, Cargo files...) go to main one pull request at a time.
 // The lock is a folder, so it also holds across several harness processes. It is held from the
@@ -296,7 +314,6 @@ function runCodex(id, dir, text, logBase, sandbox = 'workspace-write', role = ''
     // Every heartbeatMinutes: how long this slice has run and what it is doing, so a stuck lane is easy to see.
     const every = cfg.heartbeatMinutes || 1;
     const beat = setInterval(() => {
-      if (stopAsked(id)) { log(id, `stopped by you after ${mins()} min, $${dollars(spent).toFixed(2)}`); child.kill('SIGTERM'); return; }
       // A hung agent sends nothing at all; a slow one still reports its steps. Its work stays in the worktree.
       if (cfg.stallMinutes && Date.now() - heard > cfg.stallMinutes * 60e3) { log(id, `${tag}no output for ${cfg.stallMinutes} min; stopping this agent`); child.kill('SIGTERM'); return; }
       if (mins() >= every && mins() % every === 0) {
@@ -304,6 +321,13 @@ function runCodex(id, dir, text, logBase, sandbox = 'workspace-write', role = ''
         log(id, `${tag}still working: ${mins()} min, ${steps} steps, ${changed} files changed, last: ${last} (cost shows when the slice ends)`);
       }
     }, 60e3);
+    // Checked more often than the heartbeat, so a stop, fix or reset takes effect in seconds.
+    const halt = setInterval(() => {
+      if (!stopAsked(id)) return;
+      clearInterval(halt);
+      log(id, `stopped by you after ${mins()} min, $${dollars(spent).toFixed(2)}`);
+      child.kill('SIGTERM');
+    }, (cfg.pollSeconds ?? 5) * 1000);
     child.stdout.on('data', (d) => {
       heard = Date.now();
       out.write(d);
@@ -343,9 +367,9 @@ function runCodex(id, dir, text, logBase, sandbox = 'workspace-write', role = ''
       for (const line of String(d).split('\n')) if (/^\s*(error|ERROR)\b/.test(line) && OUT_OF_CREDITS.test(line)) outOfCredits(id);
     });
     let ended = false;
-    child.on('error', (e) => { if (ended) return; ended = true; clearTimeout(timer); clearInterval(beat); out.end(); log(id, `could not start codex: ${e.message}`); resolve({ code: -1, spent, startFailed: true }); });
+    child.on('error', (e) => { if (ended) return; ended = true; clearTimeout(timer); clearInterval(beat); clearInterval(halt); out.end(); log(id, `could not start codex: ${e.message}`); resolve({ code: -1, spent, startFailed: true }); });
     child.on('close', (code) => {
-      if (ended) return; ended = true; clearTimeout(timer); clearInterval(beat); out.end();
+      if (ended) return; ended = true; clearTimeout(timer); clearInterval(beat); clearInterval(halt); out.end();
       log(id, `${tag}codex finished in ${mins()} min, $${dollars(spent).toFixed(2)}`);
       // One line per agent run, for --trace.
       const vote = ballot && readBallot(`${logBase}.md`);
@@ -597,8 +621,7 @@ function readLane(id) {
 }
 
 async function lane(id) {
-  let l = cfg.lanes[id];
-  if (!l) return log(id, 'no such lane');
+  let l = readLane(id) ?? cfg.lanes[id];
   const dir = path.join(root, id);
   for (let qi = 0; qi < l.queue.length; qi++) {
     // A queue or ownership edit in lanes.json takes effect at the next slice, without a restart.
@@ -632,7 +655,10 @@ async function lane(id) {
       if (!landed()) {
         log(id, `waiting for ${item.after} to reach main`);
         if (once) return;
-        while (!landed()) { if (stopAll || stopAsked(id)) return; await pause(60); sh('git', ['fetch', '-q', 'origin', cfg.base], repo, true); }
+        // A waiting lane also has to notice a queue edit, or new work never reaches it.
+        const changed = () => JSON.stringify(readLane(id) ?? l) !== JSON.stringify(l);
+        while (!landed() && !changed()) { if (stopAll || stopAsked(id)) return; await pause(60); sh('git', ['fetch', '-q', 'origin', cfg.base], repo, true); }
+        if (changed()) { qi--; continue; }
       }
     }
     const branch = `lane/${id}/${slug(slice)}`;
@@ -746,6 +772,60 @@ async function lane(id) {
   log(id, 'queue finished');
 }
 
+// Applies a waiting command to a lane that has stopped. --restart only forgets why it stopped.
+function applyCommand(id) {
+  const file = path.join(controlDir, id);
+  const { action, text } = JSON.parse(fs.readFileSync(file, 'utf8'));
+  fs.rmSync(file);
+  fs.rmSync(path.join(stopDir, id), { force: true });
+  const l = readLane(id) ?? cfg.lanes[id];
+  const slice = l.queue.map(sliceName).find((n) => !['done', 'pushed'].includes(state.slices[`${id}:${n}`]?.status));
+  if (!slice) return log(id, `${action}: the queue is finished, so there is no slice to ${action}`);
+  const key = `${id}:${slice}`;
+  const st = state.slices[key] || (state.slices[key] = { tries: 0 });
+  if (st.reason?.startsWith('decision needed:')) return log(id, `${action} ignored: ${st.reason} (use --decide)`);
+  const dir = path.join(root, id);
+  if (action === 'reset') {
+    // Nothing is thrown away: whatever the worktree holds goes on a backup branch first.
+    if (fs.existsSync(dir)) {
+      commitAll(dir, `Saved before reset: ${slice}`);
+      if (sh('git', ['rev-list', '--count', `origin/${cfg.base}..HEAD`], dir).out.trim() !== '0') {
+        const backup = `backup/${id}/${slug(slice)}-${Date.now().toString(36)}`;
+        sh('git', ['branch', backup, 'HEAD'], dir);
+        log(id, `reset: the old work is on branch ${backup}`);
+      }
+    }
+    if (st.pr) sh('gh', ['pr', 'close', st.pr, '--comment', 'Closed: the slice is being started over.'], repo, true);
+    state.slices[key] = { tries: 0, fresh: true, notes: st.notes, spent: st.spent };
+  } else {
+    Object.assign(st, { status: undefined, reason: undefined, lastFailure: undefined, tries: 0 });
+    if (action === 'fix') {
+      st.notes = [...(st.notes || []), text.trim()];
+      // Finished work gets exactly this change; unfinished work carries on and reads it as a decision.
+      const committed = st.branch && fs.existsSync(dir) && sh('git', ['rev-list', '--count', `origin/${cfg.base}..HEAD`], dir, true).out.trim() !== '0';
+      if (st.pr || committed) st.feedback = text.trim();
+    }
+  }
+  save();
+  log(id, `${action}: starting the lane again`);
+}
+
+// Runs a lane, and runs it again when a command arrives: after it stopped for that command, or after
+// its queue ended while other lanes are still working.
+let working = 0;
+async function supervise(id) {
+  if (!cfg.lanes[id]) return log(id, 'no such lane');
+  const waiting = () => fs.existsSync(path.join(controlDir, id));
+  for (;;) {
+    working += 1;
+    if (!waiting()) await lane(id).catch((e) => log(id, `stopped: ${e.message}`));
+    working -= 1;
+    while (!once && !dry && !stopAll && !waiting() && working > 0) await pause(5);
+    if (dry || stopAll || !waiting()) return;
+    try { applyCommand(id); } catch (e) { log(id, `command failed: ${e.message}`); }
+  }
+}
+
 if (!dry) {
   const v = spawnSync('codex', ['--version'], { encoding: 'utf8' });
   if (v.error || v.status !== 0) {
@@ -753,5 +833,5 @@ if (!dry) {
     process.exit(1);
   }
 }
-await Promise.all(pick.map((id) => lane(id).catch((e) => log(id, `stopped: ${e.message}`))));
+await Promise.all(pick.map(supervise));
 log('all', `spent about $${dollars(state.spent).toFixed(2)}${cfg.budgetDollars ? ` of a $${cfg.budgetDollars} cap` : ''}${creditsGone ? '; stopped because the credits ran out' : ''}`);

@@ -152,6 +152,31 @@ try {
   child = harness('--once', '--lanes', 'W');
   await exit(child);
   assert.match(log(), /\[W\] failed: the triage reviewer gave no verdict/);
+  // --fix gives one lane a change to make; --reset starts its slice over and keeps the old work.
+  const command = (...a) => exit(harness(...a));
+  write(calls, '');
+  await command('--fix', 'T', 'keep the Z file');
+  child = harness('--once', '--lanes', 'T');
+  await exit(child);
+  assert.match(log(), /\[T\] fix: starting the lane again/);
+  assert.match(read(calls), /^builder workspace-write told$/m, log());
+  await command('--reset', 'T');
+  write(calls, '');
+  child = harness('--once', '--lanes', 'T');
+  await exit(child);
+  assert.match(log(), /\[T\] reset: the old work is on branch backup\/T\/never-good-/);
+  assert.match(git(path.join(wt, 'T'), 'branch', '--list', 'backup/T/*'), /backup/);
+  assert.ok(!fs.existsSync(path.join(wt, '_control/T')), 'the command is used up');
+  // --restart reaches a running harness: the waiting lane runs again without the harness restarting.
+  child = harness('--lanes', 'T');
+  await until(() => state().slices['T:Never good'].status === 'needs-you');
+  write(calls, '');
+  await command('--restart', 'T');
+  await until(() => read(calls).includes('builder') || read(calls).includes('contract'));
+  assert.equal(child.exitCode, null, log());
+  assert.match(log(), /\[T\] restart: starting the lane again/);
+  child.kill('SIGKILL');
+  await exit(child);
   console.log('harness test passed');
 } finally {
   child?.kill('SIGKILL');
