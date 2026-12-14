@@ -201,6 +201,12 @@ function outdentContext(raw: unknown, node: LayoutOutlineNode): {
   if (!parent || parent.kind !== "split" || !parent.parentKey) return null;
   const grandparent = findNode(outline, parent.parentKey);
   if (!grandparent || grandparent.kind !== "split") return null;
+  const parentValue = object(valueAtPath(raw, parent.targetPath));
+  if (
+    currentContext.list.length === 1 &&
+    parentValue &&
+    Object.keys(parentValue).some((member) => !["type", "children", "weights"].includes(member))
+  ) return null;
   const parentSiblings = nodeArrayContext(raw, parent);
   if (!parentSiblings || parentSiblings.arrayName !== "children") return null;
   return { parent, grandparent, parentSiblings };

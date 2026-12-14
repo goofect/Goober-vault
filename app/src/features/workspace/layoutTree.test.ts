@@ -5,6 +5,7 @@ import {
   duplicateLayoutNode,
   indentLayoutNode,
   layoutOutline,
+  layoutTreeCapabilities,
   moveLayoutNode,
   outdentLayoutNode,
   removeLayoutPanel,
@@ -244,6 +245,22 @@ describe("layout JSON outline", () => {
     expect((result?.raw as typeof raw).root.weights).toEqual([3, 1]);
     expect((result?.raw as typeof raw).root.children[0]).toEqual({ tabs: [{ id: "item", kind: "list" }] });
     expect(raw.root.children[0].type).toBe("column");
+  });
+
+  it("keeps outdent unavailable for the only child of a split with unknown members", () => {
+    const raw = {
+      root: {
+        type: "row",
+        children: [
+          { type: "column", future_member: { keep: true }, children: [{ tabs: [] }] },
+          { tabs: [] },
+        ],
+      },
+    };
+    const key = "root/node/children/0/children/0";
+
+    expect(layoutTreeCapabilities(raw, key).outdent).toBe(false);
+    expect(outdentLayoutNode(raw, key)).toBeNull();
   });
 
   it("computes outdent proportions without overflowing large finite weights", () => {

@@ -49,7 +49,9 @@ function LayoutOutlineList(props: {
               if (event.currentTarget === event.target) props.select(node.key);
             }}
             onClick={(event) => {
-              if (event.currentTarget === event.target) props.select(node.key);
+              if (event.currentTarget === event.target || event.currentTarget.firstElementChild === event.target) {
+                props.select(node.key);
+              }
             }}
             onKeyDown={(event) => {
               if (event.currentTarget !== event.target) return;
@@ -73,7 +75,7 @@ function LayoutOutlineList(props: {
               target.focus();
             }}
           >
-            {node.label}
+            <span class="layout-editor-tree-label">{node.label}</span>
             <Show when={node.children.length > 0}>
               <LayoutOutlineList nodes={node.children} selectedKey={props.selectedKey} select={props.select} />
             </Show>

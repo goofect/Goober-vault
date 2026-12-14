@@ -114,10 +114,37 @@ describe("layout JSON editor", () => {
     expect(rootItem.tabIndex).toBe(0);
     expect(rootItem.getAttribute("role")).toBe("treeitem");
     expect(rootItem.getAttribute("aria-selected")).toBe("true");
+    expect(rootItem.querySelector(":scope > .layout-editor-tree-label")?.textContent).toBe("Root");
+    const panelLabel = panelItem.querySelector<HTMLElement>(":scope > .layout-editor-tree-label");
+    expect(panelLabel?.textContent).toBe("Alpha (list)");
     panelItem.focus();
-    panelItem.click();
+    panelLabel?.click();
     expect(panelItem.getAttribute("aria-selected")).toBe("true");
     expect(rootItem.getAttribute("aria-selected")).toBe("false");
+  });
+
+  it("disables outdent for the only child of a split with unknown members", () => {
+    const current = layout();
+    current.raw = {
+      format: 2,
+      id: "layout-main",
+      name: "Alpha",
+      root: {
+        type: "row",
+        children: [
+          { type: "column", future_member: { keep: true }, children: [{ tabs: [] }] },
+          { tabs: [] },
+        ],
+      },
+    };
+    setState("layoutRegistry", { layouts: [current], diagnostics: [] });
+    openEditor();
+
+    root.querySelector<HTMLLIElement>("[data-layout-key='root/node/children/0/children/0']")!.click();
+    const outdent = [...root.querySelectorAll<HTMLButtonElement>(".layout-editor-tree-actions button")]
+      .find((button) => button.textContent?.trim() === "Outdent");
+
+    expect(outdent?.disabled).toBe(true);
   });
 
   it("moves tree selection with arrow keys", () => {
