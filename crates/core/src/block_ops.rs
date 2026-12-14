@@ -1,8 +1,8 @@
 //! Revision-checked block moves. Plans are dry runs; commit journals the destination,
 //! referrer rewrites, and source removal so recovery can always roll forward.
 
-use std::fs::{self, File};
-use std::io::{self, Write};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -59,6 +59,31 @@ pub struct BlockMovePlanSummary {
 pub struct BlockMovePlan {
     pub summary: BlockMovePlanSummary,
     journal: MoveJournal,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockExtractPlanSummary {
+    pub move_id: String,
+    pub source: BlockRef,
+    pub destination: String,
+    pub title: String,
+    pub source_revision: Revision,
+    pub referrers: Vec<BlockMoveReferrer>,
+}
+
+#[derive(Debug)]
+pub struct BlockExtractPlan {
+    pub summary: BlockExtractPlanSummary,
+    journal: MoveJournal,
+}
+
+#[derive(Debug, Clone)]
+pub struct BlockExtractRequest {
+    pub source: BlockRef,
+    pub destination: String,
+    pub title: String,
+    pub skeleton: String,
+    pub expected_source: Revision,
 }
 
 impl MoveJournal {
@@ -173,6 +198,20 @@ struct MovedChild {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+struct ExtractedHeading {
+    source: String,
+    destination: String,
+}
+
+#[derive(Clone)]
+struct ExtractedLinkContext {
+    source_note: String,
+    destination: String,
+    anchors: Vec<String>,
+    headings: Vec<ExtractedHeading>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct MoveJournal {
     version: u32,
     move_id: String,
@@ -193,6 +232,14 @@ struct MoveJournal {
     destination_after_hash: String,
     destination_after: String,
     destination_written: bool,
+    #[serde(default)]
+    destination_create_only: bool,
+    #[serde(default)]
+    extracted_headings: Vec<ExtractedHeading>,
+    #[serde(default)]
+    extracted_content_start: Option<usize>,
+    #[serde(default)]
+    keep_source_heading: bool,
     source_before_hash: String,
     source_after_refs_hash: String,
     source_after_refs: String,
@@ -529,6 +576,7 @@ fn rewrite_link(raw: &str, wiki: bool, destination: &str, anchor: &str) -> Optio
             .unwrap_or(destination)
             .to_string()
     };
+    let destination = encode_markdown_path(&destination);
     Some(format!(
         "{}{}#^{}{}",
         &raw[..url_start],
@@ -536,6 +584,21 @@ fn rewrite_link(raw: &str, wiki: bool, destination: &str, anchor: &str) -> Optio
         anchor,
         &raw[url_end..]
     ))
+}
+
+fn encode_markdown_path(path: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut encoded = String::with_capacity(path.len());
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push('%');
+            encoded.push(char::from(HEX[(byte >> 4) as usize]));
+            encoded.push(char::from(HEX[(byte & 0x0f) as usize]));
+        }
+    }
+    encoded
 }
 
 fn link_targets_block(
@@ -607,6 +670,201 @@ fn matching_link_patches(
             })
         })
         .collect()
+}
+
+fn link_targets_note(
+    vault: &Vault,
+    note: &str,
+    span: &LinkSpan,
+    text: &str,
+    source_note: &str,
+) -> bool {
+    let Some(raw) = text.get(span.start..span.end) else {
+        return false;
+    };
+    let Some((target, _, _)) = raw_link_parts(raw, span.wiki) else {
+        return false;
+    };
+    if target.is_empty() {
+        return note == source_note;
+    }
+    vault
+        .resolve_link(&crate::markdown::link_name(&target, span.kind))
+        .is_some_and(|entry| entry.path == source_note)
+}
+
+fn rewrite_note_path(raw: &str, wiki: bool, destination: &str) -> Option<String> {
+    let (_, _, has_extension) = raw_link_parts(raw, wiki)?;
+    let destination = if has_extension {
+        destination.to_string()
+    } else {
+        destination
+            .strip_suffix(".md")
+            .or_else(|| destination.strip_suffix(".MD"))
+            .unwrap_or(destination)
+            .to_string()
+    };
+    if wiki {
+        let start = raw.find("[[")? + 2;
+        let end = raw.rfind("]] ").or_else(|| raw.rfind("]]"))?;
+        let inner = &raw[start..end];
+        let alias_at = inner.find('|').unwrap_or(inner.len());
+        let target = &inner[..alias_at];
+        let path_end = target.find('#').unwrap_or(target.len());
+        Some(format!(
+            "{}{}{}",
+            &raw[..start],
+            destination,
+            &raw[start + path_end..]
+        ))
+    } else {
+        let open = raw.rfind("](")? + 2;
+        let rest = &raw[open..];
+        let leading = rest.len() - rest.trim_start().len();
+        let trimmed = &rest[leading..];
+        let angle = trimmed.starts_with('<');
+        let url_start = open + leading + usize::from(angle);
+        let url = if angle {
+            &trimmed[1..trimmed.find('>')?]
+        } else {
+            let end = trimmed.find(|ch: char| ch.is_whitespace() || ch == ')')?;
+            &trimmed[..end]
+        };
+        let path_end = url.find('#').unwrap_or(url.len());
+        let destination = encode_markdown_path(&destination);
+        Some(format!(
+            "{}{}{}",
+            &raw[..url_start],
+            destination,
+            &raw[url_start + path_end..]
+        ))
+    }
+}
+
+fn rewrite_heading_link(
+    raw: &str,
+    wiki: bool,
+    destination: &str,
+    fragment: &str,
+) -> Option<String> {
+    let rewritten = rewrite_note_path(raw, wiki, destination)?;
+    if wiki {
+        let start = rewritten.find("[[")? + 2;
+        let end = rewritten.rfind("]] ").or_else(|| rewritten.rfind("]]"))?;
+        let inner = &rewritten[start..end];
+        let alias_at = inner.find('|').unwrap_or(inner.len());
+        let target = &inner[..alias_at];
+        let hash = target.find('#')?;
+        Some(format!(
+            "{}{}#{}{}{}",
+            &rewritten[..start],
+            &target[..hash],
+            fragment,
+            &inner[alias_at..],
+            &rewritten[end..]
+        ))
+    } else {
+        let open = rewritten.rfind("](")? + 2;
+        let rest = &rewritten[open..];
+        let leading = rest.len() - rest.trim_start().len();
+        let trimmed = &rest[leading..];
+        let angle = trimmed.starts_with('<');
+        let url_start = open + leading + usize::from(angle);
+        let url = if angle {
+            &trimmed[1..trimmed.find('>')?]
+        } else {
+            let end = trimmed.find(|ch: char| ch.is_whitespace() || ch == ')')?;
+            &trimmed[..end]
+        };
+        let hash = url.find('#')?;
+        let url_end = url_start + url.len();
+        Some(format!(
+            "{}{}#{}{}",
+            &rewritten[..url_start],
+            &url[..hash],
+            fragment,
+            &rewritten[url_end..]
+        ))
+    }
+}
+
+fn fragment_targets_heading(fragment: &str, heading: &ExtractedHeading) -> bool {
+    !fragment.starts_with('^')
+        && (fragment.eq_ignore_ascii_case(&heading.source)
+            || heading
+                .source
+                .rsplit_once('#')
+                .is_some_and(|(_, last)| fragment.eq_ignore_ascii_case(last)))
+}
+
+fn matching_extracted_link_patches(
+    vault: &Vault,
+    note: &str,
+    text: &str,
+    context: &ExtractedLinkContext,
+    excluded: Option<&Range<usize>>,
+) -> Vec<LinkPatch> {
+    link_spans(text)
+        .into_iter()
+        .filter(|span| {
+            !excluded.is_some_and(|range| span.start >= range.start && span.end <= range.end)
+        })
+        .filter_map(|span| {
+            let raw = text.get(span.start..span.end)?;
+            if !link_targets_note(vault, note, &span, text, &context.source_note) {
+                return None;
+            }
+            let (_, fragment, _) = raw_link_parts(raw, span.wiki)?;
+            let anchor = context.anchors.iter().find(|anchor| {
+                fragment
+                    .strip_prefix('^')
+                    .is_some_and(|id| id.eq_ignore_ascii_case(anchor))
+            });
+            let replacement = if let Some(anchor) = anchor {
+                rewrite_link(raw, span.wiki, &context.destination, anchor)?
+            } else {
+                let heading = context
+                    .headings
+                    .iter()
+                    .find(|heading| fragment_targets_heading(&fragment, heading))?;
+                rewrite_heading_link(raw, span.wiki, &context.destination, &heading.destination)?
+            };
+            Some(LinkPatch {
+                range: span.start..span.end,
+                replacement,
+            })
+        })
+        .collect()
+}
+
+fn qualify_extracted_self_links(
+    vault: &Vault,
+    text: &str,
+    context: &ExtractedLinkContext,
+) -> Result<String> {
+    let moved = matching_extracted_link_patches(vault, &context.source_note, text, context, None);
+    let moved_text = apply_patches(text, &moved)?;
+    let moved_spans = link_spans(&moved_text);
+    let patches = moved_spans
+        .into_iter()
+        .filter_map(|span| {
+            if !link_targets_note(
+                vault,
+                &context.source_note,
+                &span,
+                &moved_text,
+                &context.source_note,
+            ) {
+                return None;
+            }
+            let raw = moved_text.get(span.start..span.end)?;
+            Some(LinkPatch {
+                range: span.start..span.end,
+                replacement: rewrite_note_path(raw, span.wiki, &context.source_note)?,
+            })
+        })
+        .collect::<Vec<_>>();
+    apply_patches(&moved_text, &patches)
 }
 
 fn apply_patches(source: &str, patches: &[LinkPatch]) -> Result<String> {
@@ -929,6 +1187,31 @@ fn disk_hash(root: &Path, note: &str) -> Option<String> {
         .map(|bytes| blake3::hash(&bytes).to_hex().to_string())
 }
 
+fn create_only_hash(root: &Path, note: &str, expected_len: usize) -> Result<Option<String>> {
+    let path = root.join(note);
+    let metadata = match fs::symlink_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(io_error(&path, error)),
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(Error::InvalidPath(note.to_string()));
+    }
+    if metadata.len() != expected_len as u64 {
+        return Ok(Some(String::new()));
+    }
+    let mut bytes = Vec::with_capacity(expected_len);
+    File::open(&path)
+        .map_err(|error| io_error(&path, error))?
+        .take(expected_len.saturating_add(1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|error| io_error(&path, error))?;
+    if bytes.len() != expected_len {
+        return Ok(Some(String::new()));
+    }
+    Ok(Some(blake3::hash(&bytes).to_hex().to_string()))
+}
+
 fn write_revision(root: &Path, note: &str, text: &str, expected: &str) -> Result<bool> {
     let path = root.join(note);
     Ok(write_atomic(&path, text.as_bytes(), expected)
@@ -1079,7 +1362,14 @@ fn moved_fingerprints(
         }
     };
     let top = anchored(&journal.anchor)?;
-    let nested = descendants(&analysis, top);
+    let nested = descendants(&analysis, top)
+        .into_iter()
+        .filter(|ordinal| {
+            journal
+                .extracted_content_start
+                .is_none_or(|start| analysis.blocks[*ordinal].byte_start as usize >= start)
+        })
+        .collect::<Vec<_>>();
     let fingerprints = crate::metadata::block_fingerprints(&journal.destination, text, &analysis);
     let fingerprint = |ordinal: usize| {
         fingerprints
@@ -1119,6 +1409,14 @@ fn record_identity_transition(root: &Path, catalog: &Catalog, journal: &MoveJour
             Some(id) => Some(catalog.resolve_identity(&id)?),
             None => None,
         };
+        let canonical_block_id = catalog.resolve_identity(&block_id)?;
+        if journal.keep_source_heading
+            && block_id == journal.source_block_id
+            && source.as_ref().is_some_and(|id| id != &canonical_block_id)
+            && destination.as_ref() == Some(&canonical_block_id)
+        {
+            continue;
+        }
         let identity = match (source, destination) {
             // Already recorded, by an earlier attempt or by the destination itself.
             (None, Some(destination)) => destination,
@@ -1138,6 +1436,9 @@ fn record_identity_transition(root: &Path, catalog: &Catalog, journal: &MoveJour
         if catalog.resolve_identity(&block_id)? != identity {
             catalog.add_alias(&block_id, &identity)?;
         }
+    }
+    if journal.keep_source_heading {
+        catalog.mint_identity(&journal.source_fingerprint)?;
     }
     Ok(())
 }
@@ -1168,9 +1469,74 @@ fn drive_journal(
     let root = vault.root();
     validate_journal_paths(root, journal)?;
     let mut written_hashes = std::collections::BTreeMap::new();
-    let destination_hash = disk_hash(root, &journal.destination);
+    let destination_hash = if journal.destination_create_only {
+        match create_only_hash(root, &journal.destination, journal.destination_after.len()) {
+            Ok(hash) => hash,
+            Err(error) => {
+                let _ = fs::remove_file(journal_path(journal_dir, &journal.move_id));
+                return Err(error);
+            }
+        }
+    } else {
+        disk_hash(root, &journal.destination)
+    };
     if !journal.destination_written {
-        if destination_hash.as_deref() == Some(journal.destination_after_hash.as_str()) {
+        if journal.destination_create_only {
+            if destination_hash.as_deref() == Some(journal.destination_after_hash.as_str()) {
+                journal.destination_written = true;
+                save_journal(journal_dir, journal)?;
+            } else if destination_hash.is_none() {
+                match create_note_if_absent(root, &journal.destination, &journal.destination_after)
+                {
+                    Ok(true) => {
+                        journal.destination_written = true;
+                        written_hashes.insert(
+                            journal.destination.clone(),
+                            journal.destination_after_hash.clone(),
+                        );
+                        save_journal(journal_dir, journal)?;
+                    }
+                    Ok(false) | Err(Error::AlreadyExists(_)) => {
+                        if create_only_hash(
+                            root,
+                            &journal.destination,
+                            journal.destination_after.len(),
+                        )?
+                        .as_deref()
+                            == Some(journal.destination_after_hash.as_str())
+                        {
+                            journal.destination_written = true;
+                            save_journal(journal_dir, journal)?;
+                        } else {
+                            let _ = fs::remove_file(journal_path(journal_dir, &journal.move_id));
+                            return Err(Error::StalePlan(
+                                "destination appeared after extraction was planned; no file was overwritten".into(),
+                            ));
+                        }
+                    }
+                    Err(error) => {
+                        if create_only_hash(
+                            root,
+                            &journal.destination,
+                            journal.destination_after.len(),
+                        )
+                        .ok()
+                        .flatten()
+                        .is_none()
+                        {
+                            let _ = fs::remove_file(journal_path(journal_dir, &journal.move_id));
+                        }
+                        return Err(error);
+                    }
+                }
+            } else {
+                let _ = fs::remove_file(journal_path(journal_dir, &journal.move_id));
+                return Err(Error::StalePlan(
+                    "destination appeared after extraction was planned; no file was overwritten"
+                        .into(),
+                ));
+            }
+        } else if destination_hash.as_deref() == Some(journal.destination_after_hash.as_str()) {
             journal.destination_written = true;
             save_journal(journal_dir, journal)?;
         } else if destination_hash.as_deref() == Some(journal.destination_before_hash.as_str()) {
@@ -1203,7 +1569,9 @@ fn drive_journal(
                 }
                 Err(error) => return Err(error),
             }
-        } else if destination_has_anchor(root, journal) {
+        } else if destination_hash.as_deref() != Some(journal.destination_before_hash.as_str())
+            && destination_has_anchor(root, journal)
+        {
             journal.destination_written = true;
             save_journal(journal_dir, journal)?;
         } else {
@@ -1463,9 +1831,7 @@ pub fn incomplete_block_moves(journal_dir: &Path) -> Result<Vec<IncompleteBlockM
 
 fn refresh_referrers(vault: &Vault, reader: &IndexReader, journal: &mut MoveJournal) -> Result<()> {
     let anchors = journal.moved_anchors();
-    let mut paths = indexed_referrers(reader, vault, &journal.source, &anchors)?
-        .into_keys()
-        .collect::<std::collections::BTreeSet<_>>();
+    let mut paths = indexed_journal_referrers(reader, vault, journal, &anchors)?;
     paths.extend(
         journal
             .referrers
@@ -1508,15 +1874,7 @@ fn refresh_referrers(vault: &Vault, reader: &IndexReader, journal: &mut MoveJour
             }
         };
         let text = file.text().unwrap_or_default();
-        let patches = matching_link_patches(
-            vault,
-            &note,
-            text,
-            &journal.source,
-            &journal.destination,
-            &anchors,
-            None,
-        );
+        let patches = matching_journal_link_patches(vault, &note, text, journal, None);
         seen.insert(note.clone());
         if patches.is_empty() {
             if let Some(prior) = prior.filter(|edit| edit.done) {
@@ -1541,6 +1899,64 @@ fn refresh_referrers(vault: &Vault, reader: &IndexReader, journal: &mut MoveJour
     refreshed.sort_by(|left, right| left.note.cmp(&right.note));
     journal.referrers = refreshed;
     Ok(())
+}
+
+fn indexed_journal_referrers(
+    reader: &IndexReader,
+    vault: &Vault,
+    journal: &MoveJournal,
+    anchors: &[String],
+) -> Result<std::collections::BTreeSet<String>> {
+    let mut paths = indexed_referrers(reader, vault, &journal.source, anchors)?
+        .into_keys()
+        .collect::<std::collections::BTreeSet<_>>();
+    if journal.destination_create_only && !journal.extracted_headings.is_empty() {
+        paths.extend(
+            reader
+                .backlinks(vault, &journal.source)?
+                .into_iter()
+                .map(|backlink| backlink.source_path),
+        );
+    }
+    Ok(paths)
+}
+
+fn matching_journal_link_patches(
+    vault: &Vault,
+    note: &str,
+    text: &str,
+    journal: &MoveJournal,
+    excluded: Option<&Range<usize>>,
+) -> Vec<LinkPatch> {
+    if journal.destination_create_only {
+        let context = ExtractedLinkContext {
+            source_note: journal.source.clone(),
+            destination: journal.destination.clone(),
+            anchors: journal
+                .source_anchor
+                .iter()
+                .chain(
+                    journal
+                        .children
+                        .iter()
+                        .filter_map(|child| child.anchor.as_ref()),
+                )
+                .cloned()
+                .collect::<Vec<_>>(),
+            headings: journal.extracted_headings.clone(),
+        };
+        matching_extracted_link_patches(vault, note, text, &context, excluded)
+    } else {
+        matching_link_patches(
+            vault,
+            note,
+            text,
+            &journal.source,
+            &journal.destination,
+            &journal.moved_anchors(),
+            excluded,
+        )
+    }
 }
 
 /// Leaves the source block where it is: no planned write can match this hash.
@@ -1585,6 +2001,21 @@ fn refresh_source_steps(vault: &Vault, journal: &mut MoveJournal) -> Result<()> 
     let source = file
         .text()
         .ok_or_else(|| Error::InvalidEncoding(journal.source.clone()))?;
+    if journal.destination_create_only {
+        if file.revision.hash == journal.source_after_remove_hash {
+            journal.source_refs_written = true;
+            journal.source_refs_skipped = None;
+            journal.source_removed = true;
+        } else if file.revision.hash != journal.source_before_hash
+            && file.revision.hash != journal.source_after_refs_hash
+        {
+            keep_source_block(
+                journal,
+                "the source note changed after the extraction commit",
+            );
+        }
+        return Ok(());
+    }
     let analysis = analyze(source);
     let fingerprints = crate::metadata::block_fingerprints(&journal.source, source, &analysis);
     let candidates = analysis
@@ -1762,14 +2193,15 @@ fn sweep_block_move_inner(
         return Ok(report_for(vault, &journal));
     }
     let anchors = journal.moved_anchors();
-    if anchors.is_empty() {
+    if anchors.is_empty()
+        && (!journal.destination_create_only || journal.extracted_headings.is_empty())
+    {
         journal.sweep_pending = false;
         save_journal(journal_dir, &journal)?;
         return Ok(report_for(vault, &journal));
     }
 
-    let mut notes = std::collections::BTreeSet::new();
-    let indexed = match indexed_referrers(reader, vault, &journal.source, &anchors) {
+    let mut notes = match indexed_journal_referrers(reader, vault, &journal, &anchors) {
         Ok(referrers) => {
             journal.sweep_error = None;
             referrers
@@ -1781,7 +2213,6 @@ fn sweep_block_move_inner(
             return Ok(report_for(vault, &journal));
         }
     };
-    notes.extend(indexed.into_keys());
     notes.extend(
         journal
             .sweep_referrers
@@ -1832,15 +2263,7 @@ fn sweep_block_move_inner(
             });
             continue;
         };
-        let patches = matching_link_patches(
-            vault,
-            &note,
-            text,
-            &journal.source,
-            &journal.destination,
-            &anchors,
-            None,
-        );
+        let patches = matching_journal_link_patches(vault, &note, text, &journal, None);
         seen.insert(note.clone());
         if patches.is_empty() {
             if let Some(prior) = prior.filter(|edit| edit.done) {
@@ -2119,6 +2542,786 @@ fn unique_move_anchor(
     ))
 }
 
+fn validate_new_note_path(root: &Path, note: &str) -> Result<()> {
+    let relative = Path::new(note);
+    let portable_path = note.split('/').all(|component| {
+        !component.is_empty()
+            && component != "."
+            && component != ".."
+            && !component.ends_with(['.', ' '])
+            && !component
+                .chars()
+                .any(|character| character.is_control() || "<>:\"|?*\\".contains(character))
+            && !matches!(
+                component
+                    .split('.')
+                    .next()
+                    .unwrap_or_default()
+                    .to_ascii_uppercase()
+                    .as_str(),
+                "CON"
+                    | "PRN"
+                    | "AUX"
+                    | "NUL"
+                    | "COM1"
+                    | "COM2"
+                    | "COM3"
+                    | "COM4"
+                    | "COM5"
+                    | "COM6"
+                    | "COM7"
+                    | "COM8"
+                    | "COM9"
+                    | "LPT1"
+                    | "LPT2"
+                    | "LPT3"
+                    | "LPT4"
+                    | "LPT5"
+                    | "LPT6"
+                    | "LPT7"
+                    | "LPT8"
+                    | "LPT9"
+                    | "CONIN$"
+                    | "CONOUT$"
+            )
+    });
+    if !is_note(relative)
+        || !portable_path
+        || !relative
+            .components()
+            .all(|component| matches!(component, std::path::Component::Normal(_)))
+    {
+        return Err(Error::InvalidPath(note.to_string()));
+    }
+    let root = root.canonicalize().map_err(|error| io_error(root, error))?;
+    let mut parent = root.clone();
+    let mut missing_parent = false;
+    for component in relative.parent().into_iter().flat_map(Path::components) {
+        let std::path::Component::Normal(name) = component else {
+            return Err(Error::InvalidPath(note.to_string()));
+        };
+        parent.push(name);
+        if missing_parent {
+            continue;
+        }
+        match fs::symlink_metadata(&parent) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err(Error::InvalidPath(note.to_string()));
+            }
+            Ok(metadata) if !metadata.is_dir() => {
+                return Err(Error::NotAFolder(parent));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => missing_parent = true,
+            Err(error) => return Err(io_error(&parent, error)),
+        }
+    }
+    if !missing_parent {
+        let canonical_parent = parent
+            .canonicalize()
+            .map_err(|error| io_error(&parent, error))?;
+        if !canonical_parent.starts_with(&root) {
+            return Err(Error::InvalidPath(note.to_string()));
+        }
+    }
+    let path = root.join(relative);
+    match fs::symlink_metadata(&path) {
+        Ok(_) => Err(Error::AlreadyExists(note.to_string())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(io_error(&path, error)),
+    }
+}
+
+fn create_parent_directories(root: &Path, note: &str) -> Result<Vec<PathBuf>> {
+    validate_new_note_path(root, note)?;
+    let root = root.canonicalize().map_err(|error| io_error(root, error))?;
+    let mut parent = root.clone();
+    let mut created = Vec::new();
+    let result = (|| -> Result<()> {
+        for component in Path::new(note)
+            .parent()
+            .into_iter()
+            .flat_map(Path::components)
+        {
+            let std::path::Component::Normal(name) = component else {
+                return Err(Error::InvalidPath(note.to_string()));
+            };
+            parent.push(name);
+            match fs::symlink_metadata(&parent) {
+                Ok(metadata) if metadata.file_type().is_symlink() => {
+                    return Err(Error::InvalidPath(note.to_string()));
+                }
+                Ok(metadata) if !metadata.is_dir() => {
+                    return Err(Error::NotAFolder(parent.clone()));
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    match fs::create_dir(&parent) {
+                        Ok(()) => created.push(parent.clone()),
+                        Err(create_error)
+                            if create_error.kind() == io::ErrorKind::AlreadyExists =>
+                        {
+                            let metadata = fs::symlink_metadata(&parent)
+                                .map_err(|error| io_error(&parent, error))?;
+                            if metadata.file_type().is_symlink() {
+                                return Err(Error::InvalidPath(note.to_string()));
+                            }
+                            if !metadata.is_dir() {
+                                return Err(Error::NotAFolder(parent.clone()));
+                            }
+                        }
+                        Err(error) => return Err(io_error(&parent, error)),
+                    }
+                }
+                Err(error) => return Err(io_error(&parent, error)),
+            }
+        }
+        let canonical_parent = parent
+            .canonicalize()
+            .map_err(|error| io_error(&parent, error))?;
+        if !canonical_parent.starts_with(&root) {
+            return Err(Error::InvalidPath(note.to_string()));
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        for path in created.iter().rev() {
+            let _ = fs::remove_dir(path);
+        }
+        return Err(error);
+    }
+    Ok(created)
+}
+
+fn create_note_if_absent(root: &Path, note: &str, text: &str) -> Result<bool> {
+    let mut created_dirs = create_parent_directories(root, note)?;
+    let path = root.join(note);
+    let parent = path
+        .parent()
+        .ok_or_else(|| Error::InvalidPath(note.to_string()))?;
+    let temporary = parent.join(format!(".notes-app-extract-{}.tmp", Uuid::new_v4()));
+    let result = (|| -> Result<bool> {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+            .map_err(|error| io_error(&temporary, error))?;
+        file.write_all(text.as_bytes())
+            .map_err(|error| io_error(&temporary, error))?;
+        file.sync_all()
+            .map_err(|error| io_error(&temporary, error))?;
+        match fs::hard_link(&temporary, &path) {
+            Ok(()) => {
+                fs::remove_file(&temporary).map_err(|error| io_error(&temporary, error))?;
+                #[cfg(unix)]
+                File::open(parent)
+                    .and_then(|directory| directory.sync_all())
+                    .map_err(|error| io_error(parent, error))?;
+                Ok(true)
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+            Err(error) => Err(io_error(&path, error)),
+        }
+    })();
+    if temporary.exists() {
+        let _ = fs::remove_file(&temporary);
+    }
+    if !matches!(&result, Ok(true)) && fs::symlink_metadata(&path).is_err() {
+        for directory in created_dirs.drain(..).rev() {
+            let _ = fs::remove_dir(directory);
+        }
+    }
+    result
+}
+
+fn heading_level(source: &str, block: &Block) -> Result<usize> {
+    let lines = line_table(source);
+    let line = lines
+        .get(block.line_start.saturating_sub(1) as usize)
+        .ok_or_else(|| Error::UnsafePatch("heading start is outside the source".into()))?;
+    let text = source
+        .get(line.0..line.1)
+        .ok_or_else(|| Error::UnsafePatch("heading line is outside the source".into()))?;
+    let trimmed = text.trim_start_matches(' ');
+    let atx = trimmed.bytes().take_while(|byte| *byte == b'#').count();
+    if (1..=6).contains(&atx)
+        && trimmed
+            .as_bytes()
+            .get(atx)
+            .is_none_or(|byte| byte.is_ascii_whitespace())
+    {
+        return Ok(atx);
+    }
+    let underline = lines
+        .get(block.line_end.saturating_sub(1) as usize)
+        .and_then(|line| source.get(line.0..line.1))
+        .unwrap_or("")
+        .trim();
+    if !underline.is_empty() && underline.bytes().all(|byte| byte == b'=') {
+        Ok(1)
+    } else if !underline.is_empty() && underline.bytes().all(|byte| byte == b'-') {
+        Ok(2)
+    } else {
+        Err(Error::UnsafePatch(
+            "could not determine the selected heading level".into(),
+        ))
+    }
+}
+
+fn extracted_subtree_span(source: &str, analysis: &Analysis, root: usize) -> Result<Range<usize>> {
+    let block = analysis
+        .blocks
+        .get(root)
+        .ok_or_else(|| Error::BlockGone("source block is missing".into()))?;
+    let root_span = block_span(source, block, true)?;
+    let mut end = root_span.end;
+    for ordinal in descendants(analysis, root) {
+        let nested = analysis
+            .blocks
+            .get(ordinal)
+            .ok_or_else(|| Error::UnsafePatch("nested block is missing".into()))?;
+        end = end.max(block_span(source, nested, true)?.end);
+    }
+    Ok(root_span.start..end)
+}
+
+fn extracted_fragment(
+    source: &str,
+    analysis: &Analysis,
+    root_ordinal: usize,
+    anchor: &str,
+    newline: &str,
+) -> Result<(String, usize)> {
+    let root = analysis
+        .blocks
+        .get(root_ordinal)
+        .ok_or_else(|| Error::BlockGone("source block is missing".into()))?;
+    let nested = descendants(analysis, root_ordinal);
+    if root.kind != "heading" {
+        let span = extracted_subtree_span(source, analysis, root_ordinal)?;
+        return Ok((
+            block_fragment(source, span, analysis, root, anchor, newline)?,
+            0,
+        ));
+    }
+    let source_level = heading_level(source, root)?;
+    let Some(first) = nested
+        .first()
+        .and_then(|ordinal| analysis.blocks.get(*ordinal))
+    else {
+        return Ok((String::new(), source.len()));
+    };
+    let Some(last) = nested
+        .last()
+        .and_then(|ordinal| analysis.blocks.get(*ordinal))
+    else {
+        return Ok((String::new(), source.len()));
+    };
+    let start = first.byte_start as usize;
+    let end = block_span(source, last, true)?.end;
+    let mut fragment = source
+        .get(start..end)
+        .ok_or_else(|| Error::UnsafePatch("extracted block range is invalid".into()))?
+        .to_string();
+    let lines = line_table(source);
+    let mut patches = Vec::new();
+    for ordinal in nested.iter().copied() {
+        let block = &analysis.blocks[ordinal];
+        if block.kind != "heading" {
+            continue;
+        }
+        let line = lines
+            .get(block.line_start.saturating_sub(1) as usize)
+            .ok_or_else(|| Error::UnsafePatch("nested heading is outside the source".into()))?;
+        let text = source
+            .get(line.0..line.1)
+            .ok_or_else(|| Error::UnsafePatch("nested heading line is invalid".into()))?;
+        let indent = text.len() - text.trim_start_matches(' ').len();
+        let hashes = text[indent..]
+            .bytes()
+            .take_while(|byte| *byte == b'#')
+            .count();
+        if hashes == 0 {
+            continue;
+        }
+        let level = hashes.saturating_sub(source_level).saturating_add(1);
+        if !(1..=6).contains(&level) {
+            return Err(Error::UnsafePatch(
+                "nested heading levels cannot be shifted safely".into(),
+            ));
+        }
+        if level != hashes {
+            patches.push(LinkPatch {
+                range: line.0 - start + indent..line.0 - start + indent + hashes,
+                replacement: "#".repeat(level),
+            });
+        }
+    }
+    fragment = apply_patches(&fragment, &patches)?;
+    Ok((fragment, start))
+}
+
+fn title_skeleton_with_anchor(
+    skeleton: &str,
+    title: &str,
+    anchor: &str,
+    fallback_newline: &str,
+) -> Result<String> {
+    if title.trim().is_empty() || title.contains(['\r', '\n']) {
+        return Err(Error::InvalidPath(title.to_string()));
+    }
+    let analysis = analyze(skeleton);
+    let newline = if skeleton.contains(['\r', '\n']) {
+        let offsets = SourceOffsetMap::new(skeleton.as_bytes())
+            .map_err(|error| Error::UnsafePatch(error.to_string()))?;
+        line_ending_text(&offsets)
+    } else {
+        fallback_newline
+    };
+    let headings = analysis
+        .blocks
+        .iter()
+        .filter(|block| {
+            block.kind == "heading"
+                && block.enclosing_headings.len() == 1
+                && block.heading_path.as_deref() == Some(title)
+        })
+        .collect::<Vec<_>>();
+    let [heading] = headings.as_slice() else {
+        if !headings.is_empty() {
+            return Err(Error::BlockAmbiguous(
+                "constructor skeleton has multiple title headings".into(),
+            ));
+        }
+        let (bom, body) = skeleton
+            .strip_prefix('\u{feff}')
+            .map_or(("", skeleton), |body| ("\u{feff}", body));
+        return Ok(format!(
+            "{bom}# {title}{newline}^{anchor}{newline}{newline}{body}"
+        ));
+    };
+    if heading.anchor.is_some() {
+        return if primary_anchor(heading)
+            .is_some_and(|existing| existing.eq_ignore_ascii_case(anchor))
+        {
+            Ok(skeleton.to_string())
+        } else {
+            Err(Error::DuplicateAnchor(
+                "constructor title heading already has a different or duplicate anchor".into(),
+            ))
+        };
+    }
+    let lines = line_table(skeleton);
+    let line = lines
+        .get(heading.line_start.saturating_sub(1) as usize)
+        .ok_or_else(|| Error::UnsafePatch("constructor title line is invalid".into()))?;
+    let marker = if line.2 > line.1 {
+        format!("^{anchor}{newline}")
+    } else {
+        format!("{newline}^{anchor}")
+    };
+    let offsets = SourceOffsetMap::new(skeleton.as_bytes())
+        .map_err(|error| Error::UnsafePatch(error.to_string()))?;
+    offsets
+        .apply_source_edit(line.2..line.2, &marker)
+        .map_err(|error| Error::UnsafePatch(error.to_string()))
+}
+
+fn append_extracted_fragment(
+    skeleton: &str,
+    fragment: &str,
+    fallback_newline: &str,
+) -> Result<(String, usize)> {
+    if fragment.is_empty() {
+        return Ok((skeleton.to_string(), skeleton.len()));
+    }
+    let newline = if skeleton.contains(['\r', '\n']) {
+        let offsets = SourceOffsetMap::new(skeleton.as_bytes())
+            .map_err(|error| Error::UnsafePatch(error.to_string()))?;
+        line_ending_text(&offsets)
+    } else {
+        fallback_newline
+    };
+    let line_breaks = line_break_count_at_end(skeleton);
+    let prefix_len = if skeleton.trim_matches('\u{feff}').is_empty() {
+        0
+    } else {
+        match line_breaks {
+            0 => newline.len() * 2,
+            1 => newline.len(),
+            _ => 0,
+        }
+    };
+    let prefix = if prefix_len == 0 {
+        String::new()
+    } else {
+        newline.repeat(prefix_len / newline.len())
+    };
+    let suffix =
+        if skeleton.trim_matches('\u{feff}').is_empty() || line_break_count_at_end(skeleton) > 0 {
+            newline
+        } else {
+            ""
+        };
+    let start = skeleton.len() + prefix.len();
+    Ok((format!("{skeleton}{prefix}{fragment}{suffix}"), start))
+}
+
+fn source_embed_replacement(
+    source: &str,
+    root: &Block,
+    span: &Range<usize>,
+    title: &str,
+    newline: &str,
+) -> Result<String> {
+    let embed = format!("![[{title}]]");
+    if root.kind != "heading" {
+        let extracted = source
+            .get(span.clone())
+            .ok_or_else(|| Error::UnsafePatch("source block range is invalid".into()))?;
+        let ending = if extracted.ends_with("\r\n") {
+            "\r\n"
+        } else if extracted.ends_with('\r') {
+            "\r"
+        } else if extracted.ends_with('\n') {
+            "\n"
+        } else {
+            ""
+        };
+        return Ok(format!("{embed}{ending}"));
+    }
+    let heading_span = block_span(source, root, true)?;
+    let heading = source
+        .get(heading_span)
+        .ok_or_else(|| Error::UnsafePatch("source heading range is invalid".into()))?;
+    let after_heading = if heading.ends_with(['\r', '\n']) {
+        newline
+    } else {
+        // A heading with descendants necessarily has a following line terminator.
+        return Err(Error::UnsafePatch(
+            "source heading has no line ending".into(),
+        ));
+    };
+    Ok(format!("{heading}{after_heading}{embed}{newline}"))
+}
+
+/// Plans an extraction into a new note. `skeleton` is the already rendered constructor
+/// body; this function owns the Markdown ranges, links, destination write and journal.
+pub fn plan_block_extract(
+    vault: &Vault,
+    catalog: &Catalog,
+    reader: &IndexReader,
+    request: BlockExtractRequest,
+) -> Result<BlockExtractPlan> {
+    let BlockExtractRequest {
+        source,
+        destination,
+        title,
+        skeleton,
+        expected_source,
+    } = request;
+    validate_new_note_path(vault.root(), &destination)?;
+    let source_file = vault.read_note(&source.note)?;
+    if source_file.revision.hash != expected_source.hash {
+        return Err(Error::StalePlan("source revision is stale".into()));
+    }
+    let indexed_source = reader
+        .indexed_note_revision(&source.note)?
+        .ok_or_else(|| Error::StalePlan("the index has no source revision".into()))?;
+    if indexed_source.hash != source_file.revision.hash {
+        return Err(Error::StalePlan(
+            "the index is behind the source; retry after indexing catches up".into(),
+        ));
+    }
+    let source_text = source_file
+        .text()
+        .ok_or_else(|| Error::InvalidEncoding(source.note.clone()))?;
+    let selected = select_block(&source.note, source_text, catalog, &source.block_id)?;
+    let root = &selected.analysis.blocks[selected.ordinal];
+    let span = extracted_subtree_span(source_text, &selected.analysis, selected.ordinal)?;
+    let nested_ordinals = descendants(&selected.analysis, selected.ordinal);
+    let subtree_ordinals = std::iter::once(selected.ordinal)
+        .chain(nested_ordinals.iter().copied())
+        .collect::<Vec<_>>();
+    if subtree_ordinals.iter().any(|ordinal| {
+        selected.analysis.blocks[*ordinal].anchor.is_some()
+            && selected.analysis.blocks[*ordinal].anchor_status
+                != Some(crate::markdown::AnchorStatus::Primary)
+    }) {
+        return Err(Error::DuplicateAnchor(
+            "the extracted subtree contains a duplicate authored anchor".into(),
+        ));
+    }
+    let source_anchor = match (root.anchor.as_deref(), root.anchor_status) {
+        (Some(anchor), Some(crate::markdown::AnchorStatus::Primary)) => Some(anchor.to_string()),
+        (Some(_), _) => {
+            return Err(Error::DuplicateAnchor(
+                "the selected block has a duplicate authored anchor".into(),
+            ));
+        }
+        _ => None,
+    };
+    let fingerprint = selected
+        .fingerprints
+        .get(selected.ordinal)
+        .ok_or_else(|| Error::UnsafePatch("source block fingerprint is missing".into()))?;
+    let destination_analysis = analyze(&skeleton);
+    let anchor = source_anchor.clone().unwrap_or(unique_move_anchor(
+        fingerprint,
+        &selected.analysis,
+        selected.ordinal,
+        &destination_analysis,
+    )?);
+    let block_ids = catalog.identities_or_provisional(&selected.fingerprints)?;
+    let children = nested_ordinals
+        .iter()
+        .map(|ordinal| MovedChild {
+            block_id: block_ids[*ordinal].clone(),
+            fingerprint: selected.fingerprints[*ordinal].clone(),
+            anchor: primary_anchor(&selected.analysis.blocks[*ordinal]).map(str::to_string),
+        })
+        .collect::<Vec<_>>();
+    for nested in children.iter().filter_map(|child| child.anchor.as_deref()) {
+        if destination_analysis.blocks.iter().any(|block| {
+            block
+                .anchor
+                .as_deref()
+                .is_some_and(|existing| existing.eq_ignore_ascii_case(nested))
+        }) {
+            return Err(Error::DuplicateAnchor(
+                "constructor skeleton already contains an extracted block anchor".into(),
+            ));
+        }
+    }
+    let source_headings = subtree_ordinals
+        .iter()
+        .filter_map(|ordinal| {
+            let block = &selected.analysis.blocks[*ordinal];
+            (block.kind == "heading")
+                .then(|| block.heading_path.clone())
+                .flatten()
+        })
+        .collect::<Vec<_>>();
+    let root_heading_path = root.heading_path.clone().unwrap_or_else(|| title.clone());
+    let extracted_headings = source_headings
+        .into_iter()
+        .map(|source_path| {
+            let destination_path = source_path
+                .strip_prefix(&root_heading_path)
+                .and_then(|rest| rest.strip_prefix('#'))
+                .map_or_else(|| title.clone(), |suffix| format!("{title}#{suffix}"));
+            ExtractedHeading {
+                source: source_path,
+                destination: destination_path,
+            }
+        })
+        .collect::<Vec<_>>();
+    let link_context = ExtractedLinkContext {
+        source_note: source.note.clone(),
+        destination: destination.clone(),
+        anchors: source_anchor
+            .iter()
+            .chain(children.iter().filter_map(|child| child.anchor.as_ref()))
+            .cloned()
+            .collect(),
+        headings: extracted_headings.clone(),
+    };
+    let offsets = SourceOffsetMap::new(source_text.as_bytes())
+        .map_err(|error| Error::UnsafePatch(error.to_string()))?;
+    let newline = line_ending_text(&offsets);
+    let (mut fragment, _) = extracted_fragment(
+        source_text,
+        &selected.analysis,
+        selected.ordinal,
+        &anchor,
+        newline,
+    )?;
+    if !fragment.is_empty() {
+        fragment = qualify_extracted_self_links(vault, &fragment, &link_context)?;
+    }
+    let rendered_skeleton = if root.kind == "heading" {
+        title_skeleton_with_anchor(&skeleton, &title, &anchor, newline)?
+    } else {
+        skeleton.to_string()
+    };
+    let (destination_after, content_start) =
+        append_extracted_fragment(&rendered_skeleton, &fragment, newline)?;
+    let destination_after_hash = hash(&destination_after);
+
+    let source_patches = matching_extracted_link_patches(
+        vault,
+        &source.note,
+        source_text,
+        &link_context,
+        Some(&span),
+    );
+    let source_after_refs = apply_patches(source_text, &source_patches)?;
+    let source_after_analysis = analyze(&source_after_refs);
+    let source_after_selected =
+        select_block(&source.note, &source_after_refs, catalog, &source.block_id)?;
+    let after_root = &source_after_analysis.blocks[source_after_selected.ordinal];
+    let after_span = extracted_subtree_span(
+        &source_after_refs,
+        &source_after_analysis,
+        source_after_selected.ordinal,
+    )?;
+    let replacement_range = after_span;
+    let replacement = source_embed_replacement(
+        &source_after_refs,
+        after_root,
+        &replacement_range,
+        &title,
+        line_ending_text(
+            &SourceOffsetMap::new(source_after_refs.as_bytes())
+                .map_err(|error| Error::UnsafePatch(error.to_string()))?,
+        ),
+    )?;
+    let source_after_remove = SourceOffsetMap::new(source_after_refs.as_bytes())
+        .map_err(|error| Error::UnsafePatch(error.to_string()))?
+        .apply_source_edit(replacement_range, &replacement)
+        .map_err(|error| Error::UnsafePatch(error.to_string()))?;
+
+    let mut referrer_paths = reader
+        .backlinks(vault, &source.note)?
+        .into_iter()
+        .map(|backlink| backlink.source_path)
+        .collect::<std::collections::BTreeSet<_>>();
+    referrer_paths.insert(source.note.clone());
+    let mut referrers = Vec::new();
+    let mut referrer_summaries = Vec::new();
+    for note in referrer_paths {
+        let file = if note == source.note {
+            &source_file
+        } else {
+            let indexed = reader
+                .indexed_note_revision(&note)?
+                .ok_or_else(|| Error::StalePlan(format!("the index no longer has '{note}'")))?;
+            let file = vault.read_note(&note)?;
+            if file.revision.hash != indexed.hash {
+                return Err(Error::StalePlan(format!(
+                    "the index is behind '{note}'; retry after indexing catches up"
+                )));
+            }
+            let Some(text) = file.text() else {
+                return Err(Error::InvalidEncoding(note));
+            };
+            let patches = matching_extracted_link_patches(vault, &note, text, &link_context, None);
+            if patches.is_empty() {
+                continue;
+            }
+            let after = apply_patches(text, &patches)?;
+            referrer_summaries.push(BlockMoveReferrer {
+                note: note.clone(),
+                revision: file.revision.clone(),
+            });
+            referrers.push(NoteRewrite {
+                note,
+                before_hash: file.revision.hash,
+                after_hash: hash(&after),
+                after,
+                done: false,
+                skipped: None,
+            });
+            continue;
+        };
+        if !source_patches.is_empty() {
+            referrer_summaries.push(BlockMoveReferrer {
+                note: source.note.clone(),
+                revision: file.revision.clone(),
+            });
+        }
+    }
+    referrer_summaries.sort_by(|left, right| left.note.cmp(&right.note));
+
+    let move_id = Uuid::new_v4().to_string();
+    let moved_anchors = source_anchor
+        .iter()
+        .chain(children.iter().filter_map(|child| child.anchor.as_ref()))
+        .cloned()
+        .collect::<Vec<_>>();
+    let sweep_pending = !moved_anchors.is_empty() || !extracted_headings.is_empty();
+    let journal = MoveJournal {
+        version: JOURNAL_VERSION,
+        move_id: move_id.clone(),
+        source: source.note.clone(),
+        source_block_id: source.block_id.clone(),
+        destination: destination.clone(),
+        anchor,
+        source_anchor,
+        will_make_portable: root.kind != "heading" && root.anchor.is_none(),
+        source_fingerprint: fingerprint.clone(),
+        source_block_hash: hash(source_text[span.clone()].trim_end()),
+        children,
+        destination_before_hash: String::new(),
+        destination_after_hash,
+        destination_after,
+        destination_written: false,
+        destination_create_only: true,
+        extracted_headings,
+        extracted_content_start: Some(content_start),
+        keep_source_heading: root.kind == "heading",
+        source_before_hash: source_file.revision.hash.clone(),
+        source_after_refs_hash: hash(&source_after_refs),
+        source_after_refs,
+        source_after_remove_hash: hash(&source_after_remove),
+        source_after_remove,
+        source_refs_written: false,
+        source_refs_skipped: None,
+        source_removed: false,
+        identity_transitioned: false,
+        identity_error: None,
+        identity_attempts: 0,
+        referrers,
+        sweep_pending,
+        sweep_error: None,
+        sweep_referrers: Vec::new(),
+    };
+    Ok(BlockExtractPlan {
+        summary: BlockExtractPlanSummary {
+            move_id,
+            source: source.clone(),
+            destination: destination.clone(),
+            title: title.clone(),
+            source_revision: source_file.revision,
+            referrers: referrer_summaries,
+        },
+        journal,
+    })
+}
+
+/// Commits an extraction plan through the same roll-forward block journal as a move.
+pub fn commit_block_extract(
+    vault: &Vault,
+    catalog: &Catalog,
+    journal_dir: &Path,
+    plan: BlockExtractPlan,
+) -> Result<BlockMoveReport> {
+    validate_journal_dir(vault.root(), journal_dir)?;
+    for (path, expected) in std::iter::once((
+        plan.summary.source.note.as_str(),
+        &plan.summary.source_revision,
+    ))
+    .chain(
+        plan.summary
+            .referrers
+            .iter()
+            .filter(|referrer| referrer.note != plan.summary.source.note)
+            .map(|referrer| (referrer.note.as_str(), &referrer.revision)),
+    ) {
+        let current = vault.read_note(path)?;
+        if current.revision.hash != expected.hash {
+            return Err(Error::StalePlan(format!(
+                "'{path}' changed after extraction was planned; review a new plan"
+            )));
+        }
+    }
+    validate_new_note_path(vault.root(), &plan.summary.destination)?;
+    let mut journal = plan.journal;
+    validate_journal_paths(vault.root(), &journal)?;
+    save_journal(journal_dir, &journal)?;
+    drive_journal(vault, journal_dir, catalog, &mut journal, None)
+}
+
 /// Plans a cross-note block move without writing files. The caller has crossed an index
 /// barrier; this plan captures its indexed referrer set and each candidate's disk revision.
 pub fn plan_block_move(
@@ -2378,6 +3581,10 @@ pub fn plan_block_move(
         destination_after_hash: hash(&destination_after),
         destination_after,
         destination_written: false,
+        destination_create_only: false,
+        extracted_headings: Vec::new(),
+        extracted_content_start: None,
+        keep_source_heading: false,
         source_before_hash: source_file.revision.hash.clone(),
         source_after_refs_hash: hash(&source_after_refs),
         source_after_refs,
@@ -2503,6 +3710,434 @@ mod tests {
             note: "Destination.md".into(),
             position: BlockMovePosition::EndOfNote,
         }
+    }
+
+    #[test]
+    fn extract_heading_to_new_note_shifts_headings_heals_links_and_keeps_block_ids() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        let local_dir = tempfile::tempdir().unwrap();
+        let source_text = concat!(
+            "## Alpha\r\n\r\n",
+            "### Beta\r\n\r\n",
+            "Inner text with [[#Other]] ^inside\r\n\r\n",
+            "## Other\r\n\r\n",
+            "Keep this.\r\n",
+        );
+        fs::write(vault_dir.path().join("Source.md"), source_text).unwrap();
+        fs::write(
+            vault_dir.path().join("Referrer.md"),
+            "[[Source#Alpha#Beta]] and [[Source#^inside]]. [Heading](Source.md#Alpha#Beta) [Block](Source.md#^inside).\n",
+        )
+        .unwrap();
+        let vault = Vault::open(vault_dir.path()).unwrap();
+        let catalog = Catalog::open(
+            vault_dir.path(),
+            &local_dir.path().join("catalog-device.json"),
+        )
+        .unwrap();
+        let analysis = analyze(source_text);
+        let fingerprints = crate::metadata::block_fingerprints("Source.md", source_text, &analysis);
+        let root_ordinal = analysis
+            .blocks
+            .iter()
+            .position(|block| block.heading_path.as_deref() == Some("Alpha"))
+            .unwrap();
+        let moved_ordinals = std::iter::once(root_ordinal)
+            .chain(descendants(&analysis, root_ordinal))
+            .collect::<Vec<_>>();
+        let source_ids = moved_ordinals
+            .iter()
+            .map(|ordinal| catalog.mint_identity(&fingerprints[*ordinal]).unwrap())
+            .collect::<Vec<_>>();
+        let source_file = vault.read_note("Source.md").unwrap();
+        assert!(source_file.text().unwrap().contains('\r'));
+        let (mut index, _) =
+            crate::index::Index::open(&local_dir.path().join("index.sqlite")).unwrap();
+        index.sync_with_catalog(&vault, &catalog).unwrap();
+        let reader = index.reader().unwrap();
+        let source = BlockRef {
+            note: "Source.md".into(),
+            block_id: source_ids[0].clone(),
+        };
+        let journal_dir = local_dir.path().join("move-journals");
+
+        let plan = plan_block_extract(
+            &vault,
+            &catalog,
+            &reader,
+            BlockExtractRequest {
+                source: source.clone(),
+                destination: "Folder Name/Alpha.md".into(),
+                title: "Alpha".into(),
+                skeleton: "# Alpha\n\n".into(),
+                expected_source: source_file.revision.clone(),
+            },
+        )
+        .unwrap();
+        assert!(
+            plan.journal.destination_after.contains('\r'),
+            "{:?}",
+            plan.journal.destination_after
+        );
+        let report = commit_block_extract(&vault, &catalog, &journal_dir, plan).unwrap();
+
+        assert_eq!(report.state, BlockMoveState::Completed);
+        let source_after = fs::read_to_string(vault.root().join("Source.md")).unwrap();
+        let destination_after =
+            fs::read_to_string(vault.root().join("Folder Name/Alpha.md")).unwrap();
+        let referrer_after = fs::read_to_string(vault.root().join("Referrer.md")).unwrap();
+        assert!(source_after.contains("## Alpha\r\n\r\n![[Alpha]]"));
+        assert!(source_after.contains("## Other\r\n\r\nKeep this."));
+        assert!(!source_after.contains("Inner text"));
+        assert!(destination_after.contains("# Alpha"));
+        assert!(
+            destination_after.contains("## Beta\r\n"),
+            "{destination_after:?}"
+        );
+        assert!(!destination_after.contains("### Beta"));
+        assert!(!destination_after.contains("## Other"));
+        assert!(destination_after.contains("[[Source#Other]]"));
+        assert!(referrer_after.contains("[[Folder Name/Alpha#Alpha#Beta]]"));
+        assert!(referrer_after.contains("[[Folder Name/Alpha#^inside]]"));
+        assert!(referrer_after.contains("[Heading](Folder%20Name/Alpha.md#Alpha#Beta)"));
+        assert!(referrer_after.contains("[Block](Folder%20Name/Alpha.md#^inside)"));
+
+        let destination_analysis = analyze(&destination_after);
+        let destination_fingerprints = crate::metadata::block_fingerprints(
+            "Folder Name/Alpha.md",
+            &destination_after,
+            &destination_analysis,
+        );
+        let source_after_analysis = analyze(&source_after);
+        let source_after_fingerprints =
+            crate::metadata::block_fingerprints("Source.md", &source_after, &source_after_analysis);
+        let source_placeholder = source_after_analysis
+            .blocks
+            .iter()
+            .position(|block| block.heading_path.as_deref() == Some("Alpha"))
+            .unwrap();
+        let placeholder_id = catalog
+            .identity_for(&source_after_fingerprints[source_placeholder])
+            .unwrap()
+            .unwrap();
+        assert_ne!(
+            catalog.resolve_identity(&placeholder_id).unwrap(),
+            source_ids[0]
+        );
+        let mut journal = load_journal(vault.root(), &journal_dir, &report.move_id).unwrap();
+        journal.identity_transitioned = false;
+        record_identity_transition(vault.root(), &catalog, &journal).unwrap();
+        assert_ne!(
+            catalog
+                .resolve_identity(
+                    &catalog
+                        .identity_for(&source_after_fingerprints[source_placeholder])
+                        .unwrap()
+                        .unwrap(),
+                )
+                .unwrap(),
+            catalog.resolve_identity(&source_ids[0]).unwrap()
+        );
+        for (ordinal, source_id) in moved_ordinals.iter().zip(source_ids.iter()) {
+            let source_identity = catalog.resolve_identity(source_id).unwrap();
+            let destination_ordinal = destination_analysis
+                .blocks
+                .iter()
+                .enumerate()
+                .find_map(|(candidate, block)| {
+                    let same_block = if let Some(anchor) =
+                        analysis.blocks[*ordinal].anchor.as_deref()
+                    {
+                        block.anchor.as_deref() == Some(anchor)
+                    } else if analysis.blocks[*ordinal].kind == "heading" {
+                        block.kind == "heading"
+                            && block.heading_path.as_deref().is_some_and(|path| {
+                                path.ends_with(
+                                    analysis.blocks[*ordinal]
+                                        .heading_path
+                                        .as_deref()
+                                        .unwrap()
+                                        .rsplit('#')
+                                        .next()
+                                        .unwrap(),
+                                )
+                            })
+                    } else {
+                        destination_after[destination_analysis.blocks[candidate].byte_start as usize
+                            ..destination_analysis.blocks[candidate].byte_end as usize]
+                            .contains("unused")
+                    };
+                    same_block.then_some(candidate)
+                })
+                .unwrap();
+            let destination_identity = catalog
+                .identity_for(&destination_fingerprints[destination_ordinal])
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                catalog.resolve_identity(&destination_identity).unwrap(),
+                source_identity
+            );
+        }
+
+        let fresh_vault = Vault::open(vault.root()).unwrap();
+        assert_eq!(
+            fresh_vault
+                .resolve_link("Alpha")
+                .map(|entry| entry.path.as_str()),
+            Some("Folder Name/Alpha.md")
+        );
+        assert_eq!(
+            fresh_vault
+                .resolve_link(&crate::markdown::link_name(
+                    "Folder%20Name/Alpha.md",
+                    crate::markdown::LinkKind::Markdown,
+                ))
+                .map(|entry| entry.path.as_str()),
+            Some("Folder Name/Alpha.md")
+        );
+        index.sync_with_catalog(&fresh_vault, &catalog).unwrap();
+        let reader = index.reader().unwrap();
+        let beta_line = destination_analysis
+            .blocks
+            .iter()
+            .find(|block| block.heading_path.as_deref() == Some("Alpha#Beta"))
+            .unwrap()
+            .line_start;
+        assert_eq!(
+            reader
+                .fragment_line("Folder Name/Alpha.md", "Alpha#Beta")
+                .unwrap(),
+            Some(beta_line)
+        );
+        assert!(
+            reader
+                .fragment_line("Folder Name/Alpha.md", "^inside")
+                .unwrap()
+                .is_some()
+        );
+        let sweep = sweep_block_move(&fresh_vault, &reader, &journal_dir, &report.move_id).unwrap();
+        assert!(!sweep.sweep_pending);
+        assert!(incomplete_block_moves(&journal_dir).unwrap().is_empty());
+    }
+
+    #[test]
+    fn extract_does_not_overwrite_a_destination_created_after_planning() {
+        let fixture = fixture(false);
+        let reader = fixture.index.reader().unwrap();
+        let plan = plan_block_extract(
+            &fixture.vault,
+            &fixture.catalog,
+            &reader,
+            BlockExtractRequest {
+                source: fixture.source.clone(),
+                destination: "Extracted.md".into(),
+                title: "Extracted".into(),
+                skeleton: "# Extracted\n\n".into(),
+                expected_source: fixture.source_revision.clone(),
+            },
+        )
+        .unwrap();
+        let source_path = fixture.vault.root().join("Source.md");
+        let source_before = fs::read(&source_path).unwrap();
+        let destination_path = fixture.vault.root().join("Extracted.md");
+        fs::write(&destination_path, "written by another process\n").unwrap();
+
+        let error =
+            commit_block_extract(&fixture.vault, &fixture.catalog, &fixture.journal_dir, plan)
+                .unwrap_err();
+
+        assert_eq!(error.code(), "already_exists");
+        assert_eq!(
+            fs::read(&destination_path).unwrap(),
+            b"written by another process\n"
+        );
+        assert_eq!(fs::read(&source_path).unwrap(), source_before);
+        assert!(
+            incomplete_block_moves(&fixture.journal_dir)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn extract_refuses_to_plan_against_a_stale_source_index() {
+        let fixture = fixture(false);
+        let source_path = fixture.vault.root().join("Source.md");
+        let indexed_revision = fixture.vault.read_note("Source.md").unwrap().revision;
+        let mut source_text = fs::read_to_string(&source_path).unwrap();
+        source_text.push_str("\nFresh text.\n");
+        fs::write(&source_path, source_text).unwrap();
+        let source_revision = fixture.vault.read_note("Source.md").unwrap().revision;
+        let reader = fixture.index.reader().unwrap();
+
+        let stale_source = plan_block_extract(
+            &fixture.vault,
+            &fixture.catalog,
+            &reader,
+            BlockExtractRequest {
+                source: fixture.source.clone(),
+                destination: "Extracted.md".into(),
+                title: "Extracted".into(),
+                skeleton: "# Extracted\n\n".into(),
+                expected_source: indexed_revision,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(stale_source.code(), "stale_plan");
+
+        let stale_index = plan_block_extract(
+            &fixture.vault,
+            &fixture.catalog,
+            &reader,
+            BlockExtractRequest {
+                source: fixture.source.clone(),
+                destination: "Extracted.md".into(),
+                title: "Extracted".into(),
+                skeleton: "# Extracted\n\n".into(),
+                expected_source: source_revision,
+            },
+        )
+        .unwrap_err();
+
+        assert_eq!(stale_index.code(), "stale_plan");
+    }
+
+    #[test]
+    fn extract_recovery_rolls_forward_after_the_create_only_commit_point() {
+        let fixture = fixture(false);
+        let reader = fixture.index.reader().unwrap();
+        let plan = plan_block_extract(
+            &fixture.vault,
+            &fixture.catalog,
+            &reader,
+            BlockExtractRequest {
+                source: fixture.source.clone(),
+                destination: "Extracted.md".into(),
+                title: "Extracted".into(),
+                skeleton: "# Extracted\n\n".into(),
+                expected_source: fixture.source_revision.clone(),
+            },
+        )
+        .unwrap();
+        let journal = plan.journal;
+        save_journal(&fixture.journal_dir, &journal).unwrap();
+        assert!(
+            create_note_if_absent(
+                fixture.vault.root(),
+                &journal.destination,
+                &journal.destination_after,
+            )
+            .unwrap()
+        );
+        assert!(!journal.destination_written);
+
+        let reports = recover_block_moves(
+            &fixture.vault,
+            &fixture.catalog,
+            &reader,
+            &fixture.journal_dir,
+        )
+        .unwrap();
+
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].state, BlockMoveState::Completed);
+        assert!(!reports[0].catalog_pending);
+        assert!(
+            fs::read_to_string(fixture.vault.root().join("Extracted.md"))
+                .unwrap()
+                .contains("Moved text")
+        );
+        assert!(
+            fs::read_to_string(fixture.vault.root().join("Source.md"))
+                .unwrap()
+                .contains("![[Extracted]]")
+        );
+    }
+
+    #[test]
+    fn extract_creates_missing_destination_folders_and_refuses_symlinks() {
+        let fixture = fixture(false);
+        let reader = fixture.index.reader().unwrap();
+        for destination in ["Nested/../Extracted.md", "bad:stream.md", "CON.md"] {
+            let invalid = plan_block_extract(
+                &fixture.vault,
+                &fixture.catalog,
+                &reader,
+                BlockExtractRequest {
+                    source: fixture.source.clone(),
+                    destination: destination.into(),
+                    title: "Extracted".into(),
+                    skeleton: "# Extracted\n\n".into(),
+                    expected_source: fixture.source_revision.clone(),
+                },
+            )
+            .unwrap_err();
+            assert_eq!(invalid.code(), "invalid_path", "{destination}");
+        }
+        let missing = plan_block_extract(
+            &fixture.vault,
+            &fixture.catalog,
+            &reader,
+            BlockExtractRequest {
+                source: fixture.source.clone(),
+                destination: "Missing/Extracted.md".into(),
+                title: "Extracted".into(),
+                skeleton: "# Extracted\n\n".into(),
+                expected_source: fixture.source_revision.clone(),
+            },
+        )
+        .unwrap();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let outside = tempfile::tempdir().unwrap();
+            symlink(outside.path(), fixture.vault.root().join("Linked")).unwrap();
+            let linked = plan_block_extract(
+                &fixture.vault,
+                &fixture.catalog,
+                &reader,
+                BlockExtractRequest {
+                    source: fixture.source.clone(),
+                    destination: "Linked/Extracted.md".into(),
+                    title: "Extracted".into(),
+                    skeleton: "# Extracted\n\n".into(),
+                    expected_source: fixture.source_revision.clone(),
+                },
+            )
+            .unwrap_err();
+            assert_eq!(linked.code(), "invalid_path");
+        }
+        let report = commit_block_extract(
+            &fixture.vault,
+            &fixture.catalog,
+            &fixture.journal_dir,
+            missing,
+        )
+        .unwrap();
+        assert_eq!(report.state, BlockMoveState::Completed);
+        assert!(fixture.vault.root().join("Missing/Extracted.md").is_file());
+    }
+
+    #[test]
+    fn extract_destination_create_only_write_is_atomic_between_competitors() {
+        let root = tempfile::tempdir().unwrap();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+        let workers = ["Alpha\n", "Bravo\n"].map(|content| {
+            let root = root.path().to_path_buf();
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                create_note_if_absent(&root, "New/Entry.md", content).unwrap()
+            })
+        });
+        barrier.wait();
+        let results = workers.map(|worker| worker.join().unwrap());
+
+        assert_eq!(results.into_iter().filter(|created| *created).count(), 1);
+        let written = fs::read_to_string(root.path().join("New/Entry.md")).unwrap();
+        assert!(matches!(written.as_str(), "Alpha\n" | "Bravo\n"));
     }
 
     #[test]
