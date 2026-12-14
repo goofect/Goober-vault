@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { layoutOutline, removeLayoutPanel } from "./layoutTree";
+import {
+  addLayoutNode,
+  deleteLayoutNode,
+  duplicateLayoutNode,
+  indentLayoutNode,
+  layoutOutline,
+  layoutTreeCapabilities,
+  moveLayoutNode,
+  outdentLayoutNode,
+  removeLayoutPanel,
+} from "./layoutTree";
 
 describe("layout JSON outline", () => {
   it("shows row and column containers, tab groups, panels, and side docks in declaration order", () => {
@@ -79,5 +89,222 @@ describe("layout JSON outline", () => {
     });
     expect(raw.root.tabs).toHaveLength(2);
     expect(removeLayoutPanel(raw, "root")).toBeNull();
+  });
+
+  it("adds a requested structural node under a split without inventing panels", () => {
+    const raw = { root: { type: "row", children: [{ tabs: [] }] } };
+    const result = addLayoutNode(raw, "root/node", "column");
+
+    expect(result?.selectedKey).toBe("root/node/children/1");
+    expect(result?.raw).toEqual({
+      root: { type: "row", children: [{ tabs: [] }, { type: "column", children: [{ tabs: [] }] }] },
+    });
+    expect(raw.root.children).toHaveLength(1);
+  });
+
+  it("keeps finite weights when their total would overflow", () => {
+    const raw = {
+      root: {
+        type: "row",
+        weights: [Number.MAX_VALUE, Number.MAX_VALUE],
+        children: [{ tabs: [] }, { tabs: [] }],
+      },
+    };
+    const result = addLayoutNode(raw, "root/node", "tabs");
+    const weights = (result?.raw as typeof raw).root.weights;
+
+    expect(weights).toEqual([Number.MAX_VALUE, Number.MAX_VALUE, Number.MAX_VALUE]);
+    expect(weights.every(Number.isFinite)).toBe(true);
+  });
+
+  it("duplicates a panel without reusing its explicit ID and retains its descriptor data", () => {
+    const raw = {
+      root: {
+        type: "row",
+        children: [{
+          tabs: [{ id: "item", name: "Café 🌱", kind: "list", source: { view: "Alpha" }, extension: { label: "東京" } }],
+        }],
+      },
+      future_member: { keep: true },
+    };
+    const result = duplicateLayoutNode(raw, "root/node/children/0/tabs/0");
+
+    expect(result?.selectedKey).toBe("root/node/children/0/tabs/1");
+    expect(result?.raw).toEqual({
+      root: {
+        type: "row",
+        children: [{
+          tabs: [
+            { id: "item", name: "Café 🌱", kind: "list", source: { view: "Alpha" }, extension: { label: "東京" } },
+            { name: "Café 🌱", kind: "list", source: { view: "Alpha" }, extension: { label: "東京" } },
+          ],
+        }],
+      },
+      future_member: { keep: true },
+    });
+    expect(raw.root.children[0].tabs).toHaveLength(1);
+  });
+
+  it("duplicates a split subtree without reusing nested panel IDs", () => {
+    const raw = {
+      root: {
+        type: "row",
+        weights: [2, 1],
+        children: [
+          { type: "column", weights: [1], children: [{ tabs: [{ id: "item", kind: "list" }] }] },
+          { tabs: [] },
+        ],
+      },
+    };
+    const result = duplicateLayoutNode(raw, "root/node/children/0");
+
+    expect(result?.selectedKey).toBe("root/node/children/1");
+    expect((result?.raw as typeof raw).root.weights).toEqual([2, 2, 1]);
+    expect((result?.raw as typeof raw).root.children[1]).toEqual({
+      type: "column",
+      weights: [1],
+      children: [{ tabs: [{ kind: "list" }] }],
+    });
+    expect(raw.root.children[0]).toMatchObject({ children: [{ tabs: [{ id: "item" }] }] });
+  });
+
+  it("moves a node together with its split weight", () => {
+    const raw = {
+      root: {
+        type: "row",
+        weights: [2, 1],
+        children: [{ tabs: [{ kind: "editor" }] }, { type: "column", children: [{ tabs: [] }] }],
+      },
+    };
+    const result = moveLayoutNode(raw, "root/node/children/0", 1);
+
+    expect(result?.selectedKey).toBe("root/node/children/1");
+    expect(result?.raw).toEqual({
+      root: {
+        type: "row",
+        weights: [1, 2],
+        children: [{ type: "column", children: [{ tabs: [] }] }, { tabs: [{ kind: "editor" }] }],
+      },
+    });
+  });
+
+  it("indents into the previous split and outdents while retaining proportional weights", () => {
+    const raw = {
+      root: {
+        type: "row",
+        weights: [3, 1],
+        children: [
+          { type: "column", weights: [1, 1], children: [{ tabs: [] }, { tabs: [] }] },
+          { tabs: [{ kind: "editor" }] },
+        ],
+      },
+    };
+    const indented = indentLayoutNode(raw, "root/node/children/1");
+
+    expect(indented?.selectedKey).toBe("root/node/children/0/children/2");
+    expect(indented?.raw).toEqual({
+      root: {
+        type: "row",
+        weights: [3],
+        children: [{
+          type: "column",
+          weights: [1, 1, 1],
+          children: [{ tabs: [] }, { tabs: [] }, { tabs: [{ kind: "editor" }] }],
+        }],
+      },
+    });
+
+    const outdented = outdentLayoutNode(indented?.raw, indented?.selectedKey ?? "");
+    expect(outdented?.selectedKey).toBe("root/node/children/1");
+    expect(outdented?.raw).toEqual({
+      root: {
+        type: "row",
+        weights: [2, 1],
+        children: [
+          { type: "column", weights: [1, 1], children: [{ tabs: [] }, { tabs: [] }] },
+          { tabs: [{ kind: "editor" }] },
+        ],
+      },
+    });
+  });
+
+  it("outdents a split's only child by replacing the empty wrapper", () => {
+    const raw = {
+      root: {
+        type: "row",
+        weights: [3, 1],
+        children: [
+          { type: "column", weights: [1], children: [{ tabs: [{ id: "item", kind: "list" }] }] },
+          { tabs: [] },
+        ],
+      },
+    };
+    const result = outdentLayoutNode(raw, "root/node/children/0/children/0");
+
+    expect(result?.selectedKey).toBe("root/node/children/0");
+    expect((result?.raw as typeof raw).root.weights).toEqual([3, 1]);
+    expect((result?.raw as typeof raw).root.children[0]).toEqual({ tabs: [{ id: "item", kind: "list" }] });
+    expect(raw.root.children[0].type).toBe("column");
+  });
+
+  it("keeps outdent unavailable for the only child of a split with unknown members", () => {
+    const raw = {
+      root: {
+        type: "row",
+        children: [
+          { type: "column", future_member: { keep: true }, children: [{ tabs: [] }] },
+          { tabs: [] },
+        ],
+      },
+    };
+    const key = "root/node/children/0/children/0";
+
+    expect(layoutTreeCapabilities(raw, key).outdent).toBe(false);
+    expect(outdentLayoutNode(raw, key)).toBeNull();
+  });
+
+  it("computes outdent proportions without overflowing large finite weights", () => {
+    const raw = {
+      root: {
+        type: "row",
+        weights: [4, 1],
+        children: [
+          {
+            type: "column",
+            weights: [Number.MAX_VALUE, Number.MAX_VALUE / 3],
+            children: [{ tabs: [] }, { tabs: [] }],
+          },
+          { tabs: [] },
+        ],
+      },
+    };
+    const result = outdentLayoutNode(raw, "root/node/children/0/children/0");
+
+    const weights = (result?.raw as typeof raw).root.weights;
+    expect(weights[0]).toBeCloseTo(1);
+    expect(weights[1]).toBeCloseTo(3);
+    expect(weights[2]).toBe(1);
+    expect((result?.raw as typeof raw).root.children[0]).toEqual({
+      type: "column",
+      weights: [Number.MAX_VALUE / 3],
+      children: [{ tabs: [] }],
+    });
+  });
+
+  it("deletes a non-panel node with its weight and protects the root and panel leaves", () => {
+    const raw = {
+      root: {
+        type: "row",
+        weights: [1, 3],
+        children: [{ tabs: [] }, { tabs: [{ kind: "editor" }] }],
+      },
+    };
+    const result = deleteLayoutNode(raw, "root/node/children/0");
+
+    expect(result?.selectedKey).toBe("root/node");
+    expect(result?.raw).toEqual({ root: { type: "row", weights: [3], children: [{ tabs: [{ kind: "editor" }] }] } });
+    expect(deleteLayoutNode(raw, "root/node")).toBeNull();
+    expect(deleteLayoutNode(raw, "root/node/children/1/tabs/0")).toBeNull();
+    expect(deleteLayoutNode({ root: { type: "row", children: [{ tabs: [] }] } }, "root/node/children/0")).toBeNull();
   });
 });
