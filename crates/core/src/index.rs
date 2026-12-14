@@ -4463,12 +4463,12 @@ impl PendingSync<'_> {
             catalog,
             orphaned_identities,
         } = self;
-        tx.commit()?;
         if let Some(catalog) = catalog {
             for (id, fingerprint) in orphaned_identities {
                 catalog.orphan_identity(&id, &fingerprint)?;
             }
         }
+        tx.commit()?;
         let mut report = report;
         report.ms = started.elapsed().as_secs_f64() * 1000.0;
         Ok(report)
@@ -14395,7 +14395,7 @@ mod tests {
     }
 
     #[test]
-    fn block_app_value_stays_orphaned_when_identical_text_is_pasted_later() {
+    fn block_app_value_stays_orphaned_after_catalog_append_failure_and_identical_paste() {
         let vault_dir = tempfile::tempdir().unwrap();
         let local = tempfile::tempdir().unwrap();
         let source = "\u{feff}# Group A\r\n\r\nAlpha.\r\n";
@@ -14464,16 +14464,29 @@ mod tests {
                 .any(|block| block.block.block_id == old_id)
         );
 
+        catalog.fail_next_append_for_test();
+        assert!(
+            index
+                .sync_with_catalog(&Vault::open(vault_dir.path()).unwrap(), &catalog)
+                .is_err()
+        );
+        let block_remained_after_append_failure = index
+            .reader()
+            .unwrap()
+            .blocks("item.md")
+            .unwrap()
+            .blocks
+            .iter()
+            .any(|block| block.block.block_id == old_id);
+
         let report = index
             .sync_with_catalog(&Vault::open(vault_dir.path()).unwrap(), &catalog)
             .unwrap();
-        assert!(
-            report
-                .identity_reviews
-                .iter()
-                .any(|review| review.block_id == old_id)
-        );
-        assert_eq!(catalog.identity_for(&fingerprint).unwrap(), None);
+        let retry_reported_orphan = report
+            .identity_reviews
+            .iter()
+            .any(|review| review.block_id == old_id);
+        let identity_was_orphaned = catalog.identity_for(&fingerprint).unwrap().is_none();
         drop(catalog);
 
         let catalog = Catalog::open(vault_dir.path(), &catalog_path).unwrap();
@@ -14492,13 +14505,25 @@ mod tests {
             .unwrap()
             .block
             .block_id;
-        assert!(pasted_id.starts_with(crate::catalog::PROVISIONAL_PREFIX));
-        assert_ne!(pasted_id, old_id);
+        let pasted_id_is_provisional = pasted_id.starts_with(crate::catalog::PROVISIONAL_PREFIX);
+        let pasted_id_is_new = pasted_id != old_id;
         assert_eq!(
             catalog.app_property(&old_id, "status").value,
             Some(Value::from("ready"))
         );
-        assert_eq!(catalog.app_property(&pasted_id, "status").value, None);
+        let pasted_value = catalog.app_property(&pasted_id, "status").value;
+        assert_eq!(
+            (
+                block_remained_after_append_failure,
+                retry_reported_orphan,
+                identity_was_orphaned,
+                pasted_id_is_provisional,
+                pasted_id_is_new,
+                pasted_value,
+            ),
+            (true, true, true, true, true, None),
+            "a failed orphan append must roll back indexing, and a retry must keep the old app value off identical pasted text"
+        );
 
         assert_eq!(
             catalog
