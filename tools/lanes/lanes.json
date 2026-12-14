@@ -62,13 +62,19 @@
         "crates/core/src/layouts.rs",
         "app/src/features/search/**",
         "app/src/features/icons/**",
-        "crates/core/src/views.rs"
+        "crates/core/src/views.rs", "app/src/features/constructors/**", "crates/core/src/constructors*.rs", "app/src/features/views/SavedViewPanel*"
       ],
       "queue": [
         "W1: anchor-positioned popovers: finish the partial row in docs/audit/w1.md (completion and link hover previews already use anchors with the one-rectangle fallback)",
         "W1: drag ghosts for blocks (tab ghosts, the palette, completion and hover previews are already on main)",
         "W1: layout editor tree edits: add, duplicate, move, indent and outdent nodes, and delete non-panel nodes (the outline, selection and panel removal are already on main)",
         "W1: layout editor: the generated property form, live preview, fallback-layout editing and the layout-file actions the roadmap names; then finish the declared-layouts row in docs/audit/w1.md",
+        "W1: tree panels accept a pinned target binding (D91); finish the D91 row in docs/audit/w1.md",
+        "W1: pointer dock folding and unfolding use the zero-reflow pane transition with its reduced-motion fallback; update the transitions row in docs/audit/w1.md",
+        {
+          "slice": "W1: constructor triggers and note creation: clicking an unresolved link (with the D79 range hints), /instantiate in the editor and the palette create the declared note (roadmap 5.9, D75, D79); update the constructors row in docs/audit/w1.md",
+          "after": "W1: constructors part 2"
+        },
         {
           "slice": "W1: exit criteria pass end to end",
           "after": "W1: constructors part 2"
@@ -127,8 +133,7 @@
         "Stage 3 UI: query, table and conflict screens (D73)",
         "Stage 3: saved-view writebacks through revision-checked patches (D30; finish the partial row in docs/audit/stage-3.md)",
         "Stage 3: on_connect drag-to-connect from the drag origin with two-step replacement (D56, D63). Include the D56 domain and range check with a warning before writing, which core does not do today.",
-        "Stage 3: non-blocking schema shapes and transition controls with guard and required-input data (D33, D74, D95)",
-        "W1: D84 panel kinds: the saved-view kinds panels cannot show yet (canvas stays in W6); finish the partial row in docs/audit/w1.md. SavedViewPanel.tsx rejects board and graph panels as unrenderable: the layout side already routes them. Reuse the existing graph feature for graph panels; if it needs a change outside your files, do the rest and name it."
+        "Stage 3: non-blocking schema shapes and transition controls with guard and required-input data (D33, D74, D95)"
       ]
     },
     "B": {

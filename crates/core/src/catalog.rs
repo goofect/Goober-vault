@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use serde::{Deserialize, Serialize};
@@ -266,6 +266,8 @@ pub struct NoteIdentity {
     pub id: String,
     pub path: String,
     pub content_hash: Option<String>,
+    #[serde(default)]
+    pub orphaned: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
@@ -659,6 +661,7 @@ fn note_identity_records_from_events(events: &[CatalogEvent]) -> BTreeMap<String
                                 .get("content_hash")
                                 .and_then(Value::as_str)
                                 .map(str::to_string),
+                            orphaned: false,
                         },
                     );
                 }
@@ -679,6 +682,7 @@ fn note_identity_records_from_events(events: &[CatalogEvent]) -> BTreeMap<String
                                         .get("content_hash")
                                         .and_then(Value::as_str)
                                         .map(str::to_string),
+                                    orphaned: false,
                                 },
                             );
                         }
@@ -707,6 +711,20 @@ fn note_identity_records_from_events(events: &[CatalogEvent]) -> BTreeMap<String
                     }
                 }
             }
+            "note.identity.orphan" => {
+                let Some(id) = event.payload.get("note_id").and_then(Value::as_str) else {
+                    continue;
+                };
+                let Some(path) = event.payload.get("path").and_then(Value::as_str) else {
+                    continue;
+                };
+                if event.entity == id
+                    && let Some(record) = records.get_mut(id)
+                    && record.path == path
+                {
+                    record.orphaned = true;
+                }
+            }
             "note.identity.transition" | "note.identity.relink" => {
                 let Some(id) = event.payload.get("note_id").and_then(Value::as_str) else {
                     continue;
@@ -725,12 +743,46 @@ fn note_identity_records_from_events(events: &[CatalogEvent]) -> BTreeMap<String
                     if let Some(hash) = event.payload.get("content_hash").and_then(Value::as_str) {
                         record.content_hash = Some(hash.to_string());
                     }
+                    record.orphaned = false;
                 }
             }
             _ => {}
         }
     }
     records
+}
+
+fn confirmed_note_identity_path_gone(vault_root: &Path, path: &str) -> bool {
+    let path = Path::new(path);
+    let Some(components) = path
+        .components()
+        .map(|component| match component {
+            Component::Normal(name) => Some(name.to_os_string()),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    if components.is_empty() || !crate::vault::is_note(path) {
+        return false;
+    }
+
+    let mut candidate = vault_root.to_path_buf();
+    for (index, component) in components.iter().enumerate() {
+        candidate.push(component);
+        match fs::symlink_metadata(&candidate) {
+            Ok(metadata) if index + 1 < components.len() => {
+                if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                    return true;
+                }
+            }
+            Ok(metadata) => return !metadata.is_file(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return true,
+            Err(_) => return false,
+        }
+    }
+    false
 }
 
 fn canonical_alias(aliases: &HashMap<String, String>, id: &str) -> String {
@@ -2527,7 +2579,7 @@ impl Catalog {
     pub fn note_identity_for_path(&self, path: &str) -> Option<NoteIdentity> {
         self.note_identity_records()
             .into_iter()
-            .find(|identity| identity.path == path)
+            .find(|identity| !identity.orphaned && identity.path == path)
     }
 
     pub fn note_identity_records(&self) -> Vec<NoteIdentity> {
@@ -2545,7 +2597,7 @@ impl Catalog {
             let events = self.events.lock().unwrap().clone();
             if let Some(identity) = note_identity_records_from_events(&events)
                 .into_values()
-                .find(|identity| identity.path == path)
+                .find(|identity| !identity.orphaned && identity.path == path)
             {
                 identity.id
             } else {
@@ -2577,8 +2629,26 @@ impl Catalog {
             let _operation = self.operation.lock()?;
             self.refresh_locked()?;
             let events = self.events.lock().unwrap().clone();
+            let records = note_identity_records_from_events(&events);
+            let requested_paths = paths.iter().cloned().collect::<HashSet<_>>();
+            for identity in records.values().filter(|identity| {
+                !identity.orphaned
+                    && !requested_paths.contains(&identity.path)
+                    && confirmed_note_identity_path_gone(&self.vault_root, &identity.path)
+            }) {
+                self.append(
+                    "note.identity.orphan",
+                    &identity.id,
+                    serde_json::json!({"note_id":identity.id,"path":identity.path}),
+                )?;
+            }
+
+            let events = self.events.lock().unwrap().clone();
             let mut identities_by_path = BTreeMap::<String, String>::new();
-            for identity in note_identity_records_from_events(&events).into_values() {
+            for identity in note_identity_records_from_events(&events)
+                .into_values()
+                .filter(|identity| !identity.orphaned)
+            {
                 identities_by_path
                     .entry(identity.path)
                     .or_insert(identity.id);
@@ -2627,10 +2697,9 @@ impl Catalog {
                 )?;
             }
 
-            let requested = paths.iter().collect::<HashSet<_>>();
             identities_by_path
                 .into_iter()
-                .filter(|(path, _)| requested.contains(path))
+                .filter(|(path, _)| requested_paths.contains(path))
                 .collect::<HashMap<_, _>>()
         };
 
@@ -2644,7 +2713,7 @@ impl Catalog {
         self.refresh_locked()?;
         let identity = note_identity_records_from_events(&self.events.lock().unwrap().clone())
             .into_values()
-            .find(|identity| identity.path == path)
+            .find(|identity| !identity.orphaned && identity.path == path)
             .ok_or_else(|| Error::Catalog(format!("note identity is missing for {path}")))?;
         if identity.content_hash.as_deref() == Some(content_hash) {
             return Ok(());
@@ -2668,6 +2737,7 @@ impl Catalog {
         let records = note_identity_records_from_events(&self.events.lock().unwrap().clone());
         let identities_by_path = records
             .values()
+            .filter(|identity| !identity.orphaned)
             .map(|identity| (identity.path.as_str(), identity))
             .collect::<HashMap<_, _>>();
         let mut changed = BTreeMap::<String, String>::new();
@@ -2704,12 +2774,12 @@ impl Catalog {
         let records = note_identity_records_from_events(&events);
         let identity = records
             .values()
-            .find(|identity| identity.path == from)
+            .find(|identity| !identity.orphaned && identity.path == from)
             .cloned()
             .ok_or_else(|| Error::Catalog(format!("note identity is missing for {from}")))?;
         if records
             .values()
-            .any(|other| other.path == to && other.id != identity.id)
+            .any(|other| !other.orphaned && other.path == to && other.id != identity.id)
         {
             return Err(Error::Catalog(format!(
                 "note identity already exists at {to}"
@@ -2737,14 +2807,16 @@ impl Catalog {
         let records = note_identity_records_from_events(&events);
         let source = records
             .values()
-            .find(|identity| identity.path == from)
+            .find(|identity| identity.orphaned && identity.path == from)
+            .or_else(|| records.values().find(|identity| identity.path == from))
             .cloned()
             .ok_or_else(|| {
                 Error::Catalog(format!("orphaned note identity is missing for {from}"))
             })?;
         let displaced = records
             .values()
-            .find(|identity| identity.path == to)
+            .find(|identity| !identity.orphaned && identity.path == to)
+            .or_else(|| records.values().find(|identity| identity.path == to))
             .cloned()
             .ok_or_else(|| {
                 Error::Catalog(format!("candidate note identity is missing for {to}"))
@@ -5404,6 +5476,70 @@ mod tests {
                 Some(format!("hash-{path}").as_str())
             );
         }
+    }
+
+    #[test]
+    fn a_note_identity_is_not_orphaned_while_its_file_still_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("item.md"), "Entry.\n").unwrap();
+        let catalog = open(&dir);
+        let id = catalog.ensure_note_identity("item.md").unwrap();
+
+        assert!(catalog.ensure_note_identities(&[]).unwrap().is_empty());
+        let identity = catalog.note_identity_for_path("item.md").unwrap();
+        assert_eq!(identity.id, id);
+        assert!(!identity.orphaned);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_note_is_not_treated_as_missing_for_identity() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("item.md");
+        fs::write(&path, "Entry.\n").unwrap();
+        let catalog = open(&dir);
+        let id = catalog.ensure_note_identity("item.md").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0)).unwrap();
+
+        assert!(catalog.ensure_note_identities(&[]).unwrap().is_empty());
+        let identity = catalog.note_identity_for_path("item.md").unwrap();
+        assert_eq!(identity.id, id);
+        assert!(!identity.orphaned);
+    }
+
+    #[test]
+    fn concurrent_note_identity_batches_share_the_same_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("item.md"), "Entry.\n").unwrap();
+        let first = open(&dir);
+        let second = open(&dir);
+        let path = "item.md".to_string();
+
+        let (first_ids, second_ids) = std::thread::scope(|scope| {
+            let first = scope.spawn(|| {
+                first
+                    .ensure_note_identities(std::slice::from_ref(&path))
+                    .unwrap()
+            });
+            let second = scope.spawn(|| {
+                second
+                    .ensure_note_identities(std::slice::from_ref(&path))
+                    .unwrap()
+            });
+            (first.join().unwrap(), second.join().unwrap())
+        });
+
+        assert_eq!(first_ids["item.md"], second_ids["item.md"]);
+        assert_eq!(
+            first
+                .note_identity_records()
+                .iter()
+                .filter(|identity| !identity.orphaned && identity.path == "item.md")
+                .count(),
+            1
+        );
     }
 
     #[test]

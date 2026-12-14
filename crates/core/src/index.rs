@@ -5220,8 +5220,8 @@ where
                             && (visible_ids.contains(edge.source.as_str())
                                 || visible_ids.contains(edge.target.as_str()))
                     } else {
-                        visible_ids.contains(edge.source.as_str())
-                            && visible_ids.contains(edge.target.as_str())
+                        matching_ids.contains(edge.source.as_str())
+                            && matching_ids.contains(edge.target.as_str())
                     }
                 })
                 .collect()
@@ -10318,6 +10318,128 @@ mod tests {
             .map(|row| row.note.as_str())
             .collect::<Vec<_>>();
         assert_eq!(notes, ["Group/A.md", "Group/B.md", "Group/Closed.md"]);
+    }
+
+    #[test]
+    fn graph_view_returns_edges_between_matching_rows_across_pages() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/views")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            r#"{"relation":{}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Alpha.md"),
+            "---\nrelation: \"[[Bravo]]\"\n---\nAlpha.\n",
+        )
+        .unwrap();
+        fs::write(dir.path().join("Bravo.md"), "Bravo.\n").unwrap();
+        fs::write(
+            dir.path().join(".notes-app/views/graph.json"),
+            r#"{
+              "id":"graph","name":"Graph","kind":"graph","source":"notes",
+              "edge_predicates":["relation"]
+            }"#,
+        )
+        .unwrap();
+
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+        let result = index
+            .reader()
+            .unwrap()
+            .run_saved_view(
+                &vault,
+                &crate::views::SavedViewRequest {
+                    id: "graph".into(),
+                    focused_note: None,
+                    cursor: None,
+                    page_size: 1,
+                    today: "2026-12-14".into(),
+                    view: None,
+                    overrides: None,
+                },
+            )
+            .unwrap();
+
+        assert_eq!(result.page.rows.len(), 1);
+        assert_eq!(result.edges.len(), 1);
+        assert_eq!(result.edges[0].predicate, "relation");
+        assert_eq!(result.edges[0].origins, ["authored"]);
+
+        assert!(matches!(
+            index.reader().unwrap().run_saved_view(
+                &vault,
+                &crate::views::SavedViewRequest {
+                    id: "graph".into(),
+                    focused_note: None,
+                    cursor: None,
+                    page_size: 1001,
+                    today: "2026-12-14".into(),
+                    view: None,
+                    overrides: None,
+                },
+            ),
+            Err(Error::InvalidQuery(_))
+        ));
+    }
+
+    #[test]
+    fn graph_view_excludes_edges_with_endpoints_outside_its_filtered_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/views")).unwrap();
+        fs::create_dir_all(dir.path().join("Group")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            r#"{"relation":{}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Group/Alpha.md"),
+            "---\nrelation: \"[[Bravo]]\"\n---\nAlpha.\n",
+        )
+        .unwrap();
+        fs::write(dir.path().join("Group/Bravo.md"), "Bravo.\n").unwrap();
+        fs::write(
+            dir.path().join("Outside.md"),
+            "---\nrelation: \"[[Group/Alpha]]\"\n---\nOutside.\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".notes-app/views/graph.json"),
+            r#"{
+              "id":"graph","name":"Graph","kind":"graph",
+              "source":{"folder":"Group"},"edge_predicates":["relation"]
+            }"#,
+        )
+        .unwrap();
+
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+        let result = index
+            .reader()
+            .unwrap()
+            .run_saved_view(
+                &vault,
+                &crate::views::SavedViewRequest {
+                    id: "graph".into(),
+                    focused_note: None,
+                    cursor: None,
+                    page_size: 1,
+                    today: "2026-12-14".into(),
+                    view: None,
+                    overrides: None,
+                },
+            )
+            .unwrap();
+
+        assert_eq!(result.page.rows.len(), 1);
+        assert_eq!(result.edges.len(), 1);
+        assert_eq!(result.edges[0].source, "Group/Alpha.md");
+        assert_eq!(result.edges[0].target, "Group/Bravo.md");
     }
 
     #[test]

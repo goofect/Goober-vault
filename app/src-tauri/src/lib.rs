@@ -3,6 +3,7 @@
 pub mod bindings;
 mod constructors;
 mod drafts;
+mod extensions;
 mod property_links {
     use tauri::State;
     use tauri::async_runtime::spawn_blocking;
@@ -233,6 +234,8 @@ struct ActiveVault {
     /// Window preferences under this vault's device-local store. No disk path in D66.
     workspace_state: Arc<workspace_state::WorkspaceStateStore>,
     generation: u64,
+    /// What the last invocation of each extension reported.
+    extension_log: Arc<extensions::Log>,
 }
 
 #[derive(Clone)]
@@ -539,6 +542,7 @@ async fn vault_open(
             draft_path,
             vault_identity,
             workspace_state,
+            extension_log: Default::default(),
             generation: 0,
         })
     })
@@ -699,8 +703,15 @@ async fn workspace_problems(
     today: String,
     state: State<'_, AppState>,
 ) -> HostResult<Vec<notes_core::metadata::WorkspaceProblem>> {
-    let session = state.session()?;
-    Ok(spawn_blocking(move || session.workspace_problems(&today)).await??)
+    let active = state.active_vault()?;
+    let session = active.session.clone();
+    let extensions = extensions::Extensions::new(active.session, active.extension_log);
+    Ok(spawn_blocking(move || {
+        let mut problems = session.workspace_problems(&today)?;
+        problems.extend(extensions.problems());
+        Ok::<_, notes_core::Error>(problems)
+    })
+    .await??)
 }
 
 #[tauri::command]
@@ -2223,6 +2234,13 @@ pub fn run(started: Instant) {
             block_move_finish,
             block_move_dismiss,
             constructors::constructor_selection,
+            extensions::extensions_list,
+            extensions::extension_set_enabled,
+            extensions::extension_run_command,
+            extensions::extension_apply_patches,
+            extensions::extension_import_plan,
+            extensions::extension_import_apply,
+            extensions::extension_export,
             schema_status,
             schema_adopt_active,
             schema_keep_working,

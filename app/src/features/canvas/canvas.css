@@ -1,9 +1,14 @@
 @layer shell {
   .spatial-canvas-panel,
+  .spatial-canvas-stage,
   .spatial-canvas-viewport {
     min-width: 0;
     min-height: 0;
     height: 100%;
+  }
+
+  .spatial-canvas-stage {
+    position: relative;
   }
 
   .spatial-canvas-viewport {
@@ -12,6 +17,7 @@
     background: var(--surface-base);
     color: var(--text-primary);
     overscroll-behavior: contain;
+    scroll-behavior: auto;
   }
 
   .spatial-canvas-viewport:focus-visible {
@@ -23,6 +29,185 @@
     position: relative;
     min-width: 100%;
     min-height: 100%;
+  }
+
+  .spatial-canvas-renderer-layer {
+    position: absolute;
+    z-index: 0;
+    display: none;
+    max-width: none;
+    pointer-events: none;
+    color: var(--text-secondary);
+    font: var(--label-size) var(--font-ui);
+  }
+
+  .spatial-canvas-world[data-edge-renderer="canvas2d"] .spatial-canvas-edge-layer,
+  .spatial-canvas-world[data-edge-renderer="webgpu"] .spatial-canvas-edge-layer,
+  .spatial-canvas-world[data-edge-renderer="webgpu"] .spatial-canvas-webgpu-edge-layer {
+    display: block;
+  }
+
+  .spatial-canvas-world[data-edge-renderer="canvas2d"] .spatial-canvas-edge,
+  .spatial-canvas-world[data-edge-renderer="canvas2d"] .spatial-canvas-edge-label,
+  .spatial-canvas-world[data-edge-renderer="webgpu"] .spatial-canvas-edge,
+  .spatial-canvas-world[data-edge-renderer="webgpu"] .spatial-canvas-edge-label {
+    opacity: 0;
+  }
+
+  .spatial-canvas-renderer-swatch {
+    position: absolute;
+    width: 0;
+    height: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .spatial-canvas-edge-color,
+  .spatial-canvas-label-color {
+    color: var(--text-secondary);
+  }
+
+  .spatial-canvas-surface-color {
+    color: var(--surface-base);
+  }
+
+  .spatial-canvas-viewport-color {
+    color: var(--accent);
+  }
+
+  .spatial-canvas-minimap {
+    position: absolute;
+    z-index: 3;
+    display: block;
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
+    overflow: hidden;
+    border: var(--border-width) solid var(--border-subtle);
+    border-radius: var(--radius);
+    background: var(--surface-overlay);
+    color: var(--text-primary);
+    cursor: pointer;
+  }
+
+  .spatial-canvas-minimap[hidden] {
+    display: none;
+  }
+
+  .spatial-canvas-minimap:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: var(--border-width);
+  }
+
+  .spatial-canvas-minimap-canvas,
+  .spatial-canvas-minimap-webgpu,
+  .spatial-canvas-minimap-dom {
+    position: absolute;
+    inset: 0;
+    display: none;
+    width: 100%;
+    height: 100%;
+  }
+
+  .spatial-canvas-minimap[data-renderer="canvas2d"] .spatial-canvas-minimap-canvas,
+  .spatial-canvas-minimap[data-renderer="webgpu"] .spatial-canvas-minimap-webgpu,
+  .spatial-canvas-minimap[data-renderer="dom"] .spatial-canvas-minimap-dom {
+    display: block;
+  }
+
+  .spatial-canvas-minimap-node {
+    fill: var(--text-secondary);
+    opacity: 0.45;
+  }
+
+  .spatial-canvas-minimap-viewport {
+    fill: none;
+    stroke: var(--accent);
+    stroke-dasharray: calc(2 * var(--space)) var(--space);
+    stroke-width: var(--border-width);
+  }
+
+  .spatial-canvas-edges {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    color: var(--text-secondary);
+    pointer-events: none;
+  }
+
+  .spatial-canvas-edges marker path {
+    fill: currentColor;
+  }
+
+  .spatial-canvas-edge {
+    stroke: currentColor;
+    stroke-width: var(--border-width);
+  }
+
+  .spatial-canvas-edge-preview {
+    stroke: var(--accent);
+    stroke-dasharray: calc(2 * var(--space)) var(--space);
+    stroke-width: var(--border-width);
+  }
+
+  .spatial-canvas-edge-label {
+    fill: var(--text-secondary);
+    stroke: var(--surface-base);
+    stroke-width: calc(var(--space) / 2);
+    paint-order: stroke;
+    font-size: var(--label-size);
+    text-anchor: middle;
+  }
+
+  .spatial-canvas-feedback {
+    position: absolute;
+    z-index: 1;
+    inset-block-start: var(--space);
+    inset-inline-start: var(--space);
+    display: grid;
+    max-width: calc(100% - 2 * var(--space));
+    gap: calc(2 * var(--space));
+    padding: calc(2 * var(--space));
+    border: var(--border-width) solid var(--border-subtle);
+    border-radius: var(--radius);
+    background: var(--surface-overlay);
+    color: var(--text-primary);
+  }
+
+  .spatial-canvas-feedback p {
+    margin: 0;
+  }
+
+  .spatial-canvas-predicate-prompt {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: calc(2 * var(--space));
+  }
+
+  .spatial-canvas-predicate-prompt label {
+    display: grid;
+    gap: var(--space);
+    color: var(--text-secondary);
+    font-size: var(--label-size);
+  }
+
+  .spatial-canvas-predicate-prompt select {
+    min-height: calc(11 * var(--space));
+    max-width: 32rem;
+    padding-inline: calc(2 * var(--space));
+    border: var(--border-width) solid var(--border-subtle);
+    border-radius: var(--radius-small);
+    background: var(--surface-base);
+    color: var(--text-primary);
+    font: inherit;
+  }
+
+  .spatial-canvas-predicate-prompt select:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: var(--border-width);
   }
 
   .spatial-canvas-message {
@@ -45,6 +230,10 @@
 
   @scope ([data-scope-id="canvas-card"]) to ([data-scope-id]) {
     .spatial-canvas-card-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space);
       flex: 0 0 auto;
       overflow: hidden;
       padding: var(--space) calc(2 * var(--space));
@@ -54,6 +243,20 @@
       line-height: 1.5;
       text-overflow: ellipsis;
       white-space: nowrap;
+    }
+
+    .spatial-canvas-card-label {
+      min-width: 0;
+      flex: 1 1 auto;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .spatial-canvas-connect-control {
+      min-height: calc(11 * var(--space));
+      height: auto;
+      flex: 0 0 auto;
+      padding-inline: calc(2 * var(--space));
     }
 
     .spatial-canvas-card-body {
@@ -78,6 +281,10 @@
   }
 
   [data-scope-id="canvas-card"] .spatial-canvas-card-title:not([data-scope-id="canvas-card"] [data-scope-id]:not([data-scope-id="canvas-card"]) .spatial-canvas-card-title) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space);
     flex: 0 0 auto;
     overflow: hidden;
     padding: var(--space) calc(2 * var(--space));
@@ -87,6 +294,18 @@
     line-height: 1.5;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  [data-scope-id="canvas-card"] .spatial-canvas-card-label:not([data-scope-id="canvas-card"] [data-scope-id]:not([data-scope-id="canvas-card"]) .spatial-canvas-card-label) {
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  [data-scope-id="canvas-card"] .spatial-canvas-connect-control:not([data-scope-id="canvas-card"] [data-scope-id]:not([data-scope-id="canvas-card"]) .spatial-canvas-connect-control) {
+    min-height: calc(11 * var(--space));
+    height: auto;
+    flex: 0 0 auto;
+    padding-inline: calc(2 * var(--space));
   }
   [data-scope-id="canvas-card"] .spatial-canvas-card-body:not([data-scope-id="canvas-card"] [data-scope-id]:not([data-scope-id="canvas-card"]) .spatial-canvas-card-body) {
     min-width: 0;
