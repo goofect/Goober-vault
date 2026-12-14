@@ -127,6 +127,23 @@ describe("ProblemsPanel", () => {
     expect(second.style.transform).toBe("translateY(180px)");
   });
 
+  it("keeps mounted row measurements after appearance changes without token changes", async () => {
+    const longMessage = "説明🙂 ".repeat(160);
+    hostMock.workspaceProblems.mockResolvedValueOnce([
+      { ...problem(0), path: "entries/entry-long.md", message: longMessage },
+      ...Array.from({ length: 11 }, (_, index) => problem(index + 1)),
+    ]);
+    dispose = render(() => <ProblemsPanel />, root);
+    await hostMock.workspaceProblems.mock.results[0].value;
+    await Promise.resolve();
+
+    const second = root.querySelector<HTMLElement>("[aria-posinset='2']")!;
+    expect(second.style.transform).toBe("translateY(180px)");
+    notifyAppearanceChanged();
+
+    expect(second.style.transform).toBe("translateY(180px)");
+  });
+
   it("shows an empty state and hides the list for an empty result", async () => {
     hostMock.workspaceProblems.mockResolvedValueOnce([]);
     dispose = render(() => <ProblemsPanel />, root);

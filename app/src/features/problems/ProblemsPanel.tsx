@@ -156,7 +156,11 @@ export function ProblemsPanel() {
       return problem ? `${problem.path}\u0000${problem.code}\u0000${index}` : index;
     },
   });
-  onAppearanceChange(() => virtual.measure());
+  onAppearanceChange(() => {
+    virtual.measure();
+    scroller.querySelectorAll<HTMLElement>(".problems-panel-item")
+      .forEach((row) => virtual.measureElement(row));
+  });
   const rows = createMemo(() => virtual.getVirtualItems());
   const countLabel = createMemo(() => new Intl.NumberFormat().format(problems().length));
 
