@@ -232,7 +232,7 @@
 
 /* Embeds: the embedded note's rendered HTML, so plain elements need spacing back. */
 .editor .cm-lp-embed {
-  @apply block my-1 py-1 border-l-2 border-line cursor-text whitespace-normal;
+  @apply block py-2 border-l-2 border-line cursor-text whitespace-normal;
   padding-left: calc(3 * var(--space));
   text-indent: 0;
 }
@@ -251,7 +251,7 @@
 /* View blocks (6.3): a fenced `view` block drawn with the view renderers. The content is
    a bounded flex column so the virtualized list or table scrolls inside it. */
 .editor .cm-lp-view-block {
-  @apply block my-1 border-l-2 border-line whitespace-normal;
+  @apply block py-1 border-l-2 border-line whitespace-normal;
   padding-left: calc(3 * var(--space));
   text-indent: 0;
 }
@@ -320,8 +320,13 @@
 .editor .cm-lp-html-block summary { @apply cursor-pointer; }
 
 /* Front matter preview: a read-only strip; edits go through the schema inspector or YAML. */
+/* Block widgets carry no vertical margin: CodeMirror does not measure it, so a margin
+   shifts every click below the block onto the wrong line. Spacing is padding instead. */
 .editor .cm-lp-properties {
-  @apply flex flex-wrap items-center gap-2 pb-4 mb-4 border-b border-line font-ui;
+  @apply flex flex-wrap items-center gap-2 font-ui;
+  padding-bottom: 2rem;
+  /* The divider sits 1rem above the bottom, where the border was before the margin. */
+  background: linear-gradient(var(--color-line), var(--color-line)) left bottom 1rem / 100% var(--border-width) no-repeat;
   white-space: normal;
   text-indent: 0;
 }
