@@ -153,6 +153,9 @@
   .workspace-theme .dv-tabs-container { align-items: flex-end; gap: var(--space); padding-inline: calc(3 * var(--space)); }
   .workspace-theme .dv-tabs-container .dv-tab { height: calc(var(--row-height) + var(--space)); padding-inline: calc(3 * var(--space)); border: var(--border-width) solid transparent; border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; }
   .workspace-theme .dv-tabs-container .dv-tab.dv-active-tab { border-color: var(--border-subtle); font-weight: 600; }
+  /* A long panel name shortens with an ellipsis; it does not push the other tabs away. */
+  .workspace-theme .dv-tabs-container .dv-tab { max-width: calc(48 * var(--space)); }
+  .workspace-theme .dv-tab .dv-default-tab-content { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .workspace-theme .dv-sash[role="separator"]:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
   .query-table-row,
   .query-list-option,

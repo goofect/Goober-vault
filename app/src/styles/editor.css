@@ -6,9 +6,10 @@
   @apply flex flex-wrap items-center gap-4 px-6 border-b border-line text-fg-muted;
   padding-block: calc(2.5 * var(--space));
 }
-.editor-path { @apply flex-1 min-w-0 truncate; }
-.editor-crumb { @apply mr-1; }
-.editor-crumb-current { @apply text-fg; }
+/* Folders give way first, so the note's own name stays readable; the full path is in the title. */
+.editor-path { @apply flex flex-1 min-w-0 whitespace-nowrap; flex-basis: 12rem; }
+.editor-crumb { @apply mr-1 min-w-0 overflow-hidden text-ellipsis; flex: 0 100 auto; }
+.editor-crumb-current { @apply min-w-0 overflow-hidden text-ellipsis text-fg; flex: 0 1 auto; unicode-bidi: plaintext; }
 .editor-status { @apply whitespace-nowrap text-right; min-width: 110px; }
 /* Saving is automatic, so "Saved" says nothing: only other states show. */
 .editor-status[data-state="clean"] { visibility: hidden; }
@@ -95,7 +96,7 @@
   gap: calc(2 * var(--space)) calc(4 * var(--space));
   padding-block: calc(2.5 * var(--space));
 }
-.editor-banner p { @apply m-0; flex: 1 1 320px; }
+.editor-banner p { @apply m-0; flex: 1 1 320px; min-width: 0; overflow-wrap: anywhere; }
 .editor-banner > .lucide,
 .editor-banner p,
 .editor-banner .editor-action[data-kind="link"] { color: var(--danger-contrast); }
@@ -144,7 +145,8 @@
   transform: translateX(-200%);
 }
 .editor-title {
-  @apply block mb-4 p-0 bg-transparent text-fg font-text font-bold border-0;
+  @apply block mb-4 p-0 bg-transparent text-fg font-text font-bold border-0 min-w-0 text-ellipsis;
+  unicode-bidi: plaintext;
   font-size: var(--title-size);
   line-height: 1.2;
 }
@@ -411,5 +413,5 @@
   overflow: hidden;
 }
 .backlink[aria-selected="true"] { background: var(--selection); outline: 1px solid var(--accent); }
-.backlink-path { @apply flex-1 truncate text-accent underline underline-offset-3; }
-.backlink-lines { @apply text-fg-muted; }
+.backlink-path { @apply flex-1 min-w-0 truncate text-accent underline underline-offset-3; unicode-bidi: plaintext; }
+.backlink-lines { @apply shrink-0 whitespace-nowrap text-fg-muted; }

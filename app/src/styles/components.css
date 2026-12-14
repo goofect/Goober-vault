@@ -68,8 +68,10 @@
     outline: 1px solid var(--accent);
     font-weight: 600;
   }
-  .command-palette-option kbd { color: var(--text-secondary); font: inherit; }
+  .command-palette-title { min-width: 0; overflow-wrap: anywhere; }
+  .command-palette-option kbd { flex-shrink: 0; color: var(--text-secondary); font: inherit; white-space: nowrap; }
   .command-palette-empty { margin: calc(3 * var(--space)) 0; color: var(--text-secondary); }
+  .command-palette-options { overscroll-behavior: contain; }
 
   /* display only while open: any display here overrides the browser's hidden closed dialog. */
   .layout-editor[open] { display: grid; }
@@ -288,7 +290,7 @@
     @apply flex flex-1 min-w-0 items-center gap-2 px-2 bg-transparent font-semibold text-left border-0 rounded-md cursor-pointer;
     height: var(--row-height);
   }
-  .vault-switch-name { @apply flex-1 truncate; }
+  .vault-switch-name { @apply flex-1 truncate; unicode-bidi: plaintext; }
   .vault-switch .lucide { @apply text-fg-muted; }
   @media (any-hover: hover) { .vault-switch:hover { @apply bg-bg; } }
 
@@ -336,7 +338,8 @@
     border: 0;
   }
   .tree-row .lucide { @apply text-fg-muted; }
-  .tree-name { @apply flex-1 min-w-0 truncate; }
+  .tree-name { @apply flex-1 min-w-0 truncate; unicode-bidi: plaintext; }
+  .tree-empty { overflow-wrap: anywhere; }
   .tree-row[data-kind="attachment"] { @apply text-fg-muted; }
   .tree-row[aria-current="page"] { @apply bg-selection text-fg font-semibold; }
   .tree-row[aria-current="page"] .lucide { @apply text-accent; }
@@ -361,8 +364,8 @@
     padding-left: calc(var(--depth) * var(--indent) + 2 * var(--space));
   }
   .tag-row .lucide { @apply text-fg-muted; }
-  .tag-name { @apply flex-1 truncate; }
-  .tag-count { @apply text-fg-muted; font-variant-numeric: tabular-nums; }
+  .tag-name { @apply flex-1 min-w-0 truncate; unicode-bidi: plaintext; }
+  .tag-count { @apply shrink-0 text-fg-muted; font-variant-numeric: tabular-nums; }
   @media (any-hover: hover) { .tag-row:hover { @apply bg-bg; } }
 
   /* Search results */
@@ -371,8 +374,9 @@
     @apply block w-full text-left px-2 py-1 bg-transparent border-0 rounded-md cursor-pointer;
   }
   @media (any-hover: hover) { .result:hover { @apply bg-bg; } }
-  .result-path { @apply block truncate; }
-  .result-snippet { @apply block truncate text-fg-muted; }
+  .result-path { @apply block truncate; unicode-bidi: plaintext; }
+  .result-snippet { @apply block truncate text-fg-muted; unicode-bidi: plaintext; }
+  .results > .empty { overflow-wrap: anywhere; }
 
   /* Context menu */
   .context-menu {
@@ -423,13 +427,15 @@
 
   /* Status bar */
   .status-bar {
-    @apply flex items-center px-4 py-1 bg-bg-raised border-t border-line text-label text-fg-muted whitespace-nowrap overflow-hidden;
+    @apply flex flex-wrap items-center px-4 py-1 bg-bg-raised border-t border-line text-label text-fg-muted;
     column-gap: calc(6 * var(--space));
     /* The tallest item (the layout select) sets the height, so the bar never resizes the
        workspace above it as items arrive: index status, layout select, notices. */
     box-sizing: border-box;
     min-height: calc(var(--field-height) + 2 * var(--space) + var(--border-width));
   }
+  .status-bar > * { min-width: 0; }
+  .status-bar > span:not(.status-spacer) { overflow-wrap: anywhere; }
   .status-bar .link-button { @apply text-label; }
   .status-bar .lucide { width: 12px; height: 12px; }
   .status-layout-select { @apply inline-flex items-center gap-1; }
@@ -441,7 +447,8 @@
   }
   .status-spacer { @apply flex-1; }
   .status-error { @apply text-danger; }
-  .status-unsaved { @apply flex gap-2 text-danger; }
+  .status-unsaved { @apply flex flex-wrap gap-2 text-danger; }
+  .status-unsaved-path { @apply inline-block truncate; max-width: 32ch; }
   .status-diagnostics { @apply relative; }
   .status-diagnostics summary { @apply list-none underline cursor-pointer; }
   .status-diagnostics summary::-webkit-details-marker { display: none; }
@@ -449,11 +456,12 @@
     @apply absolute bottom-full right-0 z-10 m-0 mb-2 p-2 w-96 max-h-64 overflow-auto bg-bg-raised border border-line rounded-md list-none whitespace-normal text-base;
     box-shadow: var(--shadow);
   }
+  .diagnostic-list { max-width: calc(100vw - 1rem); }
   .diagnostic-list.start { @apply left-0 right-auto; }
   .diagnostic-list li { @apply py-1; }
   .review-actions { @apply flex flex-wrap gap-3 pt-1; }
   .diagnostic-list strong { @apply block truncate font-normal text-fg; }
-  .diagnostic-list span { @apply block text-fg-muted; }
+  .diagnostic-list span { @apply block text-fg-muted; overflow-wrap: anywhere; }
 
   /* Declared query tables keep their first identity column pinned while virtual rows recycle. */
   .query-table-shell { @apply flex h-full min-h-0 min-w-0 flex-col overflow-hidden; }

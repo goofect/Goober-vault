@@ -432,7 +432,7 @@ export function Editor(props: EditorProps) {
       data-schema-id={schemaIds().length === 1 ? schemaIds()[0] : undefined}
     >
       <header class="editor-bar">
-        <nav class="editor-path" aria-label="Location">
+        <nav class="editor-path" aria-label="Location" title={session()?.path() ?? props.path}>
           <For each={crumbs(session()?.path() ?? props.path)}>
             {(part) => <span class="editor-crumb">{part} /</span>}
           </For>
@@ -498,6 +498,7 @@ export function Editor(props: EditorProps) {
             ref={title}
             class="editor-title"
             aria-label="Title (renames the note)"
+            title={titleOf(session()?.path() ?? props.path)}
             spellcheck={false}
             value={titleOf(session()?.path() ?? props.path)}
             onKeyDown={(ev) => {
