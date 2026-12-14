@@ -5,13 +5,28 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ask, message, open } from "@tauri-apps/plugin-dialog";
 import type { AppPropertyRestore, AppPropertyState, AppPropertyWrite, Backlink, BackupOptions, BackupReport, BlockMoveDestination, BlockMoveFinish, BlockMovePlanSummary, BlockMoveReport, BlockRef, CatalogDeviceState, DraftRestoreOutcome, CatalogSyncState, CloseRequest, Diagnostic, EffectiveProperty, EmbedLoad, Hit, HostError, IdentityReview, ImportReport, IncompleteBlockMove, LinkSuggestion, LinkTarget, LiveParse, Metrics, NoteAnchors, NoteBlocks, NoteIdentityReview, NoteSource, OpenedVault, NoteState, PortableEdit, PropertyInspector, PropertyKey, PropertyMoveOutcome, PropertyMoveRequest, PropertyPatch, PropertyTarget, QueryPage, QueryRequest, QuerySubscription, RenameReport, Rendered, Revision, RuleFailureSummary, SaveOutcome, SchemaOutcome, SchemaStatus, SourceEdit, TagCount, TreeEntry, VaultEnvelope, VaultEvent, VaultInfo, VaultSnapshot, WorkspaceConflict, WorkspaceProblem } from "./types";
-import type { LayoutPanelViewRequest, SavedViewDocument, SavedViewRegistry, SavedViewRequest, SavedViewResult, SavedViewSaveRequest, SavedViewSpec, SavedViewValidation, SavedViewWriteBack, SavedViewWriteBackOutcome } from "./types";
+import type { LayoutPanelViewRequest, LayoutPanelViewSaveRequest, SavedViewDocument, SavedViewRegistry, SavedViewRequest, SavedViewResult, SavedViewSort, SavedViewWriteBack, SavedViewWriteBackOutcome } from "./types";
 import type { LayoutRegistry, LayoutSaveRequest, LayoutSaveTextRequest, LayoutDocument } from "./types";
 import type { KeymapFile } from "./types";
-import type { ViewBlockRequest, ViewBlockResult, ViewBlockSaveRequest } from "./types";
+import type { ViewBlockResult } from "./types";
 import type { ConstructorSelection } from "./types";
 
 export type * from "./types";
+
+export type ViewBlockTargetInput =
+  | { kind: "live"; note_id: string; rev: number; block_ordinal: number };
+export type ViewBlockRunInput = {
+  path: string;
+  target: ViewBlockTargetInput;
+  sort: SavedViewSort[] | null;
+  cursor: string | null;
+  page_size: number;
+};
+export type ViewBlockSaveInput = {
+  path: string;
+  target: ViewBlockTargetInput;
+  sort: SavedViewSort[] | null;
+};
 
 const CLOSE_FLUSH_TIMEOUT_MS = 15_000;
 const CLOSE_REQUESTED_EVENT = "host://close-requested";
@@ -122,14 +137,13 @@ export const host = {
   liveEdit: (key: string, revision: number, batches: SourceEdit[][]) =>
     read<LiveParse>("live_edit", { key, revision, batches }),
   liveClose: (key: string) => invoke<void>("live_close", { key }),
-  /** Runs a fenced `view` block (6.3, D99). The core reads the block's body itself, from
-   *  the session's live document or the saved file, so only the block's position is sent. */
-  viewBlockRun: (request: Omit<ViewBlockRequest, "today">) => read<ViewBlockResult>(
+  /** Runs a fenced `view` block by its core-parsed ordinal and live revision. */
+  viewBlockRun: (request: ViewBlockRunInput) => read<ViewBlockResult>(
     "view_block_run",
     { request: { ...request, today: localToday() } },
   ),
   /** Save as view on an inline view block: a new view file with a generated ID (D99). */
-  viewBlockSave: (request: Omit<ViewBlockSaveRequest, "today">) => invoke<SavedViewDocument>(
+  viewBlockSave: (request: ViewBlockSaveInput) => invoke<SavedViewDocument>(
     "view_block_save",
     { request: { ...request, today: localToday() } },
   ),
@@ -161,10 +175,6 @@ export const host = {
     invoke<LayoutDocument>("layout_save_text", { request, generation }),
   savedViewsList: () => read<SavedViewRegistry>("saved_views_list"),
   savedViewRead: (id: string) => read<SavedViewDocument>("saved_view_read", { id }),
-  savedViewValidate: (view: SavedViewSpec) =>
-    read<SavedViewValidation>("saved_view_validate", { view }),
-  savedViewSave: (request: SavedViewSaveRequest) =>
-    invoke<SavedViewDocument>("saved_view_save", { request }),
   savedViewRun: (request: Omit<SavedViewRequest, "today">) => read<SavedViewResult>(
     "saved_view_run",
     { request: { ...request, today: localToday() } },
@@ -172,6 +182,10 @@ export const host = {
   layoutPanelViewRun: (request: Omit<LayoutPanelViewRequest, "today">) => read<SavedViewResult>(
     "layout_panel_view_run",
     { request: { ...request, today: localToday() } },
+  ),
+  layoutPanelViewSave: (request: LayoutPanelViewSaveRequest) => invoke<SavedViewDocument>(
+    "layout_panel_view_save",
+    { request },
   ),
   savedViewWriteBack: (request: SavedViewWriteBack) =>
     invoke<SavedViewWriteBackOutcome>("saved_view_write_back", { request }),

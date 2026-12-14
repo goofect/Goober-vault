@@ -24,6 +24,21 @@ mod property_links {
         .await??)
     }
 }
+mod view_commands {
+    use tauri::State;
+    use tauri::async_runtime::spawn_blocking;
+
+    use crate::{AppState, HostResult};
+
+    #[tauri::command]
+    pub async fn layout_panel_view_save(
+        request: notes_core::views::LayoutPanelViewSaveRequest,
+        state: State<'_, AppState>,
+    ) -> HostResult<notes_core::views::SavedViewDocument> {
+        let session = state.session()?;
+        Ok(spawn_blocking(move || session.save_layout_panel_view(request)).await??)
+    }
+}
 mod workspace_state;
 
 use std::collections::HashMap;
@@ -93,6 +108,15 @@ pub struct HostError {
 
 impl From<notes_core::Error> for HostError {
     fn from(e: notes_core::Error) -> Self {
+        HostError {
+            code: e.code(),
+            message: e.to_string(),
+        }
+    }
+}
+
+impl From<notes_core::view_block::ViewBlockError> for HostError {
+    fn from(e: notes_core::view_block::ViewBlockError) -> Self {
         HostError {
             code: e.code(),
             message: e.to_string(),
@@ -928,23 +952,6 @@ async fn saved_view_read(
 ) -> HostResult<notes_core::views::SavedViewDocument> {
     let session = state.session()?;
     Ok(spawn_blocking(move || session.read_saved_view(&id)).await??)
-}
-
-#[tauri::command]
-async fn saved_view_validate(
-    view: notes_core::views::SavedViewSpec,
-    state: State<'_, AppState>,
-) -> HostResult<notes_core::views::SavedViewValidation> {
-    Ok(state.session()?.validate_saved_view(&view))
-}
-
-#[tauri::command]
-async fn saved_view_save(
-    request: notes_core::views::SavedViewSaveRequest,
-    state: State<'_, AppState>,
-) -> HostResult<notes_core::views::SavedViewDocument> {
-    let session = state.session()?;
-    Ok(spawn_blocking(move || session.save_saved_view(request)).await??)
 }
 
 #[tauri::command]
@@ -2098,10 +2105,9 @@ pub fn run(started: Instant) {
             layout_save_text,
             saved_views_list,
             saved_view_read,
-            saved_view_validate,
-            saved_view_save,
             saved_view_run,
             layout_panel_view_run,
+            view_commands::layout_panel_view_save,
             saved_view_write_back,
             property_app,
             property_app_set,
@@ -2203,6 +2209,23 @@ mod layout_generation_tests {
         assert!(require_current_generation(7, 7).is_ok());
         let error = require_current_generation(8, 7).unwrap_err();
         assert_eq!(error.code, "vault_changed");
+    }
+}
+
+#[cfg(test)]
+mod command_registry_tests {
+    #[test]
+    fn saved_view_spec_write_commands_are_not_registered() {
+        let source = include_str!("lib.rs");
+        let handlers = source
+            .split_once(".invoke_handler(tauri::generate_handler![")
+            .and_then(|(_, rest)| rest.split_once("])"))
+            .map(|(handlers, _)| handlers)
+            .expect("the Tauri command registry is present");
+        let names = handlers.split(',').map(str::trim).collect::<Vec<_>>();
+
+        assert!(!names.contains(&"saved_view_validate"));
+        assert!(!names.contains(&"saved_view_save"));
     }
 }
 

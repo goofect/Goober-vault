@@ -7,7 +7,7 @@
 // plugin, which is why these are separate from livePreview.ts.
 
 import { syntaxTree } from "@codemirror/language";
-import { type EditorState, type Extension, type Range, StateField, type Transaction } from "@codemirror/state";
+import { type EditorState, type Extension, type Range, StateEffect, StateField, type Transaction } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
 import { renderInline } from "./inlineRender";
 import {
@@ -34,10 +34,17 @@ type Block =
   | { kind: "table" | "math" | "html"; from: number; to: number }
   | { kind: "view"; from: number; to: number; body: string };
 
-/** The info word that marks a fenced block as a view; the core uses the same rule. */
-const VIEW_FENCE_INFO = "view";
+export interface CoreViewBlocks {
+  /** The start of this editor's text in the whole note (nonzero for a live mirror). */
+  from: number;
+  /** Opening fence line offsets from the core's Comrak parse, in ordinal order. */
+  positions: readonly number[];
+}
 
-function findBlocks(state: EditorState): Block[] {
+/** The live parse is the sole source for which view fences get a widget. */
+export const coreViewBlocksChanged = StateEffect.define<CoreViewBlocks | null>();
+
+function findBlocks(state: EditorState, coreViewBlocks: CoreViewBlocks | null, invalidViewBlocks: readonly number[] = []): Block[] {
   const doc = state.doc;
   const blocks: Block[] = [];
   const fm = readFrontMatter(doc);
@@ -55,13 +62,13 @@ function findBlocks(state: EditorState): Block[] {
         return false;
       }
       if (n.name === "FencedCode" && (!fm || n.from > fm.end)) {
-        const info = n.node.getChild("CodeInfo");
-        const firstInfoWord = info ? doc.sliceString(info.from, info.to).split(/\p{White_Space}+/u).find(Boolean) : undefined;
-        if (firstInfoWord === VIEW_FENCE_INFO) {
+        const from = doc.lineAt(n.from).from;
+        const ordinal = coreViewBlocks?.positions.indexOf(coreViewBlocks.from + from) ?? -1;
+        if (ordinal >= 0 && !invalidViewBlocks.includes(from)) {
           const text = n.node.getChild("CodeText");
           blocks.push({
             kind: "view",
-            from: doc.lineAt(n.from).from,
+            from,
             to: doc.lineAt(n.to).to,
             body: text ? doc.sliceString(text.from, text.to) : "",
           });
@@ -106,7 +113,14 @@ function decorate(state: EditorState, blocks: Block[]): DecorationSet {
   return Decoration.set(out, true);
 }
 
-type BlockFieldState = { blocks: Block[]; deco: DecorationSet; pending: Span[]; fullRebuildPending: boolean };
+type BlockFieldState = {
+  blocks: Block[];
+  deco: DecorationSet;
+  pending: Span[];
+  fullRebuildPending: boolean;
+  coreViewBlocks: CoreViewBlocks | null;
+  invalidViewBlocks: number[];
+};
 
 function selectionSpans(state: EditorState): Span[] {
   return revealingSelection(state).map(({ from, to }) => ({ from: state.doc.lineAt(from).from, to: state.doc.lineAt(to).to }));
@@ -121,6 +135,35 @@ function mapBlock(block: Block, tr: Transaction): Block {
   return { ...block, from: mapped.from, to: mapped.to };
 }
 
+function mapCoreViewBlocks(coreViewBlocks: CoreViewBlocks | null, tr: Transaction): CoreViewBlocks | null {
+  if (!coreViewBlocks) return null;
+  return {
+    ...coreViewBlocks,
+    positions: coreViewBlocks.positions.map((position) => {
+      const local = position - coreViewBlocks.from;
+      return local < 0 || local > tr.startState.doc.length
+        ? position
+        : coreViewBlocks.from + tr.changes.mapPos(local, -1);
+    }),
+  };
+}
+
+function mapPosition(position: number, tr: Transaction): number {
+  return position < 0 || position > tr.startState.doc.length ? position : tr.changes.mapPos(position, -1);
+}
+
+function changedViewBlocks(blocks: readonly Block[], tr: Transaction): number[] {
+  const changed: number[] = [];
+  tr.changes.iterChangedRanges((from, to) => {
+    for (const block of blocks) {
+      if (block.kind === "view" && from <= block.to && to >= block.from) {
+        changed.push(tr.changes.mapPos(block.from, -1));
+      }
+    }
+  });
+  return [...new Set(changed)];
+}
+
 function blockUpdateSpans(tr: Transaction, previous: Block[], next: Block[], pending: Span[]): Span[] {
   const spans = [...mapSpans(pending, tr), ...transactionSpans(tr)];
   if (tr.selection || focusChanged(tr)) {
@@ -128,6 +171,11 @@ function blockUpdateSpans(tr: Transaction, previous: Block[], next: Block[], pen
   }
   let expanded = syntaxSpans(tr.state, spans);
   const mappedPrevious = previous.map((block) => mapBlock(block, tr));
+  for (const block of mappedPrevious) {
+    if (!next.some((candidate) => candidate.kind === block.kind && candidate.from === block.from)) {
+      expanded.push({ from: block.from, to: block.to });
+    }
+  }
   for (const block of [...mappedPrevious, ...next]) {
     if (expanded.some((span) => intersects(span, block))) expanded.push({ from: block.from, to: block.to });
   }
@@ -139,38 +187,79 @@ function blockUpdateSpans(tr: Transaction, previous: Block[], next: Block[], pen
   return syntaxSpans(tr.state, mergeSpans(expanded));
 }
 
-function fullBlockState(state: EditorState): BlockFieldState {
-  const blocks = findBlocks(state);
-  return { blocks, deco: decorate(state, blocks), pending: [], fullRebuildPending: false };
+function fullBlockState(
+  state: EditorState,
+  coreViewBlocks: CoreViewBlocks | null,
+  invalidViewBlocks: number[] = [],
+): BlockFieldState {
+  const blocks = findBlocks(state, coreViewBlocks, invalidViewBlocks);
+  return { blocks, deco: decorate(state, blocks), pending: [], fullRebuildPending: false, coreViewBlocks, invalidViewBlocks };
 }
 
 const blockField = StateField.define<BlockFieldState>({
   create(state) {
-    return fullBlockState(state);
+    return fullBlockState(state, null);
   },
   update(value, tr: Transaction) {
+    const coreEffect = tr.effects.find((effect) => effect.is(coreViewBlocksChanged));
+    const coreViewBlocks = coreEffect
+      ? coreEffect.value
+      : tr.docChanged
+        ? mapCoreViewBlocks(value.coreViewBlocks, tr)
+        : value.coreViewBlocks;
+    const invalidViewBlocks = coreEffect
+      ? []
+      : tr.docChanged
+        ? [...value.invalidViewBlocks.map((position) => mapPosition(position, tr)), ...changedViewBlocks(value.blocks, tr)]
+        : value.invalidViewBlocks;
     if (composing(tr.state)) {
       const pending = mapSpans(value.pending, tr);
       pending.push(...transactionSpans(tr));
       if (tr.selection || focusChanged(tr)) pending.push(...mapSpans(selectionSpans(tr.startState), tr), ...selectionSpans(tr.state));
+      const mappedBlocks = value.blocks.map((block) => mapBlock(block, tr));
+      const staleViews = mappedBlocks.filter((block) => block.kind === "view" && (
+        invalidViewBlocks.includes(block.from) || !coreViewBlocks?.positions.includes(coreViewBlocks.from + block.from)
+      ));
+      let deco = value.deco.map(tr.changes);
+      if (staleViews.length) {
+        deco = replaceRanges(
+          deco,
+          Decoration.none,
+          staleViews.map(({ from, to }) => ({ from, to })),
+          tr.state.doc.length,
+        );
+      }
       return {
-        blocks: value.blocks.map((block) => mapBlock(block, tr)),
-        deco: value.deco.map(tr.changes),
+        blocks: staleViews.length ? mappedBlocks.filter((block) => block.kind !== "view") : mappedBlocks,
+        deco,
         pending: mergeSpans(pending),
         fullRebuildPending: value.fullRebuildPending ||
           decorationsNeedFullRebuild(tr) ||
           (!tr.docChanged && syntaxTree(tr.startState) !== syntaxTree(tr.state)),
+        coreViewBlocks,
+        invalidViewBlocks,
       };
     }
     const fullRebuild = decorationsNeedFullRebuild(tr) || (!tr.docChanged && syntaxTree(tr.startState) !== syntaxTree(tr.state));
-    if (fullRebuild || value.fullRebuildPending) return fullBlockState(tr.state);
-    if (!tr.docChanged && !tr.selection && !focusChanged(tr) && !compositionEnded(tr) && !value.pending.length) return value;
-    const blocks = tr.docChanged || compositionEnded(tr) ? findBlocks(tr.state) : value.blocks;
+    if (fullRebuild || value.fullRebuildPending) return fullBlockState(tr.state, coreViewBlocks, invalidViewBlocks);
+    if (!tr.docChanged && !tr.selection && !focusChanged(tr) && !compositionEnded(tr) && !value.pending.length && !coreEffect) return value;
+    const blocks = tr.docChanged || compositionEnded(tr) || coreEffect
+      ? findBlocks(tr.state, coreViewBlocks, invalidViewBlocks)
+      : value.blocks;
     const spans = blockUpdateSpans(tr, value.blocks, blocks, value.pending);
-    if (!spans.length) return { blocks, deco: value.deco.map(tr.changes), pending: [], fullRebuildPending: false };
+    if (!spans.length) {
+      return { blocks, deco: value.deco.map(tr.changes), pending: [], fullRebuildPending: false, coreViewBlocks, invalidViewBlocks };
+    }
     const affected = blocks.filter((block) => spans.some((span) => intersects(span, block)));
     const additions = decorate(tr.state, affected);
-    return { blocks, deco: replaceRanges(value.deco.map(tr.changes), additions, spans, tr.state.doc.length), pending: [], fullRebuildPending: false };
+    return {
+      blocks,
+      deco: replaceRanges(value.deco.map(tr.changes), additions, spans, tr.state.doc.length),
+      pending: [],
+      fullRebuildPending: false,
+      coreViewBlocks,
+      invalidViewBlocks,
+    };
   },
   provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
 });

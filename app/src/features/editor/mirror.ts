@@ -11,6 +11,7 @@ import { host } from "../../host";
 import type { LiveParse, SourceEdit } from "../../host/types";
 import { acceptsSliceText, singleBlockChangeFilter } from "./splitCheck";
 import { mountLiveViewBlock, mountStaticViewBlock } from "./viewBlocks";
+import { coreViewBlocksChanged } from "./blocks";
 import type { Sanitize } from "./sanitize";
 import { onAppearanceChange } from "../../state/appearance";
 
@@ -305,8 +306,8 @@ export async function mountLiveMirror(options: MirrorOptions): Promise<() => voi
           sanitize: options.sanitize,
           taskStatuses: options.taskStatuses,
           ancestorPaths: () => new Set(options.ancestors).add(session.path()),
-          // A view block in a live mirror is interactive; its fences count from the
-          // slice start, and "focus" is the embedded note that holds it (D99).
+          // A view block in a live mirror is interactive; its ordinal comes from the
+          // core parse of the whole note, and "focus" is the embedded note (D99, D132).
           viewBlock: (position, body, blockContainer, changed) => session.live
             ? mountLiveViewBlock(blockContainer, {
               body,
@@ -332,6 +333,9 @@ export async function mountLiveMirror(options: MirrorOptions): Promise<() => voi
     buffer.view = view;
     detach = session.attachBuffer(buffer);
     buffer.refresh(parse);
+    view.dispatch({
+      effects: coreViewBlocksChanged.of({ from: buffer.from, positions: parse.view_blocks }),
+    });
     let disposeRoot: (() => void) | undefined;
     createRoot((dispose) => {
       disposeRoot = dispose;
@@ -347,7 +351,13 @@ export async function mountLiveMirror(options: MirrorOptions): Promise<() => voi
         const status = session.status();
         buffer.refreshReadOnly();
         const updated = session.live?.parse();
-        if (updated && !closed) buffer.refresh(updated);
+        // A stale parse (null) keeps the view widgets until the next one (D146).
+        if (updated && !closed) {
+          buffer.refresh(updated);
+          view?.dispatch({
+            effects: coreViewBlocksChanged.of({ from: buffer.from, positions: updated.view_blocks }),
+          });
+        }
         if (status.kind === "conflict" && status.reason === "removed" && missingMessage) {
           missingMessage.textContent = "The source note is missing. This mirror is read-only.";
           missingMessage.hidden = false;
