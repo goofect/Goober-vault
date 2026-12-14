@@ -9590,6 +9590,48 @@ mod tests {
     }
 
     #[test]
+    fn version_21_cache_tables_are_rebuilt_with_the_prefixed_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("index.sqlite");
+        {
+            let old = Connection::open(&path).unwrap();
+            old.execute_batch(
+                "CREATE TABLE block_ancestry_cache(value TEXT);
+                 CREATE TABLE effective_properties_cache(value TEXT);
+                 CREATE TABLE relation_edges_cache(value TEXT);
+                 CREATE TABLE relation_closure_cache(value TEXT);
+                 CREATE TABLE promoted_edges_cache(value TEXT);
+                 PRAGMA user_version=21;",
+            )
+            .unwrap();
+        }
+
+        let (index, rebuilt) = Index::open(&path).unwrap();
+
+        assert_eq!(
+            rebuilt,
+            Some(format!("schema version 21, expected {SCHEMA_VERSION}"))
+        );
+        for table in [
+            "block_ancestry_cache",
+            "effective_properties_cache",
+            "relation_edges_cache",
+            "relation_closure_cache",
+            "promoted_edges_cache",
+        ] {
+            let count: i64 = index
+                .conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
+                    [table],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(count, 0, "old cache table survived rebuild: {table}");
+        }
+    }
+
+    #[test]
     fn property_inspector_returns_schema_fields_scopes_and_seed_defaults() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
