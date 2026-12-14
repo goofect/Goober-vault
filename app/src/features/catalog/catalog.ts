@@ -7,9 +7,11 @@ import { batch } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { errorText, host } from "../../host";
 import type {
+  BlockMoveFinish,
   CatalogDeviceState,
   CatalogSyncState,
   IdentityReview,
+  IncompleteBlockMove,
   NoteIdentityReview,
   TransferItem,
   VaultEvent,
@@ -30,6 +32,7 @@ interface CatalogUi {
   sync: CatalogSyncState;
   reviews: IdentityReview[];
   noteIdentityReviews: NoteIdentityReview[];
+  incompleteMoves: IncompleteBlockMove[];
   devices: CatalogDeviceState[];
   transfer: TransferResult | null;
 }
@@ -38,6 +41,7 @@ const idle = (): CatalogUi => ({
   sync: { incomplete_devices: [], ambiguous_fingerprints: [] },
   reviews: [],
   noteIdentityReviews: [],
+  incompleteMoves: [],
   devices: [],
   transfer: null,
 });
@@ -52,6 +56,9 @@ export function handleCatalogEvent(event: VaultEvent) {
       break;
     case "identity_review_updated":
       setCatalog("reviews", reconcile(event.reviews, { key: "block_id" }));
+      break;
+    case "block_move_updated":
+      void loadIncompleteBlockMoves();
       break;
     case "index_updated":
       void loadNoteIdentityReviews();
@@ -70,20 +77,22 @@ function fail(e: unknown) {
   if (!isVaultChanged(e)) setApp("error", errorText(e));
 }
 
-/** After a folder opens: what the core already knows about block and note identities. */
+/** After a folder opens: known identities, unfinished block moves and catalog sync state. */
 export async function loadCatalog() {
   try {
-    const [reviews, noteReviews, sync, devices] = await Promise.all([
+    const [reviews, noteReviews, sync, devices, incompleteMoves] = await Promise.all([
       host.blockIdentityReviews(),
       host.noteIdentityReviews(),
       host.catalogSyncStatus(),
       host.catalogDevices(),
+      host.blockMovesIncomplete(),
     ]);
     batch(() => {
       setCatalog("reviews", reconcile(reviews, { key: "block_id" }));
       setCatalog("noteIdentityReviews", reconcile(noteReviews, { key: "from_path" }));
       setCatalog("sync", reconcile(sync));
       setCatalog("devices", reconcile(devices, { key: "device_id" }));
+      setCatalog("incompleteMoves", reconcile(incompleteMoves, { key: "move_id" }));
     });
   } catch (e) {
     fail(e);
@@ -96,6 +105,39 @@ export async function loadNoteIdentityReviews() {
     setCatalog("noteIdentityReviews", reconcile(await host.noteIdentityReviews(), { key: "from_path" }));
   } catch (e) {
     fail(e);
+  }
+}
+
+export async function loadIncompleteBlockMoves() {
+  try {
+    setCatalog("incompleteMoves", reconcile(await host.blockMovesIncomplete(), { key: "move_id" }));
+  } catch (e) {
+    fail(e);
+  }
+}
+
+export async function finishIncompleteBlockMove(
+  moveId: string,
+  confirmed: Record<string, string> = {},
+): Promise<BlockMoveFinish | null> {
+  try {
+    const result = await host.blockMoveFinish(moveId, confirmed);
+    if (result.kind === "finished") await loadIncompleteBlockMoves();
+    return result;
+  } catch (e) {
+    fail(e);
+    await loadIncompleteBlockMoves();
+    return null;
+  }
+}
+
+export async function dismissBlockMove(moveId: string) {
+  try {
+    await host.blockMoveDismiss(moveId);
+    await loadIncompleteBlockMoves();
+  } catch (e) {
+    fail(e);
+    await loadIncompleteBlockMoves();
   }
 }
 
