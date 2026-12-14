@@ -588,66 +588,7 @@ fn revision_file(path: &Path, root: Option<&Path>) -> io::Result<Revision> {
 /// note, so a crash leaves either the old file or the new one, never half of each.
 fn same_open_file(path: &Path, locked: &File, root: Option<&Path>) -> io::Result<bool> {
     let path_file = open_regular_file(path, root)?;
-    let path_metadata = path_file.metadata()?;
-    let locked_metadata = locked.metadata()?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        Ok(path_metadata.dev() == locked_metadata.dev()
-            && path_metadata.ino() == locked_metadata.ino())
-    }
-    #[cfg(windows)]
-    {
-        Ok(windows_file_id(&path_file)? == windows_file_id(locked)?)
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = (path_metadata, locked_metadata);
-        Ok(false)
-    }
-}
-
-#[cfg(windows)]
-fn windows_file_id(file: &File) -> io::Result<(u32, u64)> {
-    use std::os::windows::io::AsRawHandle;
-
-    #[repr(C)]
-    struct FileTime {
-        low: u32,
-        high: u32,
-    }
-    #[repr(C)]
-    struct ByHandleFileInformation {
-        attributes: u32,
-        creation_time: FileTime,
-        last_access_time: FileTime,
-        last_write_time: FileTime,
-        volume_serial_number: u32,
-        file_size_high: u32,
-        file_size_low: u32,
-        number_of_links: u32,
-        file_index_high: u32,
-        file_index_low: u32,
-    }
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetFileInformationByHandle(
-            file: *mut std::ffi::c_void,
-            information: *mut ByHandleFileInformation,
-        ) -> i32;
-    }
-
-    let mut information = std::mem::MaybeUninit::<ByHandleFileInformation>::uninit();
-    // SAFETY: the handle is live, and the API fills the supplied structure on success.
-    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), information.as_mut_ptr()) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: GetFileInformationByHandle returned success and initialized the structure.
-    let information = unsafe { information.assume_init() };
-    Ok((
-        information.volume_serial_number,
-        (u64::from(information.file_index_high) << 32) | u64::from(information.file_index_low),
-    ))
+    crate::lock::same_file(&path_file, locked)
 }
 
 pub(crate) fn write_atomic(
@@ -686,13 +627,13 @@ fn write_atomic_with_root(
         .unwrap_or(0);
     let tmp = dir.join(format!(".{name}.{}.{nanos}.tmp", std::process::id()));
     let result = (|| -> io::Result<Option<Revision>> {
-        let locked_file = match OpenOptions::new().read(true).write(true).open(path) {
+        let note_file = match OpenOptions::new().read(true).write(true).open(path) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::PermissionDenied => File::open(path)?,
             Err(error) => return Err(error),
         };
-        let lock_supported = match locked_file.try_lock() {
-            Ok(()) => true,
+        let locked_file = match crate::lock::try_lock(note_file) {
+            Ok(file) => Some(file),
             Err(std::fs::TryLockError::WouldBlock) => {
                 return Ok(Some(read_file_bounded_in_root(path, root)?.revision));
             }
@@ -702,13 +643,16 @@ fn write_atomic_with_root(
                     io::ErrorKind::Unsupported | io::ErrorKind::PermissionDenied
                 ) =>
             {
-                false
+                None
             }
             Err(std::fs::TryLockError::Error(error)) => return Err(error),
         };
-        if lock_supported && !same_open_file(path, &locked_file, root)? {
+        if let Some(locked_file) = &locked_file
+            && !same_open_file(path, locked_file.file(), root)?
+        {
             return Ok(Some(read_file_bounded_in_root(path, root)?.revision));
         }
+        let lock_supported = locked_file.is_some();
         let current = read_file_bounded_in_root(path, root)?;
         if current.revision.hash != expected_hash {
             return Ok(Some(current.revision));
@@ -725,7 +669,8 @@ fn write_atomic_with_root(
         // Revision checks still cover folders that cannot lock note files.
         let current = read_file_bounded_in_root(path, root)?;
         if current.revision.hash != expected_hash
-            || (lock_supported && !same_open_file(path, &locked_file, root)?)
+            || (lock_supported
+                && !same_open_file(path, locked_file.as_ref().unwrap().file(), root)?)
         {
             return Ok(Some(current.revision));
         }
@@ -952,7 +897,7 @@ mod tests {
     use crate::vault::tests::sample;
 
     #[test]
-    fn save_conflicts_when_another_writer_holds_the_note_file_lock() {
+    fn d151_save_conflicts_when_another_writer_holds_the_note_file_lock() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("vault");
         fs::create_dir(&root).unwrap();
@@ -966,7 +911,7 @@ mod tests {
             .write(true)
             .open(&path)
             .unwrap();
-        held.lock().unwrap();
+        let _held = crate::lock::lock(held).unwrap();
 
         let result = vault.save_note("entry.md", "changed\n", &base).unwrap();
 
@@ -975,11 +920,30 @@ mod tests {
             SaveOutcome::Conflict { ref disk } if disk.hash == base.hash
         ));
         assert_eq!(fs::read_to_string(&path).unwrap(), source);
-        held.unlock().unwrap();
     }
 
     #[test]
-    fn save_refuses_to_replace_a_path_that_no_longer_names_the_locked_file() {
+    fn d151_note_file_remains_readable_and_writable_while_locked() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("entry.md");
+        let source = "entry\n";
+        fs::write(&path, source).unwrap();
+        let held = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        let held = crate::lock::lock(held).unwrap();
+
+        assert_eq!(fs::read(&path).unwrap(), source.as_bytes());
+        let mut writer = OpenOptions::new().write(true).open(&path).unwrap();
+        writer.write_all(source.as_bytes()).unwrap();
+        drop(writer);
+        drop(held);
+    }
+
+    #[test]
+    fn d151_save_refuses_to_replace_a_path_that_no_longer_names_the_locked_file() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("vault");
         fs::create_dir(&root).unwrap();
@@ -1007,7 +971,7 @@ mod tests {
     }
 
     #[test]
-    fn save_refuses_to_replace_a_note_that_becomes_a_symlink_to_the_locked_file() {
+    fn d151_save_refuses_to_replace_a_note_that_becomes_a_symlink_to_the_locked_file() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("vault");
         fs::create_dir(&root).unwrap();
