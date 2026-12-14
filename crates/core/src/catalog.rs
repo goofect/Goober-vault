@@ -23,6 +23,7 @@ const CHECKPOINT_EVENTS: u64 = 1_000;
 const CHECKPOINT_BYTES: u64 = 16 * 1024 * 1024;
 /// Prefix of IDs that were derived from a fingerprint and not yet minted.
 pub const PROVISIONAL_PREFIX: &str = "provisional:";
+const PROVISIONAL_PATH_PREFIX: &str = "provisional:v2:";
 const CATALOG_DIR: &str = ".notes-app/catalog";
 static CATALOG_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<CatalogLocalLock>>>> = OnceLock::new();
 
@@ -340,7 +341,6 @@ pub struct Catalog {
     state: Mutex<DeviceState>,
     events: Mutex<Vec<CatalogEvent>>,
     identities: Mutex<HashMap<String, String>>,
-    provisional_fingerprints: Mutex<HashMap<String, BlockFingerprint>>,
     ambiguous_identities: Mutex<BTreeSet<String>>,
     pending_identities: Mutex<Vec<Value>>,
     sync_state: Mutex<CatalogSyncState>,
@@ -2430,7 +2430,6 @@ impl Catalog {
             state: Mutex::new(state),
             events: Mutex::new(read.events),
             identities: Mutex::new(identities),
-            provisional_fingerprints: Mutex::new(HashMap::new()),
             ambiguous_identities: Mutex::new(ambiguous_identities),
             pending_identities: Mutex::new(Vec::new()),
             sync_state: Mutex::new(read.sync_state),
@@ -3586,10 +3585,7 @@ impl Catalog {
         Ok(self.identities.lock().unwrap().get(&key).cloned())
     }
 
-    /// The ID a block has before it is minted: derived from its fingerprint, never written.
-    /// Reading a vault must not write to it, so the index uses these until an explicit
-    /// action (a property edit, a task toggle) needs a durable identity.
-    pub fn provisional_id(fingerprint: &BlockFingerprint) -> Result<String> {
+    fn provisional_digest(fingerprint: &BlockFingerprint) -> String {
         let mut hasher = blake3::Hasher::new();
         hasher.update(b"notes-app:provisional-block:v1\0");
         hash_fingerprint_part(&mut hasher, &fingerprint.path);
@@ -3600,10 +3596,120 @@ impl Catalog {
         hash_fingerprint_part(&mut hasher, &fingerprint.kind);
         hash_fingerprint_part(&mut hasher, &fingerprint.content_hash);
         hasher.update(&fingerprint.occurrence_rank.to_le_bytes());
-        Ok(format!(
+        hasher.finalize().to_hex().to_string()
+    }
+
+    fn legacy_provisional_id(fingerprint: &BlockFingerprint) -> String {
+        format!(
             "{PROVISIONAL_PREFIX}{}",
-            hasher.finalize().to_hex()
+            Self::provisional_digest(fingerprint)
+        )
+    }
+
+    /// The ID a block has before it is minted. The path lets a later writer resolve the
+    /// current block without retaining every fingerprint in process memory. Values are
+    /// still written only under a minted catalog ID.
+    pub fn provisional_id(fingerprint: &BlockFingerprint) -> Result<String> {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut path = String::with_capacity(fingerprint.path.len().saturating_mul(2));
+        for &byte in fingerprint.path.as_bytes() {
+            path.push(HEX[(byte >> 4) as usize] as char);
+            path.push(HEX[(byte & 0x0f) as usize] as char);
+        }
+        Ok(format!(
+            "{PROVISIONAL_PATH_PREFIX}{path}:{}",
+            Self::provisional_digest(fingerprint)
         ))
+    }
+
+    fn provisional_path(entity: &str) -> Option<String> {
+        let (path_hex, digest) = entity
+            .strip_prefix(PROVISIONAL_PATH_PREFIX)?
+            .split_once(':')?;
+        if digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
+        if path_hex.is_empty() || path_hex.len() % 2 != 0 {
+            return None;
+        }
+        let mut path_bytes = Vec::with_capacity(path_hex.len() / 2);
+        for pair in path_hex.as_bytes().chunks(2) {
+            let hex = std::str::from_utf8(pair).ok()?;
+            path_bytes.push(u8::from_str_radix(hex, 16).ok()?);
+        }
+        let path = String::from_utf8(path_bytes).ok()?;
+        Some(path)
+    }
+
+    fn is_legacy_provisional_id(entity: &str) -> bool {
+        let Some(digest) = entity.strip_prefix(PROVISIONAL_PREFIX) else {
+            return false;
+        };
+        digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+    }
+
+    fn matches_provisional_id(entity: &str, fingerprint: &BlockFingerprint) -> bool {
+        if entity.starts_with(PROVISIONAL_PATH_PREFIX) {
+            Self::provisional_id(fingerprint).is_ok_and(|id| id == entity)
+        } else {
+            Self::legacy_provisional_id(fingerprint) == entity
+        }
+    }
+
+    fn current_provisional_fingerprint(&self, entity: &str) -> Result<Option<BlockFingerprint>> {
+        let (only_path, legacy) = if let Some(path) = Self::provisional_path(entity) {
+            (Some(path), false)
+        } else if Self::is_legacy_provisional_id(entity) {
+            (None, true)
+        } else {
+            return Ok(None);
+        };
+
+        let vault = crate::vault::Vault::open(&self.vault_root)?;
+        let mut found = None;
+        let inspect = |entry: &crate::vault::TreeEntry| -> Result<Option<BlockFingerprint>> {
+            let Some(meta) = vault.meta(entry.id) else {
+                return Ok(None);
+            };
+            let file = vault.read_note_with_max_size(&entry.path, Some(meta.size))?;
+            let source = file.text_lossy();
+            let analysis = crate::markdown::analyze(&source);
+            let mut matched = None;
+            for fingerprint in crate::metadata::block_fingerprints(&entry.path, &source, &analysis)
+            {
+                if Self::matches_provisional_id(entity, &fingerprint) {
+                    if matched.is_some() {
+                        return Err(Error::Catalog(
+                            "provisional block identity matched more than one current block".into(),
+                        ));
+                    }
+                    matched = Some(fingerprint);
+                }
+            }
+            Ok(matched)
+        };
+
+        if let Some(path) = only_path {
+            if let Ok(entry) = vault.lookup(&path)
+                && entry.kind == crate::vault::EntryKind::Note
+            {
+                found = inspect(entry)?;
+            }
+        } else if legacy {
+            // Older indexes persist hash-only provisional IDs. Their path cannot be
+            // recovered, so look up the fingerprint one note at a time.
+            for entry in vault.notes() {
+                match inspect(entry) {
+                    Ok(Some(fingerprint)) => {
+                        found = Some(fingerprint);
+                        break;
+                    }
+                    Ok(None) | Err(Error::FileUnavailable(_)) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        Ok(found)
     }
 
     fn provisional_or_catalog_id(
@@ -3620,27 +3726,6 @@ impl Catalog {
         }
     }
 
-    fn remember_provisionals(
-        remembered: &mut HashMap<String, BlockFingerprint>,
-        fingerprints: &[BlockFingerprint],
-        ids: &[String],
-    ) {
-        for (fingerprint, id) in fingerprints.iter().zip(ids) {
-            if id.starts_with(PROVISIONAL_PREFIX) {
-                remembered
-                    .entry(id.clone())
-                    .or_insert_with(|| fingerprint.clone());
-            }
-        }
-    }
-
-    fn forget_provisional(&self, fingerprint: &BlockFingerprint) {
-        self.provisional_fingerprints
-            .lock()
-            .unwrap()
-            .retain(|_, remembered| remembered != fingerprint);
-    }
-
     /// Minted IDs where they exist, provisional ones elsewhere. Writes nothing.
     pub fn identities_or_provisional(
         &self,
@@ -3651,9 +3736,6 @@ impl Catalog {
             .iter()
             .map(|fingerprint| Self::provisional_or_catalog_id(fingerprint, &identities))
             .collect::<Result<Vec<_>>>()?;
-        drop(identities);
-        let mut remembered = self.provisional_fingerprints.lock().unwrap();
-        Self::remember_provisionals(&mut remembered, fingerprints, &ids);
         Ok(ids)
     }
 
@@ -3679,13 +3761,6 @@ impl Catalog {
                     .transpose()
             })
             .collect::<Result<Vec<_>>>()?;
-        drop(identities);
-        let mut remembered = self.provisional_fingerprints.lock().unwrap();
-        for (fingerprints, ids) in groups.iter().zip(&ids) {
-            if let (Some(fingerprints), Some(ids)) = (fingerprints, ids) {
-                Self::remember_provisionals(&mut remembered, fingerprints, ids);
-            }
-        }
         Ok(ids)
     }
 
@@ -3725,7 +3800,6 @@ impl Catalog {
             &id,
             serde_json::json!({"fingerprint":fingerprint_value}),
         )?;
-        self.forget_provisional(fingerprint);
         let events = self.events.lock().unwrap().clone();
         *self.identities.lock().unwrap() = identity_map_from_events(&events);
         *self.ambiguous_identities.lock().unwrap() = ambiguous_identity_keys(&events);
@@ -3842,9 +3916,6 @@ impl Catalog {
             "blocks",
             serde_json::json!({"transitions":transition_values}),
         )?;
-        for (_, from, _) in transitions {
-            self.forget_provisional(from);
-        }
         let events = self.events.lock().unwrap().clone();
         *self.identities.lock().unwrap() = identity_map_from_events(&events);
         *self.ambiguous_identities.lock().unwrap() = ambiguous_identity_keys(&events);
@@ -3999,7 +4070,6 @@ impl Catalog {
                 "transitions":[{"block_id":identity,"from":from_value,"to":to_value}]
             }),
         )?;
-        self.forget_provisional(from);
         let events = self.events.lock().unwrap().clone();
         *self.identities.lock().unwrap() = identity_map_from_events(&events);
         *self.ambiguous_identities.lock().unwrap() = ambiguous_identity_keys(&events);
@@ -4011,45 +4081,59 @@ impl Catalog {
         property_heads_from_events(&events, entity, key)
     }
 
-    fn app_property_entity_locked(&self, entity: &str, mint_missing: bool) -> Result<String> {
+    fn resolve_app_property_entity_locked(
+        &self,
+        entity: &str,
+    ) -> Result<(String, Option<BlockFingerprint>)> {
         if !entity.starts_with(PROVISIONAL_PREFIX) {
-            return Ok(entity.to_string());
+            return Ok((entity.to_string(), None));
         }
-        let fingerprint = self
-            .provisional_fingerprints
-            .lock()
-            .unwrap()
-            .get(entity)
-            .cloned();
+        let fingerprint = self.current_provisional_fingerprint(entity)?;
         let Some(fingerprint) = fingerprint else {
-            return if mint_missing {
-                Err(Error::Catalog(
-                    "block app-property write requires a current block identity".into(),
-                ))
-            } else {
-                Ok(entity.to_string())
-            };
+            return Ok((entity.to_string(), None));
         };
         let key = fingerprint.key()?;
         if self.ambiguous_identities.lock().unwrap().contains(&key) {
-            return if mint_missing {
-                Err(Error::Catalog(format!(
-                    "block fingerprint has conflicting identities: {key}"
-                )))
-            } else {
-                Ok(entity.to_string())
-            };
+            return Ok((entity.to_string(), Some(fingerprint)));
         }
         let id = { self.identities.lock().unwrap().get(&key).cloned() };
         if let Some(id) = id {
-            return Ok(id);
+            return Ok((id, None));
         }
-        if !mint_missing {
-            return Ok(entity.to_string());
+        Ok((entity.to_string(), Some(fingerprint)))
+    }
+
+    fn finish_app_property_entity_locked(
+        &self,
+        entity: String,
+        fingerprint: Option<&BlockFingerprint>,
+    ) -> Result<String> {
+        if !entity.starts_with(PROVISIONAL_PREFIX) {
+            return Ok(entity);
         }
-        let ids = self.reserve_identities(std::slice::from_ref(&fingerprint))?;
+        let Some(fingerprint) = fingerprint else {
+            return Err(Error::Catalog(
+                "block app-property write requires a current block identity".into(),
+            ));
+        };
+        let key = fingerprint.key()?;
+        if self.ambiguous_identities.lock().unwrap().contains(&key) {
+            return Err(Error::Catalog(format!(
+                "block fingerprint has conflicting identities: {key}"
+            )));
+        }
+        let ids = self.reserve_identities(std::slice::from_ref(fingerprint))?;
         self.flush_identity_mints_locked()?;
         Ok(ids[0].clone())
+    }
+
+    fn app_property_entity_locked(&self, entity: &str, mint_missing: bool) -> Result<String> {
+        let (entity, fingerprint) = self.resolve_app_property_entity_locked(entity)?;
+        if mint_missing {
+            self.finish_app_property_entity_locked(entity, fingerprint.as_ref())
+        } else {
+            Ok(entity)
+        }
     }
 
     pub fn app_property(&self, entity: &str, key: &str) -> AppPropertyState {
@@ -4139,7 +4223,7 @@ impl Catalog {
         }
         let _operation = self.operation.lock()?;
         self.refresh_locked()?;
-        let entity = self.app_property_entity_locked(entity, false)?;
+        let (entity, fingerprint) = self.resolve_app_property_entity_locked(entity)?;
         let mut seen = BTreeSet::new();
         let mut properties = Vec::with_capacity(writes.len());
         for write in writes {
@@ -4149,9 +4233,17 @@ impl Catalog {
                     write.key
                 )));
             }
-            let current = self.app_property(&entity, &write.key);
+            let mut current_heads = self.property_heads(&entity, &write.key);
+            current_heads.sort_by(|a, b| {
+                a.lamport
+                    .cmp(&b.lamport)
+                    .then_with(|| a.device_id.cmp(&b.device_id))
+            });
+            let mut actual = current_heads
+                .iter()
+                .map(|event| format!("{}:{}", event.device_id, event.sequence))
+                .collect::<Vec<_>>();
             let mut expected = write.expected_heads.clone();
-            let mut actual = current.heads;
             expected.sort();
             actual.sort();
             if expected != actual {
@@ -4162,7 +4254,7 @@ impl Catalog {
             }
             properties.push(property_set_entry(&write.key, &write.value, &expected));
         }
-        let entity = self.app_property_entity_locked(&entity, true)?;
+        let entity = self.finish_app_property_entity_locked(entity, fingerprint.as_ref())?;
         self.append(
             "property.set",
             &entity,
@@ -5296,6 +5388,73 @@ mod tests {
     }
 
     #[test]
+    fn provisional_block_app_property_can_be_written_after_catalog_and_index_reopen() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        let local = tempfile::tempdir().unwrap();
+        let index_path = local.path().join("index.sqlite");
+        let state_path = Catalog::device_state_path_for(&index_path);
+        let source = "# Group A\n\nAlpha.\n";
+        fs::write(vault_dir.path().join("item.md"), source).unwrap();
+        let legacy_source = "Beta.\n";
+        fs::write(vault_dir.path().join("entry.md"), legacy_source).unwrap();
+        let vault = crate::vault::Vault::open(vault_dir.path()).unwrap();
+
+        let (mut index, _) = crate::index::Index::open(&index_path).unwrap();
+        let catalog = Catalog::open(vault_dir.path(), &state_path).unwrap();
+        index.sync_with_catalog(&vault, &catalog).unwrap();
+        drop(catalog);
+        drop(index);
+
+        let (mut index, _) = crate::index::Index::open(&index_path).unwrap();
+        let catalog = Catalog::open(vault_dir.path(), &state_path).unwrap();
+        index.sync_with_catalog(&vault, &catalog).unwrap();
+        let blocks = index.reader().unwrap().blocks("item.md").unwrap();
+        let paragraph = blocks
+            .blocks
+            .iter()
+            .find(|block| block.kind == "paragraph")
+            .unwrap();
+        assert!(paragraph.block.block_id.starts_with(PROVISIONAL_PREFIX));
+
+        catalog
+            .set_app_property(
+                &paragraph.block.block_id,
+                "status",
+                Value::from("ready"),
+                &[],
+            )
+            .unwrap();
+
+        let analysis = crate::markdown::analyze(source);
+        let fingerprint =
+            crate::metadata::block_fingerprints("item.md", source, &analysis)[1].clone();
+        let identity = catalog.identity_for(&fingerprint).unwrap().unwrap();
+        assert!(!identity.starts_with(PROVISIONAL_PREFIX));
+        assert_eq!(
+            catalog.app_property(&identity, "status").value,
+            Some(Value::from("ready"))
+        );
+
+        let legacy_analysis = crate::markdown::analyze(legacy_source);
+        let legacy_fingerprint =
+            crate::metadata::block_fingerprints("entry.md", legacy_source, &legacy_analysis)[0]
+                .clone();
+        catalog
+            .set_app_property(
+                &Catalog::legacy_provisional_id(&legacy_fingerprint),
+                "status",
+                Value::from("open"),
+                &[],
+            )
+            .unwrap();
+        let legacy_identity = catalog.identity_for(&legacy_fingerprint).unwrap().unwrap();
+        assert_eq!(
+            catalog.app_property(&legacy_identity, "status").value,
+            Some(Value::from("open"))
+        );
+    }
+
+    #[test]
     fn deleted_block_reinserted_at_same_fingerprint_needs_new_identity() {
         let vault = tempfile::tempdir().unwrap();
         let local = tempfile::tempdir().unwrap();
@@ -5368,10 +5527,14 @@ mod tests {
     fn racing_block_app_property_writes_mint_once_and_conflict_on_the_second_write() {
         let vault = tempfile::tempdir().unwrap();
         let local = tempfile::tempdir().unwrap();
+        let source = "Alpha\n";
+        fs::write(vault.path().join("item.md"), source).unwrap();
         let catalog = std::sync::Arc::new(
             Catalog::open(vault.path(), &local.path().join("device.json")).unwrap(),
         );
-        let fingerprint = BlockFingerprint::new("item.md", &[], "paragraph", "Alpha", 0);
+        let analysis = crate::markdown::analyze(source);
+        let fingerprint =
+            crate::metadata::block_fingerprints("item.md", source, &analysis)[0].clone();
         let provisional = catalog
             .identities_or_provisional(std::slice::from_ref(&fingerprint))
             .unwrap()[0]
