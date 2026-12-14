@@ -296,5 +296,14 @@
   "restorePoint": "restore/before-lanes-2026-12-11",
   "review": true,
   "stallMinutes": 30,
+  "council": {
+    "check": true,
+    "tester": true,
+    "reviewers": [
+      "correctness",
+      "scope"
+    ],
+    "rounds": 2
+  },
   "maxChecks": 3
 }
