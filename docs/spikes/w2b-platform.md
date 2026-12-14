@@ -10,19 +10,26 @@ remain `not run` for this slice.
 | Windows | Tauri 2.13.0 exposes `Effect::Mica` for Windows 11 and `Effect::Acrylic` for Windows 10/11. DWM's `DWMSBT_MAINWINDOW` maps to Mica for long-lived windows on Windows 11; `DWMSBT_TRANSIENTWINDOW` maps to Desktop Acrylic. Windows guidance reserves Acrylic for transient surfaces and describes Mica as an opaque, wallpaper-tinted material. | `UISettings.AdvancedEffectsEnabled` reports the system Transparency effects setting. The Windows App SDK `AcrylicBrush` offers a solid `FallbackColor` when its effect cannot render, including when the user disables Transparency effects. Tauri's native `Effect::Acrylic` does not expose that brush property, so an adapter must gate it and use an opaque surface when advanced effects are disabled. | `not run` |
 | Linux | Tauri's window-effects API is unsupported on Linux. GTK exposes native windows and titlebar integration, but there is no portable Tauri backdrop-material API; any compositor-specific effect would need a separate spike and fallback. | Keep chrome, editor, and reading surfaces opaque. No portable reduced-transparency detector was confirmed for this Tauri path. | `not run` |
 
-## Current implementation constraint
+## W2b.1 implementation state
 
-Tauri's `Window::set_effects` requires a transparent window. The main window in
-`app/src-tauri/tauri.conf.json` does not enable `transparent` (the Tauri default
-is `false`), and that configuration file is outside lane C's ownership. No
-native adapter was added. The app's existing theme loader accepts only opaque
-six-digit hex color tokens for its base, elevated, and overlay surfaces and
-checks themed text contrast at 4.5:1 in light and dark appearances; the native
-material must stay behind those opaque editor and reading backings.
+D154 now defines the shell-only `--window-material` token and its five values.
+The loader reads it from the selected theme, including the device-local theme
+override, excludes it from CSS, and reports unknown values as an info
+diagnostic. The shell maps supported values through Tauri 2.13.0 and clears the
+effect for unsupported materials or when reduced transparency is enabled.
 
-The W2 section requires theme opt-in but does not define the token name or
-value shape. That contract also needs to be decided before a theme can request
-a native effect.
+Tauri's `Window::set_effects` requires a transparent window, so the main window
+configuration enables transparency. The editor, note-reading, and other web
+surfaces retain their existing opaque token backgrounds. Tauri exposes this as
+a window-level effect; the API does not let this slice target individual HTML
+chrome elements. No app runtime visual probe was run, so the actual material
+placement and contrast on each OS remain unverified. All three W2b runtime
+results remain `not run` under D107.
+
+On macOS the shell reads `NSWorkspace.accessibilityDisplayShouldReduceTransparency`
+when it loads the active theme. On Windows it checks the system
+`EnableTransparency` setting and OS build before requesting the corresponding
+Tauri effect. Linux resolves every native material to `none`.
 
 ## References
 
