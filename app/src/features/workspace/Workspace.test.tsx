@@ -33,11 +33,14 @@ vi.mock("../views/SavedViewPanel", () => ({
 }));
 
 import { Workspace } from "./Workspace";
+import { ActiveLayoutSelect } from "./ActiveLayoutSelect";
 import { restoreSidebarState, sidebarHidden, sidebarWidth, storeSidebarWidth, toggleSidebar } from "../sidebar/Sidebar";
 import { setState, state } from "../../state/vault";
+import { commandsForCurrentWorkspace } from "../../commands";
 
 let root: HTMLDivElement;
 let dispose: (() => void) | undefined;
+let selectorDispose: (() => void) | undefined;
 let fileWidth = 0;
 
 function makeDock() {
@@ -51,7 +54,7 @@ function makeDock() {
       if (size.width !== undefined) fileWidth = size.width;
     }),
   };
-  const group = { id: "fallback-group", api: groupApi, get width() { return fileWidth; } };
+  const group: any = { id: "fallback-group", api: groupApi, activePanel: undefined, get width() { return fileWidth; } };
   const api = {
     fromJSON: vi.fn(),
     clear: vi.fn(),
@@ -65,10 +68,21 @@ function makeDock() {
       panels: {},
     })),
     addPanel: vi.fn((options: { id: string; component: string }) => {
-      const panel = { ...options, group };
+      let panel: any;
+      panel = {
+        ...options,
+        group,
+        api: {
+          setActive: vi.fn(() => {
+            group.activePanel = panel;
+            dock.activePanelCallback?.({ panel, origin: "api" });
+          }),
+        },
+      };
       panels.set(options.id, panel);
       return panel;
     }),
+    get panels() { return [...panels.values()]; },
     getPanel: vi.fn((id: string) => panels.get(id)),
     getGroup: vi.fn((id: string) => id === group.id ? group : undefined),
     layout: vi.fn(),
@@ -102,6 +116,7 @@ function makeDock() {
     }
     const areaApi = {
       fromJSON: vi.fn(),
+      panels: [],
       clear: vi.fn(),
       toJSON: vi.fn(() => ({
         grid: {
@@ -331,6 +346,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  selectorDispose?.();
+  selectorDispose = undefined;
   dispose?.();
   root?.remove();
   document.documentElement.style.removeProperty("--dock-resize-step");
@@ -1465,6 +1482,68 @@ describe("fallback workspace", () => {
     }));
   });
 
+  it("skips a pending layout transition before applying a dock command", async () => {
+    const document = dockedLayout();
+    const nextDocument = dockedLayout("bravo");
+    hostMock.workspaceStateRead.mockResolvedValue({
+      format_version: 4,
+      sidebar_width: 280,
+      sidebar_hidden: false,
+      active_layout_id: document.spec.id,
+      active_tabs: {},
+      panel_views: {},
+      folded_docks: {},
+    });
+    setState({
+      vaultKey: "Alpha",
+      readOnly: false,
+      activeLayoutId: document.spec.id,
+      layoutRegistry: { layouts: [document, nextDocument], diagnostics: [] },
+    });
+    mount(1000, 600);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    let pendingUpdate: (() => void) | undefined;
+    const dockElement = root.querySelector<HTMLElement>('[data-dock-id="left"]')!;
+    const skipTransition = vi.fn(() => {
+      expect(dockElement.classList.contains("workspace-dock-folded")).toBe(false);
+    });
+    const startViewTransition = vi.fn((update: () => void) => {
+      pendingUpdate = update;
+      return { skipTransition };
+    });
+    Object.defineProperty(root.querySelector(".workspace-shell"), "startViewTransition", {
+      configurable: true,
+      value: startViewTransition,
+    });
+    vi.stubGlobal("CSS", { supports: vi.fn().mockReturnValue(true) });
+    const selectorRoot = globalThis.document.createElement("div");
+    globalThis.document.body.append(selectorRoot);
+    selectorDispose = render(() => (
+      <ActiveLayoutSelect
+        layouts={[document, nextDocument]}
+        activeId={document.spec.id}
+        onChange={(id) => setState("activeLayoutId", id)}
+      />
+    ), selectorRoot);
+    const select = selectorRoot.querySelector<HTMLSelectElement>("select")!;
+    select.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    select.value = nextDocument.spec.id;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(startViewTransition).toHaveBeenCalledOnce();
+    expect(state.activeLayoutId).toBe(document.spec.id);
+
+    const command = commandsForCurrentWorkspace().find((candidate) => candidate.id === "dock.toggle.left");
+    expect(command).toBeDefined();
+    command!.run();
+
+    expect(skipTransition).toHaveBeenCalledOnce();
+    expect(startViewTransition).toHaveBeenCalledOnce();
+    expect(dockElement.classList.contains("workspace-dock-folded")).toBe(true);
+    pendingUpdate!();
+    expect(state.activeLayoutId).toBe(nextDocument.spec.id);
+  });
+
   it("drops folded dock preferences when their layout or dock declaration disappears", async () => {
     const document = dockedLayout();
     hostMock.workspaceStateRead.mockResolvedValue({
@@ -1622,7 +1701,7 @@ describe("fallback workspace", () => {
     }));
   });
 
-  it("restores and persists the active panel for each declared tab group", async () => {
+  it("transitions pointer main-pane tabs and ignores keyboard and restored selections", async () => {
     const document = tabbedLayout("Alpha");
     const activeTabs = { [document.spec.id]: { root: "panel-record" } };
     hostMock.workspaceStateRead.mockResolvedValue({
@@ -1641,16 +1720,78 @@ describe("fallback workspace", () => {
     mount(1000, 600);
     await new Promise((resolve) => setTimeout(resolve, 0));
 
+    const outgoingPanel = dock.api.addPanel({ id: "panel-record", component: "record" });
+    const incomingPanel = dock.api.addPanel({ id: "panel-note", component: "editor" });
+    const group = outgoingPanel.group;
+    group.id = "root";
+    group.activePanel = outgoingPanel;
+
+    let transitionUpdate: (() => void) | undefined;
+    const startViewTransition = vi.fn((update: () => void) => {
+      transitionUpdate = update;
+      return {};
+    });
+    Object.defineProperty(root.querySelector(".workspace-shell"), "startViewTransition", {
+      configurable: true,
+      value: startViewTransition,
+    });
+    vi.stubGlobal("CSS", { supports: vi.fn().mockReturnValue(true) });
+
     expect(dock.api.fromJSON.mock.calls[0][0].grid.root.data.activeView).toBe("panel-record");
-    dock.activePanelCallback?.({ panel: { id: "panel-note", group: { id: "root" } }, origin: "api" });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    hostMock.workspaceStateWrite.mockClear();
+    expect(group.activePanel).toBe(outgoingPanel);
+    incomingPanel.api.setActive();
+    expect(group.activePanel).toBe(incomingPanel);
+    await new Promise((resolve) => setTimeout(resolve, 250));
     expect(hostMock.workspaceStateWrite).not.toHaveBeenCalled();
 
-    dock.activePanelCallback?.({ panel: { id: "panel-note", group: { id: "root" } }, origin: "user" });
+    const tab = globalThis.document.createElement("div");
+    tab.className = "dv-tab";
+    dock.workspaceElement?.append(tab);
+    tab.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    group.activePanel = outgoingPanel;
+    dock.activePanelCallback?.({ panel: outgoingPanel, origin: "user" });
+    expect(startViewTransition).toHaveBeenCalledOnce();
+    expect(group.activePanel).toBe(incomingPanel);
+    expect(hostMock.workspaceStateWrite).not.toHaveBeenCalled();
+    transitionUpdate?.();
+    expect(group.activePanel).toBe(outgoingPanel);
+    startViewTransition.mockClear();
+
+    tab.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    group.activePanel = incomingPanel;
+    dock.activePanelCallback?.({ panel: incomingPanel, origin: "user" });
+    expect(startViewTransition).not.toHaveBeenCalled();
+    expect(group.activePanel).toBe(incomingPanel);
+    tab.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowLeft", bubbles: true }));
+
+    tab.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 }));
+    group.activePanel = outgoingPanel;
+    dock.activePanelCallback?.({ panel: outgoingPanel, origin: "user" });
+    expect(startViewTransition).not.toHaveBeenCalled();
+    await Promise.resolve();
+
+    tab.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    group.activePanel = incomingPanel;
+    dock.activePanelCallback?.({ panel: incomingPanel, origin: "user" });
+    expect(startViewTransition).toHaveBeenCalledOnce();
+    expect(group.activePanel).toBe(outgoingPanel);
+    expect(hostMock.workspaceStateWrite).not.toHaveBeenCalled();
+    transitionUpdate?.();
+    expect(group.activePanel).toBe(incomingPanel);
     await new Promise((resolve) => setTimeout(resolve, 250));
     expect(hostMock.workspaceStateWrite).toHaveBeenCalledWith("Alpha", expect.objectContaining({
       active_tabs: { [document.spec.id]: { root: "panel-note" } },
     }));
+
+    tab.dataset.tabPanelId = incomingPanel.id;
+    group.activePanel = outgoingPanel;
+    dock.activePanelCallback?.({ panel: outgoingPanel, origin: "user" });
+    expect(group.activePanel).toBe(incomingPanel);
+    tab.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    tab.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true }));
+    transitionUpdate?.();
+    expect(group.activePanel).toBe(incomingPanel);
   });
 
   it("restores panel preferences and keeps reused panel IDs separate by layout", async () => {
