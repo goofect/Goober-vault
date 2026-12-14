@@ -1,6 +1,13 @@
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { createVirtualizer } from "@tanstack/solid-virtual";
-import { errorText, host, type WorkspaceProblem } from "../../host";
+import { errorText, host, type IdentityReview, type NoteIdentityReview, type WorkspaceProblem } from "../../host";
+import {
+  catalog,
+  dismiss,
+  dismissNoteIdentity,
+  relink,
+  relinkNoteIdentity,
+} from "../catalog/catalog";
 import { state } from "../../state/vault";
 
 function severityLabel(problem: WorkspaceProblem): string {
@@ -9,6 +16,99 @@ function severityLabel(problem: WorkspaceProblem): string {
 
 function codeLabel(code: string): string {
   return code.replaceAll("_", " ");
+}
+
+function BlockIdentityReviewRow(props: { review: IdentityReview }) {
+  const [pending, setPending] = createSignal(false);
+  const run = async (action: () => Promise<void>) => {
+    if (pending()) return;
+    setPending(true);
+    try {
+      await action();
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <li role="listitem" aria-label={`Block identity review: ${props.review.from_path}`}>
+      <strong>Block identity review</strong>
+      <span>
+        {props.review.from_path}: {props.review.anchor ? `^${props.review.anchor}` : "a block"} needs an identity decision.
+      </span>
+      <Show when={props.review.candidates.length === 0}>
+        <button class="link-button" type="button" disabled>Confirm</button>
+      </Show>
+      <For each={props.review.candidates}>
+        {(candidate) => (
+          <div class="review-actions">
+            <span>Candidate: {candidate.path}</span>
+            <button
+              class="link-button"
+              type="button"
+              disabled={pending()}
+              onClick={() => void run(() => relink(props.review, candidate.block_id))}
+            >
+              Confirm same block in {candidate.path}
+            </button>
+          </div>
+        )}
+      </For>
+      <button
+        class="link-button"
+        type="button"
+        disabled={pending()}
+        onClick={() => void run(() => dismiss(props.review))}
+      >
+        Dismiss block review
+      </button>
+    </li>
+  );
+}
+
+function NoteIdentityReviewRow(props: { review: NoteIdentityReview }) {
+  const [pending, setPending] = createSignal(false);
+  const run = async (action: () => Promise<void>) => {
+    if (pending()) return;
+    setPending(true);
+    try {
+      await action();
+    } finally {
+      setPending(false);
+    }
+  };
+  const candidate = () => props.review.candidate_paths[0];
+
+  return (
+    <li role="listitem" aria-label={`Note identity review: ${props.review.from_path}`}>
+      <strong>Note identity review</strong>
+      <span>Previous path: {props.review.from_path}</span>
+      <For each={props.review.candidate_paths}>
+        {(path) => <span>Candidate path: {path}</span>}
+      </For>
+      <Show
+        when={props.review.candidate_paths.length === 1}
+        fallback={<button class="link-button" type="button" disabled>Confirm relink</button>}
+      >
+        <button
+          class="link-button"
+          type="button"
+          disabled={pending()}
+          onClick={() => void run(() => relinkNoteIdentity(props.review, candidate()))}
+        >
+          Confirm relink to {candidate()}
+        </button>
+      </Show>
+      <button
+        class="link-button"
+        type="button"
+        disabled={pending()}
+        onClick={() => void run(() => dismissNoteIdentity(props.review))}
+      >
+        Dismiss note review
+      </button>
+    </li>
+  );
 }
 
 /** A vault-wide Problems surface over active parse, schema, shape, storage, rule, and sync diagnostics. */
@@ -63,6 +163,19 @@ export function ProblemsPanel() {
           {countLabel()} {problems().length === 1 ? "diagnostic" : "diagnostics"}
         </span>
       </header>
+      <Show when={catalog.reviews.length > 0 || catalog.noteIdentityReviews.length > 0}>
+        <section class="problems-panel-reviews" aria-label="Identity reviews">
+          <h3>Identity reviews</h3>
+          <ul class="problems-panel-review-list" role="list" aria-label="Identity reviews">
+            <For each={catalog.reviews}>
+              {(review) => <BlockIdentityReviewRow review={review} />}
+            </For>
+            <For each={catalog.noteIdentityReviews}>
+              {(review) => <NoteIdentityReviewRow review={review} />}
+            </For>
+          </ul>
+        </section>
+      </Show>
       <Show when={error()}>
         {(message) => <p class="problems-panel-error" role="alert">Could not refresh problems: {message()}</p>}
       </Show>

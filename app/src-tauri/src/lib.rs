@@ -39,6 +39,40 @@ mod view_commands {
         Ok(spawn_blocking(move || session.save_layout_panel_view(request)).await??)
     }
 }
+mod identity_review_commands {
+    use tauri::State;
+    use tauri::async_runtime::spawn_blocking;
+
+    use crate::{AppState, HostResult};
+
+    #[tauri::command]
+    pub async fn note_identity_dismiss(
+        note_id: String,
+        candidate_paths: Vec<String>,
+        state: State<'_, AppState>,
+    ) -> HostResult<()> {
+        let session = state.session()?;
+        Ok(
+            spawn_blocking(move || {
+                session.dismiss_note_identity_review(&note_id, &candidate_paths)
+            })
+            .await??,
+        )
+    }
+
+    #[tauri::command]
+    pub async fn block_identity_dismiss_review(
+        block_id: String,
+        candidate_ids: Vec<String>,
+        state: State<'_, AppState>,
+    ) -> HostResult<()> {
+        let session = state.session()?;
+        Ok(spawn_blocking(move || {
+            session.dismiss_identity_review_for_candidates(&block_id, &candidate_ids)
+        })
+        .await??)
+    }
+}
 mod shell_theme;
 mod workspace_state;
 
@@ -2103,6 +2137,7 @@ pub fn run(started: Instant) {
             note_identity_path,
             block_identity_path,
             note_identity_relink,
+            identity_review_commands::note_identity_dismiss,
             note_render,
             note_read,
             live_open,
@@ -2148,6 +2183,7 @@ pub fn run(started: Instant) {
             block_identity_reviews,
             block_identity_relink,
             block_identity_dismiss,
+            identity_review_commands::block_identity_dismiss_review,
             catalog_sync_status,
             catalog_devices,
             catalog_device_retire,

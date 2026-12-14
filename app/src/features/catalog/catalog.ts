@@ -172,10 +172,24 @@ export async function relinkNoteIdentity(review: NoteIdentityReview, candidatePa
   }
 }
 
+/** The person says the current candidate set is not enough to justify a relink. */
+export async function dismissNoteIdentity(review: NoteIdentityReview) {
+  try {
+    await host.noteIdentityDismiss(review.note_id, review.candidate_paths);
+    await loadNoteIdentityReviews();
+  } catch (e) {
+    fail(e);
+    await loadNoteIdentityReviews();
+  }
+}
+
 /** The person says it is not the same block: stop asking. */
 export async function dismiss(review: IdentityReview) {
   try {
-    await host.blockIdentityDismiss(review.block_id);
+    await host.blockIdentityDismiss(
+      review.block_id,
+      review.candidates.map((candidate) => candidate.block_id),
+    );
   } catch (e) {
     fail(e);
   }

@@ -1,9 +1,16 @@
 // @vitest-environment jsdom
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { WorkspaceProblem } from "../../host";
+import type { IdentityReview, NoteIdentityReview, WorkspaceProblem } from "../../host";
 
-const hostMock = vi.hoisted(() => ({ workspaceProblems: vi.fn() }));
+const hostMock = vi.hoisted(() => ({
+  workspaceProblems: vi.fn(),
+  blockIdentityRelink: vi.fn(),
+  blockIdentityDismiss: vi.fn(),
+  noteIdentityReviews: vi.fn(),
+  noteIdentityRelink: vi.fn(),
+  noteIdentityDismiss: vi.fn(),
+}));
 
 vi.mock("../../host", () => ({
   host: hostMock,
@@ -11,6 +18,7 @@ vi.mock("../../host", () => ({
 }));
 
 import { setState } from "../../state/vault";
+import { resetCatalog, setCatalog } from "../catalog/catalog";
 import { ProblemsPanel } from "./ProblemsPanel";
 
 function problem(index: number): WorkspaceProblem {
@@ -32,6 +40,12 @@ const clientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clie
 beforeEach(() => {
   vi.clearAllMocks();
   hostMock.workspaceProblems.mockResolvedValue([]);
+  hostMock.noteIdentityReviews.mockResolvedValue([]);
+  hostMock.blockIdentityRelink.mockResolvedValue("block:1");
+  hostMock.blockIdentityDismiss.mockResolvedValue(undefined);
+  hostMock.noteIdentityRelink.mockResolvedValue("note:1");
+  hostMock.noteIdentityDismiss.mockResolvedValue(undefined);
+  resetCatalog();
   const rect = {
     x: 0, y: 0, top: 0, left: 0, right: 720, bottom: 240, width: 720, height: 240,
     toJSON() {},
@@ -92,5 +106,87 @@ describe("ProblemsPanel", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(root.querySelector("[role='alert']")?.textContent).toContain("index unavailable");
+  });
+
+  it("shows block and note review rows with explicit Confirm and Dismiss actions", async () => {
+    const fingerprint = { path: "Alpha.md", heading_path: [], kind: "paragraph", content_hash: "hash", occurrence_rank: 0 };
+    const blockReview: IdentityReview = {
+      block_id: "block:1",
+      from_path: "Alpha.md",
+      anchor: "part-a",
+      fingerprint,
+      candidates: [{ block_id: "block:2", path: "Bravo.md", matched_by: "authored_anchor" }],
+      probable_move: true,
+    };
+    const noteReview: NoteIdentityReview = {
+      note_id: "note:1",
+      from_path: "Alpha.md",
+      candidate_paths: ["Charlie.md"],
+    };
+    hostMock.noteIdentityReviews.mockResolvedValue([noteReview]);
+    setCatalog("reviews", [blockReview]);
+    setCatalog("noteIdentityReviews", [noteReview]);
+    dispose = render(() => <ProblemsPanel />, root);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const list = root.querySelector<HTMLElement>("[aria-label='Identity reviews'][role='list']")!;
+    expect(list.querySelectorAll("[role='listitem']")).toHaveLength(2);
+    expect(list.textContent).toContain("^part-a");
+    expect(list.textContent).toContain("Charlie.md");
+
+    const buttons = [...list.querySelectorAll<HTMLButtonElement>("button")];
+    const confirmBlock = buttons.find((button) => button.textContent?.includes("Confirm same block"))!;
+    const dismissBlock = buttons.find((button) => button.textContent === "Dismiss block review")!;
+    const confirmNote = buttons.find((button) => button.textContent?.includes("Confirm relink"))!;
+    const dismissNote = buttons.find((button) => button.textContent === "Dismiss note review")!;
+    for (const button of [confirmBlock, dismissBlock, confirmNote, dismissNote]) {
+      expect(button.tabIndex).toBe(0);
+    }
+    confirmBlock.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    dismissBlock.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    confirmNote.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    dismissNote.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(hostMock.blockIdentityRelink).toHaveBeenCalledWith("block:1", "block:2");
+    expect(hostMock.blockIdentityDismiss).toHaveBeenCalledWith("block:1", ["block:2"]);
+    expect(hostMock.noteIdentityRelink).toHaveBeenCalledWith("Alpha.md", "Charlie.md");
+    expect(hostMock.noteIdentityDismiss).toHaveBeenCalledWith("note:1", ["Charlie.md"]);
+  });
+
+  it("keeps Dismiss available when a review has no unique confirmation candidate", async () => {
+    const fingerprint = { path: "Alpha.md", heading_path: [], kind: "paragraph", content_hash: "hash", occurrence_rank: 0 };
+    setCatalog("reviews", [{
+      block_id: "block:1",
+      from_path: "Alpha.md",
+      anchor: null,
+      fingerprint,
+      candidates: [],
+      probable_move: false,
+    }]);
+    setCatalog("noteIdentityReviews", [{
+      note_id: "note:1",
+      from_path: "Entry.md",
+      candidate_paths: [
+        "Group/Archive/Entry from the first planning session.md",
+        "Group/Archive/Entry from the second planning session.md",
+      ],
+    }]);
+    dispose = render(() => <ProblemsPanel />, root);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const rows = [...root.querySelectorAll<HTMLElement>("[aria-label='Identity reviews'][role='list'] [role='listitem']")];
+    expect(rows).toHaveLength(2);
+    const blockConfirm = [...rows[0].querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "Confirm")!;
+    const noteConfirm = [...rows[1].querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "Confirm relink")!;
+    expect(blockConfirm.disabled).toBe(true);
+    expect(noteConfirm.disabled).toBe(true);
+    expect(rows[0].textContent).toContain("Dismiss block review");
+    expect(rows[1].textContent).toContain("Dismiss note review");
   });
 });
