@@ -2780,6 +2780,7 @@ name = "notes-ext"
 version = "0.0.1"
 dependencies = [
  "notes-core",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

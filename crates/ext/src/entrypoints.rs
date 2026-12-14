@@ -1,7 +1,16 @@
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
-use std::path::Path;
+use std::fs::{self, File, Metadata, OpenOptions};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+
+#[cfg(unix)]
+use rustix::fs::{AtFlags, Dir, Mode, OFlags, mkdirat, openat, statat, unlinkat};
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
+#[cfg(windows)]
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+#[cfg(unix)]
+use std::path::Component;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -317,6 +326,18 @@ pub fn apply_importer_plan(
     plan: &[PlannedImport],
     confirmed: bool,
 ) -> Result<Vec<String>, ExtensionDiagnostic> {
+    apply_importer_plan_with_writer(vault_root, plan, confirmed, |file, note| {
+        file.write_all(note.markdown.as_bytes())?;
+        file.sync_all()
+    })
+}
+
+fn apply_importer_plan_with_writer(
+    vault_root: &Path,
+    plan: &[PlannedImport],
+    confirmed: bool,
+    mut write_note: impl FnMut(&mut File, &PlannedImport) -> io::Result<()>,
+) -> Result<Vec<String>, ExtensionDiagnostic> {
     if !confirmed {
         return Ok(Vec::new());
     }
@@ -327,29 +348,471 @@ pub fn apply_importer_plan(
         .map(|note| note.path.clone())
         .collect::<Vec<_>>();
     validate_import_paths(&paths)?;
+    let root_directory = open_import_root(&root)
+        .map_err(|error| bad_result(format!("Could not open the vault folder: {error}")))?;
     for note in plan {
         validate_import_path(&note.path)?;
-        check_import_parent(&root, &note.path)?;
-        if import_destination_exists(&root, &note.path)? {
+        let parent = open_import_parent(&root_directory, &note.path)
+            .map_err(|error| bad_result(format!("Could not inspect import path: {error}")))?;
+        if let Some(parent) = parent
+            && import_parent_has_name(&parent, import_file_name(&note.path))
+                .map_err(|error| bad_result(format!("Could not inspect import folder: {error}")))?
+        {
             return Err(bad_result(format!(
                 "The import path '{}' changed after confirmation.",
                 note.path
             )));
         }
     }
-    for note in plan {
-        let destination = root.join(&note.path);
-        create_import_parent(&root, &note.path)?;
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&destination)
-            .map_err(|error| bad_result(format!("Could not create '{}': {error}", note.path)))?;
-        file.write_all(note.markdown.as_bytes())
-            .and_then(|()| file.sync_all())
+
+    let mut created_files = Vec::with_capacity(plan.len());
+    let mut created_directories = Vec::new();
+    let apply_result = (|| {
+        for note in plan {
+            let parent =
+                create_import_parent(&root_directory, &note.path, &mut created_directories)
+                    .map_err(|error| {
+                        bad_result(format!(
+                            "Could not create import folder for '{}': {error}",
+                            note.path
+                        ))
+                    })?;
+            let name = import_file_name(&note.path);
+            if import_parent_has_name(&parent, name)
+                .map_err(|error| bad_result(format!("Could not inspect import folder: {error}")))?
+            {
+                return Err(bad_result(format!(
+                    "The import path '{}' changed after confirmation.",
+                    note.path
+                )));
+            }
+            let cleanup_parent = clone_import_directory(&parent).map_err(|error| {
+                bad_result(format!("Could not protect '{}': {error}", note.path))
+            })?;
+            let file = create_import_file(&parent, name).map_err(|error| {
+                bad_result(format!("Could not create '{}': {error}", note.path))
+            })?;
+            let created = CreatedImport {
+                parent: cleanup_parent,
+                name: name.to_owned(),
+                identity: import_file_identity(&file).map_err(|error| {
+                    bad_result(format!("Could not inspect '{}': {error}", note.path))
+                })?,
+                expected: note.markdown.as_bytes().to_vec(),
+                written: false,
+                file,
+            };
+            created_files.push(created);
+            write_note(
+                &mut created_files.last_mut().expect("just pushed import").file,
+                note,
+            )
             .map_err(|error| bad_result(format!("Could not write '{}': {error}", note.path)))?;
+            created_files
+                .last_mut()
+                .expect("just pushed import")
+                .written = true;
+        }
+        Ok(())
+    })();
+    if let Err(error) = apply_result {
+        rollback_import(&mut created_files, &mut created_directories);
+        return Err(error);
     }
     Ok(paths)
+}
+
+struct ImportDirectory {
+    path: PathBuf,
+    #[cfg(unix)]
+    handle: File,
+    #[cfg(windows)]
+    handles: Vec<File>,
+}
+
+struct CreatedImport {
+    parent: ImportDirectory,
+    name: String,
+    identity: ImportFileIdentity,
+    expected: Vec<u8>,
+    written: bool,
+    file: File,
+}
+
+struct CreatedImportDirectory {
+    parent: ImportDirectory,
+    _directory: ImportDirectory,
+    name: std::ffi::OsString,
+    identity: ImportFileIdentity,
+}
+
+#[cfg(unix)]
+#[derive(PartialEq)]
+struct ImportFileIdentity {
+    device: u64,
+    inode: u64,
+}
+
+#[cfg(windows)]
+#[derive(PartialEq)]
+struct ImportFileIdentity {
+    volume: Option<u32>,
+    index: Option<u64>,
+}
+
+fn import_file_name(path: &str) -> &str {
+    path.rsplit('/')
+        .next()
+        .expect("validated import path has a name")
+}
+
+fn open_import_parent(root: &ImportDirectory, path: &str) -> io::Result<Option<ImportDirectory>> {
+    let parent = path.rsplit_once('/').map_or("", |(parent, _)| parent);
+    let mut current = clone_import_directory(root)?;
+    for component in parent.split('/').filter(|component| !component.is_empty()) {
+        match open_import_child(&current, component.as_ref()) {
+            Ok(child) => current = child,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(Some(current))
+}
+
+fn create_import_parent(
+    root: &ImportDirectory,
+    path: &str,
+    created: &mut Vec<CreatedImportDirectory>,
+) -> io::Result<ImportDirectory> {
+    let parent = path.rsplit_once('/').map_or("", |(parent, _)| parent);
+    let mut current = clone_import_directory(root)?;
+    for component in parent.split('/').filter(|component| !component.is_empty()) {
+        match open_import_child(&current, component.as_ref()) {
+            Ok(child) => current = child,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                match create_import_directory(&current, component.as_ref()) {
+                    Ok(()) => {
+                        let child = open_import_child(&current, component.as_ref())?;
+                        created.push(CreatedImportDirectory {
+                            parent: clone_import_directory(&current)?,
+                            _directory: clone_import_directory(&child)?,
+                            name: component.into(),
+                            identity: import_directory_identity(&child)?,
+                        });
+                        current = child;
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                        current = open_import_child(&current, component.as_ref())?;
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(current)
+}
+
+fn rollback_import(files: &mut [CreatedImport], directories: &mut [CreatedImportDirectory]) {
+    for file in files.iter_mut().rev() {
+        remove_created_file(file);
+    }
+    #[cfg(windows)]
+    {
+        for file in files {
+            file.parent.handles.clear();
+        }
+        for directory in directories.iter_mut() {
+            directory.parent.handles.clear();
+            directory._directory.handles.clear();
+        }
+    }
+    for directory in directories.iter().rev() {
+        remove_created_directory(directory);
+    }
+}
+
+#[cfg(unix)]
+fn open_import_root(root: &Path) -> io::Result<ImportDirectory> {
+    let mut current = ImportDirectory {
+        path: PathBuf::from("/"),
+        handle: File::open("/")?,
+    };
+    for component in root.components() {
+        match component {
+            Component::RootDir => {}
+            Component::Normal(name) => current = open_import_child(&current, name)?,
+            _ => return Err(io::Error::other("vault path is not canonical")),
+        }
+    }
+    Ok(current)
+}
+
+#[cfg(windows)]
+fn open_import_root(root: &Path) -> io::Result<ImportDirectory> {
+    let mut ancestors = root.ancestors().map(Path::to_path_buf).collect::<Vec<_>>();
+    ancestors.reverse();
+    let mut handles = Vec::with_capacity(ancestors.len());
+    for path in ancestors {
+        handles.push(open_locked_import_directory(&path)?);
+    }
+    Ok(ImportDirectory {
+        path: root.to_path_buf(),
+        handles,
+    })
+}
+
+#[cfg(unix)]
+fn clone_import_directory(directory: &ImportDirectory) -> io::Result<ImportDirectory> {
+    Ok(ImportDirectory {
+        path: directory.path.clone(),
+        handle: directory.handle.try_clone()?,
+    })
+}
+
+#[cfg(windows)]
+fn clone_import_directory(directory: &ImportDirectory) -> io::Result<ImportDirectory> {
+    Ok(ImportDirectory {
+        path: directory.path.clone(),
+        handles: directory
+            .handles
+            .iter()
+            .map(File::try_clone)
+            .collect::<io::Result<Vec<_>>>()?,
+    })
+}
+
+#[cfg(unix)]
+fn open_import_child(
+    parent: &ImportDirectory,
+    name: &std::ffi::OsStr,
+) -> io::Result<ImportDirectory> {
+    let handle = openat(
+        &parent.handle,
+        name,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map(File::from)
+    .map_err(io::Error::from)?;
+    Ok(ImportDirectory {
+        path: parent.path.join(name),
+        handle,
+    })
+}
+
+#[cfg(windows)]
+fn open_import_child(
+    parent: &ImportDirectory,
+    name: &std::ffi::OsStr,
+) -> io::Result<ImportDirectory> {
+    let path = parent.path.join(name);
+    let mut child = clone_import_directory(parent)?;
+    child.handles.push(open_locked_import_directory(&path)?);
+    child.path = path;
+    Ok(child)
+}
+
+#[cfg(unix)]
+fn create_import_directory(parent: &ImportDirectory, name: &std::ffi::OsStr) -> io::Result<()> {
+    mkdirat(&parent.handle, name, Mode::from_raw_mode(0o755)).map_err(io::Error::from)
+}
+
+#[cfg(windows)]
+fn create_import_directory(parent: &ImportDirectory, name: &std::ffi::OsStr) -> io::Result<()> {
+    fs::create_dir(parent.path.join(name))
+}
+
+#[cfg(unix)]
+fn create_import_file(parent: &ImportDirectory, name: &str) -> io::Result<File> {
+    openat(
+        &parent.handle,
+        name,
+        OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::from_raw_mode(0o666),
+    )
+    .map(File::from)
+    .map_err(io::Error::from)
+}
+
+#[cfg(windows)]
+fn create_import_file(parent: &ImportDirectory, name: &str) -> io::Result<File> {
+    const FILE_SHARE_READ: u32 = 0x0000_0001;
+    const FILE_SHARE_DELETE: u32 = 0x0000_0004;
+
+    let mut options = OpenOptions::new();
+    options
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE);
+    options.open(parent.path.join(name))
+}
+
+#[cfg(windows)]
+fn open_locked_import_directory(path: &Path) -> io::Result<File> {
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const FILE_SHARE_READ: u32 = 0x0000_0001;
+    const FILE_SHARE_WRITE: u32 = 0x0000_0002;
+
+    let mut options = OpenOptions::new();
+    options
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
+    let directory = options.open(path)?;
+    let metadata = directory.metadata()?;
+    if !metadata.is_dir() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "import path traverses a reparse point or non-directory",
+        ));
+    }
+    Ok(directory)
+}
+
+#[cfg(unix)]
+fn import_parent_has_name(parent: &ImportDirectory, name: &str) -> io::Result<bool> {
+    for entry in Dir::read_from(&parent.handle)? {
+        let entry = entry.map_err(io::Error::from)?;
+        if entry
+            .file_name()
+            .to_str()
+            .is_ok_and(|existing| existing.eq_ignore_ascii_case(name))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[cfg(windows)]
+fn import_parent_has_name(parent: &ImportDirectory, name: &str) -> io::Result<bool> {
+    for entry in fs::read_dir(&parent.path)? {
+        let entry = entry?;
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(|existing| existing.eq_ignore_ascii_case(name))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn import_file_identity(file: &File) -> io::Result<ImportFileIdentity> {
+    import_metadata_identity(&file.metadata()?)
+}
+
+fn import_directory_identity(directory: &ImportDirectory) -> io::Result<ImportFileIdentity> {
+    #[cfg(unix)]
+    {
+        import_file_identity(&directory.handle)
+    }
+    #[cfg(windows)]
+    {
+        import_file_identity(
+            directory
+                .handles
+                .last()
+                .expect("opened import directory has a handle"),
+        )
+    }
+}
+
+#[cfg(unix)]
+fn import_metadata_identity(metadata: &Metadata) -> io::Result<ImportFileIdentity> {
+    Ok(ImportFileIdentity {
+        device: metadata.dev(),
+        inode: metadata.ino(),
+    })
+}
+
+#[cfg(windows)]
+fn import_metadata_identity(metadata: &Metadata) -> io::Result<ImportFileIdentity> {
+    Ok(ImportFileIdentity {
+        volume: metadata.volume_serial_number(),
+        index: metadata.file_index(),
+    })
+}
+
+#[cfg(unix)]
+fn remove_created_file(file: &mut CreatedImport) {
+    if imported_contents_match(file)
+        && entry_matches_identity(&file.parent, file.name.as_ref(), &file.identity)
+    {
+        let _ = unlinkat(&file.parent.handle, file.name.as_str(), AtFlags::empty());
+    }
+}
+
+#[cfg(windows)]
+fn remove_created_file(file: &mut CreatedImport) {
+    let path = file.parent.path.join(&file.name);
+    if imported_contents_match(file)
+        && fs::symlink_metadata(&path)
+            .ok()
+            .and_then(|metadata| import_metadata_identity(&metadata).ok())
+            .is_some_and(|identity| same_import_identity(&identity, &file.identity))
+    {
+        let _ = fs::remove_file(path);
+    }
+}
+
+fn imported_contents_match(file: &mut CreatedImport) -> bool {
+    if file.file.seek(SeekFrom::Start(0)).is_err() {
+        return false;
+    }
+    let mut contents = Vec::new();
+    if file.file.read_to_end(&mut contents).is_err() {
+        return false;
+    }
+    if file.written {
+        contents == file.expected
+    } else {
+        file.expected.starts_with(&contents)
+    }
+}
+
+#[cfg(unix)]
+fn remove_created_directory(directory: &CreatedImportDirectory) {
+    if entry_matches_identity(&directory.parent, &directory.name, &directory.identity) {
+        let _ = unlinkat(
+            &directory.parent.handle,
+            &directory.name,
+            AtFlags::REMOVEDIR,
+        );
+    }
+}
+
+#[cfg(windows)]
+fn remove_created_directory(directory: &CreatedImportDirectory) {
+    let path = directory.parent.path.join(&directory.name);
+    if fs::symlink_metadata(&path)
+        .ok()
+        .and_then(|metadata| import_metadata_identity(&metadata).ok())
+        .is_some_and(|identity| same_import_identity(&identity, &directory.identity))
+    {
+        let _ = fs::remove_dir(path);
+    }
+}
+
+#[cfg(unix)]
+fn entry_matches_identity(
+    parent: &ImportDirectory,
+    name: &std::ffi::OsStr,
+    identity: &ImportFileIdentity,
+) -> bool {
+    statat(&parent.handle, name, AtFlags::SYMLINK_NOFOLLOW).is_ok_and(|metadata| {
+        metadata.st_dev as u64 == identity.device && metadata.st_ino == identity.inode
+    })
+}
+
+#[cfg(windows)]
+fn same_import_identity(left: &ImportFileIdentity, right: &ImportFileIdentity) -> bool {
+    left.volume.is_some() && left.index.is_some() && left == right
 }
 
 /// Writes exporter files into the folder selected by the user and refuses any folder
@@ -571,61 +1034,6 @@ fn check_import_parent(root: &Path, path: &str) -> Result<(), ExtensionDiagnosti
         }
     }
     Ok(())
-}
-
-fn create_import_parent(root: &Path, path: &str) -> Result<(), ExtensionDiagnostic> {
-    let parent = Path::new(path).parent().unwrap_or_else(|| Path::new(""));
-    let mut current = root.to_path_buf();
-    for component in parent.components() {
-        current.push(component.as_os_str());
-        match fs::symlink_metadata(&current) {
-            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
-                return Err(bad_result(
-                    "Importer paths cannot traverse a symlink or file.",
-                ));
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                match fs::create_dir(&current) {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                        let metadata = fs::symlink_metadata(&current).map_err(|error| {
-                            bad_result(format!("Could not inspect import folder: {error}"))
-                        })?;
-                        if metadata.file_type().is_symlink() || !metadata.is_dir() {
-                            return Err(bad_result(
-                                "Importer paths cannot traverse a symlink or file.",
-                            ));
-                        }
-                    }
-                    Err(error) => {
-                        return Err(bad_result(format!(
-                            "Could not create an import folder: {error}"
-                        )));
-                    }
-                }
-            }
-            Err(error) => {
-                return Err(bad_result(format!(
-                    "Could not inspect import path: {error}"
-                )));
-            }
-        }
-        if !fs::canonicalize(&current).is_ok_and(|resolved| resolved.starts_with(root)) {
-            return Err(bad_result("Importer paths cannot leave the vault."));
-        }
-    }
-    Ok(())
-}
-
-fn import_destination_exists(root: &Path, path: &str) -> Result<bool, ExtensionDiagnostic> {
-    let path = Path::new(path);
-    let parent = path.parent().unwrap_or_else(|| Path::new(""));
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| bad_result("Importer path has no valid file name."))?;
-    directory_has_case_insensitive_name(&root.join(parent), name)
 }
 
 fn directory_has_case_insensitive_name(
@@ -1300,6 +1708,67 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn importer_apply_rolls_back_files_when_a_later_write_fails() {
+        let temp = tempdir().expect("temporary vault");
+        let plan = [
+            super::PlannedImport {
+                path: "created/first.md".into(),
+                markdown: "first note".into(),
+            },
+            super::PlannedImport {
+                path: "second.md".into(),
+                markdown: "second note".into(),
+            },
+        ];
+        let mut writes = 0;
+
+        let result =
+            super::apply_importer_plan_with_writer(temp.path(), &plan, true, |file, note| {
+                writes += 1;
+                if writes == 2 {
+                    std::io::Write::write_all(file, &note.markdown.as_bytes()[..3])?;
+                    return Err(std::io::Error::other("simulated disk failure"));
+                }
+                std::io::Write::write_all(file, note.markdown.as_bytes())
+            });
+
+        assert!(result.is_err());
+        assert!(!temp.path().join("created/first.md").exists());
+        assert!(!temp.path().join("created").exists());
+        assert!(!temp.path().join("second.md").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn importer_write_stays_on_open_parent_after_path_is_replaced_by_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let temp = tempdir().expect("temporary import roots");
+        let vault = temp.path().join("vault");
+        let outside = temp.path().join("outside");
+        fs::create_dir_all(vault.join("folder")).expect("create import parent");
+        fs::create_dir_all(&outside).expect("create outside folder");
+
+        let canonical_vault = fs::canonicalize(&vault).expect("canonicalize vault");
+        let root = super::open_import_root(&canonical_vault).expect("open vault directory");
+        let mut created_directories = Vec::new();
+        let parent = super::create_import_parent(&root, "folder/item.md", &mut created_directories)
+            .expect("open checked import parent");
+        fs::rename(vault.join("folder"), vault.join("moved")).expect("move checked parent");
+        symlink(&outside, vault.join("folder")).expect("replace path with symlink");
+
+        let mut file = super::create_import_file(&parent, "item.md")
+            .expect("create relative to opened parent");
+        std::io::Write::write_all(&mut file, b"inside vault").expect("write imported note");
+
+        assert_eq!(
+            fs::read(vault.join("moved/item.md")).unwrap(),
+            b"inside vault"
+        );
+        assert!(!outside.join("item.md").exists());
     }
 
     #[cfg(unix)]
