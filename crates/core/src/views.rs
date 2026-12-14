@@ -102,6 +102,13 @@ pub struct SavedViewConnect {
     pub prompt_predicates: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SavedViewConnectFailureSide {
+    Domain,
+    Range,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct SavedViewSpec {
     pub id: String,
@@ -268,11 +275,15 @@ pub enum SavedViewWriteBack {
         /// Catalog heads returned with `confirmation_required` for app storage.
         #[serde(default)]
         replace_app_revision: Option<Vec<String>>,
+        /// The domain or range failures the caller saw and confirmed (D144).
+        #[serde(default)]
+        #[ts(optional)]
+        confirmed_domain_range: Option<Vec<SavedViewConnectFailureSide>>,
     },
 }
 
-/// A view writeback result. Cardinality-one connections ask for confirmation in a
-/// separate round trip, so the core never holds a pending prompt (D63).
+/// A view writeback result. Domain/range failures (D144) and cardinality-one connections
+/// (D63) ask for confirmation in separate round trips, so the core holds no pending prompt.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum SavedViewWriteBackOutcome {
@@ -287,6 +298,9 @@ pub enum SavedViewWriteBackOutcome {
         #[ts(type = "unknown")]
         existing: Value,
         app_revision: Option<Vec<String>>,
+    },
+    DomainRangeConfirmationRequired {
+        failed_sides: Vec<SavedViewConnectFailureSide>,
     },
 }
 
