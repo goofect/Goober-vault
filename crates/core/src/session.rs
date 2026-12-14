@@ -5848,6 +5848,7 @@ impl VaultSession {
 
     /// Undo or redo of app-only values on an open note (D22): all keys are head-checked
     /// before anything is written; keys that had no value are retired.
+    /// D147 records that absence with `remove`, so inherited values resume.
     pub fn restore_app_properties(
         &self,
         entity: &str,
