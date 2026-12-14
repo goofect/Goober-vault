@@ -4669,7 +4669,7 @@ mod tests {
     }
 
     #[test]
-    fn d151_resolving_app_property_preserves_absence_and_explicit_null() {
+    fn resolving_app_property_preserves_absence_and_explicit_null() {
         let dir = tempfile::tempdir().unwrap();
         let catalog = open(&dir);
         for (key, resolution, expected_present, expected_value) in [

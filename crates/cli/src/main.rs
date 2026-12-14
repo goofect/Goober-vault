@@ -377,6 +377,21 @@ fn report_save_outcome(outcome: SaveOutcome, expected_revision: &str) -> Result<
     Ok(())
 }
 
+fn open_patch_session<T>(
+    note: &str,
+    mut check_draft: impl FnMut() -> Result<bool, String>,
+    open_session: impl FnOnce() -> Result<T, String>,
+) -> Result<T, CliError> {
+    if check_draft().map_err(CliError::Failure)? {
+        return Err(format!("note_has_unsaved_draft: {note} has an unsaved draft").into());
+    }
+    let session = open_session().map_err(CliError::Failure)?;
+    if check_draft().map_err(CliError::Failure)? {
+        return Err(format!("note_has_unsaved_draft: {note} has an unsaved draft").into());
+    }
+    Ok(session)
+}
+
 fn patch_note(options: PatchOptions) -> Result<(), CliError> {
     let PatchOptions {
         vault,
@@ -413,13 +428,14 @@ fn patch_note(options: PatchOptions) -> Result<(), CliError> {
     } else {
         PropertyTarget::Block(scope)
     };
-    if notes_core::session::note_has_unsaved_draft(&vault, &data_dir, &note)
-        .map_err(|error| error.to_string())?
-    {
-        return Err(format!("note_has_unsaved_draft: {note} has an unsaved draft").into());
-    }
-    let session =
-        VaultSession::open(&vault, &data_dir, |_| {}).map_err(|error| error.to_string())?;
+    let session = open_patch_session(
+        &note,
+        || {
+            notes_core::session::note_has_unsaved_draft(&vault, &data_dir, &note)
+                .map_err(|error| error.to_string())
+        },
+        || VaultSession::open(&vault, &data_dir, |_| {}).map_err(|error| error.to_string()),
+    )?;
     if toggle_task {
         return report_save_outcome(
             session
@@ -1219,6 +1235,27 @@ mod tests {
     impl Drop for TestDirectory {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn patch_session_checks_for_a_draft_after_opening_the_session() {
+        let draft_exists = std::cell::Cell::new(false);
+        let result = open_patch_session(
+            "Alpha.md",
+            || Ok(draft_exists.get()),
+            || {
+                draft_exists.set(true);
+                Ok(())
+            },
+        );
+
+        match result {
+            Err(CliError::Failure(message)) => {
+                assert!(message.contains("note_has_unsaved_draft"));
+                assert!(message.contains("Alpha.md"));
+            }
+            _ => panic!("a draft created while opening the session must block the patch"),
         }
     }
 
