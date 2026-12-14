@@ -783,6 +783,23 @@ fn validate_note_rename(properties: &[ExtractedProperty], from: &str, to: &str) 
     Ok(())
 }
 
+fn split_slot_value(value: &str, delimiter: &str) -> Value {
+    Value::Array(
+        value
+            .split(delimiter)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(|value| {
+                Value::String(if value.starts_with("[[") && value.ends_with("]]") {
+                    value.to_string()
+                } else {
+                    format!("[[{value}]]")
+                })
+            })
+            .collect(),
+    )
+}
+
 fn apply_note_step(
     registry: &SchemaRegistry,
     path: &str,
@@ -871,8 +888,20 @@ fn apply_note_step(
             )? {
                 return Ok(source.to_string());
             }
-            let _ = &split.delimiter;
-            return Ok(source.to_string());
+            for property in &metadata.properties {
+                if !property.key.eq_ignore_ascii_case(&split.field) || property.conflicted {
+                    continue;
+                }
+                let (Some(value), Some(span)) =
+                    (property.value.as_str(), property.value_span.as_ref())
+                else {
+                    continue;
+                };
+                value_edits.push((
+                    span.start as usize..span.end as usize,
+                    split_slot_value(value, &split.delimiter).to_string(),
+                ));
+            }
         }
         MigrationStep::ChangeStorage(_) => return Ok(source.to_string()),
     }
@@ -1296,6 +1325,11 @@ fn app_step_plan(
             None,
             step.remap_value.schema.as_deref(),
         ),
+        MigrationStep::SplitSlot(step) => (
+            step.split_slot.field.as_str(),
+            None,
+            step.split_slot.schema.as_deref(),
+        ),
         _ => return Ok((Vec::new(), Vec::new(), Vec::new())),
     };
     if !schema_matches(schema) {
@@ -1404,6 +1438,31 @@ fn app_step_plan(
                 "set",
                 Some(replacement.clone()),
             ));
+        } else if let MigrationStep::SplitSlot(split) = step
+            && let Some(value) = property.value.as_str()
+        {
+            let replacement = split_slot_value(value, &split.split_slot.delimiter);
+            if replacement != property.value {
+                actions.push(JournalCatalogAction {
+                    path: path.to_string(),
+                    target: scope.target.clone(),
+                    fingerprint: scope.fingerprint.clone(),
+                    entity: Some(entity.clone()),
+                    key: property.key.clone(),
+                    value: Some(replacement.clone()),
+                    expected_heads: state.heads.clone(),
+                    dependencies: Vec::new(),
+                    phase: CatalogPhase::AfterNotes,
+                    requires_file: false,
+                });
+                changes.push(migration_catalog_change(
+                    path,
+                    scope,
+                    &property.key,
+                    "set",
+                    Some(replacement),
+                ));
+            }
         }
     }
     Ok((actions, changes, skipped))
@@ -1637,26 +1696,27 @@ fn build_journal(
                         catalog_changes.extend(planned.changes);
                         skipped.extend(planned.skipped);
                     }
-                    MigrationStep::SplitSlot(step) => {
-                        let analysis = analyze(&after);
-                        let mut properties =
-                            extract_properties(&after, &analysis, &block_ids).properties;
-                        properties.extend_from_slice(&catalog_metadata);
-                        if matches_schema(
+                    MigrationStep::SplitSlot(_) => {
+                        let (actions, changes, app_skipped) = app_step_plan(
+                            &schemas,
+                            catalog,
+                            &entry.path,
+                            &after,
+                            &block_ids,
+                            &catalog_values,
+                            step,
+                        )?;
+                        catalog_actions.extend(actions);
+                        catalog_changes.extend(changes);
+                        skipped.extend(app_skipped);
+                        after = apply_note_step(
                             &schemas,
                             &entry.path,
                             &after,
                             &block_ids,
-                            step.split_slot.schema.as_deref(),
                             &catalog_metadata,
-                        )? && properties.iter().any(|property| {
-                            property.key.eq_ignore_ascii_case(&step.split_slot.field)
-                        }) {
-                            skipped.push(MigrationSkip {
-                                path: entry.path.clone(),
-                                reason: "split_slot_conversion_undefined".into(),
-                            });
-                        }
+                            step,
+                        )?;
                     }
                     _ => {
                         let (actions, changes, app_skipped) = app_step_plan(

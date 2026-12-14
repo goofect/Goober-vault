@@ -631,19 +631,19 @@ fn remap_value_updates_an_app_stored_value_and_schema() {
 }
 
 #[test]
-fn split_slot_reports_its_undefined_link_conversion_without_mutating_data() {
+fn split_slot_plans_and_applies_delimited_text_as_typed_links() {
     let temp = TestDirectory::new();
     let vault = temp.path().join("vault");
     let app_data = temp.path().join("app-data");
     let source = "---\nlinks: Alpha; Beta\n---\nA neutral entry.\n";
-    let schema = br#"{"$id":"entry","x-notes":{"match":[{"folder":"**"}]},"properties":{"links":{"type":"string"}}}"#;
+    let schema = br#"{"$id":"entry","x-notes":{"match":[{"folder":"**"}]},"properties":{"links":{"type":"array","items":{"type":"string","x-notes":{"kind":"link"}}}}}"#;
     fs::create_dir_all(vault.join(".notes-app/migrations")).unwrap();
     fs::create_dir_all(vault.join(".notes-app/schemas")).unwrap();
     fs::write(vault.join("Alpha.md"), source).unwrap();
     fs::write(vault.join(".notes-app/schemas/entry.schema.json"), schema).unwrap();
     fs::write(
         vault.join(".notes-app/migrations/split-links.json"),
-        br#"{"id":"split-links","steps":[{"split_slot":{"field":"links","delimiter":";"}}]}"#,
+        br#"{"id":"split-links","steps":[{"split_slot":{"field":"links","delimiter":";","schema":"entry"}}]}"#,
     )
     .unwrap();
     let args = vec![
@@ -662,15 +662,105 @@ fn split_slot_reports_its_undefined_link_conversion_without_mutating_data() {
         String::from_utf8_lossy(&plan.stderr)
     );
     let report = json(&plan);
+    assert_eq!(report["status"], "planned");
+    assert!(report["skipped"].as_array().unwrap().is_empty());
+    assert_eq!(report["files"].as_array().unwrap().len(), 1);
+    assert_eq!(report["files"][0]["path"], "Alpha.md");
     assert_eq!(
-        report["skipped"][0]["reason"],
-        "split_slot_conversion_undefined"
+        report["files"][0]["patches"][0]["replacement"],
+        r#"["[[Alpha]]","[[Beta]]"]"#
     );
-    assert!(report["files"].as_array().unwrap().is_empty());
     assert_eq!(fs::read(vault.join("Alpha.md")).unwrap(), source.as_bytes());
     assert_eq!(
         fs::read(vault.join(".notes-app/schemas/entry.schema.json")).unwrap(),
         schema
+    );
+
+    let mut apply_args = args;
+    apply_args.push(arg("--apply"));
+    let applied = invoke(&apply_args);
+    assert_eq!(
+        applied.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&applied.stdout),
+        String::from_utf8_lossy(&applied.stderr)
+    );
+    let applied_report = json(&applied);
+    assert_eq!(applied_report["status"], "applied");
+    assert!(applied_report["skipped"].as_array().unwrap().is_empty());
+    assert_eq!(
+        fs::read(vault.join("Alpha.md")).unwrap(),
+        b"---\nlinks: [\"[[Alpha]]\",\"[[Beta]]\"]\n---\nA neutral entry.\n"
+    );
+}
+
+#[test]
+fn split_slot_converts_app_stored_text_to_typed_links() {
+    let temp = TestDirectory::new();
+    let vault = temp.path().join("vault");
+    let app_data = temp.path().join("app-data");
+    fs::create_dir_all(vault.join(".notes-app/migrations")).unwrap();
+    fs::create_dir_all(vault.join(".notes-app/schemas")).unwrap();
+    fs::write(vault.join("Alpha.md"), "A neutral entry.\n").unwrap();
+    fs::write(
+        vault.join(".notes-app/schemas/entry.schema.json"),
+        br#"{"$id":"entry","x-notes":{"match":[{"folder":"**"}]},"properties":{"links":{"type":"array","items":{"type":"string","x-notes":{"kind":"link"}},"x-notes":{"storage":"app"}}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        vault.join(".notes-app/migrations/split-links.json"),
+        br#"{"id":"split-links","steps":[{"split_slot":{"field":"links","delimiter":";","schema":"entry"}}]}"#,
+    )
+    .unwrap();
+    fs::create_dir_all(&app_data).unwrap();
+    let catalog = Catalog::open(&vault, &app_data.join("seed-device.json")).unwrap();
+    let note_id = catalog.ensure_note_identity("Alpha.md").unwrap();
+    catalog
+        .set_app_property(&note_id, "links", serde_json::json!("Alpha; Beta"), &[])
+        .unwrap();
+    let args = vec![
+        arg("migrate"),
+        vault.as_os_str().to_owned(),
+        arg("split-links"),
+        arg("--data-dir"),
+        app_data.as_os_str().to_owned(),
+    ];
+
+    let plan = invoke(&args);
+    assert_eq!(
+        plan.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&plan.stderr)
+    );
+    let report = json(&plan);
+    assert_eq!(report["status"], "planned");
+    assert!(report["skipped"].as_array().unwrap().is_empty());
+    assert_eq!(
+        report["catalog_changes"][0]["value"],
+        serde_json::json!(["[[Alpha]]", "[[Beta]]"])
+    );
+    assert_eq!(
+        fs::read(vault.join("Alpha.md")).unwrap(),
+        b"A neutral entry.\n"
+    );
+
+    let mut apply_args = args;
+    apply_args.push(arg("--apply"));
+    let applied = invoke(&apply_args);
+    assert_eq!(
+        applied.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&applied.stdout),
+        String::from_utf8_lossy(&applied.stderr)
+    );
+    assert_eq!(json(&applied)["status"], "applied");
+    let catalog = Catalog::open_read_only(&vault).unwrap();
+    assert_eq!(
+        catalog.app_property(&note_id, "links").value,
+        Some(serde_json::json!(["[[Alpha]]", "[[Beta]]"]))
     );
 }
 
