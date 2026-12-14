@@ -1,17 +1,33 @@
 .constructor-picker-label { margin: calc(2 * var(--space)) 0 var(--space); color: var(--text-secondary); }
 
+.constructor-picker-title {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--field-height);
+  padding: 0 calc(2 * var(--space));
+  border: var(--border-width) solid var(--border-subtle);
+  border-radius: var(--radius-small);
+  background: var(--surface-base);
+  color: var(--text-primary);
+}
+
+.constructor-picker-title:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: calc(var(--space) / 2);
+}
+
 .constructor-picker-options {
   position: relative;
   max-height: min(50vh, calc(8 * var(--row-height)));
   overflow: auto;
-  border: 1px solid var(--border-subtle);
+  border: var(--border-width) solid var(--border-subtle);
   border-radius: var(--radius-small);
   background: var(--surface-base);
 }
 
 .constructor-picker-options:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline: var(--focus-ring);
+  outline-offset: calc(var(--space) / 2);
 }
 
 .constructor-picker-option {
@@ -37,8 +53,8 @@
 
 .constructor-picker-option[aria-selected="true"] { background: var(--selection); font-weight: 600; }
 .constructor-picker-option[data-active="true"] {
-  outline: 1px solid var(--accent);
-  outline-offset: -1px;
+  outline: var(--border-width) solid var(--accent);
+  outline-offset: calc(-1 * var(--border-width));
 }
 .constructor-picker-canvas { position: relative; width: 100%; }
 
@@ -54,7 +70,7 @@
 .constructor-picker-actions button {
   min-height: var(--field-height);
   padding: 0 calc(3 * var(--space));
-  border: 1px solid var(--border-subtle);
+  border: var(--border-width) solid var(--border-subtle);
   border-radius: var(--radius-small);
   background: var(--surface-base);
   color: var(--text-primary);
@@ -62,8 +78,8 @@
 }
 
 .constructor-picker-actions button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline: var(--focus-ring);
+  outline-offset: calc(var(--space) / 2);
 }
 
 .constructor-picker-actions button:disabled {

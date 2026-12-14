@@ -363,6 +363,14 @@ export const host = {
     "constructor_selection",
     { schemaHints },
   ),
+  constructorSchemaHints: (sourcePath: string, editorPosition: number) => read<string[]>(
+    "constructor_schema_hints",
+    { sourcePath, editorPosition },
+  ),
+  constructorCreate: (schemaId: string, title: string) => invoke<string>(
+    "constructor_create",
+    { schemaId, title },
+  ),
   schemaAdoptActive: (
     schemaId: string,
     expectedActiveHash: string | null,

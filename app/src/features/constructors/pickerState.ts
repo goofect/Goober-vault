@@ -3,16 +3,28 @@ import { createSignal } from "solid-js";
 
 interface OpenConstructorPickerOptions {
   schemaHints?: string[];
-  onChoose?: (schemaId: string) => void;
+  schemaId?: string;
+  title?: string;
+  onCreate?: (schemaId: string, title: string) => Promise<void> | void;
+  onCreatePlainNote?: () => Promise<void> | void;
 }
 
 interface PickerRequest {
   schemaHints: string[];
-  onChoose?: (schemaId: string) => void;
+  schemaId?: string;
+  title: string;
+  onCreate?: (schemaId: string, title: string) => Promise<void> | void;
+  onCreatePlainNote?: () => Promise<void> | void;
 }
 
 export const [request, setRequest] = createSignal<PickerRequest | null>(null);
 
 export function openConstructorPicker(options: OpenConstructorPickerOptions = {}) {
-  setRequest({ schemaHints: [...(options.schemaHints ?? [])], onChoose: options.onChoose });
+  setRequest({
+    schemaHints: [...(options.schemaHints ?? [])],
+    schemaId: options.schemaId,
+    title: options.title ?? "",
+    onCreate: options.onCreate,
+    onCreatePlainNote: options.onCreatePlainNote,
+  });
 }

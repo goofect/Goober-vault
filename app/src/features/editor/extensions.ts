@@ -5,6 +5,7 @@ import { codeFolding, foldKeymap, syntaxHighlighting, syntaxTree } from "@codemi
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
 import { Annotation, Compartment, EditorState, Transaction, type EditorSelection, type Extension } from "@codemirror/state";
 import { drawSelection, EditorView, highlightSpecialChars, keymap } from "@codemirror/view";
+import type { SyntaxNode } from "@lezer/common";
 import { tagHighlighter, tags as t } from "@lezer/highlight";
 import { blockPreview } from "./blocks";
 import { suggestions, type Suggestions } from "./completion";
@@ -50,7 +51,8 @@ export interface EditorHooks {
   onBlur(): void;
   /** A `[[wikilink]]` target (with any `#heading` or `#^block`) or a Markdown link's
    *  destination, as written. */
-  onFollowLink(target: string): void;
+  onFollowLink(target: string, position?: number): void;
+  onInstantiate?(schemaId: string, created: () => void): void;
   /** A `#tag` was clicked (with the `#`). */
   onTag?(tag: string): void;
   /** Content for a `![[note]]` embed. */
@@ -206,7 +208,28 @@ function followAt(view: EditorView, pos: number, hooks: EditorHooks, always: boo
   const link = linkSpanAt(line.text, pos - line.from);
   if (!link) return false;
   if (!always && touches(revealingSelection(view.state), line.from + link.from, line.from + link.to)) return false;
-  hooks.onFollowLink(link.target);
+  hooks.onFollowLink(link.target, line.from + link.targetFrom);
+  return true;
+}
+
+function instantiateAt(view: EditorView, hooks: EditorHooks): boolean {
+  if (!hooks.onInstantiate || view.state.readOnly || !view.state.selection.main.empty) return false;
+  const selection = view.state.selection.main;
+  const line = view.state.doc.lineAt(selection.head);
+  if (selection.head !== line.to) return false;
+  const command = /^\/instantiate\s+(.+?)\s*$/u.exec(line.text);
+  const schemaId = command?.[1]?.trim();
+  if (!schemaId) return false;
+  for (let node: SyntaxNode | null = syntaxTree(view.state).resolveInner(line.from, 1); node; node = node.parent) {
+    if (node.name === "FencedCode" || node.name === "CodeBlock") return false;
+  }
+  const original = line.text;
+  const { from, to, number } = line;
+  hooks.onInstantiate(schemaId, () => {
+    if (view.state.sliceDoc(from, to) !== original) return;
+    const removeTo = number < view.state.doc.lines ? Math.min(view.state.doc.length, to + 1) : to;
+    view.dispatch({ changes: { from, to: removeTo, insert: "" }, selection: { anchor: from } });
+  });
   return true;
 }
 
@@ -249,7 +272,7 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
     markdown({ base: markdownLanguage, extensions: obsidianMarkdown }),
     syntaxHighlighting(markdownClasses),
     previewHooks.of({
-      followLink: (t) => hooks.onFollowLink(t),
+      followLink: (t, position) => hooks.onFollowLink(t, position),
       openTag: (t) => hooks.onTag?.(t),
       embed: hooks.embed,
       ancestorPaths: hooks.ancestorPaths,
@@ -267,6 +290,7 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
     search({ top: true }),
     highlightSelectionMatches(),
     keymap.of([
+      { key: "Enter", run: (view) => instantiateAt(view, hooks) },
       { key: "Mod-s", preventDefault: true, run: () => (hooks.onSave(), true) },
       { key: "Mod-z", run: () => hooks.undo() },
       { key: "Mod-Shift-z", run: () => hooks.redo() },
