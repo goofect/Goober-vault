@@ -66,6 +66,12 @@ fn successful_json(args: &[OsString]) -> (Output, serde_json::Value) {
             output.stdout
         )
     });
+    let mut stable_bytes = serde_json::to_vec(&value).unwrap();
+    stable_bytes.push(b'\n');
+    assert_eq!(
+        output.stdout, stable_bytes,
+        "JSON was not compact and stable"
+    );
     (output, value)
 }
 
@@ -298,4 +304,5 @@ fn json_errors_keep_the_documented_exit_codes() {
     let doctor: serde_json::Value = serde_json::from_slice(&doctor.stdout).unwrap();
     assert!(!doctor["ok"].as_bool().unwrap());
     assert_eq!(doctor["storage"][0]["location"], "inside_vault");
+    assert_eq!(doctor["exit_code"], 1);
 }

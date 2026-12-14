@@ -1440,7 +1440,14 @@ fn exit_for_error(error: CliError, json: bool) -> ExitCode {
     };
     if json {
         let value = match output {
-            Some(output) => output,
+            Some(serde_json::Value::Object(mut output)) => {
+                output.insert("exit_code".into(), exit_code.into());
+                serde_json::Value::Object(output)
+            }
+            Some(output) => serde_json::json!({
+                "output": output,
+                "exit_code": exit_code,
+            }),
             None => serde_json::json!({
                 "error": message,
                 "exit_code": exit_code,
