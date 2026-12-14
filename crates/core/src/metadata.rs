@@ -623,7 +623,11 @@ pub fn extract_properties(source: &str, analysis: &Analysis, block_ids: &[String
         if let Some(current) = block.filter(|b| b.kind == "paragraph")
             && source
                 .get(current.byte_start as usize..current.byte_end as usize)
-                .is_some_and(|s| s.lines().all(|l| split_key_value(l, "::").is_some()))
+                .is_some_and(|s| {
+                    s.split(['\r', '\n'])
+                        .filter(|l| !l.is_empty())
+                        .all(|l| split_key_value(l, "::").is_some())
+                })
             && let Some(heading) = analysis
                 .blocks
                 .iter()
@@ -6070,6 +6074,19 @@ mod tests {
                 .any(|diagnostic| diagnostic.code == "property_range");
             assert_eq!(has_range_diagnostic, invalid, "value {value}");
         }
+    }
+
+    #[test]
+    fn lone_cr_files_yield_the_same_properties_as_lf_files() {
+        let lf = "---\nalpha: 1\n---\n# Topic\n\nbeta:: 2\ngamma:: 3\n\n## Entry\n\ndelta:: 4\nplain words\n";
+        let read = |source: String| {
+            extract_properties(&source, &analyze(&source), &[])
+                .properties
+                .into_iter()
+                .map(|p| (p.key, p.value, p.block_ordinal))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(read(lf.replace('\n', "\r")), read(lf.to_string()));
     }
 
     #[test]
