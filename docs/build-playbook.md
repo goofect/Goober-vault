@@ -458,6 +458,12 @@ when:* every criterion has a result in at least one target webview and none is
 Do not work around it by styling CodeMirror's built-in classes. *Do not:*
 start Stage 3 UI work or style an editor panel before this is done.
 
+### W3. Visual rules (roadmap W3)
+
+The roadmap's W3 build order is the slice list. Add this one with step 3, the emitter.
+
+**W3.1 Style tag (D155).** *Read:* W3 "Spec" and "Evaluation and precedence", D155. *Build:* the `style_tag` token takes a name or an array of names matching `^[a-z][a-z0-9-]{0,31}$`. Tags accumulate across matching rules (the other tokens override), duplicates drop, order is match order, and an item keeps at most 8. A bad name or a ninth tag is ignored with a warning on the rule file (file and line), and the rest of the rule still applies. The renderer writes `data-style="a b"` on the item's root element and writes nothing when there are no tags. *Done when:* tests cover accumulation, the pattern, the cap, and the absent attribute.
+
 ### W2b. Window materials (roadmap W2)
 
 **W2b.1 Window material token (D154).** *Read:* W2b "Native shell", D113,
