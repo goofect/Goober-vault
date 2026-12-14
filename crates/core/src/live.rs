@@ -6,6 +6,8 @@
 //! editor coordinates, tagged with the session revision so the UI can drop stale ones.
 //! The SQLite index is never touched: it stays derived from saved files.
 
+use std::collections::HashMap;
+
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -58,6 +60,7 @@ pub enum LiveError {
 pub struct LiveDoc {
     map: SourceOffsetMap,
     revision: u32,
+    block_identity_ranges: HashMap<String, (u32, u32)>,
 }
 
 impl LiveDoc {
@@ -66,6 +69,7 @@ impl LiveDoc {
         Ok(Self {
             map: SourceOffsetMap::new(source.as_bytes())?,
             revision,
+            block_identity_ranges: HashMap::new(),
         })
     }
 
@@ -76,6 +80,14 @@ impl LiveDoc {
     /// The exact source, line endings and BOM as in the file.
     pub fn source(&self) -> &str {
         self.map.source_text()
+    }
+
+    pub(crate) fn block_identity_range(&self, identity: &str) -> Option<(u32, u32)> {
+        self.block_identity_ranges.get(identity).copied()
+    }
+
+    pub(crate) fn bind_block_identity(&mut self, identity: String, from: u32, to: u32) {
+        self.block_identity_ranges.insert(identity, (from, to));
     }
 
     /// Applies the editor's coalesced batches, in order, and moves to `revision`. Each
@@ -90,11 +102,17 @@ impl LiveDoc {
             });
         }
         let mut map = self.map.clone();
+        let mut block_identity_ranges = self.block_identity_ranges.clone();
         for batch in batches.iter().filter(|batch| !batch.is_empty()) {
             let next = map.apply_editor_edits(batch)?;
+            for (from, to) in block_identity_ranges.values_mut() {
+                *from = map_editor_position(*from, batch, false);
+                *to = map_editor_position(*to, batch, true);
+            }
             map = SourceOffsetMap::new(next.as_bytes())?;
         }
         self.map = map;
+        self.block_identity_ranges = block_identity_ranges;
         self.revision = revision;
         Ok(())
     }
@@ -178,6 +196,25 @@ impl LiveDoc {
             }
         }
     }
+}
+
+fn map_editor_position(position: u32, edits: &[SourceEdit], associate_after: bool) -> u32 {
+    let position = i64::from(position);
+    let mut delta = 0i64;
+    for edit in edits {
+        let from = i64::from(edit.from);
+        let to = i64::from(edit.to);
+        if position < from {
+            break;
+        }
+        let inserted = edit.insert.encode_utf16().count() as i64;
+        if position > to {
+            delta += inserted - (to - from);
+            continue;
+        }
+        return (from + delta + if associate_after { inserted } else { 0 }) as u32;
+    }
+    (position + delta) as u32
 }
 
 /// An ATX heading's `#` count, or a setext heading's underline (`=` is 1, `-` is 2).

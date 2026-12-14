@@ -750,6 +750,27 @@ async fn live_edit(
 }
 
 #[tauri::command]
+async fn block_identity_path(
+    block_id: String,
+    state: State<'_, AppState>,
+) -> HostResult<Option<String>> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.block_identity_path(&block_id)).await??)
+}
+
+/// Resolves an unanchored block mirror against the source held by its live session.
+#[tauri::command]
+async fn live_block_ordinal(
+    key: String,
+    path: String,
+    block_id: String,
+    state: State<'_, AppState>,
+) -> HostResult<(u32, Option<u32>)> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.live_block_ordinal(&key, &path, &block_id)).await??)
+}
+
+#[tauri::command]
 fn live_close(key: String, state: State<'_, AppState>) -> HostResult<()> {
     state.session()?.live_close(&key);
     Ok(())
@@ -2079,11 +2100,13 @@ pub fn run(started: Instant) {
             note_identity_id,
             note_schema_ids,
             note_identity_path,
+            block_identity_path,
             note_identity_relink,
             note_render,
             note_read,
             live_open,
             live_edit,
+            live_block_ordinal,
             live_close,
             view_block_run,
             view_block_save,

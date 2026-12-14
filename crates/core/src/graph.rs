@@ -4,17 +4,23 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use ts_rs::TS;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct CanvasPosition {
+    #[ts(type = "number")]
     pub x: i64,
+    #[ts(type = "number")]
     pub y: i64,
+    #[ts(type = "number")]
     pub width: i64,
+    #[ts(type = "number")]
     pub height: i64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
+#[ts(rename_all = "lowercase")]
 pub enum CanvasNodeKind {
     Text,
     File,
@@ -22,63 +28,87 @@ pub enum CanvasNodeKind {
     Group,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct CanvasNode {
     pub id: String,
     #[serde(rename = "type")]
+    #[ts(rename = "type")]
     pub kind: CanvasNodeKind,
+    #[ts(type = "number")]
     pub x: i64,
+    #[ts(type = "number")]
     pub y: i64,
+    #[ts(type = "number")]
     pub width: i64,
+    #[ts(type = "number")]
     pub height: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub color: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub file: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub subpath: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub background: Option<String>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         rename = "backgroundStyle"
     )]
+    #[ts(optional, rename = "backgroundStyle")]
     pub background_style: Option<String>,
     /// The catalog identity for a file card that resolves to a note or block.
     /// JSON Canvas itself carries a path, so this stays in the saved view only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub canonical_id: Option<String>,
     #[serde(flatten)]
+    #[ts(skip)]
     pub extra: BTreeMap<String, Value>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct CanvasEdge {
     pub id: String,
     #[serde(rename = "fromNode")]
+    #[ts(rename = "fromNode")]
     pub from_node: String,
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "fromSide")]
+    #[ts(optional, rename = "fromSide")]
     pub from_side: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "fromEnd")]
+    #[ts(optional, rename = "fromEnd")]
     pub from_end: Option<String>,
     #[serde(rename = "toNode")]
+    #[ts(rename = "toNode")]
     pub to_node: String,
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "toSide")]
+    #[ts(optional, rename = "toSide")]
     pub to_side: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "toEnd")]
+    #[ts(optional, rename = "toEnd")]
     pub to_end: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub color: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub label: Option<String>,
     #[serde(flatten)]
+    #[ts(skip)]
     pub extra: BTreeMap<String, Value>,
 }
 
@@ -89,7 +119,7 @@ pub struct CanvasFileReference {
     pub subpath: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct GraphCanvas {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub nodes: Vec<CanvasNode>,

@@ -30,6 +30,8 @@ export interface EmbedContent {
   /** 1-based line of the `#heading` or `#^block` named, if any. */
   line: number | null;
   blockId?: string | null;
+  /** Core's current block ordinal for resolving an unanchored canonical block in LiveParse. */
+  ordinal?: number | null;
   anchor?: string | null;
   headingPath?: string | null;
   ambiguous?: boolean;
@@ -423,7 +425,7 @@ class EmbedWidget extends WidgetType {
 
 /** Puts the sanitised note HTML into `body`; with a line, only that heading's section
  *  (or the block on that line). The HTML was sanitised by the Rust core (ammonia). */
-function showSection(body: HTMLElement, html: string, line: number | null, content?: EmbedContent) {
+export function showSection(body: HTMLElement, html: string, line: number | null, content?: EmbedContent) {
   const all = document.createElement("div");
   all.innerHTML = html;
   body.textContent = "";
@@ -431,7 +433,8 @@ function showSection(body: HTMLElement, html: string, line: number | null, conte
     body.append(...all.childNodes);
     return;
   }
-  if (content?.anchor) {
+  const unanchoredBlock = Boolean(content?.blockId && content.ordinal != null && !content.anchor && !content.headingPath);
+  if (content?.anchor || unanchoredBlock) {
     const sourceRange = (element: Element): { start: number; end: number } | null => {
       const match = /^(\d+):\d+-(\d+):\d+$/.exec(element.getAttribute("data-sourcepos") ?? "");
       return match ? { start: Number(match[1]), end: Number(match[2]) } : null;
@@ -446,16 +449,20 @@ function showSection(body: HTMLElement, html: string, line: number | null, conte
       return left.end - left.start - (right.end - right.start)
         || depthOf(b, all) - depthOf(a, all);
     });
-    const block = candidates[0];
+    const block = unanchoredBlock
+      ? candidates.find((element) => element.tagName === "LI") ?? candidates[0]
+      : candidates[0];
     if (!block) return;
     if (block.tagName === "LI") {
       const list = document.createElement("ul");
       list.append(block.cloneNode(true));
       body.append(list);
-    } else {
-      body.append(block.cloneNode(true));
+      return;
     }
-    return;
+    if (!/^H[1-6]$/.test(block.tagName)) {
+      body.append(block.cloneNode(true));
+      return;
+    }
   }
   const blocks = [...all.children] as HTMLElement[];
   const startOf = (el: HTMLElement) => parseInt(el.dataset.sourcepos ?? "0", 10);

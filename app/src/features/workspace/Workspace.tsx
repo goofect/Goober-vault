@@ -13,6 +13,7 @@ import { RecordPanel } from "../record/RecordPanel";
 import { ProblemsPanel } from "../problems/ProblemsPanel";
 import { ConflictsPanel } from "../conflicts/ConflictsPanel";
 import { SavedViewPanel } from "../views/SavedViewPanel";
+import { CanvasPanel } from "../canvas/CanvasPanel";
 import { GripVerticalIcon } from "../icons";
 import { panelStateHashes, projectLayoutAreas, type DockAreaProjection } from "./layoutProjection";
 import { captureLayoutWeights } from "./layoutWeights";
@@ -256,6 +257,18 @@ function panelContent(
                 return preferences ? { fields: preferences.fields, sort: preferences.sort } : null;
               }}
               onPanelPreferencesChange={(value) => writePanelPreferences(params, value)}
+            />
+          );
+        }
+        if (name === "canvas") {
+          const panel = params && typeof params === "object"
+            ? params as { view?: unknown }
+            : {};
+          return (
+            <CanvasPanel
+              viewId={typeof panel.view === "string" ? panel.view : ""}
+              vaultKey={state.vaultKey ?? ""}
+              vaultRoot={state.info?.root ?? ""}
             />
           );
         }

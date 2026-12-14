@@ -38,6 +38,10 @@ interface State {
   problemsVersion: number;
   /** Changes when a note path may have changed, so entity-ID references can resolve again. */
   noteIdentityVersion: number;
+  /** The latest rename event, for views that need to preserve canonical identity across its paths. */
+  lastFileRename: { from: string; to: string; inApp: boolean } | null;
+  /** Changes for individual paths whose file or identity resolution was updated. */
+  filePathVersion: Record<string, number>;
   /** Current declared layout files, refreshed after watcher events. */
   layoutRegistry: LayoutRegistry | null;
   /** Key bindings declared by the vault, overlaid on the code fallback. */
@@ -71,6 +75,8 @@ export const [state, setState] = createStore<State>({
   indexVersion: 0,
   problemsVersion: 0,
   noteIdentityVersion: 0,
+  lastFileRename: null,
+  filePathVersion: {},
   layoutRegistry: null,
   keymapFile: null,
   activeLayoutId: null,
@@ -271,7 +277,11 @@ export async function handleVaultEvent(event: VaultEvent) {
     return;
   }
   if (event.type === "opened") {
-    setState("info", event.info);
+    batch(() => {
+      setState("info", event.info);
+      setState("filePathVersion", {});
+      setState("lastFileRename", null);
+    });
     if (event.index_rebuilt) setState("notice", `Rebuilt the search index: ${event.index_rebuilt}`);
     await refreshVaultSnapshot();
     return;
@@ -298,16 +308,26 @@ export async function handleVaultEvent(event: VaultEvent) {
     await refreshKeymap();
     return;
   }
+  if (event.type === "file_changed" || event.type === "note_saved") {
+    setState("filePathVersion", event.path, (version = 0) => version + 1);
+    return;
+  }
   // Tree state is keyed by path: follow renames so the cursor and open folders stay.
   if (event.type === "file_renamed") {
     batch(() => {
       if (state.cursor === event.from) setState("cursor", event.to);
       if (state.expanded[event.from]) setState("expanded", event.to, true);
+      setState("filePathVersion", event.from, (version = 0) => version + 1);
+      setState("filePathVersion", event.to, (version = 0) => version + 1);
       setState("noteIdentityVersion", (version) => version + 1);
+      setState("lastFileRename", { from: event.from, to: event.to, inApp: event.in_app });
     });
   }
   // Folders and attachments change the tree without changing the index.
   if (event.type === "file_created" || event.type === "file_removed" || event.type === "file_renamed") {
+    if (event.type !== "file_renamed") {
+      setState("filePathVersion", event.path, (version = 0) => version + 1);
+    }
     clearTimeout(treeTimer);
     treeTimer = setTimeout(() => void refreshVaultSnapshot(), 30);
     return;

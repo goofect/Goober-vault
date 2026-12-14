@@ -116,6 +116,7 @@ export const host = {
   noteIdentityId: (path: string) => read<string | null>("note_identity_id", { path }),
   noteSchemaIds: (path: string) => read<string[]>("note_schema_ids", { path }),
   noteIdentityPath: (noteId: string) => read<string | null>("note_identity_path", { noteId }),
+  blockIdentityPath: (blockId: string) => read<string | null>("block_identity_path", { blockId }),
   noteIdentityRelink: (fromPath: string, toPath: string) =>
     invoke<string>("note_identity_relink", { fromPath, toPath }),
   noteRender: (path: string) => read<Rendered>("note_render", { path }),
@@ -136,6 +137,9 @@ export const host = {
   /** Feeds coalesced edit batches; answers the reparsed blocks tagged with `revision`. */
   liveEdit: (key: string, revision: number, batches: SourceEdit[][]) =>
     read<LiveParse>("live_edit", { key, revision, batches }),
+  /** Resolves a canonical block against the exact text in its live session. */
+  liveBlockOrdinal: (key: string, path: string, blockId: string) =>
+    read<[number, number | null]>("live_block_ordinal", { key, path, blockId }),
   liveClose: (key: string) => invoke<void>("live_close", { key }),
   /** Runs a fenced `view` block by its core-parsed ordinal and live revision. */
   viewBlockRun: (request: ViewBlockRunInput) => read<ViewBlockResult>(

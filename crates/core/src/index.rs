@@ -123,9 +123,12 @@ pub struct NoteBlocks {
 
 /// Current identity and location hints for a requested embed slice. The editor uses the
 /// authored anchor or heading path to re-resolve offsets from `LiveParse` after changes.
+/// For unanchored canonical blocks, the ordinal resolves the initial live range.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct EmbedSlice {
     pub block_id: Option<String>,
+    /// The current indexed block ordinal, used to bind unanchored IDs to a LiveParse range.
+    pub ordinal: Option<u32>,
     pub anchor: Option<String>,
     pub heading_path: Option<String>,
     pub line: Option<u32>,
