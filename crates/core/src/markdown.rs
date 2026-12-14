@@ -205,9 +205,22 @@ const STYLE_PROPERTIES: &[&str] = &[
     "cursor",
 ];
 
+/// Class names the app styles. A note may not use them: several put an element over the
+/// whole window (`position: fixed`), which `STYLE_PROPERTIES` exists to prevent.
+/// `app/src/styles/reservedClasses.test.mjs` checks the app's CSS against this list.
+const RESERVED_CLASS_PREFIXES: &[&str] = &[
+    "cm-",
+    "dv-",
+    "workspace-",
+    "editor-",
+    "context-",
+    "query-",
+    "theme-",
+];
+
 /// The one HTML sanitiser, for note HTML the editor draws and for rendered embeds. It
 /// keeps formatting, classes, `data-`/`aria-` attributes and inline `style` (filtered to
-/// `STYLE_PROPERTIES`), and removes scripts, event handlers, `javascript:` URLs, frames,
+/// `STYLE_PROPERTIES`; classes in `RESERVED_CLASS_PREFIXES` are dropped), and removes scripts, event handlers, `javascript:` URLs, frames,
 /// objects, forms and `<style>` elements (which would restyle the whole app).
 fn sanitizer() -> ammonia::Builder<'static> {
     let mut b = ammonia::Builder::default();
@@ -233,6 +246,20 @@ fn sanitizer() -> ammonia::Builder<'static> {
         .add_tag_attributes("td", ["style", "bgcolor", "width"])
         .add_tag_attributes("th", ["style", "bgcolor", "width"])
         .filter_style_properties(STYLE_PROPERTIES.iter().copied().collect())
+        .attribute_filter(|_, attribute, value| {
+            if attribute != "class" {
+                return Some(value.into());
+            }
+            let kept: Vec<&str> = value
+                .split_ascii_whitespace()
+                .filter(|class| {
+                    !RESERVED_CLASS_PREFIXES
+                        .iter()
+                        .any(|prefix| class.starts_with(prefix))
+                })
+                .collect();
+            Some(kept.join(" ").into())
+        })
         // Inputs are shown, never used: a checkbox in a task list, not a form.
         .set_tag_attribute_value("input", "disabled", "");
     b
@@ -1023,6 +1050,14 @@ mod tests {
             out.contains("<mark>") && out.contains("background-color"),
             "{out}"
         );
+    }
+
+    #[test]
+    fn sanitizer_drops_the_app_classes_from_note_html() {
+        let out = sanitize_html(
+            r#"<div class="cm-link-hover-preview&#32;mine&#9;workspace-drag-ghost">a</div><span class="context-menu">b</span>"#,
+        );
+        assert_eq!(out, r#"<div class="mine">a</div><span class="">b</span>"#);
     }
 
     #[test]
