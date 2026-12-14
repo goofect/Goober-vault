@@ -7,6 +7,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use comrak::nodes::NodeValue;
+use std::borrow::Cow;
+
 use comrak::{Arena, Node, Options, format_html, parse_document};
 use serde::Serialize;
 use serde_json::Value;
@@ -40,8 +42,25 @@ fn options() -> Options<'static> {
     o
 }
 
+/// A lone CR ends a line (D137), but comrak does not see frontmatter or our line starts
+/// across one, so it parses a copy with LF there. Same length, so byte offsets hold.
+fn lone_cr_as_lf(source: &str) -> Cow<'_, str> {
+    if !source.contains('\r') {
+        return Cow::Borrowed(source);
+    }
+    let mut parts = source.split('\r').peekable();
+    let mut out = String::with_capacity(source.len());
+    while let Some(part) = parts.next() {
+        out.push_str(part);
+        if let Some(next) = parts.peek() {
+            out.push(if next.starts_with('\n') { '\r' } else { '\n' });
+        }
+    }
+    Cow::Owned(out)
+}
+
 fn parse<'a>(arena: &'a Arena<'a>, source: &str) -> Node<'a> {
-    parse_document(arena, source, &options())
+    parse_document(arena, &lone_cr_as_lf(source), &options())
 }
 
 // ---------------------------------------------------------------- rendering
@@ -543,7 +562,11 @@ fn in_link(node: Node<'_>) -> bool {
 /// Facts for the index, from the same parse the renderer uses.
 pub fn analyze(source: &str) -> Analysis {
     let line_starts: Vec<usize> = std::iter::once(0)
-        .chain(source.match_indices('\n').map(|(i, _)| i + 1))
+        .chain(
+            lone_cr_as_lf(source)
+                .match_indices('\n')
+                .map(|(i, _)| i + 1),
+        )
         .collect();
     let arena = Arena::new();
     let root = parse(&arena, source);
@@ -827,7 +850,11 @@ pub struct LinkSpan {
 /// The links of a note with their source ranges: the same links `analyze` indexes.
 pub fn link_spans(source: &str) -> Vec<LinkSpan> {
     let line_starts: Vec<usize> = std::iter::once(0)
-        .chain(source.match_indices('\n').map(|(i, _)| i + 1))
+        .chain(
+            lone_cr_as_lf(source)
+                .match_indices('\n')
+                .map(|(i, _)| i + 1),
+        )
         .collect();
     let arena = Arena::new();
     let root = parse(&arena, source);
@@ -918,7 +945,11 @@ pub struct FencedCode {
 /// order. Indented code blocks and other info strings are skipped.
 pub fn fenced_code_blocks(source: &str, info: &str) -> Vec<FencedCode> {
     let line_starts: Vec<usize> = std::iter::once(0)
-        .chain(source.match_indices('\n').map(|(i, _)| i + 1))
+        .chain(
+            lone_cr_as_lf(source)
+                .match_indices('\n')
+                .map(|(i, _)| i + 1),
+        )
         .collect();
     let arena = Arena::new();
     parse(&arena, source)

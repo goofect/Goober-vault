@@ -38,4 +38,4 @@ The committed roadmap (D129–D152) answers all but one of the earlier questions
 
 ## Not verified
 
-No manual run of the app. Case-sensitive rename was checked on a temporary volume only. Windows and Linux paths, the no-hard-link fallback and cloud eviction are untested. The D137 line-ending rule for a lone CR was not re-checked.
+No manual run of the app. Case-sensitive rename was checked on a temporary volume only. Windows and Linux paths, the no-hard-link fallback and cloud eviction are untested.
