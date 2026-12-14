@@ -4705,7 +4705,7 @@ where
             let raw_kind = row.get::<_, String>(1)?;
             let task_status = row.get::<_, Option<String>>(2)?;
             let kind = if task_status.is_some() {
-                "task".to_string()
+                "list_item".to_string()
             } else {
                 raw_kind
             };

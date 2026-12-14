@@ -283,17 +283,10 @@ fn context_omission_counts_indexed_list_item_tasks_as_tasks() {
     .unwrap();
     rebuild_index(&fixture);
 
-    let connection = rusqlite::Connection::open(&fixture.index).unwrap();
-    assert_eq!(
-        connection
-            .execute(
-                "UPDATE blocks SET kind='list_item' WHERE file_id=(SELECT id FROM files WHERE path='Delta.md') AND task_status IS NOT NULL",
-                [],
-            )
-            .unwrap(),
-        1
-    );
-    drop(connection);
+    let (index, _) = Index::open(&fixture.index).unwrap();
+    let blocks = index.reader().unwrap().blocks("Delta.md").unwrap();
+    assert!(blocks.blocks.iter().any(|block| block.kind == "list_item"));
+    assert!(!blocks.blocks.iter().any(|block| block.kind == "task"));
 
     let mut spec: serde_json::Value =
         serde_json::from_slice(&fs::read(&fixture.context).unwrap()).unwrap();

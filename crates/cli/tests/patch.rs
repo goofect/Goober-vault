@@ -170,7 +170,7 @@ fn patch_toggles_a_task_through_the_revision_checked_core_path() {
         .unwrap()
         .blocks
         .into_iter()
-        .find(|block| block.kind == "task")
+        .find(|block| block.kind == "list_item")
         .expect("task block is indexed")
         .block
         .block_id;
@@ -454,7 +454,7 @@ fn stale_revision_conflicts_exit_two_for_remove_and_task_toggle() {
         .unwrap()
         .blocks
         .into_iter()
-        .find(|block| block.kind == "task")
+        .find(|block| block.kind == "list_item")
         .expect("task block is indexed")
         .block
         .block_id;

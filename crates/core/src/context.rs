@@ -212,7 +212,7 @@ pub fn compile(
             blocks: first.blocks.len(),
         };
         for path in &paths[position + 1..] {
-            omitted.blocks += selected_block_count(index, path, &spec.include.blocks)?;
+            omitted.blocks += selected_block_count(vault, index, path, &spec.include.blocks)?;
         }
         loop {
             let marker_chars = render(&spec, &[], Some(omitted))?.chars().count();
@@ -445,13 +445,37 @@ fn make_context_note(
     })
 }
 
-fn selected_block_count(index: &IndexReader, path: &str, kinds: &[String]) -> Result<usize> {
+fn selected_block_count(
+    vault: &Vault,
+    index: &IndexReader,
+    path: &str,
+    kinds: &[String],
+) -> Result<usize> {
+    if kinds.is_empty() {
+        return Ok(0);
+    }
+    let indexed = index.blocks(path)?;
+    let file = vault.read_note_with_max_size(path, Some(indexed.revision.size))?;
+    if file.revision.hash != indexed.revision.hash {
+        return Err(invalid(format!(
+            "context index is stale for '{}'; rebuild the index",
+            path
+        )));
+    }
+    let text = file
+        .text()
+        .ok_or_else(|| invalid(format!("context note '{}' is not valid UTF-8", path)))?;
     let selected = kinds.iter().map(String::as_str).collect::<HashSet<_>>();
-    Ok(index
-        .blocks(path)?
+    Ok(analyze(text)
         .blocks
         .iter()
-        .filter(|block| selected.contains(block.kind.as_str()))
+        .filter(|block| {
+            selected.contains(if block.task_status.is_some() {
+                "task"
+            } else {
+                block.kind
+            })
+        })
         .count())
 }
 
