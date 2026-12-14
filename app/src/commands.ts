@@ -5,6 +5,7 @@ import { backupWorkspace, exportObsidian, importVault, restoreDrafts } from "./f
 import { toggleSidebar } from "./features/sidebar/Sidebar";
 import { openCommandPalette } from "./features/commands/paletteState";
 import { openConstructorPicker } from "./features/constructors/pickerState";
+import { extensionCommandIds, extensionCommands, refreshExtensions } from "./features/extensions/registry";
 import { editorSessionFor } from "./features/editor/registry";
 import { liveBlockEnd } from "./features/rules/noteRuleStyles";
 import { pickAndOpenFolder, setState, state } from "./state/vault";
@@ -88,8 +89,18 @@ async function makeBlockPortable() {
   if (!session.dirty && session.status().kind === "clean") await session.reloadFromDisk();
 }
 
+/** What had focus when the palette opened; extension `when` clauses are about it. */
+let paletteFocus: Element | null = null;
+
+function openPalette() {
+  paletteFocus = document.activeElement;
+  // Extensions added or removed since the last look show up here.
+  void refreshExtensions();
+  openCommandPalette();
+}
+
 export const commands: Command[] = [
-  { id: "palette.open", title: "Open command palette", keys: "Mod+P", run: openCommandPalette },
+  { id: "palette.open", title: "Open command palette", keys: "Mod+P", run: openPalette },
   { id: "open-folder", title: "Open folder", keys: "Mod+O", run: () => void pickAndOpenFolder() },
   { id: "search", title: "Search the folder", keys: "Mod+Shift+F", run: () => focus(".search-field") },
   { id: "focus-files", title: "Go to files", keys: "Mod+Shift+E", run: () => focus(".tree") },
@@ -153,7 +164,7 @@ export const commands: Command[] = [
   { id: "undo-rename", title: "Undo rename or move", run: () => { if (lastRename()) void undoRename(); } },
 ];
 
-export function commandsForCurrentWorkspace(): Command[] {
+export function commandsForCurrentWorkspace(target?: Element | null): Command[] {
   const layoutId = state.activeLayoutId;
   const document = state.layoutRegistry?.layouts.find((layout) => layout.spec.id === layoutId);
   const baseCommands = commands;
@@ -164,12 +175,20 @@ export function commandsForCurrentWorkspace(): Command[] {
       detail: { layoutId, dockId: dock.id },
     })),
   }));
-  return [...baseCommands, ...dockCommands];
+  const focused = () => {
+    const element = target ?? globalThis.document.activeElement;
+    return element?.closest(".command-palette") ? paletteFocus : element;
+  };
+  const extensions = extensionCommands(
+    () => focusContextFor(focused()),
+    () => focusedNotePath(globalThis.document.activeElement),
+  );
+  return [...baseCommands, ...dockCommands, ...extensions];
 }
 
 /** Keymap entries that name a command no registry holds; only the UI knows the IDs. */
 export function unknownCommandDiagnostics(): KeymapDiagnostic[] {
-  const known = new Set(commands.map((command) => command.id));
+  const known = new Set([...commands.map((command) => command.id), ...extensionCommandIds()]);
   for (const layout of state.layoutRegistry?.layouts ?? []) {
     for (const dock of layout.spec.docks) known.add(`dock.toggle.${dock.id}`);
   }
@@ -260,8 +279,7 @@ function matches(chord: string, e: KeyboardEvent): boolean {
   );
 }
 
-function focusContextFor(event: KeyboardEvent): KeymapFocusContext {
-  const target = event.target instanceof Element ? event.target : document.activeElement;
+function focusContextFor(target: Element | null): KeymapFocusContext {
   const element = target instanceof HTMLElement ? target : null;
   const note = focusedNotePath(element);
   const status = note && state.vaultKey ? editorSessionFor(state.vaultKey, note)?.status().kind : undefined;
@@ -304,8 +322,9 @@ function compareBindings(
 export function installKeys() {
   const onKeyDown = (e: KeyboardEvent) => {
     const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
-    const context = focusContextFor(e);
-    const candidates = resolvedKeyBindings(commandsForCurrentWorkspace(), (when) => matchesKeymapWhen(when, context))
+    const target = e.target instanceof Element ? e.target : document.activeElement;
+    const context = focusContextFor(target);
+    const candidates = resolvedKeyBindings(commandsForCurrentWorkspace(target), (when) => matchesKeymapWhen(when, context))
       .filter((binding) => matches(binding.chord, e))
       .map((binding) => ({ ...binding, specificity: keymapSpecificity(binding.when) }))
       .filter((binding): binding is ResolvedKeyBinding & { specificity: number } =>

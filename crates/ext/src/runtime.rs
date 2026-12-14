@@ -12,8 +12,9 @@ use wasmtime::{
 };
 
 use crate::{
-    Capability, ExtensionDiagnostic, ExtensionManifest, HostQuerySpec, HostRequestContext,
-    HostRequestHandler,
+    Capability, Entrypoint, EntrypointResult, ExtensionDiagnostic, ExtensionManifest,
+    HostQuerySpec, HostRequestContext, HostRequestHandler, validate_entrypoint_payload,
+    validate_entrypoint_result,
 };
 
 const MAX_ABI_BYTES: usize = 1_048_576;
@@ -86,6 +87,7 @@ pub struct ExtensionRuntime {
     engine: Engine,
     module: Module,
     entrypoints: HashMap<String, String>,
+    entrypoint_specs: HashMap<String, Entrypoint>,
     memory_bytes: usize,
     fuel: u64,
     timeout: Duration,
@@ -157,10 +159,17 @@ impl ExtensionRuntime {
             .iter()
             .map(|entrypoint| (entrypoint.name.clone(), entrypoint.export.clone()))
             .collect();
+        let entrypoint_specs = manifest
+            .entrypoints
+            .iter()
+            .cloned()
+            .map(|entrypoint| (entrypoint.name.clone(), entrypoint))
+            .collect();
         Ok(Self {
             engine,
             module,
             entrypoints,
+            entrypoint_specs,
             memory_bytes,
             fuel,
             timeout: Duration::from_millis(u64::from(timeout_ms)),
@@ -184,6 +193,25 @@ impl ExtensionRuntime {
         host: Arc<dyn HostRequestHandler>,
     ) -> Result<Vec<u8>, ExtensionDiagnostic> {
         self.invoke_with_optional_host(entrypoint, payload, Some(host))
+    }
+
+    /// Invokes an entrypoint and validates its JSON against the manifest-declared kind.
+    pub fn invoke_entrypoint(
+        &self,
+        entrypoint: &str,
+        payload: &[u8],
+    ) -> Result<EntrypointResult, ExtensionDiagnostic> {
+        self.invoke_entrypoint_with_optional_host(entrypoint, payload, None)
+    }
+
+    /// Invokes and validates an entrypoint while serving its declared host requests.
+    pub fn invoke_entrypoint_with_host(
+        &self,
+        entrypoint: &str,
+        payload: &[u8],
+        host: Arc<dyn HostRequestHandler>,
+    ) -> Result<EntrypointResult, ExtensionDiagnostic> {
+        self.invoke_entrypoint_with_optional_host(entrypoint, payload, Some(host))
     }
 
     /// Takes diagnostics recorded during completed invocations.
@@ -219,6 +247,22 @@ impl ExtensionRuntime {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let result = self.invoke_in_fresh_store(export, payload, host)?;
         Ok(result)
+    }
+
+    fn invoke_entrypoint_with_optional_host(
+        &self,
+        entrypoint: &str,
+        payload: &[u8],
+        host: Option<Arc<dyn HostRequestHandler>>,
+    ) -> Result<EntrypointResult, ExtensionDiagnostic> {
+        let spec = self
+            .entrypoint_specs
+            .get(entrypoint)
+            .ok_or_else(|| bad_result("Invocation names an undeclared entrypoint."))?;
+        validate_entrypoint_payload(spec, payload)?;
+        let bytes = self.invoke_with_optional_host(entrypoint, payload, host)?;
+        let capabilities = self.capabilities.iter().copied().collect::<Vec<_>>();
+        validate_entrypoint_result(spec, &capabilities, &bytes)
     }
 
     fn invoke_in_fresh_store(
