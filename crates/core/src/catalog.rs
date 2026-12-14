@@ -1377,6 +1377,8 @@ fn property_set_entry(key: &str, value: &Value, heads: &[String]) -> Value {
         property["remove"] = Value::Bool(true);
     } else {
         property["value"] = value.clone();
+        property["value_type"] =
+            serde_json::to_value(crate::metadata::property_type(value)).unwrap();
     }
     property
 }
