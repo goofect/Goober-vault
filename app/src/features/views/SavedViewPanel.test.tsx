@@ -541,6 +541,107 @@ describe("SavedViewPanel", () => {
     expect(root.querySelector("[role='tree']")).not.toBeNull();
   });
 
+  it("roots a pinned tree at its catalog target path", async () => {
+    setState("current", "other.md");
+    hostMock.savedViewRead.mockResolvedValueOnce(documentFor("Alpha", "tree"));
+    hostMock.noteIdentityPath.mockResolvedValueOnce("folder/entry.md");
+    hostMock.layoutPanelViewRun.mockResolvedValueOnce(resultFor("Alpha", [row("folder/entry.md")]));
+    dispose = render(() => (
+      <SavedViewPanel
+        layoutId="main"
+        panelId="Alpha"
+        source={{ view: "Alpha" }}
+        followFocus={false}
+        kind="tree"
+        target={{ note: "entry-id" }}
+      />
+    ), root);
+    await settle();
+
+    expect(hostMock.noteIdentityPath).toHaveBeenCalledWith("entry-id");
+    expect(hostMock.layoutPanelViewRun).toHaveBeenCalledWith(expect.objectContaining({
+      layout_id: "main",
+      panel_id: "Alpha",
+      focused_note: "folder/entry.md",
+    }));
+    expect(root.querySelector("[role='tree']")).not.toBeNull();
+  });
+
+  it("uses a pinned target for a saved tree whose source needs a reference note", async () => {
+    setState("current", "other.md");
+    hostMock.savedViewRead.mockResolvedValueOnce({
+      ...documentFor("Alpha", "tree"),
+      view: { ...makeView("Alpha", "tree"), source: "focus" as const },
+    });
+    hostMock.noteIdentityPath.mockResolvedValueOnce("entry.md");
+    hostMock.layoutPanelViewRun.mockResolvedValueOnce(resultFor("Alpha", [row("entry.md")]));
+    dispose = render(() => (
+      <SavedViewPanel
+        layoutId="main"
+        panelId="Alpha"
+        source={{ view: "Alpha" }}
+        followFocus={false}
+        kind="tree"
+        target={{ note: "entry-id" }}
+      />
+    ), root);
+    await settle();
+
+    expect(hostMock.layoutPanelViewRun).toHaveBeenCalledWith(expect.objectContaining({ focused_note: "entry.md" }));
+    expect(root.querySelector("[role='tree']")).not.toBeNull();
+  });
+
+  it("ignores a pinned tree identity reply that arrives after a newer identity version", async () => {
+    hostMock.savedViewRead.mockResolvedValueOnce(documentFor("Alpha", "tree"));
+    let finishInitialLookup!: (path: string | null) => void;
+    const initialLookup = new Promise<string | null>((resolve) => {
+      finishInitialLookup = resolve;
+    });
+    hostMock.noteIdentityPath
+      .mockReturnValueOnce(initialLookup)
+      .mockResolvedValueOnce("renamed/entry.md");
+    hostMock.layoutPanelViewRun.mockResolvedValueOnce(resultFor("Alpha", [row("renamed/entry.md")]));
+    dispose = render(() => (
+      <SavedViewPanel
+        layoutId="main"
+        panelId="Alpha"
+        source={{ view: "Alpha" }}
+        followFocus={false}
+        kind="tree"
+        target={{ note: "entry-id" }}
+      />
+    ), root);
+    await settle();
+    setState("noteIdentityVersion", 1);
+    await settle();
+    finishInitialLookup("folder/entry.md");
+    await settle();
+
+    expect(hostMock.noteIdentityPath).toHaveBeenCalledTimes(2);
+    expect(hostMock.layoutPanelViewRun).toHaveBeenCalledTimes(1);
+    expect(hostMock.layoutPanelViewRun).toHaveBeenCalledWith(expect.objectContaining({
+      focused_note: "renamed/entry.md",
+    }));
+  });
+
+  it("reports an unavailable pinned tree target without querying the view", async () => {
+    hostMock.noteIdentityPath.mockResolvedValueOnce(null);
+    dispose = render(() => (
+      <SavedViewPanel
+        layoutId="main"
+        panelId="Alpha"
+        source={{ view: "Alpha" }}
+        followFocus={false}
+        kind="tree"
+        target={{ note: "missing-id" }}
+      />
+    ), root);
+    await settle();
+
+    expect(root.textContent).toContain("Pinned note unavailable. Relink this panel in the layout.");
+    expect(hostMock.layoutPanelViewRun).not.toHaveBeenCalled();
+  });
+
   it("requires a focused note in a follows-focus panel for tree views", async () => {
     hostMock.savedViewRead.mockResolvedValueOnce(documentFor("Alpha", "tree"));
     dispose = render(() => <TestSavedViewPanel source={{ view: "Alpha" }} followFocus={true} />, root);
