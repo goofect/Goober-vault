@@ -6,6 +6,17 @@ local to this machine; a platform or engine not run remains unmeasured.
 
 ## Results
 
+The 2026-12-08 runs below found `position-area: block-end span-right`
+unsupported. That value mixes logical and physical keywords, so it is invalid;
+the app now uses `block-end span-inline-end`. On 2026-12-13, in an offscreen
+WKWebView on macOS 27.0.1, both popups took the native anchor path: the link
+preview passed the harness (no target rectangle read, placed under the link,
+closed on scroll), and the completion popup sat 4 px under the caret. The
+window was unfocused, so the completion run forced the cursor visible.
+Chrome, Windows and Linux were not rerun.
+
+The table records the earlier runs.
+
 | Check | macOS WKWebView | Chrome on macOS | Windows WebView2 | Linux WebKitGTK |
 | --- | --- | --- | --- | --- |
 | Feature probe for native anchor positioning | `position-area: block-end span-right` returned false; native path not run | same property returned false; native path not run | not run | not run |
