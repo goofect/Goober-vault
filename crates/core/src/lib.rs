@@ -33,6 +33,7 @@ pub mod source_offset;
 #[cfg(test)]
 mod spec_schemas;
 pub mod storage;
+pub mod style_maker;
 pub mod theme;
 pub mod transfer;
 pub mod vault;
