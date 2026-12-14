@@ -85,17 +85,24 @@
     },
     "A3": {
       "about": "W1 constructors: declared templates, constructor selection and journaled block extraction",
-      "owns": [
-        "crates/core/src/constructors*.rs",
+      "owns": ["crates/core/src/constructors*.rs",
         "app/src/features/constructors/**",
-        "crates/core/src/block_ops.rs"
-      ],
-      "queue": [
-        {
-          "slice": "W1: constructors part 2: journaled block extraction",
-          "after": "FIX-D131a"
-        }
-      ]
+        "crates/core/src/block_ops.rs",
+        "app/src/features/file-tree/**",
+        "app/src/features/backlinks/**",
+        "app/src/features/sidebar/**",
+        "app/src/features/workspace/**",
+        "app/src/features/commands/**",
+        "app/src/features/editor/**",
+        "app/src/features/views/**",
+        "app/src/features/canvas/**",
+        "app/src/features/record/**",
+        "app/src/features/problems/**",
+        "app/src/features/theme*/**",
+        "app/src/styles/**",
+        "docs/audit/w2c.md"],
+      "queue": [{"slice": "W1: constructors part 2: journaled block extraction", "after": "FIX-D131a"},
+        "W2c.1 hooks and protected rules: read slice W2c.1 in docs/build-playbook.md and the sections of docs/free-form-css.md it names"]
     },
     "A4": {
       "about": "W1 explorer, backlink tree and sidebar",
@@ -114,9 +121,7 @@
         "app/src/styles/**",
         "docs/audit/w2c.md"
       ],
-      "queue": [
-        "W2c.1 hooks and protected rules: read slice W2c.1 in docs/build-playbook.md and the sections of docs/free-form-css.md it names"
-      ]
+      "queue": []
     },
     "A2": {
       "about": "Stage 3 screens: query tables, boards, Problems, saved views and connections",
