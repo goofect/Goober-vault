@@ -2,7 +2,8 @@
 import { createDockview, Orientation, type SerializedDockview, type SerializedGridObject } from "dockview";
 import { describe, expect, it, vi } from "vitest";
 import type { LayoutDocument, LayoutNode, LayoutPanelEntry } from "../../host";
-import { panelStateHash, panelStateHashes, projectLayoutToDockview } from "./layoutProjection";
+import { panelStateHash, panelStateHashes, projectLayoutAreas, projectLayoutToDockview } from "./layoutProjection";
+import { fallbackLayoutDocument, fallbackLayoutRaw } from "./fallbackLayout";
 import { captureLayoutPanelMoves } from "./layoutMovement";
 import { captureLayoutWeights } from "./layoutWeights";
 import { installSplitKeyboardResize } from "./splitKeyboardResize";
@@ -416,8 +417,8 @@ describe("declared layout projection", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
 
-    expect(result.layout.grid.root.type).toBe("leaf");
-    expect(result.layout.grid.root.data).toMatchObject({ id: "root", views: ["item", "layout_placeholder_2", "layout_placeholder_1"] });
+    expect(branch(result.layout.grid.root).data.map((child) => child.type)).toEqual(["leaf"]);
+    expect(branch(result.layout.grid.root).data[0]!.data).toMatchObject({ id: "root", views: ["item", "layout_placeholder_2", "layout_placeholder_1"] });
     expect(result.layout.panels.layout_placeholder_2).toMatchObject({
       contentComponent: "layout-placeholder",
       params: { message: "Required members are missing." },
@@ -581,6 +582,38 @@ describe("declared layout projection", () => {
       root.remove();
       if (oldResizeObserver === undefined) delete (globalThis as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver;
       else globalThis.ResizeObserver = oldResizeObserver;
+    }
+  });
+});
+
+describe("layouts with a lone tab group", () => {
+  it("restores the fallback layout into real Dockview and reads it back", () => {
+    const oldResizeObserver = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+
+    try {
+      const fallback: LayoutDocument = { ...fallbackLayoutDocument(0.2), read_only: false, raw: fallbackLayoutRaw() };
+      const areas = projectLayoutAreas(fallback, 1280, 800);
+      if (!areas.ok || !areas.main) throw new Error("The fallback layout did not project.");
+      const all = [{ id: "root", layout: areas.main }, ...areas.docks.map((area) => ({ id: area.dock.id, layout: area.layout }))];
+      expect(all.map((area) => area.id)).toEqual(["root", "left", "right"]);
+      for (const { id, layout } of all) {
+        const api = createDockview(document.createElement("div"), {
+          createComponent: () => ({ element: document.createElement("div"), init() {}, dispose() {} }),
+        });
+        api.fromJSON(layout);
+        api.layout(layout.grid.width, layout.grid.height);
+        const snapshot = api.toJSON();
+        expect(captureLayoutWeights(fallback, layout, snapshot, id)).toMatchObject({ ok: true, changed: false });
+        expect(captureLayoutPanelMoves(fallback, layout, snapshot, id)).toMatchObject({ ok: true });
+        api.dispose();
+      }
+    } finally {
+      globalThis.ResizeObserver = oldResizeObserver;
     }
   });
 });
