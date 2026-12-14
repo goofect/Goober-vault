@@ -141,6 +141,7 @@ export function Editor(props: EditorProps) {
     staticViewBlock: mountStaticViewBlock,
     suggest: props.suggest ? {
       ...props.suggest,
+      notes: (query, field) => props.suggest!.notes(query, field, session()?.path() ?? props.path),
       async makePortable(path, blockId) {
         const owner = session();
         const write = async () => (await props.suggest!.makePortable?.(path, blockId)) ?? null;

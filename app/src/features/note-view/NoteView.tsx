@@ -46,7 +46,9 @@ async function image(target: string): Promise<ImageSource> {
 
 /** Suggestions from the index. A refused read (another folder opened) offers nothing. */
 const suggest: Suggestions = {
-  notes: (q) => host.linkSuggest(q, 30).catch(() => []),
+  notes: (q, field, currentNote) => field && currentNote
+    ? host.linkSuggestForNote(currentNote, field, q, 30).catch(() => [])
+    : host.linkSuggest(q, 30).catch(() => []),
   async anchors(note) {
     try {
       const target = note.trim() ? await host.linkResolve(note) : state.current ? { path: state.current } : null;
