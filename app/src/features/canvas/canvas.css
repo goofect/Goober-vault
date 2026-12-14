@@ -228,6 +228,33 @@
     color: var(--text-primary);
   }
 
+  .spatial-canvas-card > .spatial-canvas-card-title[data-has-rule-badge="true"] {
+    flex-wrap: wrap;
+    overflow: visible;
+    white-space: normal;
+  }
+
+  .spatial-canvas-card > .spatial-canvas-card-title > .spatial-canvas-card-rule-badge {
+    display: inline-flex;
+    min-width: 0;
+    max-width: 50%;
+    flex: 0 1 auto;
+    align-items: center;
+    gap: calc(var(--space) / 2);
+    overflow-wrap: anywhere;
+    padding-inline: var(--space);
+    border: var(--border-width) solid currentColor;
+    border-radius: var(--radius);
+    font-size: var(--label-size);
+    font-weight: 500;
+    line-height: 1.25;
+    white-space: normal;
+  }
+
+  .spatial-canvas-card-rule-icon::before {
+    content: var(--canvas-rule-badge-icon);
+  }
+
   @scope ([data-scope-id="canvas-card"]) to ([data-scope-id]) {
     .spatial-canvas-card-title {
       display: flex;

@@ -1,5 +1,5 @@
 import { batch, createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
-import { errorText, host, type CanvasNode, type EmbedLoad, type GraphCanvas, type PropertyTarget, type SavedViewEdge, type SavedViewSpec, type SavedViewWriteBack } from "../../host";
+import { errorText, host, type CanvasNode, type EmbedLoad, type GraphCanvas, type PropertyTarget, type QueryRow, type RuleStyleTokens, type SavedViewEdge, type SavedViewResult, type SavedViewSpec, type SavedViewWriteBack } from "../../host";
 import { followLink, state } from "../../state/vault";
 import type { EmbedContent } from "../editor";
 import { editorSessionFor } from "../editor/registry";
@@ -7,6 +7,7 @@ import { mountLiveMirror } from "../editor/mirror";
 import type { MirrorOptions } from "../editor/mirror";
 import { drawStaticViewBlocks, showSection, STATIC_VIEW_ROWS } from "../editor/livePreview";
 import { mountStaticViewBlock } from "../editor/viewBlocks";
+import { CanvasStyleTable, type CanvasStyle } from "../rules/canvasStyle";
 import { CANVAS_CARD_SCOPE_ID } from "../theme/scope";
 import { CanvasGraphics, type CanvasRendererMode } from "./CanvasGraphics";
 import "./canvas.css";
@@ -14,6 +15,16 @@ import { CANVAS_CARD_OVERSCAN, canvasWorldBounds, effectiveCanvasNodes, normaliz
 
 // GraphCanvas is serialized flat beside SavedViewSpec's declared fields.
 type CanvasView = SavedViewSpec & GraphCanvas;
+
+type CanvasNodeStyleRows = {
+  byEntityId: Map<string, RuleStyleTokens>;
+  byNotePath: Map<string, RuleStyleTokens>;
+};
+
+const EMPTY_CANVAS_NODE_STYLES: CanvasNodeStyleRows = {
+  byEntityId: new Map(),
+  byNotePath: new Map(),
+};
 
 type PanelState =
   | { status: "loading" }
@@ -84,6 +95,9 @@ function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: 
   let pointerPreviewLine: SVGLineElement | undefined;
   let frame: number | undefined;
   let edgeRequest = 0;
+  let canvasStyleTable: CanvasStyleTable | null = null;
+  const [canvasStyleTableReady, setCanvasStyleTableReady] = createSignal(false);
+  const [themeRevision, setThemeRevision] = createSignal(0);
   const [renamedPaths, setRenamedPaths] = createSignal<Record<string, string>>({});
   createEffect(on(() => props.vaultKey, () => setRenamedPaths({}), { defer: true }));
   createEffect(on(() => state.lastFileRename, (rename) => {
@@ -112,6 +126,7 @@ function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: 
   const [rendererMode, setRendererMode] = createSignal<CanvasRendererMode>("dom");
   const visible = createMemo(() => visibleCanvasNodes(nodes(), viewport(), bounds(), CANVAS_CARD_OVERSCAN));
   const [projectedEdges, setProjectedEdges] = createSignal<SavedViewEdge[]>([]);
+  const [nodeRuleStyles, setNodeRuleStyles] = createSignal<CanvasNodeStyleRows>(EMPTY_CANVAS_NODE_STYLES);
   const [edgeError, setEdgeError] = createSignal<string | null>(null);
   const [connectingFrom, setConnectingFrom] = createSignal<CanvasNode | null>(null);
   const [pointerConnection, setPointerConnection] = createSignal<{ source: CanvasNode; pointerId: number } | null>(null);
@@ -130,6 +145,19 @@ function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: 
     bounds(),
     CANVAS_CARD_OVERSCAN,
   ));
+  const styleForNode = (node: CanvasNode, resolvedPath: string | null): CanvasStyle => {
+    if (!canvasStyleTableReady()) return {};
+    themeRevision();
+    const styles = nodeRuleStyles();
+    const tokens = (node.canonical_id ? styles.byEntityId.get(node.canonical_id) : undefined)
+      ?? (resolvedPath ? styles.byNotePath.get(normalizeCanvasPath(resolvedPath)) : undefined);
+    if (!tokens || !canvasStyleTable) return {};
+    try {
+      return canvasStyleTable.styleFor("node", tokens);
+    } catch {
+      return {};
+    }
+  };
   const connectPredicates = () => {
     const action = props.view.on_connect;
     if (!action) return [];
@@ -187,18 +215,43 @@ function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: 
   const refreshEdges = async () => {
     const sequence = ++edgeRequest;
     setEdgeError(null);
+    let firstResult: SavedViewResult | null = null;
     try {
-      const result = await host.savedViewRun({
-        id: props.view.id,
-        focused_note: null,
-        cursor: null,
-        page_size: 1000,
-      });
-      if (sequence === edgeRequest) setProjectedEdges(result.edges);
+      const rows: QueryRow[] = [];
+      const seenCursors = new Set<string>();
+      let cursor: string | null = null;
+      while (true) {
+        const result = await host.savedViewRun({
+          id: props.view.id,
+          focused_note: null,
+          cursor,
+          page_size: 1000,
+        });
+        if (sequence !== edgeRequest) return;
+        firstResult ??= result;
+        rows.push(...(result.page?.rows ?? []));
+        const nextCursor = result.page?.next_cursor ?? null;
+        if (!nextCursor) break;
+        if (nextCursor === cursor || seenCursors.has(nextCursor)) {
+          throw new Error("The saved view did not advance to its next page.");
+        }
+        seenCursors.add(nextCursor);
+        cursor = nextCursor;
+      }
+      if (sequence === edgeRequest && firstResult) {
+        setProjectedEdges(firstResult.edges);
+        setNodeRuleStyles(canvasNodeStyleRows(rows));
+      }
     } catch (error: unknown) {
       if (sequence === edgeRequest) {
-        setProjectedEdges([]);
-        setEdgeError(`Canvas connections could not be loaded: ${errorText(error)}`);
+        setNodeRuleStyles(EMPTY_CANVAS_NODE_STYLES);
+        if (firstResult) {
+          setProjectedEdges(firstResult.edges);
+          setEdgeError(`Canvas styles could not be loaded: ${errorText(error)}`);
+        } else {
+          setProjectedEdges([]);
+          setEdgeError(`Canvas connections could not be loaded: ${errorText(error)}`);
+        }
       }
     }
   };
@@ -351,6 +404,14 @@ function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: 
 
   onMount(() => {
     measure();
+    if (typeof MutationObserver !== "undefined") {
+      const observer = new MutationObserver(() => {
+        canvasStyleTable?.clear();
+        setThemeRevision((revision) => revision + 1);
+      });
+      observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-active-theme"] });
+      onCleanup(() => observer.disconnect());
+    }
     window.addEventListener("pointermove", updatePointerPreview);
     window.addEventListener("pointerup", finishPointerConnection);
     window.addEventListener("pointercancel", cancelPointerConnection);
@@ -371,7 +432,11 @@ function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: 
       if (frame !== undefined && typeof cancelAnimationFrame !== "undefined") cancelAnimationFrame(frame);
     });
   });
-  onCleanup(() => { edgeRequest++; });
+  onCleanup(() => {
+    edgeRequest++;
+    canvasStyleTable?.clear();
+    canvasStyleTable = null;
+  });
 
   return (
     <div
@@ -389,7 +454,11 @@ function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: 
     >
       <div
         class="spatial-canvas-viewport"
-        ref={viewportElement}
+        ref={(element) => {
+          viewportElement = element;
+          canvasStyleTable = new CanvasStyleTable(element);
+          setCanvasStyleTableReady(true);
+        }}
         role="region"
         aria-label={props.view.name}
         tabIndex={0}
@@ -465,6 +534,7 @@ function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: 
                     left={bounds().left}
                     top={bounds().top}
                     viewState={viewStateFor(node.id)}
+                    styleForNode={styleForNode}
                     vaultKey={props.vaultKey}
                     vaultRoot={props.vaultRoot}
                     canConnect={canConnect(node)}
@@ -550,6 +620,19 @@ function canvasNodeLabel(node: CanvasNode): string {
   return node.label || node.file || node.id;
 }
 
+function canvasNodeStyleRows(rows: readonly QueryRow[]): CanvasNodeStyleRows {
+  const byEntityId = new Map<string, RuleStyleTokens>();
+  const byNotePath = new Map<string, RuleStyleTokens>();
+  for (const row of rows) {
+    const tokens = row.rules?.styles.find((style) => style.target === "node")?.set;
+    if (!tokens) continue;
+    byEntityId.set(row.entity_id, tokens);
+    if (row.block_id) byEntityId.set(row.block_id, tokens);
+    if (row.block_id == null) byNotePath.set(normalizeCanvasPath(row.note), tokens);
+  }
+  return { byEntityId, byNotePath };
+}
+
 function describeExistingValue(value: unknown): string {
   if (typeof value === "string") return value;
   try {
@@ -564,6 +647,7 @@ function CanvasCard(props: {
   left: number;
   top: number;
   viewState: NonNullable<MirrorOptions["viewState"]>;
+  styleForNode: (node: CanvasNode, resolvedPath: string | null) => CanvasStyle;
   vaultKey: string;
   vaultRoot: string;
   canConnect: boolean;
@@ -574,24 +658,60 @@ function CanvasCard(props: {
   onStartPointerConnect: (event: PointerEvent) => void;
   onConnectTo: () => void;
 }) {
+  const [resolvedPath, setResolvedPath] = createSignal<string | null>(props.node.canonical_id ? null : props.node.file ?? null);
+  const nodeStyle = createMemo(() => props.styleForNode(props.node, resolvedPath()));
   const label = () => canvasNodeLabel(props.node);
+  const accessibleLabel = () => [label(), nodeStyle().badgeText].filter(Boolean).join(", ");
   return (
     <article
       class="spatial-canvas-card"
       data-scope-id={CANVAS_CARD_SCOPE_ID}
       data-canvas-node-id={props.node.id}
       data-canonical-id={props.node.canonical_id}
-      aria-label={label()}
-      title={label()}
+      aria-label={accessibleLabel()}
+      title={accessibleLabel()}
       style={{
         left: `${props.node.x - props.left}px`,
         top: `${props.node.y - props.top}px`,
         width: `${props.node.width}px`,
         height: `${props.node.height}px`,
+        "background-color": nodeStyle().fill,
+        "border-color": nodeStyle().stroke,
+        "border-width": nodeStyle().strokeWidth === undefined ? undefined : `${nodeStyle().strokeWidth}px`,
+        color: nodeStyle().text,
+        opacity: nodeStyle().opacity,
       }}
     >
-      <header class="spatial-canvas-card-title">
-        <span class="spatial-canvas-card-label">{label()}</span>
+      <header class="spatial-canvas-card-title" data-has-rule-badge={Boolean(nodeStyle().badgeText || nodeStyle().badgeIcon)}>
+        <span
+          class="spatial-canvas-card-label"
+          style={{
+            color: nodeStyle().text,
+            "text-decoration-line": nodeStyle().strikethrough ? "line-through" : undefined,
+          }}
+        >
+          {label()}
+        </span>
+        <Show when={nodeStyle().badgeText || nodeStyle().badgeIcon}>
+          <span
+            class="spatial-canvas-card-rule-badge"
+            title={nodeStyle().badgeText}
+            style={{
+              color: nodeStyle().text,
+              "background-color": nodeStyle().fill,
+              "border-color": nodeStyle().stroke,
+            }}
+          >
+            <Show when={nodeStyle().badgeIcon}>
+              <span
+                class="spatial-canvas-card-rule-icon"
+                aria-hidden="true"
+                style={{ "--canvas-rule-badge-icon": nodeStyle().badgeIcon }}
+              />
+            </Show>
+            <Show when={nodeStyle().badgeText}>{nodeStyle().badgeText}</Show>
+          </span>
+        </Show>
         <Show when={props.canConnect && (!props.connectionActive || props.connectingFrom)}>
           <button
             type="button"
@@ -618,23 +738,50 @@ function CanvasCard(props: {
       </header>
       <Switch>
         <Match when={props.node.type === "file"}>
-          <CanvasFileCard node={props.node} viewState={props.viewState} vaultKey={props.vaultKey} vaultRoot={props.vaultRoot} />
+          <CanvasFileCard
+            node={props.node}
+            viewState={props.viewState}
+            vaultKey={props.vaultKey}
+            vaultRoot={props.vaultRoot}
+            onResolvedPath={setResolvedPath}
+          />
         </Match>
         <Match when={props.node.type === "text"}>
-          <pre class="spatial-canvas-card-body spatial-canvas-card-text">{props.node.text ?? ""}</pre>
+          <pre
+            class="spatial-canvas-card-body spatial-canvas-card-text"
+            style={{ color: nodeStyle().text, "text-decoration-line": nodeStyle().strikethrough ? "line-through" : undefined }}
+          >
+            {props.node.text ?? ""}
+          </pre>
         </Match>
         <Match when={props.node.type === "link"}>
-          <p class="spatial-canvas-card-body spatial-canvas-card-text">{props.node.label ?? props.node.url ?? ""}</p>
+          <p
+            class="spatial-canvas-card-body spatial-canvas-card-text"
+            style={{ color: nodeStyle().text, "text-decoration-line": nodeStyle().strikethrough ? "line-through" : undefined }}
+          >
+            {props.node.label ?? props.node.url ?? ""}
+          </p>
         </Match>
         <Match when={props.node.type === "group"}>
-          <p class="spatial-canvas-card-body spatial-canvas-card-text">{props.node.label ?? ""}</p>
+          <p
+            class="spatial-canvas-card-body spatial-canvas-card-text"
+            style={{ color: nodeStyle().text, "text-decoration-line": nodeStyle().strikethrough ? "line-through" : undefined }}
+          >
+            {props.node.label ?? ""}
+          </p>
         </Match>
       </Switch>
     </article>
   );
 }
 
-function CanvasFileCard(props: { node: CanvasNode; viewState: NonNullable<MirrorOptions["viewState"]>; vaultKey: string; vaultRoot: string }) {
+function CanvasFileCard(props: {
+  node: CanvasNode;
+  viewState: NonNullable<MirrorOptions["viewState"]>;
+  vaultKey: string;
+  vaultRoot: string;
+  onResolvedPath: (path: string) => void;
+}) {
   let body!: HTMLDivElement;
   let staticBody!: HTMLDivElement;
   let liveBody!: HTMLDivElement;
@@ -740,16 +887,17 @@ function CanvasFileCard(props: { node: CanvasNode; viewState: NonNullable<Mirror
   ) => {
     if (cancelled) return;
     const token = ++loadToken;
+    const isCurrentLoad = () => !cancelled
+      && token === loadToken
+      && (path === null || (state.filePathVersion[path] ?? 0) === pathVersion)
+      && (identityVersion === null || state.noteIdentityVersion === identityVersion)
+      && (indexVersion === null || state.indexVersion === indexVersion);
     if (!content) setStatus("Loading card…");
     try {
-      const resolved = await loadCanvasCard(props.node);
-      if (
-        cancelled
-        || token !== loadToken
-        || (path !== null && (state.filePathVersion[path] ?? 0) !== pathVersion)
-        || (identityVersion !== null && state.noteIdentityVersion !== identityVersion)
-        || (indexVersion !== null && state.indexVersion !== indexVersion)
-      ) return;
+      const resolved = await loadCanvasCard(props.node, (resolvedPath) => {
+        if (isCurrentLoad()) props.onResolvedPath(resolvedPath);
+      });
+      if (!isCurrentLoad()) return;
       if (!resolved) {
         lookupPath = targetPath();
         lookupPathVersion = lookupPath ? state.filePathVersion[lookupPath] ?? 0 : null;
@@ -875,12 +1023,13 @@ function sameCanvasTarget(left: EmbedContent, right: EmbedContent, sameCanonical
   return left.anchor === right.anchor && left.headingPath === right.headingPath;
 }
 
-async function loadCanvasCard(node: CanvasNode): Promise<EmbedContent | null> {
+async function loadCanvasCard(node: CanvasNode, onResolvedPath: (path: string) => void): Promise<EmbedContent | null> {
   if (node.subpath) {
     const path = node.canonical_id
       ? await host.blockIdentityPath(node.canonical_id).catch(() => null)
       : node.file ?? null;
     if (!path) return null;
+    onResolvedPath(path);
     const subpath = node.subpath.startsWith("#") ? node.subpath : `#${node.subpath}`;
     const hasCanonicalSection = Boolean(node.canonical_id && !subpath.startsWith("#^"));
     const fragment = node.canonical_id ? `#^${node.canonical_id}` : subpath;
@@ -893,6 +1042,7 @@ async function loadCanvasCard(node: CanvasNode): Promise<EmbedContent | null> {
   const path = node.canonical_id
     ? await host.noteIdentityPath(node.canonical_id).catch(() => null)
     : node.file ?? null;
+  if (path) onResolvedPath(path);
   return path ? toEmbedContent(await host.embedLoad(path, path)) : null;
 }
 
