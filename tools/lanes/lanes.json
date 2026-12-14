@@ -85,24 +85,41 @@
     },
     "A3": {
       "about": "W1 constructors: declared templates, constructor selection and journaled block extraction",
-      "owns": [
-        "crates/core/src/constructors*.rs",
+      "owns": ["crates/core/src/constructors*.rs",
         "app/src/features/constructors/**",
-        "crates/core/src/block_ops.rs"
-      ],
-      "queue": [
-        {
-          "slice": "W1: constructors part 2: journaled block extraction",
-          "after": "FIX-D131a"
-        }
-      ]
+        "crates/core/src/block_ops.rs",
+        "app/src/features/file-tree/**",
+        "app/src/features/backlinks/**",
+        "app/src/features/sidebar/**",
+        "app/src/features/workspace/**",
+        "app/src/features/commands/**",
+        "app/src/features/editor/**",
+        "app/src/features/views/**",
+        "app/src/features/canvas/**",
+        "app/src/features/record/**",
+        "app/src/features/problems/**",
+        "app/src/features/theme*/**",
+        "app/src/styles/**",
+        "docs/audit/w2c.md"],
+      "queue": [{"slice": "W1: constructors part 2: journaled block extraction", "after": "FIX-D131a"},
+        "W2c.1 hooks and protected rules: read slice W2c.1 in docs/build-playbook.md and the sections of docs/free-form-css.md it names"]
     },
     "A4": {
       "about": "W1 explorer, backlink tree and sidebar",
       "owns": [
         "app/src/features/file-tree/**",
         "app/src/features/backlinks/**",
-        "app/src/features/sidebar/**"
+        "app/src/features/sidebar/**",
+        "app/src/features/workspace/**",
+        "app/src/features/commands/**",
+        "app/src/features/editor/**",
+        "app/src/features/views/**",
+        "app/src/features/canvas/**",
+        "app/src/features/record/**",
+        "app/src/features/problems/**",
+        "app/src/features/theme*/**",
+        "app/src/styles/**",
+        "docs/audit/w2c.md"
       ],
       "queue": []
     },
@@ -160,10 +177,7 @@
         "W5 step 3: JSON output for every subcommand, stable bytes and documented exit codes",
         "W5 step 4: migration runner, notes migrate plan and apply (5.8)",
         "W5 step 5: notes context (D127), read-only, identical bytes on repeated runs",
-        {
-          "slice": "W7 step 1: Yrs document binding to Stage 4 sessions (7.2)",
-          "waitFor": "W7 design"
-        },
+        "W7 step 1: Yrs document binding to Stage 4 sessions (7.2)",
         "W7 step 2: append-only Yrs update log writer and reader",
         "W7 step 3: lease-based single-writer Markdown materializer with write tokens",
         "W7 step 4: bounded backoff retry (D118)",
@@ -190,12 +204,8 @@
         "W2b: native window materials on chrome surfaces behind opt-in tokens, with the opaque editor backing, the contrast check and the reduced-transparency fallback (D115)",
         "W2b.1 window material token || FILES app/src/features/theme*, app/src-tauri/src/shell*.rs, app/src-tauri/tauri.conf.json, app/src-tauri/src/lib.rs. ROADMAP W2b 'Native shell', D113, D154; docs/build-playbook.md W2b.1; docs/spikes/w2b-platform.md. REQUIRED: build what the playbook slice says for --window-material (none, auto, vibrancy, mica, acrylic), chrome surfaces only, editor and reading surfaces stay opaque, none when unavailable, unknown or reduced transparency. A platform you did not run stays not run (D107). If macOS needs transparency or a private API flag in the config, say so plainly in your final message.",
         "W2c.2 stylesheet reader: read slice W2c.2 in docs/build-playbook.md and the sections of docs/free-form-css.md it names",
-        {"slice": "W2c.1 hooks and protected rules: read slice W2c.1 in docs/build-playbook.md and the sections of docs/free-form-css.md it names", "after": "W3.1 style tag"},
         "W2c.3 switch, loading and reload: read slice W2c.3 in docs/build-playbook.md and the sections of docs/free-form-css.md it names",
-        "W2c.4 height check and recovery: read slice W2c.4 in docs/build-playbook.md and the sections of docs/free-form-css.md it names",
-        "W2c.5 notes css CLI: read slice W2c.5 in docs/build-playbook.md and the sections of docs/free-form-css.md it names",
-        "W2c.6 style maker tokens and marked blocks: read slice W2c.6 in docs/build-playbook.md and the sections of docs/free-form-css.md it names",
-        "W2c.7 style maker leaving and undo: read slice W2c.7 in docs/build-playbook.md and the sections of docs/free-form-css.md it names"
+        "W2c.4 height check and recovery: read slice W2c.4 in docs/build-playbook.md and the sections of docs/free-form-css.md it names"
       ]
     },
     "D": {
@@ -207,10 +217,14 @@
         "app/src-tauri/src/ext*.rs",
         "app/src/commands*",
         "app/src/features/record/**",
-        "crates/core/src/note.rs"
+        "crates/core/src/note.rs",
+        "crates/cli/**",
+        "crates/core/src/css*.rs",
+        "docs/audit/w2c.md"
       ],
       "queue": [
-        "W4.4 Entrypoint kinds (D128)"
+        "W4.4 Entrypoint kinds (D128)",
+        {"slice": "W2c.5 notes css CLI: read slice W2c.5 in docs/build-playbook.md and the sections of docs/free-form-css.md it names", "after": "W2c.3 switch"}
       ]
     },
     "E": {
@@ -267,10 +281,21 @@
         "crates/core/src/predicates.rs",
         "crates/core/src/views.rs",
         "crates/core/src/metrics*.rs",
-        "crates/core/tests/index_cache_bench.rs"
+        "crates/core/tests/index_cache_bench.rs",
+        "app/src/features/style-maker/**",
+        "app/src/features/theme*/**",
+        "app/src/features/commands/**",
+        "app/src/features/workspace/**",
+        "crates/core/src/css*.rs",
+        "crates/core/Cargo.toml",
+        "app/src-tauri/src/css*.rs",
+        "docs/audit/w2c.md"
       ],
       "queue": [
-        "FIX-D126 cache_ table prefix || FILES crates/core/src/index.rs and every query that names those tables. ROADMAP D126, Appendix A. REQUIRED: cache tables are named with the cache_ prefix as Appendix A writes them; bump the index schema version so old indexes rebuild. TEST: the schema test lists no unprefixed cache table and a rebuild from an old version works. || HOW: 1) Read the fix slices in docs/build-playbook.md and the named roadmap decisions (grep, do not read the roadmap whole). 2) Confirm the gap in the code by name. 3) Write a failing test that reproduces it with neutral fixture names in a temp dir. 4) Make the smallest root-cause fix and check every caller. No new dependency, no refactor. If the code already does it, keep the passing test as your change and say so. If it needs a decision the roadmap does not make, change no behaviour: commit a test marked ignored with the question, and say so. 5) Do not edit docs/audit/roadmap-conformance.md; put the outcome in your final message. This slice may change existing lines of the shared files it names where the fix requires it, and nothing else in them."
+        "FIX-D126 cache_ table prefix || FILES crates/core/src/index.rs and every query that names those tables. ROADMAP D126, Appendix A. REQUIRED: cache tables are named with the cache_ prefix as Appendix A writes them; bump the index schema version so old indexes rebuild. TEST: the schema test lists no unprefixed cache table and a rebuild from an old version works. || HOW: 1) Read the fix slices in docs/build-playbook.md and the named roadmap decisions (grep, do not read the roadmap whole). 2) Confirm the gap in the code by name. 3) Write a failing test that reproduces it with neutral fixture names in a temp dir. 4) Make the smallest root-cause fix and check every caller. No new dependency, no refactor. If the code already does it, keep the passing test as your change and say so. If it needs a decision the roadmap does not make, change no behaviour: commit a test marked ignored with the question, and say so. 5) Do not edit docs/audit/roadmap-conformance.md; put the outcome in your final message. This slice may change existing lines of the shared files it names where the fix requires it, and nothing else in them.",
+        {"slice": "W2c.6a marked blocks in the core: build only the block reader and writer of slice W2c.6 in docs/build-playbook.md (docs/free-form-css.md section 6), reusing the parser from W2c.2", "after": "W2c.2 stylesheet reader"},
+        {"slice": "W2c.6b style maker sheet: build the rest of slice W2c.6 in docs/build-playbook.md (docs/free-form-css.md sections 3, 5 and 6) on the block reader and writer", "after": "W2c.1 hooks"},
+        "W2c.7 style maker leaving and undo: read slice W2c.7 in docs/build-playbook.md and the sections of docs/free-form-css.md it names"
       ]
     },
     "H": {
