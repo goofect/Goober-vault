@@ -17,9 +17,11 @@ const hostMock = vi.hoisted(() => ({
   embedLoad: vi.fn(),
 }));
 const mirrorMock = vi.hoisted(() => ({ mountLiveMirror: vi.fn() }));
+const editorRegistryMock = vi.hoisted(() => ({ editorSessionFor: vi.fn() }));
 
 vi.mock("../../host", () => ({ host: hostMock, errorText: (error: unknown) => String(error) }));
 vi.mock("../editor/mirror", () => mirrorMock);
+vi.mock("../editor/registry", () => editorRegistryMock);
 
 import { CanvasPanel } from "./CanvasPanel";
 
@@ -177,6 +179,7 @@ beforeEach(() => {
     note: { html: '<p data-sourcepos="1:1-1:12">Static card</p>' },
     slice: null,
   }));
+  editorRegistryMock.editorSessionFor.mockReturnValue(undefined);
   setState("indexVersion", 0);
   setState("noteIdentityVersion", 0);
   setState("lastFileRename", null);
@@ -287,6 +290,7 @@ describe("CanvasPanel", () => {
 
   it("connects cards through the keyboard target action using canonical note paths", async () => {
     useNotePaths();
+    editorRegistryMock.editorSessionFor.mockReturnValue({ status: () => ({ kind: "clean" }) });
     const revision = { size: 5, mtime_ms: 1, hash: "source" };
     hostMock.noteRead.mockResolvedValue({
       path: "Alpha.md",
@@ -307,6 +311,7 @@ describe("CanvasPanel", () => {
     root.querySelector<HTMLButtonElement>('button[aria-label="Connect to Bravo.md"]')!.click();
 
     await vi.waitFor(() => expect(hostMock.savedViewWriteBack).toHaveBeenCalledTimes(1));
+    expect(editorRegistryMock.editorSessionFor).toHaveBeenCalledWith("vault", "Alpha.md");
     expect(root.querySelector('[aria-label="Predicate"]')).toBeNull();
     expect(hostMock.savedViewWriteBack).toHaveBeenCalledWith({
       action: "connect",
@@ -319,6 +324,24 @@ describe("CanvasPanel", () => {
       replace_of: null,
       replace_app_revision: null,
     });
+  });
+
+  it("does not connect a source note with unsaved editor changes", async () => {
+    useNotePaths();
+    editorRegistryMock.editorSessionFor.mockReturnValue({ status: () => ({ kind: "dirty" }) });
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+      node("second", 200, { file: "Bravo.md", canonical_id: "note-second" }),
+    ], {}, { onConnect: { predicate: "relation", prompt_predicates: [] } }));
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="second"]')).not.toBeNull());
+    root.querySelector<HTMLButtonElement>('button[aria-label="Connect from Alpha.md"]')!.click();
+    root.querySelector<HTMLButtonElement>('button[aria-label="Connect to Bravo.md"]')!.click();
+
+    await vi.waitFor(() => expect(root.textContent).toContain("Save Alpha.md first"));
+    expect(editorRegistryMock.editorSessionFor).toHaveBeenCalledWith("vault", "Alpha.md");
+    expect(hostMock.savedViewWriteBack).not.toHaveBeenCalled();
   });
 
   it("writes a block-scoped connection from the dragged origin block", async () => {
@@ -390,6 +413,37 @@ describe("CanvasPanel", () => {
       replace_of: existing,
       replace_app_revision: ["head-1"],
     }));
+  });
+
+  it("rechecks the source session before writing a confirmed replacement", async () => {
+    useNotePaths();
+    const sourceStatus: { current: { kind: "clean" | "dirty" } } = { current: { kind: "clean" } };
+    editorRegistryMock.editorSessionFor.mockReturnValue({ status: () => sourceStatus.current });
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+      node("second", 200, { file: "Bravo.md", canonical_id: "note-second" }),
+    ], {}, { onConnect: { predicate: "relation", prompt_predicates: [] } }));
+    hostMock.savedViewWriteBack.mockResolvedValueOnce({
+      outcome: "confirmation_required",
+      existing: "[[Old]]",
+      app_revision: ["head-1"],
+    });
+    let confirmReplacement: ((confirmed: boolean) => void) | undefined;
+    hostMock.askYesNo.mockImplementation(() => new Promise<boolean>((resolve) => {
+      confirmReplacement = resolve;
+    }));
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="second"]')).not.toBeNull());
+    root.querySelector<HTMLButtonElement>('button[aria-label="Connect from Alpha.md"]')!.click();
+    root.querySelector<HTMLButtonElement>('button[aria-label="Connect to Bravo.md"]')!.click();
+
+    await vi.waitFor(() => expect(hostMock.askYesNo).toHaveBeenCalledTimes(1));
+    sourceStatus.current = { kind: "dirty" };
+    confirmReplacement?.(true);
+
+    await vi.waitFor(() => expect(root.textContent).toContain("Save Alpha.md first"));
+    expect(hostMock.savedViewWriteBack).toHaveBeenCalledTimes(1);
   });
 
   it("shows a stale connection conflict without retrying the write", async () => {

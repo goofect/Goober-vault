@@ -2,6 +2,7 @@ import { batch, createEffect, createMemo, createSignal, For, Match, on, onCleanu
 import { errorText, host, type CanvasNode, type EmbedLoad, type GraphCanvas, type PropertyTarget, type SavedViewEdge, type SavedViewSpec, type SavedViewWriteBack } from "../../host";
 import { followLink, state } from "../../state/vault";
 import type { EmbedContent } from "../editor";
+import { editorSessionFor } from "../editor/registry";
 import { mountLiveMirror } from "../editor/mirror";
 import type { MirrorOptions } from "../editor/mirror";
 import { drawStaticViewBlocks, showSection, STATIC_VIEW_ROWS } from "../editor/livePreview";
@@ -133,6 +134,12 @@ function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: 
     return action.predicate ? [action.predicate] : action.prompt_predicates;
   };
   const canConnect = (node: CanvasNode) => node.type === "file" && Boolean(node.canonical_id) && connectPredicates().length > 0;
+  const sourceSessionNeedsSave = (path: string) => {
+    const session = editorSessionFor(props.vaultKey, path);
+    if (!session || session.status().kind === "clean") return false;
+    setConnectStatus(`Save ${path} first before connecting cards.`);
+    return true;
+  };
   const feedback = () => {
     const source = connectingFrom();
     return [
@@ -218,6 +225,7 @@ function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: 
         replace_of: null,
         replace_app_revision: null,
       };
+      if (sourceSessionNeedsSave(sourceLocation.path)) return;
       let outcome = await host.savedViewWriteBack(request);
       if (outcome.outcome === "confirmation_required") {
         const value = describeExistingValue(outcome.existing);
@@ -229,6 +237,7 @@ function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: 
           setConnectStatus("Connection cancelled.");
           return;
         }
+        if (sourceSessionNeedsSave(sourceLocation.path)) return;
         outcome = await host.savedViewWriteBack({
           ...request,
           replace_of: outcome.existing,
