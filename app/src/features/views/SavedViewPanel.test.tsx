@@ -642,6 +642,59 @@ describe("SavedViewPanel", () => {
     expect(hostMock.layoutPanelViewRun).not.toHaveBeenCalled();
   });
 
+  it("reports a pinned tree target lookup error as unavailable", async () => {
+    hostMock.noteIdentityPath.mockRejectedValueOnce(new Error("identity lookup failed"));
+    dispose = render(() => (
+      <SavedViewPanel
+        layoutId="main"
+        panelId="Alpha"
+        source={{ view: "Alpha" }}
+        followFocus={false}
+        kind="tree"
+        target={{ note: "entry-id" }}
+      />
+    ), root);
+    await settle();
+
+    expect(root.textContent).toContain("Pinned note unavailable. Relink this panel in the layout.");
+    expect(hostMock.layoutPanelViewRun).not.toHaveBeenCalled();
+  });
+
+  it("ignores a pinned tree lookup that finishes after its target changes", async () => {
+    let finishFirstLookup!: (path: string | null) => void;
+    const firstLookup = new Promise<string | null>((resolve) => {
+      finishFirstLookup = resolve;
+    });
+    const [target, setTarget] = createSignal<{ note: string }>({ note: "first-id" });
+    hostMock.noteIdentityPath
+      .mockReturnValueOnce(firstLookup)
+      .mockResolvedValueOnce("new/entry.md");
+    hostMock.layoutPanelViewRun.mockResolvedValueOnce(resultFor("Alpha", [row("new/entry.md")]));
+    dispose = render(() => (
+      <SavedViewPanel
+        layoutId="main"
+        panelId="Alpha"
+        source={{ view: "Alpha" }}
+        followFocus={false}
+        kind="tree"
+        target={target()}
+      />
+    ), root);
+    await settle();
+
+    setTarget({ note: "second-id" });
+    await settle();
+    finishFirstLookup("old/entry.md");
+    await settle();
+
+    expect(hostMock.noteIdentityPath).toHaveBeenNthCalledWith(1, "first-id");
+    expect(hostMock.noteIdentityPath).toHaveBeenNthCalledWith(2, "second-id");
+    expect(hostMock.layoutPanelViewRun).toHaveBeenCalledTimes(1);
+    expect(hostMock.layoutPanelViewRun).toHaveBeenCalledWith(expect.objectContaining({
+      focused_note: "new/entry.md",
+    }));
+  });
+
   it("requires a focused note in a follows-focus panel for tree views", async () => {
     hostMock.savedViewRead.mockResolvedValueOnce(documentFor("Alpha", "tree"));
     dispose = render(() => <TestSavedViewPanel source={{ view: "Alpha" }} followFocus={true} />, root);

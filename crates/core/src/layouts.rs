@@ -1811,6 +1811,37 @@ mod tests {
     }
 
     #[test]
+    fn pinned_tree_targets_preserve_unicode_in_crlf_layouts() {
+        let raw = json!({
+            "format": 2,
+            "id": "main",
+            "root": {
+                "tabs": [{
+                    "kind": "tree",
+                    "source": { "view": "saved" },
+                    "target": { "note": "東京-entry-🦊" }
+                }]
+            }
+        });
+        let crlf = serde_json::to_string_pretty(&raw)
+            .unwrap()
+            .replace('\n', "\r\n");
+
+        let document = parse_layout(crlf.as_bytes(), "main").unwrap();
+        let LayoutNode::Tabs { panels, .. } = document.spec.root else {
+            panic!("root should be tabs");
+        };
+        assert!(matches!(
+            &panels[0],
+            LayoutPanelEntry::Tree {
+                target: Some(LayoutPanelTarget { note, scope: None }),
+                ..
+            } if note == "東京-entry-🦊"
+        ));
+        assert_eq!(document.raw, raw);
+    }
+
+    #[test]
     fn tree_panel_targets_are_tree_only_note_references() {
         let raw = json!({
             "format": 2,
@@ -1854,6 +1885,18 @@ mod tests {
             "target": { "note": "entry-id" }
         }));
         assert!(validator.is_valid(&pinned_tree));
+        assert!(validator.is_valid(&layout(json!({
+            "kind": "tree",
+            "source": { "focus": true },
+            "follow_focus": true,
+            "predicate": "owner"
+        }))));
+        assert!(validator.is_valid(&layout(json!({
+            "kind": "tree",
+            "source": { "folder": "/" },
+            "target": { "note": "東京-entry-🦊" },
+            "predicate": "owner"
+        }))));
 
         for panel in [
             json!({
@@ -1872,8 +1915,48 @@ mod tests {
                 "source": { "folder": "/" },
                 "target": { "note": "entry-id" }
             }),
+            json!({
+                "kind": "tree",
+                "source": { "view": "saved" },
+                "target": { "note": "  " }
+            }),
+            json!({
+                "kind": "tree",
+                "source": { "view": "saved" },
+                "target": { "scope": "block-id" }
+            }),
         ] {
             assert!(!validator.is_valid(&layout(panel)));
+        }
+    }
+
+    #[test]
+    fn tree_panel_rejects_empty_or_malformed_pinned_target_ids() {
+        for target in [
+            json!({ "note": "" }),
+            json!({ "note": " \t " }),
+            json!({ "scope": "block-id" }),
+            json!({ "note": "entry-id", "extra": true }),
+        ] {
+            let document = parse(json!({
+                "format": 2,
+                "id": "main",
+                "root": { "tabs": [{
+                    "kind": "tree",
+                    "source": { "view": "saved" },
+                    "target": target
+                }] }
+            }));
+            let LayoutNode::Tabs { panels, .. } = document.spec.root else {
+                panic!("root should be tabs");
+            };
+            assert!(matches!(panels[0], LayoutPanelEntry::Placeholder { .. }));
+            assert!(
+                document
+                    .diagnostics
+                    .iter()
+                    .any(|diagnostic| { diagnostic.code == "layout_panel_binding_invalid" })
+            );
         }
     }
 
