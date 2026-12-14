@@ -416,7 +416,8 @@ export function projectLayoutToDockview(
     }
     const projectedRoot = projectedNode(context, rootNode, "/root", width, splitWeights);
     if (isDiagnostic(projectedRoot)) return { ok: false, diagnostic: projectedRoot };
-    root = projectedRoot;
+    // Dockview restores only a grid whose root is a branch, so a lone group goes inside one.
+    root = { type: "branch", size: height, data: [projectedRoot] };
   }
 
   return {
