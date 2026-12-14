@@ -2838,11 +2838,15 @@ impl VaultSession {
                 continue;
             }
             let mut candidate_paths = Vec::new();
+            if identity.orphaned && current_paths.contains(&identity.path) {
+                candidate_paths.push(identity.path.clone());
+            }
             if let Some(expected_hash) = identity.content_hash.as_deref() {
                 for note in vault.notes() {
-                    if vault
-                        .note_revision(&note.path)
-                        .is_ok_and(|revision| revision.hash == expected_hash)
+                    if !candidate_paths.contains(&note.path)
+                        && vault
+                            .note_revision(&note.path)
+                            .is_ok_and(|revision| revision.hash == expected_hash)
                     {
                         candidate_paths.push(note.path.clone());
                     }
@@ -7809,6 +7813,48 @@ mod tests {
             Some(Value::String("ready".into()))
         );
         assert!(session.note_identity_reviews().unwrap().is_empty());
+    }
+
+    #[test]
+    fn recreated_note_is_a_review_candidate_even_when_its_content_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = "entrée🙂.md";
+        fs::write(dir.path().join(path), "Original entry.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        session.wait_for_index_barrier().unwrap();
+        let old_id = session
+            .shared
+            .catalog
+            .note_identity_for_path(path)
+            .unwrap()
+            .id;
+        session
+            .set_app_property(path, "status", Value::String("ready".into()), &[])
+            .unwrap();
+
+        fs::remove_file(dir.path().join(path)).unwrap();
+        session.reconcile();
+        session.wait_for_index_barrier().unwrap();
+        fs::write(dir.path().join(path), "Recreated entry.\n").unwrap();
+        session.reconcile();
+        session.wait_for_index_barrier().unwrap();
+
+        let new_id = session
+            .shared
+            .catalog
+            .note_identity_for_path(path)
+            .unwrap()
+            .id;
+        assert_ne!(new_id, old_id);
+        let reviews = session.note_identity_reviews().unwrap();
+        assert_eq!(reviews.len(), 1);
+        assert_eq!(reviews[0].note_id, old_id);
+        assert_eq!(reviews[0].candidate_paths, [path]);
+        assert_eq!(
+            session.shared.catalog.app_property(&old_id, "status").value,
+            Some(Value::String("ready".into()))
+        );
+        assert_eq!(session.app_property(path, "status").unwrap().value, None);
     }
 
     #[test]

@@ -819,6 +819,17 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_move_to_a_taken_path_is_refused_before_the_rename_journal_is_written() {
+        let mut f = Fixture::new(&[("source/item.md", "source"), ("entry/item.md", "target")]);
+        let result = f.rename("source", "entry");
+
+        assert!(matches!(result, Err(Error::AlreadyExists(_))));
+        assert!(!f.journal().exists());
+        assert_eq!(f.read("source/item.md"), "source");
+        assert_eq!(f.read("entry/item.md"), "target");
+    }
+
+    #[test]
     fn a_note_changed_after_planning_is_skipped_not_overwritten() {
         let mut f = Fixture::new(&[("Entry.md", ""), ("Uses.md", "[[Entry]]")]);
         let v = f.vault();

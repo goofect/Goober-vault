@@ -5486,6 +5486,57 @@ mod tests {
         assert!(!identity.orphaned);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_note_is_not_treated_as_missing_for_identity() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("item.md");
+        fs::write(&path, "Entry.\n").unwrap();
+        let catalog = open(&dir);
+        let id = catalog.ensure_note_identity("item.md").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0)).unwrap();
+
+        assert!(catalog.ensure_note_identities(&[]).unwrap().is_empty());
+        let identity = catalog.note_identity_for_path("item.md").unwrap();
+        assert_eq!(identity.id, id);
+        assert!(!identity.orphaned);
+    }
+
+    #[test]
+    fn concurrent_note_identity_batches_share_the_same_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("item.md"), "Entry.\n").unwrap();
+        let first = open(&dir);
+        let second = open(&dir);
+        let path = "item.md".to_string();
+
+        let (first_ids, second_ids) = std::thread::scope(|scope| {
+            let first = scope.spawn(|| {
+                first
+                    .ensure_note_identities(std::slice::from_ref(&path))
+                    .unwrap()
+            });
+            let second = scope.spawn(|| {
+                second
+                    .ensure_note_identities(std::slice::from_ref(&path))
+                    .unwrap()
+            });
+            (first.join().unwrap(), second.join().unwrap())
+        });
+
+        assert_eq!(first_ids["item.md"], second_ids["item.md"]);
+        assert_eq!(
+            first
+                .note_identity_records()
+                .iter()
+                .filter(|identity| !identity.orphaned && identity.path == "item.md")
+                .count(),
+            1
+        );
+    }
+
     #[test]
     fn checkpoints_compact_state_and_wait_for_each_active_device_before_pruning() {
         let vault = tempfile::tempdir().unwrap();
