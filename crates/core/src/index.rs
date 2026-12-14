@@ -5722,6 +5722,8 @@ where
                     exclusive_maximum: None,
                     min_length: None,
                     max_length: None,
+                    pattern: None,
+                    format: None,
                     storage,
                     merge,
                     default: default_json
@@ -7537,6 +7539,8 @@ where
                     exclusive_maximum: None,
                     min_length: None,
                     max_length: None,
+                    pattern: None,
+                    format: None,
                     storage,
                     merge,
                     default: default_json
