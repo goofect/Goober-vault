@@ -392,7 +392,7 @@ export function DockArea(props: DockAreaProps) {
         type="button"
         class="workspace-dock-fold"
         aria-expanded={!props.folded}
-        aria-label={`${props.folded ? "Unfold" : "Fold"} dock ${props.dock.id}`}
+        aria-label={`${props.folded ? "Open" : "Fold"} dock ${props.dock.id}`}
         onClick={(event) => {
           runDockControlAction(event, () => {
             props.onFoldChange(props.dock.id, !props.folded);

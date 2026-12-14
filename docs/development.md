@@ -47,6 +47,9 @@ nothing unused ships. Add each when the feature lands: frontend packages to
 | `wasmtime` (Rust crate) | pinned when added | Extension runtime (roadmap W4) |
 | `wat` (Rust dev-dependency) | pinned when added | Compile `module.wat` test fixtures (roadmap W4) |
 
+The W2c.2 stylesheet reader uses the Rust `cssparser` crate at 0.38.0, now a direct
+`notes-core` dependency. Its source includes the MPL-2.0 license.
+
 ## Extension fixtures (roadmap W4, D128)
 
 Manifest and module cases live in `crates/core/tests/fixtures/extensions/`: one folder per

@@ -299,6 +299,57 @@ describe("EditorSession", () => {
     expect(buf.text).toBe("hello kept");
   });
 
+  it("waits briefly on load for a just-created note to be listed", async () => {
+    vi.useFakeTimers();
+    try {
+      const { disk, s } = setup();
+      disk.missing = true;
+      const loading = s.load();
+      await vi.advanceTimersByTimeAsync(250);
+      expect(s.status().kind).toBe("loading");
+      disk.missing = false;
+      await vi.runAllTimersAsync();
+      await loading;
+      expect(s.status().kind).toBe("clean");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("loads a just-created note once an index pass lists it, then saves typing", async () => {
+    const { disk, buf, s } = setup();
+    disk.missing = true;
+    vi.useFakeTimers();
+    try {
+      const loading = s.load();
+      await vi.runAllTimersAsync();
+      await loading;
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(s.status()).toMatchObject({ kind: "conflict", reason: "removed" });
+    disk.missing = false;
+    await s.recheckRemoved();
+    expect(s.status().kind).toBe("clean");
+    buf.type(" typed");
+    await s.save();
+    expect(disk.saves).toEqual(["hello typed"]);
+  });
+
+  it("resumes saving when a note missing at save time is listed again", async () => {
+    const { disk, buf, s } = setup();
+    await s.load();
+    buf.type(" kept");
+    disk.missing = true;
+    await s.save();
+    expect(s.status()).toMatchObject({ kind: "conflict", reason: "removed" });
+    disk.missing = false;
+    await s.recheckRemoved();
+    expect(s.status().kind).toBe("dirty");
+    await s.save();
+    expect(disk.saves).toEqual(["hello kept"]);
+  });
+
   it("detaches an external rename and retains the old path as a removed conflict", async () => {
     const { buf, s } = setup();
     await s.load();
@@ -645,7 +696,14 @@ describe("EditorSession", () => {
   it("restores text for a note that is gone, as removed", async () => {
     const { disk, buf, s } = setup();
     disk.missing = true;
-    await s.load();
+    vi.useFakeTimers();
+    try {
+      const loading = s.load();
+      await vi.runAllTimersAsync();
+      await loading;
+    } finally {
+      vi.useRealTimers();
+    }
     s.restore("kept text");
     expect(buf.text).toBe("kept text");
     expect(s.status()).toMatchObject({ kind: "conflict", reason: "removed" });

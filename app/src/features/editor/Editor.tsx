@@ -1,6 +1,6 @@
 import { EditorState, Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { createEffect, createSignal, For, type JSX, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
+import { createEffect, createSignal, For, type JSX, Match, on, onCleanup, onMount, Show, Switch, untrack } from "solid-js";
 import { AlertIcon } from "../icons";
 import type { EditorBackend } from "./contract";
 import { fromDisk, readOnly, noteEditorExtensions } from "./extensions";
@@ -314,6 +314,7 @@ export function Editor(props: EditorProps) {
       },
     ),
   );
+  createEffect(on(() => props.indexVersion, () => void session()?.recheckRemoved(), { defer: true }));
   createEffect(on(taskStatuses, () => view?.dispatch({ effects: redrawTasks.of(null) })));
   // A stale parse (null) keeps the view widgets, mapped through the edits, until the next
   // one (D146). Only a switch to another session clears them.
@@ -376,10 +377,11 @@ export function Editor(props: EditorProps) {
     ),
   );
 
-  createEffect(() => {
-    const p = session()?.path();
-    if (p && p !== props.path) props.onPathChange?.(p);
-  });
+  // Only the open note's own path moving (a rename) is reported. Tracking props.path too
+  // let a switch to another note run this before the new session, reporting the old path.
+  createEffect(on(() => session()?.path(), (p) => {
+    if (p && p !== untrack(() => props.path)) props.onPathChange?.(p);
+  }));
 
   const conflict = () => {
     const s = session()?.status();
@@ -438,9 +440,15 @@ export function Editor(props: EditorProps) {
         </nav>
         <Show when={session()}>
           {(s) => (
-            <span class="editor-status" data-state={s().status().kind} aria-live="polite">
-              {statusLabel(s().status())}
-            </span>
+            <>
+              <span class="editor-status" data-state={s().status().kind}>
+                {statusLabel(s().status())}
+              </span>
+              {/* Saving is automatic and constant while typing; only states that need action are spoken. */}
+              <span class="visually-hidden" role="status">
+                {["read_only", "error", "conflict"].includes(s().status().kind) ? statusLabel(s().status()) : ""}
+              </span>
+            </>
           )}
         </Show>
         <Show when={session()?.historyNotice()}>

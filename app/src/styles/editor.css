@@ -149,7 +149,7 @@
   line-height: 1.2;
 }
 .editor-title::placeholder { @apply text-fg-muted; }
-.editor-title:focus-visible { outline: none; }
+.editor-title:focus-visible { outline: var(--focus-ring); outline-offset: calc(var(--space) / 2); }
 .editor-compare { @apply flex flex-col flex-1 min-w-0 min-h-0 border-l border-line bg-bg-raised; }
 .editor-compare-title { @apply px-4 py-2 text-fg-muted; }
 .editor-compare-text { @apply flex-1 m-0 px-4 pb-8 overflow-auto font-code text-base whitespace-pre-wrap; }
@@ -232,7 +232,7 @@
 
 /* Embeds: the embedded note's rendered HTML, so plain elements need spacing back. */
 .editor .cm-lp-embed {
-  @apply block my-1 py-1 border-l-2 border-line cursor-text whitespace-normal;
+  @apply block py-2 border-l-2 border-line cursor-text whitespace-normal;
   padding-left: calc(3 * var(--space));
   text-indent: 0;
 }
@@ -251,7 +251,7 @@
 /* View blocks (6.3): a fenced `view` block drawn with the view renderers. The content is
    a bounded flex column so the virtualized list or table scrolls inside it. */
 .editor .cm-lp-view-block {
-  @apply block my-1 border-l-2 border-line whitespace-normal;
+  @apply block py-1 border-l-2 border-line whitespace-normal;
   padding-left: calc(3 * var(--space));
   text-indent: 0;
 }
@@ -320,8 +320,13 @@
 .editor .cm-lp-html-block summary { @apply cursor-pointer; }
 
 /* Front matter preview: a read-only strip; edits go through the schema inspector or YAML. */
+/* Block widgets carry no vertical margin: CodeMirror does not measure it, so a margin
+   shifts every click below the block onto the wrong line. Spacing is padding instead. */
 .editor .cm-lp-properties {
-  @apply flex flex-wrap items-center gap-2 pb-4 mb-4 border-b border-line font-ui;
+  @apply flex flex-wrap items-center gap-2 font-ui;
+  padding-bottom: 2rem;
+  /* The divider sits 1rem above the bottom, where the border was before the margin. */
+  background: linear-gradient(var(--color-line), var(--color-line)) left bottom 1rem / 100% var(--border-width) no-repeat;
   white-space: normal;
   text-indent: 0;
 }
@@ -331,7 +336,7 @@
   max-width: 100%;
 }
 .editor .cm-lp-facet[data-empty] { @apply bg-transparent border-dashed; }
-.editor .cm-lp-facet:focus-within { border-color: var(--accent); }
+.editor .cm-lp-facet:focus-within { border-color: var(--accent); outline: var(--focus-ring); outline-offset: 1px; }
 .editor .cm-lp-facet-key {
   @apply text-label font-semibold uppercase text-fg-muted mr-1;
   letter-spacing: var(--label-tracking);
