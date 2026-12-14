@@ -6,6 +6,9 @@ const host = vi.hoisted(() => ({
   blockIdentityRelink: vi.fn(),
   blockIdentityDismiss: vi.fn(),
   blockIdentityReviews: vi.fn(),
+  blockMovesIncomplete: vi.fn(),
+  blockMoveFinish: vi.fn(),
+  blockMoveDismiss: vi.fn(),
   noteIdentityReviews: vi.fn(),
   noteIdentityRelink: vi.fn(),
   catalogSyncStatus: vi.fn(),
@@ -27,18 +30,138 @@ function mount() {
   return { root, dispose: () => { dispose(); root.remove(); } };
 }
 
-const buttons = (root: HTMLElement) => [...root.querySelectorAll("button")];
+const buttons = (root: Element) => [...root.querySelectorAll<HTMLButtonElement>("button")];
 const find = (root: HTMLElement, text: string) => buttons(root).find((b) => b.textContent?.includes(text));
 
 beforeEach(() => {
   vi.clearAllMocks();
+  host.blockMovesIncomplete.mockResolvedValue([]);
   resetCatalog();
 });
 
 describe("CatalogStatus", () => {
-  it("says nothing when there is nothing to say", () => {
+  it("says nothing when the catalog has no incomplete moves", async () => {
+    host.blockIdentityReviews.mockResolvedValue([]);
+    host.noteIdentityReviews.mockResolvedValue([]);
+    host.catalogSyncStatus.mockResolvedValue({ incomplete_devices: [], ambiguous_fingerprints: [] });
+    host.catalogDevices.mockResolvedValue([]);
+    host.blockMovesIncomplete.mockResolvedValue([]);
+    await loadCatalog();
+
     const { root, dispose } = mount();
     expect(root.textContent).toBe("");
+    expect(host.blockMovesIncomplete).toHaveBeenCalledOnce();
+    dispose();
+  });
+
+  it("shows incomplete moves with focusable Finish and Dismiss actions that call the host", async () => {
+    host.blockIdentityReviews.mockResolvedValue([]);
+    host.noteIdentityReviews.mockResolvedValue([]);
+    host.catalogSyncStatus.mockResolvedValue({ incomplete_devices: [], ambiguous_fingerprints: [] });
+    host.catalogDevices.mockResolvedValue([]);
+    host.blockMovesIncomplete
+      .mockResolvedValueOnce([
+        { move_id: "move:1", source: "Alpha.md", destination: "Bravo.md", anchor: "part-a", reason: "revision_changed", pending_notes: ["Entry.md"] },
+        { move_id: "move:2", source: "Charlie.md", destination: "Delta.md", anchor: "part-b", reason: "revision_changed", pending_notes: [] },
+      ])
+      .mockResolvedValueOnce([
+        { move_id: "move:1", source: "Alpha.md", destination: "Bravo.md", anchor: "part-a", reason: "revision_changed", pending_notes: ["Entry.md"] },
+      ]);
+    host.blockMoveFinish.mockResolvedValue({ kind: "changed", notes: [{ note: "Entry.md", hash: "current-hash" }] });
+    host.blockMoveDismiss.mockResolvedValue(undefined);
+    await loadCatalog();
+
+    const { root, dispose } = mount();
+    const moveItems = [...root.querySelectorAll('[role="listitem"]')];
+    expect(moveItems).toHaveLength(2);
+    const firstMove = moveItems.find((item) => item.textContent?.includes("Alpha.md"))!;
+    const secondMove = moveItems.find((item) => item.textContent?.includes("Charlie.md"))!;
+    const finish = buttons(firstMove).find((button) => button.textContent?.trim() === "Finish")!;
+    expect(finish.tagName).toBe("BUTTON");
+    expect(finish.tabIndex).toBe(0);
+    finish.focus();
+    expect(document.activeElement).toBe(finish);
+    finish.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(host.blockMoveFinish).toHaveBeenCalledWith("move:1", {});
+
+    buttons(secondMove).find((button) => button.textContent?.trim() === "Dismiss")!.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(host.blockMoveDismiss).toHaveBeenCalledWith("move:2");
+    expect(catalog.incompleteMoves.map((move) => move.move_id)).toEqual(["move:1"]);
+    dispose();
+  });
+
+  it("prevents Finish and Dismiss from racing on the same move", async () => {
+    host.blockIdentityReviews.mockResolvedValue([]);
+    host.noteIdentityReviews.mockResolvedValue([]);
+    host.catalogSyncStatus.mockResolvedValue({ incomplete_devices: [], ambiguous_fingerprints: [] });
+    host.catalogDevices.mockResolvedValue([]);
+    host.blockMovesIncomplete.mockResolvedValue([
+      { move_id: "move:1", source: "Alpha.md", destination: "Bravo.md", anchor: "part-a", reason: "revision_changed", pending_notes: [] },
+    ]);
+    let resolveFinish!: (value: { kind: "changed"; notes: [] }) => void;
+    const pendingFinish = new Promise<{ kind: "changed"; notes: [] }>((resolve) => {
+      resolveFinish = resolve;
+    });
+    host.blockMoveFinish.mockReturnValue(pendingFinish);
+    await loadCatalog();
+
+    const { root, dispose } = mount();
+    const finish = find(root, "Finish")!;
+    const dismiss = find(root, "Dismiss")!;
+    finish.click();
+
+    expect(host.blockMoveFinish).toHaveBeenCalledTimes(1);
+    expect(finish.disabled).toBe(true);
+    expect(dismiss.disabled).toBe(true);
+    dismiss.click();
+    expect(host.blockMoveDismiss).not.toHaveBeenCalled();
+
+    resolveFinish({ kind: "changed", notes: [] });
+    await pendingFinish;
+    await Promise.resolve();
+    await Promise.resolve();
+    dispose();
+  });
+
+  it("requires confirmation of changed notes before finishing the move", async () => {
+    host.blockIdentityReviews.mockResolvedValue([]);
+    host.noteIdentityReviews.mockResolvedValue([]);
+    host.catalogSyncStatus.mockResolvedValue({ incomplete_devices: [], ambiguous_fingerprints: [] });
+    host.catalogDevices.mockResolvedValue([]);
+    host.blockMovesIncomplete
+      .mockResolvedValueOnce([
+        { move_id: "move:1", source: "Alpha.md", destination: "Bravo.md", anchor: "part-a", reason: "revision_changed", pending_notes: ["Entry.md"] },
+      ])
+      .mockResolvedValueOnce([]);
+    host.blockMoveFinish
+      .mockResolvedValueOnce({ kind: "changed", notes: [{ note: "Entry-東京.md", hash: "current-hash-1" }] })
+      .mockResolvedValueOnce({ kind: "changed", notes: [{ note: "Entry-東京.md", hash: "current-hash-2" }] })
+      .mockResolvedValueOnce({ kind: "finished", report: {} });
+    await loadCatalog();
+
+    const { root, dispose } = mount();
+    const finish = find(root, "Finish");
+    expect(finish).toBeDefined();
+    finish!.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(root.textContent).toContain("Entry-東京.md changed since this move was planned.");
+    const confirm = find(root, "Confirm changed notes and finish")!;
+    await vi.waitFor(() => expect(confirm.disabled).toBe(false));
+    confirm.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(host.blockMoveFinish).toHaveBeenLastCalledWith("move:1", { "Entry-東京.md": "current-hash-1" });
+    await vi.waitFor(() => expect(confirm.disabled).toBe(false));
+    confirm.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(host.blockMoveFinish).toHaveBeenLastCalledWith("move:1", { "Entry-東京.md": "current-hash-2" });
+    await vi.waitFor(() => expect(catalog.incompleteMoves).toEqual([]));
     dispose();
   });
 

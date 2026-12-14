@@ -164,6 +164,7 @@ describe("CanvasPanel", () => {
     await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="first"]')).not.toBeNull());
 
     const card = root.querySelector<HTMLElement>('[data-canvas-node-id="first"]')!;
+    expect(card.dataset.scopeId).toBe("canvas-card");
     expect(card.style.left).toBe("900px");
     expect(card.style.top).toBe("40px");
   });
