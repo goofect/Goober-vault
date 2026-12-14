@@ -19,6 +19,7 @@ pub mod live;
 mod lock;
 pub mod markdown;
 pub mod metadata;
+pub mod migrate;
 pub mod note;
 pub mod ops;
 pub mod predicates;
