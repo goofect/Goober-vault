@@ -6,6 +6,7 @@
     --surface-elevated: #1e1e1e;
     --surface-overlay: #242424;
     --border-subtle: #2e2e2e;
+    --border-width: 1px;
     --text-primary: #e8e8e6;
     --text-secondary: #a0a09b;
     --accent: #8fadf5;
@@ -26,6 +27,7 @@
   --surface-elevated: #1e1e1e;
   --surface-overlay: #242424;
   --border-subtle: #2e2e2e;
+  --border-width: 1px;
   --text-primary: #e8e8e6;
   --text-secondary: #a0a09b;
   --accent: #8fadf5;

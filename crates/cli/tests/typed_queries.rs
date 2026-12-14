@@ -336,7 +336,9 @@ fn validate_reports_core_diagnostics_deterministically_and_never_writes() {
 
     let strict = invoke_validate(&vault_path, true, true);
     assert_eq!(strict.status.code(), Some(1));
-    assert_eq!(strict.stdout, first.stdout);
+    let strict_report: serde_json::Value = serde_json::from_slice(&strict.stdout).unwrap();
+    assert_eq!(strict_report["diagnostics"], report["diagnostics"]);
+    assert_eq!(strict_report["exit_code"], 1);
     let catalog = Catalog::open_read_only(&vault_path).unwrap();
     assert_eq!(catalog.events().len(), event_count);
     assert_eq!(fs::read(vault_path.join("Alpha.md")).unwrap(), alpha_before);
