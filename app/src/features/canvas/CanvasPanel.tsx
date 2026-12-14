@@ -8,6 +8,7 @@ import type { MirrorOptions } from "../editor/mirror";
 import { drawStaticViewBlocks, showSection, STATIC_VIEW_ROWS } from "../editor/livePreview";
 import { mountStaticViewBlock } from "../editor/viewBlocks";
 import { CANVAS_CARD_SCOPE_ID } from "../theme/scope";
+import { CanvasGraphics, type CanvasRendererMode } from "./CanvasGraphics";
 import "./canvas.css";
 import { CANVAS_CARD_OVERSCAN, canvasWorldBounds, effectiveCanvasNodes, normalizeCanvasPath, visibleCanvasEdges, visibleCanvasNodes } from "./viewport";
 
@@ -108,6 +109,7 @@ function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: 
   });
   const bounds = createMemo(() => canvasWorldBounds(nodes()));
   const [viewport, setViewport] = createSignal({ left: 0, top: 0, width: 0, height: 0 });
+  const [rendererMode, setRendererMode] = createSignal<CanvasRendererMode>("dom");
   const visible = createMemo(() => visibleCanvasNodes(nodes(), viewport(), bounds(), CANVAS_CARD_OVERSCAN));
   const [projectedEdges, setProjectedEdges] = createSignal<SavedViewEdge[]>([]);
   const [edgeError, setEdgeError] = createSignal<string | null>(null);
@@ -395,7 +397,23 @@ function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: 
       >
         <Show when={hasViewport()} fallback={<p class="spatial-canvas-message" role="status">Canvas viewport is unavailable.</p>}>
           <Show when={nodes().length > 0} fallback={<p class="spatial-canvas-message" role="status">This canvas has no cards.</p>}>
-            <div class="spatial-canvas-world" style={{ width: `${bounds().width}px`, height: `${bounds().height}px` }}>
+            <div
+              class="spatial-canvas-world"
+              data-edge-renderer={rendererMode()}
+              style={{ width: `${bounds().width}px`, height: `${bounds().height}px` }}
+            >
+              <CanvasGraphics
+                edges={positionedEdges()}
+                nodes={nodes()}
+                bounds={bounds()}
+                viewport={viewport()}
+                onRendererMode={setRendererMode}
+                onNavigate={(left, top) => {
+                  viewportElement.scrollLeft = left;
+                  viewportElement.scrollTop = top;
+                  measure();
+                }}
+              />
               <Show when={positionedEdges().length > 0 || pointerConnection()}>
                 <svg
                   class="spatial-canvas-edges"
