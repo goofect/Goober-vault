@@ -5,6 +5,7 @@ import { editorSessionFor, focusEditorForNote } from "../editor/registry";
 import { PropertyInspector } from "../editor/PropertyInspector";
 import { paneDiagnosticCounts, type PaneDiagnostic } from "../editor/paneDiagnostics";
 import { openNote, state } from "../../state/vault";
+import "./record.css";
 
 function unavailableForEdit(kind: string | undefined): boolean {
   return kind === undefined || kind === "loading" || kind === "saving" || kind === "read_only"
