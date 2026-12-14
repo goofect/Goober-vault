@@ -829,9 +829,19 @@ fn compact_checkpoint_state(events: &[CatalogEvent]) -> Result<Vec<CatalogEvent>
     Ok(state)
 }
 
+/// Checkpoints that miss a retirement are left out (D138), unless that hides what a clean
+/// one of them holds and the event files cannot give back (D152).
 fn read_catalog(root: &Path) -> Result<CatalogRead> {
+    let (read, hidden) = read_catalog_from(root, false)?;
+    if hidden {
+        return Ok(read_catalog_from(root, true)?.0);
+    }
+    Ok(read)
+}
+
+fn read_catalog_from(root: &Path, use_fallbacks: bool) -> Result<(CatalogRead, bool)> {
     let Some(dir) = checked_vault_dir(root, Path::new(CATALOG_DIR))? else {
-        return Ok(CatalogRead {
+        let read = CatalogRead {
             events: Vec::new(),
             tail_events: Vec::new(),
             ignored_events: Vec::new(),
@@ -847,7 +857,8 @@ fn read_catalog(root: &Path) -> Result<CatalogRead> {
             checkpoints: BTreeMap::new(),
             checkpoint_clocks: BTreeSet::new(),
             tail_stats: HashMap::new(),
-        });
+        };
+        return Ok((read, false));
     };
     let mut sequence_files_by_device = BTreeMap::<String, BTreeMap<u64, Vec<PathBuf>>>::new();
     let mut candidates = BTreeMap::<String, Vec<(String, CatalogCheckpoint)>>::new();
@@ -930,12 +941,27 @@ fn read_catalog(root: &Path) -> Result<CatalogRead> {
     let mut checkpoints = BTreeMap::<String, CatalogCheckpoint>::new();
     // How far rejected checkpoints reach. Their state is never loaded.
     let mut rejected_checkpoint_coverage = BTreeMap::<String, u64>::new();
+    let mut fallbacks = Vec::new();
     for (hash, variants) in candidates {
         for (owner, checkpoint) in variants {
-            if let Some((device, cutoff)) = retirements
-                .iter()
-                .find(|(device, cutoff)| checkpoint.retirements.get(*device) != Some(*cutoff))
-            {
+            let unlisted = |(device, cutoff): &(&String, &u64)| {
+                checkpoint.retirements.get(*device) != Some(*cutoff)
+            };
+            if let Some((device, cutoff)) = retirements.iter().find(unlisted) {
+                // D152: one that covers no such device beyond its cutoff holds nothing
+                // the retirement excludes.
+                let clean = retirements.iter().filter(unlisted).all(|(device, cutoff)| {
+                    checkpoint
+                        .vector_clock
+                        .get(device)
+                        .is_none_or(|seen| seen <= cutoff)
+                });
+                if clean {
+                    fallbacks.push((hash.clone(), checkpoint.clone()));
+                    if use_fallbacks {
+                        continue;
+                    }
+                }
                 diagnostics.push(format!(
                     "Rejected checkpoint {hash} from {owner}: does not list retirement of {device} through sequence {cutoff}."
                 ));
@@ -956,6 +982,15 @@ fn read_catalog(root: &Path) -> Result<CatalogRead> {
             } else {
                 checkpoints.insert(hash.clone(), checkpoint);
             }
+        }
+    }
+
+    if use_fallbacks {
+        // A variant that lists every retirement wins over one with the same clock that does not.
+        for (hash, checkpoint) in &fallbacks {
+            checkpoints
+                .entry(hash.clone())
+                .or_insert_with(|| checkpoint.clone());
         }
     }
 
@@ -1149,7 +1184,13 @@ fn read_catalog(root: &Path) -> Result<CatalogRead> {
         .map(|event| event.lamport)
         .fold(lamport, u64::max);
     let ambiguous_fingerprints = ambiguous_identity_keys(&events).into_iter().collect();
-    Ok(CatalogRead {
+    let hidden = fallbacks.iter().any(|(_, checkpoint)| {
+        checkpoint
+            .vector_clock
+            .iter()
+            .any(|(device, seen)| vector_clock.get(device).is_none_or(|loaded| loaded < seen))
+    });
+    let read = CatalogRead {
         events,
         tail_events,
         ignored_events,
@@ -1165,7 +1206,8 @@ fn read_catalog(root: &Path) -> Result<CatalogRead> {
         checkpoints,
         checkpoint_clocks,
         tail_stats,
-    })
+    };
+    Ok((read, hidden))
 }
 
 fn parse_hashed_catalog_event(line: &[u8]) -> Option<CatalogEvent> {
@@ -2264,10 +2306,9 @@ impl Catalog {
         cutoffs
     }
 
-    /// Appends a retirement and checkpoints at once. Older checkpoints do not list it and
-    /// are rejected (D138), so what was pruned into them would otherwise drop out. The
-    /// checkpoint is made from the state loaded before the retirement: reading the vault
-    /// again first would already reject them.
+    /// Appends a retirement and checkpoints at once, so that pruning can continue: it needs a
+    /// checkpoint that lists every retirement (D138). The checkpoint is made from the state
+    /// loaded before the retirement, which a checkpoint covering too much would not survive.
     fn append_retirement_locked(&self, device_id: &str, payload: Value) -> Result<()> {
         self.append("device.retire", device_id, payload)?;
         if !self.read_only {
@@ -5088,11 +5129,12 @@ mod tests {
             "the acknowledged checkpoint prunes B's value event"
         );
 
-        // Only the record arrives: no checkpoint that lists it exists yet.
+        // Only the record arrives, cutting B off before its value: the old checkpoint
+        // covers what was never published.
         a.append(
             "device.retire",
             &b_id,
-            serde_json::json!({"last_sequence":2}),
+            serde_json::json!({"last_sequence":1}),
         )
         .unwrap();
         let read = read_catalog(vault.path()).unwrap();
@@ -5152,7 +5194,7 @@ mod tests {
         );
         let checkpoint = CatalogCheckpoint {
             format_version: FORMAT_VERSION,
-            vector_clock: BTreeMap::from([(a_id.into(), 1), (b_id.into(), 2)]),
+            vector_clock: BTreeMap::from([(a_id.into(), 1), (b_id.into(), 2), (c_id.into(), 1)]),
             lamport: 2,
             retirements: BTreeMap::new(),
             state: vec![rejected_value, rejected_retirement.clone()],
@@ -5284,11 +5326,39 @@ mod tests {
         );
     }
 
+    fn write_device_event(vault: &Path, event: CatalogEvent) {
+        let path = event_path(vault, &event.device_id, event.sequence);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, serde_json::to_vec(&event).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_retirement_record_without_its_checkpoint_keeps_pruned_values() {
+        let vault = tempfile::tempdir().unwrap();
+        let local = tempfile::tempdir().unwrap();
+        let a = pruned_value(vault.path(), &local.path().join("device.json"));
+        let old_id = a.device_id();
+        let record = CatalogEvent {
+            kind: "device.retire".into(),
+            entity: "device-retired".into(),
+            payload: serde_json::json!({"last_sequence":0}),
+            ..test_event("device-other", 1)
+        };
+        write_device_event(vault.path(), record);
+
+        a.refresh().unwrap();
+
+        assert_eq!(a.device_id(), old_id);
+        assert_eq!(a.app_property("item", "status").value, Some(Value::from(1)));
+    }
+
     #[test]
     fn a_write_after_a_rejected_checkpoint_gap_stays_visible_in_an_open_session() {
         let vault = tempfile::tempdir().unwrap();
         let locals = [(); 2].map(|()| tempfile::tempdir().unwrap());
         let [local_a, local_b] = &locals;
+        // The checkpoint covers this event, which the retirement below excludes.
+        write_device_event(vault.path(), test_event("device-retired", 1));
         let a = pruned_value(vault.path(), &local_a.path().join("device.json"));
         let old_id = a.device_id();
         // Another device's retirement record arrives before any checkpoint that lists it.
@@ -5298,9 +5368,7 @@ mod tests {
             payload: serde_json::json!({"last_sequence":0}),
             ..test_event("device-other", 1)
         };
-        let path = event_path(vault.path(), "device-other", 1);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, serde_json::to_vec(&record).unwrap()).unwrap();
+        write_device_event(vault.path(), record);
 
         a.set_app_property("item", "next", Value::from(2), &[])
             .unwrap();
@@ -5314,9 +5382,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "D138 does not say what holds pruned values when two devices retire others before \
-                seeing each other's retirement: every checkpoint lacks one record and is rejected. \
-                Which rule should apply?"]
     fn concurrent_retirements_keep_values_already_pruned_into_a_checkpoint() {
         let vault = tempfile::tempdir().unwrap();
         let other = tempfile::tempdir().unwrap();
@@ -5601,7 +5666,11 @@ mod tests {
             serde_json::json!({"properties":[{"key":"rejected","value":2,"parents":[]}]}),
         );
         let accepted_clock = BTreeMap::from([(a_id.to_string(), 2), (c_id.to_string(), 1)]);
-        let rejected_clock = BTreeMap::from([(a_id.to_string(), 1), (b_id.to_string(), 2)]);
+        let rejected_clock = BTreeMap::from([
+            (a_id.to_string(), 1),
+            (b_id.to_string(), 2),
+            (d_id.to_string(), 1),
+        ]);
         let accepted_hash = checkpoint_hash(&accepted_clock).unwrap();
         let rejected_hash = checkpoint_hash(&rejected_clock).unwrap();
         let accepted_checkpoint = CatalogCheckpoint {
