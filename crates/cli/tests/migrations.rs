@@ -66,6 +66,15 @@ fn json(output: &Output) -> serde_json::Value {
     value
 }
 
+#[cfg(unix)]
+fn run_as_unprivileged(command: &mut Command, temp: &TestDirectory) {
+    use std::os::unix::{fs::MetadataExt, process::CommandExt};
+
+    if fs::metadata(temp.path()).unwrap().uid() == 0 {
+        command.uid(65_534);
+    }
+}
+
 fn find_migration_journal(data_dir: &Path, migration_id: &str) -> Option<PathBuf> {
     let stores = fs::read_dir(data_dir.join("vaults")).ok()?;
     for store in stores.flatten() {
@@ -876,6 +885,155 @@ fn note_migration_preserves_bom_crlf_and_unicode() {
 }
 
 #[test]
+#[cfg(unix)]
+fn unreadable_note_is_skipped_without_blocking_other_file_migrations() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = TestDirectory::new();
+    let vault = temp.path().join("vault");
+    let app_data = temp.path().join("app-data");
+    let unreadable = vault.join("a-unreadable.md");
+    let readable = vault.join("z-readable.md");
+    fs::create_dir_all(vault.join(".notes-app/migrations")).unwrap();
+    fs::write(&unreadable, "---\nowner: Alpha\n---\nA neutral entry.\n").unwrap();
+    fs::write(&readable, "---\nowner: Alpha\n---\nA neutral entry.\n").unwrap();
+    fs::write(
+        vault.join(".notes-app/migrations/rename-owner.json"),
+        br#"{"id":"rename-owner","steps":[{"rename_field":{"from":"owner","to":"group"}}]}"#,
+    )
+    .unwrap();
+    fs::create_dir_all(&app_data).unwrap();
+    fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o777)).unwrap();
+    fs::set_permissions(&vault, fs::Permissions::from_mode(0o777)).unwrap();
+    fs::set_permissions(vault.join(".notes-app"), fs::Permissions::from_mode(0o777)).unwrap();
+    fs::set_permissions(
+        vault.join(".notes-app/migrations"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    fs::set_permissions(&app_data, fs::Permissions::from_mode(0o777)).unwrap();
+    fs::set_permissions(&readable, fs::Permissions::from_mode(0o666)).unwrap();
+    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_notes"));
+    run_as_unprivileged(&mut command, &temp);
+    let output = command
+        .args([
+            arg("migrate"),
+            vault.as_os_str().to_owned(),
+            arg("rename-owner"),
+            arg("--data-dir"),
+            app_data.as_os_str().to_owned(),
+            arg("--apply"),
+            arg("--json"),
+        ])
+        .output()
+        .unwrap();
+    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o666)).unwrap();
+
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = json(&output);
+    assert!(report["skipped"].as_array().unwrap().iter().any(|item| {
+        item["path"] == "a-unreadable.md"
+            && item["reason"]
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("unavailable:")
+    }));
+    assert_eq!(
+        fs::read(&unreadable).unwrap(),
+        b"---\nowner: Alpha\n---\nA neutral entry.\n"
+    );
+    assert_eq!(
+        fs::read(&readable).unwrap(),
+        b"---\ngroup: Alpha\n---\nA neutral entry.\n"
+    );
+}
+
+#[test]
+fn stale_note_does_not_apply_its_catalog_migration_action() {
+    let temp = TestDirectory::new();
+    let vault = temp.path().join("vault");
+    let app_data = temp.path().join("app-data");
+    fs::create_dir_all(vault.join(".notes-app/migrations")).unwrap();
+    fs::create_dir_all(vault.join(".notes-app/schemas")).unwrap();
+    for index in 0..400 {
+        fs::write(
+            vault.join(format!("note-{index:04}.md")),
+            "A neutral entry.\n",
+        )
+        .unwrap();
+    }
+    fs::write(
+        vault.join("zzzz-stale.md"),
+        "---\nowner: Alpha\n---\nA neutral entry.\n",
+    )
+    .unwrap();
+    fs::write(
+        vault.join(".notes-app/schemas/entry.schema.json"),
+        br#"{"$id":"entry","x-notes":{"match":[{"folder":"**"}]},"properties":{"owner":{"type":"string","x-notes":{"storage":"markdown"}}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        vault.join(".notes-app/migrations/move-owner.json"),
+        br#"{"id":"move-owner","steps":[{"change_storage":{"field":"owner","from":"markdown","to":"app"}}]}"#,
+    )
+    .unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_notes"))
+        .args([
+            arg("migrate"),
+            vault.as_os_str().to_owned(),
+            arg("move-owner"),
+            arg("--data-dir"),
+            app_data.as_os_str().to_owned(),
+            arg("--apply"),
+            arg("--json"),
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let _journal = wait_for_migration_journal(&mut child, &app_data, "move-owner");
+    let external_edit = "---\nowner: Alpha\n---\nExternal edit\n";
+    fs::write(vault.join("zzzz-stale.md"), external_edit).unwrap();
+
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = json(&output);
+    assert!(
+        report["skipped"].as_array().unwrap().iter().any(|item| {
+            item["path"] == "zzzz-stale.md" && item["reason"] == "revision_conflict"
+        })
+    );
+    assert_eq!(
+        fs::read(vault.join("zzzz-stale.md")).unwrap(),
+        external_edit.as_bytes()
+    );
+
+    let catalog = Catalog::open_read_only(&vault).unwrap();
+    if let Some(identity) = catalog.note_identity_for_path("zzzz-stale.md") {
+        assert_eq!(
+            catalog.app_property(&identity.id, "owner").value,
+            None,
+            "a stale note's catalog value was migrated"
+        );
+    }
+}
+
+#[test]
 fn apply_reports_stale_missing_and_unavailable_files_without_replacing_them() {
     let temp = TestDirectory::new();
     let vault = temp.path().join("vault");
@@ -971,6 +1129,13 @@ fn apply_reports_stale_missing_and_unavailable_files_without_replacing_them() {
         external_edit.as_bytes()
     );
     assert!(!vault.join("zz-missing.md").exists());
+    #[cfg(unix)]
+    assert!(
+        fs::symlink_metadata(vault.join("zzz-unavailable.md"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
     assert_eq!(
         fs::read(external).unwrap(),
         b"external file must remain unchanged\n"
@@ -996,6 +1161,46 @@ fn oversized_migration_spec_is_rejected_without_writing_notes_or_local_state() {
         arg("migrate"),
         vault.as_os_str().to_owned(),
         arg("large-spec"),
+        arg("--data-dir"),
+        app_data.as_os_str().to_owned(),
+    ]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(fs::read(vault.join("entry.md")).unwrap(), note);
+    assert!(!app_data.exists());
+}
+
+#[test]
+fn oversized_predicate_config_is_rejected_without_planning_a_partial_migration() {
+    let temp = TestDirectory::new();
+    let vault = temp.path().join("vault");
+    let app_data = temp.path().join("app-data");
+    let note = b"---\nowner: Alpha\n---\nA neutral entry.\n";
+    fs::create_dir_all(vault.join(".notes-app/migrations")).unwrap();
+    fs::write(vault.join("entry.md"), note).unwrap();
+    fs::write(
+        vault.join(".notes-app/predicates.json"),
+        format!(
+            r#"{{"owner":{{"cardinality":"one"}},"padding":"{}"}}"#,
+            "x".repeat(16 * 1024 * 1024)
+        ),
+    )
+    .unwrap();
+    fs::write(
+        vault.join(".notes-app/migrations/rename-owner.json"),
+        br#"{"id":"rename-owner","steps":[{"rename_predicate":{"from":"owner","to":"group"}}]}"#,
+    )
+    .unwrap();
+
+    let output = invoke(&[
+        arg("migrate"),
+        vault.as_os_str().to_owned(),
+        arg("rename-owner"),
         arg("--data-dir"),
         app_data.as_os_str().to_owned(),
     ]);

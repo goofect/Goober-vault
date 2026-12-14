@@ -79,7 +79,8 @@ pub struct MigrationCatalogChange {
 #[serde(rename_all = "snake_case")]
 enum CatalogPhase {
     BeforeFiles,
-    BeforeNotes,
+    #[serde(alias = "before_notes")]
+    AfterNotes,
     AfterFiles,
 }
 
@@ -1119,7 +1120,7 @@ fn storage_step_plan(
                     value: Some(property.value.clone()),
                     expected_heads: state.heads,
                     dependencies: Vec::new(),
-                    phase: CatalogPhase::BeforeNotes,
+                    phase: CatalogPhase::AfterNotes,
                     requires_file: false,
                 });
                 changes.push(migration_catalog_change(
@@ -1350,7 +1351,7 @@ fn app_step_plan(
                     value: Some(property.value.clone()),
                     expected_heads: destination.heads,
                     dependencies: Vec::new(),
-                    phase: CatalogPhase::BeforeNotes,
+                    phase: CatalogPhase::AfterNotes,
                     requires_file: false,
                 });
                 changes.push(migration_catalog_change(
@@ -1393,7 +1394,7 @@ fn app_step_plan(
                 value: Some(replacement.clone()),
                 expected_heads: state.heads.clone(),
                 dependencies: Vec::new(),
-                phase: CatalogPhase::BeforeNotes,
+                phase: CatalogPhase::AfterNotes,
                 requires_file: false,
             });
             changes.push(migration_catalog_change(
@@ -1745,11 +1746,13 @@ fn build_journal(
             );
         }
     }
+    let changed_note_paths = note_sources.keys().cloned().collect::<BTreeSet<_>>();
     for (path, (before, after, revision, _size)) in note_sources {
         changed.insert(path, (before.into_bytes(), after.into_bytes(), revision));
     }
     for action in &mut catalog_actions {
         action.dependencies.clone_from(&config_dependencies);
+        action.requires_file |= changed_note_paths.contains(&action.path);
     }
     let mut files = Vec::new();
     let mut changes = Vec::new();
@@ -2128,7 +2131,11 @@ fn run_catalog_phase(
         .iter()
         .filter(|action| action.phase == phase)
     {
-        if action.requires_file && !applied_paths.contains(&action.path) {
+        let note_change_planned = journal
+            .changes
+            .iter()
+            .any(|change| change.path == action.path && !change.path.starts_with(".notes-app/"));
+        if (action.requires_file || note_change_planned) && !applied_paths.contains(&action.path) {
             skipped.push(MigrationSkip {
                 path: action.path.clone(),
                 reason: "catalog_source_not_written".into(),
@@ -2190,20 +2197,7 @@ fn run_journal(
         &mut blocked_paths,
         &mut skipped,
     )?;
-    let mut before_notes_ran = false;
     for change in &journal.changes {
-        if !change.path.starts_with(".notes-app/") && !before_notes_ran {
-            let applied_paths = applied.iter().cloned().collect::<BTreeSet<_>>();
-            run_catalog_phase(
-                catalog,
-                journal,
-                CatalogPhase::BeforeNotes,
-                &applied_paths,
-                &mut blocked_paths,
-                &mut skipped,
-            )?;
-            before_notes_ran = true;
-        }
         if blocked_paths.contains(&change.path) {
             continue;
         }
@@ -2317,18 +2311,15 @@ fn run_journal(
             Err(source) => return Err(io_error(&path, source)),
         }
     }
-    if !before_notes_ran {
-        let applied_paths = applied.iter().cloned().collect::<BTreeSet<_>>();
-        run_catalog_phase(
-            catalog,
-            journal,
-            CatalogPhase::BeforeNotes,
-            &applied_paths,
-            &mut blocked_paths,
-            &mut skipped,
-        )?;
-    }
     let applied_paths = applied.iter().cloned().collect::<BTreeSet<_>>();
+    run_catalog_phase(
+        catalog,
+        journal,
+        CatalogPhase::AfterNotes,
+        &applied_paths,
+        &mut blocked_paths,
+        &mut skipped,
+    )?;
     run_catalog_phase(
         catalog,
         journal,
