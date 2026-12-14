@@ -382,6 +382,16 @@ fn make_context_note(
         })
         .collect::<Result<Vec<_>>>()?;
     let blocks = if include.blocks.is_empty() {
+        let indexed_hash = index
+            .indexed_hash(&row.note)?
+            .ok_or_else(|| Error::NotANote(row.note.clone()))?;
+        let revision = vault.note_revision(&row.note)?;
+        if revision.hash != indexed_hash {
+            return Err(invalid(format!(
+                "context index is stale for '{}'; rebuild the index",
+                row.note
+            )));
+        }
         Vec::new()
     } else {
         let indexed = index.blocks(&row.note)?;
@@ -517,4 +527,44 @@ fn render_markdown_note(note: &ContextNote) -> String {
 
 fn invalid(message: impl Into<String>) -> Error {
     Error::InvalidQuery(message.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::{ContextRequest, compile};
+    use crate::{Error, Vault, index::Index};
+
+    #[test]
+    fn context_does_not_treat_an_evicted_note_as_empty() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root.join(".notes-app/contexts")).unwrap();
+        fs::write(root.join(".notes-app/predicates.json"), "{}").unwrap();
+        fs::write(
+            root.join(".notes-app/contexts/nearby.json"),
+            r#"{"id":"nearby","name":"Nearby","hops":[],"include":{"fields":[],"blocks":["heading"]},"max_chars":1000,"format":"json"}"#,
+        )
+        .unwrap();
+        let note_path = root.join("Alpha.md");
+        fs::write(&note_path, "# Alpha\n").unwrap();
+
+        let mut vault = Vault::open(root).unwrap();
+        let mut index = Index::open_in_memory().unwrap();
+        index.sync(&vault).unwrap();
+        let reader = index.reader().unwrap();
+        vault.mark_unavailable_for_test("Alpha.md");
+        fs::remove_file(note_path).unwrap();
+
+        let result = compile(
+            &vault,
+            &reader,
+            &ContextRequest {
+                context_id: "nearby".into(),
+                note_path: "Alpha.md".into(),
+            },
+        );
+        assert!(matches!(result, Err(Error::FileUnavailable(_))));
+    }
 }

@@ -2,6 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use notes_core::{index::Index, vault::Vault};
@@ -149,6 +150,16 @@ fn json(output: &Output) -> serde_json::Value {
             output.stdout
         )
     })
+}
+
+fn save_spec(fixture: &ContextFixture, spec: &serde_json::Value) {
+    fs::write(&fixture.context, serde_json::to_vec(spec).unwrap()).unwrap();
+}
+
+fn rebuild_index(fixture: &ContextFixture) {
+    let vault = Vault::open(&fixture.vault).unwrap();
+    let (mut index, _) = Index::open(&fixture.index).unwrap();
+    index.sync(&vault).unwrap();
 }
 
 #[test]
@@ -350,4 +361,177 @@ fn context_refuses_a_note_that_grew_after_indexing_without_writing_it() {
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());
     assert_eq!(fs::read(note_path).unwrap(), edited);
+}
+
+#[test]
+fn context_rejects_same_size_stale_index_when_only_fields_are_included() {
+    let temp = TestDirectory::new();
+    let fixture = fixture(&temp, 12);
+    let mut spec: serde_json::Value =
+        serde_json::from_slice(&fs::read(&fixture.context).unwrap()).unwrap();
+    spec["hops"] = serde_json::json!([]);
+    spec["include"]["fields"] = serde_json::json!(["status"]);
+    spec["include"]["blocks"] = serde_json::json!([]);
+    save_spec(&fixture, &spec);
+
+    let path = fixture.vault.join("Alpha.md");
+    let before = fs::read(&path).unwrap();
+    let edited = String::from_utf8(before.clone())
+        .unwrap()
+        .replace("status: active", "status: paused");
+    assert_eq!(edited.len(), before.len());
+    fs::write(&path, edited).unwrap();
+
+    let output = invoke(&fixture, "neighborhood", "Alpha.md");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn context_preserves_crlf_unicode_blocks_and_respects_character_limit() {
+    let temp = TestDirectory::new();
+    let fixture = fixture(&temp, 12);
+    let mut spec: serde_json::Value =
+        serde_json::from_slice(&fs::read(&fixture.context).unwrap()).unwrap();
+    spec["hops"] = serde_json::json!([]);
+    spec["include"]["fields"] = serde_json::json!([]);
+    spec["include"]["blocks"] = serde_json::json!(["heading", "task", "code"]);
+    spec["max_chars"] = serde_json::json!(10000);
+    save_spec(&fixture, &spec);
+
+    let source = "\u{feff}# Café 🫖\r\n\r\n- [ ] action 🧪\r\n\r\n```text\r\ncafé 🫖\r\nsecond line 🧪\r\n```\r\n";
+    fs::write(fixture.vault.join("Alpha.md"), source.as_bytes()).unwrap();
+    rebuild_index(&fixture);
+    let before = fs::read(fixture.vault.join("Alpha.md")).unwrap();
+
+    let output = invoke(&fixture, "neighborhood", "Alpha.md");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = String::from_utf8(output.stdout.clone()).unwrap();
+    let packet = json(&output);
+    let blocks = packet["notes"][0]["blocks"].as_array().unwrap();
+    assert!(
+        blocks
+            .iter()
+            .any(|block| block["text"].as_str().unwrap().contains("Café 🫖"))
+    );
+    assert!(
+        blocks
+            .iter()
+            .any(|block| block["text"].as_str().unwrap().contains("action 🧪"))
+    );
+    assert!(blocks.iter().any(|block| {
+        block["kind"] == "code" && block["text"].as_str().unwrap().contains("\r\n")
+    }));
+    assert_eq!(fs::read(fixture.vault.join("Alpha.md")).unwrap(), before);
+
+    let max_chars = text.chars().count();
+    assert!(text.len() > max_chars);
+    spec["max_chars"] = serde_json::json!(max_chars);
+    save_spec(&fixture, &spec);
+    let bounded = invoke(&fixture, "neighborhood", "Alpha.md");
+    assert_eq!(bounded.status.code(), Some(0));
+    assert!(String::from_utf8(bounded.stdout).unwrap().chars().count() <= max_chars);
+}
+
+#[test]
+fn context_includes_an_empty_note_with_empty_selections() {
+    let temp = TestDirectory::new();
+    let fixture = fixture(&temp, 12);
+    let mut spec: serde_json::Value =
+        serde_json::from_slice(&fs::read(&fixture.context).unwrap()).unwrap();
+    spec["hops"] = serde_json::json!([]);
+    spec["include"]["fields"] = serde_json::json!([]);
+    spec["include"]["blocks"] = serde_json::json!([]);
+    spec["max_chars"] = serde_json::json!(1000);
+    save_spec(&fixture, &spec);
+    fs::write(fixture.vault.join("Empty.md"), []).unwrap();
+    rebuild_index(&fixture);
+
+    let output = invoke(&fixture, "neighborhood", "Empty.md");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let packet = json(&output);
+    assert_eq!(packet["notes"].as_array().unwrap().len(), 1);
+    assert_eq!(packet["notes"][0]["path"], "Empty.md");
+    assert_eq!(packet["notes"][0]["fields"], serde_json::json!([]));
+    assert_eq!(packet["notes"][0]["blocks"], serde_json::json!([]));
+}
+
+#[test]
+fn context_rejects_a_missing_start_note() {
+    let temp = TestDirectory::new();
+    let fixture = fixture(&temp, 12);
+    fs::remove_file(fixture.vault.join("Alpha.md")).unwrap();
+
+    let output = invoke(&fixture, "neighborhood", "Alpha.md");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn context_rejects_a_missing_indexed_neighbor_without_partial_output() {
+    let temp = TestDirectory::new();
+    let fixture = fixture(&temp, 12);
+    fs::remove_file(fixture.vault.join("Beta.md")).unwrap();
+
+    let output = invoke(&fixture, "neighborhood", "Alpha.md");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn context_rejects_an_unreadable_included_note_without_partial_output() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = TestDirectory::new();
+    let fixture = fixture(&temp, 12);
+    let path = fixture.vault.join("Alpha.md");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+    let unreadable = fs::File::open(&path).is_err();
+    if !unreadable {
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        return;
+    }
+
+    let output = invoke(&fixture, "neighborhood", "Alpha.md");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn context_rejects_invalid_declared_json() {
+    let temp = TestDirectory::new();
+    let fixture = fixture(&temp, 12);
+    fs::write(&fixture.context, b"{ invalid").unwrap();
+
+    let output = invoke(&fixture, "neighborhood", "Alpha.md");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn concurrent_context_compiles_return_identical_bytes() {
+    let temp = TestDirectory::new();
+    let fixture = fixture(&temp, 12);
+
+    let (first, second) = thread::scope(|scope| {
+        let first = scope.spawn(|| invoke(&fixture, "neighborhood", "Alpha.md"));
+        let second = scope.spawn(|| invoke(&fixture, "neighborhood", "Alpha.md"));
+        (first.join().unwrap(), second.join().unwrap())
+    });
+
+    assert_eq!(first.status.code(), Some(0));
+    assert_eq!(second.status.code(), Some(0));
+    assert_eq!(first.stdout, second.stdout);
 }
