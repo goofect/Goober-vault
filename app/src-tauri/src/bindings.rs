@@ -28,6 +28,7 @@ use notes_core::query::{
 };
 use notes_core::rules::{RuleEvaluation, RuleStyleDescriptor, RuleStyleTokens, RuleTarget};
 use notes_core::source_offset::SourceEdit;
+use notes_core::theme::{ThemeDiagnostic, ThemeDiagnosticKind, ThemeDiagnosticSeverity, ThemeLoad};
 use notes_core::transfer::{
     BackupOptions, BackupReport, ImportReport, ManifestEntry, TransferItem,
 };
@@ -221,6 +222,10 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         LiveParse,
         SkippedBlockReferrer,
         TagCount,
+        ThemeDiagnostic,
+        ThemeDiagnosticKind,
+        ThemeDiagnosticSeverity,
+        ThemeLoad,
         TreeEntry,
         VaultEnvelope,
         VaultEvent,

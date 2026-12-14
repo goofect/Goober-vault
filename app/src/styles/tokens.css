@@ -24,7 +24,8 @@
   --accent-strong: #1f45a3;  /* a link under the pointer */
   --danger: #b42318;
   --danger-bg: #fdecea;
-  --selection: rgb(47 95 208 / 0.12);
+  --danger-contrast: #1d1d1b;
+  --selection: rgb(47 95 208 / 0.09966);
   --mark: rgb(240 200 80 / 0.45);   /* ==highlight== */
   --code-bg: #ededea;
   --shadow: 0 8px 24px rgb(0 0 0 / 0.12), 0 1px 2px rgb(0 0 0 / 0.08);

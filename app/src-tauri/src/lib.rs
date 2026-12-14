@@ -39,6 +39,7 @@ mod view_commands {
         Ok(spawn_blocking(move || session.save_layout_panel_view(request)).await??)
     }
 }
+mod shell_theme;
 mod workspace_state;
 
 use std::collections::HashMap;
@@ -2122,6 +2123,7 @@ pub fn run(started: Instant) {
             query_unsubscribe,
             workspace_state_read,
             workspace_state_write,
+            shell_theme::theme_active,
             layouts_list,
             keymap_read,
             layout_save,

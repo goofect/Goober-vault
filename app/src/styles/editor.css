@@ -155,8 +155,10 @@
   gap: calc(2 * var(--space)) calc(4 * var(--space));
   padding-block: calc(2.5 * var(--space));
 }
-.editor-banner > .lucide { @apply text-danger; }
 .editor-banner p { @apply m-0; flex: 1 1 320px; }
+.editor-banner > .lucide,
+.editor-banner p,
+.editor-banner .editor-action[data-kind="link"] { color: var(--danger-contrast); }
 .editor-actions { @apply flex flex-wrap items-center gap-2; }
 .editor-action {
   @apply px-3 bg-bg text-fg border border-line rounded-md font-ui cursor-pointer;
@@ -167,7 +169,8 @@
 .editor-action:disabled { @apply opacity-50 cursor-not-allowed; }
 @media (any-hover: hover) {
   .editor-action:hover { @apply bg-bg-raised; }
-  .editor-action[data-kind="link"]:hover { @apply bg-transparent; color: var(--accent-strong); }
+  .editor-action[data-kind="link"]:hover { @apply bg-transparent; color: var(--accent); }
+  .editor-banner .editor-action[data-kind="link"]:hover { color: var(--danger-contrast); }
 }
 
 .editor-panes { @apply flex flex-1 min-h-0; }
@@ -231,7 +234,7 @@
 .editor .cm-lp-h5 { font-size: var(--h5-size); }
 .editor .cm-lp-h6 { font-size: var(--h6-size); @apply text-fg-muted; }
 .editor .cm-lp-link { @apply text-accent underline cursor-pointer; }
-@media (any-hover: hover) { .editor .cm-lp-link:hover { color: var(--accent-strong); } }
+@media (any-hover: hover) { .editor .cm-lp-link:hover { color: var(--accent); } }
 .editor .cm-lp-embed { @apply text-fg-muted; }
 .editor .cm-lp-highlight { background: var(--mark); }
 .editor .cm-lp-quote { @apply border-l-2 border-line text-fg-muted; padding-left: calc(3 * var(--space)); }
