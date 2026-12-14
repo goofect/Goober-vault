@@ -227,6 +227,8 @@ pub struct NoteIdentity {
 pub struct CatalogSyncState {
     pub incomplete_devices: Vec<String>,
     pub ambiguous_fingerprints: Vec<String>,
+    #[ts(optional)]
+    pub diagnostics: Option<Vec<String>>,
 }
 
 /// Outcome of choosing one schema version as the resolution of all current heads.
@@ -263,6 +265,8 @@ struct CatalogCheckpoint {
     format_version: u32,
     vector_clock: BTreeMap<String, u64>,
     lamport: u64,
+    #[serde(default)]
+    retirements: BTreeMap<String, u64>,
     state: Vec<CatalogEvent>,
 }
 
@@ -273,9 +277,12 @@ struct CatalogRead {
     /// applied; the device reports them in a conflict file when it returns.
     ignored_events: Vec<CatalogEvent>,
     sync_state: CatalogSyncState,
+    retirements: BTreeMap<String, u64>,
+    rejected_checkpoint_coverage: BTreeMap<String, u64>,
     vector_clock: BTreeMap<String, u64>,
     lamport: u64,
     checkpoints: BTreeMap<String, CatalogCheckpoint>,
+    checkpoint_clocks: BTreeSet<BTreeMap<String, u64>>,
     tail_stats: HashMap<String, (u64, u64)>,
 }
 
@@ -289,9 +296,11 @@ pub struct Catalog {
     ambiguous_identities: Mutex<BTreeSet<String>>,
     pending_identities: Mutex<Vec<Value>>,
     sync_state: Mutex<CatalogSyncState>,
+    retirements: Mutex<BTreeMap<String, u64>>,
     vector_clock: Mutex<BTreeMap<String, u64>>,
     lamport: Mutex<u64>,
     checkpoints: Mutex<BTreeMap<String, CatalogCheckpoint>>,
+    checkpoint_clocks: Mutex<BTreeSet<BTreeMap<String, u64>>>,
     tail_stats: Mutex<HashMap<String, (u64, u64)>>,
     operation: CatalogOperationLock,
     /// (events, bytes) since the last checkpoint that trigger the next one.
@@ -820,25 +829,42 @@ fn compact_checkpoint_state(events: &[CatalogEvent]) -> Result<Vec<CatalogEvent>
     Ok(state)
 }
 
+/// Checkpoints that miss a retirement are left out (D138), unless that hides what a clean
+/// one of them holds and the event files cannot give back (D152).
 fn read_catalog(root: &Path) -> Result<CatalogRead> {
+    let (read, hidden) = read_catalog_from(root, false)?;
+    if hidden {
+        return Ok(read_catalog_from(root, true)?.0);
+    }
+    Ok(read)
+}
+
+fn read_catalog_from(root: &Path, use_fallbacks: bool) -> Result<(CatalogRead, bool)> {
     let Some(dir) = checked_vault_dir(root, Path::new(CATALOG_DIR))? else {
-        return Ok(CatalogRead {
+        let read = CatalogRead {
             events: Vec::new(),
             tail_events: Vec::new(),
             ignored_events: Vec::new(),
             sync_state: CatalogSyncState {
                 incomplete_devices: Vec::new(),
                 ambiguous_fingerprints: Vec::new(),
+                diagnostics: Some(Vec::new()),
             },
+            retirements: BTreeMap::new(),
+            rejected_checkpoint_coverage: BTreeMap::new(),
             vector_clock: BTreeMap::new(),
             lamport: 0,
             checkpoints: BTreeMap::new(),
+            checkpoint_clocks: BTreeSet::new(),
             tail_stats: HashMap::new(),
-        });
+        };
+        return Ok((read, false));
     };
     let mut sequence_files_by_device = BTreeMap::<String, BTreeMap<u64, Vec<PathBuf>>>::new();
-    let mut checkpoints = BTreeMap::<String, CatalogCheckpoint>::new();
+    let mut candidates = BTreeMap::<String, Vec<(String, CatalogCheckpoint)>>::new();
+    let mut checkpoint_clocks = BTreeSet::new();
     let mut incomplete = BTreeSet::new();
+    let mut diagnostics = Vec::new();
     let entries = match fs::read_dir(&dir) {
         Ok(entries) => entries,
         Err(e) => return Err(io_error(&dir, e)),
@@ -879,19 +905,11 @@ fn read_catalog(root: &Path) -> Result<CatalogRead> {
                     incomplete.insert(device_id.clone());
                     continue;
                 }
-                if let Some(existing) = checkpoints.get(hash) {
-                    let old = serde_json::to_vec(existing)
-                        .map_err(|error| Error::Catalog(error.to_string()))?;
-                    let new = serde_json::to_vec(&checkpoint)
-                        .map_err(|error| Error::Catalog(error.to_string()))?;
-                    if old != new {
-                        return Err(Error::Catalog(format!(
-                            "conflicting catalog checkpoints for clock {hash}"
-                        )));
-                    }
-                } else {
-                    checkpoints.insert(hash.to_string(), checkpoint);
-                }
+                checkpoint_clocks.insert(checkpoint.vector_clock.clone());
+                candidates
+                    .entry(hash.to_string())
+                    .or_default()
+                    .push((device_id.clone(), checkpoint));
             } else if let Some(n) = name
                 .strip_suffix(".json")
                 .or_else(|| name.strip_suffix(".ndjson"))
@@ -905,6 +923,74 @@ fn read_catalog(root: &Path) -> Result<CatalogRead> {
                     .or_default()
                     .push(path);
             }
+        }
+    }
+
+    // D138: every retirement record in the vault counts before any checkpoint is used.
+    let file_records = retirement_events_from_files(&sequence_files_by_device);
+    let mut records = file_records.clone();
+    records.extend(
+        candidates
+            .values()
+            .flatten()
+            .flat_map(|(_, checkpoint)| &checkpoint.state)
+            .filter(|event| event.kind == "device.retire")
+            .cloned(),
+    );
+    let retirements = applied_retirements(&records);
+    let mut checkpoints = BTreeMap::<String, CatalogCheckpoint>::new();
+    // How far rejected checkpoints reach. Their state is never loaded.
+    let mut rejected_checkpoint_coverage = BTreeMap::<String, u64>::new();
+    let mut fallbacks = Vec::new();
+    for (hash, variants) in candidates {
+        for (owner, checkpoint) in variants {
+            let unlisted = |(device, cutoff): &(&String, &u64)| {
+                checkpoint.retirements.get(*device) != Some(*cutoff)
+            };
+            if let Some((device, cutoff)) = retirements.iter().find(unlisted) {
+                // D152: one that covers no such device beyond its cutoff holds nothing
+                // the retirement excludes.
+                let clean = retirements.iter().filter(unlisted).all(|(device, cutoff)| {
+                    checkpoint
+                        .vector_clock
+                        .get(device)
+                        .is_none_or(|seen| seen <= cutoff)
+                });
+                if clean {
+                    fallbacks.push((hash.clone(), checkpoint.clone()));
+                    if use_fallbacks {
+                        continue;
+                    }
+                }
+                diagnostics.push(format!(
+                    "Rejected checkpoint {hash} from {owner}: does not list retirement of {device} through sequence {cutoff}."
+                ));
+                for (device, sequence) in checkpoint.vector_clock {
+                    let covered = rejected_checkpoint_coverage.entry(device).or_default();
+                    *covered = (*covered).max(sequence);
+                }
+            } else if let Some(existing) = checkpoints.get(&hash) {
+                let old = serde_json::to_vec(existing)
+                    .map_err(|error| Error::Catalog(error.to_string()))?;
+                let new = serde_json::to_vec(&checkpoint)
+                    .map_err(|error| Error::Catalog(error.to_string()))?;
+                if old != new {
+                    return Err(Error::Catalog(format!(
+                        "conflicting catalog checkpoints for clock {hash}"
+                    )));
+                }
+            } else {
+                checkpoints.insert(hash.clone(), checkpoint);
+            }
+        }
+    }
+
+    if use_fallbacks {
+        // A variant that lists every retirement wins over one with the same clock that does not.
+        for (hash, checkpoint) in &fallbacks {
+            checkpoints
+                .entry(hash.clone())
+                .or_insert_with(|| checkpoint.clone());
         }
     }
 
@@ -932,6 +1018,9 @@ fn read_catalog(root: &Path) -> Result<CatalogRead> {
         let base = vector_clock.get(&device_id).copied().unwrap_or_default();
         let mut expected = base.saturating_add(1);
         let mut stopped = false;
+        // A gap that a rejected checkpoint accounts for is not an unfinished sync.
+        let rejected = rejected_checkpoint_coverage.get(&device_id);
+        let explained = |first: u64| rejected.is_some_and(|covered| first - 1 <= *covered);
         for (first_sequence, paths) in sequence_files {
             if stopped {
                 break;
@@ -948,7 +1037,9 @@ fn read_catalog(root: &Path) -> Result<CatalogRead> {
                         continue;
                     }
                     if first_sequence != expected {
-                        incomplete.insert(device_id.clone());
+                        if first_sequence < expected || !explained(first_sequence) {
+                            incomplete.insert(device_id.clone());
+                        }
                         stopped = true;
                         break;
                     }
@@ -983,7 +1074,9 @@ fn read_catalog(root: &Path) -> Result<CatalogRead> {
                 }
 
                 if first_sequence > expected {
-                    incomplete.insert(device_id.clone());
+                    if !explained(first_sequence) {
+                        incomplete.insert(device_id.clone());
+                    }
                     stopped = true;
                     break;
                 }
@@ -1040,17 +1133,34 @@ fn read_catalog(root: &Path) -> Result<CatalogRead> {
             }
         }
     }
+    for (device, covered) in &rejected_checkpoint_coverage {
+        let loaded = vector_clock.get(device).copied().unwrap_or_default();
+        if loaded < *covered && !incomplete.contains(device) {
+            diagnostics.push(format!(
+                "Catalog has missing event files for {device} from sequence {} through {covered}: only a rejected checkpoint holds them, so that state was not loaded.",
+                loaded + 1
+            ));
+        }
+    }
+    // A record beyond a sequence gap still retires its device.
+    for record in file_records {
+        if !events
+            .iter()
+            .any(|event| event.device_id == record.device_id && event.sequence == record.sequence)
+        {
+            events.push(record);
+        }
+    }
     events.sort_by(|a, b| {
         a.lamport
             .cmp(&b.lamport)
             .then_with(|| a.device_id.cmp(&b.device_id))
             .then_with(|| a.sequence.cmp(&b.sequence))
     });
-    let cutoffs = retirement_cutoffs(&events);
     let mut ignored_events = Vec::new();
-    if !cutoffs.is_empty() {
+    if !retirements.is_empty() {
         let after_retirement = |event: &CatalogEvent| {
-            cutoffs
+            retirements
                 .get(&event.device_id)
                 .is_some_and(|cutoff| event.sequence > *cutoff)
         };
@@ -1064,7 +1174,7 @@ fn read_catalog(root: &Path) -> Result<CatalogRead> {
     }
     // The clock and Lamport time count only applied events, so that no checkpoint made
     // here covers, and lets pruning delete, what a retired device never published.
-    for (device, cutoff) in &cutoffs {
+    for (device, cutoff) in &retirements {
         if let Some(sequence) = vector_clock.get_mut(device) {
             *sequence = (*sequence).min(*cutoff);
         }
@@ -1074,19 +1184,30 @@ fn read_catalog(root: &Path) -> Result<CatalogRead> {
         .map(|event| event.lamport)
         .fold(lamport, u64::max);
     let ambiguous_fingerprints = ambiguous_identity_keys(&events).into_iter().collect();
-    Ok(CatalogRead {
+    let hidden = fallbacks.iter().any(|(_, checkpoint)| {
+        checkpoint
+            .vector_clock
+            .iter()
+            .any(|(device, seen)| vector_clock.get(device).is_none_or(|loaded| loaded < seen))
+    });
+    let read = CatalogRead {
         events,
         tail_events,
         ignored_events,
         sync_state: CatalogSyncState {
             incomplete_devices: incomplete.into_iter().collect(),
             ambiguous_fingerprints,
+            diagnostics: Some(diagnostics),
         },
+        retirements,
+        rejected_checkpoint_coverage,
         vector_clock,
         lamport,
         checkpoints,
+        checkpoint_clocks,
         tail_stats,
-    })
+    };
+    Ok((read, hidden))
 }
 
 fn parse_hashed_catalog_event(line: &[u8]) -> Option<CatalogEvent> {
@@ -1122,8 +1243,8 @@ fn record_catalog_tail_event(
 
 /// The last sequence of a retired device that the retiring device had seen. Anything the
 /// retired device wrote beyond it was never published to the others.
-fn retirement_cutoffs(events: &[CatalogEvent]) -> HashMap<String, u64> {
-    let mut cutoffs = HashMap::<String, u64>::new();
+fn retirement_cutoffs(events: &[CatalogEvent]) -> BTreeMap<String, u64> {
+    let mut cutoffs = BTreeMap::<String, u64>::new();
     for event in events.iter().filter(|event| event.kind == "device.retire") {
         if let Some(last) = event.payload.get("last_sequence").and_then(Value::as_u64) {
             cutoffs
@@ -1133,6 +1254,87 @@ fn retirement_cutoffs(events: &[CatalogEvent]) -> HashMap<String, u64> {
         }
     }
     cutoffs
+}
+
+/// The cutoffs that hold. A record written by a device after it was retired was never
+/// published and does not count, unless the two devices retired each other: D119 does not
+/// order those, so both keep counting.
+fn applied_retirements(records: &[CatalogEvent]) -> BTreeMap<String, u64> {
+    let all = retirement_cutoffs(records);
+    let counted = records
+        .iter()
+        .filter(|record| {
+            all.get(&record.device_id)
+                .is_none_or(|cutoff| record.sequence <= *cutoff)
+                || records.iter().any(|other| {
+                    other.device_id == record.entity && other.entity == record.device_id
+                })
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    retirement_cutoffs(&counted)
+}
+
+fn retirement_events_from_files(
+    files: &BTreeMap<String, BTreeMap<u64, Vec<PathBuf>>>,
+) -> Vec<CatalogEvent> {
+    let mut retirements = Vec::new();
+    // A gap stops causal replay, but it must not hide a later retirement record.
+    for (device_id, sequence_files) in files {
+        for (&first_sequence, paths) in sequence_files {
+            let mut paths = paths.clone();
+            paths.sort();
+            for path in paths {
+                let is_segment = path.extension().is_some_and(|ext| ext == "ndjson");
+                if !is_segment {
+                    let Ok(bytes) = fs::read(&path) else {
+                        continue;
+                    };
+                    let Ok(event) = serde_json::from_slice::<CatalogEvent>(&bytes) else {
+                        continue;
+                    };
+                    if event.format_version != FORMAT_VERSION
+                        || event.device_id != *device_id
+                        || event.sequence != first_sequence
+                    {
+                        continue;
+                    }
+                    if event.kind == "device.retire" {
+                        retirements.push(event);
+                    }
+                    continue;
+                }
+
+                let Ok(bytes) = fs::read(&path) else {
+                    continue;
+                };
+                let mut sequence = first_sequence;
+                for raw_line in bytes.split_inclusive(|byte| *byte == b'\n') {
+                    if !raw_line.ends_with(b"\n") {
+                        break;
+                    }
+                    let line_sequence = sequence;
+                    sequence = sequence.saturating_add(1);
+                    let line = raw_line[..raw_line.len() - 1]
+                        .strip_suffix(b"\r")
+                        .unwrap_or(&raw_line[..raw_line.len() - 1]);
+                    let Some(event) = parse_hashed_catalog_event(line) else {
+                        continue;
+                    };
+                    if event.format_version != FORMAT_VERSION
+                        || event.device_id != *device_id
+                        || event.sequence != line_sequence
+                    {
+                        continue;
+                    }
+                    if event.kind == "device.retire" {
+                        retirements.push(event);
+                    }
+                }
+            }
+        }
+    }
+    retirements
 }
 
 fn property_payload_for<'a>(event: &'a CatalogEvent, key: &str) -> Option<&'a Value> {
@@ -1476,6 +1678,26 @@ fn anchored_identity_reconciliation(
     })))
 }
 
+impl CatalogRead {
+    /// Events this device appends after a gap that only a rejected checkpoint fills would
+    /// never be applied.
+    fn has_rejected_gap(&self, device_id: &str) -> bool {
+        self.rejected_checkpoint_coverage.get(device_id) > self.vector_clock.get(device_id)
+    }
+}
+
+/// Stores and returns a new local identity, with its own sequence and counter.
+fn new_device_state(state_path: &Path) -> Result<DeviceState> {
+    let state = DeviceState {
+        device_id: uuid::Uuid::new_v4().to_string(),
+        last_sequence: 0,
+        local_counter: 0,
+    };
+    let bytes = serde_json::to_vec(&state).map_err(|error| Error::Catalog(error.to_string()))?;
+    replace_file(state_path, &bytes).map_err(|error| io_error(state_path, error))?;
+    Ok(state)
+}
+
 impl Catalog {
     fn from_read(
         vault_root: &Path,
@@ -1496,9 +1718,11 @@ impl Catalog {
             ambiguous_identities: Mutex::new(ambiguous_identities),
             pending_identities: Mutex::new(Vec::new()),
             sync_state: Mutex::new(read.sync_state),
+            retirements: Mutex::new(read.retirements),
             vector_clock: Mutex::new(read.vector_clock),
             lamport: Mutex::new(lamport),
             checkpoints: Mutex::new(read.checkpoints),
+            checkpoint_clocks: Mutex::new(read.checkpoint_clocks),
             tail_stats: Mutex::new(read.tail_stats),
             operation,
             checkpoint_limits: (CHECKPOINT_EVENTS, CHECKPOINT_BYTES),
@@ -1608,8 +1832,7 @@ impl Catalog {
             .map_err(|error| io_error(state_path, error))?;
             let catalog = Self::from_read(vault_root, state_path, state, read, operation.clone());
             if !retired {
-                catalog.append(
-                    "device.retire",
+                catalog.append_retirement_locked(
                     &old_device,
                     serde_json::json!({
                         "reason":"device state restored from backup",
@@ -1618,6 +1841,16 @@ impl Catalog {
                 )?;
             }
             return Ok(catalog);
+        }
+        if read.has_rejected_gap(&state.device_id) && !retired && restored_registration.is_none() {
+            state = new_device_state(state_path)?;
+            return Ok(Self::from_read(
+                vault_root,
+                state_path,
+                state,
+                read,
+                operation.clone(),
+            ));
         }
         if retired || local_sequence > state.last_sequence {
             // A single event can be ahead when a process stopped after the immutable event
@@ -1654,6 +1887,9 @@ impl Catalog {
                     last_sequence: 0,
                     local_counter: 0,
                 };
+                let bytes = serde_json::to_vec(&state)
+                    .map_err(|error| Error::Catalog(error.to_string()))?;
+                replace_file(state_path, &bytes).map_err(|error| io_error(state_path, error))?;
                 let catalog =
                     Self::from_read(vault_root, state_path, state, read, operation.clone());
                 let mut registration = serde_json::json!({"restored_from": old_device});
@@ -1661,8 +1897,7 @@ impl Catalog {
                     registration["identity_reconciliation"] = reconciliation;
                 }
                 catalog.append("device.register", &catalog.device_id(), registration)?;
-                catalog.append(
-                    "device.retire",
+                catalog.append_retirement_locked(
                     &old_device,
                     serde_json::json!({
                         "reason":"device state restored from backup",
@@ -2061,6 +2296,27 @@ impl Catalog {
             .collect()
     }
 
+    /// The cutoffs from the last read, and from retirements appended since.
+    fn retirements(&self) -> BTreeMap<String, u64> {
+        let mut cutoffs = self.retirements.lock().unwrap().clone();
+        for (device, last) in retirement_cutoffs(&self.events.lock().unwrap()) {
+            let cutoff = cutoffs.entry(device).or_insert(last);
+            *cutoff = (*cutoff).min(last);
+        }
+        cutoffs
+    }
+
+    /// Appends a retirement and checkpoints at once, so that pruning can continue: it needs a
+    /// checkpoint that lists every retirement (D138). The checkpoint is made from the state
+    /// loaded before the retirement, which a checkpoint covering too much would not survive.
+    fn append_retirement_locked(&self, device_id: &str, payload: Value) -> Result<()> {
+        self.append("device.retire", device_id, payload)?;
+        if !self.read_only {
+            self.checkpoint_loaded_locked()?;
+        }
+        Ok(())
+    }
+
     /// A device retirement is an explicit action; callers should invoke it only after
     /// showing the confirmation step to the user.
     pub fn retire_device(&self, device_id: &str, confirmed: bool) -> Result<()> {
@@ -2087,8 +2343,7 @@ impl Catalog {
             .get(device_id)
             .copied()
             .unwrap_or_default();
-        self.append(
-            "device.retire",
+        self.append_retirement_locked(
             device_id,
             serde_json::json!({"reason":"retired by user","last_sequence":last_sequence}),
         )?;
@@ -2147,6 +2402,11 @@ impl Catalog {
 
     fn create_checkpoint_locked(&self) -> Result<String> {
         self.refresh_locked()?;
+        self.checkpoint_loaded_locked()
+    }
+
+    /// Checkpoints what is in memory, without reading the vault again.
+    fn checkpoint_loaded_locked(&self) -> Result<String> {
         let device_id = self.device_id();
         let registered = self
             .events
@@ -2159,11 +2419,22 @@ impl Catalog {
         }
         let vector_clock = self.vector_clock.lock().unwrap().clone();
         let hash = checkpoint_hash(&vector_clock)?;
-        let state = compact_checkpoint_state(&self.events.lock().unwrap())?;
+        let events = self.events.lock().unwrap().clone();
+        let retirements = self.retirements();
+        let applied_events = events
+            .into_iter()
+            .filter(|event| {
+                !retirements
+                    .get(&event.device_id)
+                    .is_some_and(|cutoff| event.sequence > *cutoff)
+            })
+            .collect::<Vec<_>>();
+        let state = compact_checkpoint_state(&applied_events)?;
         let checkpoint = CatalogCheckpoint {
             format_version: FORMAT_VERSION,
             vector_clock: vector_clock.clone(),
             lamport: *self.lamport.lock().unwrap(),
+            retirements,
             state,
         };
         let directory =
@@ -2187,6 +2458,10 @@ impl Catalog {
             .lock()
             .unwrap()
             .insert(hash.clone(), checkpoint);
+        self.checkpoint_clocks
+            .lock()
+            .unwrap()
+            .insert(vector_clock.clone());
         {
             let mut stats = self.tail_stats.lock().unwrap();
             for device in vector_clock.keys() {
@@ -2220,18 +2495,28 @@ impl Catalog {
             return Ok(());
         }
         // Another device may have checkpointed before it saw a retirement.
-        let cutoffs = retirement_cutoffs(&events);
+        let cutoffs = self.retirements();
         let checkpoints = self.checkpoints.lock().unwrap().clone();
-        for (hash, checkpoint) in checkpoints {
+        let checkpoint_clocks = self.checkpoint_clocks.lock().unwrap().clone();
+        for (hash, checkpoint) in &checkpoints {
+            if checkpoint_clocks
+                .iter()
+                .any(|clock| !clock_dominates(&checkpoint.vector_clock, clock))
+            {
+                continue;
+            }
+            if checkpoint.retirements != cutoffs {
+                continue;
+            }
             let acknowledged_by_all = registered
                 .iter()
-                .all(|device| has_checkpoint_ack(&events, device, &hash));
+                .all(|device| has_checkpoint_ack(&events, device, hash));
             if !acknowledged_by_all {
                 continue;
             }
-            for (device_id, covered) in checkpoint.vector_clock {
+            for (device_id, covered) in &checkpoint.vector_clock {
                 let Some(device_dir) =
-                    checked_vault_dir(&self.vault_root, &Path::new(CATALOG_DIR).join(&device_id))?
+                    checked_vault_dir(&self.vault_root, &Path::new(CATALOG_DIR).join(device_id))?
                 else {
                     continue;
                 };
@@ -2253,7 +2538,7 @@ impl Catalog {
                     else {
                         continue;
                     };
-                    if sequence <= covered.min(*cutoffs.get(&device_id).unwrap_or(&u64::MAX)) {
+                    if sequence <= (*covered).min(*cutoffs.get(device_id).unwrap_or(&u64::MAX)) {
                         crate::write_token::issue_absent(&entry.path());
                         fs::remove_file(entry.path()).map_err(|e| io_error(&entry.path(), e))?;
                         removed = true;
@@ -2302,6 +2587,10 @@ impl Catalog {
             Err(error) => return Err(io_error(&self.state_path, error)),
         }
         let read = read_catalog(&self.vault_root)?;
+        let local = self.device_id();
+        if !read.retirements.contains_key(&local) && read.has_rejected_gap(&local) {
+            *self.state.lock().unwrap() = new_device_state(&self.state_path)?;
+        }
         let maximal = maximal_checkpoint_hashes(&read.checkpoints);
         let sync_state = read.sync_state.clone();
         *self.lamport.lock().unwrap() = read.lamport;
@@ -2311,10 +2600,14 @@ impl Catalog {
         *self.sync_state.lock().unwrap() = read.sync_state;
         *self.vector_clock.lock().unwrap() = read.vector_clock;
         *self.checkpoints.lock().unwrap() = read.checkpoints;
+        *self.retirements.lock().unwrap() = read.retirements;
+        *self.checkpoint_clocks.lock().unwrap() = read.checkpoint_clocks;
         *self.tail_stats.lock().unwrap() = read.tail_stats;
 
         let device_id = self.device_id();
-        for hash in maximal {
+        // A retired device's acknowledgement would be one more event it never publishes.
+        let retired = self.retirements().contains_key(&device_id);
+        for hash in maximal.into_iter().filter(|_| !retired) {
             let acked = has_checkpoint_ack(&self.events.lock().unwrap(), &device_id, &hash);
             if !acked {
                 self.append("device.ack", &hash, serde_json::json!({"checkpoint":hash}))?;
@@ -2338,7 +2631,8 @@ impl Catalog {
             }
         }
         let event = self.append_raw(kind, entity, payload)?;
-        if !matches!(kind, "device.register" | "device.ack") {
+        // A retirement gets its own checkpoint, which must not reload the vault first.
+        if !matches!(kind, "device.register" | "device.ack" | "device.retire") {
             self.maybe_checkpoint_locked()?;
         }
         Ok(event)
@@ -2358,6 +2652,34 @@ impl Catalog {
             .or_else(|| payload.get("counter").and_then(Value::as_u64))
             .unwrap_or(0);
         let mut state = self.state.lock().unwrap();
+        let previous_sequence = state.last_sequence;
+        if !self.read_only {
+            match fs::read(&self.state_path) {
+                Ok(bytes) => {
+                    let persisted: DeviceState =
+                        serde_json::from_slice(&bytes).map_err(|error| {
+                            Error::Catalog(format!(
+                                "invalid local device state {}: {error}",
+                                self.state_path.display()
+                            ))
+                        })?;
+                    if persisted.device_id == state.device_id {
+                        state.last_sequence = state.last_sequence.max(persisted.last_sequence);
+                        state.local_counter = state.local_counter.max(persisted.local_counter);
+                    } else {
+                        // Another process moved this install to a new device ID.
+                        *state = persisted;
+                    }
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(io_error(&self.state_path, error)),
+            }
+        }
+        if state.last_sequence > previous_sequence {
+            let latest = read_catalog(&self.vault_root)?;
+            let mut lamport = self.lamport.lock().unwrap();
+            *lamport = (*lamport).max(latest.lamport);
+        }
         if self
             .sync_state
             .lock()
@@ -4481,9 +4803,1731 @@ mod tests {
         copy_tree(&stale.path().join(&c_dir), &vault.path().join(&c_dir));
 
         a.refresh().unwrap();
-        a.acknowledge_checkpoint(&hash).unwrap();
+        assert!(a.acknowledge_checkpoint(&hash).is_err());
         a.checkpoint_now().unwrap();
         assert!(event_path(vault.path(), &b_id, 3).exists());
+    }
+
+    #[test]
+    fn stale_checkpoint_without_known_retirement_is_rejected_and_replayed() {
+        let vault = tempfile::tempdir().unwrap();
+        let stale = tempfile::tempdir().unwrap();
+        let locals = [(); 3].map(|()| tempfile::tempdir().unwrap());
+        let [local_a, local_b, local_c] = &locals;
+        let a = Catalog::open(vault.path(), &local_a.path().join("device.json")).unwrap();
+        let b = Catalog::open(vault.path(), &local_b.path().join("device.json")).unwrap();
+        let first = b
+            .set_app_property("item", "status", Value::from(1), &[])
+            .unwrap();
+        let b_id = b.device_id();
+        copy_tree(vault.path(), stale.path());
+
+        a.retire_device(&b_id, true).unwrap();
+        b.set_app_property("item", "status", Value::from(2), &first.heads)
+            .unwrap();
+
+        let b_dir = Path::new(CATALOG_DIR).join(&b_id);
+        copy_tree(&vault.path().join(&b_dir), &stale.path().join(&b_dir));
+        let c = Catalog::open(stale.path(), &local_c.path().join("device.json")).unwrap();
+        let c_id = c.device_id();
+        c.refresh().unwrap();
+        let stale_hash = c.checkpoint_now().unwrap();
+        let c_dir = Path::new(CATALOG_DIR).join(&c_id);
+        copy_tree(&stale.path().join(&c_dir), &vault.path().join(&c_dir));
+
+        a.refresh().unwrap();
+        assert!(!a.checkpoints.lock().unwrap().contains_key(&stale_hash));
+        assert_eq!(
+            a.app_property("item", "status").value,
+            Some(Value::from(1)),
+            "the value before the retirement survives the stale checkpoint"
+        );
+        let sync_state = a.sync_state();
+        assert!(!sync_state.incomplete_devices.contains(&c_id));
+        assert!(
+            sync_state
+                .diagnostics
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .any(|message| { message.contains("retirement") && message.contains(&b_id) })
+        );
+        let hash = a.checkpoint_now().unwrap();
+        let checkpoint: Value = serde_json::from_slice(
+            &fs::read(
+                vault
+                    .path()
+                    .join(CATALOG_DIR)
+                    .join(a.device_id())
+                    .join(format!("checkpoint-{hash}.json")),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(checkpoint["retirements"][b_id.as_str()], 2);
+        a.refresh().unwrap();
+        assert_eq!(
+            a.app_property("item", "status").value,
+            Some(Value::from(1)),
+            "the checkpoint that lists the retirement can be loaded"
+        );
+    }
+
+    #[test]
+    fn loader_keeps_newest_checkpoint_that_lists_every_known_retirement() {
+        let vault = tempfile::tempdir().unwrap();
+        let stale = tempfile::tempdir().unwrap();
+        let locals = [(); 3].map(|()| tempfile::tempdir().unwrap());
+        let [local_a, local_b, local_c] = &locals;
+        let a = Catalog::open(vault.path(), &local_a.path().join("device.json")).unwrap();
+        let b = Catalog::open(vault.path(), &local_b.path().join("device.json")).unwrap();
+        let c = Catalog::open(vault.path(), &local_c.path().join("device.json")).unwrap();
+        let b_id = b.device_id();
+        let c_id = c.device_id();
+        b.set_app_property("item", "status", Value::from(1), &[])
+            .unwrap();
+        c.set_app_property("entry", "status", Value::from(1), &[])
+            .unwrap();
+
+        a.retire_device(&b_id, true).unwrap();
+        let first_hash = a.checkpoint_now().unwrap();
+        copy_tree(vault.path(), stale.path());
+        drop(c);
+
+        let c_stale = Catalog::open(stale.path(), &local_c.path().join("device.json")).unwrap();
+        let stale_hash = c_stale.checkpoint_now().unwrap();
+        a.retire_device(&c_id, true).unwrap();
+        let current_hash = a.checkpoint_now().unwrap();
+
+        let stale_checkpoint = stale
+            .path()
+            .join(CATALOG_DIR)
+            .join(&c_id)
+            .join(format!("checkpoint-{stale_hash}.json"));
+        let current_checkpoint = vault
+            .path()
+            .join(CATALOG_DIR)
+            .join(&c_id)
+            .join(format!("checkpoint-{stale_hash}.json"));
+        fs::copy(stale_checkpoint, current_checkpoint).unwrap();
+
+        a.refresh().unwrap();
+        let checkpoints = a.checkpoints.lock().unwrap();
+        assert!(checkpoints.contains_key(&current_hash));
+        assert!(!checkpoints.contains_key(&stale_hash));
+        assert!(!checkpoints.contains_key(&first_hash));
+        let current = checkpoints.get(&current_hash).unwrap();
+        assert_eq!(current.retirements.get(&b_id), Some(&2));
+        assert_eq!(current.retirements.get(&c_id), Some(&2));
+        drop(checkpoints);
+        assert_eq!(a.app_property("item", "status").value, Some(Value::from(1)));
+        assert!(!a.sync_state().incomplete_devices.contains(&c_id));
+    }
+
+    #[test]
+    fn checkpoint_does_not_apply_a_retirement_written_after_its_author_was_retired() {
+        let vault = tempfile::tempdir().unwrap();
+        let stale = tempfile::tempdir().unwrap();
+        let locals = [(); 3].map(|()| tempfile::tempdir().unwrap());
+        let [local_a, local_b, local_c] = &locals;
+        let a = Catalog::open(vault.path(), &local_a.path().join("device.json")).unwrap();
+        let b = Catalog::open(vault.path(), &local_b.path().join("device.json")).unwrap();
+        let c = Catalog::open(vault.path(), &local_c.path().join("device.json")).unwrap();
+        let b_id = b.device_id();
+        let c_id = c.device_id();
+        b.set_app_property("item", "before", Value::from(1), &[])
+            .unwrap();
+        c.set_app_property("item", "c_before", Value::from(1), &[])
+            .unwrap();
+        copy_tree(vault.path(), stale.path());
+
+        a.retire_device(&b_id, true).unwrap();
+        let a_retirement = a
+            .events()
+            .into_iter()
+            .find(|event| event.kind == "device.retire" && event.entity == b_id)
+            .unwrap();
+        assert_eq!(a_retirement.sequence, 2);
+        drop((b, c));
+
+        let b_stale = Catalog::open(stale.path(), &local_b.path().join("device.json")).unwrap();
+        let c_stale = Catalog::open(stale.path(), &local_c.path().join("device.json")).unwrap();
+        b_stale.retire_device(&c_id, true).unwrap();
+        let b_retirement = b_stale
+            .events()
+            .into_iter()
+            .find(|event| event.kind == "device.retire" && event.entity == c_id)
+            .unwrap();
+        assert_eq!(b_retirement.sequence, 3);
+
+        let checkpoint = c_stale.checkpoint_now().unwrap();
+        let checkpoint_value: Value = serde_json::from_slice(
+            &fs::read(
+                stale
+                    .path()
+                    .join(CATALOG_DIR)
+                    .join(&c_id)
+                    .join(format!("checkpoint-{checkpoint}.json")),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(checkpoint_value["retirements"][c_id.as_str()], 2);
+        assert!(
+            checkpoint_value["vector_clock"]
+                .get(&a.device_id())
+                .is_none()
+        );
+        c_stale
+            .set_app_property("item", "later", Value::from(3), &[])
+            .unwrap();
+        let c_later = c_stale
+            .events()
+            .into_iter()
+            .find(|event| {
+                event.device_id == c_id
+                    && event.kind == "property.set"
+                    && event.payload["properties"][0]["key"] == "later"
+            })
+            .unwrap();
+        assert!(c_later.sequence > 2);
+
+        for device_id in [&b_id, &c_id] {
+            let device_dir = Path::new(CATALOG_DIR).join(device_id);
+            copy_tree(
+                &stale.path().join(&device_dir),
+                &vault.path().join(device_dir),
+            );
+        }
+
+        a.refresh().unwrap();
+        assert_eq!(
+            a.app_property("item", "later").value,
+            Some(Value::from(3)),
+            "C's event survives B's post-cutoff retirement from the stale checkpoint"
+        );
+        let sync_state = a.sync_state();
+        assert!(!sync_state.incomplete_devices.contains(&c_id));
+        assert!(
+            sync_state
+                .diagnostics
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .any(|message| { message.contains("retirement") && message.contains(&b_id) })
+        );
+    }
+
+    /// Two devices retire each other at sequence 2, and each has a later event.
+    fn write_mutual_retirements(vault: &Path) -> [&'static str; 2] {
+        let a_id = "device-a";
+        let b_id = "device-b";
+        let mut a_retirement = test_event(a_id, 3);
+        a_retirement.kind = "device.retire".into();
+        a_retirement.entity = b_id.into();
+        a_retirement.payload = serde_json::json!({"last_sequence": 2});
+        let mut b_retirement = test_event(b_id, 3);
+        b_retirement.kind = "device.retire".into();
+        b_retirement.entity = a_id.into();
+        b_retirement.payload = serde_json::json!({"last_sequence": 2});
+
+        for (device_id, events) in [
+            (
+                a_id,
+                vec![
+                    CatalogEvent {
+                        format_version: FORMAT_VERSION,
+                        device_id: a_id.into(),
+                        sequence: 1,
+                        lamport: 1,
+                        kind: "device.register".into(),
+                        entity: a_id.into(),
+                        payload: Value::Null,
+                    },
+                    test_event(a_id, 2),
+                    a_retirement,
+                    test_event(a_id, 4),
+                ],
+            ),
+            (
+                b_id,
+                vec![
+                    CatalogEvent {
+                        format_version: FORMAT_VERSION,
+                        device_id: b_id.into(),
+                        sequence: 1,
+                        lamport: 1,
+                        kind: "device.register".into(),
+                        entity: b_id.into(),
+                        payload: Value::Null,
+                    },
+                    test_event(b_id, 2),
+                    b_retirement,
+                    test_event(b_id, 4),
+                ],
+            ),
+        ] {
+            for event in events {
+                let path = event_path(vault, device_id, event.sequence);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, serde_json::to_vec(&event).unwrap()).unwrap();
+            }
+        }
+        [a_id, b_id]
+    }
+
+    #[test]
+    #[ignore = "D119 and D138 do not define which causally unordered mutual retirement wins; clarify before defining its cutoff behavior."]
+    fn concurrent_mutual_retirements_preserve_events_until_the_rule_is_defined() {
+        let vault = tempfile::tempdir().unwrap();
+        let [a_id, b_id] = write_mutual_retirements(vault.path());
+
+        let read = read_catalog(vault.path()).unwrap();
+        assert!(read.events.iter().any(|event| {
+            event.device_id == a_id && event.sequence == 2 && event.kind == "property.set"
+        }));
+        assert!(read.events.iter().any(|event| {
+            event.device_id == b_id && event.sequence == 2 && event.kind == "property.set"
+        }));
+    }
+
+    #[test]
+    fn concurrent_mutual_retirements_cut_off_both_devices() {
+        let vault = tempfile::tempdir().unwrap();
+        write_mutual_retirements(vault.path());
+
+        let read = read_catalog(vault.path()).unwrap();
+        assert!(read.events.iter().all(|event| event.sequence <= 2));
+        let local = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(vault.path(), &local.path().join("device.json")).unwrap();
+        let hash = catalog.checkpoint_now().unwrap();
+        assert!(
+            read_catalog(vault.path())
+                .unwrap()
+                .checkpoints
+                .contains_key(&hash)
+        );
+    }
+
+    #[test]
+    fn rejected_checkpoint_is_not_a_recovery_source_when_event_files_are_missing() {
+        let vault = tempfile::tempdir().unwrap();
+        let locals = [(); 3].map(|()| tempfile::tempdir().unwrap());
+        let [local_a, local_b, local_c] = &locals;
+        let a = Catalog::open(vault.path(), &local_a.path().join("device.json")).unwrap();
+        let b = Catalog::open(vault.path(), &local_b.path().join("device.json")).unwrap();
+        let c = Catalog::open(vault.path(), &local_c.path().join("device.json")).unwrap();
+        let b_id = b.device_id();
+        b.set_app_property("item", "status", Value::from(1), &[])
+            .unwrap();
+
+        let old_checkpoint = a.checkpoint_now().unwrap();
+        b.acknowledge_checkpoint(&old_checkpoint).unwrap();
+        c.acknowledge_checkpoint(&old_checkpoint).unwrap();
+        assert!(
+            !event_path(vault.path(), &b_id, 2).exists(),
+            "the acknowledged checkpoint prunes B's value event"
+        );
+
+        // Only the record arrives, cutting B off before its value: the old checkpoint
+        // covers what was never published.
+        a.append(
+            "device.retire",
+            &b_id,
+            serde_json::json!({"last_sequence":1}),
+        )
+        .unwrap();
+        let read = read_catalog(vault.path()).unwrap();
+        let sync_state = read.sync_state;
+        assert!(!sync_state.incomplete_devices.contains(&b_id));
+        let sync_json = serde_json::to_value(&sync_state).unwrap();
+        assert!(
+            sync_json["diagnostics"]
+                .as_array()
+                .is_some_and(|diagnostics| {
+                    diagnostics.iter().any(|diagnostic| {
+                        diagnostic.as_str().is_some_and(|message| {
+                            message.contains("retirement") && message.contains(&b_id)
+                        })
+                    })
+                })
+        );
+        assert!(
+            !read.checkpoints.contains_key(&old_checkpoint),
+            "the checkpoint missing the known retirement is rejected"
+        );
+        assert!(
+            property_heads_from_events(&read.events, "item", "status").is_empty(),
+            "a rejected checkpoint contributes none of its compacted state"
+        );
+    }
+
+    #[test]
+    fn rejected_checkpoint_gaps_allow_local_writes_without_loading_snapshot_content() {
+        let vault = tempfile::tempdir().unwrap();
+        let local = tempfile::tempdir().unwrap();
+        let [a_id, b_id, c_id] = ["device-a", "device-b", "device-c"];
+        let event = |device_id: &str, sequence: u64, kind: &str, entity: &str, payload: Value| {
+            CatalogEvent {
+                format_version: FORMAT_VERSION,
+                device_id: device_id.into(),
+                sequence,
+                lamport: sequence,
+                kind: kind.into(),
+                entity: entity.into(),
+                payload,
+            }
+        };
+        let rejected_value = event(
+            a_id,
+            1,
+            "property.set",
+            "item",
+            serde_json::json!({"properties":[{"key":"status","value":"Alpha","parents":[]}]}),
+        );
+        let rejected_retirement = event(
+            b_id,
+            2,
+            "device.retire",
+            c_id,
+            serde_json::json!({"last_sequence":0}),
+        );
+        let checkpoint = CatalogCheckpoint {
+            format_version: FORMAT_VERSION,
+            vector_clock: BTreeMap::from([(a_id.into(), 1), (b_id.into(), 2), (c_id.into(), 1)]),
+            lamport: 2,
+            retirements: BTreeMap::new(),
+            state: vec![rejected_value, rejected_retirement.clone()],
+        };
+        let hash = checkpoint_hash(&checkpoint.vector_clock).unwrap();
+        let checkpoint_path = vault
+            .path()
+            .join(CATALOG_DIR)
+            .join(a_id)
+            .join(format!("checkpoint-{hash}.json"));
+        fs::create_dir_all(checkpoint_path.parent().unwrap()).unwrap();
+        fs::write(&checkpoint_path, serde_json::to_vec(&checkpoint).unwrap()).unwrap();
+
+        let known_retirement = event(
+            b_id,
+            1,
+            "device.retire",
+            c_id,
+            serde_json::json!({"last_sequence":0}),
+        );
+        let known_retirement_path = event_path(vault.path(), b_id, 1);
+        fs::create_dir_all(known_retirement_path.parent().unwrap()).unwrap();
+        fs::write(
+            &known_retirement_path,
+            serde_json::to_vec(&known_retirement).unwrap(),
+        )
+        .unwrap();
+
+        let read = read_catalog(vault.path()).unwrap();
+        assert!(!read.checkpoints.contains_key(&hash));
+        assert!(property_heads_from_events(&read.events, "item", "status").is_empty());
+        assert!(!read.events.iter().any(|event| {
+            event.device_id == rejected_retirement.device_id
+                && event.sequence == rejected_retirement.sequence
+        }));
+        assert!(
+            !read
+                .sync_state
+                .incomplete_devices
+                .contains(&a_id.to_string())
+        );
+        let diagnostics = read.sync_state.diagnostics.as_deref().unwrap_or_default();
+        assert!(
+            diagnostics
+                .iter()
+                .any(|message| { message.contains("retirement") && message.contains(c_id) })
+        );
+        assert!(diagnostics.iter().any(|message| {
+            message.contains("missing event file")
+                && message.contains(a_id)
+                && message.contains("sequence 1")
+                && message.contains("not loaded")
+        }));
+
+        let state_path = local.path().join("device.json");
+        fs::write(
+            &state_path,
+            serde_json::to_vec(&DeviceState {
+                device_id: a_id.into(),
+                last_sequence: 1,
+                local_counter: 0,
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        let catalog = Catalog::open(vault.path(), &state_path).unwrap();
+        assert_ne!(catalog.device_id(), a_id);
+        let write = catalog.set_app_property("item", "next", Value::from(2), &[]);
+        drop(catalog);
+        let reopened = Catalog::open(vault.path(), &state_path).unwrap();
+        let reopened_value = reopened.app_property("item", "next").value;
+        assert_eq!(
+            (write.is_ok(), reopened_value),
+            (true, Some(Value::from(2))),
+            "a rejected checkpoint gap must not block writes or load its snapshot content"
+        );
+    }
+
+    /// Alpha writes a value, checkpoints and is acknowledged, so the value's event is pruned.
+    fn pruned_value(vault: &Path, state_path: &Path) -> Catalog {
+        let catalog = Catalog::open(vault, state_path).unwrap();
+        catalog
+            .set_app_property("item", "status", Value::from(1), &[])
+            .unwrap();
+        catalog.checkpoint_now().unwrap();
+        assert!(!event_path(vault, &catalog.device_id(), 2).exists());
+        catalog
+    }
+
+    #[test]
+    fn retiring_a_device_keeps_values_already_pruned_into_a_checkpoint() {
+        let vault = tempfile::tempdir().unwrap();
+        let locals = [(); 3].map(|()| tempfile::tempdir().unwrap());
+        let [local_a, local_b, local_c] = &locals;
+        let a = pruned_value(vault.path(), &local_a.path().join("device.json"));
+        let b = Catalog::open(vault.path(), &local_b.path().join("device.json")).unwrap();
+        b.set_app_property("entry", "status", Value::from(1), &[])
+            .unwrap();
+
+        a.retire_device(&b.device_id(), true).unwrap();
+
+        let reader = Catalog::open(vault.path(), &local_c.path().join("device.json")).unwrap();
+        for catalog in [&a, &reader] {
+            assert_eq!(
+                catalog.app_property("item", "status").value,
+                Some(Value::from(1))
+            );
+        }
+    }
+
+    #[test]
+    fn a_restored_device_keeps_values_already_pruned_into_a_checkpoint() {
+        let vault = tempfile::tempdir().unwrap();
+        let local = tempfile::tempdir().unwrap();
+        let state_path = local.path().join("device.json");
+        let a = pruned_value(vault.path(), &state_path);
+        let mut state: DeviceState =
+            serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
+        state.last_sequence = 1;
+        fs::write(&state_path, serde_json::to_vec(&state).unwrap()).unwrap();
+        drop(a);
+
+        let restored = Catalog::open(vault.path(), &state_path).unwrap();
+        assert_ne!(restored.device_id(), state.device_id);
+        restored.refresh().unwrap();
+        assert_eq!(
+            restored.app_property("item", "status").value,
+            Some(Value::from(1))
+        );
+    }
+
+    fn write_device_event(vault: &Path, event: CatalogEvent) {
+        let path = event_path(vault, &event.device_id, event.sequence);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, serde_json::to_vec(&event).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_retirement_record_without_its_checkpoint_keeps_pruned_values() {
+        let vault = tempfile::tempdir().unwrap();
+        let local = tempfile::tempdir().unwrap();
+        let a = pruned_value(vault.path(), &local.path().join("device.json"));
+        let old_id = a.device_id();
+        let record = CatalogEvent {
+            kind: "device.retire".into(),
+            entity: "device-retired".into(),
+            payload: serde_json::json!({"last_sequence":0}),
+            ..test_event("device-other", 1)
+        };
+        write_device_event(vault.path(), record);
+
+        a.refresh().unwrap();
+
+        assert_eq!(a.device_id(), old_id);
+        assert_eq!(a.app_property("item", "status").value, Some(Value::from(1)));
+    }
+
+    #[test]
+    fn a_write_after_a_rejected_checkpoint_gap_stays_visible_in_an_open_session() {
+        let vault = tempfile::tempdir().unwrap();
+        let locals = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let [local_a, local_b] = &locals;
+        // The checkpoint covers this event, which the retirement below excludes.
+        write_device_event(vault.path(), test_event("device-retired", 1));
+        let a = pruned_value(vault.path(), &local_a.path().join("device.json"));
+        let old_id = a.device_id();
+        // Another device's retirement record arrives before any checkpoint that lists it.
+        let record = CatalogEvent {
+            kind: "device.retire".into(),
+            entity: "device-retired".into(),
+            payload: serde_json::json!({"last_sequence":0}),
+            ..test_event("device-other", 1)
+        };
+        write_device_event(vault.path(), record);
+
+        a.set_app_property("item", "next", Value::from(2), &[])
+            .unwrap();
+
+        assert_ne!(a.device_id(), old_id);
+        let reader = Catalog::open(vault.path(), &local_b.path().join("device.json")).unwrap();
+        assert_eq!(
+            reader.app_property("item", "next").value,
+            Some(Value::from(2))
+        );
+    }
+
+    #[test]
+    fn concurrent_retirements_keep_values_already_pruned_into_a_checkpoint() {
+        let vault = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let locals = [(); 5].map(|()| tempfile::tempdir().unwrap());
+        let [local_a, local_b, local_c, local_d, local_reader] = &locals;
+        let a = Catalog::open(vault.path(), &local_a.path().join("device.json")).unwrap();
+        let [b, c, d] = [local_b, local_c, local_d]
+            .map(|local| Catalog::open(vault.path(), &local.path().join("device.json")).unwrap());
+        a.set_app_property("item", "status", Value::from(1), &[])
+            .unwrap();
+        for catalog in [&b, &c, &d] {
+            catalog
+                .set_app_property("entry", &catalog.device_id(), Value::from(1), &[])
+                .unwrap();
+        }
+        let hash = a.checkpoint_now().unwrap();
+        for catalog in [&b, &c, &d] {
+            catalog.acknowledge_checkpoint(&hash).unwrap();
+        }
+        a.refresh().unwrap();
+        copy_tree(vault.path(), other.path());
+        let b_elsewhere = Catalog::open(other.path(), &local_b.path().join("device.json")).unwrap();
+
+        a.retire_device(&c.device_id(), true).unwrap();
+        b_elsewhere.retire_device(&d.device_id(), true).unwrap();
+        let b_dir = Path::new(CATALOG_DIR).join(b.device_id());
+        copy_tree(&other.path().join(&b_dir), &vault.path().join(&b_dir));
+
+        let reader = Catalog::open(vault.path(), &local_reader.path().join("device.json")).unwrap();
+        assert_eq!(
+            reader.app_property("item", "status").value,
+            Some(Value::from(1))
+        );
+    }
+
+    #[test]
+    fn event_appends_wait_for_the_counter_lock() {
+        let vault = tempfile::tempdir().unwrap();
+        let local = tempfile::tempdir().unwrap();
+        let state_path = local.path().join("device.json");
+        let catalog = Arc::new(Catalog::open(vault.path(), &state_path).unwrap());
+        // Held the way another process holds it (D151).
+        let held = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(local.path().join("device.json.lock"))
+            .unwrap();
+        held.lock().unwrap();
+        let writer = {
+            let catalog = catalog.clone();
+            std::thread::spawn(move || {
+                catalog.set_app_property("item", "status", Value::from(1), &[])
+            })
+        };
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(!writer.is_finished());
+        held.unlock().unwrap();
+        writer.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn buffered_identity_mints_follow_appends_made_through_another_handle() {
+        let vault = tempfile::tempdir().unwrap();
+        let local = tempfile::tempdir().unwrap();
+        let state_path = local.path().join("device.json");
+        let first = Catalog::open(vault.path(), &state_path).unwrap();
+        let second = Catalog::open(vault.path(), &state_path).unwrap();
+        first
+            .mint_identities_buffered(&[BlockFingerprint::new(
+                "Alpha.md",
+                &[],
+                "paragraph",
+                "Alpha",
+                0,
+            )])
+            .unwrap();
+        second
+            .set_app_property("item", "status", Value::from(1), &[])
+            .unwrap();
+
+        first.flush_identity_mints().unwrap();
+    }
+
+    #[test]
+    fn crlf_retirement_rejects_a_stale_checkpoint_and_preserves_unicode_value() {
+        let vault = tempfile::tempdir().unwrap();
+        let [a_id, b_id, c_id] = ["device-a", "device-b", "device-c"];
+        let event = |device_id: &str, sequence: u64, kind: &str, entity: &str, payload: Value| {
+            CatalogEvent {
+                format_version: FORMAT_VERSION,
+                device_id: device_id.to_string(),
+                sequence,
+                lamport: sequence,
+                kind: kind.to_string(),
+                entity: entity.to_string(),
+                payload,
+            }
+        };
+        let a_register = event(a_id, 1, "device.register", a_id, Value::Null);
+        let retirement = event(
+            a_id,
+            2,
+            "device.retire",
+            b_id,
+            serde_json::json!({"last_sequence":2}),
+        );
+        let b_register = event(b_id, 1, "device.register", b_id, Value::Null);
+        let old_value = event(
+            b_id,
+            2,
+            "property.set",
+            "item",
+            serde_json::json!({"properties":[{"key":"状態","value":"Alpha 🦊","parents":[]}]}),
+        );
+        let unpublished_value = event(
+            b_id,
+            3,
+            "property.set",
+            "item",
+            serde_json::json!({"properties":[{"key":"状態","value":"stale 🛰","parents":["device-b:2"]}]}),
+        );
+        let c_register = event(c_id, 1, "device.register", c_id, Value::Null);
+        let vector_clock = BTreeMap::from([
+            (a_id.to_string(), a_register.sequence),
+            (b_id.to_string(), unpublished_value.sequence),
+            (c_id.to_string(), c_register.sequence),
+        ]);
+        let checkpoint = CatalogCheckpoint {
+            format_version: FORMAT_VERSION,
+            vector_clock: vector_clock.clone(),
+            lamport: unpublished_value.lamport,
+            retirements: BTreeMap::new(),
+            state: compact_checkpoint_state(&[
+                a_register.clone(),
+                b_register.clone(),
+                old_value.clone(),
+                unpublished_value.clone(),
+                c_register.clone(),
+            ])
+            .unwrap(),
+        };
+        let hash = checkpoint_hash(&vector_clock).unwrap();
+        let checkpoint_dir = vault.path().join(CATALOG_DIR).join(c_id);
+        fs::create_dir_all(&checkpoint_dir).unwrap();
+        fs::write(
+            checkpoint_dir.join(format!("checkpoint-{hash}.json")),
+            serde_json::to_vec(&checkpoint).unwrap(),
+        )
+        .unwrap();
+        for record in [
+            &a_register,
+            &b_register,
+            &old_value,
+            &unpublished_value,
+            &c_register,
+        ] {
+            let path = event_path(vault.path(), &record.device_id, record.sequence);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, serde_json::to_vec(record).unwrap()).unwrap();
+        }
+        let mut retirement_line = hashed_event_line(&retirement);
+        retirement_line.pop();
+        retirement_line.extend_from_slice(b"\r\n");
+        let retirement_path = vault
+            .path()
+            .join(CATALOG_DIR)
+            .join(a_id)
+            .join("00000000000000000002.ndjson");
+        fs::create_dir_all(retirement_path.parent().unwrap()).unwrap();
+        fs::write(retirement_path, retirement_line).unwrap();
+
+        let read = read_catalog(vault.path()).unwrap();
+        assert!(!read.checkpoints.contains_key(&hash));
+        let heads = property_heads_from_events(&read.events, "item", "状態");
+        assert_eq!(heads.len(), 1);
+        assert_eq!(
+            property_payload_for(&heads[0], "状態").unwrap()["value"],
+            "Alpha 🦊"
+        );
+        assert!(read.ignored_events.iter().any(|event| {
+            event.device_id == b_id && event.sequence == unpublished_value.sequence
+        }));
+        assert!(
+            !read
+                .sync_state
+                .incomplete_devices
+                .contains(&c_id.to_string())
+        );
+        assert!(
+            read.sync_state
+                .diagnostics
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .any(|message| message.contains("retirement") && message.contains(b_id))
+        );
+    }
+
+    #[test]
+    fn checkpoint_without_retirement_metadata_is_rejected_without_blocking_writes() {
+        let vault = tempfile::tempdir().unwrap();
+        let locals = [(); 3].map(|()| tempfile::tempdir().unwrap());
+        let [local_a, local_b, local_c] = &locals;
+        let a = Catalog::open(vault.path(), &local_a.path().join("device.json")).unwrap();
+        let b = Catalog::open(vault.path(), &local_b.path().join("device.json")).unwrap();
+        let c = Catalog::open(vault.path(), &local_c.path().join("device.json")).unwrap();
+        let b_id = b.device_id();
+        b.set_app_property("entry", "status", Value::from(1), &[])
+            .unwrap();
+        c.set_app_property("item", "status", Value::from(1), &[])
+            .unwrap();
+        let c_id = c.device_id();
+        let hash = c.checkpoint_now().unwrap();
+        a.retire_device(&b_id, true).unwrap();
+        let path = vault
+            .path()
+            .join(CATALOG_DIR)
+            .join(&c_id)
+            .join(format!("checkpoint-{hash}.json"));
+        let mut checkpoint: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        checkpoint.as_object_mut().unwrap().remove("retirements");
+        fs::write(path, serde_json::to_vec(&checkpoint).unwrap()).unwrap();
+
+        let read = read_catalog(vault.path()).unwrap();
+        assert!(!read.checkpoints.contains_key(&hash));
+        assert!(!read.sync_state.incomplete_devices.contains(&c_id));
+        assert!(read.events.iter().any(|event| {
+            event.kind == "property.set"
+                && event.entity == "item"
+                && event.payload["properties"][0]["key"] == "status"
+                && event.payload["properties"][0]["value"] == 1
+        }));
+        assert!(
+            read.sync_state
+                .diagnostics
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .any(|message| message.contains("retirement") && message.contains(&b_id))
+        );
+
+        c.set_app_property("item", "next", Value::from(2), &[])
+            .unwrap();
+    }
+
+    #[test]
+    fn rejected_incomparable_checkpoint_is_not_recovered_with_an_accepted_checkpoint() {
+        let vault = tempfile::tempdir().unwrap();
+        let [a_id, b_id, c_id, d_id] = ["device-a", "device-b", "device-c", "device-d"];
+        let event = |device_id: &str, sequence: u64, kind: &str, entity: &str, payload: Value| {
+            CatalogEvent {
+                format_version: FORMAT_VERSION,
+                device_id: device_id.to_string(),
+                sequence,
+                lamport: sequence,
+                kind: kind.to_string(),
+                entity: entity.to_string(),
+                payload,
+            }
+        };
+        let a_register = event(a_id, 1, "device.register", a_id, Value::Null);
+        let retirement = event(
+            a_id,
+            2,
+            "device.retire",
+            d_id,
+            serde_json::json!({"last_sequence":0}),
+        );
+        let accepted_value = event(
+            c_id,
+            1,
+            "property.set",
+            "entry",
+            serde_json::json!({"properties":[{"key":"accepted","value":1,"parents":[]}]}),
+        );
+        let rejected_value = event(
+            b_id,
+            2,
+            "property.set",
+            "entry",
+            serde_json::json!({"properties":[{"key":"rejected","value":2,"parents":[]}]}),
+        );
+        let accepted_clock = BTreeMap::from([(a_id.to_string(), 2), (c_id.to_string(), 1)]);
+        let rejected_clock = BTreeMap::from([
+            (a_id.to_string(), 1),
+            (b_id.to_string(), 2),
+            (d_id.to_string(), 1),
+        ]);
+        let accepted_hash = checkpoint_hash(&accepted_clock).unwrap();
+        let rejected_hash = checkpoint_hash(&rejected_clock).unwrap();
+        let accepted_checkpoint = CatalogCheckpoint {
+            format_version: FORMAT_VERSION,
+            vector_clock: accepted_clock,
+            lamport: 2,
+            retirements: BTreeMap::from([(d_id.to_string(), 0)]),
+            state: compact_checkpoint_state(&[
+                a_register.clone(),
+                retirement.clone(),
+                accepted_value,
+            ])
+            .unwrap(),
+        };
+        let rejected_checkpoint = CatalogCheckpoint {
+            format_version: FORMAT_VERSION,
+            vector_clock: rejected_clock,
+            lamport: 2,
+            retirements: BTreeMap::new(),
+            state: compact_checkpoint_state(&[rejected_value]).unwrap(),
+        };
+        for (owner, hash, checkpoint) in [
+            (c_id, accepted_hash, accepted_checkpoint),
+            (b_id, rejected_hash, rejected_checkpoint),
+        ] {
+            let directory = vault.path().join(CATALOG_DIR).join(owner);
+            fs::create_dir_all(&directory).unwrap();
+            fs::write(
+                directory.join(format!("checkpoint-{hash}.json")),
+                serde_json::to_vec(&checkpoint).unwrap(),
+            )
+            .unwrap();
+        }
+        write_segment(vault.path(), a_id, 1, &[a_register, retirement]);
+
+        let read = read_catalog(vault.path()).unwrap();
+        let accepted_heads = property_heads_from_events(&read.events, "entry", "accepted");
+        let rejected_heads = property_heads_from_events(&read.events, "entry", "rejected");
+        assert_eq!(
+            property_payload_for(&accepted_heads[0], "accepted").unwrap()["value"],
+            1
+        );
+        assert!(rejected_heads.is_empty());
+        assert!(
+            read.sync_state
+                .diagnostics
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .any(|message| message.contains("retirement") && message.contains(d_id))
+        );
+    }
+
+    #[test]
+    fn accepted_checkpoint_ignores_a_conflicting_rejected_same_clock_variant() {
+        let vault = tempfile::tempdir().unwrap();
+        let [a_id, b_id, c_id, d_id] = ["device-a", "device-b", "device-c", "device-d"];
+        let retirement = CatalogEvent {
+            format_version: FORMAT_VERSION,
+            device_id: a_id.into(),
+            sequence: 1,
+            lamport: 1,
+            kind: "device.retire".into(),
+            entity: d_id.into(),
+            payload: serde_json::json!({"last_sequence":0}),
+        };
+        let value = |value| CatalogEvent {
+            format_version: FORMAT_VERSION,
+            device_id: b_id.into(),
+            sequence: 1,
+            lamport: 1,
+            kind: "property.set".into(),
+            entity: "entry".into(),
+            payload: serde_json::json!({"properties":[{"key":"status","value":value,"parents":[]}]}),
+        };
+        let clock = BTreeMap::from([(a_id.to_string(), 1), (b_id.to_string(), 1)]);
+        let hash = checkpoint_hash(&clock).unwrap();
+        for (owner, checkpoint_retirements, property_value) in [
+            (b_id, BTreeMap::from([(d_id.to_string(), 0)]), 1),
+            (c_id, BTreeMap::new(), 2),
+        ] {
+            let checkpoint = CatalogCheckpoint {
+                format_version: FORMAT_VERSION,
+                vector_clock: clock.clone(),
+                lamport: 1,
+                retirements: checkpoint_retirements,
+                state: compact_checkpoint_state(&[value(property_value)]).unwrap(),
+            };
+            let directory = vault.path().join(CATALOG_DIR).join(owner);
+            fs::create_dir_all(&directory).unwrap();
+            fs::write(
+                directory.join(format!("checkpoint-{hash}.json")),
+                serde_json::to_vec(&checkpoint).unwrap(),
+            )
+            .unwrap();
+        }
+        write_segment(vault.path(), a_id, 1, &[retirement]);
+
+        let read = read_catalog(vault.path()).unwrap();
+        assert!(read.checkpoints.contains_key(&hash));
+        let accepted = property_heads_from_events(&read.events, "entry", "status");
+        assert_eq!(accepted.len(), 1);
+        assert_eq!(
+            property_payload_for(&accepted[0], "status").unwrap()["value"],
+            1
+        );
+    }
+
+    #[test]
+    fn incomparable_checkpoints_keep_covered_events_until_a_common_checkpoint_exists() {
+        let vault = tempfile::tempdir().unwrap();
+        let [a_id, b_id] = ["device-a", "device-b"];
+        let event = |device_id: &str, sequence: u64, kind: &str, entity: &str, payload: Value| {
+            CatalogEvent {
+                format_version: FORMAT_VERSION,
+                device_id: device_id.to_string(),
+                sequence,
+                lamport: sequence,
+                kind: kind.to_string(),
+                entity: entity.to_string(),
+                payload,
+            }
+        };
+        let a_register = event(a_id, 1, "device.register", a_id, Value::Null);
+        let a_value = event(
+            a_id,
+            2,
+            "property.set",
+            "item-a",
+            serde_json::json!({"properties":[{"key":"status","value":1,"parents":[]}]}),
+        );
+        let b_register = event(b_id, 1, "device.register", b_id, Value::Null);
+        let b_value = event(
+            b_id,
+            2,
+            "property.set",
+            "item-b",
+            serde_json::json!({"properties":[{"key":"status","value":2,"parents":[]}]}),
+        );
+        let a_clock = BTreeMap::from([(a_id.to_string(), 2)]);
+        let b_clock = BTreeMap::from([(b_id.to_string(), 2)]);
+        let a_hash = checkpoint_hash(&a_clock).unwrap();
+        let b_hash = checkpoint_hash(&b_clock).unwrap();
+        for (owner, clock, hash, state) in [
+            (
+                a_id,
+                a_clock,
+                a_hash.clone(),
+                compact_checkpoint_state(&[a_register.clone(), a_value.clone()]).unwrap(),
+            ),
+            (
+                b_id,
+                b_clock,
+                b_hash.clone(),
+                compact_checkpoint_state(&[b_register.clone(), b_value.clone()]).unwrap(),
+            ),
+        ] {
+            let checkpoint = CatalogCheckpoint {
+                format_version: FORMAT_VERSION,
+                vector_clock: clock,
+                lamport: 2,
+                retirements: BTreeMap::new(),
+                state,
+            };
+            let directory = vault.path().join(CATALOG_DIR).join(owner);
+            fs::create_dir_all(&directory).unwrap();
+            fs::write(
+                directory.join(format!("checkpoint-{hash}.json")),
+                serde_json::to_vec(&checkpoint).unwrap(),
+            )
+            .unwrap();
+        }
+        for record in [
+            &a_register,
+            &a_value,
+            &b_register,
+            &b_value,
+            &event(
+                a_id,
+                3,
+                "device.ack",
+                &a_hash,
+                serde_json::json!({"checkpoint":a_hash}),
+            ),
+            &event(
+                a_id,
+                4,
+                "device.ack",
+                &b_hash,
+                serde_json::json!({"checkpoint":b_hash}),
+            ),
+            &event(
+                b_id,
+                3,
+                "device.ack",
+                &a_hash,
+                serde_json::json!({"checkpoint":a_hash}),
+            ),
+            &event(
+                b_id,
+                4,
+                "device.ack",
+                &b_hash,
+                serde_json::json!({"checkpoint":b_hash}),
+            ),
+        ] {
+            fs::create_dir_all(
+                event_path(vault.path(), &record.device_id, record.sequence)
+                    .parent()
+                    .unwrap(),
+            )
+            .unwrap();
+            fs::write(
+                event_path(vault.path(), &record.device_id, record.sequence),
+                serde_json::to_vec(record).unwrap(),
+            )
+            .unwrap();
+        }
+        let local = tempfile::tempdir().unwrap();
+        let state_path = local.path().join("device.json");
+        fs::write(
+            &state_path,
+            serde_json::to_vec(&DeviceState {
+                device_id: a_id.into(),
+                last_sequence: 4,
+                local_counter: 0,
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        let catalog = Catalog::open(vault.path(), &state_path).unwrap();
+
+        catalog.prune_acked_events().unwrap();
+
+        for device in [a_id, b_id] {
+            assert!(event_path(vault.path(), device, 1).exists());
+            assert!(event_path(vault.path(), device, 2).exists());
+        }
+    }
+
+    #[test]
+    fn pruning_keeps_events_covered_by_an_incomparable_rejected_checkpoint() {
+        let vault = tempfile::tempdir().unwrap();
+        let [a_id, b_id, c_id] = ["device-a", "device-b", "device-c"];
+        let event = |device_id: &str, sequence: u64, kind: &str, entity: &str, payload: Value| {
+            CatalogEvent {
+                format_version: FORMAT_VERSION,
+                device_id: device_id.to_string(),
+                sequence,
+                lamport: sequence,
+                kind: kind.to_string(),
+                entity: entity.to_string(),
+                payload,
+            }
+        };
+        let a_register = event(a_id, 1, "device.register", a_id, Value::Null);
+        let retirement = event(
+            a_id,
+            2,
+            "device.retire",
+            b_id,
+            serde_json::json!({"last_sequence":0}),
+        );
+        let b_register = event(b_id, 1, "device.register", b_id, Value::Null);
+        let c_register = event(c_id, 1, "device.register", c_id, Value::Null);
+        let c_value = event(
+            c_id,
+            2,
+            "property.set",
+            "item",
+            serde_json::json!({"properties":[{"key":"status","value":1,"parents":[]}]}),
+        );
+        let accepted_clock = BTreeMap::from([
+            (a_id.to_string(), 2),
+            (b_id.to_string(), 1),
+            (c_id.to_string(), 2),
+        ]);
+        let accepted_hash = checkpoint_hash(&accepted_clock).unwrap();
+        let stale_clock = BTreeMap::from([
+            (a_id.to_string(), 1),
+            (b_id.to_string(), 1),
+            (c_id.to_string(), 3),
+        ]);
+        let stale_hash = checkpoint_hash(&stale_clock).unwrap();
+        let a_ack = event(
+            a_id,
+            3,
+            "device.ack",
+            &accepted_hash,
+            serde_json::json!({"checkpoint":accepted_hash}),
+        );
+        let c_ack = event(
+            c_id,
+            3,
+            "device.ack",
+            &accepted_hash,
+            serde_json::json!({"checkpoint":accepted_hash}),
+        );
+        let accepted = CatalogCheckpoint {
+            format_version: FORMAT_VERSION,
+            vector_clock: accepted_clock,
+            lamport: 2,
+            retirements: BTreeMap::from([(b_id.to_string(), 0)]),
+            state: compact_checkpoint_state(&[
+                a_register.clone(),
+                retirement.clone(),
+                b_register.clone(),
+                c_register.clone(),
+                c_value.clone(),
+            ])
+            .unwrap(),
+        };
+        let stale = CatalogCheckpoint {
+            format_version: FORMAT_VERSION,
+            vector_clock: stale_clock,
+            lamport: 3,
+            retirements: BTreeMap::new(),
+            state: compact_checkpoint_state(&[
+                a_register.clone(),
+                b_register.clone(),
+                c_register.clone(),
+                c_value.clone(),
+                c_ack.clone(),
+            ])
+            .unwrap(),
+        };
+        for (owner, hash, checkpoint) in [
+            (a_id, accepted_hash.as_str(), accepted),
+            (b_id, stale_hash.as_str(), stale),
+        ] {
+            let directory = vault.path().join(CATALOG_DIR).join(owner);
+            fs::create_dir_all(&directory).unwrap();
+            fs::write(
+                directory.join(format!("checkpoint-{hash}.json")),
+                serde_json::to_vec(&checkpoint).unwrap(),
+            )
+            .unwrap();
+        }
+        for record in [
+            &a_register,
+            &retirement,
+            &a_ack,
+            &b_register,
+            &c_register,
+            &c_value,
+            &c_ack,
+        ] {
+            let path = event_path(vault.path(), &record.device_id, record.sequence);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, serde_json::to_vec(record).unwrap()).unwrap();
+        }
+        let read = read_catalog(vault.path()).unwrap();
+        assert!(read.checkpoints.contains_key(&accepted_hash));
+        assert!(!read.checkpoints.contains_key(&stale_hash));
+        let local = tempfile::tempdir().unwrap();
+        let catalog = Catalog::from_read(
+            vault.path(),
+            &local.path().join("device.json"),
+            DeviceState {
+                device_id: a_id.into(),
+                last_sequence: 3,
+                local_counter: 0,
+            },
+            read,
+            CatalogOperationLock {
+                state_path: None,
+                local: Arc::new(Mutex::new(())),
+            },
+        );
+
+        catalog.prune_acked_events().unwrap();
+
+        for (device, sequence) in [(a_id, 1), (a_id, 2), (b_id, 1), (c_id, 1), (c_id, 2)] {
+            assert!(
+                event_path(vault.path(), device, sequence).exists(),
+                "event {device}:{sequence} is retained while the rejected checkpoint is incomparable"
+            );
+        }
+    }
+
+    #[test]
+    fn stale_checkpoint_is_rejected_when_retirement_follows_a_missing_event() {
+        let vault = tempfile::tempdir().unwrap();
+        let stale = tempfile::tempdir().unwrap();
+        let locals = [(); 3].map(|()| tempfile::tempdir().unwrap());
+        let [local_a, local_b, local_c] = &locals;
+        let a = Catalog::open(vault.path(), &local_a.path().join("device.json")).unwrap();
+        let b = Catalog::open(vault.path(), &local_b.path().join("device.json")).unwrap();
+        let first = b
+            .set_app_property("item", "status", Value::from(1), &[])
+            .unwrap();
+        let b_id = b.device_id();
+        copy_tree(vault.path(), stale.path());
+
+        a.set_app_property("owner", "status", Value::from(1), &[])
+            .unwrap();
+        // The record alone: a checkpoint listing it would carry it past the gap.
+        a.append(
+            "device.retire",
+            &b_id,
+            serde_json::json!({"last_sequence":2}),
+        )
+        .unwrap();
+        let retirement = a
+            .events()
+            .into_iter()
+            .find(|event| event.kind == "device.retire")
+            .unwrap();
+        assert!(retirement.sequence > 2);
+        b.set_app_property("item", "status", Value::from(2), &first.heads)
+            .unwrap();
+
+        let b_dir = Path::new(CATALOG_DIR).join(&b_id);
+        copy_tree(&vault.path().join(&b_dir), &stale.path().join(&b_dir));
+        let c = Catalog::open(stale.path(), &local_c.path().join("device.json")).unwrap();
+        let c_id = c.device_id();
+        c.refresh().unwrap();
+        let hash = c.checkpoint_now().unwrap();
+        let c_dir = Path::new(CATALOG_DIR).join(&c_id);
+        copy_tree(&stale.path().join(&c_dir), &vault.path().join(&c_dir));
+
+        let missing_sequence = retirement.sequence - 1;
+        fs::remove_file(event_path(vault.path(), &a.device_id(), missing_sequence)).unwrap();
+        fs::remove_file(event_path(
+            vault.path(),
+            &a.device_id(),
+            retirement.sequence,
+        ))
+        .unwrap();
+        let mut retirement_line = hashed_event_line(&retirement);
+        retirement_line.pop();
+        retirement_line.extend_from_slice(b"\r\n");
+        fs::write(
+            vault
+                .path()
+                .join(CATALOG_DIR)
+                .join(a.device_id())
+                .join(format!("{:020}.ndjson", retirement.sequence)),
+            retirement_line,
+        )
+        .unwrap();
+        let local_reader = tempfile::tempdir().unwrap();
+        let reader = Catalog::open(vault.path(), &local_reader.path().join("device.json")).unwrap();
+        assert_eq!(
+            reader.app_property("item", "status").value,
+            Some(Value::from(1)),
+            "a retirement record after a sequence gap still cuts off the stale value"
+        );
+        assert!(
+            !reader.checkpoints.lock().unwrap().contains_key(&hash),
+            "a checkpoint missing a retirement found beyond a sequence gap is rejected"
+        );
+        let hash = reader.checkpoint_now().unwrap();
+        let checkpoint: Value = serde_json::from_slice(
+            &fs::read(
+                vault
+                    .path()
+                    .join(CATALOG_DIR)
+                    .join(reader.device_id())
+                    .join(format!("checkpoint-{hash}.json")),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(checkpoint["retirements"][b_id.as_str()], 2);
+    }
+
+    #[test]
+    fn same_clock_checkpoint_with_retirement_rejects_stale_variant() {
+        let vault = tempfile::tempdir().unwrap();
+        let [a_id, b_id, c_id] = ["device-a", "device-b", "device-c"];
+        let mut vector_clock = BTreeMap::new();
+        vector_clock.insert(a_id.to_string(), 1);
+        vector_clock.insert(b_id.to_string(), 2);
+        vector_clock.insert(c_id.to_string(), 1);
+        let event = |device_id: &str, sequence: u64, kind: &str, entity: &str, payload: Value| {
+            CatalogEvent {
+                format_version: FORMAT_VERSION,
+                device_id: device_id.to_string(),
+                sequence,
+                lamport: sequence,
+                kind: kind.to_string(),
+                entity: entity.to_string(),
+                payload,
+            }
+        };
+        let a_register = event(a_id, 1, "device.register", a_id, Value::Null);
+        let b_register = event(b_id, 1, "device.register", b_id, Value::Null);
+        let old_value = event(
+            b_id,
+            2,
+            "property.set",
+            "item",
+            serde_json::json!({"properties":[{"key":"status","value":1,"parents":[]}]}),
+        );
+        let c_register = event(c_id, 1, "device.register", c_id, Value::Null);
+        let retirement = event(
+            a_id,
+            3,
+            "device.retire",
+            b_id,
+            serde_json::json!({"last_sequence":2}),
+        );
+        for record in [&a_register, &b_register, &old_value, &c_register] {
+            fs::create_dir_all(vault.path().join(CATALOG_DIR).join(&record.device_id)).unwrap();
+            fs::write(
+                event_path(vault.path(), &record.device_id, record.sequence),
+                serde_json::to_vec(record).unwrap(),
+            )
+            .unwrap();
+        }
+        write_segment(vault.path(), a_id, 3, std::slice::from_ref(&retirement));
+
+        let old_state = compact_checkpoint_state(&[
+            a_register.clone(),
+            b_register.clone(),
+            old_value.clone(),
+            c_register.clone(),
+        ])
+        .unwrap();
+        let retirement_state =
+            compact_checkpoint_state(&[a_register, b_register, old_value, c_register, retirement])
+                .unwrap();
+        let stale_checkpoint = CatalogCheckpoint {
+            format_version: FORMAT_VERSION,
+            vector_clock: vector_clock.clone(),
+            lamport: 2,
+            retirements: BTreeMap::new(),
+            state: old_state,
+        };
+        let aware_checkpoint = CatalogCheckpoint {
+            format_version: FORMAT_VERSION,
+            vector_clock: vector_clock.clone(),
+            lamport: 3,
+            retirements: BTreeMap::from([(b_id.to_string(), 2)]),
+            state: retirement_state,
+        };
+        let hash = checkpoint_hash(&vector_clock).unwrap();
+        for (device_id, checkpoint) in [(c_id, stale_checkpoint), (a_id, aware_checkpoint)] {
+            let directory = vault.path().join(CATALOG_DIR).join(device_id);
+            fs::create_dir_all(&directory).unwrap();
+            fs::write(
+                directory.join(format!("checkpoint-{hash}.json")),
+                serde_json::to_vec(&checkpoint).unwrap(),
+            )
+            .unwrap();
+        }
+
+        let read = read_catalog(vault.path()).unwrap();
+        let heads = property_heads_from_events(&read.events, "item", "status");
+        assert_eq!(heads.len(), 1);
+        assert_eq!(
+            property_payload_for(&heads[0], "status").unwrap()["value"],
+            1
+        );
+        assert_eq!(read.checkpoints[&hash].retirements.get(b_id), Some(&2));
+        assert!(
+            !read
+                .sync_state
+                .incomplete_devices
+                .contains(&c_id.to_string())
+        );
+        assert!(
+            read.sync_state
+                .diagnostics
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .any(|message| { message.contains("retirement") && message.contains(b_id) })
+        );
+    }
+
+    #[test]
+    fn retirement_record_covered_by_checkpoint_clock_rejects_stale_checkpoint() {
+        let vault = tempfile::tempdir().unwrap();
+        let [a_id, b_id, c_id] = ["device-a", "device-b", "device-c"];
+        let event = |device_id: &str, sequence: u64, kind: &str, entity: &str, payload: Value| {
+            CatalogEvent {
+                format_version: FORMAT_VERSION,
+                device_id: device_id.to_string(),
+                sequence,
+                lamport: sequence,
+                kind: kind.to_string(),
+                entity: entity.to_string(),
+                payload,
+            }
+        };
+        let a_register = event(a_id, 1, "device.register", a_id, Value::Null);
+        let a_ack = event(a_id, 2, "device.ack", "checkpoint", Value::Null);
+        let retirement = event(
+            a_id,
+            3,
+            "device.retire",
+            b_id,
+            serde_json::json!({"last_sequence":2}),
+        );
+        let b_register = event(b_id, 1, "device.register", b_id, Value::Null);
+        let old_value = event(
+            b_id,
+            2,
+            "property.set",
+            "item",
+            serde_json::json!({"properties":[{"key":"status","value":1,"parents":[]}]}),
+        );
+        let post_retirement_value = event(
+            b_id,
+            3,
+            "property.set",
+            "item",
+            serde_json::json!({"properties":[{"key":"status","value":2,"parents":["device-b:2"]}]}),
+        );
+        let c_register = event(c_id, 1, "device.register", c_id, Value::Null);
+        let records = [
+            &a_register,
+            &a_ack,
+            &retirement,
+            &b_register,
+            &old_value,
+            &post_retirement_value,
+            &c_register,
+        ];
+        for record in records {
+            let path = event_path(vault.path(), &record.device_id, record.sequence);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, serde_json::to_vec(record).unwrap()).unwrap();
+        }
+
+        let vector_clock = BTreeMap::from([
+            (a_id.to_string(), retirement.sequence),
+            (b_id.to_string(), post_retirement_value.sequence),
+            (c_id.to_string(), c_register.sequence),
+        ]);
+        let checkpoint = CatalogCheckpoint {
+            format_version: FORMAT_VERSION,
+            vector_clock: vector_clock.clone(),
+            lamport: post_retirement_value.lamport,
+            retirements: BTreeMap::new(),
+            state: compact_checkpoint_state(&[
+                a_register,
+                a_ack,
+                b_register,
+                old_value,
+                post_retirement_value,
+                c_register,
+            ])
+            .unwrap(),
+        };
+        let hash = checkpoint_hash(&vector_clock).unwrap();
+        let directory = vault.path().join(CATALOG_DIR).join(c_id);
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(
+            directory.join(format!("checkpoint-{hash}.json")),
+            serde_json::to_vec(&checkpoint).unwrap(),
+        )
+        .unwrap();
+
+        let read = read_catalog(vault.path()).unwrap();
+        let heads = property_heads_from_events(&read.events, "item", "status");
+        assert_eq!(heads.len(), 1);
+        assert_eq!(
+            property_payload_for(&heads[0], "status").unwrap()["value"],
+            1,
+            "the retirement file cuts off the later value even when its sequence is covered"
+        );
+        assert!(!read.checkpoints.contains_key(&hash));
+        assert!(
+            !read
+                .sync_state
+                .incomplete_devices
+                .contains(&c_id.to_string())
+        );
+        assert!(
+            read.sync_state
+                .diagnostics
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .any(|message| { message.contains("retirement") && message.contains(b_id) })
+        );
+    }
+
+    #[test]
+    fn conflicting_checkpoints_missing_a_retirement_are_ignored_and_events_replayed() {
+        let vault = tempfile::tempdir().unwrap();
+        let [a_id, b_id, c_id] = ["device-a", "device-b", "device-c"];
+        let event = |device_id: &str, sequence: u64, kind: &str, entity: &str, payload: Value| {
+            CatalogEvent {
+                format_version: FORMAT_VERSION,
+                device_id: device_id.to_string(),
+                sequence,
+                lamport: sequence,
+                kind: kind.to_string(),
+                entity: entity.to_string(),
+                payload,
+            }
+        };
+        let a_register = event(a_id, 1, "device.register", a_id, Value::Null);
+        let retirement = event(
+            a_id,
+            2,
+            "device.retire",
+            b_id,
+            serde_json::json!({"last_sequence":2}),
+        );
+        let b_register = event(b_id, 1, "device.register", b_id, Value::Null);
+        let old_value = event(
+            b_id,
+            2,
+            "property.set",
+            "item",
+            serde_json::json!({"properties":[{"key":"status","value":1,"parents":[]}]}),
+        );
+        let post_retirement_value = event(
+            b_id,
+            3,
+            "property.set",
+            "item",
+            serde_json::json!({"properties":[{"key":"status","value":2,"parents":["device-b:2"]}]}),
+        );
+        let c_register = event(c_id, 1, "device.register", c_id, Value::Null);
+        for record in [
+            &a_register,
+            &retirement,
+            &b_register,
+            &old_value,
+            &post_retirement_value,
+            &c_register,
+        ] {
+            let path = event_path(vault.path(), &record.device_id, record.sequence);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, serde_json::to_vec(record).unwrap()).unwrap();
+        }
+
+        let vector_clock = BTreeMap::from([
+            (a_id.to_string(), a_register.sequence),
+            (b_id.to_string(), b_register.sequence),
+            (c_id.to_string(), c_register.sequence),
+        ]);
+        let stale_state = compact_checkpoint_state(&[
+            a_register.clone(),
+            b_register.clone(),
+            old_value.clone(),
+            c_register.clone(),
+        ])
+        .unwrap();
+        let differing_stale_state =
+            compact_checkpoint_state(&[a_register, b_register, post_retirement_value, c_register])
+                .unwrap();
+        let stale = CatalogCheckpoint {
+            format_version: FORMAT_VERSION,
+            vector_clock: vector_clock.clone(),
+            lamport: 2,
+            retirements: BTreeMap::new(),
+            state: stale_state,
+        };
+        let differing_stale = CatalogCheckpoint {
+            format_version: FORMAT_VERSION,
+            vector_clock: vector_clock.clone(),
+            lamport: 3,
+            retirements: BTreeMap::new(),
+            state: differing_stale_state,
+        };
+        let hash = checkpoint_hash(&vector_clock).unwrap();
+        for (device_id, checkpoint) in [(a_id, stale), (c_id, differing_stale)] {
+            let directory = vault.path().join(CATALOG_DIR).join(device_id);
+            fs::create_dir_all(&directory).unwrap();
+            fs::write(
+                directory.join(format!("checkpoint-{hash}.json")),
+                serde_json::to_vec(&checkpoint).unwrap(),
+            )
+            .unwrap();
+        }
+
+        let read = read_catalog(vault.path()).unwrap();
+        let heads = property_heads_from_events(&read.events, "item", "status");
+        assert_eq!(heads.len(), 1);
+        assert_eq!(
+            property_payload_for(&heads[0], "status").unwrap()["value"],
+            1,
+            "the older value is replayed after both stale checkpoints are rejected"
+        );
+        assert!(!read.checkpoints.contains_key(&hash));
+        assert!(
+            !read
+                .sync_state
+                .incomplete_devices
+                .contains(&a_id.to_string())
+        );
+        assert!(
+            !read
+                .sync_state
+                .incomplete_devices
+                .contains(&c_id.to_string())
+        );
+        for owner in [a_id, c_id] {
+            assert!(
+                read.sync_state
+                    .diagnostics
+                    .as_deref()
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|message| { message.contains("retirement") && message.contains(owner) })
+            );
+        }
+    }
+
+    #[test]
+    fn racing_checkpoint_and_retirement_keep_the_retirement_cutoff() {
+        let vault = tempfile::tempdir().unwrap();
+        let local_a = tempfile::tempdir().unwrap();
+        let local_b = tempfile::tempdir().unwrap();
+        let a = std::sync::Arc::new(
+            Catalog::open(vault.path(), &local_a.path().join("device.json")).unwrap(),
+        );
+        let b = Catalog::open(vault.path(), &local_b.path().join("device.json")).unwrap();
+        b.set_app_property("item", "status", Value::from(1), &[])
+            .unwrap();
+        let b_id = b.device_id();
+        let start = std::sync::Arc::new(std::sync::Barrier::new(3));
+
+        let checkpoint_thread = {
+            let a = a.clone();
+            let start = start.clone();
+            std::thread::spawn(move || {
+                start.wait();
+                a.checkpoint_now()
+            })
+        };
+        let retirement_thread = {
+            let a = a.clone();
+            let start = start.clone();
+            let b_id = b_id.clone();
+            std::thread::spawn(move || {
+                start.wait();
+                a.retire_device(&b_id, true)
+            })
+        };
+        start.wait();
+        checkpoint_thread.join().unwrap().unwrap();
+        retirement_thread.join().unwrap().unwrap();
+
+        let read = read_catalog(vault.path()).unwrap();
+        let cutoffs = retirement_cutoffs(&read.events);
+        assert_eq!(cutoffs.get(&b_id), Some(&2));
+        assert!(
+            read.checkpoints
+                .values()
+                .all(|checkpoint| { checkpoint.retirements == cutoffs })
+        );
+        let local_reader = tempfile::tempdir().unwrap();
+        assert_eq!(
+            Catalog::open(vault.path(), &local_reader.path().join("device.json"),)
+                .unwrap()
+                .app_property("item", "status")
+                .value,
+            Some(Value::from(1))
+        );
     }
 
     #[test]
