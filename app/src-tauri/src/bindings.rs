@@ -57,6 +57,10 @@ use notes_core::{
 use ts_rs::{Config, TS};
 
 use crate::drafts::DraftRestoreOutcome;
+use crate::extensions::{
+    ExtensionCommandRun, ExtensionEntrypoint, ExtensionImportNote, ExtensionInfo, ExtensionPatch,
+    ExtensionPatchOutcome,
+};
 use crate::workspace_state::{PanelViewState, WindowGeometry, WorkspaceState, ZoomChange};
 use crate::{
     CloseRequest, CloseRequestKind, EmbedLoad, HostError, Metrics, OpenedVault, VaultEnvelope,
@@ -99,6 +103,12 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         CloseRequest,
         CloseRequestKind,
         ConstructorSelection,
+        ExtensionCommandRun,
+        ExtensionEntrypoint,
+        ExtensionImportNote,
+        ExtensionInfo,
+        ExtensionPatch,
+        ExtensionPatchOutcome,
         Diagnostic,
         DiagnosticKind,
         DiagnosticSeverity,
