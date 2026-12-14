@@ -100,16 +100,16 @@ fn run_fixture(size: i64) -> rusqlite::Result<()> {
     )?;
     let ancestry_build_start = Instant::now();
     conn.execute(
-        "CREATE TABLE ancestry_cache AS SELECT * FROM block_ancestry",
+        "CREATE TABLE cache_block_ancestry AS SELECT * FROM block_ancestry",
         [],
     )?;
     conn.execute(
-        "CREATE INDEX ancestry_cache_target ON ancestry_cache(block_id,depth)",
+        "CREATE INDEX ancestry_cache_target ON cache_block_ancestry(block_id,depth)",
         [],
     )?;
     let ancestry_build_ms = elapsed_ms(ancestry_build_start);
     let ancestry_cache_query =
-        "SELECT ancestor_id FROM ancestry_cache WHERE block_id=?1 ORDER BY depth";
+        "SELECT ancestor_id FROM cache_block_ancestry WHERE block_id=?1 ORDER BY depth";
     let view_ancestry_ms = sample_query_ms(&conn, ancestry_view_query, probe, 3);
     let cache_ancestry_ms = sample_query_ms(&conn, ancestry_cache_query, probe, 100);
     let ancestry_view_count = scalar(
@@ -119,7 +119,7 @@ fn run_fixture(size: i64) -> rusqlite::Result<()> {
     )?;
     let ancestry_cache_count = scalar(
         &conn,
-        "SELECT count(*) FROM ancestry_cache WHERE block_id=?1",
+        "SELECT count(*) FROM cache_block_ancestry WHERE block_id=?1",
         probe,
     )?;
     assert_eq!(ancestry_view_count, ancestry_cache_count);
@@ -133,16 +133,16 @@ fn run_fixture(size: i64) -> rusqlite::Result<()> {
     )?;
     let property_build_start = Instant::now();
     conn.execute(
-        "CREATE TABLE effective_properties_cache AS SELECT * FROM effective_properties",
+        "CREATE TABLE cache_effective_properties AS SELECT * FROM effective_properties",
         [],
     )?;
     conn.execute(
-        "CREATE UNIQUE INDEX effective_cache_target_key ON effective_properties_cache(target_id,key)",
+        "CREATE UNIQUE INDEX effective_cache_target_key ON cache_effective_properties(target_id,key)",
         [],
     )?;
     let property_build_ms = elapsed_ms(property_build_start);
     let property_cache_query =
-        "SELECT value_num FROM effective_properties_cache WHERE target_id=?1 AND key='metric'";
+        "SELECT value_num FROM cache_effective_properties WHERE target_id=?1 AND key='metric'";
     let view_property_ms = sample_query_ms(&conn, property_view_query, probe, 3);
     let cache_property_ms = sample_query_ms(&conn, property_cache_query, probe, 100);
     let view_value: f64 = conn.query_row(property_view_query, [probe], |row| row.get(0))?;
@@ -156,9 +156,9 @@ fn run_fixture(size: i64) -> rusqlite::Result<()> {
         params![next, probe],
     )?;
     conn.execute(
-        "INSERT INTO ancestry_cache(block_id,ancestor_id,depth)
+        "INSERT INTO cache_block_ancestry(block_id,ancestor_id,depth)
          SELECT ?1,?1,0 UNION ALL
-         SELECT ?1,ancestor_id,depth+1 FROM ancestry_cache WHERE block_id=?2",
+         SELECT ?1,ancestor_id,depth+1 FROM cache_block_ancestry WHERE block_id=?2",
         params![next, probe],
     )?;
     let incremental_ancestry_ms = elapsed_ms(incremental_ancestry_start);
@@ -169,13 +169,13 @@ fn run_fixture(size: i64) -> rusqlite::Result<()> {
         [next],
     )?;
     conn.execute(
-        "INSERT INTO effective_properties_cache(target_id,key,value_num,source_block_id,depth)
+        "INSERT INTO cache_effective_properties(target_id,key,value_num,source_block_id,depth)
          SELECT ?1,key,value_num,source_block_id,depth+1
-           FROM effective_properties_cache WHERE target_id=?2",
+           FROM cache_effective_properties WHERE target_id=?2",
         params![next, probe],
     )?;
     conn.execute(
-        "INSERT INTO effective_properties_cache(target_id,key,value_num,source_block_id,depth)
+        "INSERT INTO cache_effective_properties(target_id,key,value_num,source_block_id,depth)
          VALUES(?1,'metric',?1 % 997,?1,0)
          ON CONFLICT(target_id,key) DO UPDATE SET
            value_num=excluded.value_num,source_block_id=excluded.source_block_id,depth=0",
@@ -186,7 +186,7 @@ fn run_fixture(size: i64) -> rusqlite::Result<()> {
         &conn,
         "SELECT count(*) FROM (
            SELECT ancestor_id,depth FROM block_ancestry WHERE block_id=?1
-           EXCEPT SELECT ancestor_id,depth FROM ancestry_cache WHERE block_id=?1
+           EXCEPT SELECT ancestor_id,depth FROM cache_block_ancestry WHERE block_id=?1
          )",
         next,
     )?;
@@ -197,7 +197,7 @@ fn run_fixture(size: i64) -> rusqlite::Result<()> {
              FROM effective_properties WHERE target_id=?1
            EXCEPT
            SELECT target_id,key,value_num,source_block_id,depth
-             FROM effective_properties_cache WHERE target_id=?1
+             FROM cache_effective_properties WHERE target_id=?1
          )",
         next,
     )?;
