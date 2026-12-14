@@ -392,6 +392,34 @@ describe("PropertyInspector empty slots", () => {
     ]);
   });
 
+  it("uses collision labels for alias suggestions in the filled link picker", async () => {
+    host.propertyInspector.mockResolvedValue({
+      ...snapshot,
+      fields: [ownerLinkField()],
+      properties: [{
+        ...defaultOwner(),
+        value: "[[Existing]]",
+        source_block_id: "entry",
+        origin: "line",
+      }],
+    });
+    host.linkSuggestForNote.mockResolvedValue([
+      { path: "topic/Alpha.md", title: "Alpha", alias: "Alpha alias", label: "Alpha — group: local" },
+      { path: "topic/Bravo.md", title: "Bravo", alias: null },
+    ]);
+    await mount();
+
+    const picker = root.querySelector<HTMLInputElement>('[aria-label="owner"][role="combobox"]')!;
+    picker.value = "Alpha";
+    picker.dispatchEvent(new Event("input", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(renderedLabels([...root.querySelectorAll<HTMLButtonElement>('[role="option"]')])).toEqual([
+      ["Alpha — group: local", "topic/Alpha.md"],
+      ["Bravo", "topic/Bravo.md"],
+    ]);
+  });
+
   it.each([
     { name: "inline placement in the file inspector", target: { scope: "file" } as const, placement: "inline" },
     { name: "frontmatter placement in the block inspector", target, placement: "frontmatter" },
