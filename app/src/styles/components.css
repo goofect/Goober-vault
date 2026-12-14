@@ -283,12 +283,16 @@
   .button[data-kind="primary"] { @apply bg-accent border-accent; color: var(--bg); }
   @media (any-hover: hover) {
     .button:hover { @apply bg-bg-raised; }
-    .button[data-kind="primary"]:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
+    .button[data-kind="primary"]:hover {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-contrast);
+    }
   }
   .link-button {
     @apply inline-flex items-center gap-1 p-0 bg-transparent border-0 text-accent font-ui underline cursor-pointer;
   }
-  @media (any-hover: hover) { .link-button:hover { color: var(--accent-strong); } }
+  @media (any-hover: hover) { .link-button:hover { color: var(--accent); } }
 
   /* Status bar */
   .status-bar {

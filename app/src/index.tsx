@@ -5,6 +5,7 @@ import { host } from "./host";
 import { handleCatalogEvent, loadCatalog, resetCatalog } from "./features/catalog";
 import { dispatchToEditors, flushEditors, loadDrafts } from "./features/editor";
 import { loadSplitCheck } from "./features/editor/splitCheck";
+import { loadActiveTheme } from "./features/theme/apply";
 import { setVaultLifecycle } from "./state/lifecycle";
 import { handleVaultEvent, reopenLastFolder } from "./state/vault";
 import "./styles/index.css";
@@ -18,7 +19,11 @@ setVaultLifecycle({
     resetCatalog();
   },
   opened: async (root) => {
-    await Promise.all([loadDrafts(root), loadCatalog()]);
+    await Promise.all([
+      loadDrafts(root),
+      loadCatalog(),
+      loadActiveTheme(true),
+    ]);
   },
 });
 
