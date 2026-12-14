@@ -184,4 +184,6 @@ void run().catch((error: unknown) => {
   const resultElement = document.querySelector<HTMLElement>("#result");
   if (resultElement) resultElement.textContent = String(error);
   document.documentElement.dataset.result = "error";
-});
+})
+  // Served by spikes/stage-4/vite.config.ts; any other server ignores it.
+  .then(() => fetch("/__spike/results?name=w1-overlays", { method: "POST", body: document.querySelector("#result")!.textContent }));

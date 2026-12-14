@@ -26,9 +26,17 @@ The table records the earlier runs.
 | Native CSS anchor placement | unmeasured because the required `position-area` value is unsupported | unmeasured for the same reason | not run | not run |
 | Internal-link hover preview fallback positioning and dismissal | not run | pass in headless Chrome: one target rectangle read, expected position, popup visible in viewport, Popover open, excerpt rendered, scroll dismissal | not run | not run |
 | Internal-link hover preview native anchor placement | unmeasured | unmeasured: `position-area: block-end span-right` unsupported | not run | not run |
-| Command-palette command-to-open-state latency | not run | measured: median 4 ms, p95 4.1 ms, max 4.1 ms across 30 samples; focus verified | not run | not run |
+| Command-palette command-to-open-state latency | pass, 2026-12-14: median 8 ms, p95 8 ms, max 8 ms across 30 samples; focus verified | measured: median 4 ms, p95 4.1 ms, max 4.1 ms across 30 samples; focus verified | not run | not run |
 
 ## Run details
+
+- On 2026-12-14, macOS 27.0.1/arm64, the harness ran in the Tauri WKWebView
+  (`npx tauri dev --no-watch --config spikes/w1-overlays/tauri.spike.json` from
+  `app/`). The internal-link preview took the native anchor path: no target
+  rectangle read, inside the viewport, Popover open, excerpt rendered, closed on
+  scroll. Palette open latency was 8 ms. Other builds were running on the
+  machine, so the timing is not an idle-machine figure. The table below still
+  records the earlier preview runs.
 
 - Run on 2026-12-08 local time (2026-12-09 UTC), macOS 27.0.1, arm64. The
   WKWebView run used `npm run spike:stage4`; Chrome 157.0.8089.0 used

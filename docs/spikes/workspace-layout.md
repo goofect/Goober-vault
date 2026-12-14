@@ -1,7 +1,7 @@
 # Workspace layout spike
 
-Status: measured in the local JSDOM harness; real Tauri WebView, pointer-drag,
-and other platform measurements are not run.
+Status: measured in the local JSDOM harness and in the macOS Tauri WKWebView.
+Pointer-drag, restart, and other platform measurements are not run.
 
 ## Question
 
@@ -47,14 +47,25 @@ discarded, followed by 90 measured samples.
 | Node 24.14.1, macOS 27.0.0 arm64, JSDOM 29.1.1 | 11.85 ms | 17.86 ms | 35.02 ms |
 
 This is a local synthetic JSDOM measurement, not a paint or interaction
-measurement. Real Tauri WebView restore time remains unmeasured.
+measurement.
+
+## Tauri WKWebView
+
+On 2026-12-14, macOS 27.0.1/arm64, `app/spikes/workspace-layout/harness.ts`
+repeated both checks in real containers
+(`npx tauri dev --no-watch --config spikes/workspace-layout/tauri.spike.json`
+from `app/`). Group sizes matched JSDOM exactly: 650/350, then 910/490 after
+resize, then 780/420 after restore. Restoring 80 panels in 40 groups, with
+layout forced before the clock stopped, took a median of 11 ms, p95 13 ms,
+maximum 29 ms over 90 samples after five warmups. Paint was not measured, and
+other builds were running on the machine.
 
 ## Limits
 
 - JSDOM supplies fixed container dimensions; it does not measure browser layout,
   dragging, focus, or accessibility behavior.
-- Real Tauri WebView resizing, restart restoration, nested mixed-axis splits,
-  and minimum-size constraints are unmeasured.
+- Pointer dragging, restart restoration, resizing of nested mixed-axis splits,
+  and minimum-size constraints are unmeasured in a WebView.
 
 ## References
 

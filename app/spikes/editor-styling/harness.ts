@@ -317,6 +317,9 @@ async function run() {
   }, null, 2);
 }
 
-void run().catch((error: unknown) => {
-  output.textContent = `${error instanceof Error ? error.stack ?? error.message : String(error)}\n` + JSON.stringify(results, null, 2);
-});
+void run()
+  .catch((error: unknown) => {
+    output.textContent = `${error instanceof Error ? error.stack ?? error.message : String(error)}\n` + JSON.stringify(results, null, 2);
+  })
+  // Served by spikes/stage-4/vite.config.ts; any other server ignores it.
+  .then(() => fetch("/__spike/results?name=editor-styling", { method: "POST", body: output.textContent }));
