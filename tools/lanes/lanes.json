@@ -196,8 +196,7 @@
         "crates/core/src/note.rs"
       ],
       "queue": [
-        "W4.4 Entrypoint kinds (D128)",
-        "W4.5 Enable state and misbehavior tests (D128)"
+        "W4.4 Entrypoint kinds (D128)"
       ]
     },
     "E": {
