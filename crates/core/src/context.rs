@@ -123,7 +123,7 @@ struct JsonPacket<'a> {
     name: &'a str,
     notes: &'a [ContextNote],
     #[serde(skip_serializing_if = "Option::is_none")]
-    omitted: Option<OmittedCounts>,
+    left_out: Option<OmittedCounts>,
 }
 
 /// Compiles a declared context using the published, read-only index connection.
@@ -178,70 +178,67 @@ pub fn compile(
     formula_ids.sort();
     formula_ids.dedup();
     let today = crate::index::local_today();
-    let base_chars = render(&spec, &[], None)?.chars().count();
+    let total_blocks = paths.iter().try_fold(0usize, |count, path| {
+        count
+            .checked_add(selected_block_count(
+                vault,
+                index,
+                path,
+                &spec.include.blocks,
+            )?)
+            .ok_or_else(|| invalid("context packet length overflow"))
+    })?;
+    let reserved = OmittedCounts {
+        notes: paths.len().saturating_sub(1),
+        blocks: total_blocks,
+    };
     let mut included = Vec::new();
-    let mut included_item_chars = Vec::new();
-    let mut notes_chars = 0;
-    let mut first_omitted = None;
+    let mut included_blocks = 0usize;
+    let mut cut = None;
     index.visit_context_rows(vault, &paths, &formula_ids, &today, |position, row| {
+        debug_assert_eq!(position, included.len());
         let note = make_context_note(vault, index, &row, &spec.include)?;
-        let item_chars = render_note(&spec, &note)?.chars().count();
-        let separator_chars = if spec.format == ContextFormat::Json && !included.is_empty() {
-            1
-        } else {
-            0
-        };
-        let candidate_chars = base_chars
-            .checked_add(notes_chars)
-            .and_then(|chars| chars.checked_add(separator_chars))
-            .and_then(|chars| chars.checked_add(item_chars))
-            .ok_or_else(|| invalid("context packet length overflow"))?;
-        if candidate_chars > spec.max_chars {
-            first_omitted = Some((position, note));
+        included.push(ContextNote {
+            path: note.path,
+            fields: note.fields,
+            blocks: Vec::new(),
+        });
+        let header_chars = render(&spec, &included, Some(reserved))?.chars().count();
+        if header_chars > spec.max_chars {
+            included.pop();
+            if position == 0 {
+                return Err(invalid(format!(
+                    "context_limit_too_small: need {header_chars} characters"
+                )));
+            }
+            cut = Some(OmittedCounts {
+                notes: paths.len() - position,
+                blocks: total_blocks - included_blocks,
+            });
             return Ok(false);
         }
-        notes_chars += separator_chars + item_chars;
-        included_item_chars.push(item_chars);
-        included.push(note);
+        for block in note.blocks {
+            included[position].blocks.push(block);
+            if render(&spec, &included, Some(reserved))?.chars().count() > spec.max_chars {
+                included[position].blocks.pop();
+                cut = Some(OmittedCounts {
+                    notes: paths.len() - position - 1,
+                    blocks: total_blocks - included_blocks,
+                });
+                return Ok(false);
+            }
+            included_blocks += 1;
+        }
         Ok(true)
     })?;
-
-    let text = if let Some((position, first)) = first_omitted {
-        let mut omitted = OmittedCounts {
-            notes: paths.len() - position,
-            blocks: first.blocks.len(),
-        };
-        for path in &paths[position + 1..] {
-            omitted.blocks += selected_block_count(vault, index, path, &spec.include.blocks)?;
-        }
-        loop {
-            let marker_chars = render(&spec, &[], Some(omitted))?.chars().count();
-            if marker_chars
-                .checked_add(notes_chars)
-                .is_some_and(|chars| chars <= spec.max_chars)
-            {
-                break render(&spec, &included, Some(omitted))?;
-            }
-            let Some(note) = included.pop() else {
-                return Err(invalid(
-                    "max_chars is too small to include the required omission marker",
-                ));
-            };
-            notes_chars -= included_item_chars
-                .pop()
-                .expect("included note has a rendered size");
-            if spec.format == ContextFormat::Json && !included.is_empty() {
-                notes_chars -= 1;
-            }
-            omitted.notes += 1;
-            omitted.blocks += note.blocks.len();
-        }
+    let text = if let Some(left_out) = cut {
+        render_cut(&spec, &included, left_out)?
     } else {
-        let rendered = render(&spec, &included, None)?;
-        if rendered.chars().count() > spec.max_chars {
+        let text = render(&spec, &included, None)?;
+        if text.chars().count() > spec.max_chars {
             return Err(invalid("context packet exceeded max_chars"));
         }
-        rendered
+        text
     };
 
     Ok(ContextPacket {
@@ -445,6 +442,18 @@ fn make_context_note(
     })
 }
 
+fn render_cut(
+    spec: &ContextSpec,
+    notes: &[ContextNote],
+    left_out: OmittedCounts,
+) -> Result<String> {
+    let text = render(spec, notes, Some(left_out))?;
+    if text.chars().count() > spec.max_chars {
+        return Err(invalid("context packet exceeded max_chars"));
+    }
+    Ok(text)
+}
+
 fn selected_block_count(
     vault: &Vault,
     index: &IndexReader,
@@ -489,22 +498,13 @@ fn render(
             context_id: &spec.id,
             name: &spec.name,
             notes,
-            omitted,
+            left_out: omitted,
         })
         .map_err(|error| invalid(error.to_string()))?,
         ContextFormat::Markdown => render_markdown(spec, notes, omitted),
     };
     output.push('\n');
     Ok(output)
-}
-
-fn render_note(spec: &ContextSpec, note: &ContextNote) -> Result<String> {
-    match spec.format {
-        ContextFormat::Json => {
-            serde_json::to_string(note).map_err(|error| invalid(error.to_string()))
-        }
-        ContextFormat::Markdown => Ok(render_markdown_note(note)),
-    }
 }
 
 fn render_markdown(
@@ -518,7 +518,7 @@ fn render_markdown(
     }
     if let Some(omitted) = omitted {
         output.push_str(&format!(
-            "\n<!-- omitted: {} notes, {} blocks -->\n",
+            "\n[cut: {} notes and {} blocks left out]",
             omitted.notes, omitted.blocks
         ));
     }
@@ -613,7 +613,7 @@ mod tests {
         let reader = index.reader().unwrap();
 
         let blocks = reader.blocks("Alpha.md").unwrap();
-        assert!(blocks.blocks.iter().any(|block| block.kind == "list_item"));
+        assert!(blocks.blocks.iter().any(|block| block.kind == "task"));
 
         let packet = compile(
             &vault,

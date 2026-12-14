@@ -40,7 +40,7 @@ fn task_toggle_uses_the_declared_complete_character() {
     let task = blocks
         .blocks
         .iter()
-        .find(|block| block.kind == "list_item")
+        .find(|block| block.kind == "task")
         .unwrap();
     let completed = session
         .toggle_task("A.md", &blocks.revision, &task.block.block_id)

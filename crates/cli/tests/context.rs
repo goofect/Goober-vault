@@ -220,7 +220,7 @@ fn context_is_stable_read_only_and_follows_ordered_predicate_hops() {
     assert_eq!(notes[0]["fields"][3]["value"], "Alpha.md");
     assert_eq!(notes[0]["blocks"][0]["kind"], "heading");
     assert_eq!(notes[0]["blocks"][1]["kind"], "task");
-    assert!(packet.get("omitted").is_none());
+    assert!(packet.get("left_out").is_none());
 
     let incoming = invoke(&fixture, "incoming", "Gamma.md");
     assert_eq!(incoming.status.code(), Some(0));
@@ -247,13 +247,37 @@ fn context_is_stable_read_only_and_follows_ordered_predicate_hops() {
 }
 
 #[test]
-fn context_max_chars_stops_before_a_whole_note_and_counts_omissions() {
+fn context_max_chars_cuts_between_blocks_and_reports_left_out_counts() {
     let temp = TestDirectory::new();
-    let fixture = fixture(&temp, 1200);
+    let fixture = fixture(&temp, 12);
+    fs::write(
+        fixture.vault.join("Alpha.md"),
+        "# Alpha heading\n\n```text\nline one\nline two\n```\n",
+    )
+    .unwrap();
     let mut spec: serde_json::Value =
         serde_json::from_slice(&fs::read(&fixture.context).unwrap()).unwrap();
-    spec["max_chars"] = serde_json::json!(700);
-    fs::write(&fixture.context, serde_json::to_vec(&spec).unwrap()).unwrap();
+    spec["hops"] = serde_json::json!([]);
+    spec["include"]["fields"] = serde_json::json!([]);
+    spec["include"]["blocks"] = serde_json::json!(["heading", "code"]);
+    spec["max_chars"] = serde_json::json!(10000);
+    save_spec(&fixture, &spec);
+    rebuild_index(&fixture);
+
+    let full = invoke(&fixture, "neighborhood", "Alpha.md");
+    assert_eq!(full.status.code(), Some(0));
+    let first_block = json(&full)["notes"][0]["blocks"][0].clone();
+    let expected = serde_json::json!({
+        "context_id":"neighborhood",
+        "name":"Neighborhood",
+        "notes":[{"path":"Alpha.md","fields":[],"blocks":[first_block.clone()]}],
+        "left_out":{"notes":0,"blocks":1}
+    });
+    let max_chars = format!("{}\n", serde_json::to_string(&expected).unwrap())
+        .chars()
+        .count();
+    spec["max_chars"] = serde_json::json!(max_chars);
+    save_spec(&fixture, &spec);
 
     let output = invoke(&fixture, "neighborhood", "Alpha.md");
     assert_eq!(
@@ -264,18 +288,30 @@ fn context_max_chars_stops_before_a_whole_note_and_counts_omissions() {
     );
     let packet = json(&output);
     let rendered = String::from_utf8(output.stdout).unwrap();
-    assert!(rendered.chars().count() <= 700);
+    assert!(rendered.chars().count() <= max_chars);
     assert_eq!(packet["notes"].as_array().unwrap().len(), 1);
     assert_eq!(packet["notes"][0]["path"], "Alpha.md");
-    assert_eq!(packet["omitted"]["notes"], 3);
-    assert_eq!(packet["omitted"]["blocks"], 3);
-    assert!(!rendered.contains(&"b".repeat(1200)));
+    assert_eq!(
+        packet["notes"][0]["blocks"],
+        serde_json::json!([first_block])
+    );
+    assert_eq!(
+        packet["left_out"],
+        serde_json::json!({"notes":0,"blocks":1})
+    );
+    assert!(!rendered.contains("line one"));
+    assert!(!rendered.contains("line two"));
 }
 
 #[test]
-fn context_omission_counts_indexed_list_item_tasks_as_tasks() {
+fn context_omission_counts_indexed_task_blocks_as_tasks() {
     let temp = TestDirectory::new();
-    let fixture = fixture(&temp, 1200);
+    let fixture = fixture(&temp, 12);
+    fs::write(
+        fixture.vault.join("Alpha.md"),
+        "---\nstatus: active\nrelated: [\"[[Beta]]\", \"[[Delta]]\"]\n---\n# Alpha heading\n",
+    )
+    .unwrap();
     fs::write(
         fixture.vault.join("Delta.md"),
         "---\nstatus: active\nrelated: [\"[[Gamma]]\"]\n---\n# Delta heading\n\n- [ ] Delta task\n",
@@ -285,12 +321,28 @@ fn context_omission_counts_indexed_list_item_tasks_as_tasks() {
 
     let (index, _) = Index::open(&fixture.index).unwrap();
     let blocks = index.reader().unwrap().blocks("Delta.md").unwrap();
-    assert!(blocks.blocks.iter().any(|block| block.kind == "list_item"));
-    assert!(!blocks.blocks.iter().any(|block| block.kind == "task"));
+    assert!(blocks.blocks.iter().any(|block| block.kind == "task"));
 
     let mut spec: serde_json::Value =
         serde_json::from_slice(&fs::read(&fixture.context).unwrap()).unwrap();
-    spec["max_chars"] = serde_json::json!(700);
+    spec["hops"] = serde_json::json!([
+        {"predicate":"related","dir":"outgoing","depth":1}
+    ]);
+    spec["include"]["fields"] = serde_json::json!([]);
+    spec["include"]["blocks"] = serde_json::json!(["task"]);
+    spec["max_chars"] = serde_json::json!(10000);
+    save_spec(&fixture, &spec);
+
+    let expected = serde_json::json!({
+        "context_id":"neighborhood",
+        "name":"Neighborhood",
+        "notes":[{"path":"Alpha.md","fields":[],"blocks":[]}],
+        "left_out":{"notes":2,"blocks":1}
+    });
+    let max_chars = format!("{}\n", serde_json::to_string(&expected).unwrap())
+        .chars()
+        .count();
+    spec["max_chars"] = serde_json::json!(max_chars);
     save_spec(&fixture, &spec);
 
     let output = invoke(&fixture, "neighborhood", "Alpha.md");
@@ -300,8 +352,87 @@ fn context_omission_counts_indexed_list_item_tasks_as_tasks() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(json(&output)["omitted"]["notes"], 3);
-    assert_eq!(json(&output)["omitted"]["blocks"], 4);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).chars().count(),
+        max_chars
+    );
+    assert_eq!(
+        json(&output)["left_out"],
+        serde_json::json!({"notes":2,"blocks":1})
+    );
+}
+
+#[test]
+fn context_markdown_cut_ends_with_the_documented_marker() {
+    let temp = TestDirectory::new();
+    let fixture = fixture(&temp, 12);
+    fs::write(
+        fixture.vault.join("Alpha.md"),
+        "# Alpha heading\n\n```text\nline one\nline two\n```\n",
+    )
+    .unwrap();
+    let mut spec: serde_json::Value =
+        serde_json::from_slice(&fs::read(&fixture.context).unwrap()).unwrap();
+    spec["hops"] = serde_json::json!([]);
+    spec["include"]["fields"] = serde_json::json!([]);
+    spec["include"]["blocks"] = serde_json::json!(["heading", "code"]);
+    spec["format"] = serde_json::json!("markdown");
+    spec["max_chars"] = serde_json::json!(10000);
+    save_spec(&fixture, &spec);
+    rebuild_index(&fixture);
+
+    let full = invoke(&fixture, "neighborhood", "Alpha.md");
+    assert_eq!(full.status.code(), Some(0));
+    let full_text = String::from_utf8(full.stdout).unwrap();
+    let prefix = full_text.split_once("\n### code\n").unwrap().0;
+    let expected = format!("{prefix}\n[cut: 0 notes and 1 blocks left out]\n");
+    spec["max_chars"] = serde_json::json!(expected.chars().count());
+    save_spec(&fixture, &spec);
+
+    let output = invoke(&fixture, "neighborhood", "Alpha.md");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(text, expected);
+    assert!(!text.contains("line one"));
+    assert!(!text.contains("line two"));
+}
+
+#[test]
+fn context_limit_too_small_reports_the_required_character_count() {
+    let temp = TestDirectory::new();
+    let fixture = fixture(&temp, 12);
+    let mut spec: serde_json::Value =
+        serde_json::from_slice(&fs::read(&fixture.context).unwrap()).unwrap();
+    spec["hops"] = serde_json::json!([]);
+    spec["include"]["fields"] = serde_json::json!([]);
+    spec["include"]["blocks"] = serde_json::json!(["heading", "task"]);
+    spec["max_chars"] = serde_json::json!(10000);
+    save_spec(&fixture, &spec);
+
+    let needed_packet = serde_json::json!({
+        "context_id":"neighborhood",
+        "name":"Neighborhood",
+        "notes":[{"path":"Alpha.md","fields":[],"blocks":[]}],
+        "left_out":{"notes":0,"blocks":2}
+    });
+    let needed = format!("{}\n", serde_json::to_string(&needed_packet).unwrap())
+        .chars()
+        .count();
+    assert!(needed > 1);
+    spec["max_chars"] = serde_json::json!(needed - 1);
+    save_spec(&fixture, &spec);
+
+    let output = invoke(&fixture, "neighborhood", "Alpha.md");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("context_limit_too_small"), "{stderr}");
+    assert!(stderr.contains(&needed.to_string()), "{stderr}");
 }
 
 #[test]

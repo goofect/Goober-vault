@@ -4697,20 +4697,14 @@ where
             .optional()?
             .ok_or_else(|| Error::NotANote(path.to_string()))?;
         let mut stmt = self.conn.prepare_cached(
-            "SELECT b.block_id,b.kind,b.task_status,b.line_start,b.anchor,b.heading_path,b.anchor_status
+            "SELECT b.block_id,b.kind,b.line_start,b.anchor,b.heading_path,b.anchor_status
              FROM blocks b JOIN files f ON f.id=b.file_id
              WHERE f.path=?1 ORDER BY b.ordinal",
         )?;
         let rows = stmt.query_map([path], |row| {
-            let raw_kind = row.get::<_, String>(1)?;
-            let task_status = row.get::<_, Option<String>>(2)?;
-            let kind = if task_status.is_some() {
-                "list_item".to_string()
-            } else {
-                raw_kind
-            };
-            let authored_anchor = row.get::<_, Option<String>>(4)?;
-            let anchor_status = row.get::<_, Option<String>>(6)?;
+            let kind = row.get::<_, String>(1)?;
+            let authored_anchor = row.get::<_, Option<String>>(3)?;
+            let anchor_status = row.get::<_, Option<String>>(5)?;
             let can_make_portable = matches!(
                 kind.as_str(),
                 "paragraph" | "list_item" | "task" | "quote" | "callout" | "table" | "code"
@@ -4721,9 +4715,9 @@ where
                     block_id: row.get(0)?,
                 },
                 kind,
-                line: row.get(3)?,
+                line: row.get(2)?,
                 authored_anchor,
-                heading_path: row.get(5)?,
+                heading_path: row.get(4)?,
                 can_make_portable,
                 can_move: can_make_portable,
             })
