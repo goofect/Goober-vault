@@ -8245,6 +8245,26 @@ where
         Ok(backlinks)
     }
 
+    pub(crate) fn indexed_note_revision(
+        &self,
+        path: &str,
+    ) -> Result<Option<crate::note::Revision>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT size, modified, hash FROM files WHERE path = ?1",
+                [path],
+                |row| {
+                    Ok(crate::note::Revision {
+                        size: row.get::<_, i64>(0)? as u64,
+                        mtime_ms: row.get::<_, Option<i64>>(1)?.map(|value| value as u64),
+                        hash: row.get(2)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
     /// Every indexed link: (source note, target as written, kind, line), by note and line.
     pub fn links(&self) -> Result<Vec<(String, String, LinkKind, u32)>> {
         let mut stmt = self.conn.prepare_cached(
