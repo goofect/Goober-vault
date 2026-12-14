@@ -178,22 +178,21 @@ pub fn compile(
     formula_ids.sort();
     formula_ids.dedup();
     let today = crate::index::local_today();
-    let total_blocks = paths.iter().try_fold(0usize, |count, path| {
-        count
-            .checked_add(selected_block_count(
+    let max_note_blocks = paths
+        .iter()
+        .try_fold(0usize, |max, path| -> Result<usize> {
+            Ok(max.max(selected_block_count(
                 vault,
                 index,
                 path,
                 &spec.include.blocks,
-            )?)
-            .ok_or_else(|| invalid("context packet length overflow"))
-    })?;
+            )?))
+        })?;
     let reserved = OmittedCounts {
         notes: paths.len().saturating_sub(1),
-        blocks: total_blocks,
+        blocks: max_note_blocks,
     };
     let mut included = Vec::new();
-    let mut included_blocks = 0usize;
     let mut cut = None;
     index.visit_context_rows(vault, &paths, &formula_ids, &today, |position, row| {
         debug_assert_eq!(position, included.len());
@@ -213,21 +212,21 @@ pub fn compile(
             }
             cut = Some(OmittedCounts {
                 notes: paths.len() - position,
-                blocks: total_blocks - included_blocks,
+                blocks: 0,
             });
             return Ok(false);
         }
-        for block in note.blocks {
+        let note_block_count = note.blocks.len();
+        for (included_note_blocks, block) in note.blocks.into_iter().enumerate() {
             included[position].blocks.push(block);
             if render(&spec, &included, Some(reserved))?.chars().count() > spec.max_chars {
                 included[position].blocks.pop();
                 cut = Some(OmittedCounts {
                     notes: paths.len() - position - 1,
-                    blocks: total_blocks - included_blocks,
+                    blocks: note_block_count - included_note_blocks,
                 });
                 return Ok(false);
             }
-            included_blocks += 1;
         }
         Ok(true)
     })?;

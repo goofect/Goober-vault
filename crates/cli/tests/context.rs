@@ -304,7 +304,7 @@ fn context_max_chars_cuts_between_blocks_and_reports_left_out_counts() {
 }
 
 #[test]
-fn context_omission_counts_indexed_task_blocks_as_tasks() {
+fn context_includes_tasks_and_counts_no_blocks_for_unheaded_notes() {
     let temp = TestDirectory::new();
     let fixture = fixture(&temp, 12);
     fs::write(
@@ -333,10 +333,97 @@ fn context_omission_counts_indexed_task_blocks_as_tasks() {
     spec["max_chars"] = serde_json::json!(10000);
     save_spec(&fixture, &spec);
 
+    let full = invoke(&fixture, "neighborhood", "Alpha.md");
+    assert_eq!(
+        full.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&full.stderr)
+    );
+    let full_packet = json(&full);
+    let delta = full_packet["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|note| note["path"] == "Delta.md")
+        .unwrap();
+    assert_eq!(delta["blocks"][0]["kind"], "task");
+
     let expected = serde_json::json!({
         "context_id":"neighborhood",
         "name":"Neighborhood",
         "notes":[{"path":"Alpha.md","fields":[],"blocks":[]}],
+        "left_out":{"notes":2,"blocks":0}
+    });
+    let max_chars = format!("{}\n", serde_json::to_string(&expected).unwrap())
+        .chars()
+        .count();
+    spec["max_chars"] = serde_json::json!(max_chars);
+    save_spec(&fixture, &spec);
+
+    let output = invoke(&fixture, "neighborhood", "Alpha.md");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let packet = json(&output);
+    let paths = packet["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|note| note["path"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(paths, ["Alpha.md"]);
+    assert_eq!(
+        packet["left_out"],
+        serde_json::json!({"notes":2,"blocks":0})
+    );
+}
+
+#[test]
+fn context_later_note_cut_counts_only_its_missing_blocks() {
+    let temp = TestDirectory::new();
+    let fixture = fixture(&temp, 12);
+    fs::write(
+        fixture.vault.join("Beta.md"),
+        "---\nstatus: active\nrelated: [\"[[Gamma]]\"]\n---\n# Beta heading\n\n- [ ] Beta task\n",
+    )
+    .unwrap();
+    fs::write(
+        fixture.vault.join("Delta.md"),
+        "---\nstatus: active\nrelated: [\"[[Gamma]]\"]\n---\n# Delta heading\n\n- [ ] Delta task\n",
+    )
+    .unwrap();
+    rebuild_index(&fixture);
+
+    let mut spec: serde_json::Value =
+        serde_json::from_slice(&fs::read(&fixture.context).unwrap()).unwrap();
+    spec["include"]["fields"] = serde_json::json!([]);
+    spec["include"]["blocks"] = serde_json::json!(["heading", "task"]);
+    spec["max_chars"] = serde_json::json!(10000);
+    save_spec(&fixture, &spec);
+
+    let full = invoke(&fixture, "neighborhood", "Alpha.md");
+    assert_eq!(full.status.code(), Some(0));
+    let full_packet = json(&full);
+    assert_eq!(
+        full_packet["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|note| note["path"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["Alpha.md", "Beta.md", "Delta.md", "Gamma.md"]
+    );
+    let expected = serde_json::json!({
+        "context_id":"neighborhood",
+        "name":"Neighborhood",
+        "notes":[
+          {"path":"Alpha.md","fields":[],"blocks":full_packet["notes"][0]["blocks"]},
+          {"path":"Beta.md","fields":[],"blocks":[full_packet["notes"][1]["blocks"][0]]}
+        ],
         "left_out":{"notes":2,"blocks":1}
     });
     let max_chars = format!("{}\n", serde_json::to_string(&expected).unwrap())
@@ -352,12 +439,19 @@ fn context_omission_counts_indexed_task_blocks_as_tasks() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    let packet = json(&output);
     assert_eq!(
-        String::from_utf8_lossy(&output.stdout).chars().count(),
-        max_chars
+        packet["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|note| note["path"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["Alpha.md", "Beta.md"]
     );
+    assert_eq!(packet["notes"][1]["blocks"].as_array().unwrap().len(), 1);
     assert_eq!(
-        json(&output)["left_out"],
+        packet["left_out"],
         serde_json::json!({"notes":2,"blocks":1})
     );
 }
