@@ -259,13 +259,26 @@ function prompt(id, lane, slice) {
     retry ? `A previous attempt failed: ${retry}. Fix that first.` : '', `Your slice: ${slice}`].filter(Boolean).join('\n\n');
 }
 
-function runCodex(id, dir, text, logBase, sandbox = 'workspace-write', role = '') {
+// A review seat answers with a ballot (council-ballot.schema.json). Only the list of blocking defects
+// decides: no verdict word from the model, so a remark can never fail a slice by itself.
+function readBallot(file) {
+  try {
+    const b = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return Array.isArray(b.blocking_defects) && Array.isArray(b.advisory_notes) ? b : null;
+  } catch { return null; }
+}
+
+// ballot: { effort, model } for a review seat. It runs without the user's Codex config and MCP servers,
+// leaves no session file, and must answer in the ballot schema.
+function runCodex(id, dir, text, logBase, sandbox = 'workspace-write', role = '', ballot = null) {
   fs.rmSync(`${logBase}.md`, { force: true }); // an older run's last message must never be read as this one's
   const tag = role ? `${role}: ` : '';
   return new Promise((resolve) => {
     const a = ['exec', '-C', dir, '--sandbox', sandbox, '--json', '--output-last-message', `${logBase}.md`];
-    if (cfg.model) a.push('-c', `model=${JSON.stringify(cfg.model)}`);
-    if (cfg.reasoningEffort) a.push('-c', `model_reasoning_effort=${JSON.stringify(cfg.reasoningEffort)}`);
+    const model = ballot?.model || cfg.model, effort = ballot?.effort || cfg.reasoningEffort;
+    if (model) a.push('-c', `model=${JSON.stringify(model)}`);
+    if (effort) a.push('-c', `model_reasoning_effort=${JSON.stringify(effort)}`);
+    if (ballot) a.push('--ephemeral', '--ignore-user-config', '--output-schema', path.join(here, 'council-ballot.schema.json'));
     a.push(text);
     // stdin must be closed: with an open pipe, codex exec waits forever for extra prompt text.
     const child = spawn('codex', a, { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -335,7 +348,8 @@ function runCodex(id, dir, text, logBase, sandbox = 'workspace-write', role = ''
       if (ended) return; ended = true; clearTimeout(timer); clearInterval(beat); out.end();
       log(id, `${tag}codex finished in ${mins()} min, $${dollars(spent).toFixed(2)}`);
       // One line per agent run, for --trace.
-      const verdict = fs.existsSync(`${logBase}.md`) ? fs.readFileSync(`${logBase}.md`, 'utf8').trim().split('\n').pop().match(/^VERDICT: (PASS|FAIL)$/)?.[1] : undefined;
+      const vote = ballot && readBallot(`${logBase}.md`);
+      const verdict = vote ? (vote.blocking_defects.length ? 'FAIL' : 'PASS') : undefined;
       fs.appendFileSync(path.join(logs, 'trace.jsonl'), JSON.stringify({ t: new Date().toISOString(), lane: id, run: path.basename(logBase), role: role || 'builder', minutes: Math.round((Date.now() - started) / 6e3) / 10, dollars: Math.round(dollars(spent) * 100) / 100, code, verdict }) + '\n');
       resolve({ code, spent });
     });
@@ -351,8 +365,11 @@ function commitAll(dir, subject, logBase) {
 }
 
 // The council checks a slice after its builder: a tester tries to break it, then read-only reviewers
-// judge it side by side, and the builder fixes what they reject. Returns null when everyone passes,
-// else { why, findings, stuck }. Anything but a clear "VERDICT: PASS" counts as not passed.
+// vote. One cheap triage seat passes an ordinary slice by itself; when it reports a blocking defect, or
+// the slice touches a protected path or removes a test, the full seats vote side by side and the slice
+// is rejected when `quorum` of them report one. The builder fixes those, and only the seats that
+// rejected look again. Returns null when it passes, else { why, findings, stuck }. No readable ballot
+// counts as not passed.
 async function council(id, l, slice, dir, logBase, st) {
   const c = cfg.council;
   if (!c) return null;
@@ -364,9 +381,9 @@ async function council(id, l, slice, dir, logBase, st) {
   let gone = [];
   const removed = (role) => (gone.length && role !== 'tester' ? `This change removes or renames these existing tests: ${gone.join(', ')}. Reject it unless the slice requires that and the change keeps equal coverage; a test weakened to make the slice pass is a failure.` : '');
   const brief = (role) => [fs.readFileSync(path.join(here, 'prompts', `council-${role}.md`), 'utf8').replace('{{OWNS}}', () => owns).replace('{{SLICE}}', () => slice), decisions(st), c.check && role !== 'tester' ? checked : '', removed(role), previous].filter(Boolean).join('\n\n');
-  const agent = async (role, text, sandbox) => {
+  const agent = async (role, text, sandbox, ballot) => {
     const base = `${logBase}-${role}`;
-    const { code } = await runCodex(id, dir, text, base, sandbox, role);
+    const { code } = await runCodex(id, dir, text, base, sandbox, role, ballot);
     return { code, base, note: fs.existsSync(`${base}.md`) ? fs.readFileSync(`${base}.md`, 'utf8').trim() : '' };
   };
   // The tester runs once per slice; later tries are review fixes, like the fix rounds.
@@ -394,38 +411,63 @@ async function council(id, l, slice, dir, logBase, st) {
       commitAll(dir, `Check fixes: ${slice}`, f.base);
     }
   };
-  const reviewers = c.reviewers || [];
-  for (let round = 1; reviewers.length; round++) {
+  const seats = c.reviewers || [];
+  if (!seats.length) return null;
+  const quorum = Math.min(c.quorum || 1, seats.length);
+  const rules = () => fs.readFileSync(path.join(here, 'prompts', 'council-ballot.md'), 'utf8');
+  // Runs one seat. Returns { role, blocking, text } or null when it gave no ballot.
+  const vote = async (role, settings) => {
+    const r = await agent(role, `${rules()}\n\n${brief(role)}`, 'read-only', settings);
+    const b = r.code === 0 && readBallot(`${r.base}.md`);
+    if (!b) return null;
+    const blocking = b.blocking_defects.map((d) => `- ${d.file}:${d.line} (${d.violated_rule}): ${d.reason}`).join('\n');
+    const notes = b.advisory_notes.map((n) => `- ${n}`).join('\n');
+    return { role, blocking, text: [blocking && `Blocking:\n${blocking}`, notes && `Notes:\n${notes}`].filter(Boolean).join('\n\n').slice(0, 3000) || 'nothing to report' };
+  };
+  // Their ballots go into the pull request, where the conductor reads them before approving. A defect
+  // that too few seats reported to reject the slice is in there.
+  const passed = (round, votes) => {
+    st.reviewNotes = votes.map((v) => `From the ${v.role} reviewer:\n${v.text}`).join('\n\n');
+    const lone = votes.filter((v) => v.blocking).length;
+    log(id, `council passed the slice in round ${round}${lone ? `; ${lone} seat(s) still report a defect, see the pull request` : ''}`);
+    return null;
+  };
+  let asked = seats;
+  const votes = new Map();
+  for (let round = 1; ; round++) {
     gone = removedTests(dir);
     if (gone.length) log(id, `removes or renames tests: ${gone.join(', ').slice(0, 160)}`);
     const broken = c.check ? await verify(round) : null;
     if (broken === 'stopped') return { why: 'stopped' };
     if (broken) return { why: broken.split('\n')[0], findings: broken };
-    const results = await Promise.all(reviewers.map((role) => agent(role, brief(role), 'read-only')));
+    if (round === 1 && c.triage) {
+      const guarded = (c.protected || []).map(toRe);
+      const risky = gone.length || sh('git', ['diff', '--name-only', `origin/${cfg.base}...HEAD`], dir).out.trim().split('\n').some((f) => guarded.some((r) => r.test(f)));
+      if (!risky) {
+        const t = await vote(c.triage.reviewer, c.triage);
+        if (halted()) return { why: 'stopped' };
+        if (!t) return { why: `the ${c.triage.reviewer} reviewer gave no verdict` };
+        if (!t.blocking) return passed(round, [t]);
+        votes.set(t.role, t);
+      }
+    }
+    const results = await Promise.all(asked.map((role) => vote(role, { effort: c.effort, model: c.model })));
     if (halted()) return { why: 'stopped' };
-    const rejected = [];
-    for (const [i, r] of results.entries()) {
-      const verdict = r.note.split('\n').pop().trim();
-      if (r.code === 0 && verdict === 'VERDICT: PASS') continue;
-      if (r.code !== 0 || verdict !== 'VERDICT: FAIL') return { why: `the ${reviewers[i]} reviewer gave no verdict` };
-      rejected.push(`From the ${reviewers[i]} reviewer:\n${r.note}`);
-    }
-    if (!rejected.length) {
-      // Their notes go into the pull request, where the conductor reads them before approving.
-      st.reviewNotes = results.map((r, i) => `From the ${reviewers[i]} reviewer:\n${r.note.replace(/\n?VERDICT: PASS$/, '').trim().slice(0, 3000)}`).join('\n\n');
-      log(id, `council passed the slice in round ${round}`);
-      return null;
-    }
-    const findings = rejected.join('\n\n');
+    const silent = results.findIndex((r) => !r);
+    if (silent >= 0) return { why: `the ${asked[silent]} reviewer gave no verdict` };
+    for (const r of results) votes.set(r.role, r);
+    const rejecting = seats.map((role) => votes.get(role)).filter((v) => v.blocking);
+    if (rejecting.length < quorum) return passed(round, [...votes.values()]);
+    const findings = rejecting.map((v) => `From the ${v.role} reviewer:\n${v.blocking}`).join('\n\n');
     log(id, `council rejected the slice in round ${round}`);
     if (round >= (c.rounds || 2)) return { why: `the reviewers still reject it after ${round} rounds`, findings, stuck: true };
     const f = await agent(`fix${round}`, `${prompt(id, l, slice)}\n\nYour work on this slice is committed on this branch and the reviewers reject it. Fix exactly these problems and nothing else:\n${findings}`, 'workspace-write');
     if (halted()) return { why: 'stopped' };
     if (f.code !== 0) return { why: "the builder did not finish the reviewers' fixes", findings };
     commitAll(dir, `Review fixes: ${slice}`, f.base);
+    asked = rejecting.map((v) => v.role);
     previous = `The previous review pass reported the findings below. Check that each is fixed, and do not ask to undo a fix without saying why the finding was wrong.\n${findings}`;
   }
-  return null;
 }
 
 // The conductor's reply to a lane that needs help: a file _retry/<lane>. "done" skips the slice (you

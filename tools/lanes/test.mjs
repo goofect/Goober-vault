@@ -22,9 +22,11 @@ const fs = require('fs'), path = require('path');
 const a = process.argv.slice(2);
 if (a[0] === '--version') process.exit(0);
 const dir = a[a.indexOf('-C') + 1], sandbox = a[a.indexOf('--sandbox') + 1], out = a[a.indexOf('--output-last-message') + 1], text = a.at(-1);
-const role = /reviewers reject/.test(text) ? 'fix' : /check\` fails/.test(text) ? 'check' : /You are the tester/.test(text) ? 'tester' : /You are the correctness reviewer/.test(text) ? 'correctness' : /You are the scope reviewer/.test(text) ? 'scope' : 'builder';
+const seat = text.match(/You are the (triage|contract|data safety|failure) reviewer/)?.[1].split(' ')[0];
+const role = /reviewers reject/.test(text) ? 'fix' : /check\` fails/.test(text) ? 'check' : /You are the tester/.test(text) ? 'tester' : seat || 'builder';
+if (seat && !['--ephemeral', '--ignore-user-config', '--output-schema', 'model_reasoning_effort="' + (seat === 'triage' ? 'low' : 'medium') + '"'].every((x) => a.includes(x))) process.exit(1);
 fs.appendFileSync(${JSON.stringify(calls)}, role + ' ' + sandbox + (/removes or renames these existing tests: stays\\./.test(text) ? ' removed' : '') + (text.includes('keep the Z file') ? ' told' : '') + '\\n');
-const name = /Never good/.test(text) ? 'bad' : 'good';
+const name = /Never good/.test(text) ? 'bad' : /Lone doubt/.test(text) ? 'lone' : 'good';
 const put = (f) => { fs.mkdirSync(path.join(dir, 'src'), { recursive: true }); fs.writeFileSync(path.join(dir, 'src', f), f + role); };
 let note = role;
 if (role === 'builder') put(name);
@@ -32,8 +34,12 @@ if (role === 'builder' && name === 'bad') fs.rmSync(path.join(dir, 'src', 'keep.
 if (role === 'tester') put(name + '.test');
 if (role === 'fix') put(name + '.fixed');
 if (role === 'check') put(name + '.checked');
-if (role === 'scope') note = 'fine\\nVERDICT: PASS';
-if (role === 'correctness') note = fs.existsSync(path.join(dir, 'src', name + '.fixed')) && name === 'good' ? 'VERDICT: PASS' : 'src/' + name + ':1 is wrong\\nVERDICT: FAIL';
+// Contract and data block until a fix lands (never, for the bad slice); triage blocks like them.
+if (seat) {
+  const fixed = fs.existsSync(path.join(dir, 'src', name + '.fixed')) && name === 'good';
+  const blocks = name === 'lone' ? seat === 'data' : !fixed && seat !== 'failure';
+  note = JSON.stringify({ blocking_defects: blocks ? [{ file: 'src/' + name, line: 1, violated_rule: 'the slice', reason: 'is wrong' }] : [], advisory_notes: ['fine'] });
+}
 fs.writeFileSync(out, note);
 `, 0o755);
 write(path.join(bin, 'gh'), `#!/usr/bin/env node
@@ -46,7 +52,7 @@ if (a[1] === 'merge') fs.writeFileSync(merged, '');
 
 git(tmp, 'init', '-q', '--bare', '-b', 'main', 'origin.git');
 git(tmp, 'clone', '-q', 'origin.git', 'repo');
-for (const f of ['run.mjs', 'prompts/common.md', 'prompts/council-tester.md', 'prompts/council-correctness.md', 'prompts/council-scope.md']) write(path.join(repo, 'tools/lanes', f), read(path.join(here, f)));
+for (const f of ['run.mjs', 'prompts/common.md', 'prompts/council-tester.md', 'prompts/council-ballot.md', 'prompts/council-triage.md', 'prompts/council-contract.md', 'prompts/council-data.md', 'prompts/council-failure.md', 'council-ballot.schema.json']) write(path.join(repo, 'tools/lanes', f), read(path.join(here, f)));
 // The full check fails on the bad slice until a check fix has run.
 write(path.join(repo, 'src/keep.test.ts'), 'it("stays", () => {});\n');
 write(path.join(repo, 'tools/work.mjs'), "import fs from 'node:fs';\nprocess.exit(fs.existsSync('src/bad') && !fs.existsSync('src/bad.checked') ? 1 : 0);\n");
@@ -54,7 +60,7 @@ write(path.join(repo, 'tools/lanes/lanes.json'), JSON.stringify({
   base: 'main', worktrees: '../wt', identity: { name: 'Test', email: 'test@example.invalid' },
   creditsPerMillion: { input: 0, cachedInput: 0, output: 0 }, dollarsPerCredit: 0, pollSeconds: 0.2,
   autoMerge: true, review: true, shared: [], sharedEdit: ['src/**'],
-  council: { tester: true, check: true, reviewers: ['correctness', 'scope'], rounds: 2 },
+  council: { tester: true, check: true, triage: { reviewer: 'triage', effort: 'low' }, reviewers: ['contract', 'data', 'failure'], effort: 'medium', quorum: 2, protected: ['src/bad*'], rounds: 2 },
   lanes: { T: { about: 'the test lane', owns: ['src/**'], queue: ['Add one file', 'Never good'] } },
 }));
 git(repo, 'add', '-A');
@@ -76,9 +82,9 @@ try {
   child.kill('SIGKILL');
   await exit(child);
   assert.deepEqual(read(calls).trim().split('\n').sort(), [
-    'builder workspace-write', 'correctness read-only', 'correctness read-only', 'fix workspace-write',
-    'scope read-only', 'scope read-only', 'tester workspace-write',
-  ]);
+    'builder workspace-write', 'contract read-only', 'contract read-only', 'data read-only', 'data read-only',
+    'failure read-only', 'fix workspace-write', 'tester workspace-write', 'triage read-only',
+  ], 'triage flags it, three seats vote, and only the two that rejected look again');
   assert.ok(fs.existsSync(path.join(wt, '_locks/shared')), 'the killed harness left its lock');
 
   // The restart takes over the dead lock and only waits for the open pull request.
@@ -88,7 +94,7 @@ try {
   await exit(child);
   assert.equal(read(calls), '', log());
   assert.equal(state().slices['T:Add one file'].status, 'done', log());
-  assert.match(state().slices['T:Add one file'].reviewNotes, /From the scope reviewer:\nfine/);
+  assert.match(state().slices['T:Add one file'].reviewNotes, /From the failure reviewer:\nNotes:\n- fine/);
 
   // A slice the reviewers never pass waits for the conductor, with the findings kept.
   fs.rmSync(path.join(tmp, 'merged'));
@@ -96,19 +102,20 @@ try {
   await exit(child);
   const bad = state().slices['T:Never good'];
   assert.equal(bad.status, 'needs-you', log());
-  assert.match(bad.feedback, /src\/bad:1 is wrong/);
+  assert.match(bad.feedback, /src\/bad:1 \(the slice\): is wrong/);
   assert.equal(read(calls).split('\n').filter((l) => l.startsWith('fix ')).length, 1);
   assert.equal(read(calls).split('\n').filter((l) => l.startsWith('check ')).length, 1, 'a failing check goes to the builder before any reviewer');
-  assert.ok(read(calls).indexOf('check ') < read(calls).indexOf('correctness '), read(calls));
-  assert.ok(read(calls).includes('correctness read-only removed') && !read(calls).includes('tester workspace-write removed'), 'reviewers are told which tests the slice removed');
+  assert.ok(read(calls).indexOf('check ') < read(calls).indexOf('contract '), read(calls));
+  assert.ok(!read(calls).includes('triage '), 'a protected path goes straight to the three seats');
+  assert.ok(read(calls).includes('contract read-only removed') && !read(calls).includes('tester workspace-write removed'), 'reviewers are told which tests the slice removed');
   const trace = read(path.join(wt, '_logs/trace.jsonl')).trim().split('\n').map((l) => JSON.parse(l));
-  assert.ok(trace.some((r) => r.role === 'correctness' && r.verdict === 'FAIL') && trace.some((r) => r.role === 'scope' && r.verdict === 'PASS'), JSON.stringify(trace));
+  assert.ok(trace.some((r) => r.role === 'contract' && r.verdict === 'FAIL') && trace.some((r) => r.role === 'failure' && r.verdict === 'PASS'), JSON.stringify(trace));
   assert.match(git(path.join(wt, 'T'), 'log', '--format=%s', 'origin/main..HEAD'), /Review fixes: Never good\nCheck fixes: Never good\nTests: Never good\nNever good/);
   // A reply reaches the builder and both reviewers as a decision, and the tester does not run again.
   write(calls, '');
   write(path.join(wt, '_retry/T'), 'fix: keep the Z file');
   child = harness();
-  await until(() => read(calls).includes('scope') && state().slices['T:Never good'].status === 'needs-you');
+  await until(() => read(calls).includes('failure') && state().slices['T:Never good'].status === 'needs-you');
   child.kill('SIGKILL');
   await exit(child);
   const again = read(calls).trim().split('\n');
@@ -131,6 +138,13 @@ try {
   child.kill('SIGKILL');
   await exit(child);
   assert.match(log(), /\[U\] start: Uses it/);
+  // One seat alone cannot reject a slice; its finding reaches the pull request.
+  config.lanes.V = { about: 'a doubted lane', owns: ['src/**'], queue: ['Lone doubt'] };
+  config.council.protected = ['src/lone*'];
+  write(path.join(repo, 'tools/lanes/lanes.json'), JSON.stringify(config));
+  child = harness('--once', '--lanes', 'V');
+  await exit(child);
+  assert.match(state().slices['V:Lone doubt'].reviewNotes, /From the data reviewer:\nBlocking:\n- src\/lone:1/);
   console.log('harness test passed');
 } finally {
   child?.kill('SIGKILL');
