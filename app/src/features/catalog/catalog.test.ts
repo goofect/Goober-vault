@@ -8,6 +8,9 @@ const host = vi.hoisted(() => ({
   noteIdentityRelink: vi.fn(),
   catalogSyncStatus: vi.fn(),
   catalogDevices: vi.fn(),
+  blockMovesIncomplete: vi.fn(),
+  blockMoveFinish: vi.fn(),
+  blockMoveDismiss: vi.fn(),
   blockIdentityRelink: vi.fn(),
   blockIdentityDismiss: vi.fn(),
   catalogDeviceRetire: vi.fn(),
@@ -45,6 +48,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   host.noteIdentityReviews.mockResolvedValue([]);
   host.noteIdentityRelink.mockResolvedValue("note:1");
+  host.blockMovesIncomplete.mockResolvedValue([]);
   resetCatalog();
 });
 
@@ -62,12 +66,17 @@ describe("catalog events", () => {
     host.blockIdentityReviews.mockResolvedValue([review("x:1")]);
     host.catalogSyncStatus.mockResolvedValue({ incomplete_devices: [], ambiguous_fingerprints: ["f"] });
     host.catalogDevices.mockResolvedValue([device("d1", { is_local: true }), device("d2")]);
+    host.blockMovesIncomplete.mockResolvedValue([
+      { move_id: "move:1", source: "Alpha.md", destination: "Bravo.md", anchor: "part-a", reason: "revision_changed", pending_notes: ["Entry.md"] },
+    ]);
     await loadCatalog();
     expect(catalog.reviews).toHaveLength(1);
     expect(catalog.sync.ambiguous_fingerprints).toEqual(["f"]);
     expect(catalog.devices.map((d) => d.device_id)).toEqual(["d1", "d2"]);
+    expect(catalog.incompleteMoves.map((move) => move.move_id)).toEqual(["move:1"]);
     resetCatalog();
     expect(catalog.reviews).toEqual([]);
+    expect(catalog.incompleteMoves).toEqual([]);
     expect(catalog.devices).toEqual([]);
   });
 
