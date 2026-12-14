@@ -52,15 +52,16 @@ export function SearchResults() {
     ev.preventDefault();
   }
   return (
-    <div class="results" role="list" aria-label="Search results">
-      <Show when={state.hits.length === 0}>
-        <p class="empty">Nothing matches “{state.query}”.</p>
-      </Show>
+    <div class="results" role="group" aria-label="Search results">
+      <p class={state.hits.length === 0 ? "empty" : "visually-hidden"} role="status">
+        {state.hits.length === 0
+          ? `Nothing matches “${state.query}”.`
+          : `${state.hits.length} ${state.hits.length === 1 ? "result" : "results"}`}
+      </p>
       <For each={state.hits}>
         {(hit) => (
           <button
             class="result"
-            role="listitem"
             data-kind={hit.kind}
             onClick={() => void openNote(hit.path, hit.line)}
             onKeyDown={onKeyDown}

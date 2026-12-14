@@ -438,9 +438,15 @@ export function Editor(props: EditorProps) {
         </nav>
         <Show when={session()}>
           {(s) => (
-            <span class="editor-status" data-state={s().status().kind} aria-live="polite">
-              {statusLabel(s().status())}
-            </span>
+            <>
+              <span class="editor-status" data-state={s().status().kind}>
+                {statusLabel(s().status())}
+              </span>
+              {/* Saving is automatic and constant while typing; only states that need action are spoken. */}
+              <span class="visually-hidden" role="status">
+                {["read_only", "error", "conflict"].includes(s().status().kind) ? statusLabel(s().status()) : ""}
+              </span>
+            </>
           )}
         </Show>
         <Show when={session()?.historyNotice()}>
