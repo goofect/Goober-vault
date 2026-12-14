@@ -7,6 +7,7 @@ import { panelStateHash } from "./layoutProjection";
 
 const hostMock = vi.hoisted(() => ({ workspaceStateRead: vi.fn(), workspaceStateWrite: vi.fn(), layoutSave: vi.fn(), noteIdentityPath: vi.fn(), workspaceProblems: vi.fn() }));
 const savedViewPanelMock = vi.hoisted(() => ({ capture: vi.fn() }));
+const canvasPanelMock = vi.hoisted(() => ({ capture: vi.fn() }));
 const dock = vi.hoisted(() => ({ createDockview: vi.fn(), resizeCallback: undefined as ResizeObserverCallback | undefined, layoutCallback: undefined as ((event: { reasons: ReadonlySet<string> }) => void) | undefined, activePanelCallback: undefined as ((event: { panel: { id: string; group: { id: string } } | undefined; origin: "user" | "api" }) => void) | undefined, moveCallback: undefined as ((event: { panel: { id: string; title?: string }; to: { id: string } }) => void) | undefined, api: undefined as any, areaApis: [] as Array<{ element: HTMLElement; api: any }>, componentFactory: undefined as unknown, componentFactories: [] as unknown[], containerSize: { width: 0, height: 0 }, workspaceElement: undefined as HTMLElement | undefined }));
 
 vi.mock("dockview", () => ({
@@ -28,6 +29,14 @@ vi.mock("../views/SavedViewPanel", () => ({
     element.dataset.followFocus = String(props.followFocus);
     element.dataset.kind = props.kind;
     element.dataset.name = props.name;
+    return element;
+  },
+}));
+vi.mock("../canvas/CanvasPanel", () => ({
+  CanvasPanel: (props: { viewId: string; vaultKey: string; vaultRoot: string }) => {
+    canvasPanelMock.capture(props);
+    const element = document.createElement("section");
+    element.className = "canvas-test-panel";
     return element;
   },
 }));
@@ -324,6 +333,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   document.documentElement.style.setProperty("--dock-resize-step", "16px");
   savedViewPanelMock.capture.mockReset();
+  canvasPanelMock.capture.mockReset();
   hostMock.layoutSave.mockReset();
   localStorage.clear();
   restoreSidebarState(280, false);
@@ -1939,6 +1949,45 @@ describe("fallback workspace", () => {
         },
       },
     }));
+    panel.dispose();
+  });
+
+  it("routes a declared canvas panel to its saved view and vault session", async () => {
+    const document = declaredLayout("Spatial", "canvas-layout");
+    const canvas: LayoutPanelEntry = {
+      id: "panel-canvas",
+      name: "Spatial",
+      kind: "canvas",
+      view: "saved-graph",
+      raw: { id: "panel-canvas", name: "Spatial", kind: "canvas", view: "saved-graph" },
+    };
+    document.spec.root = { node_type: "tabs", id: "root", panels: [canvas] };
+    setState({
+      info: { root: "/vault" } as never,
+      vaultKey: "Alpha",
+      readOnly: false,
+      activeLayoutId: document.spec.id,
+      layoutRegistry: { layouts: [document], diagnostics: [] },
+    });
+    mount(1000, 600);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const serialized = dock.api.fromJSON.mock.calls[0]?.[0] as SerializedDockview;
+    expect(serialized.panels["panel-canvas"]?.contentComponent).toBe("canvas");
+    const createComponent = dock.componentFactory as (input: { name: string }) => {
+      element: HTMLElement;
+      init(options?: { params?: Record<string, unknown> }): void;
+      dispose(): void;
+    };
+    const panel = createComponent({ name: "canvas" });
+    root.append(panel.element);
+    panel.init({ params: serialized.panels["panel-canvas"]?.params as Record<string, unknown> });
+
+    expect(canvasPanelMock.capture).toHaveBeenCalledWith({
+      viewId: "saved-graph",
+      vaultKey: "Alpha",
+      vaultRoot: "/vault",
+    });
     panel.dispose();
   });
 });

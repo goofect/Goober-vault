@@ -1,0 +1,937 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { render } from "solid-js/web";
+import { createSignal } from "solid-js";
+import type { GraphCanvas, SavedViewDocument } from "../../host";
+import { handleVaultEvent, setState, state } from "../../state/vault";
+
+const hostMock = vi.hoisted(() => ({
+  savedViewRead: vi.fn(),
+  vaultSnapshot: vi.fn(),
+  noteIdentityPath: vi.fn(),
+  blockIdentityPath: vi.fn(),
+  embedLoad: vi.fn(),
+}));
+const mirrorMock = vi.hoisted(() => ({ mountLiveMirror: vi.fn() }));
+
+vi.mock("../../host", () => ({ host: hostMock, errorText: (error: unknown) => String(error) }));
+vi.mock("../editor/mirror", () => mirrorMock);
+
+import { CanvasPanel } from "./CanvasPanel";
+
+let root: HTMLDivElement;
+let dispose: (() => void) | undefined;
+let observedSize = { width: 400, height: 300 };
+
+function node(id: string, x: number, fields: Record<string, unknown> = {}) {
+  return {
+    id,
+    type: "file",
+    x,
+    y: 0,
+    width: 100,
+    height: 80,
+    file: "Alpha.md",
+    ...fields,
+  };
+}
+
+function documentWith(
+  nodes: ReturnType<typeof node>[],
+  positions: NonNullable<GraphCanvas["positions"]> = {},
+): SavedViewDocument {
+  const view = {
+    id: "spatial",
+    name: "Spatial",
+    kind: "graph",
+    source: "notes",
+    fields: [],
+    sort: [],
+    group_by: null,
+    column_field: null,
+    tree: null,
+    edge_predicates: [],
+    rules: [],
+    on_drop: null,
+    on_connect: null,
+    nodes,
+    edges: [],
+    positions,
+  };
+  return { view: view as unknown as SavedViewDocument["view"], hash: "revision" };
+}
+
+function mount(viewId = "spatial") {
+  root = document.createElement("div");
+  document.body.append(root);
+  dispose = render(() => <CanvasPanel viewId={viewId} vaultKey="vault" vaultRoot="/vault" />, root);
+}
+
+async function focusCard(id = "first") {
+  await vi.waitFor(() => expect(root.querySelector(`[data-canvas-node-id="${id}"] .spatial-canvas-card-session`)).not.toBeNull());
+  root.querySelector<HTMLElement>(`[data-canvas-node-id="${id}"] .spatial-canvas-card-session`)?.focus();
+}
+
+async function publishFileChange(path: string) {
+  await handleVaultEvent({
+    type: "file_changed",
+    path,
+    revision: { size: 0, mtime_ms: null, hash: "0".repeat(64) },
+  });
+}
+
+async function publishIndexUpdate() {
+  await handleVaultEvent({
+    type: "index_updated",
+    added: 0,
+    changed: 1,
+    removed: 0,
+    renamed: 0,
+    full: false,
+    ms: 0,
+  });
+}
+
+async function publishFileRename(from: string, to: string) {
+  await handleVaultEvent({ type: "file_renamed", from, to, in_app: true });
+}
+
+async function settle() {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+class TestResizeObserver {
+  constructor(private readonly callback: ResizeObserverCallback) {}
+  observe(target: Element) {
+    Object.defineProperties(target, {
+      clientWidth: { configurable: true, value: observedSize.width },
+      clientHeight: { configurable: true, value: observedSize.height },
+    });
+    this.callback([{
+      target,
+      contentRect: { width: observedSize.width, height: observedSize.height },
+    } as ResizeObserverEntry], this as unknown as ResizeObserver);
+  }
+  disconnect() {}
+  unobserve() {}
+}
+
+beforeEach(() => {
+  observedSize = { width: 400, height: 300 };
+  vi.stubGlobal("ResizeObserver", TestResizeObserver);
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0));
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => clearTimeout(id));
+  hostMock.savedViewRead.mockResolvedValue(documentWith([node("first", 0, { canonical_id: "note-first" })]));
+  hostMock.vaultSnapshot.mockResolvedValue({ info: null, entries: [], diagnostics: [] });
+  hostMock.noteIdentityPath.mockResolvedValue("Alpha.md");
+  hostMock.blockIdentityPath.mockResolvedValue("Alpha.md");
+  hostMock.embedLoad.mockImplementation(async (target: string) => ({
+    target: { path: target.split("#")[0]!, line: null, fragment_missing: false },
+    note: { html: '<p data-sourcepos="1:1-1:12">Static card</p>' },
+    slice: null,
+  }));
+  setState("indexVersion", 0);
+  setState("noteIdentityVersion", 0);
+  setState("lastFileRename", null);
+  setState("filePathVersion", {});
+  mirrorMock.mountLiveMirror.mockResolvedValue(vi.fn());
+});
+
+afterEach(() => {
+  dispose?.();
+  dispose = undefined;
+  root?.remove();
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+
+describe("CanvasPanel", () => {
+  it("uses canonical positions for display and viewport culling", async () => {
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("anchor", 0, { type: "text", text: "Anchor" }),
+      node("first", 100, { canonical_id: "note-first" }),
+    ], {
+      "note-first": { x: 900, y: 40, width: 100, height: 80 },
+    }));
+    mount();
+    await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="anchor"]')).not.toBeNull());
+
+    const viewport = root.querySelector<HTMLElement>(".spatial-canvas-viewport")!;
+    expect(root.querySelector('[data-canvas-node-id="first"]')).toBeNull();
+
+    Object.defineProperty(viewport, "scrollLeft", { configurable: true, value: 700 });
+    viewport.dispatchEvent(new Event("scroll"));
+    await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="first"]')).not.toBeNull());
+
+    const card = root.querySelector<HTMLElement>('[data-canvas-node-id="first"]')!;
+    expect(card.style.left).toBe("900px");
+    expect(card.style.top).toBe("40px");
+  });
+
+  it("mounts a live editor only while focused and restores its selection after blur", async () => {
+    const selection = { ranges: [{ anchor: 4, head: 9 }], mainIndex: 0 };
+    const states: Array<{ selection?: unknown; scrollTop?: number; scrollLeft?: number } | undefined> = [];
+    const cleanup = vi.fn();
+    mirrorMock.mountLiveMirror.mockImplementation(async (options: { viewState?: { selection?: unknown; scrollTop?: number; scrollLeft?: number } }) => {
+      states.push(options.viewState);
+      if (options.viewState && !options.viewState.selection) {
+        options.viewState.selection = selection;
+        options.viewState.scrollTop = 38;
+        options.viewState.scrollLeft = 12;
+      }
+      return cleanup;
+    });
+    mount();
+    await vi.waitFor(() => expect(root.querySelector(".cm-lp-embed-static")?.textContent).toContain("Static card"));
+    expect(mirrorMock.mountLiveMirror).not.toHaveBeenCalled();
+
+    const card = root.querySelector<HTMLElement>(".spatial-canvas-card-session")!;
+    card.focus();
+    await vi.waitFor(() => expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(1));
+    expect(root.querySelector<HTMLElement>(".cm-lp-embed-live")?.hidden).toBe(false);
+
+    const outside = document.createElement("button");
+    document.body.append(outside);
+    outside.focus();
+    await vi.waitFor(() => expect(cleanup).toHaveBeenCalledTimes(1));
+    expect(root.querySelector<HTMLElement>(".cm-lp-embed-live")?.hidden).toBe(true);
+    expect(root.querySelector<HTMLElement>(".cm-lp-embed-static")?.hidden).toBe(false);
+
+    card.focus();
+    await vi.waitFor(() => expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(2));
+    expect(states[1]).toBe(states[0]);
+    expect(states[1]?.selection).toEqual(selection);
+    expect(states[1]?.scrollTop).toBe(38);
+    expect(states[1]?.scrollLeft).toBe(12);
+    outside.remove();
+  });
+
+  it("activates a card on primary pointer down", async () => {
+    mount();
+    await vi.waitFor(() => expect(root.querySelector(".cm-lp-embed-static")?.textContent).toContain("Static card"));
+    expect(mirrorMock.mountLiveMirror).not.toHaveBeenCalled();
+
+    root.querySelector<HTMLElement>(".spatial-canvas-card-session")!.dispatchEvent(
+      new MouseEvent("pointerdown", { bubbles: true, button: 0 }),
+    );
+    await vi.waitFor(() => expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(1));
+
+    expect(root.querySelector<HTMLElement>(".cm-lp-embed-live")?.hidden).toBe(false);
+  });
+
+  it("preserves caret and selection when a culled card mounts again", async () => {
+    const selection = { ranges: [{ anchor: 4, head: 9 }], mainIndex: 0 };
+    const firstCleanup = vi.fn();
+    mirrorMock.mountLiveMirror.mockImplementation(async (options: { viewState?: { selection?: unknown; scrollTop?: number; scrollLeft?: number }; content: { path: string } }) => {
+      if (options.viewState && !options.viewState.selection) {
+        options.viewState.selection = selection;
+        options.viewState.scrollTop = 38;
+        options.viewState.scrollLeft = 12;
+      }
+      return options.content.path === "note-first.md" ? firstCleanup : vi.fn();
+    });
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+      node("next", 1_000, { canonical_id: "note-next" }),
+    ]));
+    hostMock.noteIdentityPath.mockImplementation(async (id: string) => `${id}.md`);
+    mount();
+    await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="first"]')).not.toBeNull());
+    await focusCard();
+    await vi.waitFor(() => expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(1));
+
+    const viewport = root.querySelector<HTMLElement>(".spatial-canvas-viewport")!;
+    Object.defineProperty(viewport, "scrollLeft", { configurable: true, value: 1_000 });
+    viewport.dispatchEvent(new Event("scroll"));
+    await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="first"]')).toBeNull());
+    expect(firstCleanup).toHaveBeenCalledTimes(1);
+
+    Object.defineProperty(viewport, "scrollLeft", { configurable: true, value: 0 });
+    viewport.dispatchEvent(new Event("scroll"));
+    await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="first"]')).not.toBeNull());
+    await focusCard();
+    await vi.waitFor(() => expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(2));
+    expect(mirrorMock.mountLiveMirror.mock.calls[1]?.[0].viewState).toBe(mirrorMock.mountLiveMirror.mock.calls[0]?.[0].viewState);
+    expect(mirrorMock.mountLiveMirror.mock.calls[1]?.[0].viewState.selection).toEqual(selection);
+    expect(mirrorMock.mountLiveMirror.mock.calls[1]?.[0].viewState.scrollTop).toBe(38);
+    expect(mirrorMock.mountLiveMirror.mock.calls[1]?.[0].viewState.scrollLeft).toBe(12);
+  });
+
+  it("retries an unavailable note identity after the rename is published", async () => {
+    hostMock.noteIdentityPath.mockResolvedValueOnce(null).mockResolvedValue("Moved/Alpha.md");
+    mount();
+    await vi.waitFor(() => expect(root.querySelector(".spatial-canvas-card [role=status]")?.textContent).toMatch(/unavailable/i));
+    await focusCard();
+
+    setState("noteIdentityVersion", state.noteIdentityVersion + 1);
+    await vi.waitFor(() => expect(root.querySelector(".cm-lp-embed-static")?.textContent).toContain("Static card"));
+
+    expect(hostMock.noteIdentityPath).toHaveBeenCalledTimes(2);
+    expect(hostMock.embedLoad).toHaveBeenCalledWith("Moved/Alpha.md", "Moved/Alpha.md");
+    await vi.waitFor(() => expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(1));
+    expect(mirrorMock.mountLiveMirror.mock.calls[0]?.[0].content.path).toBe("Moved/Alpha.md");
+  });
+
+  it("keeps a focused canonical note session through an in-app rename", async () => {
+    const cleanup = vi.fn();
+    hostMock.noteIdentityPath.mockResolvedValueOnce("Old/Alpha.md").mockResolvedValue("Moved/Alpha.md");
+    mirrorMock.mountLiveMirror.mockResolvedValue(cleanup);
+    mount();
+    await focusCard();
+    await vi.waitFor(() => expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(1));
+    expect(mirrorMock.mountLiveMirror.mock.calls[0]?.[0].content.path).toBe("Old/Alpha.md");
+
+    await publishFileRename("Old/Alpha.md", "Moved/Alpha.md");
+    await vi.waitFor(() => expect(hostMock.embedLoad).toHaveBeenLastCalledWith("Moved/Alpha.md", "Moved/Alpha.md"));
+    await settle();
+
+    expect(hostMock.noteIdentityPath).toHaveBeenCalledTimes(2);
+    expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(1);
+    expect(cleanup).not.toHaveBeenCalled();
+    expect(root.querySelector<HTMLElement>(".cm-lp-embed-live")?.hidden).toBe(false);
+  });
+
+  it("keeps a focused block session through an in-app rename of its source note", async () => {
+    const cleanup = vi.fn();
+    hostMock.blockIdentityPath.mockResolvedValueOnce("Old/Alpha.md").mockResolvedValue("Moved/Alpha.md");
+    hostMock.savedViewRead.mockResolvedValue(documentWith([node("block-card", 0, {
+      subpath: "#^block-current",
+      canonical_id: "block-current",
+    })]));
+    mirrorMock.mountLiveMirror.mockResolvedValue(cleanup);
+    mount();
+    await focusCard("block-card");
+    await vi.waitFor(() => expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(1));
+    expect(mirrorMock.mountLiveMirror.mock.calls[0]?.[0].content.path).toBe("Old/Alpha.md");
+
+    await publishFileRename("Old/Alpha.md", "Moved/Alpha.md");
+    await vi.waitFor(() => expect(hostMock.embedLoad).toHaveBeenLastCalledWith("Moved/Alpha.md#^block-current", "Moved/Alpha.md"));
+    await settle();
+
+    expect(hostMock.blockIdentityPath).toHaveBeenCalledTimes(2);
+    expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(1);
+    expect(cleanup).not.toHaveBeenCalled();
+    expect(root.querySelector<HTMLElement>(".cm-lp-embed-live")?.hidden).toBe(false);
+  });
+
+  it("keeps a focused block session through a rapid in-app rename chain", async () => {
+    const cleanup = vi.fn();
+    let finishFirstRename!: (path: string) => void;
+    const firstRename = new Promise<string>((resolve) => { finishFirstRename = resolve; });
+    hostMock.blockIdentityPath
+      .mockResolvedValueOnce("Old/Alpha.md")
+      .mockReturnValueOnce(firstRename)
+      .mockResolvedValueOnce("New/Alpha.md")
+      .mockResolvedValueOnce("Final/Alpha.md")
+      .mockResolvedValue("New/Alpha.md");
+    hostMock.savedViewRead.mockResolvedValue(documentWith([node("block-card", 0, {
+      subpath: "#^block-current",
+      canonical_id: "block-current",
+    })]));
+    mirrorMock.mountLiveMirror.mockResolvedValue(cleanup);
+    mount();
+    await focusCard("block-card");
+    await vi.waitFor(() => expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(1));
+
+    await publishFileRename("Old/Alpha.md", "Mid/Alpha.md");
+    await vi.waitFor(() => expect(hostMock.blockIdentityPath).toHaveBeenCalledTimes(2));
+    await publishFileRename("Mid/Alpha.md", "New/Alpha.md");
+    await vi.waitFor(() => expect(hostMock.blockIdentityPath).toHaveBeenCalledTimes(3));
+
+    finishFirstRename("Mid/Alpha.md");
+    await vi.waitFor(() => expect(hostMock.embedLoad).toHaveBeenLastCalledWith(
+      "New/Alpha.md#^block-current",
+      "New/Alpha.md",
+    ));
+    await settle();
+
+    expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(1);
+    expect(cleanup).not.toHaveBeenCalled();
+    expect(root.querySelector<HTMLElement>(".cm-lp-embed-live")?.hidden).toBe(false);
+
+    await publishFileRename("New/Alpha.md", "Final/Alpha.md");
+    await vi.waitFor(() => expect(hostMock.embedLoad).toHaveBeenLastCalledWith(
+      "Final/Alpha.md#^block-current",
+      "Final/Alpha.md",
+    ));
+    await settle();
+
+    expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(1);
+    expect(cleanup).not.toHaveBeenCalled();
+  });
+
+  it("re-resolves a loaded block card after an index update moves it to another note", async () => {
+    const oldPathCleanup = vi.fn();
+    hostMock.blockIdentityPath.mockResolvedValueOnce("Old/Alpha.md").mockResolvedValue("Moved/Alpha.md");
+    mirrorMock.mountLiveMirror.mockResolvedValueOnce(oldPathCleanup).mockResolvedValue(vi.fn());
+    hostMock.savedViewRead.mockResolvedValue(documentWith([node("block-card", 0, {
+      subpath: "#^block-current",
+      canonical_id: "block-current",
+    })]));
+    mount();
+    await focusCard("block-card");
+    await vi.waitFor(() => expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(1));
+    expect(mirrorMock.mountLiveMirror.mock.calls[0]?.[0].content.path).toBe("Old/Alpha.md");
+
+    await publishFileChange("Old/Alpha.md");
+    await publishIndexUpdate();
+    await vi.waitFor(() => expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(2));
+
+    expect(hostMock.blockIdentityPath).toHaveBeenCalledTimes(2);
+    expect(oldPathCleanup).toHaveBeenCalledTimes(1);
+    expect(hostMock.embedLoad).toHaveBeenNthCalledWith(2, "Moved/Alpha.md#^block-current", "Moved/Alpha.md");
+    expect(mirrorMock.mountLiveMirror.mock.calls[1]?.[0].content.path).toBe("Moved/Alpha.md");
+  });
+
+  it("keeps a focused block session through unrelated index updates and renames", async () => {
+    const cleanup = vi.fn();
+    hostMock.blockIdentityPath.mockResolvedValue("Alpha.md");
+    hostMock.savedViewRead.mockResolvedValue(documentWith([node("block-card", 0, {
+      subpath: "#^block-current",
+      canonical_id: "block-current",
+    })]));
+    mirrorMock.mountLiveMirror.mockResolvedValue(cleanup);
+    mount();
+    await vi.waitFor(() => expect(root.querySelector(".cm-lp-embed-static")?.textContent).toContain("Static card"));
+    await focusCard("block-card");
+    await vi.waitFor(() => expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(1));
+
+    await publishFileChange("Other.md");
+    await publishIndexUpdate();
+    expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(1);
+    expect(hostMock.blockIdentityPath).toHaveBeenCalledTimes(1);
+    expect(cleanup).not.toHaveBeenCalled();
+    expect(root.querySelector<HTMLElement>(".cm-lp-embed-live")?.hidden).toBe(false);
+
+    await publishFileRename("Other.md", "Moved/Other.md");
+    expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(1);
+    expect(hostMock.blockIdentityPath).toHaveBeenCalledTimes(1);
+    expect(cleanup).not.toHaveBeenCalled();
+    expect(root.querySelector<HTMLElement>(".cm-lp-embed-live")?.hidden).toBe(false);
+  });
+
+  it("ignores an older card load that finishes after an identity refresh", async () => {
+    let finishOldLoad!: (content: {
+      target: { path: string; line: null; fragment_missing: false };
+      note: { html: string };
+      slice: null;
+    }) => void;
+    const oldLoad = new Promise<{
+      target: { path: string; line: null; fragment_missing: false };
+      note: { html: string };
+      slice: null;
+    }>((resolve) => { finishOldLoad = resolve; });
+    hostMock.noteIdentityPath.mockResolvedValueOnce("Old/Alpha.md").mockResolvedValue("Moved/Alpha.md");
+    hostMock.embedLoad.mockImplementationOnce(() => oldLoad);
+    mount();
+    await focusCard();
+    await vi.waitFor(() => expect(hostMock.embedLoad).toHaveBeenCalledWith("Old/Alpha.md", "Old/Alpha.md"));
+
+    setState("noteIdentityVersion", state.noteIdentityVersion + 1);
+    await vi.waitFor(() => expect(hostMock.embedLoad).toHaveBeenCalledWith("Moved/Alpha.md", "Moved/Alpha.md"));
+    await vi.waitFor(() => expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(1));
+
+    finishOldLoad({
+      target: { path: "Old/Alpha.md", line: null, fragment_missing: false },
+      note: { html: "<p>Old card</p>" },
+      slice: null,
+    });
+    await settle();
+
+    expect(mirrorMock.mountLiveMirror.mock.calls[0]?.[0].content.path).toBe("Moved/Alpha.md");
+    expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(1);
+    expect(root.querySelector(".cm-lp-embed-static")?.textContent).toContain("Static card");
+    expect(root.querySelector(".cm-lp-embed-static")?.textContent).not.toContain("Old card");
+  });
+
+  it("retries a block card after its renamed target is published", async () => {
+    hostMock.blockIdentityPath.mockResolvedValueOnce("Old/Alpha.md").mockResolvedValue("Moved/Alpha.md");
+    hostMock.embedLoad.mockResolvedValueOnce(null).mockResolvedValue({
+      target: { path: "Moved/Alpha.md", line: 4, fragment_missing: false },
+      note: { html: '<p data-sourcepos="4:1-4:12">Static block</p>' },
+      slice: {
+        block_id: "block-current",
+        anchor: "authored-anchor",
+        heading_path: null,
+        line: 4,
+        ordinal: 2,
+        ambiguous: false,
+      },
+    });
+    hostMock.savedViewRead.mockResolvedValue(documentWith([node("block-card", 0, {
+      subpath: "#^block-current",
+      canonical_id: "block-current",
+    })]));
+    mount();
+    await vi.waitFor(() => expect(root.querySelector(".spatial-canvas-card [role=status]")?.textContent).toMatch(/unavailable/i));
+    await focusCard("block-card");
+
+    setState("noteIdentityVersion", state.noteIdentityVersion + 1);
+    await vi.waitFor(() => expect(root.querySelector(".cm-lp-embed-static")?.textContent).toContain("Static block"));
+
+    expect(hostMock.embedLoad).toHaveBeenNthCalledWith(2, "Moved/Alpha.md#^block-current", "Moved/Alpha.md");
+    await vi.waitFor(() => expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(1));
+    expect(mirrorMock.mountLiveMirror.mock.calls[0]?.[0].content.path).toBe("Moved/Alpha.md");
+  });
+
+  it("renders only an unanchored block card's resolved list item before mounting its focused mirror", async () => {
+    hostMock.blockIdentityPath.mockResolvedValue("Alpha.md");
+    hostMock.savedViewRead.mockResolvedValue(documentWith([node("unanchored", 0, {
+      subpath: "#^block-unanchored",
+      canonical_id: "block-unanchored",
+    })]));
+    hostMock.embedLoad.mockResolvedValue({
+      target: { path: "Alpha.md", line: 2, fragment_missing: false },
+      note: {
+        html: [
+          '<ul data-sourcepos="1:1-4:14">',
+          '<li data-sourcepos="1:3-1:12"><p data-sourcepos="1:5-1:12">First item</p></li>',
+          '<li data-sourcepos="2:3-3:14"><p data-sourcepos="2:5-2:13">Target item</p>',
+          '<ul data-sourcepos="3:5-3:14"><li data-sourcepos="3:7-3:14">Nested child</li></ul></li>',
+          '<li data-sourcepos="4:3-4:11"><p data-sourcepos="4:5-4:11">Last item</p></li>',
+          '</ul>',
+        ].join(""),
+      },
+      slice: {
+        block_id: "block-unanchored",
+        anchor: null,
+        heading_path: null,
+        line: 2,
+        ordinal: 1,
+        ambiguous: false,
+      },
+    });
+    mount();
+    await vi.waitFor(() => expect(root.querySelector(".cm-lp-embed-static")?.textContent).toContain("Target item"));
+
+    const staticCard = root.querySelector<HTMLElement>(".cm-lp-embed-static")!;
+    const list = staticCard.firstElementChild!;
+    expect(list.children).toHaveLength(1);
+    expect(staticCard.textContent).toBe("Target itemNested child");
+    expect(staticCard.textContent).not.toContain("First item");
+    expect(staticCard.textContent).not.toContain("Last item");
+
+    await focusCard("unanchored");
+    await vi.waitFor(() => expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(1));
+
+    expect(mirrorMock.mountLiveMirror.mock.calls[0]?.[0].content).toMatchObject({
+      path: "Alpha.md",
+      blockId: "block-unanchored",
+      anchor: null,
+      headingPath: null,
+      line: 2,
+      ordinal: 1,
+    });
+  });
+
+  it("keeps an unanchored heading card's section in static mode", async () => {
+    hostMock.blockIdentityPath.mockResolvedValue("Alpha.md");
+    hostMock.savedViewRead.mockResolvedValue(documentWith([node("heading", 0, {
+      subpath: "#^heading-canonical",
+      canonical_id: "heading-canonical",
+    })]));
+    hostMock.embedLoad.mockResolvedValue({
+      target: { path: "Alpha.md", line: 2, fragment_missing: false },
+      note: {
+        html: [
+          '<h2 data-sourcepos="2:1-2:9">Heading</h2>',
+          '<p data-sourcepos="3:1-3:12">Section body</p>',
+          '<h2 data-sourcepos="5:1-5:8">Other</h2>',
+          '<p data-sourcepos="6:1-6:12">Other body</p>',
+        ].join(""),
+      },
+      slice: {
+        block_id: "heading-canonical",
+        anchor: null,
+        heading_path: null,
+        line: 2,
+        ordinal: 0,
+        ambiguous: false,
+      },
+    });
+    mount();
+    await vi.waitFor(() => expect(root.querySelector(".cm-lp-embed-static")?.textContent).toContain("Heading"));
+
+    const staticCard = root.querySelector<HTMLElement>(".cm-lp-embed-static")!;
+    expect(staticCard.textContent).toContain("Section body");
+    expect(staticCard.textContent).not.toContain("Other body");
+
+    await focusCard("heading");
+    await vi.waitFor(() => expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(1));
+    expect(mirrorMock.mountLiveMirror.mock.calls[0]?.[0].content).toMatchObject({
+      path: "Alpha.md",
+      blockId: "heading-canonical",
+      line: 2,
+      ordinal: 0,
+      anchor: null,
+      headingPath: null,
+    });
+  });
+
+  it("seeds a block card's own identity into live mirror ancestors", async () => {
+    hostMock.blockIdentityPath.mockResolvedValue("Alpha.md");
+    hostMock.savedViewRead.mockResolvedValue(documentWith([node("block-card", 0, {
+      subpath: "#^one",
+      canonical_id: "one",
+    })]));
+    hostMock.embedLoad.mockResolvedValue({
+      target: { path: "Alpha.md", line: 1, fragment_missing: false },
+      note: { html: "<p>Block content</p>" },
+      slice: {
+        block_id: "one",
+        anchor: "one",
+        heading_path: null,
+        line: 1,
+        ambiguous: false,
+      },
+    });
+    mount();
+    await focusCard("block-card");
+    await vi.waitFor(() => expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(1));
+
+    expect(mirrorMock.mountLiveMirror.mock.calls[0]?.[0].ancestors).toEqual(new Set([
+      "Alpha.md",
+      "Alpha.md#^one",
+    ]));
+  });
+
+  it("follows a renamed heading by canonical ID in the static and live card views", async () => {
+    hostMock.blockIdentityPath.mockResolvedValue("Alpha.md");
+    hostMock.savedViewRead.mockResolvedValue(documentWith([node("heading-card", 0, {
+      subpath: "#Heading",
+      canonical_id: "heading-canonical",
+    })]));
+    hostMock.embedLoad.mockImplementation(async (target: string) => target === "Alpha.md#^heading-canonical"
+      ? {
+        target: { path: "Alpha.md", line: 2, fragment_missing: false },
+        note: {
+          html: '<h2 data-sourcepos="2:1-2:9">Renamed</h2><p data-sourcepos="3:1-3:12">Section body</p><h2 data-sourcepos="5:1-5:8">Other</h2><p data-sourcepos="6:1-6:12">Other body</p>',
+        },
+        slice: {
+          block_id: "heading-canonical",
+          anchor: null,
+          heading_path: null,
+          line: 2,
+          ordinal: 0,
+          ambiguous: false,
+        },
+      }
+      : {
+        target: { path: "Alpha.md", line: null, fragment_missing: true },
+        note: null,
+        slice: null,
+      });
+    mount();
+    await focusCard("heading-card");
+    await vi.waitFor(() => expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(1));
+
+    expect(hostMock.embedLoad).toHaveBeenCalledWith("Alpha.md#^heading-canonical", "Alpha.md");
+    expect(root.querySelector(".cm-lp-embed-static")?.textContent).toContain("Section body");
+    expect(root.querySelector(".cm-lp-embed-static")?.textContent).not.toContain("Other body");
+    expect(mirrorMock.mountLiveMirror.mock.calls[0]?.[0].content).toMatchObject({
+      path: "Alpha.md",
+      blockId: "heading-canonical",
+      headingPath: "Heading",
+    });
+  });
+
+  it("mounts only cards intersecting the viewport and binds visible note cards by canonical identity", async () => {
+    const firstCleanup = vi.fn();
+    hostMock.savedViewRead.mockResolvedValue(documentWith(
+      Array.from({ length: 2_000 }, (_, index) => node(`node-${index}`, index * 1_000, {
+        canonical_id: `note-${index}`,
+      })),
+    ));
+    hostMock.noteIdentityPath.mockImplementation(async (id: string) => `${id}.md`);
+    mirrorMock.mountLiveMirror.mockResolvedValue(firstCleanup);
+    mount();
+    await focusCard("node-0");
+    await vi.waitFor(() => expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(1));
+
+    const viewport = root.querySelector<HTMLElement>(".spatial-canvas-viewport")!;
+    viewport.dispatchEvent(new Event("scroll"));
+    await settle();
+
+    expect(root.querySelectorAll(".spatial-canvas-card")).toHaveLength(1);
+    await vi.waitFor(() => expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(1));
+    expect(mirrorMock.mountLiveMirror.mock.calls[0]?.[0].content.path).toBe("note-0.md");
+
+    Object.defineProperty(viewport, "scrollLeft", { configurable: true, value: 1_500_000 });
+    viewport.dispatchEvent(new Event("scroll"));
+    await settle();
+    await settle();
+
+    expect(root.querySelectorAll(".spatial-canvas-card")).toHaveLength(1);
+    expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(1);
+    expect(firstCleanup).toHaveBeenCalledTimes(1);
+  });
+
+  it("disposes a mirror that finishes mounting after its card leaves the viewport", async () => {
+    const pending = new Map<string, (dispose: () => void) => void>();
+    const firstCleanup = vi.fn();
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+      node("next", 1_000, { canonical_id: "note-next" }),
+    ]));
+    hostMock.noteIdentityPath.mockImplementation(async (id: string) => `${id}.md`);
+    mirrorMock.mountLiveMirror.mockImplementation((options: { content: { path: string } }) =>
+      new Promise((resolve) => pending.set(options.content.path, resolve)),
+    );
+    mount();
+    await focusCard("first");
+    await vi.waitFor(() => expect(pending.has("note-first.md")).toBe(true));
+
+    const viewport = root.querySelector<HTMLElement>(".spatial-canvas-viewport")!;
+    Object.defineProperty(viewport, "scrollLeft", { configurable: true, value: 1_000 });
+    viewport.dispatchEvent(new Event("scroll"));
+    await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="first"]')).toBeNull());
+
+    pending.get("note-first.md")?.(firstCleanup);
+    await vi.waitFor(() => expect(firstCleanup).toHaveBeenCalledTimes(1));
+  });
+
+  it("does not fall back to a stale file path when a canonical note identity is unavailable", async () => {
+    hostMock.noteIdentityPath.mockResolvedValue(null);
+    hostMock.savedViewRead.mockResolvedValue(documentWith([node("missing", 0, {
+      canonical_id: "note-missing",
+      file: "Old/Alpha.md",
+    })]));
+    mount();
+    await settle();
+    await settle();
+
+    expect(mirrorMock.mountLiveMirror).not.toHaveBeenCalled();
+    expect(root.querySelector(".spatial-canvas-card [role=status]")?.textContent).toMatch(/unavailable/i);
+  });
+
+  it("keeps a canonical card unavailable when its identity lookup fails", async () => {
+    hostMock.noteIdentityPath.mockRejectedValue(new Error("file unavailable"));
+    hostMock.savedViewRead.mockResolvedValue(documentWith([node("unreadable", 0, {
+      canonical_id: "note-unreadable",
+      file: "Old/Alpha.md",
+    })]));
+    mount();
+    await settle();
+    await settle();
+
+    expect(mirrorMock.mountLiveMirror).not.toHaveBeenCalled();
+    expect(root.querySelector(".spatial-canvas-card [role=status]")?.textContent).toMatch(/unavailable/i);
+  });
+
+  it("uses the stored path for an imported file card without a canonical identity", async () => {
+    hostMock.savedViewRead.mockResolvedValue(documentWith([node("unresolved", 0, {
+      canonical_id: undefined,
+      file: "資料/entry.md",
+    })]));
+    mount();
+    await settle();
+    await settle();
+
+    expect(hostMock.noteIdentityPath).not.toHaveBeenCalled();
+    expect(hostMock.embedLoad).toHaveBeenCalledWith("資料/entry.md", "資料/entry.md");
+    expect(root.querySelector(".cm-lp-embed-static")?.textContent).toContain("Static card");
+    await focusCard("unresolved");
+    await vi.waitFor(() => expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(1));
+    expect(mirrorMock.mountLiveMirror.mock.calls[0]?.[0].content.path).toBe("資料/entry.md");
+  });
+
+  it("keeps a missing path-only file card unavailable", async () => {
+    hostMock.savedViewRead.mockResolvedValue(documentWith([node("missing-file", 0, {
+      canonical_id: undefined,
+      file: "remote/entry.md",
+    })]));
+    hostMock.embedLoad.mockResolvedValue(null);
+    mount();
+    await vi.waitFor(() => expect(root.querySelector(".spatial-canvas-card [role=status]")?.textContent).toMatch(/unavailable/i));
+
+    expect(hostMock.noteIdentityPath).not.toHaveBeenCalled();
+    expect(mirrorMock.mountLiveMirror).not.toHaveBeenCalled();
+  });
+
+  it("resolves a block card by its canonical block ID before mounting the shared session mirror", async () => {
+    hostMock.blockIdentityPath.mockResolvedValue("Moved/Alpha.md");
+    hostMock.savedViewRead.mockResolvedValue(documentWith([node("block-card", 0, {
+      subpath: "#^authored-anchor",
+      canonical_id: "block-alias",
+      file: "Old/Alpha.md",
+    })]));
+    hostMock.embedLoad.mockResolvedValue({
+      target: { path: "Moved/Alpha.md", line: 4, fragment_missing: false },
+      note: { html: '<p data-sourcepos="4:1-4:10">Block content</p>' },
+      slice: {
+        block_id: "block-current",
+        anchor: "authored-anchor",
+        heading_path: null,
+        line: 4,
+        ambiguous: false,
+      },
+    });
+    mount();
+    await focusCard("block-card");
+    await vi.waitFor(() => expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(1));
+
+    expect(hostMock.blockIdentityPath).toHaveBeenCalledWith("block-alias");
+    expect(hostMock.embedLoad).toHaveBeenCalledWith("Moved/Alpha.md#^block-alias", "Moved/Alpha.md");
+    expect(mirrorMock.mountLiveMirror).toHaveBeenCalledWith(expect.objectContaining({
+      content: expect.objectContaining({
+        path: "Moved/Alpha.md",
+        blockId: "block-current",
+        anchor: "authored-anchor",
+      }),
+      vaultKey: "vault",
+      scope: "/vault",
+    }));
+  });
+
+  it("does not fall back to a stale file path when a canonical block identity is unavailable", async () => {
+    hostMock.blockIdentityPath.mockResolvedValue(null);
+    hostMock.savedViewRead.mockResolvedValue(documentWith([node("missing-block", 0, {
+      subpath: "#^old-anchor",
+      canonical_id: "block-missing",
+      file: "Old/Alpha.md",
+    })]));
+    mount();
+    await settle();
+    await settle();
+
+    expect(hostMock.embedLoad).not.toHaveBeenCalled();
+    expect(mirrorMock.mountLiveMirror).not.toHaveBeenCalled();
+    expect(root.querySelector(".spatial-canvas-card [role=status]")?.textContent).toMatch(/unavailable/i);
+  });
+
+  it("keeps an evicted block unavailable when loading its current path fails", async () => {
+    hostMock.blockIdentityPath.mockResolvedValue("Moved/Alpha.md");
+    hostMock.embedLoad.mockRejectedValue(new Error("file unavailable"));
+    hostMock.savedViewRead.mockResolvedValue(documentWith([node("evicted", 0, {
+      subpath: "#^block-current",
+      canonical_id: "block-current",
+      file: "Old/Alpha.md",
+    })]));
+    mount();
+    await settle();
+    await settle();
+
+    expect(hostMock.embedLoad).toHaveBeenCalledWith("Moved/Alpha.md#^block-current", "Moved/Alpha.md");
+    expect(mirrorMock.mountLiveMirror).not.toHaveBeenCalled();
+    expect(root.querySelector(".spatial-canvas-card [role=status]")?.textContent).toMatch(/file unavailable/i);
+  });
+
+  it("does not mount a live mirror for a non-note card", async () => {
+    hostMock.savedViewRead.mockResolvedValue(documentWith([node("attachment", 0, {
+      canonical_id: undefined,
+      file: "media/item.png",
+    })]));
+    hostMock.embedLoad.mockResolvedValue({
+      target: { path: "media/item.png", line: null, fragment_missing: false },
+      note: null,
+      slice: null,
+    });
+    mount();
+    await vi.waitFor(() => expect(root.querySelector(".cm-lp-embed-static")?.textContent).toMatch(/attachments are not shown/i));
+
+    root.querySelector<HTMLElement>(".spatial-canvas-card-session")?.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    await settle();
+
+    expect(mirrorMock.mountLiveMirror).not.toHaveBeenCalled();
+  });
+
+  it("shows a status message when the saved canvas cannot be loaded", async () => {
+    hostMock.savedViewRead.mockRejectedValue(new Error("unavailable"));
+    mount();
+    await settle();
+
+    expect(root.querySelector("[role=status]")?.textContent).toMatch(/canvas/i);
+    expect(root.querySelector(".spatial-canvas-viewport")).toBeNull();
+  });
+
+  it("keeps a card visible with an error message when its session cannot mount", async () => {
+    mirrorMock.mountLiveMirror.mockRejectedValue(new Error("session unavailable"));
+    mount();
+    await vi.waitFor(() => expect(root.querySelector(".cm-lp-embed-static")?.textContent).toContain("Static card"));
+    await focusCard();
+    await vi.waitFor(() => expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(1));
+
+    expect(root.querySelector(".spatial-canvas-card [role=status]")?.textContent).toMatch(/could not be loaded/i);
+  });
+
+  it("reports an unavailable viewport instead of leaving an empty pane", async () => {
+    observedSize = { width: 0, height: 0 };
+    hostMock.savedViewRead.mockResolvedValue(documentWith([]));
+    mount();
+    await settle();
+
+    expect(root.querySelector("[role=status]")?.textContent).toMatch(/viewport/i);
+  });
+
+  it("shows the empty-canvas state when a measured canvas has no nodes", async () => {
+    hostMock.savedViewRead.mockResolvedValue(documentWith([]));
+    mount();
+    await vi.waitFor(() => expect(root.querySelector("[role=status]")?.textContent).toMatch(/no cards/i));
+
+    expect(root.querySelector(".spatial-canvas-card")).toBeNull();
+  });
+
+  it("does not mount a card whose identity lookup finishes after it leaves the viewport", async () => {
+    const pending = new Map<string, (path: string | null) => void>();
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+      node("next", 1_000, { canonical_id: "note-next" }),
+    ]));
+    hostMock.noteIdentityPath.mockImplementation((id: string) => new Promise((resolve) => {
+      pending.set(id, resolve);
+    }));
+    mount();
+    await settle();
+    await settle();
+
+    const viewport = root.querySelector<HTMLElement>(".spatial-canvas-viewport")!;
+    Object.defineProperty(viewport, "scrollLeft", { configurable: true, value: 700 });
+    viewport.dispatchEvent(new Event("scroll"));
+    await settle();
+    await settle();
+
+    await focusCard("next");
+    pending.get("note-next")?.("Next.md");
+    await settle();
+    await settle();
+    pending.get("note-first")?.("First.md");
+    await settle();
+
+    expect(mirrorMock.mountLiveMirror).toHaveBeenCalledTimes(1);
+    expect(mirrorMock.mountLiveMirror.mock.calls[0]?.[0].content.path).toBe("Next.md");
+  });
+
+  it("keeps a newer canvas when an older saved-view request resolves last", async () => {
+    const pending = new Map<string, (document: SavedViewDocument) => void>();
+    hostMock.savedViewRead.mockImplementation((id: string) => new Promise((resolve) => {
+      pending.set(id, resolve);
+    }));
+    root = document.createElement("div");
+    document.body.append(root);
+    const [viewId, setViewId] = createSignal("older");
+    dispose = render(() => <CanvasPanel viewId={viewId()} vaultKey="vault" vaultRoot="/vault" />, root);
+    await settle();
+
+    setViewId("newer");
+    await settle();
+    pending.get("newer")?.(documentWith([node("newer-card", 0, { type: "text", text: "new" })]));
+    await settle();
+    pending.get("older")?.(documentWith([node("older-card", 0, { type: "text", text: "old" })]));
+    await settle();
+
+    expect(root.querySelector('[data-canvas-node-id="newer-card"]')).not.toBeNull();
+    expect(root.querySelector('[data-canvas-node-id="older-card"]')).toBeNull();
+  });
+
+  it("normalizes stored coordinates so the first card remains visible when the origin is far away", async () => {
+    hostMock.savedViewRead.mockResolvedValue(documentWith([node("offset", 40_000, { y: -80_000 })]));
+    mount();
+    await settle();
+    await settle();
+
+    const card = root.querySelector<HTMLElement>(".spatial-canvas-card");
+    expect(card).not.toBeNull();
+    expect(card?.style.left).toBe("0px");
+    expect(card?.style.top).toBe("0px");
+  });
+});

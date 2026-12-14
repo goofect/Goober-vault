@@ -635,6 +635,60 @@ pub enum PropertyPatchOutcome {
     ConfirmationRequired { existing: Value },
 }
 
+struct QueryCancellationWatchdog {
+    finished: Arc<AtomicBool>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl Drop for QueryCancellationWatchdog {
+    fn drop(&mut self) {
+        self.finished.store(true, Ordering::SeqCst);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn run_query_with_cancellation<T, F>(
+    reader: &crate::index::IndexReader,
+    cancelled: Arc<F>,
+    query: impl FnOnce() -> Result<T>,
+) -> Result<T>
+where
+    F: Fn() -> bool + Send + Sync + 'static,
+{
+    let interrupt = reader.interrupt_handle();
+    let finished = Arc::new(AtomicBool::new(false));
+    let watcher_finished = Arc::clone(&finished);
+    let watcher_cancelled = Arc::clone(&cancelled);
+    let worker = std::thread::Builder::new()
+        .name("extension-query-cancellation".into())
+        .spawn(move || {
+            while !watcher_finished.load(Ordering::SeqCst) {
+                if watcher_cancelled() {
+                    interrupt.interrupt();
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        })
+        .map_err(|error| {
+            Error::InvalidQuery(format!(
+                "could not start query cancellation watcher: {error}"
+            ))
+        })?;
+    let watcher = QueryCancellationWatchdog {
+        finished,
+        worker: Some(worker),
+    };
+    let result = query();
+    drop(watcher);
+    if cancelled() {
+        Err(Error::InvalidQuery("saved view query was cancelled".into()))
+    } else {
+        result
+    }
+}
+
 /// Where a session keeps its device-local state, outside the vault.
 #[derive(Debug, Clone, Default)]
 pub struct SessionStorage {
@@ -2915,6 +2969,27 @@ impl VaultSession {
             .then_some(identity.path))
     }
 
+    /// Resolves a pinned block ID to the current note path without minting or repairing an identity.
+    pub fn block_identity_path(&self, block_id: &str) -> Result<Option<String>> {
+        let _published = self.shared.published.read().unwrap();
+        self.shared.catalog.refresh()?;
+        let canonical_id = self.shared.catalog.resolve_identity(block_id)?;
+        let location = self
+            .shared
+            .reader
+            .lock()
+            .unwrap()
+            .block_location(&canonical_id)?;
+        let Some(location) = location else {
+            return Ok(None);
+        };
+        let vault = self.vault();
+        Ok(vault
+            .lookup(&location.path)
+            .is_ok_and(|entry| entry.kind == crate::vault::EntryKind::Note)
+            .then_some(location.path))
+    }
+
     /// Opens (or restarts) the live parse for an editor session (7.2). `source` is the
     /// session's exact text when it is not the file on disk (a restored draft); otherwise
     /// the note is read. Dirty sources hold a local advisory lock, not note data.
@@ -3051,6 +3126,76 @@ impl VaultSession {
         docs.get(key)
             .map(|session| session.doc.parse())
             .ok_or_else(|| Error::Live(format!("no live document is open for {key}")))
+    }
+
+    /// Resolves a canonical block ID against the exact text held by an open live session.
+    /// Saved-index ordinals can be stale by the time a mirror opens or the note changes.
+    pub fn live_block_ordinal(
+        &self,
+        key: &str,
+        path: &str,
+        block_id: &str,
+    ) -> Result<(u32, Option<u32>)> {
+        let (revision, source, parse) = self
+            .live
+            .lock()
+            .unwrap()
+            .get(key)
+            .map(|session| {
+                let doc = &session.doc;
+                (doc.revision(), doc.source().to_string(), doc.parse())
+            })
+            .ok_or_else(|| Error::Live(format!("no live document is open for {key}")))?;
+        let _published = self.shared.published.read().unwrap();
+        self.shared.catalog.refresh()?;
+        let canonical = self.shared.catalog.resolve_identity(block_id)?;
+        let cached_range = {
+            let docs = self.live.lock().unwrap();
+            let Some(doc) = docs.get(key).map(|session| &session.doc) else {
+                return Err(Error::Live(format!("no live document is open for {key}")));
+            };
+            if doc.revision() != revision {
+                return Ok((revision, None));
+            }
+            doc.block_identity_range(&canonical)
+        };
+        if let Some((from, to)) = cached_range {
+            let mut matches = parse
+                .blocks
+                .iter()
+                .filter(|block| block.from == from && block.to == to)
+                .map(|block| block.ordinal);
+            if let Some(ordinal) = matches.next().filter(|_| matches.next().is_none()) {
+                return Ok((revision, Some(ordinal)));
+            }
+        }
+        let analysis = crate::markdown::analyze(&source);
+        let fingerprints = crate::metadata::block_fingerprints(path, &source, &analysis);
+        let identities = self
+            .shared
+            .catalog
+            .identities_or_provisional(&fingerprints)?;
+        let mut found = None;
+        for (ordinal, identity) in identities.iter().enumerate() {
+            let resolves = self.shared.catalog.resolve_identity(identity)? == canonical;
+            match (resolves, found) {
+                (true, Some(_)) => return Ok((revision, None)),
+                (true, None) => found = Some(ordinal as u32),
+                (false, _) => {}
+            }
+        }
+        if let Some(ordinal) = found
+            && let Some(block) = parse.blocks.iter().find(|block| block.ordinal == ordinal)
+        {
+            let mut docs = self.live.lock().unwrap();
+            let Some(doc) = docs.get_mut(key).map(|session| &mut session.doc) else {
+                return Err(Error::Live(format!("no live document is open for {key}")));
+            };
+            if doc.revision() == revision {
+                doc.bind_block_identity(canonical, block.from, block.to);
+            }
+        }
+        Ok((revision, found))
     }
 
     pub fn live_close(&self, key: &str) {
@@ -3401,6 +3546,7 @@ impl VaultSession {
             if let Some(block) = anchored.first() {
                 return Ok(Some(crate::index::EmbedSlice {
                     block_id: Some(block.block.block_id.clone()),
+                    ordinal: None,
                     anchor: block.authored_anchor.clone(),
                     heading_path: None,
                     line: Some(block.line),
@@ -3424,14 +3570,26 @@ impl VaultSession {
             let [block] = matches.as_slice() else {
                 return Ok((!matches.is_empty()).then_some(crate::index::EmbedSlice {
                     block_id: None,
+                    ordinal: None,
                     anchor: None,
                     heading_path: None,
                     line: None,
                     ambiguous: true,
                 }));
             };
+            let ordinal = if block.authored_anchor.is_none() {
+                self.shared
+                    .reader
+                    .lock()
+                    .unwrap()
+                    .block_location(&block.block.block_id)?
+                    .map(|location| location.ordinal)
+            } else {
+                None
+            };
             return Ok(Some(crate::index::EmbedSlice {
                 block_id: Some(block.block.block_id.clone()),
+                ordinal,
                 anchor: block.authored_anchor.clone(),
                 heading_path: None,
                 line: Some(block.line),
@@ -3450,8 +3608,12 @@ impl VaultSession {
                             .is_some_and(|last| last.eq_ignore_ascii_case(heading))
                 })
         });
-        Ok(matched.map(|block| crate::index::EmbedSlice {
+        let Some(block) = matched else {
+            return Ok(None);
+        };
+        Ok(Some(crate::index::EmbedSlice {
             block_id: Some(block.block.block_id.clone()),
+            ordinal: None,
             anchor: None,
             heading_path: block.heading_path.clone(),
             line: Some(block.line),
@@ -3766,6 +3928,60 @@ impl VaultSession {
             .lock()
             .unwrap()
             .run_saved_view(&vault, request)
+    }
+
+    pub fn run_saved_view_cancellable<F>(
+        &self,
+        request: &crate::views::SavedViewRequest,
+        cancelled: F,
+    ) -> Result<crate::views::SavedViewResult>
+    where
+        F: Fn() -> bool + Send + Sync + 'static,
+    {
+        let cancelled = Arc::new(cancelled);
+        let _published = loop {
+            if cancelled() {
+                return Err(Error::InvalidQuery("saved view query was cancelled".into()));
+            }
+            match self.shared.published.try_read() {
+                Ok(guard) => break guard,
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(std::sync::TryLockError::Poisoned(error)) => break error.into_inner(),
+            }
+        };
+        let vault = loop {
+            if cancelled() {
+                return Err(Error::InvalidQuery("saved view query was cancelled".into()));
+            }
+            match self.shared.vault.try_read() {
+                Ok(guard) => break guard.clone(),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(std::sync::TryLockError::Poisoned(error)) => break error.into_inner().clone(),
+            }
+        };
+        let reader = loop {
+            if cancelled() {
+                return Err(Error::InvalidQuery("saved view query was cancelled".into()));
+            }
+            match self.shared.reader.try_lock() {
+                Ok(guard) => break guard,
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(std::sync::TryLockError::Poisoned(error)) => break error.into_inner(),
+            }
+        };
+        if cancelled() {
+            return Err(Error::InvalidQuery("saved view query was cancelled".into()));
+        }
+
+        run_query_with_cancellation(&reader, Arc::clone(&cancelled), || {
+            reader.run_saved_view_cancellable(&vault, request, &|| cancelled())
+        })
     }
 
     fn layout_panel_view_spec(
@@ -7620,6 +7836,33 @@ mod tests {
     }
 
     #[test]
+    fn embed_resolution_returns_an_unanchored_canonical_blocks_ordinal() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("A.md"), "# Alpha\n\nEntry text.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let blocks = session.blocks("A.md").unwrap();
+        let block = blocks
+            .blocks
+            .iter()
+            .find(|block| block.kind == "paragraph")
+            .unwrap();
+        assert!(block.authored_anchor.is_none());
+
+        let slice = session
+            .embed_slice("A.md", &format!("^{}", block.block.block_id))
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(
+            slice.block_id.as_deref(),
+            Some(block.block.block_id.as_str())
+        );
+        assert_eq!(slice.ordinal, Some(1));
+        assert!(slice.anchor.is_none());
+        assert!(slice.heading_path.is_none());
+    }
+
+    #[test]
     fn saved_view_specs_round_trip_and_conflicting_updates_are_rejected() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("A.md"), "Note body.\n").unwrap();
@@ -7925,6 +8168,150 @@ mod tests {
                 break;
             }
         }
+    }
+
+    #[test]
+    fn cancelled_saved_view_stops_waiting_for_the_shared_reader() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "Alpha.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let session = Arc::new(session);
+        let reader = session.shared.reader.lock().unwrap();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let checks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let request = crate::views::SavedViewRequest {
+            id: "missing".into(),
+            focused_note: None,
+            cursor: None,
+            page_size: 1,
+            today: "2026-12-13".into(),
+            view: None,
+            overrides: None,
+        };
+        let (done_tx, done_rx) = mpsc::channel();
+        let worker = {
+            let session = Arc::clone(&session);
+            let cancelled = Arc::clone(&cancelled);
+            let checks = Arc::clone(&checks);
+            std::thread::spawn(move || {
+                let result = session.run_saved_view_cancellable(&request, move || {
+                    checks.fetch_add(1, Ordering::SeqCst);
+                    cancelled.load(Ordering::SeqCst)
+                });
+                let _ = done_tx.send(result);
+            })
+        };
+
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while checks.load(Ordering::SeqCst) < 4 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        cancelled.store(true, Ordering::SeqCst);
+        let before_unlock = done_rx.recv_timeout(Duration::from_millis(100));
+        let stopped_before_unlock = before_unlock.is_ok();
+        drop(reader);
+        let result = match before_unlock {
+            Ok(result) => result,
+            Err(_) => done_rx
+                .recv_timeout(Duration::from_secs(1))
+                .expect("query exits after the reader lock is released"),
+        };
+        worker.join().unwrap();
+
+        assert!(
+            checks.load(Ordering::SeqCst) >= 4,
+            "query waited on the reader"
+        );
+        assert!(
+            stopped_before_unlock,
+            "query stopped before the reader unlocked"
+        );
+        assert!(matches!(
+            result,
+            Err(Error::InvalidQuery(message)) if message.contains("cancelled")
+        ));
+    }
+
+    #[test]
+    fn query_cancellation_interrupts_sql_running_on_reader() {
+        let index_dir = tempfile::tempdir().unwrap();
+        let (index, _) = crate::index::Index::open(&index_dir.path().join("index.sqlite"))
+            .expect("open temporary index");
+        let reader = index.reader().expect("open index reader");
+        drop(index);
+
+        let (sql_started_tx, sql_started_rx) = mpsc::sync_channel(1);
+        let progress_handler = reader.install_test_progress_handler(sql_started_tx);
+        let interrupt = reader.interrupt_handle();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let query_finished = Arc::new(AtomicBool::new(false));
+        let (cancel_result_tx, cancel_result_rx) = mpsc::channel();
+        let canceller = {
+            let cancelled = Arc::clone(&cancelled);
+            let query_finished = Arc::clone(&query_finished);
+            std::thread::spawn(move || {
+                let sql_started = sql_started_rx.recv_timeout(Duration::from_secs(2)).is_ok();
+                if sql_started {
+                    cancelled.store(true, Ordering::SeqCst);
+                }
+                let deadline = Instant::now() + Duration::from_secs(1);
+                while !query_finished.load(Ordering::SeqCst) && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                let stopped_before_fallback = query_finished.load(Ordering::SeqCst);
+                if !stopped_before_fallback {
+                    interrupt.interrupt();
+                }
+                let _ = cancel_result_tx.send((sql_started, stopped_before_fallback));
+            })
+        };
+        let result = run_query_with_cancellation(
+            &reader,
+            Arc::new({
+                let cancelled = Arc::clone(&cancelled);
+                move || cancelled.load(Ordering::SeqCst)
+            }),
+            || reader.run_long_recursive_query_for_test(),
+        );
+        query_finished.store(true, Ordering::SeqCst);
+        let (sql_started, stopped_before_fallback) = cancel_result_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("canceller completed");
+        canceller.join().unwrap();
+        drop(progress_handler);
+
+        assert!(sql_started, "the recursive query reached SQLite execution");
+        assert!(
+            stopped_before_fallback,
+            "cancellation did not interrupt the active SQLite query"
+        );
+        assert!(matches!(
+            result,
+            Err(Error::InvalidQuery(message)) if message.contains("cancelled")
+        ));
+    }
+
+    #[test]
+    fn reading_an_unavailable_note_keeps_its_indexed_blocks() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Alpha.md");
+        fs::write(&path, "Alpha.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let blocks = session.blocks("Alpha.md").unwrap();
+
+        session.watcher.lock().unwrap().take();
+        let mut vault = session.shared.vault.write().unwrap();
+        Arc::get_mut(&mut *vault)
+            .unwrap()
+            .mark_unavailable_for_test("Alpha.md");
+        drop(vault);
+        fs::remove_file(path).unwrap();
+
+        assert!(matches!(
+            session.vault().read_note("Alpha.md"),
+            Err(Error::FileUnavailable(_))
+        ));
+        assert_eq!(session.blocks("Alpha.md").unwrap(), blocks);
     }
 
     #[test]
@@ -9921,6 +10308,41 @@ mod tests {
     }
 
     #[test]
+    fn block_identity_path_tracks_an_in_app_note_rename() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = "# Alpha\n\nBlock content.\n";
+        fs::write(dir.path().join("A.md"), source).unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let analysis = crate::markdown::analyze(source);
+        let fingerprints = crate::metadata::block_fingerprints("A.md", source, &analysis);
+        let paragraph_ordinal = fingerprints
+            .iter()
+            .position(|fingerprint| fingerprint.kind == "paragraph")
+            .unwrap();
+        let block_id = session
+            .shared
+            .catalog
+            .mint_identity(&fingerprints[paragraph_ordinal])
+            .unwrap();
+        session.wait_for_index_barrier().unwrap();
+
+        assert_eq!(
+            session.block_identity_path(&block_id).unwrap().as_deref(),
+            Some("A.md")
+        );
+        session.rename("A.md", "Moved/B.md").unwrap();
+        session.wait_for_index_barrier().unwrap();
+        assert_eq!(
+            session.block_identity_path(&block_id).unwrap().as_deref(),
+            Some("Moved/B.md")
+        );
+        fs::remove_file(dir.path().join("Moved/B.md")).unwrap();
+        session.reconcile();
+        session.wait_for_index_barrier().unwrap();
+        assert_eq!(session.block_identity_path(&block_id).unwrap(), None);
+    }
+
+    #[test]
     fn live_query_emits_row_removal_after_index_publication_and_unsubscribes() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
@@ -10681,6 +11103,204 @@ mod tests {
         assert_eq!(
             after.get(&dir.path().join("Alpha.md")),
             before.get(&dir.path().join("Alpha.md"))
+        );
+    }
+
+    #[test]
+    fn live_block_identity_ordinal_tracks_crlf_bom_and_unicode_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = "\u{feff}# topic\r\n\r\nFirst entry.\r\n\r\nTarget é😀.\r\n";
+        fs::write(dir.path().join("entry.md"), source).unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let analysis = crate::markdown::analyze(source);
+        let fingerprints = crate::metadata::block_fingerprints("entry.md", source, &analysis);
+        let target_ordinal = analysis
+            .blocks
+            .iter()
+            .position(|block| {
+                let start = block.byte_start as usize;
+                let end = block.byte_end as usize;
+                source
+                    .get(start..end)
+                    .is_some_and(|text| text.contains("Target"))
+            })
+            .unwrap();
+        let block_id = session
+            .shared
+            .catalog
+            .mint_identity(&fingerprints[target_ordinal])
+            .unwrap();
+        session.wait_for_index_barrier().unwrap();
+
+        let key = "vault:entry.md";
+        session.live_open(key, "entry.md", None, 1).unwrap();
+        assert_eq!(
+            session
+                .live_block_ordinal(key, "entry.md", &block_id)
+                .unwrap(),
+            (1, Some(target_ordinal as u32))
+        );
+
+        session
+            .live_edit(
+                key,
+                2,
+                &[vec![crate::source_offset::SourceEdit {
+                    from: 0,
+                    to: 0,
+                    insert: "Added.\n\n".into(),
+                }]],
+            )
+            .unwrap();
+        assert_eq!(
+            session
+                .live_block_ordinal(key, "entry.md", &block_id)
+                .unwrap(),
+            (2, Some(target_ordinal as u32 + 1))
+        );
+
+        let current_text = format!(
+            "Added.\n\n{}",
+            source
+                .trim_start_matches('\u{feff}')
+                .replace("\r\n", "\n")
+                .replace('\r', "\n")
+        );
+        let without_target = "Added.\n\n# topic\n\nFirst entry.\n";
+        let editor_len = current_text.encode_utf16().count() as u32;
+        session
+            .live_edit(
+                key,
+                3,
+                &[vec![crate::source_offset::SourceEdit {
+                    from: 0,
+                    to: editor_len,
+                    insert: without_target.into(),
+                }]],
+            )
+            .unwrap();
+        assert_eq!(
+            session
+                .live_block_ordinal(key, "entry.md", &block_id)
+                .unwrap(),
+            (3, None)
+        );
+        assert_eq!(
+            session.live_edit(key, 3, &[]).unwrap_err().code(),
+            "live_stale"
+        );
+    }
+
+    #[test]
+    fn live_block_identity_ordinal_survives_an_edit_to_the_unanchored_block() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = "# topic\n\nTarget entry.\n";
+        fs::write(dir.path().join("entry.md"), source).unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let analysis = crate::markdown::analyze(source);
+        let fingerprints = crate::metadata::block_fingerprints("entry.md", source, &analysis);
+        let target_ordinal = analysis
+            .blocks
+            .iter()
+            .position(|block| {
+                let start = block.byte_start as usize;
+                let end = block.byte_end as usize;
+                source
+                    .get(start..end)
+                    .is_some_and(|text| text.contains("Target entry"))
+            })
+            .unwrap();
+        let block_id = session
+            .shared
+            .catalog
+            .mint_identity(&fingerprints[target_ordinal])
+            .unwrap();
+        session.wait_for_index_barrier().unwrap();
+
+        let key = "vault:entry.md";
+        session.live_open(key, "entry.md", None, 1).unwrap();
+        assert_eq!(
+            session
+                .live_block_ordinal(key, "entry.md", &block_id)
+                .unwrap(),
+            (1, Some(target_ordinal as u32))
+        );
+
+        let from = source.find("Target entry.").unwrap() as u32;
+        let to = from + "Target entry.".encode_utf16().count() as u32;
+        session
+            .live_edit(
+                key,
+                2,
+                &[vec![crate::source_offset::SourceEdit {
+                    from,
+                    to,
+                    insert: "Updated entry.".into(),
+                }]],
+            )
+            .unwrap();
+
+        assert_eq!(
+            session
+                .live_block_ordinal(key, "entry.md", &block_id)
+                .unwrap(),
+            (2, Some(target_ordinal as u32))
+        );
+    }
+
+    #[test]
+    fn live_block_identity_ordinal_survives_a_new_block_inserted_at_its_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = "# topic\n\nTarget entry.\n";
+        fs::write(dir.path().join("entry.md"), source).unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let analysis = crate::markdown::analyze(source);
+        let fingerprints = crate::metadata::block_fingerprints("entry.md", source, &analysis);
+        let target_ordinal = analysis
+            .blocks
+            .iter()
+            .position(|block| {
+                let start = block.byte_start as usize;
+                let end = block.byte_end as usize;
+                source
+                    .get(start..end)
+                    .is_some_and(|text| text.contains("Target entry"))
+            })
+            .unwrap();
+        let block_id = session
+            .shared
+            .catalog
+            .mint_identity(&fingerprints[target_ordinal])
+            .unwrap();
+        session.wait_for_index_barrier().unwrap();
+
+        let key = "vault:entry.md";
+        session.live_open(key, "entry.md", None, 1).unwrap();
+        assert_eq!(
+            session
+                .live_block_ordinal(key, "entry.md", &block_id)
+                .unwrap(),
+            (1, Some(target_ordinal as u32))
+        );
+
+        let from = source.find("Target entry.").unwrap() as u32;
+        session
+            .live_edit(
+                key,
+                2,
+                &[vec![crate::source_offset::SourceEdit {
+                    from,
+                    to: from,
+                    insert: "New entry.\n\n".into(),
+                }]],
+            )
+            .unwrap();
+
+        assert_eq!(
+            session
+                .live_block_ordinal(key, "entry.md", &block_id)
+                .unwrap(),
+            (2, Some(target_ordinal as u32 + 1))
         );
     }
 

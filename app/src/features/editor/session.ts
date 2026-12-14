@@ -204,6 +204,29 @@ export class EditorSession {
     return this.state.doc.toString();
   }
 
+  /** LF-normalized text at the saved base, unavailable for a restored draft. */
+  get savedText(): string | null {
+    return this.restored || this.baseSource === null ? null : editorTextOf(this.baseSource);
+  }
+
+  /** Maps a saved source range through the tracked edits since that revision. */
+  mapSavedRange(range: { from: number; to: number }): { from: number; to: number } | null {
+    const source = this.savedText;
+    if (source === null || this.untrackedEditGen !== 0 || range.from < 0 || range.to < range.from || range.to > source.length) {
+      return null;
+    }
+    let from = range.from;
+    let to = range.to;
+    let sourceLength = source.length;
+    for (const edits of this.pendingEdits) {
+      const changes = ChangeSet.of(edits, sourceLength);
+      from = changes.mapPos(from, -1);
+      to = changes.mapPos(to, 1);
+      sourceLength = changes.newLength;
+    }
+    return sourceLength === this.text.length && from <= to ? { from, to } : null;
+  }
+
   /** Adds a pane to this note's canonical session. The returned function detaches it. */
   attachBuffer(buffer: EditorBuffer): () => void {
     this.buffers.add(buffer);

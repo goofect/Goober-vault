@@ -123,9 +123,12 @@ pub struct NoteBlocks {
 
 /// Current identity and location hints for a requested embed slice. The editor uses the
 /// authored anchor or heading path to re-resolve offsets from `LiveParse` after changes.
+/// For unanchored canonical blocks, the ordinal resolves the initial live range.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct EmbedSlice {
     pub block_id: Option<String>,
+    /// The current indexed block ordinal, used to bind unanchored IDs to a LiveParse range.
+    pub ordinal: Option<u32>,
     pub anchor: Option<String>,
     pub heading_path: Option<String>,
     pub line: Option<u32>,
@@ -4467,6 +4470,46 @@ pub struct IndexReader<C = OwnedConnection> {
     conn: C,
 }
 
+#[cfg(test)]
+struct TestQueryProgressState {
+    started: std::sync::mpsc::SyncSender<()>,
+    calls: usize,
+}
+
+#[cfg(test)]
+pub(crate) struct TestQueryProgressHook {
+    database: *mut rusqlite::ffi::sqlite3,
+    _state: Box<TestQueryProgressState>,
+}
+
+#[cfg(test)]
+unsafe extern "C" fn test_query_progress(user_data: *mut std::ffi::c_void) -> std::ffi::c_int {
+    let state = unsafe { &mut *user_data.cast::<TestQueryProgressState>() };
+    state.calls += 1;
+    if state.calls == 1_000 {
+        // Skip progress callbacks from statement preparation and signal active VM work.
+        let _ = state.started.try_send(());
+    }
+    0
+}
+
+#[cfg(test)]
+impl Drop for TestQueryProgressHook {
+    fn drop(&mut self) {
+        unsafe {
+            rusqlite::ffi::sqlite3_progress_handler(self.database, 0, None, std::ptr::null_mut());
+        }
+    }
+}
+
+fn check_saved_view_cancelled(cancelled: &dyn Fn() -> bool) -> Result<()> {
+    if cancelled() {
+        Err(Error::InvalidQuery("saved view query was cancelled".into()))
+    } else {
+        Ok(())
+    }
+}
+
 impl IndexReader<OwnedConnection> {
     /// Opens an existing index without creating or modifying it. This is the entry point
     /// for one-shot readers such as the CLI, which must not start a writer or watcher.
@@ -4754,6 +4797,47 @@ where
         Ok(Some(known))
     }
 
+    pub(crate) fn interrupt_handle(&self) -> rusqlite::InterruptHandle {
+        self.conn.get_interrupt_handle()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn install_test_progress_handler(
+        &self,
+        started: std::sync::mpsc::SyncSender<()>,
+    ) -> TestQueryProgressHook {
+        let mut state = Box::new(TestQueryProgressState { started, calls: 0 });
+        let database = unsafe { self.conn.handle() };
+        unsafe {
+            rusqlite::ffi::sqlite3_progress_handler(
+                database,
+                1,
+                Some(test_query_progress),
+                (&mut *state as *mut TestQueryProgressState).cast(),
+            );
+        }
+        TestQueryProgressHook {
+            database,
+            _state: state,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn run_long_recursive_query_for_test(&self) -> Result<i64> {
+        self.conn
+            .query_row(
+                "WITH RECURSIVE sequence(value) AS (
+                    VALUES(0)
+                    UNION ALL
+                    SELECT value + 1 FROM sequence WHERE value < 1000000000000
+                )
+                SELECT max(value) FROM sequence",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(Error::from)
+    }
+
     /// Loads and runs a saved view using typed query inputs. View expressions are compiled
     /// by the core; the caller supplies only a saved view ID and paging context.
     pub fn run_saved_view(
@@ -4761,6 +4845,16 @@ where
         vault: &Vault,
         request: &crate::views::SavedViewRequest,
     ) -> Result<crate::views::SavedViewResult> {
+        self.run_saved_view_cancellable(vault, request, &|| false)
+    }
+
+    pub(crate) fn run_saved_view_cancellable(
+        &self,
+        vault: &Vault,
+        request: &crate::views::SavedViewRequest,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<crate::views::SavedViewResult> {
+        check_saved_view_cancelled(cancelled)?;
         if request.page_size == 0 || request.page_size > 1000 {
             return Err(Error::InvalidQuery(
                 "saved view page size must be between 1 and 1,000".into(),
@@ -4795,13 +4889,17 @@ where
             view.sort.clone_from(&overrides.sort);
         }
 
+        check_saved_view_cancelled(cancelled)?;
         let backlinks = self.backlink_metrics(vault)?;
+        check_saved_view_cancelled(cancelled)?;
         let metrics = QueryMetrics {
             backlinks,
             relations: self.relation_metrics(vault)?,
         };
+        check_saved_view_cancelled(cancelled)?;
         let derivations = crate::derivations::DerivationRegistry::load(vault.root());
         let known_properties = self.known_rule_properties(vault, &derivations)?;
+        check_saved_view_cancelled(cancelled)?;
         view.validate().map_err(Error::InvalidQuery)?;
         let mut formula_ids = view
             .fields
@@ -4871,6 +4969,7 @@ where
             }
             _ => None,
         };
+        check_saved_view_cancelled(cancelled)?;
         let schema_id = match &view.source {
             crate::views::SavedViewSource::Selector(selector) => selector.schema.as_deref(),
             _ => None,
@@ -4882,6 +4981,7 @@ where
         let mut cursor = None;
         let mut matches = Vec::<QueryRow>::new();
         loop {
+            check_saved_view_cancelled(cancelled)?;
             let page_request = QueryRequest {
                 scope: view.source_scope(),
                 filters: Vec::new(),
@@ -4900,6 +5000,7 @@ where
             )?;
             let next = page.next_cursor.clone();
             for mut row in page.rows {
+                check_saved_view_cancelled(cancelled)?;
                 if !self.saved_view_source_matches(
                     vault,
                     &view,
@@ -4937,6 +5038,7 @@ where
             cursor = Some(next);
         }
 
+        check_saved_view_cancelled(cancelled)?;
         if let Some(tree) = &view.tree {
             let focus = request
                 .focused_note
@@ -4952,6 +5054,7 @@ where
             matches.retain(|row| reachable.contains(&row.note));
         }
 
+        check_saved_view_cancelled(cancelled)?;
         let inline_view = request.view.is_some();
         let default_fields = if inline_view
             && matches!(
@@ -4992,6 +5095,7 @@ where
         } else {
             &view.sort
         };
+        check_saved_view_cancelled(cancelled)?;
         let tree_root = request
             .focused_note
             .as_deref()
@@ -5006,6 +5110,7 @@ where
             }
             compare_saved_view_rows(left, right, sort)
         });
+        check_saved_view_cancelled(cancelled)?;
         let matching_ids = matches
             .iter()
             .map(|row| row.note.as_str())
@@ -5032,6 +5137,9 @@ where
         let groups = grouping.map_or_else(Vec::new, |field| {
             let mut groups = Vec::<crate::views::SavedViewGroup>::new();
             for row in &page_rows {
+                if cancelled() {
+                    break;
+                }
                 let value = saved_view_field_value(row, field);
                 if let Some(group) = groups.iter_mut().find(|group| group.value == value) {
                     group.entity_ids.push(row.entity_id.clone());
@@ -5061,8 +5169,9 @@ where
                 .edges
                 .into_iter()
                 .filter(|edge| {
-                    requested_predicates.is_empty()
-                        || requested_predicates.contains(&edge.predicate.as_str())
+                    !cancelled()
+                        && (requested_predicates.is_empty()
+                            || requested_predicates.contains(&edge.predicate.as_str()))
                 })
                 .filter(|edge| {
                     if view.tree.is_some() {
@@ -5079,6 +5188,7 @@ where
         } else {
             Vec::new()
         };
+        check_saved_view_cancelled(cancelled)?;
 
         Ok(crate::views::SavedViewResult {
             view_id: view.id.clone(),

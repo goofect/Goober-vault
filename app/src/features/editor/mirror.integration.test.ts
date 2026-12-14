@@ -7,6 +7,7 @@ import type { LiveParse, NoteSource, NoteState, Revision, SaveOutcome, SourceEdi
 const liveHost = vi.hoisted(() => ({
   liveOpen: vi.fn(async (_key: string, _path: string, revision: number, _source?: string): Promise<LiveParse> => ({ revision, blocks: [], view_blocks: [] })),
   liveEdit: vi.fn(async (_key: string, revision: number, _batches: SourceEdit[][]): Promise<LiveParse> => ({ revision, blocks: [], view_blocks: [] })),
+  liveBlockOrdinal: vi.fn(async (_key: string, _path: string, _blockId: string): Promise<[number, number | null]> => [0, null]),
   liveClose: vi.fn(async (_key: string): Promise<void> => {}),
 }));
 const liveDocuments = vi.hoisted(() => new Map<string, { path: string; source: string }>());
@@ -18,8 +19,9 @@ import type { EditorBackend } from "./contract";
 import { noteEditorExtensions } from "./extensions";
 import type { EmbedContent } from "./livePreview";
 import { acquireSession } from "./registry";
-import { mountLiveMirror } from "./mirror";
+import { mountLiveMirror, resolveMirrorRange } from "./mirror";
 import { EditorSession, type EditorBuffer } from "./session";
+import { LiveSync } from "./liveSync";
 
 function apply(source: string, edits: SourceEdit[]): string {
   let text = source;
@@ -140,6 +142,429 @@ afterEach(() => {
 });
 
 describe("mounted live mirrors", () => {
+  it("resolves an unanchored canonical block to its core-selected live source range", () => {
+    const content: EmbedContent = {
+      path: "Target.md",
+      html: "<p>Entry</p>",
+      line: 2,
+      blockId: "block-current",
+      ordinal: 1,
+      anchor: null,
+      headingPath: null,
+    };
+    const parse: LiveParse = {
+      revision: 4,
+      view_blocks: [], blocks: [
+        { ordinal: 0, kind: "heading", parent: null, from: 0, to: 8, anchor: null, heading_path: "Target#Alpha", heading_level: 1, section_to: 20, task_status: null },
+        { ordinal: 1, kind: "paragraph", parent: 0, from: 9, to: 14, anchor: null, heading_path: null, heading_level: null, section_to: null, task_status: null },
+      ],
+    };
+
+    expect(resolveMirrorRange(content, parse, "# Alpha\n\nEntry\n")).toEqual({ from: 9, to: 14 });
+  });
+
+  it("re-resolves an unanchored canonical block against the live revision before mounting", async () => {
+    const source = "# Alpha\n\nInserted.\n\nTarget.\n";
+    const { backend } = makeBackend({ "Target.md": source });
+    liveHost.liveOpen.mockImplementation(async (_key, _path, revision) => ({
+      revision,
+      view_blocks: [], blocks: [
+        { ordinal: 0, kind: "heading", parent: null, from: 0, to: 7, anchor: null, heading_path: "Target#Alpha", heading_level: 1, section_to: source.length, task_status: null },
+        { ordinal: 1, kind: "paragraph", parent: 0, from: 9, to: 18, anchor: null, heading_path: null, heading_level: null, section_to: null, task_status: null },
+        { ordinal: 2, kind: "paragraph", parent: 0, from: 20, to: 27, anchor: null, heading_path: null, heading_level: null, section_to: null, task_status: null },
+      ],
+    }));
+    liveHost.liveBlockOrdinal.mockResolvedValueOnce([0, 2]).mockResolvedValue([1, 2]);
+    const container = document.createElement("div");
+    document.body.append(container);
+
+    try {
+      const cleanup = await mountLiveMirror({
+        content: {
+          path: "Target.md",
+          html: "<p>Target.</p>",
+          line: 3,
+          blockId: "block-target",
+          ordinal: 1,
+        },
+        container,
+        ancestors: new Set(),
+        vaultKey: "vault-current-block",
+        scope: "/vault-current-block",
+        backend,
+      });
+
+      expect(liveHost.liveBlockOrdinal).toHaveBeenCalledTimes(2);
+      expect(liveHost.liveBlockOrdinal).toHaveBeenLastCalledWith(expect.stringContaining("Target.md"), "Target.md", "block-target");
+      expect(viewIn(container).state.doc.toString()).toBe("Target.");
+      cleanup();
+    } finally {
+      container.remove();
+    }
+  });
+
+  it("waits for the shared session load when two mirrors mount at once", async () => {
+    const source = "- shared entry ^shared\n";
+    const { backend } = makeBackend({ "Target.md": source });
+    let finishRead!: (note: NoteSource) => void;
+    backend.read = () => new Promise((resolve) => { finishRead = resolve; });
+    liveHost.liveOpen.mockImplementation(async (_key, _path, revision, text) => liveParse(revision, text ?? source));
+    const first = document.createElement("div");
+    const second = document.createElement("div");
+    document.body.append(first, second);
+    let disposeFirst: (() => void) | undefined;
+    let disposeSecond: (() => void) | undefined;
+
+    const options = (container: HTMLElement) => ({
+      content: { path: "Target.md", html: "<p>shared entry</p>", line: 1, anchor: "shared" },
+      container,
+      ancestors: new Set<string>(),
+      vaultKey: "vault-concurrent-mirrors",
+      scope: "/vault-concurrent-mirrors",
+      backend,
+    });
+    const firstMount = mountLiveMirror(options(first));
+    const secondMount = mountLiveMirror(options(second));
+
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 1_300));
+      finishRead({
+        path: "Target.md",
+        text: source,
+        revision: { size: source.length, mtime_ms: 0, hash: "Target.md:0" },
+        note_entity_id: null,
+        lossy: false,
+        vault_read_only: false,
+      });
+      [disposeFirst, disposeSecond] = await Promise.all([firstMount, secondMount]);
+
+      expect(first.querySelector(".cm-editor")).not.toBeNull();
+      expect(second.querySelector(".cm-editor")).not.toBeNull();
+    } finally {
+      disposeFirst?.();
+      disposeSecond?.();
+      first.remove();
+      second.remove();
+    }
+  });
+
+  it("maps a saved unanchored block through pre-mount edits and stays static if the block splits", async () => {
+    const saved = "# Alpha\n\nTarget.\n";
+    const heading = "# A longer heading";
+    const block = "A much longer updated target.";
+    const edits: SourceEdit[] = [
+      { from: 0, to: 7, insert: heading },
+      { from: 9, to: 16, insert: block },
+    ];
+    const { backend } = makeBackend({ "Target.md": saved });
+    const revisions = new Map<string, number>();
+    const parseSource = (revision: number, source: string): LiveParse => {
+      const headingTo = source.indexOf("\n");
+      const blocks: LiveParse["blocks"] = [
+        { ordinal: 0, kind: "heading", parent: null, from: 0, to: headingTo, anchor: null, heading_path: "Target#Alpha", heading_level: 1, section_to: source.length, task_status: null },
+      ];
+      let blockFrom = source.indexOf("\n\n") + 2;
+      while (blockFrom < source.length) {
+        while (source[blockFrom] === "\n") blockFrom++;
+        if (blockFrom >= source.length) break;
+        const blockEnd = source.indexOf("\n", blockFrom);
+        const to = blockEnd < 0 ? source.length : blockEnd;
+        blocks.push({ ordinal: blocks.length, kind: "paragraph", parent: 0, from: blockFrom, to, anchor: null, heading_path: null, heading_level: null, section_to: null, task_status: null });
+        if (blockEnd < 0) break;
+        blockFrom = blockEnd + 1;
+      }
+      return {
+        revision,
+        view_blocks: [], blocks,
+      };
+    };
+    liveHost.liveOpen.mockImplementation(async (key, path, revision, source) => {
+      const text = source ?? "";
+      liveDocuments.set(key, { path, source: text });
+      revisions.set(key, revision);
+      return parseSource(revision, text);
+    });
+    liveHost.liveEdit.mockImplementation(async (key, revision, batches) => {
+      const doc = liveDocuments.get(key);
+      if (!doc) return { revision, blocks: [], view_blocks: [] };
+      doc.source = applyBatches(doc.source, batches);
+      revisions.set(key, revision);
+      return parseSource(revision, doc.source);
+    });
+    liveHost.liveBlockOrdinal.mockImplementation(async (key) => {
+      const doc = liveDocuments.get(key);
+      return [revisions.get(key) ?? 0, doc?.source === saved ? 1 : null];
+    });
+
+    const vaultKey = "vault-first-mount-edit";
+    const sourceLease = acquireSession(vaultKey, "Target.md", () => new EditorSession(
+      vaultKey,
+      "Target.md",
+      backend,
+      60_000,
+      new LiveSync(`${vaultKey}\u0000Target.md\u0000source`, "Target.md", {
+        open: (key, path, revision, source) => liveHost.liveOpen(key, path, revision, source),
+        edit: (key, revision, batches) => liveHost.liveEdit(key, revision, batches),
+        close: (key) => liveHost.liveClose(key),
+      }, 60_000),
+    ), async (session) => { await session.close(); });
+    const container = document.createElement("div");
+    document.body.append(container);
+    let cleanup: (() => void) | undefined;
+
+    try {
+      await sourceLease.ready;
+      await sourceLease.session.load();
+      await sourceLease.session.live?.flush();
+      sourceLease.session.noteEdit(edits);
+      await sourceLease.session.live?.flush();
+
+      cleanup = await mountLiveMirror({
+        content: { path: "Target.md", html: "<p>Target.</p>", line: 3, blockId: "block-target", ordinal: 1 },
+        container,
+        ancestors: new Set(),
+        vaultKey,
+        scope: "/vault-first-mount-edit",
+        backend,
+      });
+
+      expect(sourceLease.session.text).toBe(`${heading}\n\n${block}\n`);
+      expect(liveHost.liveBlockOrdinal).toHaveBeenCalledTimes(2);
+      expect(viewIn(container).state.doc.toString()).toBe(block);
+
+      cleanup();
+      cleanup = undefined;
+      const blockFrom = sourceLease.session.text.indexOf(block);
+      sourceLease.session.noteEdit([{ from: blockFrom, to: blockFrom + block.length, insert: "First paragraph.\n\nSecond paragraph." }]);
+      await sourceLease.session.live?.flush();
+      const staticContainer = document.createElement("div");
+      document.body.append(staticContainer);
+      cleanup = await mountLiveMirror({
+        content: { path: "Target.md", html: "<p>Target.</p>", line: 3, blockId: "block-target", ordinal: 1 },
+        container: staticContainer,
+        ancestors: new Set(),
+        vaultKey,
+        scope: "/vault-first-mount-edit",
+        backend,
+      });
+      expect(staticContainer.querySelector(".cm-editor")).toBeNull();
+      expect(staticContainer.textContent).toContain("Target.");
+      expect(staticContainer.textContent).toContain("saved identity could not be matched safely");
+      staticContainer.remove();
+    } finally {
+      cleanup?.();
+      await sourceLease.session.save();
+      sourceLease.release();
+      container.remove();
+    }
+  });
+
+  it("keeps an unanchored mirror on its canonical block after an external insertion", async () => {
+    let targetOrdinal = 1;
+    let liveRevision = 1;
+    const initial = "# Alpha\n\nTarget.\n";
+    const { backend, externalWrite } = makeBackend({ "Target.md": initial });
+    liveHost.liveOpen.mockImplementation(async (_key, _path, revision, text) => {
+      liveRevision = revision;
+      const source = text ?? "";
+      const inserted = source.includes("Inserted.");
+      const targetFrom = inserted ? 20 : 9;
+      return {
+        revision,
+        view_blocks: [], blocks: [
+          { ordinal: 0, kind: "heading", parent: null, from: 0, to: 7, anchor: null, heading_path: "Target#Alpha", heading_level: 1, section_to: source.length, task_status: null },
+          ...(inserted ? [{ ordinal: 1, kind: "paragraph", parent: 0, from: 9, to: 18, anchor: null, heading_path: null, heading_level: null, section_to: null, task_status: null }] : []),
+          { ordinal: targetOrdinal, kind: "paragraph", parent: 0, from: targetFrom, to: targetFrom + 7, anchor: null, heading_path: null, heading_level: null, section_to: null, task_status: null },
+        ],
+      };
+    });
+    liveHost.liveBlockOrdinal.mockImplementation(async () => [liveRevision, targetOrdinal]);
+    const container = document.createElement("div");
+    document.body.append(container);
+    let releaseMirror: (() => void) | undefined;
+    let lease: ReturnType<typeof acquireSession> | undefined;
+
+    try {
+      releaseMirror = await mountLiveMirror({
+        content: { path: "Target.md", html: "<p>Target.</p>", line: 3, blockId: "block-target", ordinal: 1 },
+        container,
+        ancestors: new Set(),
+        vaultKey: "vault-moving-block",
+        scope: "/vault-moving-block",
+        backend,
+      });
+      lease = acquireSession("vault-moving-block", "Target.md", () => { throw new Error("target session should already be open"); }, () => {});
+      expect(viewIn(container).state.doc.toString()).toBe("Target.");
+
+      const previousParseRevision = lease.session.live?.parse()?.revision;
+      targetOrdinal = 2;
+      const revision = externalWrite("Target.md", "# Alpha\n\nInserted.\n\nTarget.\n");
+      await lease.session.handleEvent({ type: "file_changed", path: "Target.md", revision });
+      await vi.waitFor(() => expect(lease?.session.text).toContain("Inserted."));
+      await vi.waitFor(() => expect(lease?.session.live?.parse()?.revision).not.toBe(previousParseRevision));
+      await vi.waitFor(() => expect(viewIn(container).state.doc.toString()).toBe("Target."));
+    } finally {
+      lease?.release();
+      releaseMirror?.();
+      container.remove();
+    }
+  });
+
+  it("restores a mirror's caret and selection after its viewport mount is torn down", async () => {
+    const { backend } = makeBackend({ "Target.md": "0123456789" });
+    const viewState: NonNullable<Parameters<typeof mountLiveMirror>[0]["viewState"]> = {};
+    const first = document.createElement("div");
+    const second = document.createElement("div");
+    document.body.append(first, second);
+
+    try {
+      const firstCleanup = await mountLiveMirror({
+        content: { path: "Target.md", html: "<p>0123456789</p>", line: null },
+        container: first,
+        viewState,
+        ancestors: new Set(),
+        vaultKey: "vault-selection",
+        scope: "/vault-selection",
+        backend,
+      });
+      viewIn(first).dispatch({ selection: { anchor: 2, head: 7 } });
+      expect(viewState.selection).toEqual({ ranges: [{ anchor: 2, head: 7 }], mainIndex: 0 });
+      viewIn(first).scrollDOM.scrollTop = 38;
+      viewIn(first).scrollDOM.scrollLeft = 12;
+      viewIn(first).scrollDOM.dispatchEvent(new Event("scroll"));
+      expect(viewState.scrollTop).toBe(38);
+      expect(viewState.scrollLeft).toBe(12);
+      firstCleanup();
+
+      const secondCleanup = await mountLiveMirror({
+        content: { path: "Target.md", html: "<p>0123456789</p>", line: null },
+        container: second,
+        viewState,
+        ancestors: new Set(),
+        vaultKey: "vault-selection",
+        scope: "/vault-selection",
+        backend,
+      });
+
+      expect(viewIn(second).state.selection.main).toMatchObject({ anchor: 2, head: 7 });
+      expect(viewIn(second).scrollDOM.scrollTop).toBe(38);
+      expect(viewIn(second).scrollDOM.scrollLeft).toBe(12);
+      secondCleanup();
+    } finally {
+      first.remove();
+      second.remove();
+    }
+  });
+
+  it("maps a culled mirror's caret through edits before it in the shared session", async () => {
+    const { backend } = makeBackend({ "Target.md": "0123456789" });
+    const viewState: NonNullable<Parameters<typeof mountLiveMirror>[0]["viewState"]> = {};
+    const first = document.createElement("div");
+    const second = document.createElement("div");
+    document.body.append(first, second);
+    let sourceLease: ReturnType<typeof acquireSession> | undefined;
+    let firstCleanup: (() => void) | undefined;
+    let secondCleanup: (() => void) | undefined;
+
+    try {
+      firstCleanup = await mountLiveMirror({
+        content: { path: "Target.md", html: "<p>0123456789</p>", line: null },
+        container: first,
+        viewState,
+        ancestors: new Set(),
+        vaultKey: "vault-selection-mapped",
+        scope: "/vault-selection-mapped",
+        backend,
+      });
+      sourceLease = acquireSession("vault-selection-mapped", "Target.md", () => {
+        throw new Error("target session should already be open");
+      }, () => {});
+      viewIn(first).dispatch({ selection: { anchor: 2, head: 7 } });
+      firstCleanup();
+      firstCleanup = undefined;
+
+      sourceLease.session.noteEdit([{ from: 1, to: 1, insert: "ABC" }]);
+      await sourceLease.session.live?.flush();
+
+      secondCleanup = await mountLiveMirror({
+        content: { path: "Target.md", html: "<p>0123456789</p>", line: null },
+        container: second,
+        viewState,
+        ancestors: new Set(),
+        vaultKey: "vault-selection-mapped",
+        scope: "/vault-selection-mapped",
+        backend,
+      });
+
+      expect(viewIn(second).state.doc.toString()).toBe("0ABC123456789");
+      expect(viewIn(second).state.selection.main).toMatchObject({ anchor: 5, head: 10 });
+      secondCleanup();
+      secondCleanup = undefined;
+
+      sourceLease.session.noteEdit([{ from: 5, to: 6, insert: "X" }]);
+      await sourceLease.session.live?.flush();
+      secondCleanup = await mountLiveMirror({
+        content: { path: "Target.md", html: "<p>0123456789</p>", line: null },
+        container: second,
+        viewState,
+        ancestors: new Set(),
+        vaultKey: "vault-selection-mapped",
+        scope: "/vault-selection-mapped",
+        backend,
+      });
+
+      expect(viewIn(second).state.selection.main).toMatchObject({ anchor: 0, head: 0 });
+    } finally {
+      secondCleanup?.();
+      firstCleanup?.();
+      sourceLease?.release();
+      first.remove();
+      second.remove();
+    }
+  });
+
+  it("mounts an unanchored canonical block in its core-resolved live range", async () => {
+    const source = "# Alpha\n\nEntry text.\n";
+    const { backend } = makeBackend({ "Target.md": source });
+    acceptsSliceText.mockReturnValueOnce(false);
+    liveHost.liveOpen.mockResolvedValue({
+      revision: 1,
+      view_blocks: [], blocks: [
+        { ordinal: 0, kind: "heading", parent: null, from: 0, to: 8, anchor: null, heading_path: "Target#Alpha", heading_level: 1, section_to: source.length, task_status: null },
+        { ordinal: 1, kind: "paragraph", parent: 0, from: 9, to: 20, anchor: null, heading_path: null, heading_level: null, section_to: null, task_status: null },
+      ],
+    });
+    liveHost.liveBlockOrdinal.mockResolvedValue([1, 1]);
+    const container = document.createElement("div");
+    document.body.append(container);
+
+    try {
+      const cleanup = await mountLiveMirror({
+        content: {
+          path: "Target.md",
+          html: "<p>Entry text.</p>",
+          line: 3,
+          blockId: "block-unanchored",
+          ordinal: 1,
+        },
+        container,
+        ancestors: new Set(),
+        vaultKey: "vault-unanchored",
+        scope: "/vault-unanchored",
+        backend,
+      });
+
+      const view = viewIn(container);
+      expect(view.state.doc.toString()).toBe("Entry text.");
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "First.\n\nSecond." } });
+      expect(acceptsSliceText).toHaveBeenCalledWith("First.\n\nSecond.", false);
+      expect(view.state.doc.toString()).toBe("Entry text.");
+      cleanup();
+    } finally {
+      container.remove();
+    }
+  });
+
   it("routes parent, transclusion, and nested task edits to their own notes", async () => {
     vi.stubGlobal("IntersectionObserver", ImmediateIntersectionObserver);
     const { backend, files, saves } = makeBackend({

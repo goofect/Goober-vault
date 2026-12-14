@@ -214,7 +214,21 @@ describe("note identity path changes", () => {
     await handleVaultEvent({ type: "file_renamed", from: "entry.md", to: "group/entry.md", in_app: true });
 
     expect(state.noteIdentityVersion).toBe(1);
+    expect(state.filePathVersion["entry.md"]).toBe(1);
+    expect(state.filePathVersion["group/entry.md"]).toBe(1);
     await new Promise((resolve) => setTimeout(resolve, 40));
+  });
+
+  it("publishes file revisions only for the changed path", async () => {
+    const { handleVaultEvent, state } = await load();
+
+    await handleVaultEvent({
+      type: "file_changed",
+      path: "entry.md",
+      revision: { size: 0, mtime_ms: null, hash: "0".repeat(64) },
+    });
+
+    expect(state.filePathVersion).toEqual({ "entry.md": 1 });
   });
 });
 
