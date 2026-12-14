@@ -299,9 +299,19 @@
   "council": {
     "check": true,
     "tester": true,
-    "reviewers": [
-      "correctness",
-      "scope"
+    "triage": { "reviewer": "triage", "effort": "low" },
+    "reviewers": ["contract", "data", "failure"],
+    "effort": "medium",
+    "quorum": 2,
+    "protected": [
+      "crates/core/src/block_ops.rs",
+      "crates/core/src/catalog.rs",
+      "crates/core/src/note.rs",
+      "crates/core/src/ops.rs",
+      "crates/core/src/storage.rs",
+      "crates/core/src/transfer.rs",
+      "crates/ext/**",
+      "crates/cli/src/**"
     ],
     "rounds": 2
   },
