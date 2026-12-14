@@ -420,6 +420,10 @@
   .status-bar {
     @apply flex items-center px-4 py-1 bg-bg-raised border-t border-line text-label text-fg-muted whitespace-nowrap overflow-hidden;
     column-gap: calc(6 * var(--space));
+    /* The tallest item (the layout select) sets the height, so the bar never resizes the
+       workspace above it as items arrive: index status, layout select, notices. */
+    box-sizing: border-box;
+    min-height: calc(var(--field-height) + 2 * var(--space) + var(--border-width));
   }
   .status-bar .link-button { @apply text-label; }
   .status-bar .lucide { width: 12px; height: 12px; }

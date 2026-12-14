@@ -780,7 +780,7 @@ describe("fallback workspace", () => {
     note.dispose();
   });
 
-  it("waits for a measurable workspace before applying the fallback split", () => {
+  it("waits for a measurable workspace before applying the fallback split", async () => {
     mount(0, 0);
     expect(dock.api.layout).not.toHaveBeenCalled();
 
@@ -789,8 +789,25 @@ describe("fallback workspace", () => {
       clientHeight: { configurable: true, value: 500 },
     });
     dock.resizeCallback?.([], {} as ResizeObserver);
+    // The observer callback must not lay out what it observes; the layout lands on the next frame.
+    expect(dock.api.layout).not.toHaveBeenCalled();
+    await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
     expect(dock.api.layout).toHaveBeenCalledWith(900, 500);
     expect(projectedDockPanel("left", "fallback-file-tree")).toBeDefined();
+  });
+
+  it("opens the docks once at their saved size, not at the default and then the saved one", async () => {
+    let resolveState!: (value: unknown) => void;
+    hostMock.workspaceStateRead.mockReturnValue(new Promise((resolve) => { resolveState = resolve; }));
+    setState({ vaultKey: "Alpha", readOnly: false });
+    mount(1000, 600);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(root.querySelector('[data-dock-id="left"]')).toBeNull();
+
+    resolveState({ format_version: 4, sidebar_width: 360, sidebar_hidden: false, active_layout_id: null, active_tabs: {}, panel_views: {} });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(root.querySelector('[data-dock-id="left"]')).not.toBeNull();
+    expect(sidebarWidth()).toBe(360);
   });
 
   it("loads and saves sidebar preferences for the active vault", async () => {
