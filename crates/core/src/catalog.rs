@@ -455,80 +455,129 @@ fn identity_transition_clock(event: &CatalogEvent) -> Option<BTreeMap<String, u6
 }
 
 fn cyclic_transition_indices(outgoing: &[BTreeSet<usize>]) -> BTreeSet<usize> {
-    #[allow(clippy::too_many_arguments)]
-    fn visit(
-        node: usize,
-        outgoing: &[BTreeSet<usize>],
-        next_index: &mut usize,
-        indices: &mut [Option<usize>],
-        lowlinks: &mut [usize],
-        stack: &mut Vec<usize>,
-        on_stack: &mut [bool],
-        cyclic: &mut BTreeSet<usize>,
-    ) {
-        let index = *next_index;
-        *next_index += 1;
-        indices[node] = Some(index);
-        lowlinks[node] = index;
-        stack.push(node);
-        on_stack[node] = true;
-        for next in &outgoing[node] {
-            if indices[*next].is_none() {
-                visit(
-                    *next, outgoing, next_index, indices, lowlinks, stack, on_stack, cyclic,
-                );
-                lowlinks[node] = lowlinks[node].min(lowlinks[*next]);
-            } else if on_stack[*next] {
-                lowlinks[node] = lowlinks[node].min(indices[*next].unwrap());
-            }
-        }
-        if lowlinks[node] == index {
-            let mut component = Vec::new();
-            while let Some(member) = stack.pop() {
-                on_stack[member] = false;
-                component.push(member);
-                if member == node {
-                    break;
-                }
-            }
-            if component.len() > 1 || outgoing[node].contains(&node) {
-                cyclic.extend(component);
-            }
-        }
-    }
-
+    // Tarjan's strongly connected components with an explicit stack, so depth is not bounded by the call stack.
+    let successors = outgoing
+        .iter()
+        .map(|set| set.iter().copied().collect::<Vec<_>>())
+        .collect::<Vec<_>>();
     let mut next_index = 0;
     let mut indices = vec![None; outgoing.len()];
     let mut lowlinks = vec![0; outgoing.len()];
     let mut stack = Vec::new();
     let mut on_stack = vec![false; outgoing.len()];
     let mut cyclic = BTreeSet::new();
-    for node in 0..outgoing.len() {
-        if indices[node].is_none() {
-            visit(
-                node,
-                outgoing,
-                &mut next_index,
-                &mut indices,
-                &mut lowlinks,
-                &mut stack,
-                &mut on_stack,
-                &mut cyclic,
-            );
+    for root in 0..outgoing.len() {
+        if indices[root].is_some() {
+            continue;
+        }
+        let mut work = vec![(root, 0usize)];
+        while let Some(&(node, cursor)) = work.last() {
+            if indices[node].is_none() {
+                indices[node] = Some(next_index);
+                lowlinks[node] = next_index;
+                next_index += 1;
+                stack.push(node);
+                on_stack[node] = true;
+            }
+            if let Some(&next) = successors[node].get(cursor) {
+                work.last_mut().unwrap().1 += 1;
+                if indices[next].is_none() {
+                    work.push((next, 0));
+                } else if on_stack[next] {
+                    lowlinks[node] = lowlinks[node].min(indices[next].unwrap());
+                }
+                continue;
+            }
+            work.pop();
+            if let Some(&(parent, _)) = work.last() {
+                lowlinks[parent] = lowlinks[parent].min(lowlinks[node]);
+            }
+            if Some(lowlinks[node]) == indices[node] {
+                let mut component = Vec::new();
+                while let Some(member) = stack.pop() {
+                    on_stack[member] = false;
+                    component.push(member);
+                    if member == node {
+                        break;
+                    }
+                }
+                if component.len() > 1 || outgoing[node].contains(&node) {
+                    cyclic.extend(component);
+                }
+            }
         }
     }
     cyclic
 }
 
 /// Vector-clock order is a partial order; device and sequence make concurrent events stable.
+///
+/// Each device's transitions are already in order, so the common case is a merge of the
+/// per-device sequences (D139). Input whose clocks disagree with the sequences (a clock cycle)
+/// takes the exact graph path, which diagnoses the cycle and still orders the other events.
 fn identity_transitions_in_causal_order(
     events: &[CatalogEvent],
 ) -> (Vec<CatalogEvent>, Vec<String>) {
     let transitions = events
         .iter()
         .filter(|event| event.kind == "identity.transition")
-        .cloned()
         .collect::<Vec<_>>();
+    match merge_identity_transitions(&transitions) {
+        Some(ordered) => (ordered, Vec::new()),
+        None => identity_transitions_by_graph(&transitions),
+    }
+}
+
+/// Merges the per-device sequences. Returns `None` unless every event has a clock and each
+/// device's clocks never go backwards; then no later event of a device can precede another
+/// device's head without its own head preceding it too, so comparing heads is enough and the
+/// merge never blocks.
+fn merge_identity_transitions(transitions: &[&CatalogEvent]) -> Option<Vec<CatalogEvent>> {
+    let mut streams = BTreeMap::<&str, Vec<usize>>::new();
+    for (index, event) in transitions.iter().enumerate() {
+        streams.entry(&event.device_id).or_default().push(index);
+    }
+    let clocks = transitions
+        .iter()
+        .map(|event| identity_transition_clock(event))
+        .collect::<Option<Vec<_>>>()?;
+    let mut streams = streams.into_values().collect::<Vec<_>>();
+    for stream in &mut streams {
+        stream.sort_by_key(|index| transitions[*index].sequence);
+        if stream
+            .windows(2)
+            .any(|pair| !clock_dominates(&clocks[pair[1]], &clocks[pair[0]]))
+        {
+            return None;
+        }
+    }
+    let mut positions = vec![0; streams.len()];
+    let mut ordered = Vec::with_capacity(transitions.len());
+    while ordered.len() < transitions.len() {
+        let heads = streams
+            .iter()
+            .zip(&positions)
+            .filter_map(|(stream, position)| stream.get(*position).copied())
+            .collect::<Vec<_>>();
+        let selected = streams.iter().enumerate().find_map(|(device, stream)| {
+            let head = *stream.get(positions[device])?;
+            let preceded = heads.iter().any(|other| {
+                clock_dominates(&clocks[head], &clocks[*other])
+                    && !clock_dominates(&clocks[*other], &clocks[head])
+            });
+            (!preceded).then_some(device)
+        })?;
+        ordered.push(transitions[streams[selected][positions[selected]]].clone());
+        positions[selected] += 1;
+    }
+    Some(ordered)
+}
+
+/// Orders the transitions through their precedence graph. Events on a cycle are left out and
+/// diagnosed; events after them are still ordered.
+fn identity_transitions_by_graph(
+    transitions: &[&CatalogEvent],
+) -> (Vec<CatalogEvent>, Vec<String>) {
     let mut outgoing = vec![BTreeSet::<usize>::new(); transitions.len()];
     let mut indegree = vec![0usize; transitions.len()];
     let mut add_edge = |from: usize, to: usize| {
@@ -538,7 +587,7 @@ fn identity_transitions_in_causal_order(
     };
     let clocks = transitions
         .iter()
-        .map(identity_transition_clock)
+        .map(|event| identity_transition_clock(event))
         .collect::<Vec<_>>();
     for left in 0..transitions.len() {
         for right in (left + 1)..transitions.len() {
@@ -6571,6 +6620,139 @@ mod tests {
         }));
     }
 
+    #[test]
+    fn empty_identity_transition_input_has_no_order_or_diagnostic() {
+        let (ordered, diagnostics) = identity_transitions_in_causal_order(&[]);
+
+        assert!(ordered.is_empty());
+        assert!(diagnostics.is_empty());
+    }
+
+    #[test]
+    fn identity_transition_merge_honors_causality_and_unicode_device_ties() {
+        let event = |device_id: &str, vector_clock: BTreeMap<String, u64>| CatalogEvent {
+            format_version: FORMAT_VERSION,
+            device_id: device_id.into(),
+            sequence: 1,
+            lamport: 1,
+            kind: "identity.transition".into(),
+            entity: "blocks".into(),
+            payload: serde_json::json!({
+                "vector_clock": vector_clock,
+                "transitions": []
+            }),
+        };
+        let events = vec![
+            event("device-β", BTreeMap::from([("device-β".into(), 1)])),
+            event(
+                "device-a",
+                BTreeMap::from([("device-a".into(), 1), ("device-b".into(), 1)]),
+            ),
+            event("device-α", BTreeMap::from([("device-α".into(), 1)])),
+            event("device-b", BTreeMap::from([("device-b".into(), 1)])),
+        ];
+
+        let (ordered, diagnostics) = identity_transitions_in_causal_order(&events);
+        let actual = ordered
+            .iter()
+            .map(|event| (event.device_id.as_str(), event.sequence))
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            actual,
+            vec![
+                ("device-b", 1),
+                ("device-a", 1),
+                ("device-α", 1),
+                ("device-β", 1),
+            ]
+        );
+        assert!(diagnostics.is_empty());
+    }
+
+    #[test]
+    fn identity_transition_cycle_does_not_discard_later_noncyclic_events() {
+        let event =
+            |device_id: &str, sequence: u64, vector_clock: BTreeMap<String, u64>| CatalogEvent {
+                format_version: FORMAT_VERSION,
+                device_id: device_id.into(),
+                sequence,
+                lamport: sequence,
+                kind: "identity.transition".into(),
+                entity: "blocks".into(),
+                payload: serde_json::json!({
+                    "vector_clock": vector_clock,
+                    "transitions": []
+                }),
+            };
+        let events = vec![
+            event(
+                "device-a",
+                1,
+                BTreeMap::from([("device-a".into(), 2), ("device-b".into(), 1)]),
+            ),
+            event("device-a", 2, BTreeMap::from([("device-a".into(), 1)])),
+            event("device-a", 3, BTreeMap::from([("device-a".into(), 3)])),
+            event(
+                "device-b",
+                1,
+                BTreeMap::from([("device-a".into(), 1), ("device-b".into(), 1)]),
+            ),
+            event(
+                "device-c",
+                1,
+                BTreeMap::from([
+                    ("device-a".into(), 2),
+                    ("device-b".into(), 1),
+                    ("device-c".into(), 1),
+                ]),
+            ),
+        ];
+
+        let (ordered, diagnostics) = identity_transitions_in_causal_order(&events);
+        let actual = ordered
+            .iter()
+            .map(|event| (event.device_id.as_str(), event.sequence))
+            .collect::<Vec<_>>();
+
+        assert_eq!(actual, vec![("device-a", 3), ("device-c", 1)]);
+        assert_eq!(diagnostics.len(), 1);
+        assert!(diagnostics[0].contains("device-a"));
+        assert!(diagnostics[0].contains("device-b"));
+    }
+
+    #[test]
+    fn identity_transitions_in_causal_order_scales_to_two_long_device_sequences() {
+        let event = |device_id: &str, sequence: u64| CatalogEvent {
+            format_version: FORMAT_VERSION,
+            device_id: device_id.into(),
+            sequence,
+            lamport: sequence,
+            kind: "identity.transition".into(),
+            entity: "blocks".into(),
+            payload: serde_json::json!({
+                "vector_clock": {device_id: sequence},
+                "transitions": []
+            }),
+        };
+        let mut events = (1..=2_500)
+            .map(|sequence| event("device-a", sequence))
+            .collect::<Vec<_>>();
+        events.extend((1..=2_500).map(|sequence| event("device-b", sequence)));
+
+        let (ordered, diagnostics) = identity_transitions_in_causal_order(&events);
+        let actual = ordered
+            .iter()
+            .map(|event| (event.device_id.as_str(), event.sequence))
+            .collect::<Vec<_>>();
+        let expected = (1..=2_500)
+            .map(|sequence| ("device-a", sequence))
+            .chain((1..=2_500).map(|sequence| ("device-b", sequence)))
+            .collect::<Vec<_>>();
+
+        assert_eq!(actual, expected);
+        assert!(diagnostics.is_empty());
+    }
     #[test]
     fn competing_fingerprint_ids_are_not_silently_merged() {
         let vault = tempfile::tempdir().unwrap();
