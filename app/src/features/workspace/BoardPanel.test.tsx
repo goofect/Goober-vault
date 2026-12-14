@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { QueryRow, SavedViewResult } from "../../host";
@@ -38,26 +39,27 @@ function row(entityId: string, note: string): QueryRow {
 function result(
   rows: QueryRow[],
   nextCursor: string | null = null,
-  entityIds: string[] = ["item-a", "item-b"],
+  entityIds: string[] = rows.map((entry) => entry.entity_id),
   groupValue: unknown = "group-a",
+  total = entityIds.length,
 ): SavedViewResult {
   return {
     view_id: "view-a",
     fields: [{ file: "name" }],
     default_fields: [{ file: "name" }],
     available_fields: [],
-    total: entityIds.length,
+    total,
     page: { rows, next_cursor: nextCursor },
     groups: entityIds.length ? [{ value: groupValue, entity_ids: entityIds }] : [],
     edges: [],
   };
 }
 
-function mount() {
+function mount(layoutId: () => string = () => "layout-a") {
   root = document.createElement("div");
   document.body.append(root);
   dispose = render(() => (
-    <BoardPanel layoutId="layout-a" panelId="panel-board" name="Board" followFocus={false} />
+    <BoardPanel layoutId={layoutId()} panelId="panel-board" name="Board" followFocus={false} />
   ), root);
 }
 
@@ -118,8 +120,8 @@ describe("BoardPanel", () => {
 
   it("loads the next page into the matching group", async () => {
     hostMock.layoutPanelViewRun
-      .mockResolvedValueOnce(result([row("item-a", "item-a.md")], "cursor-next"))
-      .mockResolvedValueOnce(result([row("item-b", "item-b.md")]));
+      .mockResolvedValueOnce(result([row("item-a", "item-a.md")], "cursor-next", ["item-a"], "group-a", 2))
+      .mockResolvedValueOnce(result([row("item-b", "item-b.md")], null, ["item-b"], "group-a", 2));
 
     mount();
 
@@ -127,6 +129,7 @@ describe("BoardPanel", () => {
     (root.querySelector(".workspace-board-load-more") as HTMLButtonElement).click();
 
     await vi.waitFor(() => expect(root.textContent).toContain("item-b.md"));
+    expect(root.querySelector('[aria-label="group-a group, 2 entries"]')).not.toBeNull();
     expect(hostMock.layoutPanelViewRun.mock.calls[1][0]).toMatchObject({
       layout_id: "layout-a",
       panel_id: "panel-board",
@@ -160,15 +163,74 @@ describe("BoardPanel", () => {
   });
 
   it("wraps a long group label and announces the singular item count", async () => {
-    const label = "group: items linked to the selected folder and reviewed during the current week";
-    hostMock.layoutPanelViewRun.mockResolvedValue(result([row("item-a", "item-a.md")], null, ["item-a"], label));
+    const label = "group: items linked to the selected folder and reviewed during the current week — Đặng Thị Ngọc Hân / 王秀英";
+    const note = "items/Δοκιμή/王秀英.md";
+    hostMock.layoutPanelViewRun.mockResolvedValue(result([row("item-a", note)], null, ["item-a"], label));
 
     mount();
 
     await vi.waitFor(() => expect(root.querySelector('[aria-label$="1 entry"]')).not.toBeNull());
     expect(root.querySelector(".workspace-board-group-label")?.textContent).toBe(label);
     expect(root.querySelectorAll('[role="option"]')).toHaveLength(1);
-    expect(root.querySelector('[role="option"]')?.getAttribute("title")).toBe("item-a.md");
+    expect(root.querySelector('[role="option"]')?.getAttribute("title")).toBe(note);
+    expect(root.querySelector('[role="option"]')?.getAttribute("aria-label")).toContain(note);
+  });
+
+  it("renders group labels as text instead of interpreting markup", async () => {
+    const label = '<img src=x onerror="alert(1)"> Δοκιμή';
+    hostMock.layoutPanelViewRun.mockResolvedValue(result([row("item-a", "item-a.md")], null, ["item-a"], label));
+
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector(".workspace-board-group-label")?.textContent).toBe(label));
+    expect(root.querySelector(".workspace-board-group-label img")).toBeNull();
+  });
+
+  it("ignores a late query result after the panel binding changes", async () => {
+    let resolveOld!: (value: SavedViewResult) => void;
+    hostMock.layoutPanelViewRun
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve; }))
+      .mockResolvedValueOnce(result([row("item-b", "item-b.md")]));
+    const [layoutId, setLayoutId] = createSignal("layout-a");
+
+    mount(layoutId);
+
+    await vi.waitFor(() => expect(hostMock.layoutPanelViewRun).toHaveBeenCalledTimes(1));
+    setLayoutId("layout-b");
+    await vi.waitFor(() => expect(root.textContent).toContain("item-b.md"));
+    expect(hostMock.layoutPanelViewRun.mock.calls[1][0].layout_id).toBe("layout-b");
+
+    resolveOld(result([row("item-a", "item-a.md")], null, ["item-a"], "stale group"));
+    await Promise.resolve();
+    expect(root.textContent).not.toContain("item-a.md");
+  });
+
+  it("does not issue duplicate next-page queries while one is pending", async () => {
+    let resolveNext!: (value: SavedViewResult) => void;
+    hostMock.layoutPanelViewRun
+      .mockResolvedValueOnce(result([row("item-a", "item-a.md")], "cursor-next", ["item-a"], "group-a", 2))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveNext = resolve; }));
+
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector('[role="option"]')).not.toBeNull());
+    const button = root.querySelector(".workspace-board-load-more") as HTMLButtonElement;
+    button.click();
+    button.click();
+
+    expect(button.disabled).toBe(true);
+    expect(hostMock.layoutPanelViewRun).toHaveBeenCalledTimes(2);
+    resolveNext(result([row("item-b", "item-b.md")], null, ["item-b"], "group-a", 2));
+    await vi.waitFor(() => expect(root.querySelectorAll('[role="option"]')).toHaveLength(2));
+  });
+
+  it("shows declared-view load failures without rendering partial cards", async () => {
+    hostMock.layoutPanelViewRun.mockRejectedValue(new Error("saved view 'view-a' is missing or invalid"));
+
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain("missing or invalid"));
+    expect(root.querySelector('[role="option"]')).toBeNull();
   });
 
   it("marks a group count as a lower bound while more pages remain", async () => {

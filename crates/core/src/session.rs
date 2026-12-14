@@ -8562,6 +8562,73 @@ mod tests {
     }
 
     #[test]
+    fn layout_board_panel_reads_saved_view_and_returns_page_local_groups() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/layouts")).unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/views")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/layouts/main.json"),
+            r#"{"format":2,"id":"main","root":{"tabs":[{"id":"board-panel","name":"Board","kind":"board","source":{"view":"board-view"}}]}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".notes-app/views/board-view.json"),
+            r#"{"id":"board-view","name":"Board","kind":"board","source":"notes","fields":["status"],"group_by":"status","sort":[{"field":{"file":"name"},"dir":"asc"}]}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Alpha.md"),
+            "---\nstatus: open\n---\nEntry.\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Bravo.md"),
+            "---\nstatus: open\n---\nEntry.\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Charlie.md"),
+            "---\nstatus: closed\n---\nEntry.\n",
+        )
+        .unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let request = crate::views::LayoutPanelViewRequest {
+            layout_id: "main".into(),
+            panel_id: "board-panel".into(),
+            focused_note: None,
+            cursor: None,
+            page_size: 1,
+            today: "2026-12-13".into(),
+            overrides: None,
+        };
+
+        let first = session.run_layout_panel_view(&request).unwrap();
+        assert_eq!(first.view_id, "board-view");
+        assert_eq!(first.total, Some(3));
+        assert_eq!(first.page.rows[0].note, "Alpha.md");
+        assert_eq!(first.groups.len(), 1);
+        assert_eq!(first.groups[0].value, Some(Value::String("open".into())));
+        assert_eq!(
+            first.groups[0].entity_ids,
+            [first.page.rows[0].entity_id.clone()]
+        );
+
+        let second = session
+            .run_layout_panel_view(&crate::views::LayoutPanelViewRequest {
+                cursor: first.page.next_cursor,
+                ..request
+            })
+            .unwrap();
+        assert_eq!(second.page.rows[0].note, "Bravo.md");
+        assert_eq!(second.groups.len(), 1);
+        assert_eq!(second.groups[0].value, Some(Value::String("open".into())));
+        assert_eq!(
+            second.groups[0].entity_ids,
+            [second.page.rows[0].entity_id.clone()]
+        );
+    }
+
+    #[test]
     fn saving_an_expression_panel_resolves_its_source_from_the_layout() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join(".notes-app/layouts")).unwrap();
