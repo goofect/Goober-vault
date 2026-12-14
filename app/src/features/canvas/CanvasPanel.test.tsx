@@ -180,6 +180,7 @@ beforeEach(() => {
     slice: null,
   }));
   editorRegistryMock.editorSessionFor.mockReturnValue(undefined);
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   setState("indexVersion", 0);
   setState("noteIdentityVersion", 0);
   setState("lastFileRename", null);
@@ -191,11 +192,213 @@ afterEach(() => {
   dispose?.();
   dispose = undefined;
   root?.remove();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
 
 describe("CanvasPanel", () => {
+  it("keeps declared edges and a DOM minimap when canvas rendering is unavailable", async () => {
+    const edge: SavedViewEdge = {
+      predicate: "declared relation",
+      source: "Alpha.md",
+      target: "Bravo.md",
+      origins: ["authored"],
+    };
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+      node("second", 200, { file: "Bravo.md", canonical_id: "note-second" }),
+    ]));
+    hostMock.savedViewRun.mockResolvedValue({ edges: [edge] });
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector('[data-canvas-edge-predicate="declared relation"]')).not.toBeNull());
+    expect(root.querySelector(".spatial-canvas-world")?.getAttribute("data-edge-renderer")).toBe("dom");
+    expect(root.querySelector(".spatial-canvas-minimap")?.getAttribute("aria-label"))
+      .toContain("arrow keys");
+    expect(root.querySelector('[data-canvas-minimap-node="first"]')).not.toBeNull();
+  });
+
+  it("draws edges and minimap nodes with Canvas2D when WebGPU is unavailable", async () => {
+    const edge: SavedViewEdge = {
+      predicate: "declared relation",
+      source: "Alpha.md",
+      target: "Bravo.md",
+      origins: ["authored"],
+    };
+    const context = {
+      clearRect: vi.fn(),
+      setTransform: vi.fn(),
+      setLineDash: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
+      strokeText: vi.fn(),
+      fillText: vi.fn(),
+      fillRect: vi.fn(),
+      strokeRect: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+      node("second", 200, { file: "Bravo.md", canonical_id: "note-second" }),
+    ]));
+    hostMock.savedViewRun.mockResolvedValue({ edges: [edge] });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(((kind: string) => kind === "2d" ? context : null) as HTMLCanvasElement["getContext"]);
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector(".spatial-canvas-world")?.getAttribute("data-edge-renderer")).toBe("canvas2d"));
+    expect(context.fillText).toHaveBeenCalledWith("declared relation", expect.any(Number), expect.any(Number));
+    expect(context.fillRect).toHaveBeenCalled();
+    expect(root.querySelector(".spatial-canvas-minimap-dom")).toBeNull();
+  });
+
+  it("keeps Canvas2D edges when the minimap does not fit the viewport", async () => {
+    observedSize = { width: 100, height: 300 };
+    const edge: SavedViewEdge = {
+      predicate: "declared relation",
+      source: "Alpha.md",
+      target: "Bravo.md",
+      origins: ["authored"],
+    };
+    const context = {
+      clearRect: vi.fn(),
+      setTransform: vi.fn(),
+      setLineDash: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
+      strokeText: vi.fn(),
+      fillText: vi.fn(),
+      fillRect: vi.fn(),
+      strokeRect: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+      node("second", 200, { file: "Bravo.md", canonical_id: "note-second" }),
+    ]));
+    hostMock.savedViewRun.mockResolvedValue({ edges: [edge] });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(((kind: string) => kind === "2d" ? context : null) as HTMLCanvasElement["getContext"]);
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector(".spatial-canvas-world")?.getAttribute("data-edge-renderer")).toBe("canvas2d"));
+    await vi.waitFor(() => expect(context.fillText).toHaveBeenCalledWith("declared relation", expect.any(Number), expect.any(Number)));
+    expect(root.querySelector(".spatial-canvas-minimap")?.hasAttribute("hidden")).toBe(true);
+  });
+
+  it("fits the minimap inside a short viewport", async () => {
+    observedSize = { width: 400, height: 100 };
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector(".spatial-canvas-minimap")?.hasAttribute("hidden")).toBe(false));
+    const minimap = root.querySelector<HTMLElement>(".spatial-canvas-minimap")!;
+    const bottom = Number.parseFloat(minimap.style.top) + Number.parseFloat(minimap.style.height);
+
+    expect(bottom).toBeLessThanOrEqual(observedSize.height - 8);
+  });
+
+  it("uses WebGPU for edge and minimap lines when the device is available", async () => {
+    const edge: SavedViewEdge = {
+      predicate: "declared relation",
+      source: "Alpha.md",
+      target: "Bravo.md",
+      origins: ["authored"],
+    };
+    const context2d = {
+      clearRect: vi.fn(),
+      setTransform: vi.fn(),
+      strokeText: vi.fn(),
+      fillText: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
+    const pass = {
+      setPipeline: vi.fn(),
+      setVertexBuffer: vi.fn(),
+      draw: vi.fn(),
+      end: vi.fn(),
+    };
+    const queue = { writeBuffer: vi.fn(), submit: vi.fn() };
+    const device = {
+      queue,
+      lost: new Promise<never>(() => {}),
+      createShaderModule: vi.fn(() => ({})),
+      createRenderPipeline: vi.fn(() => ({})),
+      createBuffer: vi.fn(() => ({ destroy: vi.fn() })),
+      createCommandEncoder: vi.fn(() => ({ beginRenderPass: () => pass, finish: () => ({}) })),
+      destroy: vi.fn(),
+    };
+    const gpuContext = {
+      configure: vi.fn(),
+      getCurrentTexture: () => ({ createView: () => ({}) }),
+    };
+    vi.stubGlobal("navigator", {
+      gpu: {
+        requestAdapter: vi.fn().mockResolvedValue({ requestDevice: async () => device }),
+        getPreferredCanvasFormat: () => "bgra8unorm",
+      },
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(((kind: string) => {
+      if (kind === "2d") return context2d;
+      return kind === "webgpu" ? gpuContext : null;
+    }) as HTMLCanvasElement["getContext"]);
+    vi.spyOn(window, "getComputedStyle").mockImplementation(() => ({
+      color: "rgb(10, 20, 30)",
+      font: "12px system-ui",
+    }) as CSSStyleDeclaration);
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+      node("second", 200, { file: "Bravo.md", canonical_id: "note-second" }),
+    ]));
+    hostMock.savedViewRun.mockResolvedValue({ edges: [edge] });
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector(".spatial-canvas-world")?.getAttribute("data-edge-renderer")).toBe("webgpu"));
+    expect(root.querySelector(".spatial-canvas-minimap")?.getAttribute("data-renderer")).toBe("webgpu");
+    expect(gpuContext.configure).toHaveBeenCalledTimes(2);
+    expect(queue.writeBuffer).toHaveBeenCalledTimes(2);
+    expect(queue.submit).toHaveBeenCalledTimes(2);
+    expect(root.querySelector('[data-canvas-edge-predicate="declared relation"]')).not.toBeNull();
+  });
+
+  it("falls back to SVG when a Canvas2D draw fails", async () => {
+    const edge: SavedViewEdge = {
+      predicate: "declared relation",
+      source: "Alpha.md",
+      target: "Bravo.md",
+      origins: ["authored"],
+    };
+    const context = {
+      clearRect: vi.fn(() => { throw new Error("context lost"); }),
+    } as unknown as CanvasRenderingContext2D;
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+      node("second", 200, { file: "Bravo.md", canonical_id: "note-second" }),
+    ]));
+    hostMock.savedViewRun.mockResolvedValue({ edges: [edge] });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(((kind: string) => kind === "2d" ? context : null) as HTMLCanvasElement["getContext"]);
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector(".spatial-canvas-world")?.getAttribute("data-edge-renderer")).toBe("dom"));
+    expect(root.querySelector('[data-canvas-edge-predicate="declared relation"]')).not.toBeNull();
+  });
+
+  it("lets keyboard users pan from the minimap without smooth scrolling", async () => {
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+      node("second", 900, { file: "Bravo.md", canonical_id: "note-second" }),
+    ]));
+    mount();
+    await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="first"]')).not.toBeNull());
+
+    const viewport = root.querySelector<HTMLElement>(".spatial-canvas-viewport")!;
+    const minimap = root.querySelector<HTMLButtonElement>(".spatial-canvas-minimap")!;
+    const event = new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true });
+    minimap.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(viewport.scrollLeft).toBeGreaterThan(0));
+  });
+
   it("uses canonical positions for display and viewport culling", async () => {
     hostMock.savedViewRead.mockResolvedValue(documentWith([
       node("anchor", 0, { type: "text", text: "Anchor" }),
