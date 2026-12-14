@@ -3336,11 +3336,7 @@ impl Catalog {
                 )));
             }
             if !restore.retire {
-                properties.push(serde_json::json!({
-                    "key":restore.key,
-                    "value":restore.value,
-                    "parents":expected
-                }));
+                properties.push(property_set_entry(&restore.key, &restore.value, &expected));
             } else if current.present {
                 removals.push(property_set_entry(
                     &restore.key,
@@ -4168,6 +4164,165 @@ mod tests {
         assert_eq!(remove_property["remove"], true);
         assert_eq!(remove_property["parents"], serde_json::json!(unset.heads));
         assert!(remove_property.get("value").is_none());
+    }
+
+    #[test]
+    fn restoring_an_unset_app_property_keeps_the_unset_action() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = open(&dir);
+        let unset = catalog
+            .set_app_property(
+                "note-a",
+                "field_status",
+                serde_json::json!({"unset":true}),
+                &[],
+            )
+            .unwrap();
+        let written = catalog
+            .set_app_property("note-a", "field_status", Value::from("ready"), &unset.heads)
+            .unwrap();
+
+        let restored = catalog
+            .restore_app_properties(
+                "note-a",
+                &[AppPropertyRestore {
+                    key: "field_status".into(),
+                    value: serde_json::json!({"unset":true}),
+                    retire: false,
+                    expected_heads: written.heads,
+                }],
+            )
+            .unwrap();
+        assert_eq!(restored[0].value, Some(serde_json::json!({"unset":true})));
+        let event = catalog.events().pop().unwrap();
+        assert_eq!(event.kind, "property.set");
+        let property = &event.payload["properties"][0];
+        assert_eq!(property["unset"], true);
+        assert!(property.get("value").is_none());
+        assert!(property.get("remove").is_none());
+
+        let first_write = catalog
+            .set_app_property(
+                "note-b",
+                "field_status",
+                serde_json::json!({"unset":true}),
+                &[],
+            )
+            .unwrap();
+        let undone = catalog
+            .restore_app_properties(
+                "note-b",
+                &[AppPropertyRestore {
+                    key: "field_status".into(),
+                    value: Value::Null,
+                    retire: true,
+                    expected_heads: first_write.heads,
+                }],
+            )
+            .unwrap();
+        assert!(!undone[0].present);
+        let event = catalog.events().pop().unwrap();
+        let property = &event.payload["properties"][0];
+        assert_eq!(property["remove"], true);
+        assert!(property.get("unset").is_none());
+        assert!(property.get("value").is_none());
+    }
+
+    #[test]
+    fn app_property_unicode_round_trips_and_empty_batches_write_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = open(&dir);
+        assert!(catalog.set_app_properties("note-a", &[]).is_err());
+        assert!(catalog.restore_app_properties("note-a", &[]).is_err());
+        assert!(catalog.events().is_empty());
+
+        let state = catalog
+            .set_app_property("note-a", "field_title", Value::from("café 🛰️"), &[])
+            .unwrap();
+        assert_eq!(state.value, Some(Value::from("café 🛰️")));
+        drop(catalog);
+
+        let reopened = open(&dir);
+        assert_eq!(
+            reopened.app_property("note-a", "field_title").value,
+            Some(Value::from("café 🛰️"))
+        );
+    }
+
+    #[test]
+    fn racing_unset_and_remove_preserve_the_successful_revision_heads() {
+        let vault = tempfile::tempdir().unwrap();
+        let local_a = tempfile::tempdir().unwrap();
+        let local_b = tempfile::tempdir().unwrap();
+        let a = std::sync::Arc::new(
+            Catalog::open(vault.path(), &local_a.path().join("device.json")).unwrap(),
+        );
+        let b = std::sync::Arc::new(
+            Catalog::open(vault.path(), &local_b.path().join("device.json")).unwrap(),
+        );
+        let first = a
+            .set_app_property("note-a", "field_status", Value::from("root"), &[])
+            .unwrap();
+        b.refresh().unwrap();
+        let start = std::sync::Arc::new(std::sync::Barrier::new(3));
+
+        let unset_thread = {
+            let a = a.clone();
+            let start = start.clone();
+            let heads = first.heads.clone();
+            std::thread::spawn(move || {
+                start.wait();
+                a.set_app_property(
+                    "note-a",
+                    "field_status",
+                    serde_json::json!({"unset":true}),
+                    &heads,
+                )
+            })
+        };
+        let remove_thread = {
+            let b = b.clone();
+            let start = start.clone();
+            let heads = first.heads.clone();
+            std::thread::spawn(move || {
+                start.wait();
+                b.set_app_property(
+                    "note-a",
+                    "field_status",
+                    serde_json::json!({"remove":true}),
+                    &heads,
+                )
+            })
+        };
+        start.wait();
+        let unset = unset_thread.join().unwrap();
+        let remove = remove_thread.join().unwrap();
+        for result in [&unset, &remove] {
+            if let Err(error) = result {
+                assert!(
+                    error.to_string().contains("revision conflict"),
+                    "unexpected racing write error: {error}"
+                );
+            }
+        }
+        let successes = usize::from(unset.is_ok()) + usize::from(remove.is_ok());
+        assert!(successes >= 1);
+
+        let local_reader = tempfile::tempdir().unwrap();
+        let reader = Catalog::open(vault.path(), &local_reader.path().join("device.json")).unwrap();
+        let current = reader.app_property("note-a", "field_status");
+        assert_eq!(current.heads.len(), successes);
+        assert_eq!(current.conflicted, successes == 2);
+        if successes == 1 {
+            assert_eq!(
+                current.value,
+                if unset.is_ok() {
+                    Some(serde_json::json!({"unset":true}))
+                } else {
+                    None
+                }
+            );
+        }
     }
 
     #[test]

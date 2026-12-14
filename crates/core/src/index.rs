@@ -13813,6 +13813,7 @@ mod tests {
     fn catalog_unset_stops_inheritance_and_remove_resumes_it_in_views_and_cache() {
         let vault_dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(vault_dir.path().join(".notes-app/schemas")).unwrap();
+        fs::create_dir_all(vault_dir.path().join(".notes-app/views")).unwrap();
         fs::write(
             vault_dir.path().join("A.md"),
             "## Heading\nbody paragraph\n",
@@ -13822,7 +13823,12 @@ mod tests {
             vault_dir
                 .path()
                 .join(".notes-app/schemas/fixture.schema.json"),
-            r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{"field_value":{"type":"string","x-notes":{"storage":"app"}}}}"#,
+            r#"{"$id":"fixture","x-notes":{"match":[{"folder":"**"}]},"properties":{"field_value":{"type":"string","x-notes":{"storage":"app"}},"field_has_root":{"type":"boolean","x-notes":{"formula":"any(structural_children where property(\"field_value\") == \"root\")"}}}}"#,
+        )
+        .unwrap();
+        fs::write(
+            vault_dir.path().join(".notes-app/views/inherited.json"),
+            r#"{"id":"inherited","name":"Inherited","kind":"list","source":{"where":"property(\"field_has_root\") == true"}}"#,
         )
         .unwrap();
 
@@ -13851,6 +13857,29 @@ mod tests {
             .set_app_property(&heading_id, "field_value", Value::from("child"), &[])
             .unwrap();
         index.sync_with_catalog(&vault, &catalog).unwrap();
+        let view_has_root_child = |index: &Index| {
+            index
+                .reader()
+                .unwrap()
+                .run_saved_view(
+                    &vault,
+                    &crate::views::SavedViewRequest {
+                        id: "inherited".into(),
+                        focused_note: None,
+                        cursor: None,
+                        page_size: 100,
+                        today: "2026-12-12".into(),
+                        view: None,
+                        overrides: None,
+                    },
+                )
+                .unwrap()
+                .page
+                .rows
+                .iter()
+                .any(|row| row.note == "A.md")
+        };
+        assert!(!view_has_root_child(&index));
         let unset = catalog
             .set_app_property(
                 &heading_id,
@@ -13860,6 +13889,7 @@ mod tests {
             )
             .unwrap();
         index.sync_with_catalog(&vault, &catalog).unwrap();
+        assert!(!view_has_root_child(&index), "the view fell through unset");
         let sql_value = |index: &Index, table: &str| {
             let sql = format!(
                 "SELECT COALESCE(value_json,value_text) FROM {table} WHERE target_id=?1 AND key='field_value'"
@@ -13916,6 +13946,10 @@ mod tests {
             .find(|property| property.key == "field_value")
             .unwrap();
         assert_eq!(resumed.value, Some(Value::from("root")));
+        assert!(
+            view_has_root_child(&index),
+            "the view did not see resumed inheritance"
+        );
     }
 
     #[test]
