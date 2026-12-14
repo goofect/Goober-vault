@@ -911,7 +911,7 @@ Every workstream lists the same fields in the same order: **In plain words**, **
 
   2. **Theme tokens** (`.notes-app/themes/<id>.tokens.json`, selected via `.notes-app/themes/bindings.json` or device-local override): overrides surface, ink, border, and accent tokens.
 
-  3. **Visual rules** (`.notes-app/rules/*.toml`, `W3`): per-item custom properties (`--rule-<token>`, one for each token a rule sets in W3, such as `--rule-accent` or `--rule-surface`) scoped to individual notes, rows, cards, or blocks.
+  3. **Visual rules** (`.notes-app/rules/*.toml`, `W3`): per-item custom properties (`--rule-<token>`, one for each token a rule sets in W3, such as `--rule-accent` or `--rule-surface`) scoped to individual notes, rows, cards, or blocks, plus the item's `data-style` tags (D155).
 
 * **Live Preview typography invariant (D23, D102).** Theme tokens may adjust font family, base size, and colors, but inline syntax markers (`**`, `#`, `[[`) and active-line vs inactive-line states never change line height, vertical padding, or glyph metrics. The `W2a` probe verifies zero line-height delta across cursor movement on macOS, Windows, and Linux (D107).
 
@@ -925,7 +925,7 @@ Every workstream lists the same fields in the same order: **In plain words**, **
 
 * **Depends on.** Stage 3 expressions (the `when` compiler reuses them) and W2a tokens.
 
-* **Not in scope.** Arbitrary CSS or script in a rule. A rule emits typed style descriptors mapped to `--rule-<token>` variables, and nothing else.
+* **Not in scope.** Arbitrary CSS or script in a rule. A rule emits typed style descriptors mapped to `--rule-<token>` variables, plus the `data-style` tags of `style_tag` (D155), and nothing else.
 
 * **Build order.**
 
@@ -934,7 +934,7 @@ Every workstream lists the same fields in the same order: **In plain words**, **
   3. CSS custom property emitter.
   4. Rule diagnostics.
 
-* **Done when.** Rules apply to views, file tree items, canvas nodes, and editor blocks; invalid rules emit file-line diagnostics and never crash rendering.
+* **Done when.** Rules apply to views, file tree items, canvas nodes, and editor blocks; invalid rules emit file-line diagnostics and never crash rendering; `style_tag` values reach `data-style` as D155 states.
 
 * **Spec (`.notes-app/rules/*.toml`).** Alongside `[[derive]]` (`6.2`), rule files declare `[[style]]` entries:
 
@@ -944,9 +944,9 @@ Every workstream lists the same fields in the same order: **In plain words**, **
 
   * `when`: Stage 3 boolean expression (`6`) evaluated against the target's effective properties and metrics.
 
-  * `set`: map of allowed visual tokens (`accent`, `surface`, `ink`, `border`, `badge_text`, `badge_icon`, `opacity`, `strikethrough`). Arbitrary raw CSS injection is not allowed.
+  * `set`: map of allowed visual tokens (`accent`, `surface`, `ink`, `border`, `badge_text`, `badge_icon`, `opacity`, `strikethrough`, `style_tag`). `style_tag` is a name or an array of names for the free-form CSS file to select (D155). Arbitrary raw CSS injection is not allowed.
 
-* **Evaluation and precedence.** Rules evaluate in declared order across sorted rule files; later matching rules override individual tokens set by earlier rules. Output is emitted as typed style descriptors mapped to CSS custom properties named `--rule-<token>`, with underscores written as hyphens (`--rule-accent`, `--rule-badge-text`).
+* **Evaluation and precedence.** Rules evaluate in declared order across sorted rule files; later matching rules override individual tokens set by earlier rules, except `style_tag`, which accumulates (D155). Output is emitted as typed style descriptors mapped to CSS custom properties named `--rule-<token>`, with underscores written as hyphens (`--rule-accent`, `--rule-badge-text`).
 
 ### W4 — Safe WASM extensions
 
@@ -1091,7 +1091,7 @@ The closed capability list, and what each one allows:
   4. Migration runner (`5.8`).
   5. `notes context` last (D127).
 
-* **Done when.** Every CLI subcommand produces identical validation, query, and patch results to the desktop app; `notes migrate` runs dry-run and journaled execution; exit codes match specification; `notes context` prints identical bytes on repeated runs.
+* **Done when.** Every CLI subcommand produces identical validation, query, and patch results to the desktop app; `notes migrate` runs dry-run and journaled execution; exit codes match specification; `notes context` prints identical bytes on repeated runs and is never cut inside a note header or a block.
 
 * **Subcommands.**
 
@@ -1251,7 +1251,7 @@ Every stage and workstream ships with automated tests grouped by invariant. Diff
 | **Block moves & extraction** | Stage 2 / W1 | `Make portable` derives deterministic 8-char base32 anchor (`5.6`); cross-note block move heals referrers and recovers cleanly from simulated crash at every journal step (`5.7`); `extract_to_note` preserves catalog `block_id`s and shifts heading levels (`5.9`, D80). |
 | **Formulas & oracle parity** | Stage 3 | Expression parser rejects raw SQL and enforces byte/AST/depth/10k-row limits (`6`); `cache_effective_properties`, `cache_block_ancestry` (oracle `scope_ancestry`), `cache_relation_closure`, `cache_promoted_edges`, and `note_fts` each equal their oracle, and `file_effective_properties` and `note_link_metrics` (including promoted edges in `in_degree`, D39) match their Appendix A views (D42, D104, D126) across randomized edit sequences; `nearest` skips seed defaults (D71) and detects equidistant conflicts (D60). |
 | **Editor & live mirrors** | Stage 4 | Spike gate (`7.1`) passes per platform (D107); two views of one note converge; nested cross-note block embed saves only target note (`7.2`, `7.3`); slice split rejected via WASM Comrak (D16); cycle placeholder stops recursive embed (`7.4`); `Cmd+Z` undoes mixed Markdown + catalog steps in order and skips stale catalog heads (`7.6`, D98). |
-| **Workbench, themes & rules** | W1, W2, W3 | Deleting all `.notes-app/layouts/*.json` and `keymap.json` leaves working fallback app (D25, D89, D124); recursive `row`/`column` split trees, kind-specific panel descriptors (D124), and `tree` defaults (`dir = "incoming"`, `depth = predicate.max_depth ?? 12`, D125) parse and synthesize deterministic IDs; keymap `when` specificity & user-override precedence (D120); Live Preview line heights invariant across themes and cursor movement (D23, D102); `--window-material` gives the stated material or `none` for each value, for a material the OS lacks, for an unknown value (with an info diagnostic), and with reduced transparency on (D154); `[[style]]` rules emit bounded CSS variables (`W3`). |
+| **Workbench, themes & rules** | W1, W2, W3 | Deleting all `.notes-app/layouts/*.json` and `keymap.json` leaves working fallback app (D25, D89, D124); recursive `row`/`column` split trees, kind-specific panel descriptors (D124), and `tree` defaults (`dir = "incoming"`, `depth = predicate.max_depth ?? 12`, D125) parse and synthesize deterministic IDs; keymap `when` specificity & user-override precedence (D120); Live Preview line heights invariant across themes and cursor movement (D23, D102); `--window-material` gives the stated material or `none` for each value, for a material the OS lacks, for an unknown value (with an info diagnostic), and with reduced transparency on (D154); `[[style]]` rules emit bounded CSS variables (`W3`); `style_tag` accumulates across matching rules, drops names that fail the pattern with a warning, keeps at most 8 tags, and emits `data-style` only when there is one (D155). |
 | **Reported gaps (D129–D146)** | Stages 1–4, W1 | A note deleted and recreated keeps its old app values with the orphan, and a rename onto a taken path changes nothing (D129); setting a block app value mints an ID, and no value follows identical text (D130); an incomplete block move can be finished or dismissed without deleting text (D131); no request carries formula text, and a view block is requested by the core's ordinal (D132, D146); an app-value write updates a live view in the same tick (D133); one row over its limit gives a `null` cell while the other rows render (D134); a note matching two schemas satisfies both `schema:` atoms (D135); `in_degree` equals the Appendix A view and ignores virtual rows (D136); a vault with a retirement rejects a checkpoint that does not list it unless only that checkpoint holds pruned values it may hold, and incomparable checkpoints never prune (D138, D139, D152); orphan reviews survive a restart and a dismissal holds until the candidates change (D140); a rename interrupted at each journal step ends with the same catalog whether it finishes in a session or at open (D141); a property added to a block that ends in `^id` leaves the anchor last (D142). |
 | **Reported gaps, round 2 (D147–D151)** | Stages 1–4, W5, W6 | Undo of a first app-value write appends `remove` and an inherited value still shows (D147); `notes patch` on a note with a draft exits `1` with `note_has_unsaved_draft`, and a lock file is never created (D148); a save during the initial index of 10,000 notes returns before indexing ends (D149); completing `[[` inside a field ranks by that field's keys, and an alias collision label lists the candidate's own keys (D150); a canvas card mounts an editor only on focus (D7); two `notes patch` processes on one note leave exactly one success and one exit `2`, with no lock file created (D151). |
 | **Reported gaps, round 3 (D153–D154)** | Stage 3, W2b | A schema `formula` field and a typed value for the same key give the typed value on the note itself and through `nearest` on a linked note, the formula is not evaluated, and an info diagnostic names the field; a `null` formula leaves the seed default; a rule and a formula that disagree give no effective value (D153). `--window-material` values `none`, `auto`, `vibrancy`, `mica`, and `acrylic` resolve per platform, and an unavailable or unknown value resolves to `none` (D154). |
@@ -1584,6 +1584,8 @@ Every stage and workstream ships with automated tests grouped by invariant. Diff
 * **D153.** A schema field that declares `formula` yields a derived value (source `formula`) in the same tier as a derivation rule (D29), and one precedence order holds wherever the key is read: the inspector, views, queries, and `nearest()` on a linked note. An authored or app value beats the formula, including a value inherited along the structural axis (D85). The formula beats a seed default (D34). The formula is not evaluated for a note that has such a value; the inspector marks it overridden and the response carries an info diagnostic naming the field. A formula that returns `null` yields no derived value. A rule and a formula that give the same key different non-null values conflict as two rules do (D29).
 
 * **D154.** A theme opts in to a native window material with one token, `--window-material`, in its `tokens` map. Allowed values: `none` (the default when the token is absent), `auto` (the platform's default: vibrancy on macOS, Mica on Windows, `none` on Linux), `vibrancy` (macOS), `mica` (Windows), and `acrylic` (Windows). The shell reads the token from the active theme, including a device-local binding override (D113), and it has no CSS effect. On a device the value resolves to `none` when the OS does not offer the named material, when OS reduced transparency is on, or when the value is not in this list; an unknown value also reports an info diagnostic on the theme file. Visual rules (`W3`) and extensions cannot set it. The chrome surface tokens (such as `--surface-sidebar`) stay the opaque fallback.
+
+* **D155.** A visual rule can set one more token, `style_tag`, so the free-form CSS file (and nothing else) can give an individual item its own design. The value is a name matching `^[a-z][a-z0-9-]{0,31}$`, or an array of such names. A tag needs no declaration: a rule creates it by using it. Unlike the other tokens, tags accumulate: every matching rule adds its tags, duplicates are dropped, and the order is the order the rules matched. An item carries at most 8 tags, and extras are ignored with a `warning` on the rule file. The renderer emits the result as `data-style="<tag> <tag>"` on the item's root element (note, row, card, node, file tree item, or block) and emits no attribute when there are none, so CSS selects it with `[data-style~="name"]`. A value that does not match the pattern is dropped with a `warning` on the rule file (file and line), and the rest of the rule still applies. A tag never carries CSS.
 
 ### 11.3 Open questions
 
@@ -2269,7 +2271,7 @@ A theme opts in to a native window material with one more entry, `"--window-mate
 | Expression grammar, `nearest()`, caches, predicates, link promotion | §6, §6.1, Appendix A | D3, D14, D20, D21, D39, D42, D55, D58, D60, D71, D74, D76, D104, D126 |
 | Derivation rules, saved views, `on_connect`, view blocks, disambiguation | §6.2–§6.4 | D29, D30, D36, D56, D57, D63, D64, D84, D85, D96, D97, D99, D100, D153 |
 | Stage 4 spike, sessions, live mirrors, Live Preview, cross-store undo | §7.1–§7.6 | D5, D6, D7, D16, D22, D23, D44, D98, D107, D110 |
-| Workbench layouts, themes, rules, WASM sandbox, CLI, canvas, collab | §8 (W1–W7), §9, Appendix B | D24, D31, D88–D91, D102, D108, D113, D116, D118, D120, D123, D124, D125, D127, D128, D154 |
+| Workbench layouts, themes, rules, WASM sandbox, CLI, canvas, collab | §8 (W1–W7), §9, Appendix B | D24, D31, D88–D91, D102, D108, D113, D116, D118, D120, D123, D124, D125, D127, D128, D154, D155 |
 | Companion guides, normative fixtures | §0, Appendix A, Appendix B | D101, D117 |
 | Review fixes: identity, moves, merges, requests, checkpoints, reviews, clearing, CLI, saves, completion | §4.3, §4.4, §5.1, §5.4, §5.7, §6, W1, W2, W3, W5, W6 | D129–D154 |
 
