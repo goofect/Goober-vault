@@ -14156,10 +14156,20 @@ mod tests {
         assert_eq!(second.value, Some(Value::from(4)));
 
         index.sync_with_catalog(&vault, &catalog).unwrap();
+        let current_target_id: String = index
+            .conn
+            .query_row(
+                "SELECT b.block_id FROM blocks b JOIN files f ON f.id=b.file_id
+                 WHERE f.path='A.md' AND b.line_start=9",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_ne!(current_target_id, target_id);
         let properties = index
             .reader()
             .unwrap()
-            .effective_properties(&target_id)
+            .effective_properties(&current_target_id)
             .unwrap();
         let merged_field = properties
             .iter()
@@ -14226,6 +14236,18 @@ mod tests {
             .set_app_property(&heading_id, "field_value", Value::from("child"), &[])
             .unwrap();
         index.sync_with_catalog(&vault, &catalog).unwrap();
+        let heading_id = index
+            .reader()
+            .unwrap()
+            .blocks("A.md")
+            .unwrap()
+            .blocks
+            .into_iter()
+            .find(|block| block.heading_path.as_deref() == Some("Heading"))
+            .unwrap()
+            .block
+            .block_id;
+        assert!(!heading_id.starts_with(crate::catalog::PROVISIONAL_PREFIX));
         let view_has_root_child = |index: &Index| {
             index
                 .reader()
@@ -15813,6 +15835,7 @@ mod tests {
             .block
             .block_id
             .clone();
+        let provisional_heading_id = heading_id.clone();
         catalog
             .set_app_property(
                 &heading_id,
@@ -15856,6 +15879,18 @@ mod tests {
         index
             .sync_with_catalog(&Vault::open(vault_dir.path()).unwrap(), &catalog)
             .unwrap();
+        let heading_id = index
+            .reader()
+            .unwrap()
+            .blocks("Alpha.md")
+            .unwrap()
+            .blocks
+            .into_iter()
+            .find(|block| block.heading_path.as_deref() == Some("Heading"))
+            .unwrap()
+            .block
+            .block_id;
+        assert_ne!(heading_id, provisional_heading_id);
 
         let file_id: i64 = index
             .conn

@@ -340,6 +340,7 @@ pub struct Catalog {
     state: Mutex<DeviceState>,
     events: Mutex<Vec<CatalogEvent>>,
     identities: Mutex<HashMap<String, String>>,
+    provisional_fingerprints: Mutex<HashMap<String, BlockFingerprint>>,
     ambiguous_identities: Mutex<BTreeSet<String>>,
     pending_identities: Mutex<Vec<Value>>,
     sync_state: Mutex<CatalogSyncState>,
@@ -2353,6 +2354,7 @@ impl Catalog {
             state: Mutex::new(state),
             events: Mutex::new(read.events),
             identities: Mutex::new(identities),
+            provisional_fingerprints: Mutex::new(HashMap::new()),
             ambiguous_identities: Mutex::new(ambiguous_identities),
             pending_identities: Mutex::new(Vec::new()),
             sync_state: Mutex::new(read.sync_state),
@@ -3464,16 +3466,41 @@ impl Catalog {
         }
     }
 
+    fn remember_provisionals(
+        remembered: &mut HashMap<String, BlockFingerprint>,
+        fingerprints: &[BlockFingerprint],
+        ids: &[String],
+    ) {
+        for (fingerprint, id) in fingerprints.iter().zip(ids) {
+            if id.starts_with(PROVISIONAL_PREFIX) {
+                remembered
+                    .entry(id.clone())
+                    .or_insert_with(|| fingerprint.clone());
+            }
+        }
+    }
+
+    fn forget_provisional(&self, fingerprint: &BlockFingerprint) {
+        self.provisional_fingerprints
+            .lock()
+            .unwrap()
+            .retain(|_, remembered| remembered != fingerprint);
+    }
+
     /// Minted IDs where they exist, provisional ones elsewhere. Writes nothing.
     pub fn identities_or_provisional(
         &self,
         fingerprints: &[BlockFingerprint],
     ) -> Result<Vec<String>> {
         let identities = self.identities.lock().unwrap();
-        fingerprints
+        let ids = fingerprints
             .iter()
             .map(|fingerprint| Self::provisional_or_catalog_id(fingerprint, &identities))
-            .collect()
+            .collect::<Result<Vec<_>>>()?;
+        drop(identities);
+        let mut remembered = self.provisional_fingerprints.lock().unwrap();
+        Self::remember_provisionals(&mut remembered, fingerprints, &ids);
+        Ok(ids)
     }
 
     /// The chunked index form avoids cloning every fingerprint into a second flat vector.
@@ -3482,7 +3509,7 @@ impl Catalog {
         groups: &[Option<Vec<BlockFingerprint>>],
     ) -> Result<Vec<Option<Vec<String>>>> {
         let identities = self.identities.lock().unwrap();
-        groups
+        let ids = groups
             .iter()
             .map(|group| {
                 group
@@ -3497,7 +3524,15 @@ impl Catalog {
                     })
                     .transpose()
             })
-            .collect()
+            .collect::<Result<Vec<_>>>()?;
+        drop(identities);
+        let mut remembered = self.provisional_fingerprints.lock().unwrap();
+        for (fingerprints, ids) in groups.iter().zip(&ids) {
+            if let (Some(fingerprints), Some(ids)) = (fingerprints, ids) {
+                Self::remember_provisionals(&mut remembered, fingerprints, ids);
+            }
+        }
+        Ok(ids)
     }
 
     pub fn mint_identity(&self, fingerprint: &BlockFingerprint) -> Result<String> {
@@ -3609,7 +3644,7 @@ impl Catalog {
         }
         let _operation = self.operation.lock()?;
         self.refresh_locked()?;
-        let transitions = transitions
+        let transition_values = transitions
             .iter()
             .map(|(id, from, to)| {
                 let from: Value = serde_json::from_str(&from.key()?)
@@ -3622,8 +3657,11 @@ impl Catalog {
         self.append(
             "identity.transition",
             "blocks",
-            serde_json::json!({"transitions":transitions}),
+            serde_json::json!({"transitions":transition_values}),
         )?;
+        for (_, from, _) in transitions {
+            self.forget_provisional(from);
+        }
         let events = self.events.lock().unwrap().clone();
         *self.identities.lock().unwrap() = identity_map_from_events(&events);
         *self.ambiguous_identities.lock().unwrap() = ambiguous_identity_keys(&events);
@@ -3757,6 +3795,7 @@ impl Catalog {
                 "transitions":[{"block_id":identity,"from":from_value,"to":to_value}]
             }),
         )?;
+        self.forget_provisional(from);
         let events = self.events.lock().unwrap().clone();
         *self.identities.lock().unwrap() = identity_map_from_events(&events);
         *self.ambiguous_identities.lock().unwrap() = ambiguous_identity_keys(&events);
@@ -3768,8 +3807,52 @@ impl Catalog {
         property_heads_from_events(&events, entity, key)
     }
 
+    fn app_property_entity_locked(&self, entity: &str, mint_missing: bool) -> Result<String> {
+        if !entity.starts_with(PROVISIONAL_PREFIX) {
+            return Ok(entity.to_string());
+        }
+        let fingerprint = self
+            .provisional_fingerprints
+            .lock()
+            .unwrap()
+            .get(entity)
+            .cloned();
+        let Some(fingerprint) = fingerprint else {
+            return if mint_missing {
+                Err(Error::Catalog(
+                    "block app-property write requires a current block identity".into(),
+                ))
+            } else {
+                Ok(entity.to_string())
+            };
+        };
+        let key = fingerprint.key()?;
+        if self.ambiguous_identities.lock().unwrap().contains(&key) {
+            return if mint_missing {
+                Err(Error::Catalog(format!(
+                    "block fingerprint has conflicting identities: {key}"
+                )))
+            } else {
+                Ok(entity.to_string())
+            };
+        }
+        let id = { self.identities.lock().unwrap().get(&key).cloned() };
+        if let Some(id) = id {
+            return Ok(id);
+        }
+        if !mint_missing {
+            return Ok(entity.to_string());
+        }
+        let ids = self.reserve_identities(std::slice::from_ref(&fingerprint))?;
+        self.flush_identity_mints_locked()?;
+        Ok(ids[0].clone())
+    }
+
     pub fn app_property(&self, entity: &str, key: &str) -> AppPropertyState {
-        let mut heads = self.property_heads(entity, key);
+        let entity = self
+            .app_property_entity_locked(entity, false)
+            .unwrap_or_else(|_| entity.to_string());
+        let mut heads = self.property_heads(&entity, key);
         heads.sort_by(|a, b| {
             a.lamport
                 .cmp(&b.lamport)
@@ -3852,6 +3935,7 @@ impl Catalog {
         }
         let _operation = self.operation.lock()?;
         self.refresh_locked()?;
+        let entity = self.app_property_entity_locked(entity, true)?;
         let mut seen = BTreeSet::new();
         let mut properties = Vec::with_capacity(writes.len());
         for write in writes {
@@ -3861,7 +3945,7 @@ impl Catalog {
                     write.key
                 )));
             }
-            let current = self.app_property(entity, &write.key);
+            let current = self.app_property(&entity, &write.key);
             let mut expected = write.expected_heads.clone();
             let mut actual = current.heads;
             expected.sort();
@@ -3876,12 +3960,12 @@ impl Catalog {
         }
         self.append(
             "property.set",
-            entity,
+            &entity,
             serde_json::json!({"properties":properties}),
         )?;
         Ok(writes
             .iter()
-            .map(|write| self.app_property(entity, &write.key))
+            .map(|write| self.app_property(&entity, &write.key))
             .collect())
     }
 
@@ -3894,7 +3978,8 @@ impl Catalog {
     ) -> Result<AppPropertyState> {
         let _operation = self.operation.lock()?;
         self.refresh_locked()?;
-        let current = self.app_property(entity, key);
+        let entity = self.app_property_entity_locked(entity, true)?;
+        let current = self.app_property(&entity, key);
         let mut expected = competing_heads.to_vec();
         let mut actual = current.heads.clone();
         expected.sort();
@@ -3912,8 +3997,8 @@ impl Catalog {
         if let Some(value) = value {
             payload["value"] = value;
         }
-        self.append("property.resolve", entity, payload)?;
-        Ok(self.app_property(entity, key))
+        self.append("property.resolve", &entity, payload)?;
+        Ok(self.app_property(&entity, key))
     }
 
     pub fn retire_app_property(
@@ -3924,7 +4009,8 @@ impl Catalog {
     ) -> Result<AppPropertyState> {
         let _operation = self.operation.lock()?;
         self.refresh_locked()?;
-        let current = self.app_property(entity, key);
+        let entity = self.app_property_entity_locked(entity, true)?;
+        let current = self.app_property(&entity, key);
         let mut expected = expected_heads.to_vec();
         let mut actual = current.heads.clone();
         expected.sort();
@@ -3934,7 +4020,7 @@ impl Catalog {
         }
         self.append(
             "property.set",
-            entity,
+            &entity,
             serde_json::json!({
                 "properties":[property_set_entry(
                     key,
@@ -3943,7 +4029,7 @@ impl Catalog {
                 )]
             }),
         )?;
-        Ok(self.app_property(entity, key))
+        Ok(self.app_property(&entity, key))
     }
 
     /// Undo or redo of app-only values (D22). Every key's heads are checked before
@@ -3960,6 +4046,7 @@ impl Catalog {
         }
         let _operation = self.operation.lock()?;
         self.refresh_locked()?;
+        let entity = self.app_property_entity_locked(entity, true)?;
         let mut seen = BTreeSet::new();
         let mut properties = Vec::new();
         let mut removals = Vec::new();
@@ -3970,7 +4057,7 @@ impl Catalog {
                     restore.key
                 )));
             }
-            let current = self.app_property(entity, &restore.key);
+            let current = self.app_property(&entity, &restore.key);
             let mut expected = restore.expected_heads.clone();
             let mut actual = current.heads.clone();
             expected.sort();
@@ -3995,13 +4082,13 @@ impl Catalog {
         if !properties.is_empty() {
             self.append(
                 "property.set",
-                entity,
+                &entity,
                 serde_json::json!({"properties":properties}),
             )?;
         }
         Ok(restores
             .iter()
-            .map(|restore| self.app_property(entity, &restore.key))
+            .map(|restore| self.app_property(&entity, &restore.key))
             .collect())
     }
 
@@ -4918,6 +5005,98 @@ mod tests {
         assert!(remove_property.get("value").is_none());
 
         assert!(value_property.get("value_type").is_some());
+    }
+
+    #[test]
+    fn block_app_property_mints_identity_and_stays_with_it_after_reinsert() {
+        let vault = tempfile::tempdir().unwrap();
+        let local = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(vault.path(), &local.path().join("device.json")).unwrap();
+        let old_source = "# Group A\n\nAlpha.\n";
+        fs::write(vault.path().join("item.md"), old_source).unwrap();
+        let old_analysis = crate::markdown::analyze(old_source);
+        let old_fingerprint =
+            crate::metadata::block_fingerprints("item.md", old_source, &old_analysis)[1].clone();
+        let provisional = catalog
+            .identities_or_provisional(std::slice::from_ref(&old_fingerprint))
+            .unwrap()[0]
+            .clone();
+        let unresolved = format!("{PROVISIONAL_PREFIX}unresolved");
+        assert!(
+            catalog
+                .set_app_property(&unresolved, "status", Value::from("ready"), &[])
+                .is_err()
+        );
+
+        catalog
+            .set_app_property(&provisional, "status", Value::from("ready"), &[])
+            .unwrap();
+
+        let block_id = catalog.identity_for(&old_fingerprint).unwrap().unwrap();
+        assert!(!block_id.starts_with(PROVISIONAL_PREFIX));
+        let events = catalog.events();
+        let mint = events
+            .iter()
+            .find(|event| event.kind == "identity.mint")
+            .unwrap();
+        let write = events
+            .iter()
+            .find(|event| event.kind == "property.set")
+            .unwrap();
+        assert!(mint.sequence < write.sequence);
+        assert_eq!(write.entity, block_id);
+        assert_eq!(
+            catalog.app_property(&provisional, "status").value,
+            Some(Value::from("ready"))
+        );
+        assert_eq!(
+            catalog.app_property(&block_id, "status").value,
+            Some(Value::from("ready"))
+        );
+
+        fs::write(vault.path().join("item.md"), "# Group A\n\n").unwrap();
+        fs::write(vault.path().join("item.md"), "# Group B\n\nAlpha.\n").unwrap();
+        let later_source = fs::read_to_string(vault.path().join("item.md")).unwrap();
+        let later_analysis = crate::markdown::analyze(&later_source);
+        let later_fingerprint =
+            crate::metadata::block_fingerprints("item.md", &later_source, &later_analysis)[1]
+                .clone();
+        let later_id = catalog
+            .identities_or_provisional(std::slice::from_ref(&later_fingerprint))
+            .unwrap()[0]
+            .clone();
+        assert_ne!(later_id, block_id);
+        assert_eq!(catalog.app_property(&later_id, "status").value, None);
+    }
+
+    #[test]
+    #[ignore = "Question for D130: how is a deleted fingerprint durably retired before exact text is pasted back?"]
+    fn deleted_block_reinserted_at_same_fingerprint_needs_new_identity() {
+        let vault = tempfile::tempdir().unwrap();
+        let local = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(vault.path(), &local.path().join("device.json")).unwrap();
+        let source = "# Group A\n\nAlpha.\n";
+        fs::write(vault.path().join("item.md"), source).unwrap();
+        let analysis = crate::markdown::analyze(source);
+        let fingerprint =
+            crate::metadata::block_fingerprints("item.md", source, &analysis)[1].clone();
+        let provisional = catalog
+            .identities_or_provisional(std::slice::from_ref(&fingerprint))
+            .unwrap()[0]
+            .clone();
+        catalog
+            .set_app_property(&provisional, "status", Value::from("ready"), &[])
+            .unwrap();
+        let old_id = catalog.identity_for(&fingerprint).unwrap().unwrap();
+
+        fs::write(vault.path().join("item.md"), "# Group A\n\n").unwrap();
+        fs::write(vault.path().join("item.md"), source).unwrap();
+        let later_id = catalog
+            .identities_or_provisional(std::slice::from_ref(&fingerprint))
+            .unwrap()[0]
+            .clone();
+        assert_ne!(later_id, old_id);
+        assert_eq!(catalog.app_property(&later_id, "status").value, None);
     }
 
     #[test]
