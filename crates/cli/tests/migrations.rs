@@ -1,9 +1,10 @@
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use notes_core::catalog::Catalog;
 use rusqlite::Connection;
@@ -63,6 +64,35 @@ fn json(output: &Output) -> serde_json::Value {
         "JSON was not compact and stable"
     );
     value
+}
+
+fn find_migration_journal(data_dir: &Path, migration_id: &str) -> Option<PathBuf> {
+    let stores = fs::read_dir(data_dir.join("vaults")).ok()?;
+    for store in stores.flatten() {
+        let path = store
+            .path()
+            .join("migration-journals")
+            .join(format!("{migration_id}.json"));
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    None
+}
+
+fn wait_for_migration_journal(child: &mut Child, data_dir: &Path, migration_id: &str) -> PathBuf {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline {
+        if let Some(path) = find_migration_journal(data_dir, migration_id) {
+            return path;
+        }
+        if let Some(status) = child.try_wait().unwrap() {
+            panic!("migration exited before writing its journal: {status}");
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    let _ = child.kill();
+    panic!("migration did not write its journal before the deadline");
 }
 
 #[test]
@@ -756,6 +786,7 @@ fn mixed_line_ending_schema_is_skipped_and_blocks_dependent_note_writes() {
 #[test]
 fn migration_rejects_empty_fields_and_unknown_storage_placements() {
     for (id, step) in [
+        ("empty-steps", ""),
         (
             "empty-field",
             r#"{"change_storage":{"field":" ","from":"markdown","to":"app"}}"#,
@@ -793,4 +824,281 @@ fn migration_rejects_empty_fields_and_unknown_storage_placements() {
             "invalid plan created device-local state"
         );
     }
+}
+
+#[test]
+fn note_migration_preserves_bom_crlf_and_unicode() {
+    let temp = TestDirectory::new();
+    let vault = temp.path().join("vault");
+    let app_data = temp.path().join("app-data");
+    let source = concat!(
+        "\u{feff}---\r\n",
+        "café: déjà\r\n",
+        "owner: Zoë 😀\r\n",
+        "---\r\n",
+        "A neutral entry with 日本語.\r\n"
+    );
+    let expected = concat!(
+        "\u{feff}---\r\n",
+        "café: déjà\r\n",
+        "group: Zoë 😀\r\n",
+        "---\r\n",
+        "A neutral entry with 日本語.\r\n"
+    );
+    fs::create_dir_all(vault.join(".notes-app/migrations")).unwrap();
+    fs::write(vault.join("entry.md"), source.as_bytes()).unwrap();
+    fs::write(
+        vault.join(".notes-app/migrations/rename-owner.json"),
+        br#"{"id":"rename-owner","steps":[{"rename_field":{"from":"owner","to":"group"}}]}"#,
+    )
+    .unwrap();
+
+    let applied = invoke(&[
+        arg("migrate"),
+        vault.as_os_str().to_owned(),
+        arg("rename-owner"),
+        arg("--data-dir"),
+        app_data.as_os_str().to_owned(),
+        arg("--apply"),
+    ]);
+    assert_eq!(
+        applied.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&applied.stdout),
+        String::from_utf8_lossy(&applied.stderr)
+    );
+    assert_eq!(json(&applied)["status"], "applied");
+    assert_eq!(
+        fs::read(vault.join("entry.md")).unwrap(),
+        expected.as_bytes()
+    );
+}
+
+#[test]
+fn apply_reports_stale_missing_and_unavailable_files_without_replacing_them() {
+    let temp = TestDirectory::new();
+    let vault = temp.path().join("vault");
+    let app_data = temp.path().join("app-data");
+    let external = temp.path().join("external.md");
+    fs::create_dir_all(vault.join(".notes-app/migrations")).unwrap();
+    for index in 0..400 {
+        fs::write(
+            vault.join(format!("note-{index:04}.md")),
+            "---\nowner: Alpha\n---\nA neutral entry.\n",
+        )
+        .unwrap();
+    }
+    fs::write(
+        vault.join("z-stale.md"),
+        "---\nowner: Alpha\n---\nA neutral entry.\n",
+    )
+    .unwrap();
+    fs::write(
+        vault.join("zz-missing.md"),
+        "---\nowner: Alpha\n---\nA neutral entry.\n",
+    )
+    .unwrap();
+    fs::write(
+        vault.join("zzz-unavailable.md"),
+        "---\nowner: Alpha\n---\nA neutral entry.\n",
+    )
+    .unwrap();
+    fs::write(&external, "external file must remain unchanged\n").unwrap();
+    fs::write(
+        vault.join(".notes-app/migrations/rename-owner.json"),
+        br#"{"id":"rename-owner","steps":[{"rename_field":{"from":"owner","to":"group"}}]}"#,
+    )
+    .unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_notes"))
+        .args([
+            arg("migrate"),
+            vault.as_os_str().to_owned(),
+            arg("rename-owner"),
+            arg("--data-dir"),
+            app_data.as_os_str().to_owned(),
+            arg("--apply"),
+            arg("--json"),
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let _journal = wait_for_migration_journal(&mut child, &app_data, "rename-owner");
+    let external_edit = "---\nowner: Alpha\n---\nExternal edit\n";
+    fs::write(vault.join("z-stale.md"), external_edit).unwrap();
+    fs::remove_file(vault.join("zz-missing.md")).unwrap();
+    #[cfg(unix)]
+    {
+        fs::remove_file(vault.join("zzz-unavailable.md")).unwrap();
+        std::os::unix::fs::symlink(&external, vault.join("zzz-unavailable.md")).unwrap();
+    }
+
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = json(&output);
+    assert_eq!(report["status"], "partial");
+    let skipped = report["skipped"].as_array().unwrap();
+    assert!(
+        skipped
+            .iter()
+            .any(|item| { item["path"] == "z-stale.md" && item["reason"] == "revision_conflict" })
+    );
+    assert!(skipped.iter().any(|item| {
+        item["path"] == "zz-missing.md"
+            && item["reason"]
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("unavailable:")
+    }));
+    #[cfg(unix)]
+    assert!(skipped.iter().any(|item| {
+        item["path"] == "zzz-unavailable.md"
+            && item["reason"]
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("unavailable:")
+    }));
+    assert_eq!(
+        fs::read(vault.join("z-stale.md")).unwrap(),
+        external_edit.as_bytes()
+    );
+    assert!(!vault.join("zz-missing.md").exists());
+    assert_eq!(
+        fs::read(external).unwrap(),
+        b"external file must remain unchanged\n"
+    );
+}
+
+#[test]
+fn oversized_migration_spec_is_rejected_without_writing_notes_or_local_state() {
+    let temp = TestDirectory::new();
+    let vault = temp.path().join("vault");
+    let app_data = temp.path().join("app-data");
+    let note = b"---\nowner: Alpha\n---\nA neutral entry.\n";
+    fs::create_dir_all(vault.join(".notes-app/migrations")).unwrap();
+    fs::write(vault.join("entry.md"), note).unwrap();
+    let padding = "x".repeat(1024 * 1024);
+    let spec = format!(
+        r#"{{"id":"large-spec","description":"{padding}","steps":[{{"rename_field":{{"from":"owner","to":"group"}}}}]}}"#
+    );
+    assert!(spec.len() > 1024 * 1024);
+    fs::write(vault.join(".notes-app/migrations/large-spec.json"), spec).unwrap();
+
+    let output = invoke(&[
+        arg("migrate"),
+        vault.as_os_str().to_owned(),
+        arg("large-spec"),
+        arg("--data-dir"),
+        app_data.as_os_str().to_owned(),
+    ]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(fs::read(vault.join("entry.md")).unwrap(), note);
+    assert!(!app_data.exists());
+}
+
+#[test]
+fn malformed_declared_schema_is_rejected_before_any_migration_writes() {
+    let temp = TestDirectory::new();
+    let vault = temp.path().join("vault");
+    let app_data = temp.path().join("app-data");
+    let note = b"---\nowner: Alpha\n---\nA neutral entry.\n";
+    fs::create_dir_all(vault.join(".notes-app/migrations")).unwrap();
+    fs::create_dir_all(vault.join(".notes-app/schemas")).unwrap();
+    fs::write(vault.join("entry.md"), note).unwrap();
+    fs::write(
+        vault.join(".notes-app/schemas/entry.schema.json"),
+        br#"{"$id":"entry","properties": "#,
+    )
+    .unwrap();
+    fs::write(
+        vault.join(".notes-app/migrations/rename-owner.json"),
+        br#"{"id":"rename-owner","steps":[{"rename_field":{"from":"owner","to":"group"}}]}"#,
+    )
+    .unwrap();
+
+    let output = invoke(&[
+        arg("migrate"),
+        vault.as_os_str().to_owned(),
+        arg("rename-owner"),
+        arg("--data-dir"),
+        app_data.as_os_str().to_owned(),
+    ]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(fs::read(vault.join("entry.md")).unwrap(), note);
+    assert!(!app_data.exists());
+}
+
+#[test]
+fn empty_vault_migration_is_a_deterministic_noop_and_can_be_recorded() {
+    let temp = TestDirectory::new();
+    let vault = temp.path().join("vault");
+    let app_data = temp.path().join("app-data");
+    fs::create_dir_all(vault.join(".notes-app/migrations")).unwrap();
+    fs::write(
+        vault.join(".notes-app/migrations/rename-owner.json"),
+        br#"{"id":"rename-owner","steps":[{"rename_field":{"from":"owner","to":"group"}}]}"#,
+    )
+    .unwrap();
+    let args = [
+        arg("migrate"),
+        vault.as_os_str().to_owned(),
+        arg("rename-owner"),
+        arg("--data-dir"),
+        app_data.as_os_str().to_owned(),
+    ];
+
+    let first = invoke(&args);
+    let second = invoke(&args);
+    assert_eq!(first.status.code(), Some(0));
+    assert_eq!(second.status.code(), Some(0));
+    assert_eq!(first.stdout, second.stdout);
+    let plan = json(&first);
+    assert_eq!(plan["status"], "planned");
+    assert!(plan["files"].as_array().unwrap().is_empty());
+    assert!(plan["skipped"].as_array().unwrap().is_empty());
+    assert!(!app_data.exists());
+
+    let apply = Command::new(env!("CARGO_BIN_EXE_notes"))
+        .args(&args)
+        .arg("--apply")
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(
+        apply.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&apply.stdout),
+        String::from_utf8_lossy(&apply.stderr)
+    );
+    assert_eq!(json(&apply)["status"], "applied");
+    let catalog = Catalog::open_read_only(&vault).unwrap();
+    assert_eq!(
+        catalog
+            .events()
+            .iter()
+            .filter(|event| event.kind == "migration.apply")
+            .count(),
+        1
+    );
 }
