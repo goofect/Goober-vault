@@ -105,26 +105,57 @@ describe("layout JSON editor", () => {
 
   it("shows a nested layout outline with keyboard-reachable selected entries", () => {
     openEditor();
-    const rootButton = [...root.querySelectorAll<HTMLButtonElement>(".layout-editor-tree-item")]
-      .find((button) => button.textContent === "Root")!;
-    const panelButton = [...root.querySelectorAll<HTMLButtonElement>(".layout-editor-tree-item")]
-      .find((button) => button.textContent === "Alpha (list)")!;
+    expect(root.querySelector("[role='tree']")).not.toBeNull();
+    const rootItem = [...root.querySelectorAll<HTMLLIElement>("[role='treeitem']")]
+      .find((item) => item.getAttribute("aria-label") === "Root")!;
+    const panelItem = [...root.querySelectorAll<HTMLLIElement>("[role='treeitem']")]
+      .find((item) => item.getAttribute("aria-label") === "Alpha (list)")!;
     expect(root.querySelector("nav[aria-label='Layout structure']")).not.toBeNull();
-    expect(rootButton.tabIndex).toBe(0);
-    expect(rootButton.getAttribute("aria-current")).toBe("true");
-    panelButton.focus();
-    panelButton.click();
-    expect(panelButton.getAttribute("aria-current")).toBe("true");
-    expect(rootButton.hasAttribute("aria-current")).toBe(false);
+    expect(rootItem.tabIndex).toBe(0);
+    expect(rootItem.getAttribute("role")).toBe("treeitem");
+    expect(rootItem.getAttribute("aria-selected")).toBe("true");
+    panelItem.focus();
+    panelItem.click();
+    expect(panelItem.getAttribute("aria-selected")).toBe("true");
+    expect(rootItem.getAttribute("aria-selected")).toBe("false");
+  });
+
+  it("moves tree selection with arrow keys", () => {
+    openEditor();
+    const rootItem = [...root.querySelectorAll<HTMLLIElement>("[role='treeitem']")]
+      .find((item) => item.getAttribute("aria-label") === "Root")!;
+    const splitItem = [...root.querySelectorAll<HTMLLIElement>("[role='treeitem']")]
+      .find((item) => item.getAttribute("aria-label") === "Split (row)")!;
+
+    rootItem.focus();
+    rootItem.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(document.activeElement).toBe(splitItem);
+    expect(splitItem.getAttribute("aria-selected")).toBe("true");
+    splitItem.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    expect((document.activeElement as HTMLLIElement).getAttribute("aria-label")).toBe("Tab group");
+  });
+
+  it("adds a structural node with a pointer and leaves the draft unsaved", () => {
+    openEditor();
+    const splitItem = [...root.querySelectorAll<HTMLLIElement>("[role='treeitem']")]
+      .find((item) => item.getAttribute("aria-label") === "Split (row)")!;
+    splitItem.click();
+    root.querySelector<HTMLButtonElement>("button[aria-label='Add column split']")!.click();
+
+    const draft = JSON.parse(root.querySelector<HTMLTextAreaElement>("textarea")!.value);
+    expect(draft.root.children).toHaveLength(2);
+    expect(draft.root.children[1]).toEqual({ type: "column", children: [{ tabs: [] }] });
+    expect(root.querySelector('[role="status"]')?.textContent).toContain("Save to keep this change");
+    expect(hostMock.layoutSaveText).not.toHaveBeenCalled();
   });
 
   it("removes the selected panel from the draft and leaves saving explicit", () => {
     openEditor();
-    const panelButton = [...root.querySelectorAll<HTMLButtonElement>(".layout-editor-tree-item")]
-      .find((button) => button.textContent === "Alpha (list)")!;
+    const panelItem = [...root.querySelectorAll<HTMLLIElement>("[role='treeitem']")]
+      .find((item) => item.getAttribute("aria-label") === "Alpha (list)")!;
     const removeButton = root.querySelector<HTMLButtonElement>(".layout-editor-delete-panel")!;
     expect(removeButton.disabled).toBe(true);
-    panelButton.click();
+    panelItem.click();
     expect(removeButton.disabled).toBe(false);
     removeButton.click();
 

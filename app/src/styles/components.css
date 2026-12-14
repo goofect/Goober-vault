@@ -105,18 +105,31 @@
     background: transparent;
     color: var(--text-primary);
     text-align: start;
+    cursor: pointer;
   }
-  .layout-editor-tree-item[aria-current="true"] { background: var(--selection); outline: 1px solid var(--accent); }
-  .layout-editor-delete-panel {
-    min-height: var(--field-height);
+  .layout-editor-tree-item[aria-selected="true"] { background: var(--selection); outline: 1px solid var(--accent); }
+  .layout-editor-tree-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .layout-editor-tree-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space);
     margin-top: calc(2 * var(--space));
+  }
+  .layout-editor-tree-actions button {
+    min-width: 0;
+    min-height: var(--field-height);
     padding: 0 calc(2 * var(--space));
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-small);
     background: var(--surface-base);
     color: var(--text-primary);
+    text-align: start;
+    overflow-wrap: anywhere;
   }
-  .layout-editor-delete-panel:disabled { opacity: 0.55; }
+  .layout-editor-tree-actions button:disabled { opacity: 0.55; }
+  .layout-editor-delete-panel {
+    min-height: var(--field-height);
+  }
   .layout-editor-json-column { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: calc(2 * var(--space)); min-height: 0; }
   .layout-editor label { color: var(--text-secondary); }
   .layout-editor textarea {
