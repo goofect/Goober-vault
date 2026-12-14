@@ -172,6 +172,9 @@ pub enum LayoutPanelEntry {
         follow_focus: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
+        target: Option<LayoutPanelTarget>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
         tree: Option<crate::views::SavedViewTree>,
         #[ts(type = "unknown")]
         raw: Value,
@@ -1199,12 +1202,26 @@ fn parse_panel(
             }
         }
         "list" | "table" | "board" | "tree" | "graph" => {
-            if ["scope", "target", "view"]
+            if ["scope", "view"]
                 .iter()
                 .any(|field| object.contains_key(*field))
             {
                 return binding_invalid();
             }
+            let target = if kind == "tree" {
+                let Some(target) = target() else {
+                    return binding_invalid();
+                };
+                if target.as_ref().is_some_and(|target| target.scope.is_some()) {
+                    return binding_invalid();
+                }
+                target
+            } else {
+                if object.contains_key("target") {
+                    return binding_invalid();
+                }
+                None
+            };
             let Some(explicit_focus) = boolean("follow_focus") else {
                 return binding_invalid();
             };
@@ -1218,9 +1235,12 @@ fn parse_panel(
             if !valid_view_source(&source) {
                 return binding_invalid();
             }
+            if target.is_some() && explicit_focus == Some(true) {
+                return binding_invalid();
+            }
             let needs_focus = kind == "tree" || source_needs_focus(&source);
-            let follow_focus = explicit_focus.unwrap_or(needs_focus);
-            if needs_focus && !follow_focus {
+            let follow_focus = explicit_focus.unwrap_or(needs_focus && target.is_none());
+            if needs_focus && target.is_none() && !follow_focus {
                 return binding_invalid();
             }
             let tree = if kind == "tree" {
@@ -1313,6 +1333,7 @@ fn parse_panel(
                     name,
                     source,
                     follow_focus,
+                    target,
                     tree,
                     raw,
                 },
@@ -1758,6 +1779,185 @@ mod tests {
                 .count(),
             3
         );
+    }
+
+    #[test]
+    fn tree_panel_accepts_a_pinned_target_without_following_focus() {
+        let raw = json!({
+            "format": 2,
+            "id": "main",
+            "root": {
+                "tabs": [{
+                    "kind": "tree",
+                    "source": { "view": "saved" },
+                    "target": { "note": "entry-id" }
+                }]
+            }
+        });
+
+        let document = parse(raw);
+        let LayoutNode::Tabs { panels, .. } = document.spec.root else {
+            panic!("root should be tabs");
+        };
+        assert!(matches!(
+            &panels[0],
+            LayoutPanelEntry::Tree {
+                follow_focus: false,
+                target: Some(LayoutPanelTarget { note, scope: None }),
+                ..
+            } if note == "entry-id"
+        ));
+        assert!(document.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn pinned_tree_targets_preserve_unicode_in_crlf_layouts() {
+        let raw = json!({
+            "format": 2,
+            "id": "main",
+            "root": {
+                "tabs": [{
+                    "kind": "tree",
+                    "source": { "view": "saved" },
+                    "target": { "note": "東京-entry-🦊" }
+                }]
+            }
+        });
+        let crlf = serde_json::to_string_pretty(&raw)
+            .unwrap()
+            .replace('\n', "\r\n");
+
+        let document = parse_layout(crlf.as_bytes(), "main").unwrap();
+        let LayoutNode::Tabs { panels, .. } = document.spec.root else {
+            panic!("root should be tabs");
+        };
+        assert!(matches!(
+            &panels[0],
+            LayoutPanelEntry::Tree {
+                target: Some(LayoutPanelTarget { note, scope: None }),
+                ..
+            } if note == "東京-entry-🦊"
+        ));
+        assert_eq!(document.raw, raw);
+    }
+
+    #[test]
+    fn tree_panel_targets_are_tree_only_note_references() {
+        let raw = json!({
+            "format": 2,
+            "id": "main",
+            "root": {
+                "tabs": [
+                    { "kind": "tree", "source": { "view": "saved" }, "target": { "note": "entry-id" }, "follow_focus": true },
+                    { "kind": "tree", "source": { "view": "saved" }, "target": { "note": "entry-id", "scope": "block-id" } },
+                    { "kind": "list", "source": { "folder": "/" }, "target": { "note": "entry-id" } }
+                ]
+            }
+        });
+
+        let document = parse(raw);
+        let LayoutNode::Tabs { panels, .. } = document.spec.root else {
+            panic!("root should be tabs");
+        };
+        assert!(
+            panels
+                .iter()
+                .all(|panel| matches!(panel, LayoutPanelEntry::Placeholder { .. }))
+        );
+        assert_eq!(document.diagnostics.len(), 3);
+    }
+
+    #[test]
+    fn layouts_schema_accepts_pinned_tree_targets_and_rejects_invalid_bindings() {
+        let schema =
+            serde_json::from_str(include_str!("../../../spec/schemas/layouts.schema.json"))
+                .expect("layout schema is valid JSON");
+        let validator = jsonschema::validator_for(&schema).expect("layout schema compiles");
+        let layout = |panel| {
+            json!({
+                "id": "main",
+                "root": { "tabs": [panel] }
+            })
+        };
+        let pinned_tree = layout(json!({
+            "kind": "tree",
+            "source": { "view": "saved" },
+            "target": { "note": "entry-id" }
+        }));
+        assert!(validator.is_valid(&pinned_tree));
+        assert!(validator.is_valid(&layout(json!({
+            "kind": "tree",
+            "source": { "focus": true },
+            "follow_focus": true,
+            "predicate": "owner"
+        }))));
+        assert!(validator.is_valid(&layout(json!({
+            "kind": "tree",
+            "source": { "folder": "/" },
+            "target": { "note": "東京-entry-🦊" },
+            "predicate": "owner"
+        }))));
+
+        for panel in [
+            json!({
+                "kind": "tree",
+                "source": { "view": "saved" },
+                "target": { "note": "entry-id" },
+                "follow_focus": true
+            }),
+            json!({
+                "kind": "tree",
+                "source": { "view": "saved" },
+                "target": { "note": "entry-id", "scope": "block-id" }
+            }),
+            json!({
+                "kind": "list",
+                "source": { "folder": "/" },
+                "target": { "note": "entry-id" }
+            }),
+            json!({
+                "kind": "tree",
+                "source": { "view": "saved" },
+                "target": { "note": "  " }
+            }),
+            json!({
+                "kind": "tree",
+                "source": { "view": "saved" },
+                "target": { "scope": "block-id" }
+            }),
+        ] {
+            assert!(!validator.is_valid(&layout(panel)));
+        }
+    }
+
+    #[test]
+    fn tree_panel_rejects_empty_or_malformed_pinned_target_ids() {
+        for target in [
+            json!({ "note": "" }),
+            json!({ "note": " \t " }),
+            json!({ "scope": "block-id" }),
+            json!({ "note": "entry-id", "extra": true }),
+        ] {
+            let document = parse(json!({
+                "format": 2,
+                "id": "main",
+                "root": { "tabs": [{
+                    "kind": "tree",
+                    "source": { "view": "saved" },
+                    "target": target
+                }] }
+            }));
+            let LayoutNode::Tabs { panels, .. } = document.spec.root else {
+                panic!("root should be tabs");
+            };
+            assert!(matches!(panels[0], LayoutPanelEntry::Placeholder { .. }));
+            assert!(
+                document
+                    .diagnostics
+                    .iter()
+                    .any(|diagnostic| { diagnostic.code == "layout_panel_binding_invalid" })
+            );
+        }
     }
 
     #[test]

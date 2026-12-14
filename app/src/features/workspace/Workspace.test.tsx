@@ -22,7 +22,7 @@ vi.mock("../../host", () => ({
 vi.mock("../note-view/NoteView", () => ({ NoteView: (props: { path?: string }) => <main class="note-pane" data-path={props.path}>Note</main> }));
 vi.mock("../record/RecordPanel", () => ({ RecordPanel: (props: { path?: string; target?: unknown }) => <aside class="record-panel" data-path={props.path}>Record</aside> }));
 vi.mock("../views/SavedViewPanel", () => ({
-  SavedViewPanel: (props: { layoutId?: string; panelId?: string; source?: unknown; followFocus?: boolean; kind?: string; name?: string }) => {
+  SavedViewPanel: (props: { layoutId?: string; panelId?: string; source?: unknown; followFocus?: boolean; kind?: string; name?: string; target?: unknown }) => {
     savedViewPanelMock.capture(props);
     const element = document.createElement("section");
     element.className = "saved-view-test-panel";
@@ -610,6 +610,7 @@ describe("fallback workspace", () => {
     const list = createComponent({ name: "list" });
     const table = createComponent({ name: "table" });
     const board = createComponent({ name: "board" });
+    const tree = createComponent({ name: "tree" });
     const graph = createComponent({ name: "graph" });
     const inlineGraph = createComponent({ name: "graph" });
     const declaredNote = createComponent({ name: "note" });
@@ -637,6 +638,7 @@ describe("fallback workspace", () => {
       list.element,
       table.element,
       board.element,
+      tree.element,
       graph.element,
       inlineGraph.element,
       declaredNote.element,
@@ -653,6 +655,7 @@ describe("fallback workspace", () => {
     list.init({ params: { source: { tag: "Alpha" }, followFocus: false, panelName: "Bravo" } });
     table.init({ params: { source: { folder: "/" }, followFocus: false, panelName: "item" } });
     board.init({ params: { layoutId: "layout-a", panelId: "panel-board", source: { view: "view-a" }, followFocus: true, panelName: "Board" } });
+    tree.init({ params: { layoutId: "layout-a", panelId: "panel-tree", source: { view: "view-a" }, followFocus: false, target: { note: "entry-id" }, panelName: "Tree" } });
     graph.init({ params: { source: { view: "saved-graph" }, panelName: "Graph" } });
     inlineGraph.init({ params: { source: { folder: "/" }, panelName: "Inline graph" } });
     declaredNote.init({ params: { followFocus: true } });
@@ -673,6 +676,10 @@ describe("fallback workspace", () => {
     expect(content.querySelector(".saved-view-test-panel")?.getAttribute("data-follow-focus")).toBe("false");
     expect(content.querySelectorAll(".saved-view-test-panel[data-kind='list']")).toHaveLength(2);
     expect(content.querySelectorAll(".saved-view-test-panel[data-kind='table']")).toHaveLength(1);
+    expect(savedViewPanelMock.capture).toHaveBeenCalledWith(expect.objectContaining({
+      kind: "tree",
+      target: { note: "entry-id" },
+    }));
     expect(content.querySelector<HTMLElement>(".board-test-panel")?.dataset).toMatchObject({
       layoutId: "layout-a",
       panelId: "panel-board",
@@ -703,6 +710,7 @@ describe("fallback workspace", () => {
     list.dispose();
     table.dispose();
     board.dispose();
+    tree.dispose();
     graph.dispose();
     inlineGraph.dispose();
     declaredNote.dispose();

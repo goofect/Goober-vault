@@ -227,7 +227,7 @@ function panelContent(
         }
         if (name === "list" || name === "table" || name === "tree") {
           const panel = params && typeof params === "object"
-            ? params as { layoutId?: unknown; panelId?: unknown; source?: unknown; followFocus?: unknown; panelName?: unknown; tree?: SavedViewTree }
+            ? params as { layoutId?: unknown; panelId?: unknown; source?: unknown; followFocus?: unknown; panelName?: unknown; target?: unknown; tree?: SavedViewTree }
             : {};
           return (
             <SavedViewPanel
@@ -237,6 +237,7 @@ function panelContent(
               followFocus={panel.followFocus === true}
               kind={name}
               name={typeof panel.panelName === "string" ? panel.panelName : name}
+              target={panel.target}
               tree={panel.tree}
               getPanelPreferences={() => {
                 const preferences = readPanelPreferences(params);
