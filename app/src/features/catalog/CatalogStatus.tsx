@@ -127,6 +127,7 @@ function IncompleteMoveItem(props: { move: IncompleteBlockMove }) {
 export function CatalogStatus() {
   const [confirming, setConfirming] = createSignal<string | null>(null);
   const problems = () => catalog.sync.ambiguous_fingerprints.length;
+  const diagnostics = () => catalog.sync.diagnostics ?? [];
 
   return (
     <>
@@ -139,6 +140,14 @@ export function CatalogStatus() {
         <span title="Two devices gave the same block different identities. Both are kept until you choose.">
           {problems()} {problems() === 1 ? "block has" : "blocks have"} two identities
         </span>
+      </Show>
+      <Show when={diagnostics().length > 0}>
+        <details class="status-diagnostics">
+          <summary>{diagnostics().length} catalog sync {diagnostics().length === 1 ? "diagnostic" : "diagnostics"}</summary>
+          <ul class="diagnostic-list start" role="list" aria-label="Catalog sync diagnostics">
+            <For each={diagnostics()}>{(diagnostic) => <li role="listitem">{diagnostic}</li>}</For>
+          </ul>
+        </details>
       </Show>
       <Show when={catalog.reviews.length > 0}>
         <details class="status-diagnostics">
