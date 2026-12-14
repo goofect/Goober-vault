@@ -3710,7 +3710,17 @@ impl VaultSession {
         let _save = self.shared.save_lock.lock().unwrap();
         let (document, bytes) = crate::layouts::encode_layout_for_save(&request.id, &request.raw)
             .map_err(Error::InvalidQuery)?;
-        let directory = crate::layouts::ensure_layout_directory(&self.shared.root)?;
+        let directory = match request.expected_hash.as_deref() {
+            None => crate::layouts::ensure_layout_directory(&self.shared.root)?,
+            Some(_) => crate::layouts::layout_directory(&self.shared.root)
+                .map_err(|diagnostic| Error::UnsafePatch(diagnostic.message))?
+                .ok_or_else(|| {
+                    Error::StalePlan(format!(
+                        "layout '{}' was removed since it was read",
+                        request.id
+                    ))
+                })?,
+        };
         let path = directory.join(format!("{}.json", request.id));
 
         match request.expected_hash.as_deref() {
@@ -8537,6 +8547,64 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_layout_updates_from_one_revision_have_one_winner() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "item\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let created = session
+            .save_layout(crate::layouts::LayoutSaveRequest {
+                id: "Alpha".into(),
+                raw: serde_json::json!({
+                    "format": 2,
+                    "id": "Alpha",
+                    "root": { "tabs": [] }
+                }),
+                expected_hash: None,
+            })
+            .unwrap();
+        let session = Arc::new(session);
+        let barrier = Arc::new(std::sync::Barrier::new(3));
+        let launch = |name: &'static str| {
+            let session = Arc::clone(&session);
+            let barrier = Arc::clone(&barrier);
+            let expected_hash = created.hash.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                session.save_layout(crate::layouts::LayoutSaveRequest {
+                    id: "Alpha".into(),
+                    raw: serde_json::json!({
+                        "format": 2,
+                        "id": "Alpha",
+                        "name": name,
+                        "root": { "tabs": [] }
+                    }),
+                    expected_hash: Some(expected_hash),
+                })
+            })
+        };
+        let first = launch("Bravo");
+        let second = launch("Charlie");
+        barrier.wait();
+
+        let outcomes = [first.join().unwrap(), second.join().unwrap()];
+        assert_eq!(outcomes.iter().filter(|outcome| outcome.is_ok()).count(), 1);
+        assert_eq!(
+            outcomes
+                .iter()
+                .filter(|outcome| matches!(outcome, Err(Error::StalePlan(_))))
+                .count(),
+            1
+        );
+        let saved = session.layouts();
+        assert!(matches!(
+            saved
+                .get("Alpha")
+                .and_then(|layout| layout.raw["name"].as_str()),
+            Some("Bravo" | "Charlie")
+        ));
+    }
+
+    #[test]
     fn layout_save_refuses_removed_or_replaced_files_without_recreating_them() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("Alpha.md"), "item\n").unwrap();
@@ -8576,6 +8644,35 @@ mod tests {
     }
 
     #[test]
+    fn stale_layout_update_does_not_recreate_a_removed_layout_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "item\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let created = session
+            .save_layout(crate::layouts::LayoutSaveRequest {
+                id: "Alpha".into(),
+                raw: serde_json::json!({
+                    "format": 2,
+                    "id": "Alpha",
+                    "root": { "tabs": [] }
+                }),
+                expected_hash: None,
+            })
+            .unwrap();
+        let layout_directory = dir.path().join(".notes-app/layouts");
+        fs::remove_dir_all(&layout_directory).unwrap();
+
+        let result = session.save_layout(crate::layouts::LayoutSaveRequest {
+            id: "Alpha".into(),
+            raw: created.raw.clone(),
+            expected_hash: Some(created.hash),
+        });
+
+        assert!(matches!(result, Err(Error::StalePlan(_))));
+        assert!(!layout_directory.exists());
+    }
+
+    #[test]
     fn oversized_layout_text_update_leaves_the_existing_file_unchanged() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("Alpha.md"), "item\n").unwrap();
@@ -8597,6 +8694,31 @@ mod tests {
         let result = session.save_layout_text(crate::layouts::LayoutSaveTextRequest {
             id: "Alpha".into(),
             raw_json: oversized,
+            expected_hash: Some(created.hash),
+        });
+
+        assert!(matches!(result, Err(Error::InvalidQuery(_))));
+        assert_eq!(fs::read(path).unwrap(), before);
+    }
+
+    #[test]
+    fn empty_layout_text_update_leaves_the_existing_file_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "item\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let created = session
+            .save_layout_text(crate::layouts::LayoutSaveTextRequest {
+                id: "Alpha".into(),
+                raw_json: r#"{"format":2,"id":"Alpha","root":{"tabs":[]}}"#.into(),
+                expected_hash: None,
+            })
+            .unwrap();
+        let path = dir.path().join(".notes-app/layouts/Alpha.json");
+        let before = fs::read(&path).unwrap();
+
+        let result = session.save_layout_text(crate::layouts::LayoutSaveTextRequest {
+            id: "Alpha".into(),
+            raw_json: String::new(),
             expected_hash: Some(created.hash),
         });
 

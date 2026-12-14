@@ -1,3 +1,5 @@
+import { resolveSplitWeights } from "./splitWeights";
+
 export type LayoutPreviewNode =
   | { kind: "split"; direction: "row" | "column"; weights: number[]; children: LayoutPreviewNode[] }
   | { kind: "tabs"; panels: string[] }
@@ -27,13 +29,11 @@ function panelLabel(value: unknown): string {
 }
 
 function weightsFor(value: unknown, count: number): number[] {
-  const weights = Array.isArray(value) && value.length === count && value.every((weight) =>
-    typeof weight === "number" && Number.isFinite(weight) && weight > 0,
-  ) ? value as number[] : null;
-  if (!weights) return Array.from({ length: count }, () => count ? 1 / count : 1);
-  const maximum = weights.reduce((largest, weight) => Math.max(largest, weight), 0);
-  const scaledTotal = weights.reduce((sum, weight) => sum + weight / maximum, 0);
-  return weights.map((weight) => (weight / maximum) / scaledTotal);
+  const weights = Array.isArray(value) ? value : [];
+  return resolveSplitWeights(Array.from({ length: count }, (_, index) => {
+    const weight = weights[index];
+    return typeof weight === "number" && Number.isFinite(weight) && weight > 0 ? weight : null;
+  }));
 }
 
 function previewNode(value: unknown, depth: number): LayoutPreviewNode {
