@@ -153,6 +153,51 @@ const semanticEditorTheme = EditorView.theme({
 });
 
 const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.platform);
+const MAX_BLOCK_DRAG_GHOST_CODE_POINTS = 120;
+const blockDragGraphemeSegmenter = typeof Intl.Segmenter === "undefined"
+  ? undefined
+  : new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function blockDragGhostText(text: string): string {
+  let preview = "";
+  let count = 0;
+  if (!blockDragGraphemeSegmenter) {
+    for (const character of text) {
+      if (count === MAX_BLOCK_DRAG_GHOST_CODE_POINTS) return `${preview}…`;
+      preview += character;
+      count += 1;
+    }
+    return preview;
+  }
+
+  for (const { segment } of blockDragGraphemeSegmenter.segment(text)) {
+    let segmentCodePoints = 0;
+    for (const _ of segment) {
+      segmentCodePoints += 1;
+      if (count + segmentCodePoints > MAX_BLOCK_DRAG_GHOST_CODE_POINTS) return `${preview}…`;
+    }
+    preview += segment;
+    count += segmentCodePoints;
+  }
+  return preview;
+}
+
+function createBlockDragGhost(event: DragEvent, text: string): HTMLElement | undefined {
+  const transfer = event.dataTransfer;
+  if (!transfer || text.length === 0) return;
+  const ghost = document.createElement("div");
+  ghost.className = "editor-block-drag-ghost";
+  ghost.setAttribute("aria-hidden", "true");
+  ghost.textContent = blockDragGhostText(text);
+  document.body.append(ghost);
+  try {
+    transfer.setDragImage(ghost, 8, 8);
+  } catch {
+    ghost.remove();
+    return;
+  }
+  return ghost;
+}
 
 /** Follows the link at `pos`, if there is one. Unless `always`, a link whose syntax is
  *  showing (the cursor is on it, so it is being edited) is left alone. */
@@ -187,6 +232,13 @@ function addProperties(view: EditorView): boolean {
 
 /** The note editor: live preview over plain Markdown (see livePreview.ts). */
 export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
+  let blockDragGhost: HTMLElement | undefined;
+  const clearBlockDragGhost = () => {
+    blockDragGhost?.remove();
+    blockDragGhost = undefined;
+    document.removeEventListener("dragend", clearBlockDragGhost);
+  };
+
   return [
     semanticEditorTheme,
     drawSelection(),
@@ -238,6 +290,19 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
     // A click on a formatted link follows it. A link whose syntax is showing (the cursor
     // is on it) takes the click as a cursor move; Mod-click follows it anyway.
     EditorView.domEventHandlers({
+      dragstart(event, view) {
+        clearBlockDragGhost();
+        const selection = view.state.selection.main;
+        if (!selection.empty) {
+          blockDragGhost = createBlockDragGhost(event, view.state.sliceDoc(selection.from, selection.to));
+          if (blockDragGhost) document.addEventListener("dragend", clearBlockDragGhost, { once: true });
+        }
+        return false;
+      },
+      dragend() {
+        clearBlockDragGhost();
+        return false;
+      },
       mousedown(e, view) {
         if (e.button !== 0 || e.shiftKey || e.altKey) return false;
         const pos = view.posAtCoords(e);
