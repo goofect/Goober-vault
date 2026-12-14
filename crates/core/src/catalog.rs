@@ -2871,6 +2871,11 @@ impl Catalog {
         Ok(blake3::hash(&bytes).to_hex().to_string())
     }
 
+    /// Every durable block identity currently represented by the catalog.
+    pub fn identity_ids(&self) -> HashSet<String> {
+        self.identities.lock().unwrap().values().cloned().collect()
+    }
+
     /// Fingerprints associated with each durable ID, including IDs folded through aliases.
     /// The index uses this when it needs to review a block that disappeared externally.
     pub fn identity_fingerprints_by_id(
