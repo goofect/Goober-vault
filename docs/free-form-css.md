@@ -1,6 +1,6 @@
 # From visual tools to free-form CSS
 
-Status: companion spec, draft. It binds the build only once the roadmap names it (the CSS file and the style maker as step `W2c`, the layout maker as step `W1b`). If it disagrees with the roadmap, the roadmap wins and this file is what gets reported as wrong. Agents do not edit the roadmap.
+Status: binding companion spec. The roadmap names it (D156): the CSS file and the style maker are step `W2c`, the layout maker is step `W1b`. If it disagrees with the roadmap, the roadmap wins and this file is what gets reported as wrong. Agents do not edit the roadmap.
 
 ## 1. In plain words
 
@@ -211,7 +211,7 @@ Tokens set in the file beat the same tokens from the active theme, because its l
 | Selectors | Unrestricted. The supported hooks are in section 18. |
 | Properties | Unrestricted apart from the protected rules in section 13. |
 
-No network request is possible from the file. The page's content-security policy allows `img-src` and `font-src` only for `'self'` and `data:`, so a rule such as a background image selected on note text cannot leak that text. The policy is the real enforcement, and the parser rules above exist to give a clear diagnostic first.
+No network request is possible from the file. The core is what enforces this: it reads every value, including custom properties, `@font-face`, and the string forms inside `image-set()`, and drops any address that is not allowed above. The address inside `url()`, `image-set()`, `-webkit-image-set()`, or any other function that takes an image or font address must be literal. A `var()`, `env()`, or `attr()` there drops the declaration with `css.blocked_url`, because its value is not known when the file is checked. The page's content-security policy limits `font-src` to `'self'` and `data:`. It keeps allowing remote `img-src`, because notes display remote images (D156), so the policy is not a second line of defense for images.
 
 ## 15. Limits
 
@@ -324,7 +324,7 @@ Needs `W2a` (layers, tokens, and the probe), `W1` (palette), and `W5` (CLI) firs
 * The file cannot hide `:root`, `body`, the workbench root, or the open palette.
 * A `z-index` overlay in the file does not cover the open palette.
 * Each blocked at-rule and URL form is dropped with its code, and the rest of the file still loads.
-* A remote `url()` makes no network request (content-security policy test).
+* Every form of remote address (`url()`, `image-set()` strings, a custom property, an escaped spelling, and `var()` inside an address function) is dropped before the renderer receives the text.
 * A version that changes a line height between cursor states is refused with `css.height_check`.
 * The size limit gives `css.too_large`. An invalid `free-form-css.json` leaves the CSS off.
 * A missing or off switch applies nothing, whatever the file holds.
