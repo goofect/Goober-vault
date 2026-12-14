@@ -4,7 +4,7 @@ import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView, type Decoration } from "@codemirror/view";
 import { describe, expect, it, vi } from "vitest";
-import { blockDecorations, blockPreview } from "./blocks";
+import { blockDecorations, blockPreview, coreViewBlocksChanged } from "./blocks";
 import { drawStaticViewBlocks, focusEffect, focusedField, type PreviewHooks, previewHooks } from "./livePreview";
 import { HOVER_VIEW_ROWS, linkPreviewExcerpt, previewViewBlocks } from "./linkHoverPreview";
 import { obsidianMarkdown } from "./markdownSyntax";
@@ -13,24 +13,28 @@ function extensions(hooks: PreviewHooks) {
   return [markdown({ base: markdownLanguage, extensions: obsidianMarkdown }), previewHooks.of(hooks), focusedField, blockPreview()];
 }
 
-function stateOf(doc: string, cursor?: number) {
+function stateOf(doc: string, cursor?: number, coreViewBlocks: readonly number[] = []) {
   let state = EditorState.create({ doc, extensions: extensions({}) });
   ensureSyntaxTree(state, doc.length, 5000);
+  state = state.update({ effects: coreViewBlocksChanged.of({ from: 0, positions: coreViewBlocks }) }).state;
   state = state.update({ effects: focusEffect(cursor !== undefined) }).state;
   if (cursor !== undefined) state = state.update({ selection: EditorSelection.cursor(cursor) }).state;
   return state;
 }
 
-function makeView(doc: string, hooks: PreviewHooks) {
+function makeView(doc: string, hooks: PreviewHooks, coreViewBlocks: readonly number[] = []) {
   const parent = document.createElement("div");
   document.body.append(parent);
-  const view = new EditorView({ parent, state: EditorState.create({ doc, extensions: extensions(hooks) }) });
+  let state = EditorState.create({ doc, extensions: extensions(hooks) });
+  ensureSyntaxTree(state, doc.length, 5000);
+  state = state.update({ effects: coreViewBlocksChanged.of({ from: 0, positions: coreViewBlocks }) }).state;
+  const view = new EditorView({ parent, state });
   return { view, parent };
 }
 
-function viewWidgets(doc: string, cursor?: number) {
+function viewWidgets(doc: string, cursor?: number, coreViewBlocks: readonly number[] = []) {
   const out: { from: number; to: number; text: string }[] = [];
-  blockDecorations(stateOf(doc, cursor)).between(0, doc.length, (from, to, deco: Decoration) => {
+  blockDecorations(stateOf(doc, cursor, coreViewBlocks)).between(0, doc.length, (from, to, deco: Decoration) => {
     const text = (deco.spec.widget as { text?: string } | undefined)?.text ?? "";
     if (text.startsWith("⟦view")) out.push({ from, to, text });
   });
@@ -58,13 +62,124 @@ const doc = [
 ].join("\n");
 
 describe("fenced view blocks", () => {
-  it("draws only fences whose first info word is view, and shows the source under the cursor", () => {
-    const widgets = viewWidgets(doc);
+  it("does not draw a fence inside a multiline comment as another view block", () => {
+    const source = [
+      "%%",
+      "```view",
+      "missing-view",
+      "```",
+      "%%",
+      "",
+      "```view",
+      "item-view",
+      "```",
+    ].join("\n");
+    const coreViewBlocks = [source.lastIndexOf("```view")];
+    expect(viewWidgets(source, undefined, coreViewBlocks).map((widget) => widget.text)).toEqual(["⟦view: item-view⟧"]);
+  });
+
+  it("does not draw a view fence inside a quoted multiline comment", () => {
+    const source = [
+      "> %%",
+      "> item comment",
+      "> ```view",
+      "> hidden-view",
+      "> ```",
+      "> %%",
+      "",
+      "```view",
+      "item-view",
+      "```",
+    ].join("\n");
+    const coreViewBlocks = [source.lastIndexOf("```view")];
+    expect(viewWidgets(source, undefined, coreViewBlocks).map(({ from }) => from)).toEqual(coreViewBlocks);
+  });
+
+  it("matches core blocks after inline percent text inside an open block comment", () => {
+    const source = [
+      "%%",
+      "item comment",
+      "text %% text",
+      "```view",
+      "hidden-view",
+      "```",
+      "%%",
+      "",
+      "```view",
+      "item-view",
+      "```",
+    ].join("\n");
+    const coreViewBlocks = [source.indexOf("```view", source.indexOf("text %% text"))];
+    expect(viewWidgets(source, undefined, coreViewBlocks).map(({ from }) => from)).toEqual(coreViewBlocks);
+  });
+
+  it("hides fences after an unclosed line-leading comment through end of file", () => {
+    const source = [
+      "%%",
+      "```view",
+      "item-view",
+      "```",
+    ].join("\n");
+    expect(viewWidgets(source, undefined, [])).toEqual([]);
+  });
+
+  it("does not let an unmatched inline comment consume a later block comment opener", () => {
+    const source = [
+      "Text %% unmatched inline",
+      "",
+      "```view",
+      "item-view",
+      "```",
+      "",
+      "%%",
+      "hidden through end of file",
+    ].join("\n");
+    expect(viewWidgets(source, undefined, [source.indexOf("```view")]).map((widget) => widget.text)).toEqual(["⟦view: item-view⟧"]);
+  });
+
+  it("updates view widgets from the core parse after comment-boundary edits", () => {
+    const source = "before\n\n\n```view\nitem-view\n```\n\n\nafter";
+    const dispose = vi.fn();
+    const draw = vi.fn(() => dispose);
+    const { view, parent } = makeView(source, { viewBlock: draw }, [source.indexOf("```view")]);
+    try {
+      ensureSyntaxTree(view.state, source.length, 5000);
+      view.dispatch({ effects: focusEffect(false) });
+      expect(draw).toHaveBeenCalledOnce();
+
+      view.dispatch({ changes: { from: source.indexOf("```view") - 2, insert: "%%\n" } });
+      ensureSyntaxTree(view.state, view.state.doc.length, 5000);
+      expect(parent.querySelector(".cm-lp-view-block")).not.toBeNull();
+
+      // The parser's result for the edited revision is authoritative for comment boundaries.
+      view.dispatch({ effects: coreViewBlocksChanged.of({ from: 0, positions: [] }) });
+      expect(parent.querySelector(".cm-lp-view-block")).toBeNull();
+      expect(dispose).toHaveBeenCalledOnce();
+
+      const commentedPrefix = view.state.doc.toString();
+      const fence = commentedPrefix.indexOf("```view");
+      view.dispatch({ changes: { from: fence, insert: "%%\n" } });
+      const reparsedSource = view.state.doc.toString();
+      view.dispatch({
+        effects: coreViewBlocksChanged.of({ from: 0, positions: [reparsedSource.indexOf("```view")] }),
+      });
+
+      expect(parent.querySelector(".cm-lp-view-block")).not.toBeNull();
+      expect(draw).toHaveBeenCalledTimes(2);
+    } finally {
+      view.destroy();
+      parent.remove();
+    }
+  });
+
+  it("draws only fences listed by the core parse and shows the source under the cursor", () => {
+    const coreViewBlocks = [doc.indexOf("```view"), doc.indexOf("~~~view")];
+    const widgets = viewWidgets(doc, undefined, coreViewBlocks);
     expect(widgets.map((w) => w.text)).toEqual(["⟦view: entries⟧", '⟦view: {"id":"inline"}⟧']);
     expect(doc.slice(widgets[0].from, widgets[0].to)).toBe("```view\nentries\n```");
 
     const inFirst = doc.indexOf("entries") + 2;
-    expect(viewWidgets(doc, inFirst).map((w) => w.text)).toEqual(['⟦view: {"id":"inline"}⟧']);
+    expect(viewWidgets(doc, inFirst, coreViewBlocks).map((w) => w.text)).toEqual(['⟦view: {"id":"inline"}⟧']);
   });
 
   it("passes each live view block's current source position and body, disposes it, and leaves the text alone", () => {
@@ -87,6 +202,7 @@ describe("fenced view blocks", () => {
         }),
       }),
     });
+    view.dispatch({ effects: coreViewBlocksChanged.of({ from: 0, positions: coreViewBlocks }) });
     try {
       ensureSyntaxTree(view.state, doc.length, 5000);
       view.dispatch({ effects: focusEffect(false) });
@@ -126,7 +242,7 @@ describe("fenced view blocks", () => {
         positions.push(from);
         return () => {};
       },
-    });
+    }, coreViewBlocks);
     try {
       ensureSyntaxTree(view.state, source.length, 5000);
       view.dispatch({ effects: focusEffect(false) });
@@ -137,7 +253,7 @@ describe("fenced view blocks", () => {
     }
   });
 
-  it("matches editor view fences to the core's whitespace rule", () => {
+  it("uses the core parse when editor whitespace around fence info differs", () => {
     const source = [
       "```view",
       "item",
@@ -158,7 +274,7 @@ describe("fenced view blocks", () => {
         positions.push(from);
         return () => {};
       },
-    });
+    }, coreViewBlocks);
     try {
       ensureSyntaxTree(view.state, source.length, 5000);
       view.dispatch({ effects: focusEffect(false) });

@@ -13,6 +13,7 @@ import { LiveSync, type LiveBackend } from "./liveSync";
 import { host, type FormulaDiagnostic, type TaskStatusDefinition } from "../../host";
 import { mountLiveMirror } from "./mirror";
 import { mountLiveViewBlock, mountStaticViewBlock } from "./viewBlocks";
+import { coreViewBlocksChanged } from "./blocks";
 import { ThreeWayCompare } from "./ThreeWayCompare";
 import { setCursorPosition } from "./cursor";
 import { followNoteRuleStyles, liveBlockEnd, ruleLineStyles, setRuleLineStyles } from "../rules";
@@ -311,6 +312,18 @@ export function Editor(props: EditorProps) {
     ),
   );
   createEffect(on(taskStatuses, () => view?.dispatch({ effects: redrawTasks.of(null) })));
+  // A stale parse (null) keeps the view widgets, mapped through the edits, until the next
+  // one (D146). Only a switch to another session clears them.
+  createEffect((previous: EditorSession | null) => {
+    const current = session() ?? null;
+    const parse = current?.live?.parse() ?? null;
+    if (parse || current !== previous) {
+      view?.dispatch({
+        effects: coreViewBlocksChanged.of(parse ? { from: 0, positions: parse.view_blocks } : null),
+      });
+    }
+    return current;
+  }, null);
 
   // A new file can open before its first index pass gives it a catalog ID. Promote the
   // temporary vault+path session key when that pass publishes a revision.

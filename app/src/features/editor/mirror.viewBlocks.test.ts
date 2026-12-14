@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
+import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { LiveParse, NoteSource, NoteState, Revision, SourceEdit, ViewBlockRequest, ViewBlockResult } from "../../host/types";
+import type { ViewBlockRunInput } from "../../host";
+import type { LiveParse, NoteSource, NoteState, Revision, SourceEdit, ViewBlockResult } from "../../host/types";
 
 const target = "# Top\n\n```view\nfirst\n```\n\n## Section\n\nText.\n\n```view\nentries\n```\n";
 const sectionFrom = target.indexOf("## Section");
@@ -9,7 +11,7 @@ const hostMock = vi.hoisted(() => ({
   liveOpen: vi.fn(),
   liveEdit: vi.fn(),
   liveClose: vi.fn(async () => {}),
-  viewBlockRun: vi.fn(async (_request: Omit<ViewBlockRequest, "today">): Promise<ViewBlockResult> => ({
+  viewBlockRun: vi.fn(async (_request: ViewBlockRunInput): Promise<ViewBlockResult> => ({
     status: "problem",
     body: "entries\n",
     diagnostic: { severity: "warning", code: "view_block_unknown_view", message: "No saved view called “entries”." },
@@ -60,14 +62,14 @@ afterEach(() => {
 });
 
 describe("view blocks in live mirrors", () => {
-  it("resolves a fence by the core ordinal within the mirror slice", () => {
+  it("resolves a fence by its global core ordinal from within the mirror slice", () => {
     const parsed = parse(1);
     expect(liveViewBlockOrdinal(parsed, 0, target.lastIndexOf("```view"))).toBe(1);
-    expect(liveViewBlockOrdinal(parsed, sectionFrom, target.lastIndexOf("```view"))).toBe(0);
+    expect(liveViewBlockOrdinal(parsed, sectionFrom, target.lastIndexOf("```view"))).toBe(1);
     expect(liveViewBlockOrdinal(parsed, sectionFrom, target.indexOf("```view"))).toBeNull();
   });
 
-  it("count fences from the slice start and use the embedded note as the reference note", async () => {
+  it("uses the global core ordinal and the embedded note as the reference note", async () => {
     hostMock.liveOpen.mockImplementation(async (_key: string, _path: string, rev: number) => parse(rev));
     hostMock.liveEdit.mockImplementation(async (_key: string, rev: number) => parse(rev));
     const container = document.createElement("div");
@@ -88,15 +90,24 @@ describe("view blocks in live mirrors", () => {
       const key = hostMock.liveOpen.mock.calls[0][0] as string;
       expect(request).toEqual({
         path: "Target.md",
-        target: { kind: "live", key, from: sectionFrom, ordinal: 0 },
+        target: { kind: "live", note_id: key, rev: 1, block_ordinal: 1 },
         sort: null,
         cursor: null,
         page_size: 50,
       });
+      expect(request).not.toHaveProperty("body");
+      expect(request).not.toHaveProperty("formula");
+      expect(request).not.toHaveProperty("expression");
       await vi.waitFor(() => {
         expect(container.querySelector(".cm-lp-view-block .view-block-message")?.textContent)
           .toBe("No saved view called “entries”.");
       }, { timeout: 2_000 });
+
+      // Typed prose leaves the parse stale; the widget is kept rather than redrawn (D146).
+      const widget = container.querySelector(".cm-lp-view-block");
+      const view = EditorView.findFromDOM(container.querySelector<HTMLElement>(".cm-content")!)!;
+      view.dispatch({ changes: { from: view.state.doc.length, insert: "more" } });
+      expect(container.querySelector(".cm-lp-view-block")).toBe(widget);
     } finally {
       cleanup();
     }

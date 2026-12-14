@@ -3,4 +3,4 @@
 /**
  * Which block to run.
  */
-export type ViewBlockTarget = { "kind": "live", key: string, from: number, ordinal: number, } | { "kind": "saved", line: number, };
+export type ViewBlockTarget = { "kind": "live", note_id: string, rev: number, block_ordinal: number, };
