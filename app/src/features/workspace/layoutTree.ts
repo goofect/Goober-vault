@@ -25,6 +25,8 @@ export interface LayoutTreeCapabilities {
   deletePanel: boolean;
 }
 
+const MAX_LAYOUT_EDITOR_DEPTH = 32;
+
 function object(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? value as Record<string, unknown>
@@ -42,7 +44,14 @@ function panelNode(value: unknown, key: string, targetPath: Array<string | numbe
   return { key, label: kind ? `${name} (${kind})` : name, kind: "panel", targetPath, parentKey, children: [] };
 }
 
-function layoutNode(value: unknown, key: string, targetPath: Array<string | number>, parentKey: string): LayoutOutlineNode {
+function layoutNode(
+  value: unknown,
+  key: string,
+  targetPath: Array<string | number>,
+  parentKey: string,
+  depth: number,
+): LayoutOutlineNode {
+  if (depth > MAX_LAYOUT_EDITOR_DEPTH) throw new RangeError("Layout exceeds the editor nesting limit.");
   const node = object(value);
   const type = text(node?.type);
   if (type === "row" || type === "column") {
@@ -52,6 +61,7 @@ function layoutNode(value: unknown, key: string, targetPath: Array<string | numb
         `${key}/children/${index}`,
         [...targetPath, "children", index],
         key,
+        depth + 1,
       ))
       : [];
     return {
@@ -76,23 +86,27 @@ export function layoutOutline(raw: unknown): LayoutOutlineNode[] {
   const document = object(raw);
   if (!document) return [];
 
-  const root = layoutNode(document.root, "root/node", ["root"], "root");
-  const result: LayoutOutlineNode[] = [{ key: "root", label: "Root", kind: "root", targetPath: ["root"], children: [root] }];
-  if (document.docks && typeof document.docks === "object" && !Array.isArray(document.docks)) {
-    Object.entries(document.docks).forEach(([side, value]) => {
-      const dock = object(value);
-      result.push({
-        key: `docks/${side}`,
-        label: `Dock: ${side}`,
-        kind: "dock",
-        targetPath: ["docks", side],
-        children: dock === null
-          ? []
-          : [layoutNode(dock, `docks/${side}/tabs`, ["docks", side], `docks/${side}`)],
+  try {
+    const root = layoutNode(document.root, "root/node", ["root"], "root", 1);
+    const result: LayoutOutlineNode[] = [{ key: "root", label: "Root", kind: "root", targetPath: ["root"], children: [root] }];
+    if (document.docks && typeof document.docks === "object" && !Array.isArray(document.docks)) {
+      Object.entries(document.docks).forEach(([side, value]) => {
+        const dock = object(value);
+        result.push({
+          key: `docks/${side}`,
+          label: `Dock: ${side}`,
+          kind: "dock",
+          targetPath: ["docks", side],
+          children: dock === null
+            ? []
+            : [layoutNode(dock, `docks/${side}/tabs`, ["docks", side], `docks/${side}`, 1)],
+        });
       });
-    });
+    }
+    return result;
+  } catch {
+    return [];
   }
-  return result;
 }
 
 function findNode(nodes: readonly LayoutOutlineNode[], key: string): LayoutOutlineNode | null {

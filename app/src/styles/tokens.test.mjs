@@ -79,6 +79,14 @@ describe("theme token contract", () => {
     expect(compact).toContain("--row-height: 24.5px;");
   });
 
+  it("uses a semantic border width for workspace editor surfaces", () => {
+    const tokens = read("./tokens.css");
+    const root = tokens.match(/:root\s*\{([^}]*)\}/s)?.[1] ?? "";
+    const components = read("./components.css");
+    expect(root).toContain("--border-width:");
+    expect(components).toMatch(/\.layout-editor\s*\{[^}]*border:\s*var\(--border-width\) solid var\(--border-subtle\)/s);
+  });
+
   it("uses contrast-validated theme colors for hover states", () => {
     const components = read("./components.css");
     const primaryHover = components.match(/\.button\[data-kind="primary"\]:hover\s*\{([^}]*)\}/)?.[1] ?? "";
