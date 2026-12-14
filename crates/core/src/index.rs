@@ -2252,7 +2252,7 @@ fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> Result<()> {
                 relation_property_value(&value_type, text, json)
             };
             if let Some(value) = value {
-                file_values.insert((file_id, key), value);
+                file_values.insert((file_id, key.to_lowercase()), value);
             }
         }
     }
@@ -2270,7 +2270,9 @@ fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> Result<()> {
         for row in rows {
             let (file_id, key, json) = row?;
             if let Ok(value) = serde_json::from_str(&json) {
-                file_values.entry((file_id, key)).or_insert(value);
+                file_values
+                    .entry((file_id, key.to_lowercase()))
+                    .or_insert(value);
             }
         }
     }
@@ -2290,7 +2292,10 @@ fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> Result<()> {
             if let Ok(keys) = serde_json::from_str::<Vec<String>>(&json) {
                 let entry = policies.entry(file_id).or_default();
                 for key in keys {
-                    if !entry.contains(&key) {
+                    if !entry
+                        .iter()
+                        .any(|seen| seen.to_lowercase() == key.to_lowercase())
+                    {
                         entry.push(key);
                     }
                 }
@@ -2331,14 +2336,17 @@ fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> Result<()> {
                 let (right_id, right_path) = &group[right];
                 let mut keys = policies.get(left_id).cloned().unwrap_or_default();
                 for key in policies.get(right_id).into_iter().flatten() {
-                    if !keys.contains(key) {
+                    if !keys
+                        .iter()
+                        .any(|seen| seen.to_lowercase() == key.to_lowercase())
+                    {
                         keys.push(key.clone());
                     }
                 }
                 let distinguishable = keys.iter().any(|key| {
                     match (
-                        file_values.get(&(*left_id, key.clone())),
-                        file_values.get(&(*right_id, key.clone())),
+                        file_values.get(&(*left_id, key.to_lowercase())),
+                        file_values.get(&(*right_id, key.to_lowercase())),
                     ) {
                         (Some(left), Some(right)) => left != right,
                         _ => false,
@@ -8402,11 +8410,12 @@ where
                 .collect::<rusqlite::Result<Vec<_>>>()?
         };
         let mut keys = Vec::new();
+        let mut seen_keys = HashSet::new();
         for json in fields {
             let field_keys = serde_json::from_str::<Vec<String>>(&json)
                 .map_err(|error| Error::Catalog(error.to_string()))?;
             for key in field_keys {
-                if !keys.contains(&key) {
+                if seen_keys.insert(key.to_lowercase()) {
                     keys.push(key);
                 }
             }
@@ -8418,7 +8427,7 @@ where
                 .conn
                 .query_row(
                     "SELECT value_type,value_text,value_num,value_json FROM properties
-                     WHERE file_id=?1 AND block_id IS NULL AND key=?2 AND conflict=0
+                     WHERE file_id=?1 AND block_id IS NULL AND key=?2 COLLATE NOCASE AND conflict=0
                      ORDER BY property_id DESC LIMIT 1",
                     params![file_id, key],
                     |row| {
@@ -8446,7 +8455,7 @@ where
                     .conn
                     .query_row(
                         "SELECT default_json FROM field_rules
-                         WHERE file_id=?1 AND key=?2 AND default_json IS NOT NULL",
+                         WHERE file_id=?1 AND key=?2 COLLATE NOCASE AND default_json IS NOT NULL",
                         params![file_id, key],
                         |row| row.get::<_, String>(0),
                     )
@@ -8568,7 +8577,7 @@ where
                 self.conn
                     .query_row(
                         "SELECT disambiguate_json FROM field_rules
-                         WHERE file_id=?1 AND key=?2 AND value_type='link'",
+                         WHERE file_id=?1 AND key=?2 COLLATE NOCASE AND value_type='link'",
                         params![file_id, field],
                         |row| row.get(0),
                     )
@@ -8604,10 +8613,10 @@ where
                    JOIN properties current_value
                      ON current_value.file_id=current.id
                     AND current_value.block_id IS NULL
-                    AND current_value.key=candidate_value.key
+                    AND current_value.key=candidate_value.key COLLATE NOCASE
                    WHERE candidate_value.file_id=candidate.id
                      AND candidate_value.block_id IS NULL
-                     AND candidate_value.key=?{position}
+                     AND candidate_value.key=?{position} COLLATE NOCASE
                      AND candidate_value.conflict=0 AND current_value.conflict=0
                      AND candidate_value.value_type=current_value.value_type
                      AND candidate_value.value_text IS current_value.value_text
@@ -13140,7 +13149,7 @@ mod tests {
                 "attribute_c":{"type":"string"},
                 "attribute_d":{"type":"string"},
                 "attribute_e":{"type":"string"},
-                "link_one":{"type":"string","x-notes":{"kind":"link","disambiguate_by":["attribute_b","attribute_a","attribute_b"]}},
+                "link_one":{"type":"string","x-notes":{"kind":"link","disambiguate_by":["ATTRIBUTE_B","ATTRIBUTE_A","attribute_b"]}},
                 "link_two":{"type":"string","x-notes":{"kind":"link","disambiguate_by":["attribute_c","attribute_e","attribute_a"]}}
               }
             }"#,
@@ -13164,22 +13173,22 @@ mod tests {
         .unwrap();
         fs::write(
             dir.path().join("Alpha.md"),
-            "---\nfixture_class: first\nattribute_a: Alpha\nattribute_b: shared\nattribute_c: shared\nattribute_d: shared\naliases: [Shared name]\n---\n",
+            "---\nfixture_class: first\nATTRIBUTE_A: 東京\nATTRIBUTE_B: 共有\nATTRIBUTE_C: 共享\nATTRIBUTE_D: shared\naliases: [共同名称]\n---\n",
         )
         .unwrap();
         fs::write(
             dir.path().join("Bravo.md"),
-            "---\nfixture_class: second\nattribute_a: Alpha\nattribute_b: shared\nattribute_c: shared\nattribute_d: shared\naliases: [Shared name]\n---\n",
+            "---\nfixture_class: second\nATTRIBUTE_A: 東京\nATTRIBUTE_B: 共有\nATTRIBUTE_C: 共享\nATTRIBUTE_D: shared\naliases: [共同名称]\n---\n",
         )
         .unwrap();
         fs::write(
             dir.path().join("Charlie.md"),
-            "---\nfixture_class: first\nattribute_a: Alpha\nattribute_b: shared\nattribute_c: shared\nattribute_d: first\naliases: [Asymmetric name]\n---\n",
+            "---\nfixture_class: first\nATTRIBUTE_A: 東京\nATTRIBUTE_B: 共有\nATTRIBUTE_C: 共享\nATTRIBUTE_D: first\naliases: [Asymmetric name]\n---\n",
         )
         .unwrap();
         fs::write(
             dir.path().join("Delta.md"),
-            "---\nfixture_class: second\nattribute_a: Alpha\nattribute_b: shared\nattribute_c: shared\nattribute_d: second\naliases: [Asymmetric name]\n---\n",
+            "---\nfixture_class: second\nATTRIBUTE_A: 東京\nATTRIBUTE_B: 共有\nATTRIBUTE_C: 共享\nATTRIBUTE_D: second\naliases: [Asymmetric name]\n---\n",
         )
         .unwrap();
 
@@ -13187,7 +13196,7 @@ mod tests {
         let (_index_dir, mut index) = index_for(&dir);
         index.sync(&vault).unwrap();
         let reader = index.reader().unwrap();
-        let suggestions = reader.suggest_links("shared name", 10).unwrap();
+        let suggestions = reader.suggest_links("共同", 10).unwrap();
 
         let labels = suggestions
             .iter()
@@ -13205,19 +13214,24 @@ mod tests {
             [
                 (
                     "Alpha.md",
-                    Some(
-                        "Alpha — attribute_b: shared, attribute_a: Alpha, attribute_c: shared"
-                            .into()
-                    ),
+                    Some("Alpha — ATTRIBUTE_B: 共有, ATTRIBUTE_A: 東京, attribute_c: 共享".into()),
                 ),
                 (
                     "Bravo.md",
                     Some(
-                        "Bravo — attribute_c: shared, attribute_b: shared, attribute_d: shared"
-                            .into()
+                        "Bravo — attribute_c: 共享, attribute_b: 共有, attribute_d: shared".into()
                     ),
                 ),
             ]
+        );
+
+        let empty_query = reader.suggest_links("", 10).unwrap();
+        assert_eq!(
+            empty_query
+                .iter()
+                .filter(|suggestion| suggestion.alias.as_deref() == Some("共同名称"))
+                .count(),
+            2
         );
 
         for path in ["Alpha.md", "Bravo.md"] {

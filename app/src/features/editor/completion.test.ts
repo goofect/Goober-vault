@@ -16,8 +16,10 @@ const index: Suggestions = {
 };
 
 function at(text: string, explicit = false) {
-  const state = EditorState.create({ doc: text, selection: { anchor: text.length } });
-  return new CompletionContext(state, text.length, explicit);
+  const initial = EditorState.create({ doc: text });
+  const position = initial.doc.length;
+  const state = initial.update({ selection: { anchor: position } }).state;
+  return new CompletionContext(state, position, explicit);
 }
 
 describe("suggestions", () => {
@@ -51,6 +53,46 @@ describe("suggestions", () => {
     calls.length = 0;
     await linkSource(source)(at("A paragraph [[Al"));
     expect(calls).toEqual([["Al", undefined]]);
+  });
+
+  it("keeps empty and Unicode queries attached to BOM/CRLF frontmatter fields", async () => {
+    const calls: [string, string | undefined][] = [];
+    const source: Suggestions = {
+      ...index,
+      notes: async (query, field?) => {
+        calls.push([query, field]);
+        return [];
+      },
+    };
+
+    await linkSource(source)(at("\uFEFF---\r\nowner: [["));
+    expect(calls).toEqual([["", "owner"]]);
+
+    calls.length = 0;
+    await linkSource(source)(at("\uFEFF---\r\nowner: \"[[東京"));
+    expect(calls).toEqual([["東京", "owner"]]);
+  });
+
+  it("discards an older completion when a newer request resolves first", async () => {
+    type Results = Awaited<ReturnType<Suggestions["notes"]>>;
+    const pending = new Map<string, (results: Results) => void>();
+    const source: Suggestions = {
+      ...index,
+      notes: (query) => new Promise((resolve) => pending.set(query, resolve)),
+    };
+
+    const older = at("owner: [[Al");
+    let olderAborted = false;
+    Object.defineProperty(older, "aborted", { get: () => olderAborted });
+    const olderResult = linkSource(source)(older);
+    const newerResult = linkSource(source)(at("owner: [[Alp"));
+
+    olderAborted = true;
+    pending.get("Alp")!([{ path: "Alpha.md", title: "Alpha", alias: null }]);
+    expect((await newerResult)?.options.map((option) => option.label)).toEqual(["Alpha"]);
+
+    pending.get("Al")!([{ path: "Alpine.md", title: "Alpine", alias: null }]);
+    expect(await olderResult).toBeNull();
   });
 
   it("uses a collision label while keeping alias insertion intact", async () => {
