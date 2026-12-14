@@ -9,6 +9,7 @@ import type { LayoutPanelViewRequest, SavedViewDocument, SavedViewRegistry, Save
 import type { LayoutRegistry, LayoutSaveRequest, LayoutSaveTextRequest, LayoutDocument } from "./types";
 import type { KeymapFile } from "./types";
 import type { ViewBlockRequest, ViewBlockResult, ViewBlockSaveRequest } from "./types";
+import type { ConstructorSelection } from "./types";
 
 export type * from "./types";
 
@@ -317,6 +318,10 @@ export const host = {
     invoke<BlockMoveFinish>("block_move_finish", { moveId, confirmed }),
   blockMoveDismiss: (moveId: string) => invoke<void>("block_move_dismiss", { moveId }),
   schemaStatus: () => read<SchemaStatus[]>("schema_status"),
+  constructorSelection: (schemaHints: string[]) => read<ConstructorSelection>(
+    "constructor_selection",
+    { schemaHints },
+  ),
   schemaAdoptActive: (
     schemaId: string,
     expectedActiveHash: string | null,
