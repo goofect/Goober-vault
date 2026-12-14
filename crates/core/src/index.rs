@@ -3763,11 +3763,11 @@ impl Index {
         Ok(pending)
     }
 
-    pub fn prepare_rebuild_with_catalog(
-        &mut self,
+    pub fn prepare_rebuild_with_catalog<'a>(
+        &'a mut self,
         vault: &Vault,
-        catalog: &Catalog,
-    ) -> Result<PendingSync<'_>> {
+        catalog: &'a Catalog,
+    ) -> Result<PendingSync<'a>> {
         let mut pending = self.prepare(vault, SyncScope::Full, true, Some(catalog))?;
         pending.report.rebuilt = Some("rebuild requested".into());
         Ok(pending)
@@ -3797,22 +3797,22 @@ impl Index {
         self.prepare(vault, scope, false, None)
     }
 
-    pub fn prepare_sync_with_catalog(
-        &mut self,
+    pub fn prepare_sync_with_catalog<'a>(
+        &'a mut self,
         vault: &Vault,
         scope: SyncScope<'_>,
-        catalog: &Catalog,
-    ) -> Result<PendingSync<'_>> {
+        catalog: &'a Catalog,
+    ) -> Result<PendingSync<'a>> {
         self.prepare(vault, scope, false, Some(catalog))
     }
 
-    fn prepare(
-        &mut self,
+    fn prepare<'a>(
+        &'a mut self,
         vault: &Vault,
         scope: SyncScope<'_>,
         clear: bool,
-        catalog: Option<&Catalog>,
-    ) -> Result<PendingSync<'_>> {
+        catalog: Option<&'a Catalog>,
+    ) -> Result<PendingSync<'a>> {
         let sync_lock = if self.memory {
             None
         } else {
@@ -4356,6 +4356,7 @@ impl Index {
             tx.execute("DELETE FROM files WHERE id=?1", [row.id])?;
             report.removed.push(path);
         }
+        let mut orphaned_identities = Vec::new();
         if catalog.is_some() {
             let mut seen = HashSet::new();
             let mut orphaned = Vec::new();
@@ -4383,11 +4384,11 @@ impl Index {
             } else {
                 current_identity_evidence(vault, &tx, &orphaned)?
             };
-            if let Some(catalog) = catalog {
-                for previous in &orphaned {
-                    catalog.orphan_identity(&previous.block_id, &previous.fingerprint)?;
-                }
-            }
+            orphaned_identities.extend(
+                orphaned
+                    .iter()
+                    .map(|previous| (previous.block_id.clone(), previous.fingerprint.clone())),
+            );
             for previous in orphaned {
                 let (candidates, _matched_by, source_evidence) =
                     identity_candidates(&evidence, &previous);
@@ -4435,6 +4436,8 @@ impl Index {
             report,
             started,
             _sync_lock: sync_lock,
+            catalog,
+            orphaned_identities,
         })
     }
 }
@@ -4445,14 +4448,29 @@ pub struct PendingSync<'a> {
     pub report: SyncReport,
     started: Instant,
     _sync_lock: Option<fs::File>,
+    catalog: Option<&'a Catalog>,
+    orphaned_identities: Vec<(String, BlockFingerprint)>,
 }
 
 impl PendingSync<'_> {
     /// Makes the new index visible to readers.
     pub fn commit(self) -> Result<SyncReport> {
-        self.tx.commit()?;
-        let mut report = self.report;
-        report.ms = self.started.elapsed().as_secs_f64() * 1000.0;
+        let PendingSync {
+            tx,
+            report,
+            started,
+            _sync_lock,
+            catalog,
+            orphaned_identities,
+        } = self;
+        tx.commit()?;
+        if let Some(catalog) = catalog {
+            for (id, fingerprint) in orphaned_identities {
+                catalog.orphan_identity(&id, &fingerprint)?;
+            }
+        }
+        let mut report = report;
+        report.ms = started.elapsed().as_secs_f64() * 1000.0;
         Ok(report)
     }
 }
@@ -14423,6 +14441,29 @@ mod tests {
 
         let deleted = "\u{feff}# Group A\r\n\r\n";
         fs::write(vault_dir.path().join("item.md"), deleted).unwrap();
+        let pending = index
+            .prepare_sync_with_catalog(
+                &Vault::open(vault_dir.path()).unwrap(),
+                SyncScope::Full,
+                &catalog,
+            )
+            .unwrap();
+        drop(pending);
+        assert_eq!(
+            catalog.identity_for(&fingerprint).unwrap(),
+            Some(old_id.clone())
+        );
+        assert!(
+            index
+                .reader()
+                .unwrap()
+                .blocks("item.md")
+                .unwrap()
+                .blocks
+                .iter()
+                .any(|block| block.block.block_id == old_id)
+        );
+
         let report = index
             .sync_with_catalog(&Vault::open(vault_dir.path()).unwrap(), &catalog)
             .unwrap();

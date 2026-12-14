@@ -3629,13 +3629,14 @@ impl Catalog {
         {
             return Ok(());
         }
-        let fingerprint: Value =
+        let fingerprint_value: Value =
             serde_json::from_str(&key).map_err(|error| Error::Catalog(error.to_string()))?;
         self.append(
             "identity.orphan",
             &id,
-            serde_json::json!({"fingerprint":fingerprint}),
+            serde_json::json!({"fingerprint":fingerprint_value}),
         )?;
+        self.forget_provisional(fingerprint);
         let events = self.events.lock().unwrap().clone();
         *self.identities.lock().unwrap() = identity_map_from_events(&events);
         *self.ambiguous_identities.lock().unwrap() = ambiguous_identity_keys(&events);
@@ -5237,6 +5238,12 @@ mod tests {
             ))])
             .unwrap();
         catalog.orphan_identity(&old_id, &fingerprint).unwrap();
+        assert_eq!(catalog.identity_for(&fingerprint).unwrap(), None);
+        assert!(
+            catalog
+                .set_app_property(&provisional, "status", Value::from("later"), &[])
+                .is_err()
+        );
         assert_eq!(catalog.identity_for(&fingerprint).unwrap(), None);
         drop(catalog);
 
