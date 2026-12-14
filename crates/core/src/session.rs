@@ -8537,6 +8537,98 @@ mod tests {
     }
 
     #[test]
+    fn layout_save_refuses_removed_or_replaced_files_without_recreating_them() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "item\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let raw = serde_json::json!({
+            "format": 2,
+            "id": "Alpha",
+            "root": { "tabs": [] }
+        });
+        let created = session
+            .save_layout(crate::layouts::LayoutSaveRequest {
+                id: "Alpha".into(),
+                raw: raw.clone(),
+                expected_hash: None,
+            })
+            .unwrap();
+        let path = dir.path().join(".notes-app/layouts/Alpha.json");
+        fs::remove_file(&path).unwrap();
+
+        let removed = session.save_layout(crate::layouts::LayoutSaveRequest {
+            id: "Alpha".into(),
+            raw: raw.clone(),
+            expected_hash: Some(created.hash.clone()),
+        });
+        assert!(matches!(removed, Err(Error::StalePlan(_))));
+        assert!(!path.exists());
+
+        fs::create_dir(&path).unwrap();
+        let replaced = session.save_layout(crate::layouts::LayoutSaveRequest {
+            id: "Alpha".into(),
+            raw,
+            expected_hash: Some(created.hash),
+        });
+        assert!(matches!(replaced, Err(Error::UnsafePatch(_))));
+        assert!(path.is_dir());
+        assert_eq!(fs::read_dir(path).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn oversized_layout_text_update_leaves_the_existing_file_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "item\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let created = session
+            .save_layout_text(crate::layouts::LayoutSaveTextRequest {
+                id: "Alpha".into(),
+                raw_json: r#"{"format":2,"id":"Alpha","root":{"tabs":[]}}"#.into(),
+                expected_hash: None,
+            })
+            .unwrap();
+        let path = dir.path().join(".notes-app/layouts/Alpha.json");
+        let before = fs::read(&path).unwrap();
+        let oversized = format!(
+            r#"{{"format":2,"id":"Alpha","root":{{"tabs":[]}},"future_member":"{}"}}"#,
+            "x".repeat(crate::layouts::MAX_LAYOUT_BYTES as usize),
+        );
+
+        let result = session.save_layout_text(crate::layouts::LayoutSaveTextRequest {
+            id: "Alpha".into(),
+            raw_json: oversized,
+            expected_hash: Some(created.hash),
+        });
+
+        assert!(matches!(result, Err(Error::InvalidQuery(_))));
+        assert_eq!(fs::read(path).unwrap(), before);
+    }
+
+    #[test]
+    fn layout_text_save_round_trips_unicode_panel_names_from_crlf_json() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "item\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let name = "Māori café — 東京 🧑🏽‍💻";
+        let raw_json = format!(
+            "{{\r\n  \"format\": 2,\r\n  \"id\": \"Alpha\",\r\n  \"root\": {{ \"tabs\": [{{ \"kind\": \"list\", \"name\": {}, \"source\": {{ \"focus\": true }} }}] }}\r\n}}",
+            serde_json::to_string(name).unwrap(),
+        );
+
+        let saved = session
+            .save_layout_text(crate::layouts::LayoutSaveTextRequest {
+                id: "Alpha".into(),
+                raw_json,
+                expected_hash: None,
+            })
+            .unwrap();
+
+        assert_eq!(saved.raw["root"]["tabs"][0]["name"], name);
+        let bytes = fs::read(dir.path().join(".notes-app/layouts/Alpha.json")).unwrap();
+        assert!(std::str::from_utf8(&bytes).unwrap().contains(name));
+    }
+
+    #[test]
     fn layout_text_save_rejects_duplicate_keys_and_preserves_unknown_members() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("Alpha.md"), "item\n").unwrap();

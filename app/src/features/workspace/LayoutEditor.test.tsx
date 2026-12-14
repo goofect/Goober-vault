@@ -157,6 +157,24 @@ describe("layout JSON editor", () => {
     expect(hostMock.layoutSaveText).not.toHaveBeenCalled();
   });
 
+  it("keeps Unicode panel names intact in the generated form and preview", () => {
+    openEditor();
+    root.querySelector<HTMLLIElement>("[aria-label='Alpha (list)']")!.focus();
+    const name = root.querySelector<HTMLInputElement>("input[aria-label='Panel name']")!;
+    const panelName = "Māori café — 東京 🧑🏽‍💻";
+
+    name.value = panelName;
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+
+    const draft = JSON.parse(root.querySelector<HTMLTextAreaElement>("textarea")!.value);
+    expect(draft.root.children[0].tabs[0].name).toBe(panelName);
+    expect(root.querySelector("[aria-label='Layout preview']")?.textContent).toContain(panelName);
+    expect(
+      [...root.querySelectorAll<HTMLElement>("[role='treeitem']")]
+        .some((item) => item.getAttribute("aria-label") === `${panelName} (list)`),
+    ).toBe(true);
+  });
+
   it("edits generated source and tree fields while retaining undeclared members", () => {
     const current = layout();
     const panel = (current.raw as { root: { children: Array<{ tabs: Array<Record<string, unknown>> }> } })
