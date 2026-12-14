@@ -2,13 +2,15 @@ import { createSignal, For, Show } from "solid-js";
 import {
   catalog,
   dismiss,
+  dismissBlockMove,
+  finishIncompleteBlockMove,
   loadDevices,
   relink,
   relinkNoteIdentity,
   retireDevice,
   showTransfer,
 } from "./catalog";
-import type { IdentityReview, NoteIdentityReview } from "../../host";
+import type { BlockMoveChangedNote, IdentityReview, IncompleteBlockMove, NoteIdentityReview } from "../../host";
 
 const short = (id: string) => id.slice(0, 8);
 
@@ -71,11 +73,61 @@ function NoteIdentityReviewItem(props: { review: NoteIdentityReview }) {
   );
 }
 
-/** Catalog and transfer notices in the status bar. Each is quiet until it has something
- *  to say, and nothing here changes a note. */
+function IncompleteMoveItem(props: { move: IncompleteBlockMove }) {
+  const [changed, setChanged] = createSignal<BlockMoveChangedNote[] | null>(null);
+  const [pending, setPending] = createSignal(false);
+  const run = async (action: () => Promise<void>) => {
+    if (pending()) return;
+    setPending(true);
+    try {
+      await action();
+    } finally {
+      setPending(false);
+    }
+  };
+  const finish = (confirmed: Record<string, string> = {}) => run(async () => {
+    const outcome = await finishIncompleteBlockMove(props.move.move_id, confirmed);
+    setChanged(outcome?.kind === "changed" ? outcome.notes : null);
+  });
+  const dismiss = () => run(() => dismissBlockMove(props.move.move_id));
+  const confirmed = () => Object.fromEntries((changed() ?? []).map((note) => [note.note, note.hash]));
+
+  return (
+    <li role="listitem">
+      <strong>Move from {props.move.source} to {props.move.destination}</strong>
+      <span>Block ^{props.move.anchor} could not finish: {props.move.reason}.</span>
+      <Show when={props.move.pending_notes.length > 0}>
+        <span>Waiting on: {props.move.pending_notes.join(", ")}</span>
+      </Show>
+      <div class="review-actions">
+        <button class="link-button" type="button" disabled={pending()} onClick={() => void finish()}>
+          Finish
+        </button>
+        <button class="link-button" type="button" disabled={pending()} onClick={() => void dismiss()}>
+          Dismiss
+        </button>
+      </div>
+      <Show when={(changed()?.length ?? 0) > 0}>
+        <span>These notes changed since this move was planned:</span>
+        <ul class="diagnostic-list start" role="list" aria-label="Changed notes">
+          <For each={changed() ?? []}>
+            {(note) => <li role="listitem">{note.note} changed since this move was planned.</li>}
+          </For>
+        </ul>
+        <button class="link-button" type="button" disabled={pending()} onClick={() => void finish(confirmed())}>
+          Confirm changed notes and finish
+        </button>
+      </Show>
+    </li>
+  );
+}
+
+/** Catalog and transfer notices in the status bar. Note changes go through the core's
+ *  revision-checked commands. */
 export function CatalogStatus() {
   const [confirming, setConfirming] = createSignal<string | null>(null);
   const problems = () => catalog.sync.ambiguous_fingerprints.length;
+  const diagnostics = () => catalog.sync.diagnostics ?? [];
 
   return (
     <>
@@ -88,6 +140,14 @@ export function CatalogStatus() {
         <span title="Two devices gave the same block different identities. Both are kept until you choose.">
           {problems()} {problems() === 1 ? "block has" : "blocks have"} two identities
         </span>
+      </Show>
+      <Show when={diagnostics().length > 0}>
+        <details class="status-diagnostics">
+          <summary>{diagnostics().length} catalog sync {diagnostics().length === 1 ? "diagnostic" : "diagnostics"}</summary>
+          <ul class="diagnostic-list start" role="list" aria-label="Catalog sync diagnostics">
+            <For each={diagnostics()}>{(diagnostic) => <li role="listitem">{diagnostic}</li>}</For>
+          </ul>
+        </details>
       </Show>
       <Show when={catalog.reviews.length > 0}>
         <details class="status-diagnostics">
@@ -107,6 +167,18 @@ export function CatalogStatus() {
           <ul class="diagnostic-list start" role="list" aria-label="Note identity reviews">
             <For each={catalog.noteIdentityReviews}>
               {(review) => <NoteIdentityReviewItem review={review} />}
+            </For>
+          </ul>
+        </details>
+      </Show>
+      <Show when={catalog.incompleteMoves.length > 0}>
+        <details class="status-diagnostics">
+          <summary>
+            {catalog.incompleteMoves.length} incomplete {catalog.incompleteMoves.length === 1 ? "block move needs" : "block moves need"} attention
+          </summary>
+          <ul class="diagnostic-list start" role="list" aria-label="Incomplete block moves">
+            <For each={catalog.incompleteMoves}>
+              {(move) => <IncompleteMoveItem move={move} />}
             </For>
           </ul>
         </details>
