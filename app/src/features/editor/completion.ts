@@ -146,7 +146,29 @@ function linkName(path: string, title: string, sameTitle: number): string {
 function linkField(context: CompletionContext, from: number): string | undefined {
   const line = context.state.doc.lineAt(from);
   const before = line.text.slice(0, from - line.from);
-  const inline = /(?:^|\s)([^:\s]+)\s*::\s*[\s\S]*$/.exec(before);
+  const spans = [...before.matchAll(/([\[(])(?![\[(])([^:\s]+)\s*::/g)];
+  for (let index = spans.length - 1; index >= 0; index--) {
+    const span = spans[index]!;
+    const opening = span[1]!;
+    const closing = opening === "[" ? "]" : ")";
+    let depth = 1;
+    for (let position = span.index! + span[0].length; position < before.length && depth > 0; position++) {
+      if (opening === "[" && before.startsWith("[[", position)) {
+        depth += 2;
+        position++;
+      } else if (opening === "[" && before.startsWith("]]", position)) {
+        depth -= 2;
+        position++;
+      } else if (before[position] === opening) {
+        depth++;
+      } else if (before[position] === closing) {
+        depth--;
+      }
+    }
+    if (depth > 0) return span[2];
+  }
+
+  const inline = /(?:^|\s)(?![\[(])([^:\s]+)\s*::\s*[\s\S]*$/.exec(before);
   if (inline) return inline[1];
 
   const doc = context.state.doc;

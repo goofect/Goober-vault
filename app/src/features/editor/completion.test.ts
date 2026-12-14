@@ -59,6 +59,57 @@ describe("suggestions", () => {
     expect(calls).toEqual([["Al", undefined]]);
   });
 
+  it("uses the key from an unclosed inline field span containing a wiki link", async () => {
+    const calls: [string, string | undefined][] = [];
+    const source: Suggestions = {
+      ...index,
+      notes: async (query, field?) => {
+        calls.push([query, field]);
+        return [];
+      },
+    };
+
+    await linkSource(source)(at("text [owner:: [[Al"));
+    await linkSource(source)(at("text [owner:: [[Target]] then [[Al"));
+    await linkSource(source)(at("text (owner:: [[Al"));
+    await linkSource(source)(at("text [group:: (owner:: [[Al"));
+    expect(calls).toEqual([
+      ["Al", "owner"],
+      ["Al", "owner"],
+      ["Al", "owner"],
+      ["Al", "owner"],
+    ]);
+  });
+
+  it("treats prose after a closed inline field span as unranked", async () => {
+    const calls: [string, string | undefined][] = [];
+    const source: Suggestions = {
+      ...index,
+      notes: async (query, field?) => {
+        calls.push([query, field]);
+        return [];
+      },
+    };
+
+    await linkSource(source)(at("[owner:: x] then prose [[Al"));
+    expect(calls).toEqual([["Al", undefined]]);
+  });
+
+  it("keeps line properties working with and without a list marker", async () => {
+    const calls: [string, string | undefined][] = [];
+    const source: Suggestions = {
+      ...index,
+      notes: async (query, field?) => {
+        calls.push([query, field]);
+        return [];
+      },
+    };
+
+    await linkSource(source)(at("owner:: [[Al"));
+    await linkSource(source)(at("- owner:: [[Al"));
+    expect(calls).toEqual([["Al", "owner"], ["Al", "owner"]]);
+  });
+
   it("keeps field ranking for links in multiline YAML sequence values", async () => {
     const calls: [string, string | undefined][] = [];
     const source: Suggestions = {
