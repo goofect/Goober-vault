@@ -205,9 +205,25 @@ const STYLE_PROPERTIES: &[&str] = &[
     "cursor",
 ];
 
+/// Classes that put an element against the whole window (`position: fixed`), which
+/// `STYLE_PROPERTIES` exists to prevent, so a note may not use them. Every other class is
+/// kept. `app/src/styles/reservedClasses.test.mjs` checks the app's CSS against this list;
+/// `cm-announced` is CodeMirror's own, set from JavaScript.
+const RESERVED_CLASSES: &[&str] = &[
+    "cm-announced",
+    "cm-completion-anchor",
+    "cm-link-preview-anchor",
+    "cm-link-preview-rect-fallback",
+    "context-menu",
+    "editor-block-drag-ghost",
+    "query-table-active-proxy",
+    "theme-status-diagnostics",
+    "workspace-drag-ghost",
+];
+
 /// The one HTML sanitiser, for note HTML the editor draws and for rendered embeds. It
 /// keeps formatting, classes, `data-`/`aria-` attributes and inline `style` (filtered to
-/// `STYLE_PROPERTIES`), and removes scripts, event handlers, `javascript:` URLs, frames,
+/// `STYLE_PROPERTIES`; classes in `RESERVED_CLASSES` are dropped), and removes scripts, event handlers, `javascript:` URLs, frames,
 /// objects, forms and `<style>` elements (which would restyle the whole app).
 fn sanitizer() -> ammonia::Builder<'static> {
     let mut b = ammonia::Builder::default();
@@ -233,6 +249,16 @@ fn sanitizer() -> ammonia::Builder<'static> {
         .add_tag_attributes("td", ["style", "bgcolor", "width"])
         .add_tag_attributes("th", ["style", "bgcolor", "width"])
         .filter_style_properties(STYLE_PROPERTIES.iter().copied().collect())
+        .attribute_filter(|_, attribute, value| {
+            if attribute != "class" {
+                return Some(value.into());
+            }
+            let kept: Vec<&str> = value
+                .split_ascii_whitespace()
+                .filter(|class| !RESERVED_CLASSES.contains(class))
+                .collect();
+            Some(kept.join(" ").into())
+        })
         // Inputs are shown, never used: a checkbox in a task list, not a form.
         .set_tag_attribute_value("input", "disabled", "");
     b
@@ -1022,6 +1048,17 @@ mod tests {
         assert!(
             out.contains("<mark>") && out.contains("background-color"),
             "{out}"
+        );
+    }
+
+    #[test]
+    fn sanitizer_drops_only_the_classes_that_cover_the_window() {
+        let out = sanitize_html(
+            r#"<div class="cm-link-preview-rect-fallback&#32;mine&#9;workspace-drag-ghost cm-mine query-x">a</div><span class="context-menu">b</span>"#,
+        );
+        assert_eq!(
+            out,
+            r#"<div class="mine cm-mine query-x">a</div><span class="">b</span>"#
         );
     }
 
