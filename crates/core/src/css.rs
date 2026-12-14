@@ -40,6 +40,7 @@ pub fn read_free_form_css(source: &str) -> FreeFormCss {
         };
     }
 
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let mut parser = Parser::new(source);
     let mut reader = StylesheetReader::default();
     let (css, errors) = {
@@ -750,6 +751,46 @@ mod tests {
 
         assert!(loaded.css.is_empty());
         assert_eq!(codes(&css), ["css.too_large"]);
+    }
+
+    #[test]
+    fn accepts_a_stylesheet_at_the_byte_limit() {
+        let mut css = String::from(".item { color: red; }");
+        css.push_str(&" ".repeat(256 * 1024 - css.len()));
+
+        let loaded = read_free_form_css(&css);
+
+        assert_eq!(css.len(), 256 * 1024);
+        assert!(loaded.css.contains(".item"));
+        assert!(loaded.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn handles_empty_input_and_a_utf8_bom() {
+        let empty = read_free_form_css("");
+        assert!(empty.css.is_empty());
+        assert!(empty.diagnostics.is_empty());
+
+        let with_bom = read_free_form_css("\u{feff}.item { color: red; }");
+        assert!(with_bom.css.contains(".item"));
+        assert!(!with_bom.css.contains('\u{feff}'));
+        assert!(with_bom.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn preserves_unicode_and_reports_crlf_lines() {
+        let loaded = read_free_form_css(
+            ".item { content: \"café 雪\"; }\r\n@media (min-width: 1px);\r\n.entry { color: blue; }",
+        );
+
+        assert!(loaded.css.contains("café 雪"));
+        assert!(loaded.css.contains(".entry"));
+        let malformed = loaded
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.code == "css.parse_error")
+            .expect("malformed rule diagnostic");
+        assert_eq!(malformed.line, Some(2));
     }
 
     #[test]
