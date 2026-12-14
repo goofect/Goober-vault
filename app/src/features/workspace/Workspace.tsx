@@ -4,7 +4,7 @@ import { render } from "solid-js/web";
 import "../../styles/workspace.css";
 import "../../styles/workspace-vendor.css";
 import { errorText, host } from "../../host";
-import type { LayoutDocument, LayoutDock, LayoutNode, PanelViewState, SavedViewTree, WorkspaceState } from "../../host";
+import type { LayoutDock, LayoutNode, PanelViewState, SavedViewTree, WorkspaceState } from "../../host";
 import { DockArea } from "./DockArea";
 import { setState, state } from "../../state/vault";
 import { restoreSidebarState, setSidebarHidden, Sidebar, sidebarHidden, sidebarWidth, storeSidebarWidth } from "../sidebar/Sidebar";
@@ -21,11 +21,9 @@ import { captureLayoutPanelMoves, capturePanelMoveAcrossAreas, layoutMoveTargets
 import { installSplitKeyboardResize } from "./splitKeyboardResize";
 import { attachWorkspaceTransitionRoot, runWorkspaceTransition, skipWorkspaceTransition } from "./workspaceTransition";
 import { acceptsPanelDrop, createPanelGroupDragGhost, draggedPanelId, setPanelDragPayload } from "./workspaceDnd";
+import { FALLBACK_LAYOUT_KEY, FALLBACK_PANEL_IDS, fallbackLayoutDocument } from "./fallbackLayout";
 
-const FILE_TREE_PANEL = "fallback-file-tree";
-const NOTE_PANEL = "fallback-note";
-const RECORD_PANEL = "fallback-record";
-const FALLBACK_LAYOUT_KEY = "fallback";
+const NOTE_PANEL = FALLBACK_PANEL_IDS.note;
 const FALLBACK_EDITOR_MINIMUM_SHARE = 1 / 3;
 const FILE_TREE_COMPONENT = "file-tree";
 const NOTE_COMPONENT = "note";
@@ -38,49 +36,6 @@ type PendingLayoutWrite = {
   layoutId: string;
   vaultKey: string;
 };
-
-function fallbackLayoutDocument(dockSize: number): LayoutDocument {
-  return {
-    spec: {
-      format: 2,
-      id: "fallback",
-      name: null,
-      root: {
-        node_type: "tabs",
-        id: "fallback-main-tabs",
-        panels: [{ id: NOTE_PANEL, name: "Note", kind: "editor", follow_focus: false, raw: { kind: "editor" } }],
-      },
-      docks: [
-        {
-          id: "left",
-          side: "left",
-          size: dockSize,
-          strip: "folded",
-          root: {
-            node_type: "tabs",
-            id: "fallback-left-tabs",
-            panels: [{ id: FILE_TREE_PANEL, name: "Files", kind: "file_tree", raw: { kind: "file_tree" } }],
-          },
-        },
-        {
-          id: "right",
-          side: "right",
-          size: dockSize,
-          strip: "folded",
-          root: {
-            node_type: "tabs",
-            id: "fallback-right-tabs",
-            panels: [{ id: RECORD_PANEL, name: "Record", kind: "record", follow_focus: true, raw: { kind: "record", follow_focus: true } }],
-          },
-        },
-      ],
-    },
-    hash: "fallback",
-    read_only: true,
-    diagnostics: [],
-    raw: {},
-  };
-}
 
 function fallbackDockSize(width: number, maximumShare = 1 / 3): number {
   return Math.max(0.05, Math.min(maximumShare, sidebarWidth() / Math.max(1, width)));

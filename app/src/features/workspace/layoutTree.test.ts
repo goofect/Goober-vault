@@ -68,6 +68,25 @@ describe("layout JSON outline", () => {
     expect(layoutOutline([])).toEqual([]);
   });
 
+  it("withholds the structure instead of showing a partial outline past the nesting limit", () => {
+    let node: unknown = { tabs: [] };
+    for (let depth = 0; depth < 40; depth += 1) node = { type: "row", children: [node] };
+    const raw = { root: node };
+
+    expect(layoutOutline(raw)).toEqual([]);
+    expect(layoutOutline({ root: { tabs: [] }, docks: { left: node } })).toEqual([]);
+    expect(layoutTreeCapabilities(raw, "root")).toEqual({
+      add: false,
+      duplicate: false,
+      moveUp: false,
+      moveDown: false,
+      indent: false,
+      outdent: false,
+      deleteNode: false,
+      deletePanel: false,
+    });
+  });
+
   it("removes only the selected panel and retains its unknown siblings and parent", () => {
     const raw = {
       format: 2,
