@@ -5,6 +5,7 @@ use std::path::Path;
 use notes_core::catalog::{
     AppPropertyRestore, AppPropertyState, AppPropertyWrite, CatalogDeviceState, CatalogSyncState,
 };
+use notes_core::constructors::ConstructorSelection;
 use notes_core::derivations::RuleFailureSummary;
 use notes_core::formula::{FormulaDiagnostic, FormulaResult, FormulaSeverity, FormulaValue};
 use notes_core::index::{IdentityCandidate, IdentityMatch, IdentityReview};
@@ -89,6 +90,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         BlockRef,
         CloseRequest,
         CloseRequestKind,
+        ConstructorSelection,
         Diagnostic,
         DiagnosticKind,
         DiagnosticSeverity,
