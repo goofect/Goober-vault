@@ -8102,6 +8102,14 @@ mod tests {
             Err(Error::StalePlan(_))
         ));
         assert_eq!(reopened.identity_reviews().len(), 1);
+
+        fs::remove_file(dir.path().join("Bravo.md")).unwrap();
+        fs::remove_file(dir.path().join("Charlie.md")).unwrap();
+        reopened.reconcile();
+        reopened.wait_for_index_barrier().unwrap();
+        let reviews = reopened.identity_reviews();
+        assert_eq!(reviews.len(), 1);
+        assert!(reviews[0].candidates.is_empty());
     }
 
     #[test]
@@ -8154,6 +8162,141 @@ mod tests {
             Err(Error::StalePlan(_))
         ));
         assert_eq!(reopened.note_identity_reviews().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn note_identity_review_returns_when_an_empty_candidate_set_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), b"").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let note_id = session.note_identity_id("Alpha.md").unwrap().unwrap();
+        session
+            .set_app_property("Alpha.md", "status", Value::String("ready".into()), &[])
+            .unwrap();
+
+        fs::remove_file(dir.path().join("Alpha.md")).unwrap();
+        session.reconcile();
+        session.wait_for_index_barrier().unwrap();
+        let review = session.note_identity_reviews().unwrap().remove(0);
+        assert!(review.candidate_paths.is_empty());
+        session
+            .dismiss_note_identity_review(&note_id, &review.candidate_paths)
+            .unwrap();
+        assert!(session.note_identity_reviews().unwrap().is_empty());
+
+        fs::write(dir.path().join("Bravo.md"), b"").unwrap();
+        session.reconcile();
+        session.wait_for_index_barrier().unwrap();
+        let reviews = session.note_identity_reviews().unwrap();
+        assert_eq!(reviews.len(), 1);
+        assert_eq!(reviews[0].candidate_paths, ["Bravo.md"]);
+    }
+
+    #[test]
+    fn unavailable_source_note_does_not_become_a_relink_review() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "Entry.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        session
+            .set_app_property("Alpha.md", "status", Value::String("ready".into()), &[])
+            .unwrap();
+        fs::write(dir.path().join("Bravo.md"), "Entry.\n").unwrap();
+
+        let mut unavailable = Vault::open(dir.path()).unwrap();
+        unavailable.mark_unavailable_for_test("Alpha.md");
+        fs::remove_file(dir.path().join("Alpha.md")).unwrap();
+        *session.shared.vault.write().unwrap() = std::sync::Arc::new(unavailable);
+
+        assert!(session.current_note_identity_reviews().unwrap().is_empty());
+    }
+
+    #[test]
+    fn note_identity_review_matches_bom_crlf_content_at_a_unicode_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = b"\xEF\xBB\xBF# Alpha\r\n\r\nUnicode \xE2\x9C\xA8.\r\n";
+        fs::write(dir.path().join("Alpha.md"), source).unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let note_id = session.note_identity_id("Alpha.md").unwrap().unwrap();
+        session
+            .set_app_property("Alpha.md", "status", Value::String("ready".into()), &[])
+            .unwrap();
+
+        fs::create_dir_all(dir.path().join("Group")).unwrap();
+        fs::rename(
+            dir.path().join("Alpha.md"),
+            dir.path().join("Group/Éntry.md"),
+        )
+        .unwrap();
+        session.reconcile();
+        session.wait_for_index_barrier().unwrap();
+
+        let reviews = session.note_identity_reviews().unwrap();
+        assert_eq!(reviews.len(), 1);
+        assert_eq!(reviews[0].note_id, note_id);
+        assert_eq!(reviews[0].candidate_paths, ["Group/Éntry.md"]);
+        assert_eq!(fs::read(dir.path().join("Group/Éntry.md")).unwrap(), source);
+    }
+
+    #[test]
+    fn dismissed_review_loading_handles_missing_and_unusable_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(DISMISSED_REVIEWS_FILE);
+        assert!(load_dismissed_reviews(&path).unwrap().is_empty());
+
+        fs::create_dir(&path).unwrap();
+        assert!(matches!(
+            load_dismissed_reviews(&path),
+            Err(Error::UnsafePatch(_))
+        ));
+        fs::remove_dir(&path).unwrap();
+
+        fs::write(&path, b"not json").unwrap();
+        assert!(matches!(
+            load_dismissed_reviews(&path),
+            Err(Error::Catalog(_))
+        ));
+        assert_eq!(fs::read(&path).unwrap(), b"not json");
+    }
+
+    #[test]
+    fn concurrent_review_dismissals_keep_both_persisted_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+        let mut workers = Vec::new();
+        for identity in ["block:alpha", "block:bravo"] {
+            let store_dir = dir.path().to_path_buf();
+            let barrier = barrier.clone();
+            let identity = identity.to_string();
+            workers.push(std::thread::spawn(move || {
+                barrier.wait();
+                persist_dismissed_review(
+                    &store_dir,
+                    DismissedReview::new(
+                        DismissedReviewKind::BlockOrphan,
+                        identity,
+                        vec!["block:candidate".into()],
+                    ),
+                )
+                .unwrap()
+            }));
+        }
+        barrier.wait();
+        for worker in workers {
+            worker.join().unwrap();
+        }
+
+        let reviews = load_dismissed_reviews(&dir.path().join(DISMISSED_REVIEWS_FILE)).unwrap();
+        assert_eq!(reviews.len(), 2);
+        assert!(
+            reviews
+                .iter()
+                .any(|review| review.identity == "block:alpha")
+        );
+        assert!(
+            reviews
+                .iter()
+                .any(|review| review.identity == "block:bravo")
+        );
     }
 
     #[test]

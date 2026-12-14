@@ -189,4 +189,35 @@ describe("ProblemsPanel", () => {
     expect(rows[0].textContent).toContain("Dismiss block review");
     expect(rows[1].textContent).toContain("Dismiss note review");
   });
+
+  it("serializes Confirm and Dismiss while an identity review action is pending", async () => {
+    const fingerprint = { path: "Alpha.md", heading_path: [], kind: "paragraph", content_hash: "hash", occurrence_rank: 0 };
+    setCatalog("reviews", [{
+      block_id: "block:1",
+      from_path: "Alpha.md",
+      anchor: "part-a",
+      fingerprint,
+      candidates: [{ block_id: "block:2", path: "Bravo.md", matched_by: "authored_anchor" }],
+      probable_move: true,
+    }]);
+    let finishRelink!: (blockId: string) => void;
+    hostMock.blockIdentityRelink.mockReturnValueOnce(new Promise<string>((resolve) => {
+      finishRelink = resolve;
+    }));
+    dispose = render(() => <ProblemsPanel />, root);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const confirm = [...root.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent?.includes("Confirm same block"))!;
+    const dismiss = [...root.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "Dismiss block review")!;
+    confirm.click();
+    expect(hostMock.blockIdentityRelink).toHaveBeenCalledTimes(1);
+    expect(dismiss.disabled).toBe(true);
+    dismiss.click();
+    expect(hostMock.blockIdentityDismiss).not.toHaveBeenCalled();
+
+    finishRelink("block:1");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
 });
