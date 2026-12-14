@@ -50,10 +50,13 @@ struct HydrationJob {
 enum HydrationOperation {
     Read {
         path: std::path::PathBuf,
-        reply: mpsc::Sender<io::Result<NoteFile>>,
+        root: Option<std::path::PathBuf>,
+        max_size: Option<u64>,
+        reply: mpsc::Sender<std::result::Result<NoteFile, HydrationFailure>>,
     },
     Revision {
         path: std::path::PathBuf,
+        root: Option<std::path::PathBuf>,
         reply: mpsc::Sender<io::Result<Revision>>,
     },
     #[cfg(test)]
@@ -69,6 +72,7 @@ pub(crate) enum HydrationFailure {
     QueueFull,
     Timeout,
     Read(io::Error),
+    TooLarge(u64),
 }
 
 fn hydration_sender() -> &'static SyncSender<HydrationJob> {
@@ -85,11 +89,16 @@ fn hydration_sender() -> &'static SyncSender<HydrationJob> {
                         let job = receiver.lock().unwrap().recv();
                         let Ok(job) = job else { break };
                         match job.operation {
-                            HydrationOperation::Read { path, reply } => {
-                                let _ = reply.send(read_file(&path));
+                            HydrationOperation::Read {
+                                path,
+                                root,
+                                max_size,
+                                reply,
+                            } => {
+                                let _ = reply.send(read_file(&path, root.as_deref(), max_size));
                             }
-                            HydrationOperation::Revision { path, reply } => {
-                                let _ = reply.send(revision_file(&path));
+                            HydrationOperation::Revision { path, root, reply } => {
+                                let _ = reply.send(revision_file(&path, root.as_deref()));
                             }
                             #[cfg(test)]
                             HydrationOperation::Probe {
@@ -114,10 +123,28 @@ fn hydration_sender() -> &'static SyncSender<HydrationJob> {
 }
 
 pub(crate) fn read_hydrated_file(path: &Path) -> std::result::Result<NoteFile, HydrationFailure> {
+    read_hydrated_file_in_root(path, None, None)
+}
+
+fn read_hydrated_file_with_max_size(
+    path: &Path,
+    root: &Path,
+    max_size: Option<u64>,
+) -> std::result::Result<NoteFile, HydrationFailure> {
+    read_hydrated_file_in_root(path, Some(root), max_size)
+}
+
+fn read_hydrated_file_in_root(
+    path: &Path,
+    root: Option<&Path>,
+    max_size: Option<u64>,
+) -> std::result::Result<NoteFile, HydrationFailure> {
     let (reply, receiver) = mpsc::channel();
     match hydration_sender().try_send(HydrationJob {
         operation: HydrationOperation::Read {
             path: path.to_path_buf(),
+            root: root.map(Path::to_path_buf),
+            max_size,
             reply,
         },
     }) {
@@ -146,14 +173,22 @@ fn read_file_bounded(path: &Path) -> io::Result<NoteFile> {
             ),
         ),
         HydrationFailure::Read(error) => error,
+        HydrationFailure::TooLarge(max_size) => io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("file exceeds the {max_size}-byte read limit"),
+        ),
     })
 }
 
-fn read_hydrated_revision(path: &Path) -> std::result::Result<Revision, HydrationFailure> {
+fn read_hydrated_revision(
+    path: &Path,
+    root: &Path,
+) -> std::result::Result<Revision, HydrationFailure> {
     let (reply, receiver) = mpsc::channel();
     match hydration_sender().try_send(HydrationJob {
         operation: HydrationOperation::Revision {
             path: path.to_path_buf(),
+            root: Some(root.to_path_buf()),
             reply,
         },
     }) {
@@ -176,12 +211,12 @@ fn read_hydrated_revision(path: &Path) -> std::result::Result<Revision, Hydratio
 }
 
 fn wait_for_hydration_result(
-    receiver: mpsc::Receiver<io::Result<NoteFile>>,
+    receiver: mpsc::Receiver<std::result::Result<NoteFile, HydrationFailure>>,
     timeout: Duration,
 ) -> std::result::Result<NoteFile, HydrationFailure> {
     match receiver.recv_timeout(timeout) {
         Ok(Ok(file)) => Ok(file),
-        Ok(Err(error)) => Err(HydrationFailure::Read(error)),
+        Ok(Err(failure)) => Err(failure),
         Err(mpsc::RecvTimeoutError::Timeout) => Err(HydrationFailure::Timeout),
         Err(mpsc::RecvTimeoutError::Disconnected) => Err(HydrationFailure::Read(io::Error::other(
             "the hydration worker stopped before returning a result",
@@ -223,7 +258,9 @@ mod hydration_tests {
         let (reply, receiver) = mpsc::channel();
         let worker = thread::spawn(move || {
             thread::sleep(Duration::from_millis(25));
-            let _ = reply.send(Err(io::Error::other("still unavailable")));
+            let _ = reply.send(Err(HydrationFailure::Read(io::Error::other(
+                "still unavailable",
+            ))));
         });
         assert!(matches!(
             wait_for_hydration_result(receiver, Duration::from_millis(1)),
@@ -318,11 +355,188 @@ pub enum SaveOutcome {
     Conflict { disk: Revision },
 }
 
-fn read_file(path: &Path) -> io::Result<NoteFile> {
-    let mut f = File::open(path)?;
-    let meta = f.metadata()?;
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
-    f.read_to_end(&mut bytes)?;
+fn open_regular_file(path: &Path, root: Option<&Path>) -> io::Result<File> {
+    open_regular_file_with(path, root, || {})
+}
+
+fn open_regular_file_with(
+    path: &Path,
+    root: Option<&Path>,
+    before_open: impl FnOnce(),
+) -> io::Result<File> {
+    let relative = if let Some(root) = root {
+        let relative = path.strip_prefix(root).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "note is outside the vault root",
+            )
+        })?;
+        let mut component = root.to_path_buf();
+        for part in relative.components() {
+            component.push(part);
+            if fs::symlink_metadata(&component)?.file_type().is_symlink() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "note path contains a symbolic link",
+                ));
+            }
+        }
+        Some(relative)
+    } else {
+        None
+    };
+    #[cfg(not(unix))]
+    let _ = &relative;
+
+    if !fs::symlink_metadata(path)?.file_type().is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "note is not a regular file",
+        ));
+    }
+
+    before_open();
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Inspect the note itself, not what it points to.
+        options.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
+    }
+    #[cfg(unix)]
+    let file = if let (Some(root), Some(relative)) = (root, relative) {
+        open_regular_file_beneath(root, relative)?
+    } else {
+        options.open(path)?
+    };
+    #[cfg(not(unix))]
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    // A link is not a file here. On Windows that covers every name surrogate, junctions too.
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "note is not a regular file",
+        ));
+    }
+    #[cfg(windows)]
+    let file = open_through_provider(path, file, &metadata)?;
+    Ok(file)
+}
+
+/// Cloud providers and deduplication mark ordinary files as reparse points. Only a normal
+/// open lets them serve the content; the inspecting handle could return stub bytes.
+#[cfg(windows)]
+fn open_through_provider(
+    path: &Path,
+    inspected: File,
+    metadata: &fs::Metadata,
+) -> io::Result<File> {
+    use std::os::windows::fs::MetadataExt;
+    if metadata.file_attributes() & 0x0000_0400 == 0 {
+        return Ok(inspected); // no FILE_ATTRIBUTE_REPARSE_POINT
+    }
+    let file = File::open(path)?;
+    // This open follows links, so refuse a path that became one since it was inspected.
+    if !fs::symlink_metadata(path)?.file_type().is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "note is not a regular file",
+        ));
+    }
+    Ok(file)
+}
+
+#[cfg(unix)]
+fn open_regular_file_beneath(root: &Path, relative: &Path) -> io::Result<File> {
+    use std::ffi::CString;
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::ffi::OsStrExt;
+
+    let mut directory = File::open(root)?;
+    if !directory.metadata()?.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "vault root is not a directory",
+        ));
+    }
+
+    let mut components = relative.components().peekable();
+    while let Some(component) = components.next() {
+        let std::path::Component::Normal(name) = component else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "note path is not relative to the vault root",
+            ));
+        };
+        let name = CString::new(name.as_bytes()).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "note path contains a null byte",
+            )
+        })?;
+        let final_component = components.peek().is_none();
+        let flags = libc::O_RDONLY
+            | libc::O_CLOEXEC
+            | libc::O_NOFOLLOW
+            | if final_component {
+                libc::O_NONBLOCK
+            } else {
+                libc::O_DIRECTORY
+            };
+        let fd = unsafe { libc::openat(directory.as_raw_fd(), name.as_ptr(), flags) };
+        if fd == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        let opened = unsafe { File::from_raw_fd(fd) };
+        if final_component {
+            return Ok(opened);
+        }
+        if !opened.metadata()?.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "note path contains a non-directory component",
+            ));
+        }
+        directory = opened;
+    }
+
+    Err(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "note path has no file name",
+    ))
+}
+
+fn read_file(
+    path: &Path,
+    root: Option<&Path>,
+    max_size: Option<u64>,
+) -> std::result::Result<NoteFile, HydrationFailure> {
+    let f = open_regular_file(path, root).map_err(HydrationFailure::Read)?;
+    let meta = f.metadata().map_err(HydrationFailure::Read)?;
+    if let Some(max_size) = max_size
+        && meta.len() > max_size
+    {
+        return Err(HydrationFailure::TooLarge(max_size));
+    }
+    let mut bytes = Vec::with_capacity(meta.len().min(max_size.unwrap_or(u64::MAX)) as usize);
+    if let Some(max_size) = max_size {
+        f.take(max_size.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .map_err(HydrationFailure::Read)?;
+        if bytes.len() as u64 > max_size {
+            return Err(HydrationFailure::TooLarge(max_size));
+        }
+    } else {
+        let mut f = f;
+        f.read_to_end(&mut bytes).map_err(HydrationFailure::Read)?;
+    }
     Ok(NoteFile {
         revision: Revision::of(&bytes, mtime_ms(&meta)),
         bytes,
@@ -331,8 +545,8 @@ fn read_file(path: &Path) -> io::Result<NoteFile> {
 
 /// Hashes a note without retaining its body. Reconciliation uses this even when file size
 /// and modification time are unchanged, since external tools can preserve both.
-fn revision_file(path: &Path) -> io::Result<Revision> {
-    let mut f = File::open(path)?;
+fn revision_file(path: &Path, root: Option<&Path>) -> io::Result<Revision> {
+    let mut f = open_regular_file(path, root)?;
     let meta = f.metadata()?;
     let mut hasher = blake3::Hasher::new();
     let mut size = 0u64;
@@ -408,11 +622,17 @@ impl Vault {
 
     /// Reads a note from disk. A failure is returned and also recorded as an issue.
     pub fn read_note(&self, rel: &str) -> Result<NoteFile> {
+        self.read_note_with_max_size(rel, None)
+    }
+
+    /// Reads a note from disk through the bounded content-read path, refusing files larger
+    /// than `max_size` before reading their contents.
+    pub fn read_note_with_max_size(&self, rel: &str, max_size: Option<u64>) -> Result<NoteFile> {
         let entry = self.note_entry(rel)?;
         let path = self.abs_path(entry);
         let provider_unavailable = self.needs_hydration(rel);
         let owns_progress = provider_unavailable && self.begin_download(rel);
-        let result = read_hydrated_file(&path);
+        let result = read_hydrated_file_with_max_size(&path, self.root(), max_size);
         if owns_progress {
             self.end_download(rel);
         }
@@ -432,7 +652,7 @@ impl Vault {
         let path = self.abs_path(self.note_entry(rel)?);
         let provider_unavailable = self.needs_hydration(rel);
         let owns_progress = provider_unavailable && self.begin_download(rel);
-        let result = read_hydrated_revision(&path);
+        let result = read_hydrated_revision(&path, self.root());
         if owns_progress {
             self.end_download(rel);
         }
@@ -468,6 +688,13 @@ impl Vault {
                 self.record_diagnostic(rel, DiagnosticKind::HydrationTimeout, message.clone());
                 Error::FileUnavailable(format!("{rel}: {message}"))
             }
+            HydrationFailure::TooLarge(max_size) => Error::Io {
+                path: path.to_path_buf(),
+                source: io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("file exceeds the {max_size}-byte read limit"),
+                ),
+            },
             HydrationFailure::Read(source) if provider_unavailable || self.possibly_remote() => {
                 let message = format!("Could not hydrate this note: {source}");
                 self.record_diagnostic(rel, DiagnosticKind::FileUnavailable, message.clone());
@@ -594,6 +821,316 @@ mod tests {
     use super::*;
     use crate::vault::tests::sample;
 
+    #[cfg(unix)]
+    fn create_test_file_symlink(target: &Path, link: &Path) -> io::Result<()> {
+        std::os::unix::fs::symlink(target, link)
+    }
+
+    #[cfg(windows)]
+    fn create_test_file_symlink(target: &Path, link: &Path) -> io::Result<()> {
+        std::os::windows::fs::symlink_file(target, link)
+    }
+
+    #[cfg(unix)]
+    fn create_test_dir_symlink(target: &Path, link: &Path) -> io::Result<()> {
+        std::os::unix::fs::symlink(target, link)
+    }
+
+    #[cfg(windows)]
+    fn create_test_dir_symlink(target: &Path, link: &Path) -> io::Result<()> {
+        std::os::windows::fs::symlink_dir(target, link)
+    }
+
+    fn symlink_succeeded_or_is_unavailable(result: io::Result<()>) -> bool {
+        match result {
+            Ok(()) => true,
+            Err(error)
+                if cfg!(windows)
+                    && matches!(
+                        error.kind(),
+                        io::ErrorKind::PermissionDenied | io::ErrorKind::Unsupported
+                    ) =>
+            {
+                false
+            }
+            Err(error) => panic!("could not create a test symlink: {error}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn content_read_refuses_a_fifo_without_blocking_on_open() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vault");
+        fs::create_dir(&root).unwrap();
+        let path = root.join("entry.md");
+        fs::write(&path, "note").unwrap();
+        let vault = Vault::open(&root).unwrap();
+        fs::remove_file(&path).unwrap();
+        let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+
+        let (reply, result) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            let _ = reply.send(vault.read_note("entry.md"));
+        });
+        let result = result
+            .recv_timeout(Duration::from_secs(1))
+            .expect("a FIFO note read must not block on open");
+
+        assert!(result.is_err(), "the replaced note is unavailable");
+        worker
+            .join()
+            .expect("the rejected note read worker returned");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn content_read_does_not_block_if_a_checked_file_becomes_a_fifo() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vault");
+        fs::create_dir(&root).unwrap();
+        let path = root.join("entry.md");
+        fs::write(&path, "note").unwrap();
+        let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+
+        let (checked_tx, checked_rx) = mpsc::channel();
+        let (open_tx, open_rx) = mpsc::channel();
+        let (reply, result) = mpsc::channel();
+        let worker_path = path.clone();
+        let worker = thread::spawn(move || {
+            let opened = open_regular_file_with(&worker_path, Some(&root), || {
+                checked_tx
+                    .send(())
+                    .expect("report the completed type check");
+                let _ = open_rx.recv();
+            });
+            let _ = reply.send(opened);
+        });
+        checked_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the file type was checked before open");
+        fs::remove_file(&path).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+        open_tx.send(()).expect("allow the raced open");
+
+        let opened_without_waiting = result.recv_timeout(Duration::from_secs(5));
+        let returned_before_deadline = opened_without_waiting.is_ok();
+        if !returned_before_deadline {
+            // Pair with a blocking FIFO open so a missing O_NONBLOCK cannot strand this test.
+            drop(OpenOptions::new().write(true).open(&path).unwrap());
+        }
+        let opened = match opened_without_waiting {
+            Ok(opened) => opened,
+            Err(_) => result
+                .recv_timeout(Duration::from_secs(1))
+                .expect("the replaced FIFO open returned"),
+        };
+        worker.join().unwrap();
+
+        assert!(
+            returned_before_deadline,
+            "opening a raced FIFO must be nonblocking"
+        );
+        assert!(matches!(
+            opened,
+            Err(error) if error.kind() == io::ErrorKind::InvalidInput
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rooted_read_does_not_follow_a_parent_replaced_with_a_symlink_after_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vault");
+        let parent = root.join("group");
+        let outside = dir.path().join("outside");
+        fs::create_dir_all(&parent).unwrap();
+        fs::create_dir(&outside).unwrap();
+        let note = parent.join("entry.md");
+        fs::write(&note, "inside bytes").unwrap();
+        fs::write(outside.join("entry.md"), "outside bytes").unwrap();
+
+        let opened = open_regular_file_with(&note, Some(&root), || {
+            fs::remove_dir_all(&parent).unwrap();
+            create_test_dir_symlink(&outside, &parent).unwrap();
+        });
+
+        assert!(
+            opened.is_err(),
+            "a rooted read must reject a parent replaced with a symlink without returning outside bytes"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rooted_read_does_not_follow_a_note_replaced_with_a_symlink_after_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vault");
+        fs::create_dir(&root).unwrap();
+        let note = root.join("entry.md");
+        let outside = dir.path().join("outside.md");
+        fs::write(&note, "inside bytes").unwrap();
+        fs::write(&outside, "outside bytes").unwrap();
+
+        let opened = open_regular_file_with(&note, Some(&root), || {
+            fs::remove_file(&note).unwrap();
+            create_test_file_symlink(&outside, &note).unwrap();
+        });
+
+        assert!(
+            opened.is_err(),
+            "a rooted read must reject a note replaced with a symlink without returning outside bytes"
+        );
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn read_refuses_a_note_replaced_with_a_symlink_after_the_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vault");
+        fs::create_dir(&root).unwrap();
+        let note = root.join("entry.md");
+        let outside = dir.path().join("outside.md");
+        fs::write(&note, "inside").unwrap();
+        fs::write(&outside, "outside bytes").unwrap();
+        let vault = Vault::open(&root).unwrap();
+
+        fs::remove_file(&note).unwrap();
+        if !symlink_succeeded_or_is_unavailable(create_test_file_symlink(&outside, &note)) {
+            return;
+        }
+
+        assert!(
+            vault.read_note("entry.md").is_err(),
+            "the read must fail without returning outside bytes"
+        );
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn read_refuses_a_parent_replaced_with_a_symlink_after_the_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vault");
+        let parent = root.join("group");
+        let outside = dir.path().join("outside");
+        fs::create_dir_all(&parent).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fs::write(parent.join("entry.md"), "inside").unwrap();
+        fs::write(outside.join("entry.md"), "outside bytes").unwrap();
+        let vault = Vault::open(&root).unwrap();
+
+        fs::remove_dir_all(&parent).unwrap();
+        if !symlink_succeeded_or_is_unavailable(create_test_dir_symlink(&outside, &parent)) {
+            return;
+        }
+
+        assert!(
+            vault.read_note("group/entry.md").is_err(),
+            "the read must fail without returning outside bytes"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_read_refuses_a_parent_replaced_with_a_junction_after_the_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vault");
+        let parent = root.join("group");
+        let outside = dir.path().join("outside");
+        fs::create_dir_all(&parent).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fs::write(parent.join("entry.md"), "inside").unwrap();
+        fs::write(outside.join("entry.md"), "outside bytes").unwrap();
+        let vault = Vault::open(&root).unwrap();
+
+        fs::remove_dir_all(&parent).unwrap();
+        // Unlike a symlink, a junction needs no privilege.
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&parent)
+            .arg(&outside)
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        assert!(vault.read_note("group/entry.md").is_err());
+    }
+
+    /// Stands in for a cloud file: a reparse point that is not a name surrogate. No filter
+    /// owns this tag, so only a normal open reports that nothing can serve it.
+    #[cfg(windows)]
+    #[test]
+    fn windows_read_of_a_non_link_reparse_point_uses_a_normal_open() {
+        use std::ffi::c_void;
+        use std::os::windows::io::AsRawHandle;
+
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn DeviceIoControl(
+                device: *mut c_void,
+                code: u32,
+                input: *const c_void,
+                input_size: u32,
+                output: *mut c_void,
+                output_size: u32,
+                returned: *mut u32,
+                overlapped: *mut c_void,
+            ) -> i32;
+        }
+        const FSCTL_SET_REPARSE_POINT: u32 = 0x0009_00A4;
+        const ERROR_CANT_ACCESS_FILE: i32 = 1920;
+        // REPARSE_GUID_DATA_BUFFER: tag, data length, reserved, GUID, four data bytes.
+        #[repr(C)]
+        struct ReparseData(u32, u16, u16, [u32; 4], [u8; 4]);
+
+        let dir = tempfile::tempdir().unwrap();
+        let note = dir.path().join("entry.md");
+        fs::write(&note, "stub bytes").unwrap();
+        let data = ReparseData(0x0000_0042, 4, 0, [1, 2, 3, 4], [0; 4]);
+        let file = OpenOptions::new().write(true).open(&note).unwrap();
+        let mut returned = 0;
+        let set = unsafe {
+            DeviceIoControl(
+                file.as_raw_handle().cast(),
+                FSCTL_SET_REPARSE_POINT,
+                (&raw const data).cast(),
+                size_of::<ReparseData>() as u32,
+                std::ptr::null_mut(),
+                0,
+                &mut returned,
+                std::ptr::null_mut(),
+            )
+        };
+        assert_ne!(set, 0, "{}", io::Error::last_os_error());
+        drop(file);
+
+        let error = open_regular_file(&note, Some(dir.path())).unwrap_err();
+
+        assert_eq!(error.raw_os_error(), Some(ERROR_CANT_ACCESS_FILE));
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn read_allows_a_symlinked_vault_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vault");
+        let alias = dir.path().join("vault-alias");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("entry.md"), "inside").unwrap();
+        if !symlink_succeeded_or_is_unavailable(create_test_dir_symlink(&root, &alias)) {
+            return;
+        }
+
+        let vault = Vault::open(alias).unwrap();
+
+        assert_eq!(vault.read_note("entry.md").unwrap().text(), Some("inside"));
+    }
+
     #[test]
     fn reads_return_a_revision_of_the_exact_bytes() {
         let dir = sample();
@@ -606,6 +1143,25 @@ mod tests {
             v.read_note("Group/diagram.png"),
             Err(Error::NotANote(_))
         ));
+    }
+
+    #[test]
+    fn bounded_note_read_refuses_an_oversized_file_without_truncating_it() {
+        let dir = sample();
+        let path = dir.path().join("A note.md");
+        fs::write(&path, b"123456").unwrap();
+        let v = Vault::open(dir.path()).unwrap();
+
+        let error = v.read_note_with_max_size("A note.md", Some(5)).unwrap_err();
+
+        assert!(matches!(
+            error,
+            Error::Io { source, .. } if source.kind() == io::ErrorKind::InvalidData
+        ));
+        assert_eq!(fs::read(path).unwrap(), b"123456");
+        assert!(v.diagnostics().iter().all(|diagnostic| {
+            !(diagnostic.path == "A note.md" && diagnostic.kind == DiagnosticKind::UnreadableFile)
+        }));
     }
 
     #[test]

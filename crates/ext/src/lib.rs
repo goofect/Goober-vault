@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use notes_core::keymap::KeymapFile;
 use serde_json::{Map, Value, json};
 
+mod host;
 mod runtime;
+pub use host::{HostQuerySpec, HostRequestContext, HostRequestHandler, SessionHost};
 pub use runtime::ExtensionRuntime;
 
 const MANIFEST_KEYS: &[&str] = &[
@@ -624,8 +626,11 @@ fn bad_module_path() -> ExtensionDiagnostic {
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
     use std::fs;
+    use std::io::Write;
     use std::path::{Path, PathBuf};
-    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::time::Duration;
 
     use serde::Deserialize;
     use serde_json::Value;
@@ -633,7 +638,8 @@ mod tests {
 
     use super::{
         Capability, Entrypoint, EntrypointKind, ExtensionDiagnostic, ExtensionManifest,
-        ExtensionRuntime, Limits, load_manifest,
+        ExtensionRuntime, HostQuerySpec, HostRequestContext, HostRequestHandler, Limits,
+        SessionHost, load_manifest,
     };
     use serde_json::json;
 
@@ -797,6 +803,139 @@ mod tests {
         }
     }
 
+    fn runtime_manifest_with_capabilities(capabilities: &[Capability]) -> ExtensionManifest {
+        let mut manifest = runtime_manifest(None);
+        manifest.capabilities.extend_from_slice(capabilities);
+        manifest
+    }
+
+    fn host_request_module(request: &Value) -> Vec<u8> {
+        let request = serde_json::to_vec(request).expect("serialize host request");
+        host_request_module_bytes(&request)
+    }
+
+    fn host_request_module_bytes(request: &[u8]) -> Vec<u8> {
+        use std::fmt::Write as _;
+
+        let mut data = String::with_capacity(request.len());
+        for byte in request {
+            if (0x20..=0x7e).contains(byte) && !matches!(*byte, b'"' | b'\\') {
+                data.push(char::from(*byte));
+            } else {
+                write!(&mut data, "\\{byte:02x}").expect("write WAT data escape");
+            }
+        }
+        let alloc_ptr = 64 + request.len() + 16;
+        let memory_pages = (alloc_ptr + 2_048).div_ceil(65_536).max(1);
+        let source = format!(
+            r#"(module
+                (import "notes_host" "request" (func $request (param i32 i32) (result i64)))
+                (memory (export "memory") {memory_pages})
+                (data (i32.const 64) "{data}")
+                (func (export "alloc") (param i32) (result i32) (i32.const {alloc_ptr}))
+                (func (export "run_item") (param i32 i32) (result i64)
+                    (call $request (i32.const 64) (i32.const {}))))"#,
+            request.len(),
+        );
+        wat::parse_str(source).expect("compile host request module")
+    }
+
+    #[derive(Default)]
+    struct HostCallCounts {
+        note_reads: AtomicUsize,
+        queries: AtomicUsize,
+        query_limits: Mutex<Vec<u32>>,
+    }
+
+    struct FixedHost {
+        note_result: Result<Value, String>,
+        query_result: Result<Value, String>,
+        calls: Arc<HostCallCounts>,
+    }
+
+    impl HostRequestHandler for FixedHost {
+        fn note_read(
+            &self,
+            _note: &str,
+            _context: &HostRequestContext,
+            response: &mut dyn Write,
+        ) -> Result<(), String> {
+            self.calls.note_reads.fetch_add(1, Ordering::SeqCst);
+            write_host_result(&self.note_result, response)
+        }
+
+        fn query_run(
+            &self,
+            _spec: HostQuerySpec,
+            limit: u32,
+            _context: &HostRequestContext,
+            response: &mut dyn Write,
+        ) -> Result<(), String> {
+            self.calls.queries.fetch_add(1, Ordering::SeqCst);
+            self.calls.query_limits.lock().unwrap().push(limit);
+            write_host_result(&self.query_result, response)
+        }
+    }
+
+    fn write_host_result(
+        result: &Result<Value, String>,
+        response: &mut dyn Write,
+    ) -> Result<(), String> {
+        match result {
+            Ok(value) => serde_json::to_writer(response, value).map_err(|error| error.to_string()),
+            Err(error) => Err(error.clone()),
+        }
+    }
+
+    fn fixed_host(
+        note_result: Result<Value, String>,
+        query_result: Result<Value, String>,
+    ) -> (Arc<dyn HostRequestHandler>, Arc<HostCallCounts>) {
+        let calls = Arc::new(HostCallCounts::default());
+        let host = Arc::new(FixedHost {
+            note_result,
+            query_result,
+            calls: Arc::clone(&calls),
+        });
+        (host, calls)
+    }
+
+    fn session_host(session: Arc<notes_core::VaultSession>) -> Arc<dyn HostRequestHandler> {
+        Arc::new(SessionHost::new(session, "2026-12-13"))
+    }
+
+    fn runtime_for_host_request(request: &Value, capabilities: &[Capability]) -> ExtensionRuntime {
+        ExtensionRuntime::new(
+            &runtime_manifest_with_capabilities(capabilities),
+            &host_request_module(request),
+        )
+        .expect("load host request module")
+    }
+
+    fn extension_host_response(
+        runtime: &ExtensionRuntime,
+        host: Arc<dyn HostRequestHandler>,
+    ) -> Value {
+        serde_json::from_slice(
+            &runtime
+                .invoke_with_host("run_item", b"{}", host)
+                .expect("host request invocation"),
+        )
+        .expect("valid host response JSON")
+    }
+
+    /// A timed-out host worker is detached; it has exited once only the test holds its handler.
+    fn wait_for_worker_exit<T: ?Sized>(host: &Arc<T>) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        while Arc::strong_count(host) > 1 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the timed-out host worker is still running"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     fn runtime_cleanup_module(trap_body: &str) -> Vec<u8> {
         wat::parse_str(format!(
             r#"(module
@@ -924,6 +1063,756 @@ mod tests {
             .expect("load runaway module");
         let diagnostic = runtime.invoke("run_item", b"{}").unwrap_err();
         assert_eq!(diagnostic.code, catalog["runaway-loop"]);
+
+        let (_temp, extension_dir) = copy_case_to_temp("read-without-capability");
+        let manifest = load_manifest(&extension_dir).expect("read fixture manifest");
+        let wasm = fs::read(extension_dir.join(&manifest.module)).expect("read fixture module");
+        let runtime = ExtensionRuntime::new(&manifest, &wasm).expect("load fixture module");
+        let response: Value = serde_json::from_slice(
+            &runtime
+                .invoke("run_item", b"{}")
+                .expect("denied request response"),
+        )
+        .expect("valid denied request JSON");
+        assert_eq!(
+            response["error"]["code"],
+            catalog["read-without-capability"]
+        );
+        assert_eq!(
+            runtime.take_diagnostics()[0].code,
+            catalog["read-without-capability"]
+        );
+    }
+
+    #[test]
+    fn note_read_uses_the_read_notes_capability_and_returns_revisioned_byte_spans() {
+        let temp = tempdir().expect("create sample vault");
+        let vault_dir = temp.path().join("vault");
+        let index_dir = temp.path().join("index");
+        fs::create_dir_all(&vault_dir).expect("create vault folder");
+        fs::write(vault_dir.join("Alpha.md"), "# Alpha\n\nÉ body\n").expect("write note");
+        let session = Arc::new(
+            notes_core::VaultSession::open(&vault_dir, &index_dir, |_| {})
+                .expect("open sample vault"),
+        );
+        let runtime = ExtensionRuntime::new(
+            &runtime_manifest_with_capabilities(&[Capability::ReadNotes]),
+            &host_request_module(&json!({"op":"note.read","note":"Alpha.md"})),
+        )
+        .expect("load host request module");
+
+        let response: Value = serde_json::from_slice(
+            &runtime
+                .invoke_with_host(
+                    "run_item",
+                    b"{}",
+                    Arc::new(SessionHost::new(Arc::clone(&session), "2026-12-13")),
+                )
+                .expect("read request response"),
+        )
+        .expect("valid note response JSON");
+        assert_eq!(response["markdown"], "# Alpha\n\nÉ body\n");
+        assert!(!response["revision"].as_object().unwrap().is_empty());
+        let blocks = response["blocks"].as_array().expect("block spans");
+        assert!(!blocks.is_empty());
+        for block in blocks {
+            let start = block["start"].as_u64().unwrap() as usize;
+            let end = block["end"].as_u64().unwrap() as usize;
+            let id = block["block_id"].as_str().unwrap();
+            assert!(!id.is_empty());
+            let markdown = response["markdown"].as_str().unwrap();
+            assert!(markdown.is_char_boundary(start));
+            assert!(markdown.is_char_boundary(end));
+            assert!(start < end && end <= markdown.len());
+        }
+        assert!(runtime.take_diagnostics().is_empty());
+
+        let note_id = session
+            .note_identity_id("Alpha.md")
+            .expect("read note identity")
+            .expect("indexed note identity");
+        let by_id_runtime = runtime_for_host_request(
+            &json!({"op":"note.read","note":note_id}),
+            &[Capability::ReadNotes],
+        );
+        let by_id = extension_host_response(&by_id_runtime, session_host(session));
+        assert_eq!(by_id["markdown"], "# Alpha\n\nÉ body\n");
+        assert!(by_id_runtime.take_diagnostics().is_empty());
+    }
+
+    #[test]
+    fn note_read_preserves_bom_crlf_unicode_offsets_and_a_stale_check_revision() {
+        let temp = tempdir().expect("create sample vault");
+        let vault_dir = temp.path().join("vault");
+        let index_dir = temp.path().join("index");
+        fs::create_dir_all(&vault_dir).expect("create vault folder");
+        let original = b"\xef\xbb\xbf# item\r\n\r\n\xe6\x96\x87\xe6\xad\xa3 \xf0\x9f\x8c\xb1\r\n";
+        fs::write(vault_dir.join("item.md"), original).expect("write note");
+        let session = Arc::new(
+            notes_core::VaultSession::open(&vault_dir, &index_dir, |_| {})
+                .expect("open sample vault"),
+        );
+        let runtime = runtime_for_host_request(
+            &json!({"op":"note.read","note":"item.md"}),
+            &[Capability::ReadNotes],
+        );
+
+        let response = extension_host_response(&runtime, session_host(Arc::clone(&session)));
+        let markdown = "\u{feff}# item\r\n\r\n文正 🌱\r\n";
+        assert_eq!(response["markdown"], markdown);
+        assert_eq!(response["revision"]["size"], original.len() as u64);
+        let revision: notes_core::Revision =
+            serde_json::from_value(response["revision"].clone()).expect("revision");
+
+        let blocks = response["blocks"].as_array().expect("block spans");
+        assert_eq!(blocks.len(), 2);
+        let spans = blocks
+            .iter()
+            .map(|block| {
+                (
+                    block["start"].as_u64().unwrap() as usize,
+                    block["end"].as_u64().unwrap() as usize,
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(spans, [(3, 9), (13, 24)]);
+        assert_eq!(&markdown[spans[0].0..spans[0].1], "# item");
+        assert_eq!(&markdown[spans[1].0..spans[1].1], "文正 🌱");
+
+        fs::write(vault_dir.join("item.md"), "# changed\r\n").expect("edit note externally");
+        assert!(matches!(
+            session.save_note("item.md", "# attempted overwrite", &revision),
+            Ok(notes_core::SaveOutcome::Conflict { .. })
+        ));
+        assert_eq!(
+            fs::read(vault_dir.join("item.md")).expect("read note after conflict"),
+            b"# changed\r\n"
+        );
+    }
+
+    #[test]
+    fn note_read_handles_empty_missing_invalid_encoding_and_unavailable_notes() {
+        let temp = tempdir().expect("create sample vault");
+        let vault_dir = temp.path().join("vault");
+        let index_dir = temp.path().join("index");
+        fs::create_dir_all(&vault_dir).expect("create vault folder");
+        fs::write(vault_dir.join("empty.md"), b"").expect("write empty note");
+        fs::write(vault_dir.join("invalid.md"), b"# \xff").expect("write invalid UTF-8 note");
+        fs::write(vault_dir.join("unreadable.md"), b"# item\n").expect("write note");
+        let session = Arc::new(
+            notes_core::VaultSession::open(&vault_dir, &index_dir, |_| {})
+                .expect("open sample vault"),
+        );
+
+        let empty_runtime = runtime_for_host_request(
+            &json!({"op":"note.read","note":"empty.md"}),
+            &[Capability::ReadNotes],
+        );
+        let empty = extension_host_response(&empty_runtime, session_host(Arc::clone(&session)));
+        assert_eq!(empty["markdown"], "");
+        assert_eq!(empty["blocks"], json!([]));
+
+        let denied_runtime =
+            runtime_for_host_request(&json!({"op":"note.read","note":"empty.md"}), &[]);
+        let (denied_host, denied_calls) = fixed_host(
+            Ok(json!({"markdown":"must not be read"})),
+            Err("unused".into()),
+        );
+        let denied = extension_host_response(&denied_runtime, denied_host);
+        assert_eq!(denied["error"]["code"], "extension.capability_denied");
+        assert_eq!(denied_calls.note_reads.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            denied_runtime.take_diagnostics()[0].code,
+            "extension.capability_denied"
+        );
+
+        for note in ["missing.md", "invalid.md"] {
+            let runtime = runtime_for_host_request(
+                &json!({"op":"note.read","note":note}),
+                &[Capability::ReadNotes],
+            );
+            let response = extension_host_response(&runtime, session_host(Arc::clone(&session)));
+            assert_eq!(response["error"]["code"], "extension.bad_request", "{note}");
+            assert!(response.get("markdown").is_none(), "{note}");
+            assert_eq!(runtime.take_diagnostics()[0].code, "extension.bad_request");
+        }
+
+        let unreadable_path = vault_dir.join("unreadable.md");
+        fs::remove_file(&unreadable_path).expect("remove note before simulating read failure");
+        fs::create_dir(&unreadable_path).expect("replace note with unreadable directory");
+        let unreadable_runtime = runtime_for_host_request(
+            &json!({"op":"note.read","note":"unreadable.md"}),
+            &[Capability::ReadNotes],
+        );
+        let unreadable =
+            extension_host_response(&unreadable_runtime, session_host(Arc::clone(&session)));
+        assert_eq!(unreadable["error"]["code"], "extension.bad_request");
+        assert!(unreadable.get("markdown").is_none());
+        assert_eq!(
+            unreadable_runtime.take_diagnostics()[0].code,
+            "extension.bad_request"
+        );
+        assert!(session.vault().diagnostics().iter().any(|diagnostic| {
+            diagnostic.path == "unreadable.md"
+                && diagnostic.kind == notes_core::DiagnosticKind::UnreadableFile
+        }));
+
+        let unavailable_runtime = runtime_for_host_request(
+            &json!({"op":"note.read","note":"item.md"}),
+            &[Capability::ReadNotes],
+        );
+        let (unavailable_host, calls) = fixed_host(
+            Err("file is temporarily unavailable".into()),
+            Err("unused".into()),
+        );
+        let response = extension_host_response(&unavailable_runtime, unavailable_host);
+        assert_eq!(response["error"]["code"], "extension.bad_request");
+        assert!(response.get("markdown").is_none());
+        assert_eq!(calls.note_reads.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            unavailable_runtime.take_diagnostics()[0].code,
+            "extension.bad_request"
+        );
+    }
+
+    #[test]
+    fn query_run_validates_typed_specs_and_the_complete_limit_range() {
+        let valid_spec = json!({"id":"inline","name":"Inline","kind":"list","source":"notes"});
+        let (host, calls) = fixed_host(
+            Err("unused".into()),
+            Ok(json!({"rows":[{"note":"item.md"}]})),
+        );
+
+        for limit in [1, 1000] {
+            let runtime = runtime_for_host_request(
+                &json!({"op":"query.run","spec":valid_spec,"limit":limit}),
+                &[Capability::ReadIndex],
+            );
+            let response = extension_host_response(&runtime, Arc::clone(&host));
+            assert_eq!(response["rows"][0]["note"], "item.md");
+            assert!(runtime.take_diagnostics().is_empty());
+        }
+        let default_runtime = runtime_for_host_request(
+            &json!({"op":"query.run","spec":valid_spec}),
+            &[Capability::ReadIndex],
+        );
+        extension_host_response(&default_runtime, Arc::clone(&host));
+        assert!(default_runtime.take_diagnostics().is_empty());
+        assert_eq!(*calls.query_limits.lock().unwrap(), [1, 1000, 1000]);
+
+        for request in [
+            json!({"op":"unknown"}),
+            json!({"op":"query.run","spec":valid_spec,"limit":0}),
+            json!({"op":"query.run","spec":valid_spec,"limit":1001}),
+            json!({"op":"query.run","spec":{"id":"inline","name":"Inline","kind":"other","source":"notes"}}),
+            json!({"op":"query.run","spec":{"view":"missing","extra":true}}),
+        ] {
+            let runtime = runtime_for_host_request(&request, &[Capability::ReadIndex]);
+            let (unused_host, unused_calls) =
+                fixed_host(Err("unused".into()), Ok(json!({"rows":[]})));
+            let response = extension_host_response(&runtime, unused_host);
+            assert_eq!(response["error"]["code"], "extension.bad_request");
+            assert_eq!(runtime.take_diagnostics()[0].code, "extension.bad_request");
+            assert_eq!(unused_calls.queries.load(Ordering::SeqCst), 0);
+        }
+    }
+
+    #[test]
+    fn query_run_uses_valid_saved_views_and_rejects_missing_or_invalid_files() {
+        let temp = tempdir().expect("create sample vault");
+        let vault_dir = temp.path().join("vault");
+        let index_dir = temp.path().join("index");
+        let views_dir = vault_dir.join(".notes-app/views");
+        fs::create_dir_all(&views_dir).expect("create saved view folder");
+        fs::write(vault_dir.join("item.md"), "# item\n").expect("write note");
+        fs::write(
+            views_dir.join("item.json"),
+            serde_json::to_vec(&json!({
+                "id":"item","name":"Item","kind":"list","source":"notes"
+            }))
+            .expect("serialize saved view"),
+        )
+        .expect("write saved view");
+        fs::write(views_dir.join("invalid.json"), b"{").expect("write invalid saved view");
+        let session = Arc::new(
+            notes_core::VaultSession::open(&vault_dir, &index_dir, |_| {})
+                .expect("open sample vault"),
+        );
+
+        let runtime = runtime_for_host_request(
+            &json!({"op":"query.run","spec":{"view":"item"}}),
+            &[Capability::ReadIndex],
+        );
+        let response = extension_host_response(&runtime, session_host(Arc::clone(&session)));
+        assert_eq!(response["rows"][0]["note"], "item.md");
+        assert!(runtime.take_diagnostics().is_empty());
+
+        for view in ["missing", "invalid"] {
+            let runtime = runtime_for_host_request(
+                &json!({"op":"query.run","spec":{"view":view}}),
+                &[Capability::ReadIndex],
+            );
+            let response = extension_host_response(&runtime, session_host(Arc::clone(&session)));
+            assert_eq!(response["error"]["code"], "extension.bad_request", "{view}");
+            assert!(response.get("rows").is_none(), "{view}");
+            assert_eq!(runtime.take_diagnostics()[0].code, "extension.bad_request");
+        }
+    }
+
+    #[test]
+    fn query_run_rejects_rows_over_the_response_budget() {
+        let temp = tempdir().expect("create sample vault");
+        let vault_dir = temp.path().join("vault");
+        let index_dir = temp.path().join("index");
+        fs::create_dir_all(&vault_dir).expect("create vault folder");
+        let large_value = "x".repeat(600_000);
+        for path in ["item-a.md", "item-b.md"] {
+            fs::write(
+                vault_dir.join(path),
+                format!("---\nlarge: {large_value}\n---\n"),
+            )
+            .expect("write note with large property");
+        }
+        let session = Arc::new(
+            notes_core::VaultSession::open(&vault_dir, &index_dir, |_| {})
+                .expect("open sample vault"),
+        );
+        let runtime = runtime_for_host_request(
+            &json!({
+                "op":"query.run",
+                "spec":{"id":"inline","name":"Inline","kind":"list","source":"notes"}
+            }),
+            &[Capability::ReadIndex],
+        );
+
+        let response = extension_host_response(&runtime, session_host(session));
+
+        assert_eq!(response["error"]["code"], "extension.bad_request");
+        assert!(response.get("rows").is_none());
+        assert_eq!(runtime.take_diagnostics()[0].code, "extension.bad_request");
+    }
+
+    #[test]
+    fn host_requests_enforce_empty_and_one_mib_byte_boundaries() {
+        let empty_runtime = ExtensionRuntime::new(
+            &runtime_manifest_with_capabilities(&[Capability::ReadNotes]),
+            &host_request_module_bytes(b""),
+        )
+        .expect("load empty request module");
+        let (host, calls) = fixed_host(Ok(json!({"markdown":"ok"})), Err("unused".into()));
+        let response = extension_host_response(&empty_runtime, Arc::clone(&host));
+        assert_eq!(response["error"]["code"], "extension.bad_request");
+        assert_eq!(calls.note_reads.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            empty_runtime.take_diagnostics()[0].code,
+            "extension.bad_request"
+        );
+
+        let mut at_limit = serde_json::to_vec(&json!({"op":"note.read","note":"item.md"}))
+            .expect("serialize request");
+        at_limit.resize(1_048_576, b' ');
+        let at_limit_runtime = ExtensionRuntime::new(
+            &runtime_manifest_with_capabilities(&[Capability::ReadNotes]),
+            &host_request_module_bytes(&at_limit),
+        )
+        .expect("load at-limit request module");
+        let response = extension_host_response(&at_limit_runtime, Arc::clone(&host));
+        assert_eq!(response["markdown"], "ok", "{response}");
+        assert!(at_limit_runtime.take_diagnostics().is_empty());
+
+        at_limit.push(b' ');
+        let over_limit_runtime = ExtensionRuntime::new(
+            &runtime_manifest_with_capabilities(&[Capability::ReadNotes]),
+            &host_request_module_bytes(&at_limit),
+        )
+        .expect("load over-limit request module");
+        let response = extension_host_response(&over_limit_runtime, Arc::clone(&host));
+        assert_eq!(response["error"]["code"], "extension.bad_request");
+        assert_eq!(calls.note_reads.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            over_limit_runtime.take_diagnostics()[0].code,
+            "extension.bad_request"
+        );
+
+        let large_response_runtime = runtime_for_host_request(
+            &json!({"op":"note.read","note":"item.md"}),
+            &[Capability::ReadNotes],
+        );
+        let (large_host, _) = fixed_host(
+            Ok(json!({"markdown":"x".repeat(1_048_576)})),
+            Err("unused".into()),
+        );
+        let response = extension_host_response(&large_response_runtime, large_host);
+        assert_eq!(response["error"]["code"], "extension.bad_request");
+        assert_eq!(
+            large_response_runtime.take_diagnostics()[0].code,
+            "extension.bad_request"
+        );
+    }
+
+    #[test]
+    fn note_read_rejects_a_note_over_the_response_cap() {
+        let temp = tempdir().expect("create sample vault");
+        let vault_dir = temp.path().join("vault");
+        let index_dir = temp.path().join("index");
+        fs::create_dir_all(&vault_dir).expect("create vault folder");
+        let note_path = vault_dir.join("item.md");
+        fs::write(&note_path, "item\n").expect("write note");
+        let session = Arc::new(
+            notes_core::VaultSession::open(&vault_dir, &index_dir, |_| {})
+                .expect("open sample vault"),
+        );
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&note_path)
+            .expect("open note")
+            .set_len(1_048_577)
+            .expect("grow note beyond the response cap");
+        let runtime = runtime_for_host_request(
+            &json!({"op":"note.read","note":"item.md"}),
+            &[Capability::ReadNotes],
+        );
+
+        let response = extension_host_response(&runtime, session_host(session));
+
+        assert_eq!(response["error"]["code"], "extension.bad_request");
+        assert_eq!(
+            response["error"]["message"],
+            "The host could not complete the request."
+        );
+        assert_eq!(runtime.take_diagnostics()[0].code, "extension.bad_request");
+    }
+
+    #[test]
+    fn repeated_refused_requests_keep_a_bounded_number_of_diagnostics() {
+        let request = br#"{"op":"note.read","note":"item.md"}"#;
+        let wasm = wat::parse_str(format!(
+            r#"(module
+                (import "notes_host" "request" (func $request (param i32 i32) (result i64)))
+                (memory (export "memory") 1)
+                (data (i32.const 64) "{}")
+                (func (export "alloc") (param i32) (result i32) (i32.const 1024))
+                (func (export "run_item") (param i32 i32) (result i64)
+                    (local $count i32)
+                    (loop $again
+                        (drop (call $request (i32.const 64) (i32.const {})))
+                        (local.set $count (i32.add (local.get $count) (i32.const 1)))
+                        (br_if $again (i32.lt_u (local.get $count) (i32.const 200))))
+                    (i64.const 0)))"#,
+            String::from_utf8_lossy(request).replace('"', "\\22"),
+            request.len(),
+        ))
+        .expect("compile repeated request module");
+        let runtime = ExtensionRuntime::new(&runtime_manifest(None), &wasm)
+            .expect("load repeated request module");
+
+        for _ in 0..2 {
+            runtime
+                .invoke("run_item", b"{}")
+                .expect("refusals do not trap");
+        }
+
+        let diagnostics = runtime.take_diagnostics();
+        assert_eq!(diagnostics.len(), 100);
+        assert!(
+            diagnostics
+                .iter()
+                .all(|diagnostic| diagnostic.code == "extension.capability_denied")
+        );
+    }
+
+    #[test]
+    fn concurrent_host_requests_keep_each_invocations_handler_isolated() {
+        let runtime = Arc::new(runtime_for_host_request(
+            &json!({"op":"note.read","note":"item.md"}),
+            &[Capability::ReadNotes],
+        ));
+        let calls = ["first", "second"]
+            .into_iter()
+            .map(|marker| {
+                let runtime = Arc::clone(&runtime);
+                let (host, _) = fixed_host(Ok(json!({"marker":marker})), Err("unused".into()));
+                std::thread::spawn(move || {
+                    extension_host_response(&runtime, host)["marker"]
+                        .as_str()
+                        .unwrap()
+                        .to_owned()
+                })
+            })
+            .collect::<Vec<_>>();
+        let mut markers = calls
+            .into_iter()
+            .map(|call| call.join().expect("join host request invocation"))
+            .collect::<Vec<_>>();
+        markers.sort();
+        assert_eq!(markers, ["first", "second"]);
+        assert!(runtime.take_diagnostics().is_empty());
+    }
+
+    #[test]
+    fn repeated_host_request_timeouts_do_not_leave_workers_running() {
+        struct BlockingHost {
+            started: mpsc::Sender<()>,
+            active: Arc<AtomicUsize>,
+        }
+
+        impl HostRequestHandler for BlockingHost {
+            fn note_read(
+                &self,
+                _note: &str,
+                _context: &HostRequestContext,
+                _response: &mut dyn Write,
+            ) -> Result<(), String> {
+                unreachable!("the request is query.run")
+            }
+
+            fn query_run(
+                &self,
+                _spec: HostQuerySpec,
+                _limit: u32,
+                context: &HostRequestContext,
+                response: &mut dyn Write,
+            ) -> Result<(), String> {
+                self.active.fetch_add(1, Ordering::SeqCst);
+                self.started.send(()).expect("report started host work");
+                context.wait_cancelled();
+                self.active.fetch_sub(1, Ordering::SeqCst);
+                response
+                    .write_all(b"{\"rows\":[]}")
+                    .map_err(|error| error.to_string())
+            }
+        }
+
+        let mut manifest = runtime_manifest_with_capabilities(&[Capability::ReadIndex]);
+        manifest.limits = Some(Limits {
+            memory_mib: None,
+            fuel: None,
+            timeout_ms: Some(30),
+        });
+        let runtime = Arc::new(
+            ExtensionRuntime::new(
+                &manifest,
+                &host_request_module(&json!({
+                    "op":"query.run",
+                    "spec":{"id":"inline","name":"Inline","kind":"list","source":"notes"}
+                })),
+            )
+            .expect("load host request module"),
+        );
+        let (started_tx, started_rx) = mpsc::channel();
+        let active = Arc::new(AtomicUsize::new(0));
+        let host = Arc::new(BlockingHost {
+            started: started_tx,
+            active: Arc::clone(&active),
+        });
+        for _ in 0..3 {
+            let (done_tx, done_rx) = mpsc::channel();
+            let caller = {
+                let runtime = Arc::clone(&runtime);
+                let host = Arc::clone(&host);
+                std::thread::spawn(move || {
+                    let _ = done_tx.send(runtime.invoke_with_host("run_item", b"{}", host));
+                })
+            };
+            started_rx
+                .recv_timeout(Duration::from_millis(150))
+                .expect("host request started");
+            let result = done_rx
+                .recv_timeout(Duration::from_millis(150))
+                .expect("host request returned by the invocation deadline");
+            caller.join().expect("join invocation caller");
+            assert_eq!(result.unwrap_err().code, "extension.timeout");
+            wait_for_worker_exit(&host);
+            assert_eq!(active.load(Ordering::SeqCst), 0);
+        }
+    }
+
+    #[test]
+    fn timed_out_host_request_detaches_a_worker_that_ignores_cancellation() {
+        struct BlockingHost {
+            started: mpsc::Sender<()>,
+            release: Mutex<mpsc::Receiver<()>>,
+            finished: mpsc::Sender<()>,
+            calls: Arc<AtomicUsize>,
+        }
+
+        impl HostRequestHandler for BlockingHost {
+            fn note_read(
+                &self,
+                _note: &str,
+                _context: &HostRequestContext,
+                response: &mut dyn Write,
+            ) -> Result<(), String> {
+                if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    self.started.send(()).expect("report started host work");
+                    self.release
+                        .lock()
+                        .unwrap()
+                        .recv()
+                        .expect("wait for test to release host work");
+                    self.finished.send(()).expect("report finished host work");
+                    serde_json::to_writer(response, &json!({"markdown":"late result"}))
+                        .map_err(|error| error.to_string())
+                } else {
+                    serde_json::to_writer(response, &json!({"markdown":"next result"}))
+                        .map_err(|error| error.to_string())
+                }
+            }
+
+            fn query_run(
+                &self,
+                _spec: HostQuerySpec,
+                _limit: u32,
+                _context: &HostRequestContext,
+                _response: &mut dyn Write,
+            ) -> Result<(), String> {
+                unreachable!("the request is note.read")
+            }
+        }
+
+        let mut manifest = runtime_manifest_with_capabilities(&[Capability::ReadNotes]);
+        manifest.limits = Some(Limits {
+            memory_mib: None,
+            fuel: None,
+            timeout_ms: Some(30),
+        });
+        let runtime = Arc::new(
+            ExtensionRuntime::new(
+                &manifest,
+                &host_request_module(&json!({"op":"note.read","note":"item.md"})),
+            )
+            .expect("load host request module"),
+        );
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let (finished_tx, finished_rx) = mpsc::channel();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let host: Arc<dyn HostRequestHandler> = Arc::new(BlockingHost {
+            started: started_tx,
+            release: Mutex::new(release_rx),
+            finished: finished_tx,
+            calls: Arc::clone(&calls),
+        });
+        let (done_tx, done_rx) = mpsc::channel();
+        let caller = {
+            let runtime = Arc::clone(&runtime);
+            let host = Arc::clone(&host);
+            std::thread::spawn(move || {
+                let _ = done_tx.send(runtime.invoke_with_host("run_item", b"{}", host));
+            })
+        };
+
+        started_rx
+            .recv_timeout(Duration::from_millis(150))
+            .expect("host request started");
+        let first_result = done_rx
+            .recv_timeout(Duration::from_millis(150))
+            .expect("invocation returned by the wall-clock limit");
+        assert_eq!(first_result.unwrap_err().code, "extension.timeout");
+
+        let second_response = extension_host_response(&runtime, Arc::clone(&host));
+        assert_eq!(second_response["error"]["code"], "extension.bad_request");
+        assert!(
+            started_rx.try_recv().is_err(),
+            "a second worker was started"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        release_tx.send(()).expect("release blocked host work");
+        caller.join().expect("join invocation caller");
+        finished_rx
+            .recv_timeout(Duration::from_millis(150))
+            .expect("detached host worker completed");
+        wait_for_worker_exit(&host);
+
+        let third_response = extension_host_response(&runtime, Arc::clone(&host));
+        assert_eq!(third_response["markdown"], "next result");
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            runtime
+                .take_diagnostics()
+                .iter()
+                .map(|diagnostic| diagnostic.code.as_str())
+                .collect::<Vec<_>>(),
+            ["extension.timeout", "extension.bad_request"]
+        );
+    }
+
+    #[test]
+    fn query_run_rejects_sql_and_runs_a_typed_view_spec() {
+        let denied_runtime = ExtensionRuntime::new(
+            &runtime_manifest(None),
+            &host_request_module(&json!({
+                "op":"query.run",
+                "spec":{"id":"inline","name":"Inline","kind":"list","source":"notes"}
+            })),
+        )
+        .expect("load denied query module");
+        let denied: Value = serde_json::from_slice(
+            &denied_runtime
+                .invoke("run_item", b"{}")
+                .expect("denied query response"),
+        )
+        .expect("valid denied query JSON");
+        assert_eq!(denied["error"]["code"], "extension.capability_denied");
+        assert_eq!(
+            denied_runtime.take_diagnostics()[0].code,
+            "extension.capability_denied"
+        );
+
+        let invalid_runtime = runtime_for_host_request(
+            &json!({
+                "op":"query.run",
+                "spec":{
+                    "id":"inline",
+                    "name":"Inline",
+                    "kind":"list",
+                    "source":"notes",
+                    "sql":"SELECT 1"
+                }
+            }),
+            &[Capability::ReadIndex],
+        );
+        let (host, calls) = fixed_host(Err("unused".into()), Ok(json!({"rows":[]})));
+        let response = extension_host_response(&invalid_runtime, host);
+        assert_eq!(response["error"]["code"], "extension.bad_request");
+        assert_eq!(calls.queries.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            invalid_runtime.take_diagnostics()[0].code,
+            "extension.bad_request"
+        );
+
+        let temp = tempdir().expect("create sample vault");
+        let vault_dir = temp.path().join("vault");
+        let index_dir = temp.path().join("index");
+        fs::create_dir_all(&vault_dir).expect("create vault folder");
+        fs::write(vault_dir.join("Alpha.md"), "# Alpha\n").expect("write note");
+        let session = Arc::new(
+            notes_core::VaultSession::open(&vault_dir, &index_dir, |_| {})
+                .expect("open sample vault"),
+        );
+        let runtime = ExtensionRuntime::new(
+            &runtime_manifest_with_capabilities(&[Capability::ReadIndex]),
+            &host_request_module(&json!({
+                "op":"query.run",
+                "spec":{"id":"inline","name":"Inline","kind":"list","source":"notes"},
+                "limit":10
+            })),
+        )
+        .expect("load typed query request module");
+        let response: Value = serde_json::from_slice(
+            &runtime
+                .invoke_with_host(
+                    "run_item",
+                    b"{}",
+                    Arc::new(SessionHost::new(session, "2026-12-13")),
+                )
+                .expect("typed query response"),
+        )
+        .expect("valid typed query JSON");
+        assert_eq!(response["rows"][0]["note"], "Alpha.md");
+        assert_eq!(response["rows"].as_array().unwrap().len(), 1);
+        assert!(runtime.take_diagnostics().is_empty());
     }
 
     #[test]
