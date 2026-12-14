@@ -14975,11 +14975,15 @@ mod tests {
                   "field_authored_formula":{"type":"number","x-notes":{"formula":"1 / 0"}},
                   "field_app_formula":{"type":"number","x-notes":{"storage":"app","formula":"1 / 0"}},
                   "field_null_formula":{"type":"string","default":"value_seed","x-notes":{"formula":"property(\"field_missing\")"}},
+                  "field_empty_formula":{"type":"string","default":"value_seed","x-notes":{"formula":"\"\""}},
+                  "field_unicode_formula":{"type":"string","x-notes":{"formula":"\"café 😀\""}},
                   "field_collision":{"type":"string","default":"value_seed","x-notes":{"formula":"\"value_formula\""}},
                   "field_nearest_scaled":{"type":"number","x-notes":{"formula":"nearest(\"relation_a\", \"field_scaled\")"}},
                   "field_nearest_authored":{"type":"number","x-notes":{"formula":"nearest(\"relation_a\", \"field_authored_formula\")"}},
                   "field_nearest_app":{"type":"number","x-notes":{"formula":"nearest(\"relation_a\", \"field_app_formula\")"}},
                   "field_nearest_null":{"type":"string","x-notes":{"formula":"nearest(\"relation_a\", \"field_null_formula\")"}},
+                  "field_nearest_empty":{"type":"string","x-notes":{"formula":"nearest(\"relation_a\", \"field_empty_formula\")"}},
+                  "field_nearest_unicode":{"type":"string","x-notes":{"formula":"nearest(\"relation_a\", \"field_unicode_formula\")"}},
                   "field_nearest_collision":{"type":"string","x-notes":{"formula":"nearest(\"relation_a\", \"field_collision\")"}},
                   "relation_a":{"type":"array","items":{"type":"string","x-notes":{"kind":"link"}}}
                 }}"#,
@@ -14998,7 +15002,7 @@ mod tests {
             ),
             (
                 "Linked.md",
-                "---\nfield_base: 3\nfield_authored_formula: 12\n---\n\n## Section\n\nText.\n",
+                "\u{feff}---\r\nfield_base: 3\r\nfield_authored_formula: 12\r\n---\r\n\r\n## Section\r\n\r\nText.\r\n",
             ),
         ]);
         let vault = Vault::open(dir.path()).unwrap();
@@ -15199,6 +15203,42 @@ mod tests {
         assert_eq!(
             audit_row(&page, "Current.md").formulas["field_nearest_null"].value,
             FormulaValue::Null
+        );
+    }
+
+    #[test]
+    fn empty_and_unicode_schema_formula_values_survive_nearest_on_linked_notes() {
+        let (_dir, vault, _index_dir, index) = formula_precedence_fixture();
+        let page = formula_precedence_page(
+            &index,
+            &vault,
+            &[
+                "field_empty_formula",
+                "field_unicode_formula",
+                "field_nearest_empty",
+                "field_nearest_unicode",
+            ],
+        );
+        for note in ["Current.md", "Linked.md"] {
+            let row = audit_row(&page, note);
+            for (key, expected) in [
+                ("field_empty_formula", ""),
+                ("field_unicode_formula", "café 😀"),
+            ] {
+                let property = formula_test_property(row, key);
+                assert_eq!(property.value, Some(Value::String(expected.into())));
+                assert_eq!(property.source.as_deref(), Some("formula"));
+                assert_eq!(row.formulas[key].value, FormulaValue::Text(expected.into()));
+            }
+        }
+        let current = audit_row(&page, "Current.md");
+        assert_eq!(
+            current.formulas["field_nearest_empty"].value,
+            FormulaValue::Text(String::new())
+        );
+        assert_eq!(
+            current.formulas["field_nearest_unicode"].value,
+            FormulaValue::Text("café 😀".into())
         );
     }
 
