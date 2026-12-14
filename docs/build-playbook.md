@@ -458,6 +458,19 @@ when:* every criterion has a result in at least one target webview and none is
 Do not work around it by styling CodeMirror's built-in classes. *Do not:*
 start Stage 3 UI work or style an editor panel before this is done.
 
+### W2b. Window materials (roadmap W2)
+
+**W2b.1 Window material token (D154).** *Read:* W2b "Native shell", D113,
+D154. *Build:* the shell reads `--window-material` from the active theme,
+including a device-local binding override, and applies the material only to
+chrome surfaces. The values are `none` (default), `auto`, `vibrancy`, `mica`,
+and `acrylic`. A material the OS lacks, OS reduced transparency, or an unknown
+value gives `none`, and an unknown value adds an info diagnostic on the theme
+file. Visual rules and extensions cannot set it, and the token has no CSS
+effect. *Done when:* a test per value on each platform you can run, plus the
+unavailable, unknown, and reduced-transparency cases, passes. A platform you
+did not run stays `not run` (D107).
+
 ### Workstreams W1 to W7 (roadmap section 8)
 
 The numbered **Build order** of each workstream is its slice list: step n of W4 is slice W4.n. Before the first step, read the workstream's **In plain words**, **Depends on**, **Not in scope**, and **Build order**, write the slice list in your notes, and show it in your report. The table at the start of roadmap section 8 says what each workstream starts after. If something **Depends on** names is not built, stop and report it. Slices for W4 are written out below because its decisions are new. The others follow the same rule.
@@ -482,7 +495,7 @@ Five slices, W4.1 to W4.5, matching the five steps of the roadmap's W4 Build ord
 
 **W4.5 Enable state and misbehavior tests (D128).** *Read:* W4 "Enable state" and "Diagnostics". *Build:* `extensions-enabled.json` in the per-vault app-data folder, empty by default; commands vanish when an extension is disabled or removed; every `extension.*` diagnostic shows in the `diagnostics` panel against the extension's ID. *Done when:* a vault that arrives with an extension never runs it until the user enables it on this device; disabling drops its commands at once; one test per limit (fuel, memory, wall clock) and per capability denial.
 
-### Fix slices (reported gaps, roadmap D129 to D151)
+### Fix slices (reported gaps, roadmap D129 to D153)
 
 Do these in order. Each is its own commit. They fix behavior the roadmap already decided, so none needs a question. F1 comes first because the later fixes are checked by its tests.
 
@@ -499,6 +512,8 @@ Do these in order. Each is its own commit. They fix behavior the roadmap already
 **F6 Gaps in the interface.** *Read:* W1, W2a, D83, D124, D140, D143, D144. *Build:* the W2a theme layer; the fallback layout as D83 and D124 say; review rows with Confirm and Dismiss in the `diagnostics` panel (D140); the link-slot picker and "Set value" (D143); the `on_connect` domain and range confirmation (D144). *Done when:* one test or screenshot per item.
 
 **F7 Second round.** *Read:* 4.3, 6.4, 7.3, W5, W6, D7, D147 to D151. *Build:* the catalog gets `remove` beside `unset`, and undo of a first write appends `remove` (D147); `notes patch` and every CLI write refuse a note with a draft in `drafts.sqlite`, opened read-only, and the lock file is deleted from the code, `notes patch` exits `1` with `note_has_unsaved_draft`, and a stale `--rev` exits `2` (D148); writers are kept apart by the OS note lock and the `device.json` counter lock, never by the index writer lock (D151); a save never waits for indexing, and the large-vault test proves it (D149); `[[` completion ranks by the field's `disambiguate_by` keys when it has a field, and alias labels list the candidate's own keys (D150); a canvas card mounts an editor only on focus (D7). *Done when:* one test per decision.
+
+**F8 Third round.** *Read:* 5.1, 6.2, D29, D71, D85, D153. *Build:* a schema `formula` field is a derived value in the same tier as a derivation rule. An authored or app value for the key beats it on the note itself and through `nearest` on a linked note, the formula is not evaluated for that note, and an info diagnostic names the field (D153). A formula that returns `null` leaves the seed default, and a rule and a formula that disagree give no effective value. *Done when:* a test for each rule passes, on the current note and on a linked note.
 
 ---
 
