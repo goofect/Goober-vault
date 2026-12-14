@@ -62,7 +62,7 @@
         "crates/core/src/layouts.rs",
         "app/src/features/search/**",
         "app/src/features/icons/**",
-        "crates/core/src/views.rs", "app/src/features/constructors/**", "crates/core/src/block_ops.rs", "crates/core/src/constructors*.rs", "app/src/features/views/SavedViewPanel*"
+        "crates/core/src/views.rs", "app/src/features/constructors/**", "crates/core/src/block_ops.rs", "crates/core/src/constructors*.rs", "app/src-tauri/src/constructor*.rs", "app/src/features/views/SavedViewPanel*"
       ],
       "queue": [
         "W1: anchor-positioned popovers: finish the partial row in docs/audit/w1.md (completion and link hover previews already use anchors with the one-rectangle fallback)",
