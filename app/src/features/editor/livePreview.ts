@@ -40,7 +40,7 @@ export interface EmbedContent {
 }
 
 export interface PreviewHooks {
-  followLink?(target: string): void;
+  followLink?(target: string, position?: number): void;
   openTag?(tag: string): void;
   embed?(target: string): Promise<EmbedContent | null>;
   /** The embed chain above this view: a path per whole note, `embedKey` per block or

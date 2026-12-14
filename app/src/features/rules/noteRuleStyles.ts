@@ -132,7 +132,9 @@ export function liveBlockEnd(
 ): number | null {
   if (!parse || !doc || line < 1 || line > doc.lines) return null;
   const start = doc.line(line);
-  const block = parse.blocks.find((candidate) => candidate.kind === kind && candidate.from >= start.from && candidate.from <= start.to);
+  // The index calls a task item "task"; the live parse only knows it as a list item.
+  const liveKind = kind === "task" ? "list_item" : kind;
+  const block = parse.blocks.find((candidate) => candidate.kind === liveKind && candidate.from >= start.from && candidate.from <= start.to);
   if (!block) return null;
   const last = Math.min(Math.max(block.from, block.to - 1), doc.length);
   return doc.lineAt(last).number;

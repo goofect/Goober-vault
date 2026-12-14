@@ -4,7 +4,7 @@ import { lastRename, newFolder, newNote, selected, setRenaming, trash, undoRenam
 import { backupWorkspace, exportObsidian, importVault, restoreDrafts } from "./features/catalog";
 import { toggleSidebar } from "./features/sidebar/Sidebar";
 import { openCommandPalette } from "./features/commands/paletteState";
-import { openConstructorPicker } from "./features/constructors/pickerState";
+import { openConstructorCreation } from "./features/constructors/actions";
 import { extensionCommandIds, extensionCommands, refreshExtensions } from "./features/extensions/registry";
 import { editorSessionFor } from "./features/editor/registry";
 import { liveBlockEnd } from "./features/rules/noteRuleStyles";
@@ -151,9 +151,7 @@ export const commands: Command[] = [
   },
   { id: "restore-drafts", title: "Restore unsaved drafts from a backup", run: () => void restoreDrafts() },
   { id: "inspector.fill_properties", title: "Fill in properties", run: fillProperties },
-  { id: "constructor.choose", title: "Choose constructor", run: () => openConstructorPicker({
-    onChoose: (schemaId) => setState({ notice: `Selected constructor: ${schemaId}.`, error: null }),
-  }) },
+  { id: "constructor.choose", title: "Create note with constructor", run: () => openConstructorCreation() },
   {
     id: "block.make_portable",
     title: "Make block portable",
