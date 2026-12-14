@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
 import { createSignal } from "solid-js";
-import type { GraphCanvas, SavedViewDocument, SavedViewEdge, SavedViewResult } from "../../host";
+import type { GraphCanvas, QueryRow, SavedViewDocument, SavedViewEdge, SavedViewResult } from "../../host";
 import { handleVaultEvent, setState, state } from "../../state/vault";
 
 const hostMock = vi.hoisted(() => ({
@@ -66,6 +66,32 @@ function documentWith(
     positions,
   };
   return { view: view as unknown as SavedViewDocument["view"], hash: "revision" };
+}
+
+function queryResult(rows: QueryRow[], next_cursor: string | null = null): SavedViewResult {
+  return {
+    view_id: "spatial",
+    fields: [],
+    default_fields: [],
+    available_fields: [],
+    total: rows.length,
+    page: { rows, next_cursor },
+    groups: [],
+    edges: [],
+  };
+}
+
+function nodeStyleRow(entity_id: string, note: string, surface: string, block_id: string | null = null): QueryRow {
+  return {
+    entity_id,
+    note,
+    modified: null,
+    block_id,
+    kind: null,
+    properties: [],
+    formulas: {},
+    rules: { styles: [{ target: "node", set: { surface } }], diagnostics: [] },
+  };
 }
 
 function mount(viewId = "spatial") {
@@ -198,6 +224,153 @@ afterEach(() => {
 });
 
 describe("CanvasPanel", () => {
+  it("applies node rules from every saved-view page to the matching canonical note card", async () => {
+    const resultPage = (rows: QueryRow[], next_cursor: string | null): SavedViewResult => ({
+      view_id: "spatial",
+      fields: [],
+      default_fields: [],
+      available_fields: [],
+      total: 3,
+      page: { rows, next_cursor },
+      groups: [],
+      edges: [],
+    });
+    const cardRule: QueryRow = {
+      entity_id: "Bravo.md",
+      note: "Bravo.md",
+      modified: null,
+      block_id: null,
+      kind: null,
+      properties: [],
+      formulas: {},
+      rules: {
+        styles: [{ target: "card", set: { surface: "rgb(0, 200, 0)" } }],
+        diagnostics: [],
+      },
+    };
+    const nodeRule: QueryRow = {
+      entity_id: "Moved/Alpha.md",
+      note: "Moved/Alpha.md",
+      modified: null,
+      block_id: null,
+      kind: null,
+      properties: [],
+      formulas: {},
+      rules: {
+        styles: [{
+          target: "node",
+          set: {
+            surface: "rgb(240, 240, 240)",
+            ink: "rgb(10, 10, 10)",
+            border: "rgb(200, 0, 0)",
+            opacity: 0.5,
+            strikethrough: true,
+            badge_text: "P1",
+            badge_icon: '"★"',
+          },
+        }],
+        diagnostics: [],
+      },
+    };
+    const blockNodeRule: QueryRow = {
+      entity_id: "block-canonical",
+      note: "Moved/Alpha.md",
+      modified: null,
+      block_id: "block-canonical",
+      kind: null,
+      properties: [],
+      formulas: {},
+      rules: {
+        styles: [{ target: "node", set: { surface: "rgb(0, 0, 200)", badge_text: "Block" } }],
+        diagnostics: [],
+      },
+    };
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("styled", 0, { file: "Old/Alpha.md", canonical_id: "note-styled" }),
+      node("plain", 200, { file: "Bravo.md", canonical_id: "note-plain" }),
+      node("block-styled", 300, { file: "Old/Alpha.md", subpath: "#^block-canonical", canonical_id: "block-canonical" }),
+    ]));
+    hostMock.embedLoad.mockImplementation(() => new Promise(() => {}));
+    hostMock.noteIdentityPath.mockImplementation(async (id: string) => id === "note-styled" ? "Moved/Alpha.md" : "Bravo.md");
+    hostMock.blockIdentityPath.mockResolvedValue("Moved/Alpha.md");
+    hostMock.savedViewRun.mockImplementation(async (request: { cursor: string | null }) => request.cursor
+      ? resultPage([nodeRule, blockNodeRule], null)
+      : resultPage([cardRule], "Bravo.md"));
+    mount();
+
+    await vi.waitFor(() => expect(hostMock.savedViewRun).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(root.querySelector<HTMLElement>('[data-canvas-node-id="styled"]')?.style.backgroundColor)
+      .toBe("rgb(240, 240, 240)"));
+    const styled = root.querySelector<HTMLElement>('[data-canvas-node-id="styled"]')!;
+    const plain = root.querySelector<HTMLElement>('[data-canvas-node-id="plain"]')!;
+    const blockStyled = root.querySelector<HTMLElement>('[data-canvas-node-id="block-styled"]')!;
+
+    expect(styled.style.borderColor).toBe("rgb(200, 0, 0)");
+    expect(styled.style.borderWidth).toBe("1px");
+    expect(styled.style.opacity).toBe("0.5");
+    expect(styled.querySelector(".spatial-canvas-card-label")?.getAttribute("style")).toContain("line-through");
+    expect(styled.querySelector(".spatial-canvas-card-rule-badge")?.textContent).toBe("P1");
+    expect(styled.querySelector(".spatial-canvas-card-rule-icon")?.getAttribute("style"))
+      .toContain("--canvas-rule-badge-icon");
+    expect(blockStyled.style.backgroundColor).toBe("rgb(0, 0, 200)");
+    expect(blockStyled.querySelector(".spatial-canvas-card-rule-badge")?.textContent).toBe("Block");
+    expect(plain.style.backgroundColor).toBe("");
+    expect(plain.querySelector(".spatial-canvas-card-rule-badge")).toBeNull();
+    expect(hostMock.savedViewRun).toHaveBeenCalledTimes(2);
+    expect(hostMock.noteIdentityPath).toHaveBeenCalledWith("note-styled");
+    expect(hostMock.blockIdentityPath).toHaveBeenCalledWith("block-canonical");
+  });
+
+  it("clears a previous node style when the refreshed result has no matching rows", async () => {
+    hostMock.savedViewRun
+      .mockResolvedValueOnce(queryResult([nodeStyleRow("Alpha.md", "Alpha.md", "rgb(0, 200, 0)")]))
+      .mockResolvedValueOnce(queryResult([]));
+    mount();
+
+    const card = await vi.waitFor(() => {
+      const element = root.querySelector<HTMLElement>('[data-canvas-node-id="first"]');
+      expect(element?.style.backgroundColor).toBe("rgb(0, 200, 0)");
+      return element!;
+    });
+
+    setState("indexVersion", 1);
+
+    await vi.waitFor(() => expect(hostMock.savedViewRun).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(card.style.backgroundColor).toBe(""));
+  });
+
+  it("discards partial node styles when a later saved-view page fails", async () => {
+    hostMock.savedViewRun
+      .mockResolvedValueOnce(queryResult([nodeStyleRow("Alpha.md", "Alpha.md", "rgb(0, 200, 0)")], "next"))
+      .mockRejectedValueOnce(new Error("query row limit exceeded"));
+    mount();
+
+    await vi.waitFor(() => expect(root.textContent).toContain("Canvas styles could not be loaded: Error: query row limit exceeded"));
+
+    expect(root.querySelector<HTMLElement>('[data-canvas-node-id="first"]')?.style.backgroundColor).toBe("");
+  });
+
+  it("keeps the newest node styles when saved-view refreshes overlap", async () => {
+    let resolveOlder!: (result: SavedViewResult) => void;
+    let resolveNewer!: (result: SavedViewResult) => void;
+    hostMock.savedViewRun
+      .mockImplementationOnce(() => new Promise<SavedViewResult>((resolve) => { resolveOlder = resolve; }))
+      .mockImplementationOnce(() => new Promise<SavedViewResult>((resolve) => { resolveNewer = resolve; }));
+    mount();
+    await vi.waitFor(() => expect(hostMock.savedViewRun).toHaveBeenCalledTimes(1));
+
+    setState("indexVersion", 1);
+    await vi.waitFor(() => expect(hostMock.savedViewRun).toHaveBeenCalledTimes(2));
+    resolveNewer(queryResult([nodeStyleRow("Alpha.md", "Alpha.md", "rgb(0, 200, 0)")]));
+    await vi.waitFor(() => expect(root.querySelector<HTMLElement>('[data-canvas-node-id="first"]')?.style.backgroundColor)
+      .toBe("rgb(0, 200, 0)"));
+
+    resolveOlder(queryResult([nodeStyleRow("Alpha.md", "Alpha.md", "rgb(200, 0, 0)")]));
+    await settle();
+
+    expect(root.querySelector<HTMLElement>('[data-canvas-node-id="first"]')?.style.backgroundColor).toBe("rgb(0, 200, 0)");
+  });
+
   it("keeps declared edges and a DOM minimap when canvas rendering is unavailable", async () => {
     const edge: SavedViewEdge = {
       predicate: "declared relation",
@@ -1395,6 +1568,9 @@ describe("CanvasPanel", () => {
 
   it("does not fall back to a stale file path when a canonical note identity is unavailable", async () => {
     hostMock.noteIdentityPath.mockResolvedValue(null);
+    hostMock.savedViewRun.mockResolvedValue(queryResult([
+      nodeStyleRow("Old/Alpha.md", "Old/Alpha.md", "rgb(200, 0, 0)"),
+    ]));
     hostMock.savedViewRead.mockResolvedValue(documentWith([node("missing", 0, {
       canonical_id: "note-missing",
       file: "Old/Alpha.md",
@@ -1405,6 +1581,7 @@ describe("CanvasPanel", () => {
 
     expect(mirrorMock.mountLiveMirror).not.toHaveBeenCalled();
     expect(root.querySelector(".spatial-canvas-card [role=status]")?.textContent).toMatch(/unavailable/i);
+    expect(root.querySelector<HTMLElement>('[data-canvas-node-id="missing"]')?.style.backgroundColor).toBe("");
   });
 
   it("keeps a canonical card unavailable when its identity lookup fails", async () => {
@@ -1505,6 +1682,9 @@ describe("CanvasPanel", () => {
   it("keeps an evicted block unavailable when loading its current path fails", async () => {
     hostMock.blockIdentityPath.mockResolvedValue("Moved/Alpha.md");
     hostMock.embedLoad.mockRejectedValue(new Error("file unavailable"));
+    hostMock.savedViewRun.mockResolvedValue(queryResult([
+      nodeStyleRow("block-current", "Moved/Alpha.md", "rgb(0, 0, 200)", "block-current"),
+    ]));
     hostMock.savedViewRead.mockResolvedValue(documentWith([node("evicted", 0, {
       subpath: "#^block-current",
       canonical_id: "block-current",
@@ -1517,6 +1697,7 @@ describe("CanvasPanel", () => {
     expect(hostMock.embedLoad).toHaveBeenCalledWith("Moved/Alpha.md#^block-current", "Moved/Alpha.md");
     expect(mirrorMock.mountLiveMirror).not.toHaveBeenCalled();
     expect(root.querySelector(".spatial-canvas-card [role=status]")?.textContent).toMatch(/file unavailable/i);
+    expect(root.querySelector<HTMLElement>('[data-canvas-node-id="evicted"]')?.style.backgroundColor).toBe("rgb(0, 0, 200)");
   });
 
   it("does not mount a live mirror for a non-note card", async () => {
