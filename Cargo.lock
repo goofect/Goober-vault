@@ -2729,6 +2729,7 @@ name = "notes-app"
 version = "0.0.1"
 dependencies = [
  "notes-core",
+ "notes-ext",
  "rusqlite",
  "serde",
  "serde_json",
@@ -2738,6 +2739,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tempfile",
  "ts-rs",
+ "wat",
 ]
 
 [[package]]
@@ -2780,6 +2782,7 @@ name = "notes-ext"
 version = "0.0.1"
 dependencies = [
  "notes-core",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

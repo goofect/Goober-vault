@@ -13,27 +13,40 @@ Code audited: `main` at b151ae6. Method: seven read-only passes by area, then fi
 
 The index schema version moved from 19 to 20.
 
-## Status on 2026-12-13
+## Status on 2026-12-14
 
-The committed roadmap (D129–D154) answers the earlier questions. Items marked done were checked against the code by search and reading, not by running the app.
+Code audited: `main` at 7cfa1cb. An item is one build slice (`docs/build-playbook.md`) or one gap decision (D129–D154). It scores 1 when built with automated tests, 0.5 when partly built, 0 when missing. Checked by reading code and test names, not by running the app.
 
-**Still being built** (queued in `tools/lanes/lanes.json`):
+**90 of 108 (83%),** updated after #133 (D126) and the desktop extension wiring. Slices 69 of 82; decisions 21 of 26. This is a count of items, not of effort: the remaining items are larger than average, W7 above all.
 
-| Gap | Decision | Lane |
+| Part | Score | Not finished |
 | --- | --- | --- |
-| A note recreated at a deleted path; rename onto a taken path | D129 | F |
-| Block app values need a minted ID | D130 | F |
-| Finish and Dismiss buttons for an incomplete block move | D131 | A2 |
-| Block locations after merging incomparable checkpoints | D139 | F |
-| Rejected checkpoints shown in the app | D138 | A2 |
-| Orphan reviews lost on restart | D140 | A2 |
-| `on_connect` domain and range checks | D144 | A2 |
-| Property events use `parents`, not `heads` and `value_type` | D137, 4.3 | F |
-| Formulas beat authored values on the current note | D153 | F |
-| Window materials (`--window-material`) | D154 | C |
+| Stage 0, baseline | 8 / 8 | |
+| Stage 1, app data and transfer | 11 / 11 | |
+| Stage 2, metadata and editing | 11 / 11 | |
+| Stage 3, queries and relations | 9.5 / 10 | Saved-view writebacks and drag-to-connect have no UI |
+| Stage 4, sessions and Live Preview | 7 / 7 | |
+| W1, workspace | 5 / 6 | Board and graph panels; block extraction and the other constructor triggers |
+| W2, tokens and themes | 4 / 5 | Window materials: only the platform report exists |
+| W3, visual rules | 3.5 / 4 | Canvas nodes do not use rule styles |
+| W4, extensions | 5 / 5 | |
+| W5, CLI | 3 / 5 | Migration runner; `notes context` |
+| W6, canvas | 2 / 4 | Edge layer with write-back; optional WebGPU renderer |
+| W7, collaboration | 0 / 6 | Not started beyond the trace spike report |
 
-**Done since the audit:** D103 (merge modes in the view, cache and resolver), D131 core, D132, D133, D134, D135, D136, D138 and D152, D141, D142, D143, D145, D146, the note relink UI, the W2a theme loader, the three-panel fallback layout, and the section 10 tests for D32, D42, D76 and D104.
+### Gap decisions not finished
+
+| Decision | Gap | Score | Lane |
+| --- | --- | --- | --- |
+| D129 | A rename onto a taken path is refused; a note recreated at a deleted path gets no review | 0.5 | F |
+| D130 | A block app value does not require a minted ID | 0 | F |
+| D140 | Reviews have Confirm and Dismiss, but are not in the `diagnostics` panel and do not survive a restart | 0.5 | A2 |
+| D144 | `on_connect` checks no domain or range | 0 | A2 |
+| D153 | A formula still beats an authored value on the current note | 0 | F |
+| D154 | No `--window-material` token | 0 | C |
+
+The other twenty (D131–D139, D141–D143, D145–D152) are built. FIX-D139c, a cost fix to D139, is queued in F.
 
 ## Not verified
 
-No manual run of the app. Case-sensitive rename was checked on a temporary volume only. Windows and Linux paths, the no-hard-link fallback and cloud eviction are untested.
+No manual run of the app. Windows and Linux WebViews, real IME input, native drag images and popover anchoring, cloud-provider round trips, evicted files and network drives are unmeasured; see `docs/spikes/`. Case-sensitive rename was checked on a temporary volume only.

@@ -1140,7 +1140,7 @@ impl Shared {
         let vault = self.vault.read().unwrap();
         let app_properties = self.catalog.all_app_properties();
         for identity in self.catalog.note_identity_records() {
-            if vault.confirms_note_gone(&identity.path)
+            if (identity.orphaned || vault.confirms_note_gone(&identity.path))
                 && app_properties.iter().any(|entry| {
                     entry.entity == identity.id
                         && (entry.state.value.is_some() || entry.state.conflicted)
@@ -2829,7 +2829,7 @@ impl VaultSession {
         let app_properties = self.shared.catalog.all_app_properties();
         let mut reviews = Vec::new();
         for identity in self.shared.catalog.note_identity_records() {
-            if current_paths.contains(&identity.path)
+            if (!identity.orphaned && current_paths.contains(&identity.path))
                 || !app_properties.iter().any(|entry| {
                     entry.entity == identity.id
                         && (entry.state.value.is_some() || entry.state.conflicted)
@@ -2838,11 +2838,15 @@ impl VaultSession {
                 continue;
             }
             let mut candidate_paths = Vec::new();
+            if identity.orphaned && current_paths.contains(&identity.path) {
+                candidate_paths.push(identity.path.clone());
+            }
             if let Some(expected_hash) = identity.content_hash.as_deref() {
                 for note in vault.notes() {
-                    if vault
-                        .note_revision(&note.path)
-                        .is_ok_and(|revision| revision.hash == expected_hash)
+                    if !candidate_paths.contains(&note.path)
+                        && vault
+                            .note_revision(&note.path)
+                            .is_ok_and(|revision| revision.hash == expected_hash)
                     {
                         candidate_paths.push(note.path.clone());
                     }
@@ -2985,7 +2989,7 @@ impl VaultSession {
             .catalog
             .note_identity_records()
             .into_iter()
-            .find(|identity| identity.id == note_id)
+            .find(|identity| identity.id == note_id && !identity.orphaned)
         else {
             return Ok(None);
         };
@@ -3662,7 +3666,17 @@ impl VaultSession {
         let _save = self.shared.save_lock.lock().unwrap();
         let (document, bytes) = crate::layouts::encode_layout_for_save(&request.id, &request.raw)
             .map_err(Error::InvalidQuery)?;
-        let directory = crate::layouts::ensure_layout_directory(&self.shared.root)?;
+        let directory = match request.expected_hash.as_deref() {
+            None => crate::layouts::ensure_layout_directory(&self.shared.root)?,
+            Some(_) => crate::layouts::layout_directory(&self.shared.root)
+                .map_err(|diagnostic| Error::UnsafePatch(diagnostic.message))?
+                .ok_or_else(|| {
+                    Error::StalePlan(format!(
+                        "layout '{}' was removed since it was read",
+                        request.id
+                    ))
+                })?,
+        };
         let path = directory.join(format!("{}.json", request.id));
 
         match request.expected_hash.as_deref() {
@@ -5964,7 +5978,13 @@ impl VaultSession {
         let vault = self.vault();
         let snapshots = note_identity_snapshots(&vault, Some(path));
         self.shared.catalog.refresh()?;
-        let claimed = self.shared.catalog.note_identity_records();
+        let claimed = self
+            .shared
+            .catalog
+            .note_identity_records()
+            .into_iter()
+            .filter(|identity| !identity.orphaned)
+            .collect::<Vec<_>>();
         let to = ops::trash(&vault, path, |name| {
             let below = format!("{name}/");
             claimed
@@ -6076,6 +6096,44 @@ mod tests {
         })
         .unwrap();
         (idx, s, rx)
+    }
+
+    fn write_connect_fixture(dir: &tempfile::TempDir, source: &[u8], target: &str) {
+        fs::create_dir_all(dir.path().join(".notes-app/views")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/views/graph.json"),
+            r#"{
+              "id":"graph","name":"Graph","kind":"graph","source":"notes",
+              "on_connect":{"predicate":"related"}
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            r#"{"related":{"cardinality":"many"}}"#,
+        )
+        .unwrap();
+        fs::write(dir.path().join("Alpha.md"), source).unwrap();
+        let target_path = dir.path().join(target);
+        fs::create_dir_all(target_path.parent().unwrap()).unwrap();
+        fs::write(target_path, "Target.\n").unwrap();
+    }
+
+    fn connect_request(
+        source_path: &str,
+        target_path: &str,
+        base: Revision,
+    ) -> crate::views::SavedViewWriteBack {
+        crate::views::SavedViewWriteBack::Connect {
+            view_id: "graph".into(),
+            source_path: source_path.into(),
+            target_path: target_path.into(),
+            base,
+            target: PropertyTarget::File,
+            predicate: "related".into(),
+            replace_of: None,
+            replace_app_revision: None,
+        }
     }
 
     #[test]
@@ -7738,6 +7796,164 @@ mod tests {
     }
 
     #[test]
+    fn recreated_note_at_same_path_gets_new_identity_and_keeps_old_values_for_review() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("item.md"), "Entry.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        session.wait_for_index_barrier().unwrap();
+        let old_id = session
+            .shared
+            .catalog
+            .note_identity_for_path("item.md")
+            .unwrap()
+            .id;
+        session
+            .set_app_property("item.md", "status", Value::String("ready".into()), &[])
+            .unwrap();
+
+        fs::remove_file(dir.path().join("item.md")).unwrap();
+        session.reconcile();
+        session.wait_for_index_barrier().unwrap();
+        assert_eq!(session.note_identity_reviews().unwrap()[0].note_id, old_id);
+
+        fs::write(dir.path().join("item.md"), "Entry.\n").unwrap();
+        session.reconcile();
+        session.wait_for_index_barrier().unwrap();
+
+        let new_id = session
+            .shared
+            .catalog
+            .note_identity_for_path("item.md")
+            .unwrap()
+            .id;
+        assert_ne!(new_id, old_id);
+        let reviews = session.note_identity_reviews().unwrap();
+        assert_eq!(reviews.len(), 1);
+        assert_eq!(reviews[0].note_id, old_id);
+        assert_eq!(reviews[0].from_path, "item.md");
+        assert_eq!(reviews[0].candidate_paths, ["item.md"]);
+        assert_eq!(
+            session.shared.catalog.app_property(&old_id, "status").value,
+            Some(Value::String("ready".into()))
+        );
+        assert_eq!(
+            session.app_property("item.md", "status").unwrap().value,
+            None
+        );
+        assert_eq!(session.note_identity_path(&old_id).unwrap(), None);
+
+        assert_eq!(
+            session.relink_note_identity("item.md", "item.md").unwrap(),
+            old_id
+        );
+        session.wait_for_index_barrier().unwrap();
+        assert_eq!(
+            session
+                .shared
+                .catalog
+                .note_identity_for_path("item.md")
+                .unwrap()
+                .id,
+            old_id
+        );
+        assert_eq!(
+            session.app_property("item.md", "status").unwrap().value,
+            Some(Value::String("ready".into()))
+        );
+        assert!(session.note_identity_reviews().unwrap().is_empty());
+    }
+
+    #[test]
+    fn recreated_note_is_a_review_candidate_even_when_its_content_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = "entrée🙂.md";
+        fs::write(dir.path().join(path), "Original entry.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        session.wait_for_index_barrier().unwrap();
+        let old_id = session
+            .shared
+            .catalog
+            .note_identity_for_path(path)
+            .unwrap()
+            .id;
+        session
+            .set_app_property(path, "status", Value::String("ready".into()), &[])
+            .unwrap();
+
+        fs::remove_file(dir.path().join(path)).unwrap();
+        session.reconcile();
+        session.wait_for_index_barrier().unwrap();
+        fs::write(dir.path().join(path), "Recreated entry.\n").unwrap();
+        session.reconcile();
+        session.wait_for_index_barrier().unwrap();
+
+        let new_id = session
+            .shared
+            .catalog
+            .note_identity_for_path(path)
+            .unwrap()
+            .id;
+        assert_ne!(new_id, old_id);
+        let reviews = session.note_identity_reviews().unwrap();
+        assert_eq!(reviews.len(), 1);
+        assert_eq!(reviews[0].note_id, old_id);
+        assert_eq!(reviews[0].candidate_paths, [path]);
+        assert_eq!(
+            session.shared.catalog.app_property(&old_id, "status").value,
+            Some(Value::String("ready".into()))
+        );
+        assert_eq!(session.app_property(path, "status").unwrap().value, None);
+    }
+
+    #[test]
+    fn an_orphaned_identity_does_not_block_a_move_to_its_former_path() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("source.md"), "Source.\n").unwrap();
+        fs::write(dir.path().join("item.md"), "Entry.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        session.wait_for_index_barrier().unwrap();
+        let old_id = session
+            .shared
+            .catalog
+            .note_identity_for_path("item.md")
+            .unwrap()
+            .id;
+        let source_id = session
+            .shared
+            .catalog
+            .note_identity_for_path("source.md")
+            .unwrap()
+            .id;
+        session
+            .set_app_property("item.md", "status", Value::String("ready".into()), &[])
+            .unwrap();
+
+        fs::remove_file(dir.path().join("item.md")).unwrap();
+        session.reconcile();
+        session.wait_for_index_barrier().unwrap();
+
+        session.rename("source.md", "item.md").unwrap();
+        session.wait_for_index_barrier().unwrap();
+        assert_eq!(
+            session
+                .shared
+                .catalog
+                .note_identity_for_path("item.md")
+                .unwrap()
+                .id,
+            source_id
+        );
+        assert_eq!(
+            session.shared.catalog.app_property(&old_id, "status").value,
+            Some(Value::String("ready".into()))
+        );
+        assert_eq!(
+            session.app_property("item.md", "status").unwrap().value,
+            None
+        );
+    }
+
+    #[test]
     fn embed_resolution_follows_the_block_identity_alias_to_its_portable_anchor() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("A.md"), "# Alpha\n\nPortable block.\n").unwrap();
@@ -8346,6 +8562,73 @@ mod tests {
     }
 
     #[test]
+    fn layout_board_panel_reads_saved_view_and_returns_page_local_groups() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/layouts")).unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/views")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/layouts/main.json"),
+            r#"{"format":2,"id":"main","root":{"tabs":[{"id":"board-panel","name":"Board","kind":"board","source":{"view":"board-view"}}]}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".notes-app/views/board-view.json"),
+            r#"{"id":"board-view","name":"Board","kind":"board","source":"notes","fields":["status"],"group_by":"status","sort":[{"field":{"file":"name"},"dir":"asc"}]}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Alpha.md"),
+            "---\nstatus: open\n---\nEntry.\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Bravo.md"),
+            "---\nstatus: open\n---\nEntry.\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Charlie.md"),
+            "---\nstatus: closed\n---\nEntry.\n",
+        )
+        .unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let request = crate::views::LayoutPanelViewRequest {
+            layout_id: "main".into(),
+            panel_id: "board-panel".into(),
+            focused_note: None,
+            cursor: None,
+            page_size: 1,
+            today: "2026-12-13".into(),
+            overrides: None,
+        };
+
+        let first = session.run_layout_panel_view(&request).unwrap();
+        assert_eq!(first.view_id, "board-view");
+        assert_eq!(first.total, Some(3));
+        assert_eq!(first.page.rows[0].note, "Alpha.md");
+        assert_eq!(first.groups.len(), 1);
+        assert_eq!(first.groups[0].value, Some(Value::String("open".into())));
+        assert_eq!(
+            first.groups[0].entity_ids,
+            [first.page.rows[0].entity_id.clone()]
+        );
+
+        let second = session
+            .run_layout_panel_view(&crate::views::LayoutPanelViewRequest {
+                cursor: first.page.next_cursor,
+                ..request
+            })
+            .unwrap();
+        assert_eq!(second.page.rows[0].note, "Bravo.md");
+        assert_eq!(second.groups.len(), 1);
+        assert_eq!(second.groups[0].value, Some(Value::String("open".into())));
+        assert_eq!(
+            second.groups[0].entity_ids,
+            [second.page.rows[0].entity_id.clone()]
+        );
+    }
+
+    #[test]
     fn saving_an_expression_panel_resolves_its_source_from_the_layout() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join(".notes-app/layouts")).unwrap();
@@ -8434,6 +8717,210 @@ mod tests {
         });
         assert!(matches!(stale, Err(Error::StalePlan(_))));
         assert_eq!(fs::read(path).unwrap(), bytes_before_stale_write);
+    }
+
+    #[test]
+    fn concurrent_layout_updates_from_one_revision_have_one_winner() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "item\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let created = session
+            .save_layout(crate::layouts::LayoutSaveRequest {
+                id: "Alpha".into(),
+                raw: serde_json::json!({
+                    "format": 2,
+                    "id": "Alpha",
+                    "root": { "tabs": [] }
+                }),
+                expected_hash: None,
+            })
+            .unwrap();
+        let session = Arc::new(session);
+        let barrier = Arc::new(std::sync::Barrier::new(3));
+        let launch = |name: &'static str| {
+            let session = Arc::clone(&session);
+            let barrier = Arc::clone(&barrier);
+            let expected_hash = created.hash.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                session.save_layout(crate::layouts::LayoutSaveRequest {
+                    id: "Alpha".into(),
+                    raw: serde_json::json!({
+                        "format": 2,
+                        "id": "Alpha",
+                        "name": name,
+                        "root": { "tabs": [] }
+                    }),
+                    expected_hash: Some(expected_hash),
+                })
+            })
+        };
+        let first = launch("Bravo");
+        let second = launch("Charlie");
+        barrier.wait();
+
+        let outcomes = [first.join().unwrap(), second.join().unwrap()];
+        assert_eq!(outcomes.iter().filter(|outcome| outcome.is_ok()).count(), 1);
+        assert_eq!(
+            outcomes
+                .iter()
+                .filter(|outcome| matches!(outcome, Err(Error::StalePlan(_))))
+                .count(),
+            1
+        );
+        let saved = session.layouts();
+        assert!(matches!(
+            saved
+                .get("Alpha")
+                .and_then(|layout| layout.raw["name"].as_str()),
+            Some("Bravo" | "Charlie")
+        ));
+    }
+
+    #[test]
+    fn layout_save_refuses_removed_or_replaced_files_without_recreating_them() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "item\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let raw = serde_json::json!({
+            "format": 2,
+            "id": "Alpha",
+            "root": { "tabs": [] }
+        });
+        let created = session
+            .save_layout(crate::layouts::LayoutSaveRequest {
+                id: "Alpha".into(),
+                raw: raw.clone(),
+                expected_hash: None,
+            })
+            .unwrap();
+        let path = dir.path().join(".notes-app/layouts/Alpha.json");
+        fs::remove_file(&path).unwrap();
+
+        let removed = session.save_layout(crate::layouts::LayoutSaveRequest {
+            id: "Alpha".into(),
+            raw: raw.clone(),
+            expected_hash: Some(created.hash.clone()),
+        });
+        assert!(matches!(removed, Err(Error::StalePlan(_))));
+        assert!(!path.exists());
+
+        fs::create_dir(&path).unwrap();
+        let replaced = session.save_layout(crate::layouts::LayoutSaveRequest {
+            id: "Alpha".into(),
+            raw,
+            expected_hash: Some(created.hash),
+        });
+        assert!(matches!(replaced, Err(Error::UnsafePatch(_))));
+        assert!(path.is_dir());
+        assert_eq!(fs::read_dir(path).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn stale_layout_update_does_not_recreate_a_removed_layout_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "item\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let created = session
+            .save_layout(crate::layouts::LayoutSaveRequest {
+                id: "Alpha".into(),
+                raw: serde_json::json!({
+                    "format": 2,
+                    "id": "Alpha",
+                    "root": { "tabs": [] }
+                }),
+                expected_hash: None,
+            })
+            .unwrap();
+        let layout_directory = dir.path().join(".notes-app/layouts");
+        fs::remove_dir_all(&layout_directory).unwrap();
+
+        let result = session.save_layout(crate::layouts::LayoutSaveRequest {
+            id: "Alpha".into(),
+            raw: created.raw.clone(),
+            expected_hash: Some(created.hash),
+        });
+
+        assert!(matches!(result, Err(Error::StalePlan(_))));
+        assert!(!layout_directory.exists());
+    }
+
+    #[test]
+    fn oversized_layout_text_update_leaves_the_existing_file_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "item\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let created = session
+            .save_layout_text(crate::layouts::LayoutSaveTextRequest {
+                id: "Alpha".into(),
+                raw_json: r#"{"format":2,"id":"Alpha","root":{"tabs":[]}}"#.into(),
+                expected_hash: None,
+            })
+            .unwrap();
+        let path = dir.path().join(".notes-app/layouts/Alpha.json");
+        let before = fs::read(&path).unwrap();
+        let oversized = format!(
+            r#"{{"format":2,"id":"Alpha","root":{{"tabs":[]}},"future_member":"{}"}}"#,
+            "x".repeat(crate::layouts::MAX_LAYOUT_BYTES as usize),
+        );
+
+        let result = session.save_layout_text(crate::layouts::LayoutSaveTextRequest {
+            id: "Alpha".into(),
+            raw_json: oversized,
+            expected_hash: Some(created.hash),
+        });
+
+        assert!(matches!(result, Err(Error::InvalidQuery(_))));
+        assert_eq!(fs::read(path).unwrap(), before);
+    }
+
+    #[test]
+    fn empty_layout_text_update_leaves_the_existing_file_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "item\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let created = session
+            .save_layout_text(crate::layouts::LayoutSaveTextRequest {
+                id: "Alpha".into(),
+                raw_json: r#"{"format":2,"id":"Alpha","root":{"tabs":[]}}"#.into(),
+                expected_hash: None,
+            })
+            .unwrap();
+        let path = dir.path().join(".notes-app/layouts/Alpha.json");
+        let before = fs::read(&path).unwrap();
+
+        let result = session.save_layout_text(crate::layouts::LayoutSaveTextRequest {
+            id: "Alpha".into(),
+            raw_json: String::new(),
+            expected_hash: Some(created.hash),
+        });
+
+        assert!(matches!(result, Err(Error::InvalidQuery(_))));
+        assert_eq!(fs::read(path).unwrap(), before);
+    }
+
+    #[test]
+    fn layout_text_save_round_trips_unicode_panel_names_from_crlf_json() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "item\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let name = "Māori café — 東京 🧑🏽‍💻";
+        let raw_json = format!(
+            "{{\r\n  \"format\": 2,\r\n  \"id\": \"Alpha\",\r\n  \"root\": {{ \"tabs\": [{{ \"kind\": \"list\", \"name\": {}, \"source\": {{ \"focus\": true }} }}] }}\r\n}}",
+            serde_json::to_string(name).unwrap(),
+        );
+
+        let saved = session
+            .save_layout_text(crate::layouts::LayoutSaveTextRequest {
+                id: "Alpha".into(),
+                raw_json,
+                expected_hash: None,
+            })
+            .unwrap();
+
+        assert_eq!(saved.raw["root"]["tabs"][0]["name"], name);
+        let bytes = fs::read(dir.path().join(".notes-app/layouts/Alpha.json")).unwrap();
+        assert!(std::str::from_utf8(&bytes).unwrap().contains(name));
     }
 
     #[test]
@@ -8609,6 +9096,192 @@ mod tests {
             }),
             Err(Error::InvalidQuery(_))
         ));
+    }
+
+    #[test]
+    fn saved_view_connect_preserves_bom_crlf_and_unicode_target_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = "\u{feff}---\r\nfield_state: 'before' # keep\r\n---\r\nAlpha.\r\n";
+        write_connect_fixture(&dir, source.as_bytes(), "Grøup/東京.md");
+        let (_index, session, _events) = open(&dir);
+        let base = session.read_note_source("Alpha.md").unwrap().revision;
+
+        let result = session
+            .saved_view_write_back(connect_request("Alpha.md", "Grøup/東京.md", base))
+            .unwrap();
+
+        assert!(matches!(
+            result,
+            crate::views::SavedViewWriteBackOutcome::Saved { .. }
+        ));
+        let bytes = fs::read(dir.path().join("Alpha.md")).unwrap();
+        assert!(bytes.starts_with(&[0xef, 0xbb, 0xbf]));
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(text.contains("field_state: 'before' # keep"));
+        assert!(text.contains("[[Grøup/東京]]"));
+        assert!(!text.replace("\r\n", "").contains('\n'));
+    }
+
+    #[test]
+    fn saved_view_connect_adds_a_relation_to_an_empty_note() {
+        let dir = tempfile::tempdir().unwrap();
+        write_connect_fixture(&dir, b"", "Bravo.md");
+        let (_index, session, _events) = open(&dir);
+        let base = session.read_note_source("Alpha.md").unwrap().revision;
+
+        let result = session
+            .saved_view_write_back(connect_request("Alpha.md", "Bravo.md", base))
+            .unwrap();
+
+        assert!(matches!(
+            result,
+            crate::views::SavedViewWriteBackOutcome::Saved { .. }
+        ));
+        assert!(
+            fs::read_to_string(dir.path().join("Alpha.md"))
+                .unwrap()
+                .contains("[[Bravo]]")
+        );
+    }
+
+    #[test]
+    fn saved_view_connect_rejects_stale_missing_unreadable_and_evicted_sources() {
+        let stale_dir = tempfile::tempdir().unwrap();
+        write_connect_fixture(&stale_dir, b"Alpha.\n", "Bravo.md");
+        let (_index, session, _events) = open(&stale_dir);
+        let base = session.read_note_source("Alpha.md").unwrap().revision;
+        session
+            .save_note("Alpha.md", "External edit.\n", &base)
+            .unwrap();
+
+        let stale = session
+            .saved_view_write_back(connect_request("Alpha.md", "Bravo.md", base))
+            .unwrap();
+        assert!(matches!(
+            stale,
+            crate::views::SavedViewWriteBackOutcome::Conflict { .. }
+        ));
+        assert_eq!(
+            fs::read_to_string(stale_dir.path().join("Alpha.md")).unwrap(),
+            "External edit.\n"
+        );
+
+        let missing_dir = tempfile::tempdir().unwrap();
+        write_connect_fixture(&missing_dir, b"Alpha.\n", "Bravo.md");
+        let (_index, missing_session, _events) = open(&missing_dir);
+        let missing_base = missing_session
+            .read_note_source("Alpha.md")
+            .unwrap()
+            .revision;
+        fs::remove_file(missing_dir.path().join("Alpha.md")).unwrap();
+        assert!(matches!(
+            missing_session.saved_view_write_back(connect_request(
+                "Alpha.md",
+                "Bravo.md",
+                missing_base,
+            )),
+            Err(Error::NotANote(_))
+        ));
+        assert!(!missing_dir.path().join("Alpha.md").exists());
+
+        let unreadable_dir = tempfile::tempdir().unwrap();
+        write_connect_fixture(&unreadable_dir, b"Alpha.\n\xff\n", "Bravo.md");
+        let (_index, unreadable_session, _events) = open(&unreadable_dir);
+        let unreadable_base = unreadable_session
+            .read_note_source("Alpha.md")
+            .unwrap()
+            .revision;
+        let unreadable_before = fs::read(unreadable_dir.path().join("Alpha.md")).unwrap();
+        assert!(
+            unreadable_session
+                .saved_view_write_back(connect_request("Alpha.md", "Bravo.md", unreadable_base,))
+                .is_err()
+        );
+        assert_eq!(
+            fs::read(unreadable_dir.path().join("Alpha.md")).unwrap(),
+            unreadable_before
+        );
+
+        let evicted_dir = tempfile::tempdir().unwrap();
+        write_connect_fixture(&evicted_dir, b"Alpha.\n", "Bravo.md");
+        let (_index, evicted_session, _events) = open(&evicted_dir);
+        let evicted_base = evicted_session
+            .read_note_source("Alpha.md")
+            .unwrap()
+            .revision;
+        let mut unavailable = crate::vault::Vault::open(evicted_dir.path()).unwrap();
+        unavailable.mark_unavailable_for_test("Alpha.md");
+        *evicted_session.shared.vault.write().unwrap() = Arc::new(unavailable);
+        fs::remove_file(evicted_dir.path().join("Alpha.md")).unwrap();
+
+        assert!(matches!(
+            evicted_session.saved_view_write_back(connect_request(
+                "Alpha.md",
+                "Bravo.md",
+                evicted_base,
+            )),
+            Err(Error::FileUnavailable(_))
+        ));
+        assert!(!evicted_dir.path().join("Alpha.md").exists());
+    }
+
+    #[test]
+    fn racing_saved_view_connections_do_not_overwrite_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        write_connect_fixture(&dir, b"Alpha.\n", "Bravo.md");
+        fs::write(dir.path().join("Charlie.md"), "Other target.\n").unwrap();
+        let (_index, session, _events) = open(&dir);
+        let base = session.read_note_source("Alpha.md").unwrap().revision;
+        let barrier = std::sync::Barrier::new(3);
+
+        let (left, right) = std::thread::scope(|scope| {
+            let left_barrier = &barrier;
+            let left_session = &session;
+            let left_base = base.clone();
+            let left = scope.spawn(move || {
+                left_barrier.wait();
+                left_session
+                    .saved_view_write_back(connect_request("Alpha.md", "Bravo.md", left_base))
+                    .unwrap()
+            });
+            let right_barrier = &barrier;
+            let right_session = &session;
+            let right = scope.spawn(move || {
+                right_barrier.wait();
+                right_session
+                    .saved_view_write_back(connect_request("Alpha.md", "Charlie.md", base))
+                    .unwrap()
+            });
+            barrier.wait();
+            (left.join().unwrap(), right.join().unwrap())
+        });
+
+        let outcomes = [left, right];
+        assert_eq!(
+            outcomes
+                .iter()
+                .filter(|outcome| matches!(
+                    outcome,
+                    crate::views::SavedViewWriteBackOutcome::Saved { .. }
+                ))
+                .count(),
+            1
+        );
+        assert_eq!(
+            outcomes
+                .iter()
+                .filter(|outcome| matches!(
+                    outcome,
+                    crate::views::SavedViewWriteBackOutcome::Conflict { .. }
+                ))
+                .count(),
+            1
+        );
+        let written = fs::read_to_string(dir.path().join("Alpha.md")).unwrap();
+        assert_ne!(
+            written.contains("[[Bravo]]"),
+            written.contains("[[Charlie]]")
+        );
     }
 
     #[test]

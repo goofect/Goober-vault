@@ -158,7 +158,7 @@ pub struct PropertyKey {
 }
 
 /// Bump when the schema changes; an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 21;
+const SCHEMA_VERSION: i64 = 23;
 /// Notes read and parsed in parallel per step, so only this many bodies are in memory.
 const CHUNK: usize = 16;
 const STATEMENT_CACHE_CAPACITY: usize = 128;
@@ -622,15 +622,15 @@ CREATE VIEW effective_properties AS
          r.source_block_id,r.origin,r.inheritance_depth,r.has_conflict,
          d.target_id IS NOT NULL AS limit_exceeded
     FROM resolved r LEFT JOIN depth_limited d ON d.target_id=r.target_id;
-CREATE TABLE block_ancestry_cache(
+CREATE TABLE cache_block_ancestry(
   block_id TEXT NOT NULL,
   ancestor_id TEXT NOT NULL,
   depth INTEGER NOT NULL,
   PRIMARY KEY(block_id,ancestor_id)
 ) WITHOUT ROWID;
-CREATE INDEX block_ancestry_cache_by_ancestor
-  ON block_ancestry_cache(ancestor_id,block_id);
-CREATE TABLE effective_properties_cache(
+CREATE INDEX cache_block_ancestry_by_ancestor
+  ON cache_block_ancestry(ancestor_id,block_id);
+CREATE TABLE cache_effective_properties(
   target_id TEXT NOT NULL,
   key TEXT NOT NULL,
   value_type TEXT NOT NULL,
@@ -644,8 +644,8 @@ CREATE TABLE effective_properties_cache(
   limit_exceeded INTEGER NOT NULL,
   PRIMARY KEY(target_id,key)
 ) WITHOUT ROWID;
-CREATE INDEX effective_properties_cache_by_key
-  ON effective_properties_cache(key,target_id);
+CREATE INDEX cache_effective_properties_by_key
+  ON cache_effective_properties(key,target_id);
 CREATE TABLE predicate_rules(
   name TEXT PRIMARY KEY,
   inverse TEXT,
@@ -699,7 +699,7 @@ CREATE VIEW relation_closure AS
   SELECT predicate,source_path,target_path,MIN(depth) AS depth
     FROM walk WHERE source_path<>target_path
    GROUP BY predicate,source_path,target_path;
-CREATE TABLE relation_edges_cache(
+CREATE TABLE cache_relation_edges(
   cache_id INTEGER PRIMARY KEY,
   predicate TEXT NOT NULL,
   origin_key TEXT NOT NULL,
@@ -711,18 +711,18 @@ CREATE TABLE relation_edges_cache(
   span_start INTEGER,
   span_end INTEGER
 );
-CREATE INDEX relation_edges_cache_by_target
-  ON relation_edges_cache(predicate,target_path,source_path);
-CREATE TABLE relation_closure_cache(
+CREATE INDEX cache_relation_edges_by_target
+  ON cache_relation_edges(predicate,target_path,source_path);
+CREATE TABLE cache_relation_closure(
   predicate TEXT NOT NULL,
   source_path TEXT NOT NULL,
   target_path TEXT NOT NULL,
   depth INTEGER NOT NULL,
   PRIMARY KEY(predicate,source_path,target_path)
 ) WITHOUT ROWID;
-CREATE INDEX relation_closure_cache_by_target
-  ON relation_closure_cache(predicate,target_path,source_path);
-CREATE TABLE promoted_edges_cache(
+CREATE INDEX cache_relation_closure_by_target
+  ON cache_relation_closure(predicate,target_path,source_path);
+CREATE TABLE cache_promoted_edges(
   cache_id INTEGER PRIMARY KEY,
   predicate TEXT NOT NULL,
   origin_key TEXT NOT NULL,
@@ -734,8 +734,8 @@ CREATE TABLE promoted_edges_cache(
   span_start INTEGER,
   span_end INTEGER
 );
-CREATE INDEX promoted_edges_cache_by_target
-  ON promoted_edges_cache(predicate,target_path,source_path);
+CREATE INDEX cache_promoted_edges_by_target
+  ON cache_promoted_edges(predicate,target_path,source_path);
 CREATE TABLE tasks(
   block_id TEXT PRIMARY KEY REFERENCES blocks(block_id) ON DELETE CASCADE,
   status_char TEXT NOT NULL,
@@ -1112,12 +1112,12 @@ fn remove_db(path: &Path) {
 
 fn delete_query_caches_for_file(tx: &Transaction<'_>, file_id: i64) -> rusqlite::Result<()> {
     tx.execute(
-        "DELETE FROM block_ancestry_cache
+        "DELETE FROM cache_block_ancestry
           WHERE block_id IN (SELECT block_id FROM blocks WHERE file_id=?1)",
         [file_id],
     )?;
     tx.execute(
-        "DELETE FROM effective_properties_cache
+        "DELETE FROM cache_effective_properties
           WHERE target_id IN (SELECT block_id FROM blocks WHERE file_id=?1)",
         [file_id],
     )?;
@@ -1533,7 +1533,7 @@ fn refresh_note_query_caches(
     block_ids: &[String],
 ) -> rusqlite::Result<()> {
     let mut insert_ancestry = tx.prepare_cached(
-        "INSERT INTO block_ancestry_cache(block_id,ancestor_id,depth) VALUES(?1,?2,?3)",
+        "INSERT INTO cache_block_ancestry(block_id,ancestor_id,depth) VALUES(?1,?2,?3)",
     )?;
     for (ordinal, target_id) in block_ids.iter().enumerate() {
         let mut current = Some((ordinal, 0u32));
@@ -1578,7 +1578,7 @@ fn refresh_note_query_caches(
         .map(|(key, field)| (key.to_lowercase(), field.merge.as_str()))
         .collect::<HashMap<_, _>>();
     let mut insert_effective = tx.prepare_cached(
-        "INSERT INTO effective_properties_cache(
+        "INSERT INTO cache_effective_properties(
            target_id,key,value_type,value_text,value_num,value_json,source_block_id,
            origin,inheritance_depth,has_conflict,limit_exceeded
          ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
@@ -1865,9 +1865,9 @@ fn refresh_relation_caches(
         if !has_schema_relations {
             if full_rebuild {
                 tx.execute_batch(
-                    "DELETE FROM relation_edges_cache;
-                     DELETE FROM relation_closure_cache;
-                     DELETE FROM promoted_edges_cache;
+                    "DELETE FROM cache_relation_edges;
+                     DELETE FROM cache_relation_closure;
+                     DELETE FROM cache_promoted_edges;
                      DELETE FROM relation_edge_sources;
                      DELETE FROM predicate_rules;",
                 )?;
@@ -1889,9 +1889,9 @@ fn refresh_relation_caches(
     };
     if full_rebuild {
         tx.execute_batch(
-            "DELETE FROM relation_edges_cache;
-             DELETE FROM relation_closure_cache;
-             DELETE FROM promoted_edges_cache;
+            "DELETE FROM cache_relation_edges;
+             DELETE FROM cache_relation_closure;
+             DELETE FROM cache_promoted_edges;
              DELETE FROM relation_edge_sources;
              DELETE FROM predicate_rules;",
         )?;
@@ -2114,15 +2114,15 @@ fn refresh_relation_caches(
 
     if full_rebuild {
         tx.execute_batch(
-        "INSERT INTO relation_edges_cache(
+        "INSERT INTO cache_relation_edges(
            predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end)
            SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end
              FROM relation_edges;
-         INSERT INTO promoted_edges_cache(
+         INSERT INTO cache_promoted_edges(
            predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end)
            SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end
              FROM promoted_edges;
-         INSERT INTO relation_closure_cache(predicate,source_path,target_path,depth)
+         INSERT INTO cache_relation_closure(predicate,source_path,target_path,depth)
            SELECT predicate,source_path,target_path,depth FROM relation_closure;",
         )?;
     } else {
@@ -2143,12 +2143,12 @@ fn refresh_relation_caches(
             insert.execute([path])?;
         }
         tx.execute(
-            "DELETE FROM relation_edges_cache
+            "DELETE FROM cache_relation_edges
               WHERE source_path IN (SELECT path FROM relation_affected_paths)",
             [],
         )?;
         tx.execute(
-            "INSERT INTO relation_edges_cache(
+            "INSERT INTO cache_relation_edges(
                predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end)
              SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end
                FROM relation_edges
@@ -2156,12 +2156,12 @@ fn refresh_relation_caches(
             [],
         )?;
         tx.execute(
-            "DELETE FROM promoted_edges_cache
+            "DELETE FROM cache_promoted_edges
               WHERE source_path IN (SELECT path FROM relation_dirty_paths)",
             [],
         )?;
         tx.execute(
-            "INSERT INTO promoted_edges_cache(
+            "INSERT INTO cache_promoted_edges(
                predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end)
              SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end
                FROM promoted_edges
@@ -2169,7 +2169,7 @@ fn refresh_relation_caches(
             [],
         )?;
         tx.execute(
-            "DELETE FROM relation_closure_cache
+            "DELETE FROM cache_relation_closure
               WHERE source_path IN (SELECT path FROM relation_affected_paths)",
             [],
         )?;
@@ -2195,15 +2195,15 @@ fn refresh_relation_caches(
             // A bulk change can make every source eligible for refresh. The Appendix A
             // closure view evaluates that case set-wise and avoids one recursive query
             // per source while preserving the same transaction and oracle definition.
-            tx.execute("DELETE FROM relation_closure_cache", [])?;
+            tx.execute("DELETE FROM cache_relation_closure", [])?;
             tx.execute(
-                "INSERT INTO relation_closure_cache(predicate,source_path,target_path,depth)
+                "INSERT INTO cache_relation_closure(predicate,source_path,target_path,depth)
                  SELECT predicate,source_path,target_path,depth FROM relation_closure",
                 [],
             )?;
         } else {
             let mut insert = tx.prepare_cached(
-                "INSERT INTO relation_closure_cache(predicate,source_path,target_path,depth)
+                "INSERT INTO cache_relation_closure(predicate,source_path,target_path,depth)
                  VALUES(?1,?2,?3,?4)",
             )?;
             for (predicate, max_depth) in predicates {
@@ -3406,10 +3406,10 @@ fn write_note(
 
 fn rebuild_note_query_cache_indexes(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     tx.execute_batch(
-        "CREATE INDEX block_ancestry_cache_by_ancestor
-           ON block_ancestry_cache(ancestor_id,block_id);
-         CREATE INDEX effective_properties_cache_by_key
-           ON effective_properties_cache(key,target_id);",
+        "CREATE INDEX cache_block_ancestry_by_ancestor
+           ON cache_block_ancestry(ancestor_id,block_id);
+         CREATE INDEX cache_effective_properties_by_key
+           ON cache_effective_properties(key,target_id);",
     )
 }
 
@@ -4116,8 +4116,8 @@ impl Index {
         }
         if bulk_rebuild_note_caches {
             tx.execute_batch(
-                "DROP INDEX IF EXISTS block_ancestry_cache_by_ancestor;
-                 DROP INDEX IF EXISTS effective_properties_cache_by_key;",
+                "DROP INDEX IF EXISTS cache_block_ancestry_by_ancestor;
+                 DROP INDEX IF EXISTS cache_effective_properties_by_key;",
             )?;
         }
         // A rebuild re-reads every available note, but leaves unavailable or unreadable rows
@@ -5195,8 +5195,8 @@ where
                             && (visible_ids.contains(edge.source.as_str())
                                 || visible_ids.contains(edge.target.as_str()))
                     } else {
-                        visible_ids.contains(edge.source.as_str())
-                            && visible_ids.contains(edge.target.as_str())
+                        matching_ids.contains(edge.source.as_str())
+                            && matching_ids.contains(edge.target.as_str())
                     }
                 })
                 .collect()
@@ -5910,7 +5910,7 @@ where
             &self.conn,
             "SELECT predicate,origin_key,source_path,target_path,target_text,origin,
                     block_id,span_start,span_end
-               FROM relation_edges_cache
+               FROM cache_relation_edges
               ORDER BY predicate,source_path,target_text,cache_id",
         )?;
 
@@ -6120,7 +6120,7 @@ where
         }
 
         let mut stmt = self.conn.prepare_cached(
-            "SELECT predicate,source_path,target_path,depth FROM relation_closure_cache
+            "SELECT predicate,source_path,target_path,depth FROM cache_relation_closure
              ORDER BY predicate,source_path,target_path",
         )?;
         let rows = stmt.query_map([], |row| {
@@ -9385,7 +9385,7 @@ mod tests {
         let cached_value: f64 = index
             .conn
             .query_row(
-                "SELECT value_num FROM effective_properties_cache WHERE target_id=?1 AND key='entry'",
+                "SELECT value_num FROM cache_effective_properties WHERE target_id=?1 AND key='entry'",
                 [&block_id],
                 |row| row.get(0),
             )
@@ -9411,7 +9411,7 @@ mod tests {
         let retained_value: f64 = index
             .conn
             .query_row(
-                "SELECT value_num FROM effective_properties_cache WHERE target_id=?1 AND key='entry'",
+                "SELECT value_num FROM cache_effective_properties WHERE target_id=?1 AND key='entry'",
                 [&block_id],
                 |row| row.get(0),
             )
@@ -9513,6 +9513,48 @@ mod tests {
     }
 
     #[test]
+    fn query_cache_tables_use_the_appendix_cache_prefix() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("index.sqlite");
+        let (index, _) = Index::open(&path).unwrap();
+        let tables = {
+            let mut stmt = index
+                .conn
+                .prepare(
+                    "SELECT name FROM sqlite_master
+                      WHERE type='table' AND name NOT LIKE 'sqlite_%'
+                      ORDER BY name",
+                )
+                .unwrap();
+            stmt.query_map([], |row| row.get::<_, String>(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+        };
+
+        for expected in [
+            "cache_block_ancestry",
+            "cache_effective_properties",
+            "cache_relation_closure",
+            "cache_promoted_edges",
+            "cache_relation_edges",
+        ] {
+            assert!(
+                tables.iter().any(|table| table == expected),
+                "missing {expected}: {tables:?}"
+            );
+        }
+        let unprefixed = tables
+            .iter()
+            .filter(|table| table.ends_with("_cache"))
+            .collect::<Vec<_>>();
+        assert!(
+            unprefixed.is_empty(),
+            "cache tables must use the Appendix A cache_ prefix: {unprefixed:?}"
+        );
+    }
+
+    #[test]
     fn a_schema_version_mismatch_drops_the_derived_index_and_rebuilds() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("index.sqlite");
@@ -9548,6 +9590,65 @@ mod tests {
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
         assert_eq!(version, SCHEMA_VERSION);
+        for table in [
+            "cache_block_ancestry",
+            "cache_effective_properties",
+            "cache_relation_closure",
+            "cache_promoted_edges",
+            "cache_relation_edges",
+        ] {
+            let count: i64 = index
+                .conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
+                    [table],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(count, 1, "rebuilt index is missing {table}");
+        }
+    }
+
+    #[test]
+    fn version_22_cache_tables_are_rebuilt_with_the_prefixed_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("index.sqlite");
+        {
+            let old = Connection::open(&path).unwrap();
+            old.execute_batch(
+                "CREATE TABLE block_ancestry_cache(value TEXT);
+                 CREATE TABLE effective_properties_cache(value TEXT);
+                 CREATE TABLE relation_edges_cache(value TEXT);
+                 CREATE TABLE relation_closure_cache(value TEXT);
+                 CREATE TABLE promoted_edges_cache(value TEXT);
+                 PRAGMA user_version=22;",
+            )
+            .unwrap();
+        }
+
+        let (index, rebuilt) = Index::open(&path).unwrap();
+
+        assert_eq!(
+            rebuilt,
+            Some(format!("schema version 22, expected {SCHEMA_VERSION}"))
+        );
+        for table in [
+            "block_ancestry_cache",
+            "effective_properties_cache",
+            "relation_edges_cache",
+            "relation_closure_cache",
+            "promoted_edges_cache",
+        ] {
+            let count: i64 = index
+                .conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
+                    [table],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(count, 0, "old cache table survived rebuild: {table}");
+        }
     }
 
     #[test]
@@ -10212,6 +10313,128 @@ mod tests {
             .map(|row| row.note.as_str())
             .collect::<Vec<_>>();
         assert_eq!(notes, ["Group/A.md", "Group/B.md", "Group/Closed.md"]);
+    }
+
+    #[test]
+    fn graph_view_returns_edges_between_matching_rows_across_pages() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/views")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            r#"{"relation":{}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Alpha.md"),
+            "---\nrelation: \"[[Bravo]]\"\n---\nAlpha.\n",
+        )
+        .unwrap();
+        fs::write(dir.path().join("Bravo.md"), "Bravo.\n").unwrap();
+        fs::write(
+            dir.path().join(".notes-app/views/graph.json"),
+            r#"{
+              "id":"graph","name":"Graph","kind":"graph","source":"notes",
+              "edge_predicates":["relation"]
+            }"#,
+        )
+        .unwrap();
+
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+        let result = index
+            .reader()
+            .unwrap()
+            .run_saved_view(
+                &vault,
+                &crate::views::SavedViewRequest {
+                    id: "graph".into(),
+                    focused_note: None,
+                    cursor: None,
+                    page_size: 1,
+                    today: "2026-12-14".into(),
+                    view: None,
+                    overrides: None,
+                },
+            )
+            .unwrap();
+
+        assert_eq!(result.page.rows.len(), 1);
+        assert_eq!(result.edges.len(), 1);
+        assert_eq!(result.edges[0].predicate, "relation");
+        assert_eq!(result.edges[0].origins, ["authored"]);
+
+        assert!(matches!(
+            index.reader().unwrap().run_saved_view(
+                &vault,
+                &crate::views::SavedViewRequest {
+                    id: "graph".into(),
+                    focused_note: None,
+                    cursor: None,
+                    page_size: 1001,
+                    today: "2026-12-14".into(),
+                    view: None,
+                    overrides: None,
+                },
+            ),
+            Err(Error::InvalidQuery(_))
+        ));
+    }
+
+    #[test]
+    fn graph_view_excludes_edges_with_endpoints_outside_its_filtered_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/views")).unwrap();
+        fs::create_dir_all(dir.path().join("Group")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            r#"{"relation":{}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Group/Alpha.md"),
+            "---\nrelation: \"[[Bravo]]\"\n---\nAlpha.\n",
+        )
+        .unwrap();
+        fs::write(dir.path().join("Group/Bravo.md"), "Bravo.\n").unwrap();
+        fs::write(
+            dir.path().join("Outside.md"),
+            "---\nrelation: \"[[Group/Alpha]]\"\n---\nOutside.\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".notes-app/views/graph.json"),
+            r#"{
+              "id":"graph","name":"Graph","kind":"graph",
+              "source":{"folder":"Group"},"edge_predicates":["relation"]
+            }"#,
+        )
+        .unwrap();
+
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+        let result = index
+            .reader()
+            .unwrap()
+            .run_saved_view(
+                &vault,
+                &crate::views::SavedViewRequest {
+                    id: "graph".into(),
+                    focused_note: None,
+                    cursor: None,
+                    page_size: 1,
+                    today: "2026-12-14".into(),
+                    view: None,
+                    overrides: None,
+                },
+            )
+            .unwrap();
+
+        assert_eq!(result.page.rows.len(), 1);
+        assert_eq!(result.edges.len(), 1);
+        assert_eq!(result.edges[0].source, "Group/Alpha.md");
+        assert_eq!(result.edges[0].target, "Group/Bravo.md");
     }
 
     #[test]
@@ -11497,8 +11720,8 @@ mod tests {
             (
                 "block ancestry",
                 "SELECT EXISTS(SELECT block_id,ancestor_id,depth FROM block_ancestry
-                                EXCEPT SELECT block_id,ancestor_id,depth FROM block_ancestry_cache)
-                    OR EXISTS(SELECT block_id,ancestor_id,depth FROM block_ancestry_cache
+                                EXCEPT SELECT block_id,ancestor_id,depth FROM cache_block_ancestry)
+                    OR EXISTS(SELECT block_id,ancestor_id,depth FROM cache_block_ancestry
                                 EXCEPT SELECT block_id,ancestor_id,depth FROM block_ancestry)",
             ),
             (
@@ -11509,10 +11732,10 @@ mod tests {
                                 EXCEPT
                                SELECT target_id,key,value_type,value_text,value_num,value_json,
                                       source_block_id,origin,inheritance_depth,has_conflict,limit_exceeded
-                                 FROM effective_properties_cache)
+                                 FROM cache_effective_properties)
                     OR EXISTS(SELECT target_id,key,value_type,value_text,value_num,value_json,
                                       source_block_id,origin,inheritance_depth,has_conflict,limit_exceeded
-                                 FROM effective_properties_cache
+                                 FROM cache_effective_properties
                                 EXCEPT
                                SELECT target_id,key,value_type,value_text,value_num,value_json,
                                       source_block_id,origin,inheritance_depth,has_conflict,limit_exceeded
@@ -11523,9 +11746,9 @@ mod tests {
                 "SELECT EXISTS(SELECT predicate,origin_key,source_path,target_path,target_text,
                                       origin,block_id,span_start,span_end FROM relation_edges
                                 EXCEPT SELECT predicate,origin_key,source_path,target_path,target_text,
-                                      origin,block_id,span_start,span_end FROM relation_edges_cache)
+                                      origin,block_id,span_start,span_end FROM cache_relation_edges)
                     OR EXISTS(SELECT predicate,origin_key,source_path,target_path,target_text,
-                                      origin,block_id,span_start,span_end FROM relation_edges_cache
+                                      origin,block_id,span_start,span_end FROM cache_relation_edges
                                 EXCEPT SELECT predicate,origin_key,source_path,target_path,target_text,
                                       origin,block_id,span_start,span_end FROM relation_edges)",
             ),
@@ -11534,9 +11757,9 @@ mod tests {
                 "SELECT EXISTS(SELECT predicate,origin_key,source_path,target_path,target_text,
                                       origin,block_id,span_start,span_end FROM promoted_edges
                                 EXCEPT SELECT predicate,origin_key,source_path,target_path,target_text,
-                                      origin,block_id,span_start,span_end FROM promoted_edges_cache)
+                                      origin,block_id,span_start,span_end FROM cache_promoted_edges)
                     OR EXISTS(SELECT predicate,origin_key,source_path,target_path,target_text,
-                                      origin,block_id,span_start,span_end FROM promoted_edges_cache
+                                      origin,block_id,span_start,span_end FROM cache_promoted_edges
                                 EXCEPT SELECT predicate,origin_key,source_path,target_path,target_text,
                                       origin,block_id,span_start,span_end FROM promoted_edges)",
             ),
@@ -11544,8 +11767,8 @@ mod tests {
                 "relation closure",
                 "SELECT EXISTS(SELECT predicate,source_path,target_path,depth FROM relation_closure
                                 EXCEPT SELECT predicate,source_path,target_path,depth
-                                          FROM relation_closure_cache)
-                    OR EXISTS(SELECT predicate,source_path,target_path,depth FROM relation_closure_cache
+                                          FROM cache_relation_closure)
+                    OR EXISTS(SELECT predicate,source_path,target_path,depth FROM cache_relation_closure
                                 EXCEPT SELECT predicate,source_path,target_path,depth
                                           FROM relation_closure)",
             ),
@@ -11652,7 +11875,7 @@ mod tests {
                 .conn
                 .prepare(
                     "SELECT predicate,source_path,target_path,depth
-                       FROM relation_closure_cache",
+                       FROM cache_relation_closure",
                 )
                 .unwrap();
             stmt.query_map([], |row| {
@@ -11834,7 +12057,7 @@ mod tests {
                 .prepare(
                     "SELECT predicate,origin_key,source_path,target_path,target_text,origin,
                             block_id,span_start,span_end
-                       FROM promoted_edges_cache",
+                       FROM cache_promoted_edges",
                 )
                 .unwrap();
             stmt.query_map([], |row| {
@@ -11977,7 +12200,7 @@ mod tests {
             .conn
             .prepare(
                 "SELECT json_array('ancestry',f.path,b.ordinal,a.ordinal,c.depth)
-                   FROM block_ancestry_cache c
+                   FROM cache_block_ancestry c
                    JOIN blocks b ON b.block_id=c.block_id
                    JOIN blocks a ON a.block_id=c.ancestor_id
                    JOIN files f ON f.id=b.file_id
@@ -11985,25 +12208,25 @@ mod tests {
                  SELECT json_array('property',f.path,t.ordinal,c.key,c.value_type,c.value_text,
                                    c.value_num,c.value_json,s.ordinal,c.origin,c.inheritance_depth,
                                    c.has_conflict)
-                   FROM effective_properties_cache c
+                   FROM cache_effective_properties c
                    JOIN blocks t ON t.block_id=c.target_id
                    JOIN files f ON f.id=t.file_id
                    LEFT JOIN blocks s ON s.block_id=c.source_block_id
                  UNION ALL
                  SELECT json_array('edge',e.predicate,e.origin_key,e.source_path,e.target_path,
                                    e.target_text,e.origin,owner.path,b.ordinal,e.span_start,e.span_end)
-                   FROM relation_edges_cache e
+                   FROM cache_relation_edges e
                    LEFT JOIN blocks b ON b.block_id=e.block_id
                    LEFT JOIN files owner ON owner.id=b.file_id
                  UNION ALL
                  SELECT json_array('promoted',e.predicate,e.origin_key,e.source_path,e.target_path,
                                    e.target_text,e.origin,owner.path,b.ordinal,e.span_start,e.span_end)
-                   FROM promoted_edges_cache e
+                   FROM cache_promoted_edges e
                    LEFT JOIN blocks b ON b.block_id=e.block_id
                    LEFT JOIN files owner ON owner.id=b.file_id
                  UNION ALL
                  SELECT json_array('closure',predicate,source_path,target_path,depth)
-                   FROM relation_closure_cache
+                   FROM cache_relation_closure
                  ORDER BY 1",
             )
             .unwrap();
@@ -12384,7 +12607,7 @@ mod tests {
             .conn
             .query_row(
                 "SELECT EXISTS(
-                   SELECT 1 FROM relation_closure_cache
+                   SELECT 1 FROM cache_relation_closure
                     WHERE predicate='chain'
                       AND source_path='Alpha.md'
                       AND target_path='Delta.md'
@@ -12401,7 +12624,7 @@ mod tests {
             .conn
             .query_row(
                 "SELECT EXISTS(
-                   SELECT 1 FROM relation_closure_cache
+                   SELECT 1 FROM cache_relation_closure
                     WHERE predicate='chain'
                       AND source_path='Alpha.md'
                       AND target_path='Charlie.md'
@@ -12737,7 +12960,7 @@ mod tests {
         index
             .conn
             .execute(
-                "INSERT INTO relation_edges_cache(
+                "INSERT INTO cache_relation_edges(
                    predicate,origin_key,source_path,target_path,target_text,origin,
                    block_id,span_start,span_end
                  ) VALUES('predicate','field','item.md','entry.md','[[entry]]','authored',NULL,NULL,NULL)",
@@ -12752,7 +12975,7 @@ mod tests {
 
         let cached: i64 = index
             .conn
-            .query_row("SELECT COUNT(*) FROM relation_edges_cache", [], |row| {
+            .query_row("SELECT COUNT(*) FROM cache_relation_edges", [], |row| {
                 row.get(0)
             })
             .unwrap();
@@ -12805,7 +13028,7 @@ mod tests {
         let untouched_cached_edge: i64 = index
             .conn
             .query_row(
-                "SELECT cache_id FROM relation_edges_cache
+                "SELECT cache_id FROM cache_relation_edges
                   WHERE predicate='edge' AND source_path='D.md'",
                 [],
                 |row| row.get(0),
@@ -12815,7 +13038,7 @@ mod tests {
             let mut stmt = index
                 .conn
                 .prepare(
-                    "SELECT target_path,depth FROM relation_closure_cache
+                    "SELECT target_path,depth FROM cache_relation_closure
                   WHERE predicate='edge' AND source_path='D.md' ORDER BY target_path",
                 )
                 .unwrap();
@@ -12851,7 +13074,7 @@ mod tests {
             index
                 .conn
                 .query_row(
-                    "SELECT cache_id FROM relation_edges_cache
+                    "SELECT cache_id FROM cache_relation_edges
                       WHERE predicate='edge' AND source_path='D.md'",
                     [],
                     |row| row.get::<_, i64>(0),
@@ -12864,7 +13087,7 @@ mod tests {
             let mut stmt = index
                 .conn
                 .prepare(
-                    "SELECT target_path,depth FROM relation_closure_cache
+                    "SELECT target_path,depth FROM cache_relation_closure
                   WHERE predicate='edge' AND source_path='D.md' ORDER BY target_path",
                 )
                 .unwrap();
@@ -14191,7 +14414,7 @@ mod tests {
             value.map(|value| serde_json::from_str(&value).unwrap_or_else(|_| Value::String(value)))
         };
 
-        for table in ["effective_properties", "effective_properties_cache"] {
+        for table in ["effective_properties", "cache_effective_properties"] {
             assert_ne!(
                 sql_value(&index, table).as_ref().and_then(Value::as_str),
                 Some("root"),
@@ -14218,7 +14441,7 @@ mod tests {
             .unwrap();
         assert_eq!(removed.value, None);
         index.sync_with_catalog(&vault, &catalog).unwrap();
-        for table in ["effective_properties", "effective_properties_cache"] {
+        for table in ["effective_properties", "cache_effective_properties"] {
             assert_eq!(
                 sql_value(&index, table),
                 Some(Value::from("root")),
@@ -15063,7 +15286,7 @@ mod tests {
             .block
             .block_id;
 
-        for table in ["effective_properties", "effective_properties_cache"] {
+        for table in ["effective_properties", "cache_effective_properties"] {
             let sql = format!("SELECT value_json FROM {table} WHERE target_id=?1 AND key='entry'");
             let value: Option<String> = index
                 .conn
@@ -15116,7 +15339,7 @@ mod tests {
             .block
             .block_id;
 
-        for table in ["effective_properties", "effective_properties_cache"] {
+        for table in ["effective_properties", "cache_effective_properties"] {
             let sql = format!("SELECT key FROM {table} WHERE target_id=?1");
             let key: String = index
                 .conn
@@ -15207,7 +15430,7 @@ mod tests {
             ),
         ]);
         assert_eq!(sql_values("effective_properties"), expected);
-        assert_eq!(sql_values("effective_properties_cache"), expected);
+        assert_eq!(sql_values("cache_effective_properties"), expected);
         let rust_values = index
             .reader()
             .unwrap()
@@ -15285,7 +15508,7 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(sql_value("effective_properties"), "2024-01-01");
-        assert_eq!(sql_value("effective_properties_cache"), "2024-01-01");
+        assert_eq!(sql_value("cache_effective_properties"), "2024-01-01");
         assert_eq!(
             index
                 .reader()
@@ -15342,7 +15565,7 @@ mod tests {
         assert_eq!(millisecond_values.len(), 2);
         assert_eq!(millisecond_values[0], millisecond_values[1]);
 
-        for table in ["effective_properties", "effective_properties_cache"] {
+        for table in ["effective_properties", "cache_effective_properties"] {
             let value: String = index
                 .conn
                 .query_row(
@@ -15456,7 +15679,7 @@ mod tests {
             resolved.iter().any(|property| property.key == "entry"),
             "Rust resolver omitted the boundary property: {resolved:?}"
         );
-        for table in ["effective_properties", "effective_properties_cache"] {
+        for table in ["effective_properties", "cache_effective_properties"] {
             let sql = format!(
                 "SELECT value_json,limit_exceeded,source_block_id,origin,inheritance_depth
                    FROM {table}
@@ -15560,7 +15783,7 @@ mod tests {
             Some("near")
         );
         assert_eq!(
-            sql_value("effective_properties_cache", &alpha).as_deref(),
+            sql_value("cache_effective_properties", &alpha).as_deref(),
             Some("near")
         );
         let resolved = index
@@ -15578,7 +15801,7 @@ mod tests {
 
         let blank = target_id("Blank.md");
         assert_eq!(sql_value("effective_properties", &blank), None);
-        assert_eq!(sql_value("effective_properties_cache", &blank), None);
+        assert_eq!(sql_value("cache_effective_properties", &blank), None);
         assert!(
             index
                 .reader()
@@ -16039,11 +16262,11 @@ mod tests {
             "a date suffix cannot fit the declared date type"
         );
         let view_values = sql_values("effective_properties");
-        let cache_values = sql_values("effective_properties_cache");
+        let cache_values = sql_values("cache_effective_properties");
         assert_eq!(view_values, expected, "Appendix A view");
         assert_eq!(cache_values, expected, "effective-property cache");
         assert_eq!(rust_values, expected, "Rust resolver");
-        for table in ["effective_properties", "effective_properties_cache"] {
+        for table in ["effective_properties", "cache_effective_properties"] {
             let value_json: Option<String> = index
                 .conn
                 .query_row(
@@ -16076,7 +16299,7 @@ mod tests {
         };
         let expected_fallback = (None, "catalog".to_string(), 1, true);
         let view_fallback = sql_provenance("effective_properties", "field_empty_fallback");
-        let cache_fallback = sql_provenance("effective_properties_cache", "field_empty_fallback");
+        let cache_fallback = sql_provenance("cache_effective_properties", "field_empty_fallback");
         assert_eq!(
             view_fallback, cache_fallback,
             "Appendix A chooses the conflicted scope for an empty merge"
@@ -16110,7 +16333,7 @@ mod tests {
         );
         assert_eq!(view_fallback.1, "catalog");
         let expected_unset = (None, "frontmatter".to_string(), 1, false);
-        for table in ["effective_properties", "effective_properties_cache"] {
+        for table in ["effective_properties", "cache_effective_properties"] {
             assert_eq!(
                 sql_provenance(table, "field_unset_after_invalid"),
                 expected_unset,
@@ -16129,7 +16352,7 @@ mod tests {
         assert_eq!(unset_after_invalid.origin, PropertyOrigin::Frontmatter);
         assert_eq!(unset_after_invalid.inheritance_depth, 1);
         assert!(!unset_after_invalid.conflicted);
-        for table in ["effective_properties", "effective_properties_cache"] {
+        for table in ["effective_properties", "cache_effective_properties"] {
             let value_type: String = index
                 .conn
                 .query_row(
@@ -16179,7 +16402,7 @@ mod tests {
                     .unwrap()
             };
             let view_value = read_sql_value("effective_properties");
-            let cache_value = read_sql_value("effective_properties_cache");
+            let cache_value = read_sql_value("cache_effective_properties");
             let resolver_property = index
                 .reader()
                 .unwrap()
@@ -16205,7 +16428,7 @@ mod tests {
             );
         }
         let view_depths = sql_depths("effective_properties");
-        let cache_depths = sql_depths("effective_properties_cache");
+        let cache_depths = sql_depths("cache_effective_properties");
         assert_eq!(view_depths, cache_depths, "effective-property cache depths");
         assert_eq!(view_depths, rust_depths, "Rust resolver depths");
         for (key, expected_depth) in [
@@ -16408,7 +16631,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("{table} omitted the depth-limited property row"))
         };
         let view_depth_row = depth_row("effective_properties");
-        let cache_depth_row = depth_row("effective_properties_cache");
+        let cache_depth_row = depth_row("cache_effective_properties");
         assert_eq!(
             view_depth_row, cache_depth_row,
             "refreshed cache matches the view"
@@ -16581,7 +16804,7 @@ mod tests {
         };
         let view = rows("effective_properties");
         assert_eq!(view.len(), MODES.len() * placements.len());
-        assert_eq!(view, rows("effective_properties_cache"), "cache");
+        assert_eq!(view, rows("cache_effective_properties"), "cache");
         let resolved = index
             .reader()
             .unwrap()
