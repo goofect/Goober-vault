@@ -1,0 +1,1196 @@
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::{Capability, Entrypoint, EntrypointKind, ExtensionDiagnostic};
+
+const MAX_RESULT_BYTES: usize = 1_048_576;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "result", rename_all = "snake_case")]
+pub enum EntrypointResult {
+    Command(CommandResult),
+    Importer(ImporterResult),
+    Exporter(ExporterResult),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CommandResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub patches: Option<Vec<NotePatchRequest>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NotePatchRequest {
+    pub note_id: String,
+    pub expected_rev: String,
+    pub ops: Vec<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum NotePatchOutcome {
+    Saved(Value),
+    Conflict(Value),
+}
+
+/// Command patches have one path to application: the host's revision-checked `note.patch` API.
+pub trait NotePatchHost {
+    fn note_patch(&mut self, request: &NotePatchRequest) -> NotePatchOutcome;
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImporterResult {
+    pub notes: Vec<ImportedNote>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImportedNote {
+    pub path: String,
+    pub markdown: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlannedImport {
+    pub path: String,
+    pub markdown: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExporterResult {
+    pub files: Vec<ExportedFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExportedFile {
+    pub name: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandRegistration {
+    pub id: String,
+    pub title: String,
+    pub category: Option<String>,
+    pub when: Option<String>,
+}
+
+/// Validates the result shape for the manifest-declared kind before the host uses it.
+pub fn validate_entrypoint_result(
+    entrypoint: &Entrypoint,
+    capabilities: &[Capability],
+    bytes: &[u8],
+) -> Result<EntrypointResult, ExtensionDiagnostic> {
+    if bytes.len() > MAX_RESULT_BYTES {
+        return Err(bad_result("The result exceeds the 1 MiB limit."));
+    }
+    let value: Value = serde_json::from_slice(bytes)
+        .map_err(|_| bad_result("The result is not valid UTF-8 JSON."))?;
+    let object = value
+        .as_object()
+        .ok_or_else(|| bad_result("The result must be a JSON object."))?;
+
+    match entrypoint.kind {
+        EntrypointKind::Command => {
+            reject_unknown_fields(object, &["message", "patches"])?;
+            let message = match object.get("message") {
+                Some(value) => Some(
+                    value
+                        .as_str()
+                        .ok_or_else(|| bad_result("command.message must be a string."))?
+                        .to_owned(),
+                ),
+                None => None,
+            };
+            let patches = match object.get("patches") {
+                Some(value) => {
+                    if !capabilities.contains(&Capability::ProposePatches) {
+                        return Err(diagnostic(
+                            "extension.capability_denied",
+                            "The command returned patches without the propose_patches capability.",
+                        ));
+                    }
+                    let values = value
+                        .as_array()
+                        .ok_or_else(|| bad_result("command.patches must be an array."))?;
+                    Some(
+                        values
+                            .iter()
+                            .map(parse_note_patch)
+                            .collect::<Result<Vec<_>, _>>()?,
+                    )
+                }
+                None => None,
+            };
+            Ok(EntrypointResult::Command(CommandResult {
+                message,
+                patches,
+            }))
+        }
+        EntrypointKind::Importer => {
+            reject_unknown_fields(object, &["notes"])?;
+            let notes = object
+                .get("notes")
+                .and_then(Value::as_array)
+                .ok_or_else(|| bad_result("importer.notes must be an array."))?
+                .iter()
+                .map(parse_imported_note)
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(EntrypointResult::Importer(ImporterResult { notes }))
+        }
+        EntrypointKind::Exporter => {
+            reject_unknown_fields(object, &["files"])?;
+            let extension = entrypoint
+                .produces
+                .as_deref()
+                .ok_or_else(|| bad_result("The exporter has no declared output extension."))?;
+            let files = object
+                .get("files")
+                .and_then(Value::as_array)
+                .ok_or_else(|| bad_result("exporter.files must be an array."))?
+                .iter()
+                .map(|value| parse_exported_file(value, extension))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(EntrypointResult::Exporter(ExporterResult { files }))
+        }
+    }
+}
+
+/// Validates a host-created invocation payload against its declared kind.
+pub fn validate_entrypoint_payload(
+    entrypoint: &Entrypoint,
+    bytes: &[u8],
+) -> Result<(), ExtensionDiagnostic> {
+    if bytes.len() > MAX_RESULT_BYTES {
+        return Err(bad_request(
+            "The invocation payload exceeds the 1 MiB limit.",
+        ));
+    }
+    let value: Value = serde_json::from_slice(bytes)
+        .map_err(|_| bad_request("The invocation payload is not valid UTF-8 JSON."))?;
+    let object = value
+        .as_object()
+        .ok_or_else(|| bad_request("The invocation payload must be a JSON object."))?;
+    match entrypoint.kind {
+        EntrypointKind::Command => {
+            reject_unknown_payload_fields(object, &["note"])?;
+            if object
+                .get("note")
+                .is_some_and(|note| note.as_str().is_none_or(str::is_empty))
+            {
+                return Err(bad_request("command.note must be a non-empty string."));
+            }
+        }
+        EntrypointKind::Importer => {
+            reject_unknown_payload_fields(object, &["name", "text"])?;
+            let name = required_nonempty_string(object, "name").map_err(as_bad_request)?;
+            validate_importer_name(entrypoint, &name)?;
+            if object.get("text").and_then(Value::as_str).is_none() {
+                return Err(bad_request("importer.text must be a string."));
+            }
+        }
+        EntrypointKind::Exporter => {
+            reject_unknown_payload_fields(object, &["note"])?;
+            required_nonempty_string(object, "note").map_err(as_bad_request)?;
+        }
+    }
+    Ok(())
+}
+
+/// Reads one user-selected importer file after checking its type and size, then creates the
+/// kind-specific JSON payload. Only declared extensions with valid UTF-8 contents are offered.
+pub fn read_importer_payload(
+    entrypoint: &Entrypoint,
+    path: &Path,
+) -> Result<Vec<u8>, ExtensionDiagnostic> {
+    if entrypoint.kind != EntrypointKind::Importer {
+        return Err(bad_request("Only importer entrypoints accept files."));
+    }
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| bad_request("The selected file name is invalid."))?;
+    validate_importer_name(entrypoint, name)?;
+    let metadata = fs::symlink_metadata(path)
+        .map_err(|error| bad_request(format!("Could not inspect the selected file: {error}")))?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(bad_request(
+            "The selected importer input must be a regular file.",
+        ));
+    }
+    if metadata.len() > MAX_RESULT_BYTES as u64 {
+        return Err(bad_request(
+            "The selected file exceeds the 1 MiB payload limit.",
+        ));
+    }
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    File::open(path)
+        .map_err(|error| bad_request(format!("Could not read the selected file: {error}")))?
+        .take(MAX_RESULT_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| bad_request(format!("Could not read the selected file: {error}")))?;
+    if bytes.len() > MAX_RESULT_BYTES {
+        return Err(bad_request(
+            "The selected file exceeds the 1 MiB payload limit.",
+        ));
+    }
+    let text = String::from_utf8(bytes)
+        .map_err(|_| bad_request("The selected importer file is not valid UTF-8."))?;
+    let payload = serde_json::to_vec(&json!({ "name": name, "text": text }))
+        .map_err(|error| bad_request(format!("Could not encode importer payload: {error}")))?;
+    validate_entrypoint_payload(entrypoint, &payload)?;
+    Ok(payload)
+}
+
+/// Converts a command entrypoint into the W1 registry descriptor.
+pub fn command_registration(
+    extension_id: &str,
+    entrypoint: &Entrypoint,
+) -> Option<CommandRegistration> {
+    (entrypoint.kind == EntrypointKind::Command).then(|| CommandRegistration {
+        id: format!("ext.{extension_id}.{}", entrypoint.name),
+        title: entrypoint.title.clone(),
+        category: entrypoint.category.clone(),
+        when: entrypoint.when.clone(),
+    })
+}
+
+/// Leaves the confirmation decision to the host and forwards confirmed requests only to
+/// `note.patch`, where each `expected_rev` is checked against the current note revision.
+pub fn apply_command_patches(
+    result: &CommandResult,
+    confirmed: bool,
+    host: &mut impl NotePatchHost,
+) -> Vec<NotePatchOutcome> {
+    if !confirmed {
+        return Vec::new();
+    }
+    result
+        .patches
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .map(|patch| host.note_patch(patch))
+        .collect()
+}
+
+/// Builds the confirmation list with the 4.6 imported-name collision rule applied.
+pub fn plan_importer(
+    vault_root: &Path,
+    result: &ImporterResult,
+) -> Result<Vec<PlannedImport>, ExtensionDiagnostic> {
+    let root = fs::canonicalize(vault_root)
+        .map_err(|error| bad_result(format!("The vault folder is unavailable: {error}")))?;
+    if !root.is_dir() {
+        return Err(bad_result("The vault folder is not a directory."));
+    }
+    let mut claimed = HashSet::new();
+    let mut plan = Vec::with_capacity(result.notes.len());
+    for note in &result.notes {
+        validate_import_path(&note.path)?;
+        check_import_parent(&root, &note.path)?;
+        let path = free_import_path(&root, &note.path, &claimed)?;
+        claimed.insert(path.to_lowercase());
+        plan.push(PlannedImport {
+            path,
+            markdown: note.markdown.clone(),
+        });
+    }
+    validate_import_paths(
+        &plan
+            .iter()
+            .map(|note| note.path.clone())
+            .collect::<Vec<_>>(),
+    )?;
+    Ok(plan)
+}
+
+/// Writes a confirmed import plan without replacing an existing file. If the destination
+/// changed after confirmation, the write fails and the caller can show a refreshed list.
+pub fn apply_importer_plan(
+    vault_root: &Path,
+    plan: &[PlannedImport],
+    confirmed: bool,
+) -> Result<Vec<String>, ExtensionDiagnostic> {
+    if !confirmed {
+        return Ok(Vec::new());
+    }
+    let root = fs::canonicalize(vault_root)
+        .map_err(|error| bad_result(format!("The vault folder is unavailable: {error}")))?;
+    let paths = plan
+        .iter()
+        .map(|note| note.path.clone())
+        .collect::<Vec<_>>();
+    validate_import_paths(&paths)?;
+    for note in plan {
+        validate_import_path(&note.path)?;
+        check_import_parent(&root, &note.path)?;
+        if import_destination_exists(&root, &note.path)? {
+            return Err(bad_result(format!(
+                "The import path '{}' changed after confirmation.",
+                note.path
+            )));
+        }
+    }
+    for note in plan {
+        let destination = root.join(&note.path);
+        create_import_parent(&root, &note.path)?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&destination)
+            .map_err(|error| bad_result(format!("Could not create '{}': {error}", note.path)))?;
+        file.write_all(note.markdown.as_bytes())
+            .and_then(|()| file.sync_all())
+            .map_err(|error| bad_result(format!("Could not write '{}': {error}", note.path)))?;
+    }
+    Ok(paths)
+}
+
+/// Writes exporter files into the folder selected by the user and refuses any folder
+/// inside the vault. Existing files are never overwritten.
+pub fn write_exports(
+    vault_root: &Path,
+    picked_folder: &Path,
+    result: &ExporterResult,
+    extension: &str,
+) -> Result<(), ExtensionDiagnostic> {
+    let vault = fs::canonicalize(vault_root)
+        .map_err(|error| bad_result(format!("The vault folder is unavailable: {error}")))?;
+    let destination = fs::canonicalize(picked_folder)
+        .map_err(|error| bad_result(format!("The selected folder is unavailable: {error}")))?;
+    if !destination.is_dir() || destination.starts_with(&vault) {
+        return Err(bad_result(
+            "Export folder must be a directory outside the vault.",
+        ));
+    }
+    let mut names = HashSet::new();
+    for file in &result.files {
+        validate_export_name(&file.name)?;
+        if Path::new(&file.name)
+            .extension()
+            .and_then(|value| value.to_str())
+            != Some(extension)
+        {
+            return Err(bad_result(format!(
+                "Export file '{}' must use the declared .{extension} extension.",
+                file.name
+            )));
+        }
+        if !names.insert(file.name.to_lowercase()) {
+            return Err(bad_result(format!(
+                "Exporter result repeats the file name '{}'.",
+                file.name
+            )));
+        }
+        if directory_has_case_insensitive_name(&destination, &file.name)? {
+            return Err(bad_result(format!(
+                "Export file '{}' already exists.",
+                file.name
+            )));
+        }
+    }
+    for file in &result.files {
+        let path = destination.join(&file.name);
+        let mut output = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|error| bad_result(format!("Could not create '{}': {error}", file.name)))?;
+        output
+            .write_all(file.text.as_bytes())
+            .and_then(|()| output.sync_all())
+            .map_err(|error| bad_result(format!("Could not write '{}': {error}", file.name)))?;
+    }
+    Ok(())
+}
+
+fn parse_note_patch(value: &Value) -> Result<NotePatchRequest, ExtensionDiagnostic> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| bad_result("Each command patch must be an object."))?;
+    reject_unknown_fields(object, &["note_id", "expected_rev", "ops"])?;
+    let note_id = required_nonempty_string(object, "note_id")?;
+    let expected_rev = required_nonempty_string(object, "expected_rev")?;
+    let ops = object
+        .get("ops")
+        .and_then(Value::as_array)
+        .ok_or_else(|| bad_result("Each command patch needs an ops array."))?;
+    if ops.iter().any(|operation| !operation.is_object()) {
+        return Err(bad_result(
+            "Each command patch operation must be an object.",
+        ));
+    }
+    Ok(NotePatchRequest {
+        note_id,
+        expected_rev,
+        ops: ops.clone(),
+    })
+}
+
+fn parse_imported_note(value: &Value) -> Result<ImportedNote, ExtensionDiagnostic> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| bad_result("Each imported note must be an object."))?;
+    reject_unknown_fields(object, &["path", "markdown"])?;
+    let path = required_nonempty_string(object, "path")?;
+    validate_import_path(&path)?;
+    let markdown = object
+        .get("markdown")
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad_result("Each imported note needs a markdown string."))?
+        .to_owned();
+    Ok(ImportedNote { path, markdown })
+}
+
+fn parse_exported_file(
+    value: &Value,
+    extension: &str,
+) -> Result<ExportedFile, ExtensionDiagnostic> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| bad_result("Each exported file must be an object."))?;
+    reject_unknown_fields(object, &["name", "text"])?;
+    let name = required_nonempty_string(object, "name")?;
+    validate_export_name(&name)?;
+    if Path::new(&name)
+        .extension()
+        .and_then(|value| value.to_str())
+        != Some(extension)
+    {
+        return Err(bad_result(format!(
+            "Export file '{}' must use the declared .{extension} extension.",
+            name
+        )));
+    }
+    let text = object
+        .get("text")
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad_result("Each exported file needs a text string."))?
+        .to_owned();
+    Ok(ExportedFile { name, text })
+}
+
+fn validate_import_path(path: &str) -> Result<(), ExtensionDiagnostic> {
+    if path.is_empty()
+        || path.starts_with('/')
+        || path.contains(['\\', ':', '\0'])
+        || Path::new(path).extension().and_then(|ext| ext.to_str()) != Some("md")
+    {
+        return Err(bad_result(
+            "Importer paths must be relative .md paths using '/' separators.",
+        ));
+    }
+    for component in path.split('/') {
+        if component.is_empty() || component == "." || component == ".." {
+            return Err(bad_result(
+                "Importer paths cannot traverse outside the vault.",
+            ));
+        }
+        if component.eq_ignore_ascii_case(".notes-app")
+            || component.eq_ignore_ascii_case(".obsidian")
+        {
+            return Err(bad_result(
+                "Importer paths cannot point into .notes-app/ or .obsidian/.",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_export_name(name: &str) -> Result<(), ExtensionDiagnostic> {
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains(['/', '\\', ':', '\0'])
+        || Path::new(name).is_absolute()
+        || name.chars().any(char::is_control)
+    {
+        return Err(bad_result("Exporter names must be plain file names."));
+    }
+    Ok(())
+}
+
+fn validate_importer_name(entrypoint: &Entrypoint, name: &str) -> Result<(), ExtensionDiagnostic> {
+    if name.contains(['/', '\\', ':', '\0']) || Path::new(name).is_absolute() {
+        return Err(bad_request(
+            "Importer input names must be plain file names.",
+        ));
+    }
+    let extension = Path::new(name)
+        .extension()
+        .and_then(|value| value.to_str())
+        .ok_or_else(|| bad_request("Importer input has no file extension."))?;
+    if !entrypoint.accepts.as_ref().is_some_and(|accepts| {
+        accepts
+            .iter()
+            .any(|accepted| accepted.eq_ignore_ascii_case(extension))
+    }) {
+        return Err(bad_request(format!(
+            "Importer does not accept .{extension} files."
+        )));
+    }
+    Ok(())
+}
+
+fn reject_unknown_payload_fields(
+    object: &serde_json::Map<String, Value>,
+    allowed: &[&str],
+) -> Result<(), ExtensionDiagnostic> {
+    if let Some(key) = object.keys().find(|key| !allowed.contains(&key.as_str())) {
+        return Err(bad_request(format!(
+            "The invocation payload contains unsupported field '{key}'."
+        )));
+    }
+    Ok(())
+}
+
+fn check_import_parent(root: &Path, path: &str) -> Result<(), ExtensionDiagnostic> {
+    let parent = Path::new(path).parent().unwrap_or_else(|| Path::new(""));
+    let mut current = root.to_path_buf();
+    for component in parent.components() {
+        current.push(component.as_os_str());
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+                return Err(bad_result(
+                    "Importer paths cannot traverse a symlink or file.",
+                ));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+            Err(error) => {
+                return Err(bad_result(format!(
+                    "Could not inspect import path: {error}"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn create_import_parent(root: &Path, path: &str) -> Result<(), ExtensionDiagnostic> {
+    let parent = Path::new(path).parent().unwrap_or_else(|| Path::new(""));
+    let mut current = root.to_path_buf();
+    for component in parent.components() {
+        current.push(component.as_os_str());
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+                return Err(bad_result(
+                    "Importer paths cannot traverse a symlink or file.",
+                ));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                match fs::create_dir(&current) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                        let metadata = fs::symlink_metadata(&current).map_err(|error| {
+                            bad_result(format!("Could not inspect import folder: {error}"))
+                        })?;
+                        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                            return Err(bad_result(
+                                "Importer paths cannot traverse a symlink or file.",
+                            ));
+                        }
+                    }
+                    Err(error) => {
+                        return Err(bad_result(format!(
+                            "Could not create an import folder: {error}"
+                        )));
+                    }
+                }
+            }
+            Err(error) => {
+                return Err(bad_result(format!(
+                    "Could not inspect import path: {error}"
+                )));
+            }
+        }
+        if !fs::canonicalize(&current).is_ok_and(|resolved| resolved.starts_with(root)) {
+            return Err(bad_result("Importer paths cannot leave the vault."));
+        }
+    }
+    Ok(())
+}
+
+fn import_destination_exists(root: &Path, path: &str) -> Result<bool, ExtensionDiagnostic> {
+    let path = Path::new(path);
+    let parent = path.parent().unwrap_or_else(|| Path::new(""));
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| bad_result("Importer path has no valid file name."))?;
+    directory_has_case_insensitive_name(&root.join(parent), name)
+}
+
+fn directory_has_case_insensitive_name(
+    directory: &Path,
+    name: &str,
+) -> Result<bool, ExtensionDiagnostic> {
+    match fs::read_dir(directory) {
+        Ok(entries) => {
+            for entry in entries {
+                let entry = entry
+                    .map_err(|error| bad_result(format!("Could not inspect folder: {error}")))?;
+                if entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|existing| existing.eq_ignore_ascii_case(name))
+                {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(bad_result(format!("Could not inspect folder: {error}"))),
+    }
+}
+
+fn validate_import_paths(paths: &[String]) -> Result<(), ExtensionDiagnostic> {
+    struct Node {
+        file: bool,
+        children: HashMap<String, usize>,
+    }
+
+    let mut nodes = vec![Node {
+        file: false,
+        children: HashMap::new(),
+    }];
+    for path in paths {
+        validate_import_path(path)?;
+        let mut node = 0;
+        for component in path.split('/') {
+            if nodes[node].file {
+                return Err(bad_result(
+                    "An imported file path is also a parent folder for another result.",
+                ));
+            }
+            let key = component.to_lowercase();
+            node = if let Some(next) = nodes[node].children.get(&key).copied() {
+                next
+            } else {
+                let next = nodes.len();
+                nodes.push(Node {
+                    file: false,
+                    children: HashMap::new(),
+                });
+                nodes[node].children.insert(key, next);
+                next
+            };
+        }
+        if nodes[node].file || !nodes[node].children.is_empty() {
+            return Err(bad_result("Importer results contain colliding file paths."));
+        }
+        nodes[node].file = true;
+    }
+    Ok(())
+}
+
+fn free_import_path(
+    root: &Path,
+    path: &str,
+    claimed: &HashSet<String>,
+) -> Result<String, ExtensionDiagnostic> {
+    let path = Path::new(path);
+    let parent = path.parent().unwrap_or_else(|| Path::new(""));
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| bad_result("Importer path has no valid file name."))?;
+    let directory = root.join(parent);
+    let mut existing = HashSet::new();
+    match fs::read_dir(&directory) {
+        Ok(entries) => {
+            for entry in entries {
+                let entry = entry.map_err(|error| {
+                    bad_result(format!("Could not inspect import folder: {error}"))
+                })?;
+                if let Some(name) = entry.file_name().to_str() {
+                    existing.insert(name.to_lowercase());
+                }
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(bad_result(format!(
+                "Could not inspect import folder: {error}"
+            )));
+        }
+    }
+    let is_free = |candidate: &str| {
+        let relative = parent.join(candidate).to_string_lossy().replace('\\', "/");
+        !existing.contains(&candidate.to_lowercase()) && !claimed.contains(&relative.to_lowercase())
+    };
+    if is_free(name) {
+        return Ok(parent.join(name).to_string_lossy().replace('\\', "/"));
+    }
+    let file = Path::new(name);
+    let stem = file
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or_default();
+    let extension = file
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or_default();
+    (2..)
+        .map(|number| format!("{stem} (imported {number}).{extension}"))
+        .find(|candidate| is_free(candidate))
+        .map(|candidate| parent.join(candidate).to_string_lossy().replace('\\', "/"))
+        .ok_or_else(|| bad_result("Could not find an available import path."))
+}
+
+fn required_nonempty_string(
+    object: &serde_json::Map<String, Value>,
+    key: &str,
+) -> Result<String, ExtensionDiagnostic> {
+    object
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| bad_result(format!("'{key}' must be a non-empty string.")))
+}
+
+fn reject_unknown_fields(
+    object: &serde_json::Map<String, Value>,
+    allowed: &[&str],
+) -> Result<(), ExtensionDiagnostic> {
+    if let Some(key) = object.keys().find(|key| !allowed.contains(&key.as_str())) {
+        return Err(bad_result(format!(
+            "The result contains unsupported field '{key}'."
+        )));
+    }
+    Ok(())
+}
+
+fn bad_result(message: impl Into<String>) -> ExtensionDiagnostic {
+    diagnostic("extension.bad_result", message)
+}
+
+fn bad_request(message: impl Into<String>) -> ExtensionDiagnostic {
+    diagnostic("extension.bad_request", message)
+}
+
+fn as_bad_request(mut error: ExtensionDiagnostic) -> ExtensionDiagnostic {
+    error.code = "extension.bad_request".into();
+    error
+}
+
+fn diagnostic(code: &str, message: impl Into<String>) -> ExtensionDiagnostic {
+    ExtensionDiagnostic {
+        code: code.to_owned(),
+        message: message.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use serde_json::{Value, json};
+    use tempfile::tempdir;
+
+    use crate::{Capability, Entrypoint, EntrypointKind, ExtensionDiagnostic};
+
+    use super::{
+        EntrypointResult, NotePatchHost, NotePatchOutcome, apply_command_patches,
+        apply_importer_plan, command_registration, plan_importer, read_importer_payload,
+        validate_entrypoint_payload, validate_entrypoint_result, write_exports,
+    };
+
+    fn entrypoint(kind: EntrypointKind, produces: Option<&str>) -> Entrypoint {
+        Entrypoint {
+            name: "run_item".into(),
+            kind,
+            title: "Run item".into(),
+            export: "run_item".into(),
+            category: (kind == EntrypointKind::Command).then(|| "Tools".into()),
+            when: (kind == EntrypointKind::Command).then(|| "panel:editor && !dirty".into()),
+            accepts: (kind == EntrypointKind::Importer).then(|| vec!["txt".into()]),
+            produces: produces.map(str::to_owned),
+        }
+    }
+
+    struct ConflictHost {
+        calls: Vec<String>,
+        current_revision: String,
+    }
+
+    impl NotePatchHost for ConflictHost {
+        fn note_patch(&mut self, request: &super::NotePatchRequest) -> NotePatchOutcome {
+            self.calls.push(request.expected_rev.clone());
+            if request.expected_rev == self.current_revision {
+                NotePatchOutcome::Saved(json!({ "outcome": "saved" }))
+            } else {
+                NotePatchOutcome::Conflict(json!({ "outcome": "conflict" }))
+            }
+        }
+    }
+
+    fn diagnostic(result: Result<EntrypointResult, ExtensionDiagnostic>) -> String {
+        result.expect_err("invalid extension result").code
+    }
+
+    #[test]
+    fn command_results_register_under_the_extension_id_and_apply_only_after_confirmation() {
+        let entrypoint = entrypoint(EntrypointKind::Command, None);
+        let capabilities = [Capability::RegisterCommand, Capability::ProposePatches];
+        assert_eq!(
+            command_registration("example-ext", &entrypoint).unwrap().id,
+            "ext.example-ext.run_item"
+        );
+        let result = validate_entrypoint_result(
+            &entrypoint,
+            &capabilities,
+            br#"{"message":"Ready","patches":[{"note_id":"item-id","expected_rev":"old-revision","ops":[{"kind":"task.toggle","block_id":"block-id"}]}]}"#,
+        )
+        .expect("valid command result");
+        let EntrypointResult::Command(result) = result else {
+            panic!("command result kind");
+        };
+
+        let mut host = ConflictHost {
+            calls: Vec::new(),
+            current_revision: "new-revision".into(),
+        };
+        assert!(apply_command_patches(&result, false, &mut host).is_empty());
+        assert!(host.calls.is_empty(), "unconfirmed patches must not run");
+        assert_eq!(
+            apply_command_patches(&result, true, &mut host),
+            [NotePatchOutcome::Conflict(json!({ "outcome": "conflict" }))]
+        );
+        assert_eq!(host.calls, ["old-revision"]);
+
+        assert_eq!(
+            diagnostic(validate_entrypoint_result(
+                &entrypoint,
+                &[Capability::RegisterCommand],
+                br#"{"patches":[]}"#,
+            )),
+            "extension.capability_denied"
+        );
+    }
+
+    #[test]
+    fn importer_results_reject_reserved_paths_and_plan_collision_names_for_confirmation() {
+        let entrypoint = entrypoint(EntrypointKind::Importer, None);
+        let capabilities = [Capability::RegisterImporter];
+        assert_eq!(
+            diagnostic(validate_entrypoint_result(
+                &entrypoint,
+                &capabilities,
+                br#"{"notes":[{"path":".notes-app/item.md","markdown":"blocked"}]}"#,
+            )),
+            "extension.bad_result"
+        );
+        assert_eq!(
+            diagnostic(validate_entrypoint_result(
+                &entrypoint,
+                &capabilities,
+                br#"{"notes":[{"path":".obsidian/item.md","markdown":"blocked"}]}"#,
+            )),
+            "extension.bad_result"
+        );
+        assert_eq!(
+            diagnostic(validate_entrypoint_result(
+                &entrypoint,
+                &capabilities,
+                br#"{"notes":[{"path":"C:/outside.md","markdown":"blocked"}]}"#,
+            )),
+            "extension.bad_result"
+        );
+        assert_eq!(
+            diagnostic(validate_entrypoint_result(
+                &entrypoint,
+                &capabilities,
+                br#"{"notes":[{"path":".md","markdown":"blocked"}]}"#,
+            )),
+            "extension.bad_result"
+        );
+
+        let result = validate_entrypoint_result(
+            &entrypoint,
+            &capabilities,
+            br#"{"notes":[{"path":"item.md","markdown":"new"},{"path":"item.md","markdown":"second"}]}"#,
+        )
+        .expect("valid importer result");
+        let EntrypointResult::Importer(result) = result else {
+            panic!("importer result kind");
+        };
+        let temp = tempdir().expect("temporary vault");
+        fs::write(temp.path().join("item.md"), "keep").expect("existing note");
+        let plan = plan_importer(temp.path(), &result).expect("plan import paths");
+        assert_eq!(
+            plan.iter()
+                .map(|note| note.path.as_str())
+                .collect::<Vec<_>>(),
+            ["item (imported 2).md", "item (imported 3).md"]
+        );
+        assert!(
+            apply_importer_plan(temp.path(), &plan, false)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(!temp.path().join("item (imported 2).md").exists());
+        assert_eq!(
+            apply_importer_plan(temp.path(), &plan, true).unwrap(),
+            ["item (imported 2).md", "item (imported 3).md"]
+        );
+        assert_eq!(
+            fs::read_to_string(temp.path().join("item.md")).unwrap(),
+            "keep"
+        );
+        assert_eq!(
+            fs::read_to_string(temp.path().join("item (imported 3).md")).unwrap(),
+            "second"
+        );
+        assert_eq!(
+            apply_importer_plan(temp.path(), &plan, true)
+                .unwrap_err()
+                .code,
+            "extension.bad_result"
+        );
+
+        let nested = validate_entrypoint_result(
+            &entrypoint,
+            &capabilities,
+            br#"{"notes":[{"path":"nested/new.md","markdown":"fresh"}]}"#,
+        )
+        .expect("valid new nested path");
+        let EntrypointResult::Importer(nested) = nested else {
+            panic!("importer result kind");
+        };
+        let nested_plan = plan_importer(temp.path(), &nested).expect("new nested path plan");
+        assert_eq!(
+            apply_importer_plan(temp.path(), &nested_plan, true).unwrap(),
+            ["nested/new.md"]
+        );
+        assert_eq!(
+            fs::read_to_string(temp.path().join("nested/new.md")).unwrap(),
+            "fresh"
+        );
+
+        let changed_temp = tempdir().expect("temporary vault for stale import plan");
+        let changed_result = validate_entrypoint_result(
+            &entrypoint,
+            &capabilities,
+            br#"{"notes":[{"path":"item.md","markdown":"fresh"}]}"#,
+        )
+        .expect("valid path");
+        let EntrypointResult::Importer(changed_result) = changed_result else {
+            panic!("importer result kind");
+        };
+        let changed_plan = plan_importer(changed_temp.path(), &changed_result)
+            .expect("plan before a collision appears");
+        fs::write(changed_temp.path().join("ITEM.MD"), "keep case collision")
+            .expect("case-insensitive collision");
+        assert_eq!(
+            apply_importer_plan(changed_temp.path(), &changed_plan, true)
+                .unwrap_err()
+                .code,
+            "extension.bad_result"
+        );
+        assert_eq!(
+            fs::read_to_string(changed_temp.path().join("ITEM.MD")).unwrap(),
+            "keep case collision"
+        );
+
+        let input = temp.path().join("source.TXT");
+        fs::write(&input, "input text").unwrap();
+        let payload: Value = serde_json::from_slice(
+            &read_importer_payload(&entrypoint, &input).expect("importer input payload"),
+        )
+        .unwrap();
+        assert_eq!(payload["name"], "source.TXT");
+        assert_eq!(payload["text"], "input text");
+        assert_eq!(
+            validate_entrypoint_payload(&entrypoint, br#"{"name":"item.pdf","text":"x"}"#)
+                .unwrap_err()
+                .code,
+            "extension.bad_request"
+        );
+
+        let large_input = temp.path().join("large.txt");
+        fs::File::create(&large_input)
+            .unwrap()
+            .set_len(1_048_577)
+            .unwrap();
+        assert_eq!(
+            read_importer_payload(&entrypoint, &large_input)
+                .unwrap_err()
+                .code,
+            "extension.bad_request"
+        );
+    }
+
+    #[test]
+    fn exporter_results_write_only_to_the_user_picked_folder_outside_the_vault() {
+        let entrypoint = entrypoint(EntrypointKind::Exporter, Some("txt"));
+        let result = validate_entrypoint_result(
+            &entrypoint,
+            &[Capability::RegisterExporter],
+            br#"{"files":[{"name":"item.txt","text":"exported"}]}"#,
+        )
+        .expect("valid exporter result");
+        let EntrypointResult::Exporter(result) = result else {
+            panic!("exporter result kind");
+        };
+        let temp = tempdir().expect("temporary folders");
+        let vault = temp.path().join("vault");
+        let picked = temp.path().join("picked");
+        let nested_in_vault = vault.join("exports");
+        fs::create_dir_all(&vault).expect("vault folder");
+        fs::create_dir_all(&nested_in_vault).expect("nested export folder");
+        fs::create_dir_all(&picked).expect("picked folder");
+        write_exports(&vault, &picked, &result, "txt").expect("write export result");
+        assert_eq!(
+            fs::read_to_string(picked.join("item.txt")).unwrap(),
+            "exported"
+        );
+        assert_eq!(
+            write_exports(&vault, &picked, &result, "txt")
+                .unwrap_err()
+                .code,
+            "extension.bad_result"
+        );
+
+        assert_eq!(
+            diagnostic(validate_entrypoint_result(
+                &entrypoint,
+                &[Capability::RegisterExporter],
+                br#"{"files":[{"name":"../item.txt","text":"unsafe"}]}"#,
+            )),
+            "extension.bad_result"
+        );
+        assert_eq!(
+            write_exports(&vault, &vault, &result, "txt")
+                .unwrap_err()
+                .code,
+            "extension.bad_result"
+        );
+        assert_eq!(
+            write_exports(&vault, &nested_in_vault, &result, "txt")
+                .unwrap_err()
+                .code,
+            "extension.bad_result"
+        );
+    }
+
+    #[test]
+    fn runtime_invokes_each_entrypoint_kind_through_its_result_validator() {
+        use crate::{ExtensionManifest, ExtensionRuntime};
+
+        for (kind, capabilities, result, produces, expected) in [
+            (
+                EntrypointKind::Command,
+                vec![Capability::RegisterCommand],
+                "{}",
+                None,
+                "command",
+            ),
+            (
+                EntrypointKind::Importer,
+                vec![Capability::RegisterImporter],
+                r#"{"notes":[]}"#,
+                None,
+                "importer",
+            ),
+            (
+                EntrypointKind::Exporter,
+                vec![Capability::RegisterExporter],
+                r#"{"files":[]}"#,
+                Some("txt"),
+                "exporter",
+            ),
+        ] {
+            let entrypoint = entrypoint(kind, produces);
+            let manifest = ExtensionManifest {
+                manifest_version: 1,
+                id: "example-ext".into(),
+                name: "Example extension".into(),
+                version: "1".into(),
+                module: "module.wasm".into(),
+                capabilities,
+                entrypoints: vec![entrypoint.clone()],
+                limits: None,
+            };
+            let packed_result = ((1024_u64) << 32) | result.len() as u64;
+            let escaped = result.replace('\\', "\\\\").replace('"', "\\\"");
+            let wasm = wat::parse_str(format!(
+                r#"(module
+                    (memory (export "memory") 1)
+                    (data (i32.const 1024) "{escaped}")
+                    (func (export "alloc") (param i32) (result i32) (i32.const 0))
+                    (func (export "run_item") (param i32 i32) (result i64)
+                        (i64.const {packed_result})))"#
+            ))
+            .expect("compile entrypoint result module");
+            let runtime = ExtensionRuntime::new(&manifest, &wasm).expect("load extension");
+            let payload = match kind {
+                EntrypointKind::Command => br#"{}"#.as_slice(),
+                EntrypointKind::Importer => br#"{"name":"item.txt","text":"item"}"#,
+                EntrypointKind::Exporter => br#"{"note":"note-id"}"#,
+            };
+            validate_entrypoint_payload(&entrypoint, payload)
+                .expect("kind-specific entrypoint payload");
+            let result = runtime
+                .invoke_entrypoint("run_item", payload)
+                .expect("validated entrypoint result");
+            assert_eq!(
+                match result {
+                    EntrypointResult::Command(_) => "command",
+                    EntrypointResult::Importer(_) => "importer",
+                    EntrypointResult::Exporter(_) => "exporter",
+                },
+                expected
+            );
+            if kind == EntrypointKind::Command {
+                assert_eq!(
+                    runtime
+                        .invoke_entrypoint("run_item", br#"{"other":"value"}"#)
+                        .unwrap_err()
+                        .code,
+                    "extension.bad_request"
+                );
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn importer_plan_does_not_follow_a_symlinked_parent() {
+        use std::os::unix::fs::symlink;
+
+        let temp = tempdir().expect("temporary import roots");
+        let vault = temp.path().join("vault");
+        let outside = temp.path().join("outside");
+        fs::create_dir_all(&vault).expect("create vault");
+        fs::create_dir_all(&outside).expect("create outside folder");
+        symlink(&outside, vault.join("linked")).expect("create linked parent");
+        let result = super::ImporterResult {
+            notes: vec![super::ImportedNote {
+                path: "linked/item.md".into(),
+                markdown: "unsafe".into(),
+            }],
+        };
+
+        assert_eq!(
+            plan_importer(&vault, &result).unwrap_err().code,
+            "extension.bad_result"
+        );
+        assert!(!outside.join("item.md").exists());
+    }
+
+    #[test]
+    fn importer_path_validation_handles_deep_paths_iteratively() {
+        let path = format!("{}/item.md", vec!["folder"; 10_000].join("/"));
+        assert!(super::validate_import_paths(&[path]).is_ok());
+    }
+}
