@@ -78,7 +78,7 @@ impl RuleTarget {
     }
 }
 
-/// Values emitted through the app's closed set of style custom properties.
+/// Values emitted from the app's closed visual rule token set.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct RuleStyleTokens {
@@ -106,6 +106,9 @@ pub struct RuleStyleTokens {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub strikethrough: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub style_tag: Option<Vec<String>>,
 }
 
 impl RuleStyleTokens {
@@ -118,6 +121,7 @@ impl RuleStyleTokens {
             && self.badge_icon.is_none()
             && self.opacity.is_none()
             && self.strikethrough.is_none()
+            && self.style_tag.is_none()
     }
 
     fn overlay(&mut self, later: &Self) {
@@ -159,6 +163,13 @@ fn safe_style_text(value: &str) -> bool {
         && !folded.contains("url(")
         && !folded.contains("expression(")
         && !folded.contains("!important")
+}
+
+fn valid_style_tag(tag: &str) -> bool {
+    let mut bytes = tag.bytes();
+    matches!(bytes.next(), Some(first) if first.is_ascii_lowercase())
+        && bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        && tag.len() <= 32
 }
 
 /// One style descriptor for a target, after rule evaluation.
@@ -228,7 +239,7 @@ impl RuleFile {
             .lines()
             .enumerate()
             .filter_map(|(index, line)| {
-                let line = line.trim();
+                let line = line.strip_prefix('\u{feff}').unwrap_or(line).trim();
                 let rest = line.strip_prefix(&header)?;
                 let rest = rest.trim_start();
                 (rest.is_empty() || rest.starts_with('#'))
@@ -352,6 +363,17 @@ impl RuleEvaluation {
         });
     }
 
+    fn warn_style_tag_limit(&mut self, rule: &VisualRule) {
+        self.diagnostics.push(FormulaDiagnostic {
+            code: "rule_style_tag_limit".into(),
+            message: format!(
+                "Style '{}' ({} line {}) exceeds the 8 style_tag limit; extra tags were ignored.",
+                rule.id, rule.path, rule.line
+            ),
+            severity: FormulaSeverity::Warning,
+        });
+    }
+
     /// The final token set for `target`, if any rule matched it.
     pub fn for_target(&self, target: RuleTarget) -> Option<&RuleStyleTokens> {
         self.styles
@@ -424,8 +446,8 @@ impl RuleRegistry {
             .collect()
     }
 
-    /// Evaluates every style for one note or block. Later matching styles override the
-    /// individual tokens set by earlier styles.
+    /// Evaluates every style for one note or block. Later matching styles override individual
+    /// tokens; `style_tag` values accumulate.
     pub fn evaluate(&self, engine: &mut FormulaEngine, data: &FormulaData) -> RuleEvaluation {
         self.evaluate_with_known_properties(engine, data, None)
     }
@@ -481,8 +503,27 @@ impl RuleRegistry {
             }
         }
         let mut styles = BTreeMap::<RuleTarget, RuleStyleTokens>::new();
+        let mut warned_tag_limit = HashSet::new();
         for rule in &applying {
-            styles.entry(rule.target).or_default().overlay(&rule.set);
+            let style = styles.entry(rule.target).or_default();
+            style.overlay(&rule.set);
+            let mut tag_limit_reached = false;
+            if let Some(tags) = &rule.set.style_tag {
+                let accumulated = style.style_tag.get_or_insert_with(Vec::new);
+                for tag in tags {
+                    if accumulated.contains(tag) {
+                        continue;
+                    }
+                    if accumulated.len() == 8 {
+                        tag_limit_reached = true;
+                    } else {
+                        accumulated.push(tag.clone());
+                    }
+                }
+            }
+            if tag_limit_reached && warned_tag_limit.insert(rule.id.as_str()) {
+                evaluation.warn_style_tag_limit(rule);
+            }
         }
         evaluation.styles = styles
             .into_iter()
@@ -613,6 +654,58 @@ impl RuleRegistry {
         }
         let mut style = RuleStyleTokens::default();
         for (token, value) in set {
+            if token == "style_tag" {
+                let mut tags = Vec::new();
+                if let Some(tag) = value.as_str() {
+                    if valid_style_tag(tag) {
+                        tags.push(tag.to_string());
+                    } else {
+                        report(
+                            "style_invalid_tag",
+                            format!(
+                                "Style '{id}' ignores an invalid style_tag value; names must match ^[a-z][a-z0-9-]{{0,31}}$."
+                            ),
+                            Some(id),
+                        );
+                    }
+                } else if let Some(values) = value.as_array() {
+                    for value in values {
+                        if let Some(tag) = value.as_str() {
+                            if valid_style_tag(tag) {
+                                tags.push(tag.to_string());
+                            } else {
+                                report(
+                                    "style_invalid_tag",
+                                    format!(
+                                        "Style '{id}' ignores an invalid style_tag value; names must match ^[a-z][a-z0-9-]{{0,31}}$."
+                                    ),
+                                    Some(id),
+                                );
+                            }
+                        } else {
+                            report(
+                                "style_invalid_tag",
+                                format!(
+                                    "Style '{id}' ignores a non-name style_tag value; names must match ^[a-z][a-z0-9-]{{0,31}}$."
+                                ),
+                                Some(id),
+                            );
+                        }
+                    }
+                } else {
+                    report(
+                        "style_invalid_tag",
+                        format!(
+                            "Style '{id}' ignores an invalid style_tag value; expected a name or an array of names."
+                        ),
+                        Some(id),
+                    );
+                }
+                if !tags.is_empty() {
+                    style.style_tag = Some(tags);
+                }
+                continue;
+            }
             let mut invalid = || {
                 report(
                     "style_invalid_token_value",
@@ -1244,6 +1337,141 @@ set = { accent = "gray" }
 
         let none = registry.evaluate(&mut engine, &data(&[("status", "other")], "2026-12-11"));
         assert!(none.styles.is_empty());
+    }
+
+    #[test]
+    fn style_tag_names_are_validated_without_dropping_the_other_tokens() {
+        let root = vault_with(&[(
+            "rules.toml",
+            concat!(
+                "[[style]]\nid = \"array\"\nwhen = '1 == 1'\ntarget = \"node\"\n",
+                "set = { accent = \"red\", style_tag = [\"a\", \"a1-b\", \"Upper\", \"1start\", \"bad_name\", \"abcdefghijklmnopqrstuvwxyzabcdefg\"] }\n\n",
+                "[[style]]\nid = \"single\"\nwhen = '1 == 1'\ntarget = \"row\"\n",
+                "set = { style_tag = \"single\" }\n",
+            ),
+        )]);
+        let registry = RuleRegistry::load(root.path());
+        assert_eq!(registry.rules.len(), 2);
+        assert_eq!(
+            registry
+                .diagnostics
+                .iter()
+                .map(|diagnostic| diagnostic.code.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "style_invalid_tag",
+                "style_invalid_tag",
+                "style_invalid_tag",
+                "style_invalid_tag"
+            ]
+        );
+        assert!(registry.diagnostics.iter().all(|diagnostic| {
+            diagnostic.path.as_deref() == Some(".notes-app/rules/rules.toml")
+                && diagnostic.line == Some(1)
+        }));
+
+        let mut engine = FormulaEngine::default();
+        let result = registry.evaluate(&mut engine, &data(&[], "2026-12-11"));
+        let node = result.for_target(RuleTarget::Node).unwrap();
+        assert_eq!(node.accent.as_deref(), Some("red"));
+        assert_eq!(
+            node.style_tag.as_deref(),
+            Some(["a".to_string(), "a1-b".to_string()].as_slice())
+        );
+        assert_eq!(
+            result
+                .for_target(RuleTarget::Row)
+                .unwrap()
+                .style_tag
+                .as_deref(),
+            Some(["single".to_string()].as_slice())
+        );
+    }
+
+    #[test]
+    fn style_tags_handle_crlf_unicode_names_and_empty_arrays() {
+        let source = concat!(
+            "[[style]]\r\n",
+            "id = \"note\"\r\n",
+            "when = '1 == 1'\r\n",
+            "target = \"note\"\r\n",
+            "set = { accent = \"red\", style_tag = [\"alpha\", \"éclair\"] }\r\n\r\n",
+            "[[style]]\r\n",
+            "id = \"empty\"\r\n",
+            "when = '1 == 1'\r\n",
+            "target = \"row\"\r\n",
+            "set = { style_tag = [] }\r\n",
+        );
+        let source = format!("\u{feff}{source}");
+        let root = vault_with(&[("10-style.toml", &source)]);
+        let registry = RuleRegistry::load(root.path());
+
+        assert_eq!(registry.rules.len(), 2);
+        assert_eq!(codes(&registry), ["style_invalid_tag"]);
+        assert_eq!(
+            registry.diagnostics[0].path.as_deref(),
+            Some(".notes-app/rules/10-style.toml")
+        );
+        assert_eq!(registry.diagnostics[0].line, Some(1));
+
+        let mut engine = FormulaEngine::default();
+        let result = registry.evaluate(&mut engine, &data(&[], "2026-12-11"));
+        let note = result.for_target(RuleTarget::Note).unwrap();
+        assert_eq!(note.accent.as_deref(), Some("red"));
+        assert_eq!(
+            note.style_tag.as_deref(),
+            Some(["alpha".to_string()].as_slice())
+        );
+        assert!(result.for_target(RuleTarget::Row).is_none());
+    }
+
+    #[test]
+    fn matching_style_tags_accumulate_in_order_deduplicate_and_stop_at_eight() {
+        let root = vault_with(&[
+            (
+                "10-first.toml",
+                "[[style]]\nid = \"first\"\nwhen = '1 == 1'\ntarget = \"node\"\nset = { accent = \"blue\", style_tag = [\"alpha\", \"beta\", \"alpha\", \"gamma\", \"delta\"] }\n",
+            ),
+            (
+                "20-second.toml",
+                "[[style]]\nid = \"second\"\nwhen = '1 == 1'\ntarget = \"node\"\nset = { accent = \"red\", style_tag = [\"epsilon\", \"beta\", \"zeta\", \"eta\", \"theta\", \"iota\"] }\n",
+            ),
+        ]);
+        let registry = RuleRegistry::load(root.path());
+        assert!(
+            registry.diagnostics.is_empty(),
+            "{:?}",
+            registry.diagnostics
+        );
+
+        let mut engine = FormulaEngine::default();
+        let result = registry.evaluate(&mut engine, &data(&[], "2026-12-11"));
+        let node = result.for_target(RuleTarget::Node).unwrap();
+        assert_eq!(node.accent.as_deref(), Some("red"));
+        assert_eq!(
+            node.style_tag.as_deref(),
+            Some(
+                [
+                    "alpha".to_string(),
+                    "beta".to_string(),
+                    "gamma".to_string(),
+                    "delta".to_string(),
+                    "epsilon".to_string(),
+                    "zeta".to_string(),
+                    "eta".to_string(),
+                    "theta".to_string(),
+                ]
+                .as_slice()
+            )
+        );
+        assert_eq!(result.diagnostics.len(), 1);
+        assert_eq!(result.diagnostics[0].code, "rule_style_tag_limit");
+        assert_eq!(result.diagnostics[0].severity, FormulaSeverity::Warning);
+        assert!(
+            result.diagnostics[0]
+                .message
+                .contains(".notes-app/rules/20-second.toml line 1")
+        );
     }
 
     #[test]

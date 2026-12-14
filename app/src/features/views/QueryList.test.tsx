@@ -77,7 +77,7 @@ describe("QueryList", () => {
   it("applies typed row styles as fixed custom properties", async () => {
     const styled = {
       ...row(0),
-      rules: { styles: [{ target: "row" as const, set: { surface: "rgb(1, 2, 3)", opacity: 0.5 } }], diagnostics: [] },
+      rules: { styles: [{ target: "row" as const, set: { surface: "rgb(1, 2, 3)", opacity: 0.5, style_tag: ["compact"] } }], diagnostics: [] },
     };
     dispose = render(() => <QueryList view={view} rows={[styled]} />, root);
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -85,6 +85,7 @@ describe("QueryList", () => {
     const option = root.querySelector<HTMLElement>("[role='option']")!;
     expect(option.style.getPropertyValue("--rule-surface")).toBe("rgb(1, 2, 3)");
     expect(option.style.getPropertyValue("--rule-opacity")).toBe("0.5");
+    expect(option.getAttribute("data-style")).toBe("compact");
   });
 
   it("keeps focus on the same entry after reorder and opens only on Enter", async () => {

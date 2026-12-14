@@ -3,7 +3,7 @@ import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtua
 import type { QueryRow, SavedViewField, SavedViewGroup, SavedViewResult } from "../../host";
 import { errorText, host } from "../../host";
 import { openNote, state } from "../../state/vault";
-import { ruleStyleVariables } from "../rules";
+import { ruleStyleTags, ruleStyleVariables } from "../rules";
 import { fieldLabel, fieldValue, fileName } from "../views/viewField";
 
 type PanelState =
@@ -195,7 +195,8 @@ function BoardColumn(props: { label: string; count: number; partial: boolean; fi
                     aria-selected={focusedEntityId() === row().entity_id}
                     aria-label={boardAccessibleName(row(), props.fields)}
                     title={row().note}
-                    style={{ transform: `translateY(${item.start}px)`, ...ruleStyleVariables(row().rules, "row") }}
+                    data-style={ruleStyleTags(row().rules, "card")}
+                    style={{ transform: `translateY(${item.start}px)`, ...ruleStyleVariables(row().rules, "card") }}
                     onClick={() => {
                       setFocusedEntityId(row().entity_id);
                       scroller.focus();

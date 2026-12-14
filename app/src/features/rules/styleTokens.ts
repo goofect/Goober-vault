@@ -13,6 +13,7 @@ const STRING_PROPERTIES = [
   ["badge_text", "--rule-badge-text"],
   ["badge_icon", "--rule-badge-icon"],
 ] as const satisfies ReadonlyArray<readonly [keyof RuleStyleTokens, string]>;
+const STYLE_TAG_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
 
 export function safeRuleStyleText(value: unknown): value is string {
   if (typeof value !== "string" || !value.trim() || value.length > 256) return false;
@@ -45,6 +46,30 @@ export function ruleStyleVariables(
     variables["--rule-strikethrough"] = tokens.strikethrough ? "line-through" : "none";
   }
   return variables;
+}
+
+/** Space-separated, validated value for an item's data-style attribute. */
+export function safeRuleStyleTags(value: unknown): string | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const tags: string[] = [];
+  for (const tag of value) {
+    if (
+      typeof tag !== "string"
+      || !STYLE_TAG_PATTERN.test(tag)
+      || /[^a-z0-9-]/.test(tag)
+      || tags.includes(tag)
+    ) continue;
+    if (tags.length === 8) break;
+    tags.push(tag);
+  }
+  return tags.length ? tags.join(" ") : undefined;
+}
+
+export function ruleStyleTags(
+  rules: RuleEvaluation | null | undefined,
+  target: RuleTarget,
+): string | undefined {
+  return safeRuleStyleTags(rules?.styles.find((style) => style.target === target)?.set.style_tag);
 }
 
 /** Fixed custom-property declaration string for CodeMirror's line decoration. */

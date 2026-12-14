@@ -11,6 +11,8 @@ function view(doc: string) {
 
 const lineVariable = (view: EditorView, line: number, name: string) =>
   (view.contentDOM.children[line - 1] as HTMLElement | undefined)?.style.getPropertyValue(name) ?? "";
+const lineStyleTags = (view: EditorView, line: number) =>
+  (view.contentDOM.children[line - 1] as HTMLElement | undefined)?.getAttribute("data-style");
 
 describe("rule line styles", () => {
   it("draws variables on every line of a block and replaces them on the next update", () => {
@@ -30,6 +32,17 @@ describe("rule line styles", () => {
     editor.dispatch({ changes: { from: 0, insert: "new\n" } });
     expect(lineVariable(editor, 4, "--rule-opacity")).toBe("0.5");
     expect(lineVariable(editor, 3, "--rule-opacity")).toBe("");
+    editor.destroy();
+  });
+
+  it("emits style tags on tag-only block lines and removes the attribute when cleared", () => {
+    const editor = view("one\ntwo\nthree");
+    editor.dispatch({ effects: setRuleLineStyles.of([{ from: 2, to: 2, variables: {}, styleTags: "block focus" }]) });
+    expect(lineStyleTags(editor, 2)).toBe("block focus");
+    expect(lineStyleTags(editor, 1)).toBeNull();
+
+    editor.dispatch({ effects: setRuleLineStyles.of([]) });
+    expect(lineStyleTags(editor, 2)).toBeNull();
     editor.destroy();
   });
 

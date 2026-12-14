@@ -13,7 +13,7 @@ import type {
 import { errorText } from "../../host";
 import { openNote, state as vault } from "../../state/vault";
 import { QueryList } from "./QueryList";
-import { ruleStyleVariables } from "../rules";
+import { ruleStyleTags, ruleStyleVariables } from "../rules";
 import { QueryBoard, mergeBoardGroups } from "./QueryBoard";
 import { QueryTable } from "./QueryTable";
 import { QueryTree } from "./QueryTree";
@@ -296,7 +296,7 @@ function StaticRows(props: { ready: Ready; rows: QueryRow[]; remaining: number }
       <Switch fallback={
         <Show when={props.rows.length > 0} fallback={<p class="view-block-message" role="status">No entries.</p>}>
           <ul class="view-block-static-list">
-            <For each={props.rows}>{(row) => <li style={ruleStyleVariables(row.rules, "row")}>{fileName(row.note)}</li>}</For>
+            <For each={props.rows}>{(row) => <li data-style={ruleStyleTags(row.rules, "row")} style={ruleStyleVariables(row.rules, "row")}>{fileName(row.note)}</li>}</For>
           </ul>
         </Show>
       }>
@@ -321,7 +321,7 @@ function StaticRows(props: { ready: Ready; rows: QueryRow[]; remaining: number }
               <tbody>
                 <For each={props.rows}>
                   {(row) => (
-                    <tr style={ruleStyleVariables(row.rules, "row")}>
+                    <tr data-style={ruleStyleTags(row.rules, "row")} style={ruleStyleVariables(row.rules, "row")}>
                       <td>{fileName(row.note)}</td>
                       <For each={fields()}>{(field) => <td>{fieldValue(row, field)}</td>}</For>
                     </tr>

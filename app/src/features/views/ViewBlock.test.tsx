@@ -115,8 +115,12 @@ describe("view blocks", () => {
   });
 
   it("draws the core's rows with the list renderer and pages with load more", async () => {
+    const tagged = {
+      ...row("Alpha/One.md"),
+      rules: { styles: [{ target: "row" as const, set: { style_tag: ["compact"] } }], diagnostics: [] },
+    };
     const load = vi.fn<Load>()
-      .mockResolvedValueOnce(ready("list", [row("Alpha/One.md")], { next: "Alpha/One.md", total: 2 }))
+      .mockResolvedValueOnce(ready("list", [tagged], { next: "Alpha/One.md", total: 2 }))
       .mockResolvedValueOnce(ready("list", [row("Alpha/Two.md")], { total: 2 }));
     const { container, changed } = mount(load);
     expect(container.textContent).toContain("Loading view");
@@ -125,6 +129,7 @@ describe("view blocks", () => {
     expect(container.querySelector('section[aria-label="Entries"]')).not.toBeNull();
     expect(container.querySelector(".view-block-caption")?.textContent).toBe("Entries");
     expect(container.textContent).toContain("One");
+    expect(container.querySelector<HTMLElement>("[role='option']")?.getAttribute("data-style")).toBe("compact");
     expect(changed).toHaveBeenCalled();
     expect(container.querySelector(".view-block-save")).toBeNull();
 
@@ -136,7 +141,10 @@ describe("view blocks", () => {
   });
 
   it("renders core groups, counts loaded entries, and opens board entries by keyboard and pointer", async () => {
-    const first = row("Alpha/One.md");
+    const first: QueryRow = {
+      ...row("Alpha/One.md"),
+      rules: { styles: [{ target: "card", set: { style_tag: ["board-card"] } }], diagnostics: [] },
+    };
     const second = row("Alpha/Two.md");
     const load = vi.fn<Load>()
       .mockResolvedValueOnce(ready("board", [first], {
@@ -155,6 +163,7 @@ describe("view blocks", () => {
 
     expect(board.container.querySelector(".workspace-board-heading")?.textContent).toContain("group: Alpha");
     expect(board.container.querySelector(".workspace-board-count")?.textContent).toBe("1+");
+    expect(board.container.querySelector<HTMLElement>(".workspace-board-card")?.getAttribute("data-style")).toBe("board-card");
     board.container.querySelector<HTMLDivElement>('[role="listbox"]')?.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
     );
@@ -282,17 +291,27 @@ describe("view blocks", () => {
 
   it("draws a static block read-only, capped at its row limit, and counts the rest", async () => {
     const rows = Array.from({ length: 20 }, (_, index) => row(`Alpha/Entry ${index + 1}.md`));
+    rows[0] = {
+      ...rows[0],
+      rules: { styles: [{ target: "row", set: { style_tag: ["static-row"] } }], diagnostics: [] },
+    };
     const load = vi.fn<Load>(() => Promise.resolve(ready("table", rows, { total: 26 })));
     const { container } = mount(load, { mode: "static", rowLimit: 20 });
     await settle();
     expect(container.querySelectorAll(".view-block-static-table tbody tr")).toHaveLength(20);
+    expect(container.querySelector<HTMLElement>(".view-block-static-table tbody tr")?.getAttribute("data-style")).toBe("static-row");
     expect(container.querySelector(".view-block-more")?.textContent).toBe("6 more entries");
     expect(container.querySelector('[role="grid"], button')).toBeNull();
     cleanup?.();
 
-    const list = mount(() => Promise.resolve(ready("tree", [row("Alpha/One.md")], { total: 1 })), { mode: "static", rowLimit: 20 });
+    const listRow: QueryRow = {
+      ...row("Alpha/One.md"),
+      rules: { styles: [{ target: "row", set: { style_tag: ["static-row"] } }], diagnostics: [] },
+    };
+    const list = mount(() => Promise.resolve(ready("tree", [listRow], { total: 1 })), { mode: "static", rowLimit: 20 });
     await settle();
     expect(list.container.querySelector(".view-block-static-list")?.textContent).toBe("One");
+    expect(list.container.querySelector<HTMLElement>(".view-block-static-list li")?.getAttribute("data-style")).toBe("static-row");
     expect(list.container.querySelector(".view-block-more")).toBeNull();
   });
 

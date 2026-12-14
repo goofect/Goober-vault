@@ -7,6 +7,7 @@ import { mountLiveMirror } from "../editor/mirror";
 import type { MirrorOptions } from "../editor/mirror";
 import { drawStaticViewBlocks, showSection, STATIC_VIEW_ROWS } from "../editor/livePreview";
 import { mountStaticViewBlock } from "../editor/viewBlocks";
+import { safeRuleStyleTags } from "../rules";
 import { CanvasStyleTable, type CanvasStyle } from "../rules/canvasStyle";
 import { CANVAS_CARD_SCOPE_ID } from "../theme/scope";
 import { CanvasGraphics, type CanvasRendererMode } from "./CanvasGraphics";
@@ -145,12 +146,15 @@ function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: 
     bounds(),
     CANVAS_CARD_OVERSCAN,
   ));
+  const tokensForNode = (node: CanvasNode, resolvedPath: string | null): RuleStyleTokens | undefined => {
+    const styles = nodeRuleStyles();
+    return (node.canonical_id ? styles.byEntityId.get(node.canonical_id) : undefined)
+      ?? (resolvedPath ? styles.byNotePath.get(normalizeCanvasPath(resolvedPath)) : undefined);
+  };
   const styleForNode = (node: CanvasNode, resolvedPath: string | null): CanvasStyle => {
     if (!canvasStyleTableReady()) return {};
     themeRevision();
-    const styles = nodeRuleStyles();
-    const tokens = (node.canonical_id ? styles.byEntityId.get(node.canonical_id) : undefined)
-      ?? (resolvedPath ? styles.byNotePath.get(normalizeCanvasPath(resolvedPath)) : undefined);
+    const tokens = tokensForNode(node, resolvedPath);
     if (!tokens || !canvasStyleTable) return {};
     try {
       return canvasStyleTable.styleFor("node", tokens);
@@ -158,6 +162,8 @@ function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: 
       return {};
     }
   };
+  const styleTagsForNode = (node: CanvasNode, resolvedPath: string | null): string | undefined =>
+    safeRuleStyleTags(tokensForNode(node, resolvedPath)?.style_tag);
   const connectPredicates = () => {
     const action = props.view.on_connect;
     if (!action) return [];
@@ -547,6 +553,7 @@ function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: 
                     top={bounds().top}
                     viewState={viewStateFor(node.id)}
                     styleForNode={styleForNode}
+                    styleTagsForNode={styleTagsForNode}
                     vaultKey={props.vaultKey}
                     vaultRoot={props.vaultRoot}
                     canConnect={canConnect(node)}
@@ -660,6 +667,7 @@ function CanvasCard(props: {
   top: number;
   viewState: NonNullable<MirrorOptions["viewState"]>;
   styleForNode: (node: CanvasNode, resolvedPath: string | null) => CanvasStyle;
+  styleTagsForNode: (node: CanvasNode, resolvedPath: string | null) => string | undefined;
   vaultKey: string;
   vaultRoot: string;
   canConnect: boolean;
@@ -680,6 +688,7 @@ function CanvasCard(props: {
       data-scope-id={CANVAS_CARD_SCOPE_ID}
       data-canvas-node-id={props.node.id}
       data-canonical-id={props.node.canonical_id}
+      data-style={props.styleTagsForNode(props.node, resolvedPath())}
       aria-label={accessibleLabel()}
       title={accessibleLabel()}
       style={{

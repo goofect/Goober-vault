@@ -9,25 +9,39 @@ export interface LineStyles {
   from: number;
   to: number;
   variables: Record<string, string>;
+  styleTags?: string;
 }
 
 export const setRuleLineStyles = StateEffect.define<readonly LineStyles[]>();
 
 function build(state: EditorState, entries: readonly LineStyles[]): DecorationSet {
   const lines = state.doc.lines;
-  const byLine = new Map<number, Record<string, string>>();
+  const byLine = new Map<number, LineStyles>();
   for (const entry of entries) {
-    if (!Object.keys(entry.variables).length) continue;
+    if (!Object.keys(entry.variables).length && !entry.styleTags) continue;
     const from = Math.max(1, Math.floor(entry.from));
     const to = Math.min(lines, Math.floor(entry.to));
     for (let line = from; line <= to; line++) {
       // Earlier block entries win if a live parse reports overlapping ranges.
-      byLine.set(line, { ...entry.variables, ...byLine.get(line) });
+      const previous = byLine.get(line);
+      byLine.set(line, {
+        ...entry,
+        variables: { ...entry.variables, ...previous?.variables },
+        styleTags: previous?.styleTags ?? entry.styleTags,
+      });
     }
   }
   const ranges: Range<Decoration>[] = [...byLine.keys()]
     .sort((a, b) => a - b)
-    .map((line) => Decoration.line({ attributes: { style: ruleStyleAttribute(byLine.get(line)!) } }).range(state.doc.line(line).from));
+    .map((line) => {
+      const entry = byLine.get(line)!;
+      return Decoration.line({
+        attributes: {
+          ...(entry.styleTags ? { "data-style": entry.styleTags } : {}),
+          ...(Object.keys(entry.variables).length ? { style: ruleStyleAttribute(entry.variables) } : {}),
+        },
+      }).range(state.doc.line(line).from);
+    });
   return Decoration.set(ranges);
 }
 

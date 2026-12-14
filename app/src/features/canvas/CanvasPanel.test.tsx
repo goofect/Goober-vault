@@ -261,6 +261,7 @@ describe("CanvasPanel", () => {
           target: "node",
           set: {
             surface: "rgb(240, 240, 240)",
+            style_tag: ["canvas-node", "selected-design"],
             ink: "rgb(10, 10, 10)",
             border: "rgb(200, 0, 0)",
             opacity: 0.5,
@@ -305,6 +306,7 @@ describe("CanvasPanel", () => {
     const plain = root.querySelector<HTMLElement>('[data-canvas-node-id="plain"]')!;
     const blockStyled = root.querySelector<HTMLElement>('[data-canvas-node-id="block-styled"]')!;
 
+    expect(styled.getAttribute("data-style")).toBe("canvas-node selected-design");
     expect(styled.style.borderColor).toBe("rgb(200, 0, 0)");
     expect(styled.style.borderWidth).toBe("1px");
     expect(styled.style.opacity).toBe("0.5");
@@ -313,8 +315,10 @@ describe("CanvasPanel", () => {
     expect(styled.querySelector(".spatial-canvas-card-rule-icon")?.getAttribute("style"))
       .toContain("--canvas-rule-badge-icon");
     expect(blockStyled.style.backgroundColor).toBe("rgb(0, 0, 200)");
+    expect(blockStyled.hasAttribute("data-style")).toBe(false);
     expect(blockStyled.querySelector(".spatial-canvas-card-rule-badge")?.textContent).toBe("Block");
     expect(plain.style.backgroundColor).toBe("");
+    expect(plain.hasAttribute("data-style")).toBe(false);
     expect(plain.querySelector(".spatial-canvas-card-rule-badge")).toBeNull();
     expect(hostMock.savedViewRun).toHaveBeenCalledTimes(2);
     expect(hostMock.noteIdentityPath).toHaveBeenCalledWith("note-styled");
