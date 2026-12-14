@@ -115,6 +115,48 @@ fn load_dismissed_reviews(path: &Path) -> Result<BTreeSet<DismissedReview>> {
         .collect())
 }
 
+#[cfg(windows)]
+fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+
+    const MOVEFILE_REPLACE_EXISTING: u32 = 1;
+    const MOVEFILE_WRITE_THROUGH: u32 = 8;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn MoveFileExW(source: *const u16, destination: *const u16, flags: u32) -> i32;
+    }
+
+    let source = source
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect::<Vec<_>>();
+    let destination = destination
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect::<Vec<_>>();
+    // Windows rename does not replace an existing destination.
+    if unsafe {
+        MoveFileExW(
+            source.as_ptr(),
+            destination.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    } == 0
+    {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
+    fs::rename(source, destination)
+}
+
 fn write_dismissed_reviews(path: &Path, reviews: &BTreeSet<DismissedReview>) -> Result<()> {
     let parent = path
         .parent()
@@ -131,7 +173,8 @@ fn write_dismissed_reviews(path: &Path, reviews: &BTreeSet<DismissedReview>) -> 
             .open(&temporary)?;
         file.write_all(&bytes)?;
         file.sync_all()?;
-        fs::rename(&temporary, path)?;
+        drop(file);
+        replace_file(&temporary, path)?;
         #[cfg(unix)]
         fs::File::open(parent)?.sync_all()?;
         Ok(())
@@ -5968,6 +6011,7 @@ impl VaultSession {
         candidate_ids: &[String],
     ) -> Result<()> {
         self.writable()?;
+        self.wait_for_index_barrier()?;
         let review = self
             .shared
             .identity_reviews
@@ -8113,6 +8157,48 @@ mod tests {
     }
 
     #[test]
+    fn block_review_dismissal_rechecks_candidates_after_pending_reconciliation() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = "old wording ^move-me\n";
+        fs::write(dir.path().join("Alpha.md"), source).unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let fingerprint = block_fingerprints("Alpha.md", source, &analyze(source))[0].clone();
+        let old_id = session.shared.catalog.mint_identity(&fingerprint).unwrap();
+        session.reconcile();
+        session.wait_for_index_barrier().unwrap();
+
+        fs::write(dir.path().join("Alpha.md"), "").unwrap();
+        fs::write(dir.path().join("Bravo.md"), source).unwrap();
+        session.reconcile();
+        session.wait_for_index_barrier().unwrap();
+        let original_candidates = session.identity_reviews()[0]
+            .candidates
+            .iter()
+            .map(|candidate| candidate.block_id.clone())
+            .collect::<Vec<_>>();
+
+        fs::write(dir.path().join("Charlie.md"), source).unwrap();
+        session.reconcile();
+        let barriers_before_dismissal =
+            session.shared.index_barrier_requests.load(Ordering::SeqCst);
+        assert!(matches!(
+            session.dismiss_identity_review_for_candidates(&old_id, &original_candidates),
+            Err(Error::StalePlan(_))
+        ));
+        assert!(
+            session.shared.index_barrier_requests.load(Ordering::SeqCst)
+                > barriers_before_dismissal,
+            "dismissal waits for queued reconciliation before checking candidates"
+        );
+        assert_eq!(session.identity_reviews()[0].candidates.len(), 2);
+        assert!(
+            load_dismissed_reviews(&session.store_dir().unwrap().join(DISMISSED_REVIEWS_FILE))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn note_identity_reviews_survive_restart_and_match_dismissed_candidate_sets() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("Alpha.md"), "Entry.\n").unwrap();
@@ -8283,6 +8369,35 @@ mod tests {
         barrier.wait();
         for worker in workers {
             worker.join().unwrap();
+        }
+
+        let reviews = load_dismissed_reviews(&dir.path().join(DISMISSED_REVIEWS_FILE)).unwrap();
+        assert_eq!(reviews.len(), 2);
+        assert!(
+            reviews
+                .iter()
+                .any(|review| review.identity == "block:alpha")
+        );
+        assert!(
+            reviews
+                .iter()
+                .any(|review| review.identity == "block:bravo")
+        );
+    }
+
+    #[test]
+    fn sequential_review_dismissals_keep_existing_records() {
+        let dir = tempfile::tempdir().unwrap();
+        for identity in ["block:alpha", "block:bravo"] {
+            persist_dismissed_review(
+                dir.path(),
+                DismissedReview::new(
+                    DismissedReviewKind::BlockOrphan,
+                    identity.into(),
+                    vec!["block:candidate".into()],
+                ),
+            )
+            .unwrap();
         }
 
         let reviews = load_dismissed_reviews(&dir.path().join(DISMISSED_REVIEWS_FILE)).unwrap();
