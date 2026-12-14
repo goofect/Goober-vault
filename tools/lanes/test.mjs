@@ -26,7 +26,7 @@ const seat = text.match(/You are the (triage|contract|data safety|failure) revie
 const role = /reviewers reject/.test(text) ? 'fix' : /check\` fails/.test(text) ? 'check' : /You are the tester/.test(text) ? 'tester' : seat || 'builder';
 if (seat && !['--ephemeral', '--ignore-user-config', '--output-schema', 'model_reasoning_effort="' + (seat === 'triage' ? 'low' : 'medium') + '"'].every((x) => a.includes(x))) process.exit(1);
 fs.appendFileSync(${JSON.stringify(calls)}, role + ' ' + sandbox + (/removes or renames these existing tests: stays\\./.test(text) ? ' removed' : '') + (text.includes('keep the Z file') ? ' told' : '') + '\\n');
-const name = /Never good/.test(text) ? 'bad' : /Lone doubt/.test(text) ? 'lone' : 'good';
+const name = /Never good/.test(text) ? 'bad' : /Lone doubt/.test(text) ? 'lone' : /Unread change/.test(text) ? 'blind' : 'good';
 const put = (f) => { fs.mkdirSync(path.join(dir, 'src'), { recursive: true }); fs.writeFileSync(path.join(dir, 'src', f), f + role); };
 let note = role;
 if (role === 'builder') put(name);
@@ -38,7 +38,8 @@ if (role === 'check') put(name + '.checked');
 if (seat) {
   const fixed = fs.existsSync(path.join(dir, 'src', name + '.fixed')) && name === 'good';
   const blocks = name === 'lone' ? seat === 'data' : !fixed && seat !== 'failure';
-  note = JSON.stringify({ blocking_defects: blocks ? [{ file: 'src/' + name, line: 1, violated_rule: 'the slice', reason: 'is wrong' }] : [], advisory_notes: ['fine'] });
+  const files = name === 'blind' ? [] : ['src/' + name];
+  note = JSON.stringify({ files_reviewed: files, blocking_defects: blocks ? [{ file: 'src/' + name, line: 1, violated_rule: 'the slice', reason: 'is wrong' }] : [], advisory_notes: ['fine'] });
 }
 fs.writeFileSync(out, note);
 `, 0o755);
@@ -145,6 +146,12 @@ try {
   child = harness('--once', '--lanes', 'V');
   await exit(child);
   assert.match(state().slices['V:Lone doubt'].reviewNotes, /From the data reviewer:\nBlocking:\n- src\/lone:1/);
+  // A ballot that names none of the changed files is no approval.
+  config.lanes.W = { about: 'an unread lane', owns: ['src/**'], queue: ['Unread change'] };
+  write(path.join(repo, 'tools/lanes/lanes.json'), JSON.stringify(config));
+  child = harness('--once', '--lanes', 'W');
+  await exit(child);
+  assert.match(log(), /\[W\] failed: the triage reviewer gave no verdict/);
   console.log('harness test passed');
 } finally {
   child?.kill('SIGKILL');

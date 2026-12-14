@@ -420,6 +420,9 @@ async function council(id, l, slice, dir, logBase, st) {
     const r = await agent(role, `${rules()}\n\n${brief(role)}`, 'read-only', settings);
     const b = r.code === 0 && readBallot(`${r.base}.md`);
     if (!b) return null;
+    // An empty list of defects from a seat that never saw the change is not an approval.
+    const changed = sh('git', ['diff', '--name-only', `origin/${cfg.base}...HEAD`], dir).out.trim().split('\n');
+    if (!b.files_reviewed?.some((f) => changed.some((c) => f === c || f.endsWith(`/${c}`)))) return null;
     const blocking = b.blocking_defects.map((d) => `- ${d.file}:${d.line} (${d.violated_rule}): ${d.reason}`).join('\n');
     const notes = b.advisory_notes.map((n) => `- ${n}`).join('\n');
     return { role, blocking, text: [blocking && `Blocking:\n${blocking}`, notes && `Notes:\n${notes}`].filter(Boolean).join('\n\n').slice(0, 3000) || 'nothing to report' };

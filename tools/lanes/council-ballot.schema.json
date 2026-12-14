@@ -2,10 +2,17 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
+    "files_reviewed",
     "blocking_defects",
     "advisory_notes"
   ],
   "properties": {
+    "files_reviewed": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "blocking_defects": {
       "type": "array",
       "items": {
