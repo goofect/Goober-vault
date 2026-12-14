@@ -3,7 +3,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Sh
 import { host, type LayoutDock, type LayoutNode, type LayoutPanelEntry } from "../../host";
 import { state } from "../../state/vault";
 import { acceptsPanelDrop, createPanelGroupDragGhost, draggedPanelId } from "./workspaceDnd";
-import { runWorkspaceTransition } from "./workspaceTransition";
+import { runWorkspaceTransition, skipWorkspaceTransition } from "./workspaceTransition";
 import { installSplitKeyboardResize } from "./splitKeyboardResize";
 import { FileIcon, FilesIcon, FolderIcon, FolderOpenIcon, ImageIcon, NewFolderIcon, NewNoteIcon, NoteIcon, SearchIcon, TagIcon, TrashIcon } from "../icons";
 
@@ -21,6 +21,13 @@ const dockIcons: Record<string, Component<{ class?: string }>> = {
   tag: TagIcon,
   trash: TrashIcon,
 };
+
+function runDockControlAction(event: MouseEvent, update: () => void) {
+  if (event.detail === 0) {
+    skipWorkspaceTransition();
+    update();
+  } else runWorkspaceTransition(update);
+}
 
 function DockIcon(props: { name: string; label: string }) {
   const Icon = dockIcons[props.name];
@@ -134,6 +141,26 @@ export function DockArea(props: DockAreaProps) {
   let hostElement!: HTMLDivElement;
   const [api, setApi] = createSignal<DockviewApi>();
   const [dragOver, setDragOver] = createSignal(false);
+  const activePanelsByGroup = new Map<string, string>();
+  const activePanelRevisionsByGroup = new Map<string, number>();
+  const nextActivePanelRevision = (groupId: string) => {
+    const revision = (activePanelRevisionsByGroup.get(groupId) ?? 0) + 1;
+    activePanelRevisionsByGroup.set(groupId, revision);
+    return revision;
+  };
+  const invalidateActivePanelTransitions = () => {
+    for (const [groupId, revision] of activePanelRevisionsByGroup) {
+      activePanelRevisionsByGroup.set(groupId, revision + 1);
+    }
+  };
+  const rememberActivePanels = (dock: DockviewApi) => {
+    invalidateActivePanelTransitions();
+    activePanelsByGroup.clear();
+    for (const panel of dock.panels) {
+      const activePanel = panel.group.activePanel;
+      if (activePanel) activePanelsByGroup.set(panel.group.id, activePanel.id);
+    }
+  };
   const items = createMemo(() => choices(props.dock.root));
   let lastLayout: SerializedDockview | null = null;
 
@@ -163,8 +190,63 @@ export function DockArea(props: DockAreaProps) {
     const layoutListener = dock.onDidLayoutChange((event) => {
       if (event.reasons.has("geometry")) props.onChanged(props.dock.id, dock, "resize");
     });
+    let keyboardTabSelection = false;
+    const onTabKeyDown = (event: KeyboardEvent) => {
+      if (!(event.target instanceof Element)) return;
+      const tab = event.target.closest<HTMLElement>(".dv-tab");
+      if (!tab) return;
+      keyboardTabSelection = true;
+      if (event.key !== "Enter" && event.key !== " ") return;
+      const panelId = tab.dataset.tabPanelId;
+      const panel = panelId ? dock.getPanel(panelId) : undefined;
+      if (!panel) return;
+      nextActivePanelRevision(panel.group.id);
+      skipWorkspaceTransition();
+    };
+    const onTabClick = (event: MouseEvent) => {
+      if (event.detail !== 0 || !(event.target instanceof Element) || !event.target.closest(".dv-tab")) return;
+      keyboardTabSelection = true;
+      queueMicrotask(() => { keyboardTabSelection = false; });
+    };
+    const clearKeyboardTabSelection = () => { keyboardTabSelection = false; };
+    const onTabKeyUp = () => { queueMicrotask(clearKeyboardTabSelection); };
+    hostElement.addEventListener("keydown", onTabKeyDown, true);
+    hostElement.addEventListener("click", onTabClick, true);
+    window.addEventListener("keyup", onTabKeyUp, true);
+    window.addEventListener("blur", clearKeyboardTabSelection);
     const activeListener = dock.onDidActivePanelChange(({ panel, origin }) => {
-      if (panel && origin === "user") props.onActivePanel(props.dock.id, panel.group.id, panel.id);
+      if (!panel) return;
+      const groupId = panel.group.id;
+      const previousPanelId = activePanelsByGroup.get(groupId);
+      if (origin !== "user") {
+        activePanelsByGroup.set(groupId, panel.id);
+        return;
+      }
+      const update = (activePanel = panel) => props.onActivePanel(props.dock.id, activePanel.group.id, activePanel.id);
+      if (keyboardTabSelection) {
+        nextActivePanelRevision(groupId);
+        activePanelsByGroup.set(groupId, panel.id);
+        skipWorkspaceTransition();
+        update();
+        return;
+      }
+      const previousPanel = previousPanelId ? dock.getPanel(previousPanelId) : undefined;
+      if (!previousPanel || previousPanel.group.id !== groupId || previousPanel.id === panel.id) {
+        nextActivePanelRevision(groupId);
+        activePanelsByGroup.set(groupId, panel.id);
+        update();
+        return;
+      }
+      const revision = nextActivePanelRevision(groupId);
+      previousPanel.api.setActive();
+      runWorkspaceTransition(() => {
+        if (activePanelRevisionsByGroup.get(groupId) !== revision) return;
+        const activePanel = dock.getPanel(panel.id);
+        if (!activePanel || activePanel.group.id !== groupId) return;
+        activePanel.api.setActive();
+        activePanelsByGroup.set(groupId, activePanel.id);
+        update(activePanel);
+      });
     });
     setApi(dock);
     props.onApi(props.dock.id, dock);
@@ -174,6 +256,10 @@ export function DockArea(props: DockAreaProps) {
       moveListener.dispose();
       layoutListener.dispose();
       activeListener.dispose();
+      hostElement.removeEventListener("keydown", onTabKeyDown, true);
+      hostElement.removeEventListener("click", onTabClick, true);
+      window.removeEventListener("keyup", onTabKeyUp, true);
+      window.removeEventListener("blur", clearKeyboardTabSelection);
       props.onApi(props.dock.id, null);
       dock.dispose();
     });
@@ -184,7 +270,9 @@ export function DockArea(props: DockAreaProps) {
     const layout = props.layout;
     if (!dock || layout === lastLayout) return;
     try {
+      activePanelsByGroup.clear();
       dock.fromJSON(layout, { reuseExistingPanels: true });
+      rememberActivePanels(dock);
       lastLayout = layout;
       requestAnimationFrame(() => {
         if (hostElement.clientWidth > 0 && hostElement.clientHeight > 0) {
@@ -196,18 +284,26 @@ export function DockArea(props: DockAreaProps) {
     }
   });
 
-  const focusPanel = (panelId: string) => {
-    const panel = api()?.getPanel(panelId);
-    if (!panel) return;
-    if (props.folded) {
-      runWorkspaceTransition(() => props.onFoldChange(props.dock.id, false));
-    }
-    requestAnimationFrame(() => {
+  const focusPanel = (panelId: string, event: MouseEvent) => {
+    const selectedPanel = api()?.getPanel(panelId);
+    if (!selectedPanel) return;
+    const groupId = selectedPanel.group.id;
+    const revision = nextActivePanelRevision(groupId);
+    const activatePanel = () => {
       const active = api()?.getPanel(panelId);
       if (!active) return;
+      if (event.detail !== 0 && activePanelRevisionsByGroup.get(groupId) !== revision) return;
+      if (props.folded) props.onFoldChange(props.dock.id, false);
       active.api.setActive();
+      activePanelsByGroup.set(active.group.id, active.id);
       props.onActivePanel(props.dock.id, active.group.id, active.id);
-    });
+    };
+    if (props.folded || selectedPanel.group.activePanel?.id !== selectedPanel.id) {
+      runDockControlAction(event, activatePanel);
+    } else {
+      if (event.detail === 0) skipWorkspaceTransition();
+      activatePanel();
+    }
   };
 
   const startResize = (event: PointerEvent & { currentTarget: HTMLDivElement }) => {
@@ -271,7 +367,7 @@ export function DockArea(props: DockAreaProps) {
       <div class="workspace-dock-strip" role="toolbar" aria-label={`Panels in dock ${props.dock.id}`}>
         <Show when={props.dock.strip === "always" || props.folded}>
           <For each={items()}>{(item) => (
-            <button type="button" class="workspace-dock-strip-item" aria-label={item.name} title={item.name} onClick={() => focusPanel(item.id)}>
+            <button type="button" class="workspace-dock-strip-item" aria-label={item.name} title={item.name} onClick={(event) => focusPanel(item.id, event)}>
               <DockIcon name={item.icon} label={item.name} />
               <Show when={item.badgeView}><DockBadge viewId={item.badgeView!} /></Show>
             </button>
@@ -283,7 +379,11 @@ export function DockArea(props: DockAreaProps) {
         class="workspace-dock-fold"
         aria-expanded={!props.folded}
         aria-label={`${props.folded ? "Unfold" : "Fold"} dock ${props.dock.id}`}
-        onClick={() => runWorkspaceTransition(() => props.onFoldChange(props.dock.id, !props.folded))}
+        onClick={(event) => {
+          runDockControlAction(event, () => {
+            props.onFoldChange(props.dock.id, !props.folded);
+          });
+        }}
       >{props.folded ? "Open" : "Fold"}</button>
       <div class="workspace-dock-viewport" hidden={props.folded}>
         <div class="workspace-dock-root" ref={hostElement} />
