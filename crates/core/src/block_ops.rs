@@ -2677,14 +2677,6 @@ fn validate_new_note_path(root: &Path, note: &str) -> Result<()> {
     }
 }
 
-fn validate_note_parent(root: &Path, note: &str) -> Result<()> {
-    let (_, missing_parent) = validated_note_path(root, note)?;
-    if missing_parent {
-        return Err(Error::InvalidPath(note.to_string()));
-    }
-    Ok(())
-}
-
 fn create_parent_directories(root: &Path, note: &str) -> Result<Vec<PathBuf>> {
     validate_new_note_path(root, note)?;
     let root = root.canonicalize().map_err(|error| io_error(root, error))?;
@@ -2746,46 +2738,296 @@ fn create_parent_directories(root: &Path, note: &str) -> Result<Vec<PathBuf>> {
     Ok(created)
 }
 
-fn link_note_if_absent(root: &Path, note: &str, temporary: &Path) -> Result<bool> {
-    validate_note_parent(root, note)?;
+fn open_note_parent(root: &Path, note: &str) -> Result<File> {
+    let (_, missing_parent) = validated_note_path(root, note)?;
+    if missing_parent {
+        return Err(Error::InvalidPath(note.to_string()));
+    }
+    let canonical_root = root.canonicalize().map_err(|error| io_error(root, error))?;
+    let mut directory = open_note_root_directory(&canonical_root)
+        .map_err(|error| note_parent_error(root, note, error))?;
+    for component in Path::new(note)
+        .parent()
+        .into_iter()
+        .flat_map(Path::components)
+    {
+        let std::path::Component::Normal(name) = component else {
+            return Err(Error::InvalidPath(note.to_string()));
+        };
+        directory = open_note_directory_at(&directory, name)
+            .map_err(|error| note_parent_error(root, note, error))?;
+    }
+    Ok(directory)
+}
+
+fn note_parent_error(root: &Path, note: &str, error: io::Error) -> Error {
+    #[cfg(unix)]
+    if matches!(
+        error.raw_os_error(),
+        Some(libc::ELOOP) | Some(libc::ENOTDIR)
+    ) {
+        return Error::InvalidPath(note.to_string());
+    }
+    #[cfg(windows)]
+    if error.kind() == io::ErrorKind::InvalidInput {
+        return Error::InvalidPath(note.to_string());
+    }
+    io_error(&root.join(note), error)
+}
+
+#[cfg(unix)]
+fn open_note_root_directory(path: &Path) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let mut options = OpenOptions::new();
+    options
+        .read(true)
+        .custom_flags(libc::O_CLOEXEC | libc::O_DIRECTORY | libc::O_NOFOLLOW);
+    options.open(path)
+}
+
+#[cfg(unix)]
+fn open_note_directory_at(parent: &File, name: &std::ffi::OsStr) -> io::Result<File> {
+    use std::ffi::CString;
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::ffi::OsStrExt;
+
+    let name = CString::new(name.as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains a null byte"))?;
+    let fd = unsafe {
+        libc::openat(
+            parent.as_raw_fd(),
+            name.as_ptr(),
+            libc::O_CLOEXEC | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_RDONLY,
+        )
+    };
+    if fd == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    let directory = unsafe { File::from_raw_fd(fd) };
+    if !directory.metadata()?.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "note parent is not a directory",
+        ));
+    }
+    Ok(directory)
+}
+
+#[cfg(windows)]
+fn open_note_root_directory(path: &Path) -> io::Result<File> {
+    note_directory_windows::open_root(path)
+}
+
+#[cfg(windows)]
+fn open_note_directory_at(parent: &File, name: &std::ffi::OsStr) -> io::Result<File> {
+    note_directory_windows::open_directory_at(parent, name)
+}
+
+#[cfg(unix)]
+fn create_note_temporary(parent: &File, name: &std::ffi::OsStr) -> io::Result<File> {
+    use std::ffi::CString;
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::ffi::OsStrExt;
+
+    let name = CString::new(name.as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains a null byte"))?;
+    let fd = unsafe {
+        libc::openat(
+            parent.as_raw_fd(),
+            name.as_ptr(),
+            libc::O_CLOEXEC | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_WRONLY,
+            0o666,
+        )
+    };
+    if fd == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+#[cfg(windows)]
+fn create_note_temporary(parent: &File, name: &std::ffi::OsStr) -> io::Result<File> {
+    note_directory_windows::create_temporary(parent, name)
+}
+
+fn link_note_if_absent(
+    parent: &File,
+    root: &Path,
+    note: &str,
+    temporary_name: &std::ffi::OsStr,
+    temporary_file: &File,
+) -> Result<bool> {
     let path = root.join(note);
-    match fs::hard_link(temporary, &path) {
-        Ok(()) => Ok(true),
+    #[cfg(unix)]
+    let _ = temporary_file;
+    #[cfg(unix)]
+    let result = link_note_at_unix(parent, note, temporary_name);
+    #[cfg(windows)]
+    let result = note_directory_windows::move_temporary_into_place(parent, note, temporary_file);
+    match result {
+        Ok(()) => {
+            let current_parent = match open_note_parent(root, note) {
+                Ok(parent) => parent,
+                Err(error) => {
+                    remove_note_destination(parent, note, temporary_file)
+                        .map_err(|cleanup| io_error(&path, cleanup))?;
+                    return Err(error);
+                }
+            };
+            match note_parents_match(parent, &current_parent) {
+                Ok(true) => Ok(true),
+                Ok(false) => {
+                    remove_note_destination(parent, note, temporary_file)
+                        .map_err(|cleanup| io_error(&path, cleanup))?;
+                    Err(Error::InvalidPath(note.to_string()))
+                }
+                Err(error) => {
+                    remove_note_destination(parent, note, temporary_file)
+                        .map_err(|cleanup| io_error(&path, cleanup))?;
+                    Err(io_error(&path, error))
+                }
+            }
+        }
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
         Err(error) => Err(io_error(&path, error)),
     }
 }
 
+#[cfg(unix)]
+fn link_note_at_unix(
+    parent: &File,
+    note: &str,
+    temporary_name: &std::ffi::OsStr,
+) -> io::Result<()> {
+    use std::ffi::CString;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStrExt;
+
+    let destination_name = Path::new(note)
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "note has no file name"))?;
+    let temporary_name = CString::new(temporary_name.as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains a null byte"))?;
+    let destination_name = CString::new(destination_name.as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains a null byte"))?;
+    let result = unsafe {
+        libc::linkat(
+            parent.as_raw_fd(),
+            temporary_name.as_ptr(),
+            parent.as_raw_fd(),
+            destination_name.as_ptr(),
+            0,
+        )
+    };
+    if result == -1 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+fn note_parents_match(left: &File, right: &File) -> io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+
+    let left = left.metadata()?;
+    let right = right.metadata()?;
+    Ok(left.dev() == right.dev() && left.ino() == right.ino())
+}
+
+#[cfg(windows)]
+fn note_parents_match(left: &File, right: &File) -> io::Result<bool> {
+    note_directory_windows::same_directory(left, right)
+}
+
+#[cfg(unix)]
+fn remove_note_destination(parent: &File, note: &str, _file: &File) -> io::Result<()> {
+    let name = Path::new(note)
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "note has no file name"))?;
+    unlink_note_name(parent, name)
+}
+
+#[cfg(windows)]
+fn remove_note_destination(_parent: &File, _note: &str, file: &File) -> io::Result<()> {
+    note_directory_windows::remove_temporary(file)
+}
+
+#[cfg(unix)]
+fn remove_note_temporary(parent: &File, name: &std::ffi::OsStr, _file: &File) -> io::Result<()> {
+    unlink_note_name(parent, name)
+}
+
+#[cfg(unix)]
+fn unlink_note_name(parent: &File, name: &std::ffi::OsStr) -> io::Result<()> {
+    use std::ffi::CString;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStrExt;
+
+    let name = CString::new(name.as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains a null byte"))?;
+    let result = unsafe { libc::unlinkat(parent.as_raw_fd(), name.as_ptr(), 0) };
+    if result == -1 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+fn remove_note_temporary(_parent: &File, _name: &std::ffi::OsStr, file: &File) -> io::Result<()> {
+    note_directory_windows::remove_temporary(file)
+}
+
 fn create_note_if_absent(root: &Path, note: &str, text: &str) -> Result<bool> {
     let mut created_dirs = create_parent_directories(root, note)?;
     let path = root.join(note);
-    let parent = path
+    let parent_path = path
         .parent()
         .ok_or_else(|| Error::InvalidPath(note.to_string()))?;
-    let temporary = parent.join(format!(".notes-app-extract-{}.tmp", Uuid::new_v4()));
+    let temporary_name =
+        std::ffi::OsString::from(format!(".notes-app-extract-{}.tmp", Uuid::new_v4()));
+    let temporary_path = parent_path.join(&temporary_name);
+    let parent = match open_note_parent(root, note) {
+        Ok(parent) => parent,
+        Err(error) => {
+            for directory in created_dirs.drain(..).rev() {
+                let _ = fs::remove_dir(directory);
+            }
+            return Err(error);
+        }
+    };
+    let mut file = match create_note_temporary(&parent, &temporary_name) {
+        Ok(file) => file,
+        Err(error) => {
+            for directory in created_dirs.drain(..).rev() {
+                let _ = fs::remove_dir(directory);
+            }
+            return Err(io_error(&temporary_path, error));
+        }
+    };
     let result = (|| -> Result<bool> {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-            .map_err(|error| io_error(&temporary, error))?;
         file.write_all(text.as_bytes())
-            .map_err(|error| io_error(&temporary, error))?;
+            .map_err(|error| io_error(&temporary_path, error))?;
         file.sync_all()
-            .map_err(|error| io_error(&temporary, error))?;
-        if link_note_if_absent(root, note, &temporary)? {
-            fs::remove_file(&temporary).map_err(|error| io_error(&temporary, error))?;
+            .map_err(|error| io_error(&temporary_path, error))?;
+        if link_note_if_absent(&parent, root, note, &temporary_name, &file)? {
             #[cfg(unix)]
-            File::open(parent)
-                .and_then(|directory| directory.sync_all())
-                .map_err(|error| io_error(parent, error))?;
+            {
+                remove_note_temporary(&parent, &temporary_name, &file)
+                    .map_err(|error| io_error(&temporary_path, error))?;
+                parent
+                    .sync_all()
+                    .map_err(|error| io_error(parent_path, error))?;
+            }
             Ok(true)
         } else {
             Ok(false)
         }
     })();
-    if temporary.exists() {
-        let _ = fs::remove_file(&temporary);
+    if !matches!(&result, Ok(true)) {
+        let _ = remove_note_temporary(&parent, &temporary_name, &file);
     }
     if !matches!(&result, Ok(true)) && fs::symlink_metadata(&path).is_err() {
         for directory in created_dirs.drain(..).rev() {
@@ -2793,6 +3035,343 @@ fn create_note_if_absent(root: &Path, note: &str, text: &str) -> Result<bool> {
         }
     }
     result
+}
+
+#[cfg(windows)]
+mod note_directory_windows {
+    use std::ffi::{OsStr, c_void};
+    use std::fs::File;
+    use std::io;
+    use std::mem::{offset_of, size_of};
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::fs::MetadataExt;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle};
+    use std::path::Path;
+    use std::ptr;
+
+    type Handle = *mut c_void;
+
+    const FILE_ATTRIBUTE_NORMAL: u32 = 0x0000_0080;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const FILE_READ_ATTRIBUTES: u32 = 0x0000_0080;
+    const FILE_TRAVERSE: u32 = 0x0000_0020;
+    const FILE_WRITE_DATA: u32 = 0x0000_0002;
+    const DELETE: u32 = 0x0001_0000;
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    const FILE_SHARE_READ_WRITE_DELETE: u32 = 0x0000_0007;
+    const OPEN_EXISTING: u32 = 3;
+    const FILE_OPEN: u32 = 1;
+    const FILE_CREATE: u32 = 2;
+    const FILE_NON_DIRECTORY_FILE: u32 = 0x0000_0040;
+    const FILE_SYNCHRONOUS_IO_NONALERT: u32 = 0x0000_0020;
+    const FILE_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const OBJ_CASE_INSENSITIVE: u32 = 0x0000_0040;
+    const FILE_ID_INFO_CLASS: i32 = 18;
+    const FILE_RENAME_INFO_CLASS: i32 = 3;
+    const FILE_DISPOSITION_INFO_CLASS: i32 = 4;
+
+    #[repr(C)]
+    struct UnicodeString {
+        length: u16,
+        maximum_length: u16,
+        buffer: *mut u16,
+    }
+
+    #[repr(C)]
+    struct ObjectAttributes {
+        length: u32,
+        root_directory: Handle,
+        object_name: *mut UnicodeString,
+        attributes: u32,
+        security_descriptor: *mut c_void,
+        security_quality_of_service: *mut c_void,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    union IoStatus {
+        status: i32,
+        pointer: *mut c_void,
+    }
+
+    #[repr(C)]
+    struct IoStatusBlock {
+        status: IoStatus,
+        information: usize,
+    }
+
+    #[repr(C)]
+    struct FileRenameInfo {
+        replace_if_exists: u8,
+        root_directory: Handle,
+        file_name_length: u32,
+        file_name: [u16; 1],
+    }
+
+    #[repr(C)]
+    struct FileDispositionInfo {
+        delete_file: u8,
+    }
+
+    #[repr(C)]
+    struct FileIdInfo {
+        volume_serial_number: u64,
+        file_id: [u8; 16],
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateFileW(
+            file_name: *const u16,
+            desired_access: u32,
+            share_mode: u32,
+            security_attributes: *const c_void,
+            creation_disposition: u32,
+            flags_and_attributes: u32,
+            template_file: Handle,
+        ) -> Handle;
+        fn GetFileInformationByHandleEx(
+            file: Handle,
+            information_class: i32,
+            information: *mut c_void,
+            size: u32,
+        ) -> i32;
+        fn SetFileInformationByHandle(
+            file: Handle,
+            information_class: i32,
+            information: *const c_void,
+            size: u32,
+        ) -> i32;
+    }
+
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtCreateFile(
+            file: *mut Handle,
+            desired_access: u32,
+            object_attributes: *const ObjectAttributes,
+            io_status_block: *mut IoStatusBlock,
+            allocation_size: *const i64,
+            file_attributes: u32,
+            share_access: u32,
+            create_disposition: u32,
+            create_options: u32,
+            ea_buffer: *const c_void,
+            ea_length: u32,
+        ) -> i32;
+        fn RtlNtStatusToDosError(status: i32) -> u32;
+    }
+
+    pub(super) fn open_root(path: &Path) -> io::Result<File> {
+        let mut wide = path.as_os_str().encode_wide().collect::<Vec<_>>();
+        wide.push(0);
+        let handle = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                FILE_READ_ATTRIBUTES | FILE_TRAVERSE | SYNCHRONIZE,
+                FILE_SHARE_READ_WRITE_DELETE,
+                ptr::null(),
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                ptr::null_mut(),
+            )
+        };
+        if handle == -1isize as Handle {
+            return Err(io::Error::last_os_error());
+        }
+        let directory = unsafe { File::from_raw_handle(handle) };
+        ensure_directory(&directory)?;
+        Ok(directory)
+    }
+
+    pub(super) fn open_directory_at(parent: &File, name: &OsStr) -> io::Result<File> {
+        let directory = open_relative(parent, name, true)?;
+        ensure_directory(&directory)?;
+        Ok(directory)
+    }
+
+    pub(super) fn create_temporary(parent: &File, name: &OsStr) -> io::Result<File> {
+        open_relative(parent, name, false)
+    }
+
+    fn open_relative(parent: &File, name: &OsStr, directory: bool) -> io::Result<File> {
+        let mut wide = name.encode_wide().collect::<Vec<_>>();
+        let name_bytes = wide
+            .len()
+            .checked_mul(size_of::<u16>())
+            .filter(|length| *length <= u16::MAX as usize)
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "path component too long")
+            })?;
+        if wide.is_empty() || wide.contains(&0) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "path component is empty or contains a null",
+            ));
+        }
+        let mut name = UnicodeString {
+            length: name_bytes as u16,
+            maximum_length: name_bytes as u16,
+            buffer: wide.as_mut_ptr(),
+        };
+        let attributes = ObjectAttributes {
+            length: size_of::<ObjectAttributes>() as u32,
+            root_directory: parent.as_raw_handle() as Handle,
+            object_name: &mut name,
+            attributes: OBJ_CASE_INSENSITIVE,
+            security_descriptor: ptr::null_mut(),
+            security_quality_of_service: ptr::null_mut(),
+        };
+        let mut status_block = IoStatusBlock {
+            status: IoStatus { status: 0 },
+            information: 0,
+        };
+        let mut handle = ptr::null_mut();
+        let (access, disposition, options, file_attributes) = if directory {
+            (
+                FILE_READ_ATTRIBUTES | FILE_TRAVERSE | SYNCHRONIZE,
+                FILE_OPEN,
+                FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+                0,
+            )
+        } else {
+            (
+                FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | DELETE | SYNCHRONIZE,
+                FILE_CREATE,
+                FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+                FILE_ATTRIBUTE_NORMAL,
+            )
+        };
+        let status = unsafe {
+            NtCreateFile(
+                &mut handle,
+                access,
+                &attributes,
+                &mut status_block,
+                ptr::null(),
+                file_attributes,
+                FILE_SHARE_READ_WRITE_DELETE,
+                disposition,
+                options,
+                ptr::null(),
+                0,
+            )
+        };
+        if status < 0 {
+            let error = unsafe { RtlNtStatusToDosError(status) };
+            return Err(io::Error::from_raw_os_error(error as i32));
+        }
+        Ok(unsafe { File::from_raw_handle(handle) })
+    }
+
+    fn ensure_directory(file: &File) -> io::Result<()> {
+        let metadata = file.metadata()?;
+        if !metadata.is_dir() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "note parent is not a normal directory",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn same_directory(left: &File, right: &File) -> io::Result<bool> {
+        fn identity(file: &File) -> io::Result<(u64, [u8; 16])> {
+            let mut info = FileIdInfo {
+                volume_serial_number: 0,
+                file_id: [0; 16],
+            };
+            let succeeded = unsafe {
+                GetFileInformationByHandleEx(
+                    file.as_raw_handle() as Handle,
+                    FILE_ID_INFO_CLASS,
+                    (&mut info as *mut FileIdInfo).cast(),
+                    size_of::<FileIdInfo>() as u32,
+                )
+            };
+            if succeeded == 0 {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok((info.volume_serial_number, info.file_id))
+            }
+        }
+
+        Ok(identity(left)? == identity(right)?)
+    }
+
+    pub(super) fn move_temporary_into_place(
+        parent: &File,
+        note: &str,
+        temporary_file: &File,
+    ) -> io::Result<()> {
+        let name = Path::new(note)
+            .file_name()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "note has no file name"))?;
+        let wide = name.encode_wide().collect::<Vec<_>>();
+        let name_bytes = wide
+            .len()
+            .checked_mul(size_of::<u16>())
+            .filter(|length| *length <= u32::MAX as usize)
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "path component too long")
+            })?;
+        let name_offset = offset_of!(FileRenameInfo, file_name);
+        let size = name_offset
+            .checked_add(name_bytes)
+            .filter(|size| *size <= u32::MAX as usize)
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "path component too long")
+            })?;
+        let words = size.div_ceil(size_of::<usize>());
+        let mut buffer = vec![0usize; words];
+        let info = buffer.as_mut_ptr().cast::<FileRenameInfo>();
+        unsafe {
+            ptr::addr_of_mut!((*info).replace_if_exists).write(0);
+            ptr::addr_of_mut!((*info).root_directory).write(parent.as_raw_handle() as Handle);
+            ptr::addr_of_mut!((*info).file_name_length).write(name_bytes as u32);
+            ptr::copy_nonoverlapping(
+                wide.as_ptr(),
+                buffer
+                    .as_mut_ptr()
+                    .cast::<u8>()
+                    .add(name_offset)
+                    .cast::<u16>(),
+                wide.len(),
+            );
+        }
+        let succeeded = unsafe {
+            SetFileInformationByHandle(
+                temporary_file.as_raw_handle() as Handle,
+                FILE_RENAME_INFO_CLASS,
+                info.cast(),
+                size as u32,
+            )
+        };
+        if succeeded == 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
+    }
+
+    pub(super) fn remove_temporary(file: &File) -> io::Result<()> {
+        let disposition = FileDispositionInfo { delete_file: 1 };
+        let succeeded = unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle() as Handle,
+                FILE_DISPOSITION_INFO_CLASS,
+                (&disposition as *const FileDispositionInfo).cast(),
+                size_of::<FileDispositionInfo>() as u32,
+            )
+        };
+        if succeeded == 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
+    }
 }
 
 fn heading_level(source: &str, block: &Block) -> Result<usize> {
@@ -4666,25 +5245,40 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn extract_create_only_link_rechecks_parent_after_directory_setup() {
+    fn extract_create_only_link_uses_validated_parent_handle_after_symlink_swap() {
         use std::os::unix::fs::symlink;
 
         let root = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
         let destination = "Nested/Entry.md";
         create_parent_directories(root.path(), destination).unwrap();
-        let temporary = root.path().join(".extract.tmp");
-        fs::write(&temporary, "entry\n").unwrap();
         let parent = root.path().join("Nested");
+        let parent_handle = open_note_parent(root.path(), destination).unwrap();
+        let temporary_name = std::ffi::OsStr::new(".extract.tmp");
+        let temporary = parent.join(temporary_name);
+        let mut temporary_file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+            .unwrap();
+        temporary_file.write_all(b"entry\n").unwrap();
+
         fs::rename(&parent, root.path().join("Retained")).unwrap();
         symlink(outside.path(), &parent).unwrap();
 
-        let error = link_note_if_absent(root.path(), destination, &temporary).unwrap_err();
+        let error = link_note_if_absent(
+            &parent_handle,
+            root.path(),
+            destination,
+            temporary_name,
+            &temporary_file,
+        )
+        .unwrap_err();
 
         assert_eq!(error.code(), "invalid_path");
         assert!(!outside.path().join("Entry.md").exists());
         assert!(!root.path().join("Retained/Entry.md").exists());
-        assert!(temporary.exists());
+        assert!(root.path().join("Retained/.extract.tmp").exists());
     }
 
     #[test]
