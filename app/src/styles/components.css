@@ -274,7 +274,7 @@
   /* Sidebar */
   .sidebar {
     @apply flex flex-col gap-3 min-h-0 min-w-0 overflow-hidden bg-bg-raised border-r border-line;
-    padding: calc(4 * var(--space)) calc(2 * var(--space)) calc(4 * var(--space)) calc(4 * var(--space));
+    padding: calc(3 * var(--space)) calc(2 * var(--space));
   }
   .sidebar[hidden] { display: none; }
   .sidebar-label {
@@ -283,7 +283,7 @@
   }
   .sidebar-head { @apply flex items-center; }
   .vault-switch {
-    @apply flex flex-1 min-w-0 items-center gap-2 px-2 -mx-2 bg-transparent font-semibold text-left border-0 rounded-md cursor-pointer;
+    @apply flex flex-1 min-w-0 items-center gap-2 px-2 bg-transparent font-semibold text-left border-0 rounded-md cursor-pointer;
     height: var(--row-height);
   }
   .vault-switch-name { @apply flex-1 truncate; }
@@ -294,7 +294,8 @@
   .search-box { @apply relative flex items-center; }
   .search-box .lucide { @apply absolute pointer-events-none text-fg-muted; left: calc(2.5 * var(--space)); }
   .search-field {
-    @apply w-full bg-bg text-fg text-base font-ui border border-line rounded-md;
+    @apply w-full text-fg text-base font-ui border border-line rounded-md;
+    background: var(--surface-overlay);
     box-sizing: border-box;
     height: var(--field-height);
     padding: 0 calc(2.5 * var(--space)) 0 calc(2.5 * var(--space) + var(--icon-size) + 2 * var(--space));
@@ -304,7 +305,7 @@
 
   .sidebar-views { @apply flex gap-1 pt-1; }
   .sidebar-view {
-    @apply flex items-center gap-1 px-2 -ml-2 bg-transparent border-0 rounded-md text-label font-semibold uppercase text-fg-muted cursor-pointer;
+    @apply flex items-center gap-1 px-2 bg-transparent border-0 rounded-md text-label font-semibold uppercase text-fg-muted cursor-pointer;
     letter-spacing: var(--label-tracking);
     height: calc(6 * var(--space));
   }
@@ -333,9 +334,8 @@
   }
   .tree-row .lucide { @apply text-fg-muted; }
   .tree-name { @apply flex-1 min-w-0 truncate; }
-  .tree-row[data-kind="folder"] { @apply text-fg-muted; }
   .tree-row[data-kind="attachment"] { @apply text-fg-muted; }
-  .tree-row[aria-current="page"] { @apply bg-selection text-fg; }
+  .tree-row[aria-current="page"] { @apply bg-selection text-fg font-semibold; }
   .tree-row[aria-current="page"] .lucide { @apply text-accent; }
   .tree:focus-visible { outline: none; }
   .tree:focus-visible .tree-row[aria-selected="true"] { outline: var(--focus-ring); outline-offset: -2px; }
