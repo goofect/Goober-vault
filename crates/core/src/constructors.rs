@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
@@ -13,6 +14,7 @@ pub struct ConstructorDefinition {
     pub schema_id: String,
     pub path: String,
     pub properties: BTreeMap<String, Value>,
+    pub defaults: BTreeMap<String, Value>,
     pub body: String,
 }
 
@@ -31,6 +33,17 @@ impl ConstructorDefinition {
                 .collect(),
             Some(_) => return None,
         };
+        let defaults = schema
+            .get("properties")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flat_map(|properties| properties.iter())
+            .filter_map(|(name, property)| {
+                property
+                    .get("default")
+                    .map(|value| (name.clone(), value.clone()))
+            })
+            .collect();
         let body = match recipe.get("body") {
             None => String::new(),
             Some(Value::String(body)) => body.clone(),
@@ -45,9 +58,132 @@ impl ConstructorDefinition {
                 .to_string(),
             path: path.to_string(),
             properties,
+            defaults,
             body,
         })
     }
+
+    pub(crate) fn render_note(&self, title: &str) -> Result<(String, String)> {
+        let title = title.trim();
+        if title.is_empty() || title.contains(['\r', '\n']) {
+            return Err(Error::InvalidPath(title.to_string()));
+        }
+        let slug = slug(title);
+        if slug.is_empty() {
+            return Err(Error::InvalidPath(title.to_string()));
+        }
+
+        let mut values = self.defaults.clone();
+        values.extend(self.properties.clone());
+        let values = values
+            .iter()
+            .map(|(name, value)| (name.clone(), expand_value(value, title, &slug, &values)))
+            .collect::<BTreeMap<_, _>>();
+        let mut path = interpolate(&self.path, title, &slug, &values);
+        if std::path::Path::new(&path).extension().is_none() {
+            path.push_str(".md");
+        } else if !std::path::Path::new(&path)
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+        {
+            return Err(Error::InvalidPath(path));
+        }
+
+        let body = interpolate(&self.body, title, &slug, &values);
+        let properties = values
+            .iter()
+            .map(|(name, value)| {
+                format!(
+                    "{}: {}",
+                    serde_json::to_string(name).expect("string keys serialize"),
+                    value
+                )
+            })
+            .collect::<Vec<_>>();
+        let text = if properties.is_empty() {
+            body
+        } else {
+            format!("---\n{}\n---\n{body}", properties.join("\n"))
+        };
+        Ok((path, text))
+    }
+}
+
+fn slug(title: &str) -> String {
+    let mut slug = String::new();
+    let mut separator = false;
+    for character in title.chars() {
+        if character.is_alphanumeric() {
+            if separator && !slug.is_empty() {
+                slug.push('-');
+            }
+            slug.extend(character.to_lowercase());
+            separator = false;
+        } else {
+            separator = true;
+        }
+    }
+    slug
+}
+
+fn expand_value(
+    value: &Value,
+    title: &str,
+    slug: &str,
+    properties: &BTreeMap<String, Value>,
+) -> Value {
+    match value {
+        Value::String(template) => Value::String(interpolate(template, title, slug, properties)),
+        Value::Array(values) => Value::Array(
+            values
+                .iter()
+                .map(|value| expand_value(value, title, slug, properties))
+                .collect(),
+        ),
+        Value::Object(values) => Value::Object(
+            values
+                .iter()
+                .map(|(key, value)| (key.clone(), expand_value(value, title, slug, properties)))
+                .collect(),
+        ),
+        value => value.clone(),
+    }
+}
+
+fn interpolate(
+    template: &str,
+    title: &str,
+    slug: &str,
+    properties: &BTreeMap<String, Value>,
+) -> String {
+    let mut output = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(start) = rest.find("{{") {
+        output.push_str(&rest[..start]);
+        let Some(end) = rest[start + 2..].find("}}") else {
+            output.push_str(&rest[start..]);
+            return output;
+        };
+        let end = start + 2 + end;
+        let key = &rest[start + 2..end];
+        let value = match key {
+            "title" => Some(title.to_string()),
+            "slug" => Some(slug.to_string()),
+            property => properties.get(property).map(|value| match value {
+                Value::String(value) => value.clone(),
+                value => value.to_string(),
+            }),
+        };
+        if let Some(value) = value {
+            output.push_str(&value);
+        } else {
+            output.push_str(&rest[start..end + 2]);
+        }
+        rest = &rest[end + 2..];
+    }
+    output.push_str(rest);
+    output
 }
 
 /// Ordered options and the sole schema that a predicate hint may preselect.
@@ -110,6 +246,7 @@ mod tests {
             schema_id: schema_id.into(),
             path: format!("{schema_id}/{{{{slug}}}}.md"),
             properties: Default::default(),
+            defaults: Default::default(),
             body: "# {{title}}".into(),
         }
     }

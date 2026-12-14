@@ -3,6 +3,7 @@ export interface LinkSpan {
   target: string;
   from: number;
   to: number;
+  targetFrom: number;
 }
 
 const WIKILINK = /!?\[\[([^\[\]|]+)(?:\|[^\[\]]*)?\]\]/g;
@@ -14,7 +15,17 @@ export function linkSpanAt(line: string, offset: number): LinkSpan | null {
     for (const match of line.matchAll(re)) {
       const from = match.index;
       const to = from + match[0].length;
-      if (offset >= from && offset <= to) return { target: match[1]!.trim(), from, to };
+      if (offset >= from && offset <= to) {
+        const targetSearchFrom = re === WIKILINK
+          ? match[0].indexOf("[[") + 2
+          : match[0].indexOf("](") + 2;
+        return {
+          target: match[1]!.trim(),
+          from,
+          to,
+          targetFrom: from + match[0].indexOf(match[1]!, targetSearchFrom),
+        };
+      }
     }
   }
   return null;

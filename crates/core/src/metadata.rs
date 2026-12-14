@@ -1196,6 +1196,18 @@ impl SchemaRegistry {
         constructor_selection(constructors, schema_hints)
     }
 
+    pub(crate) fn constructor_definition(&self, schema_id: &str) -> Option<&ConstructorDefinition> {
+        let mut documents = self
+            .documents
+            .iter()
+            .filter(|document| document.id == schema_id);
+        let document = documents.next()?;
+        if documents.next().is_some() {
+            return None;
+        }
+        document.constructor.as_ref()
+    }
+
     pub fn from_json_documents(documents: impl IntoIterator<Item = (String, Value)>) -> Self {
         let mut registry = Self::default();
         let mut hasher = blake3::Hasher::new();

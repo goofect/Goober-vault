@@ -3036,7 +3036,7 @@ fn remove_note_temporary(_parent: &File, _name: &std::ffi::OsStr, file: &File) -
     note_directory_windows::remove_temporary(file)
 }
 
-fn create_note_if_absent(root: &Path, note: &str, text: &str) -> Result<bool> {
+pub(crate) fn create_note_if_absent(root: &Path, note: &str, text: &str) -> Result<bool> {
     let mut created_dirs = create_parent_directories(root, note)?;
     let path = root.join(note);
     let parent_path = path

@@ -29,7 +29,7 @@ vi.mock("../rules", () => ({
 }));
 
 import type { EditorBackend } from "./contract";
-import { Editor } from "./Editor";
+import { Editor, type EditorProps } from "./Editor";
 
 let dispose: (() => void) | undefined;
 afterEach(() => {
@@ -40,7 +40,12 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-async function open(path: string, text: string, indexVersion: () => number = () => 1) {
+async function open(
+  path: string,
+  text: string,
+  indexVersion: () => number = () => 1,
+  actions: Pick<EditorProps, "onFollowLink" | "onInstantiate"> = {},
+) {
   const saved: SourceEdit[][][] = [];
   const revision = { size: text.length, mtime_ms: 1, hash: "h0" };
   const backend: EditorBackend = {
@@ -53,7 +58,7 @@ async function open(path: string, text: string, indexVersion: () => number = () 
   const root = document.createElement("div");
   document.body.append(root);
   dispose = render(() => (
-    <Editor path={path} backend={backend} vaultKey={path} scope="/vault" indexVersion={indexVersion()} />
+    <Editor path={path} backend={backend} vaultKey={path} scope="/vault" indexVersion={indexVersion()} {...actions} />
   ), root);
   const view = EditorView.findFromDOM(root.querySelector<HTMLElement>(".cm-content")!)!;
   await vi.waitFor(() => expect(view.state.doc.length).toBeGreaterThan(0));
@@ -72,6 +77,45 @@ describe("Editor line endings", () => {
     view.dispatch(view.state.replaceSelection("x\r\ny\r\n"));
     expect(view.state.doc.toString()).toBe("x\ny\na\nb");
     expect(view.state.doc.length).toBe(7);
+  });
+});
+
+describe("Editor constructor triggers", () => {
+  it("follows a pointer-activated preview link once with the UTF-16 target position", async () => {
+    const onFollowLink = vi.fn();
+    const { view } = await open("Alpha.md", "See [[Missing|the link]].", () => 1, { onFollowLink });
+    view.focus();
+    const link = await vi.waitFor(() => {
+      const element = document.querySelector<HTMLElement>(".cm-lp-link");
+      expect(element).not.toBeNull();
+      return element!;
+    });
+    Object.defineProperty(view, "posAtCoords", { configurable: true, value: () => 6 });
+
+    link.dispatchEvent(new MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true }));
+    link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+
+    expect(onFollowLink).toHaveBeenCalledOnce();
+    expect(onFollowLink).toHaveBeenCalledWith("Missing", 6);
+  });
+
+  it("opens /instantiate for the named schema and removes the command only after creation", async () => {
+    let created: (() => void) | undefined;
+    const onInstantiate = vi.fn((_schemaId: string, markCreated: () => void) => { created = markCreated; });
+    const { view } = await open("Alpha.md", "/instantiate Alpha", () => 1, { onInstantiate });
+    view.focus();
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
+    view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+    }));
+
+    expect(onInstantiate).toHaveBeenCalledOnce();
+    expect(onInstantiate).toHaveBeenCalledWith("Alpha", expect.any(Function));
+    expect(view.state.doc.toString()).toBe("/instantiate Alpha");
+    created?.();
+    expect(view.state.doc.toString()).toBe("");
   });
 });
 

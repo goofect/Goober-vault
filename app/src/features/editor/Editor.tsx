@@ -31,7 +31,8 @@ export interface EditorProps {
   line?: number | null;
   /** The open note was renamed or moved on disk; the editor followed it. */
   onPathChange?: (path: string) => void;
-  onFollowLink?: (target: string) => void;
+  onFollowLink?: (target: string, position?: number) => void;
+  onInstantiate?: (schemaId: string, created: () => void) => void;
   onTag?: (tag: string) => void;
   /** Content for `![[note]]` embeds. */
   embed?: (target: string, currentPath: string) => Promise<EmbedContent | null>;
@@ -110,7 +111,8 @@ export function Editor(props: EditorProps) {
     redo: () => session()?.redo() ?? false,
     onSave: () => void session()?.save(),
     onBlur: () => void session()?.save(),
-    onFollowLink: (target) => props.onFollowLink?.(target),
+    onFollowLink: (target, position) => props.onFollowLink?.(target, position),
+    onInstantiate: (schemaId, created) => props.onInstantiate?.(schemaId, created),
     onTag: (tag) => props.onTag?.(tag),
     embed: (target) => props.embed?.(target, session()?.path() ?? props.path) ?? Promise.resolve(null),
     ancestorPaths: () => new Set([session()?.path() ?? props.path]),

@@ -392,7 +392,7 @@ export function notePathChanged(path: string) {
 }
 
 /** Follows a [[wikilink]] or relative Markdown link from the open note. */
-export async function followLink(target: string) {
+export async function followLink(target: string, onMissing?: () => Promise<void> | void) {
   if (/^[a-z][a-z0-9+.-]*:/i.test(target)) {
     setState("notice", `Links outside the folder don't open yet: ${target}`);
     return;
@@ -405,7 +405,15 @@ export async function followLink(target: string) {
     return;
   }
   if (!resolved) {
-    setState("notice", `No note called “${target}” in this folder.`);
+    if (onMissing) {
+      try {
+        await onMissing();
+      } catch (error) {
+        showError(error);
+      }
+    } else {
+      setState("notice", `No note called “${target}” in this folder.`);
+    }
   } else {
     await openNote(resolved.path, resolved.line);
     if (resolved.fragment_missing) setState("notice", `The link target “${target}” exists, but its heading or block was not found.`);
