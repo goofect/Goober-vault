@@ -180,6 +180,7 @@ Stage 0 baseline
   → Stage 4 editor sessions   (starts with a spike; stop after the spike)
   → W1 workspace → W5 CLI → W4 extensions → W3 styling → W2b themes/shell
   → W6 canvas/graph → W7 collaboration
+  (W2c free-form CSS and W1b layout maker: after W2a, W1 and W5)
 ```
 
 W1's layout reader, fallback layout, pane host, docks, command registry and
@@ -476,6 +477,32 @@ file. Visual rules and extensions cannot set it, and the token has no CSS
 effect. *Done when:* a test per value on each platform you can run, plus the
 unavailable, unknown, and reduced-transparency cases, passes. A platform you
 did not run stays `not run` (D107).
+
+### W2c. Free-form CSS and the style maker (roadmap W2, D156)
+
+Read `docs/free-form-css.md` in full before the first slice. Ship no CSS, no preset, and no starter file.
+
+**W2c.1 Hooks and protected rules.** *Read:* sections 13 and 18. *Build:* the hook attributes on the right elements (`data-style` comes from W3.1) and the protected rules in layers before `user-override`. *Done when:* a test per hook, and a test that an `!important` rule in a later layer loses to each protected rule.
+
+**W2c.2 Stylesheet reader.** *Read:* sections 12, 14, 15, 20. *Build:* a core function that parses the file with a maintained Rust CSS parser (record the choice in `docs/development.md`), applies the allow rules and the limit, and returns serialized text plus diagnostics. *Done when:* a test per blocked at-rule and address form, the escaped and `var()` forms included, and a rule that does not parse drops alone.
+
+**W2c.3 Switch, loading, and reload.** *Read:* sections 10 to 12. *Build:* `free-form-css.json` outside the vault, the wrapped constructed stylesheet, live reload, the `font-src` policy, the palette commands, and the diagnostics. *Done when:* a missing or off switch applies nothing, and a failed reload keeps the previous stylesheet.
+
+**W2c.4 Height check and recovery.** *Read:* sections 16 and 17. *Build:* the probe on each load, `--safe`, and the boot guard. *Done when:* the tests for them in section 23 pass. A platform you did not run stays `not run` (D107).
+
+**W2c.5 CLI.** *Read:* section 19. *Build:* `notes css status`, `enable`, `disable`, `check`. *Done when:* each has an exit code test and stable `--json` output.
+
+**W2c.6 Style maker, tokens and marked blocks.** *Read:* sections 3, 5, 6. *Build:* the block reader and writer in the core, then the sheet with its target picker and controls. *Done when:* the block and text-preservation tests in section 9 pass.
+
+**W2c.7 Style maker, leaving and undo.** *Read:* sections 7 and 8. *Build:* Show CSS, Edit as CSS, Hand to the style maker, undo and redo, the concurrent-edit check, and the commands. *Done when:* the rest of the style maker tests in section 9 pass.
+
+### W1b. Layout maker (roadmap W1, D156)
+
+Read `docs/free-form-css.md` sections 3, 4, 8, and 9.
+
+**W1b.1 Layout edits.** *Build:* a pure core function per edit in section 4's closed list, using the layout reader to check the result and writing the explicit panel ID before a move (D124). *Done when:* the layout edit tests in section 9 pass.
+
+**W1b.2 Layout maker sheet.** *Build:* the outline, the commands, dragging, save current sizes, undo and redo, and the concurrent-edit check. *Done when:* every action is a registered command and runs from the keyboard.
 
 ### Workstreams W1 to W7 (roadmap section 8)
 
