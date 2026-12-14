@@ -46,6 +46,7 @@ describe("live mirror binding", () => {
       html: "",
       line: 2,
       blockId: "block-1",
+      ordinal: 3,
       anchor: "stable",
       headingPath: null,
     };
@@ -70,6 +71,7 @@ describe("live mirror binding", () => {
 
     const heading = resolveMirrorRange({
       ...content,
+      ordinal: 1,
       anchor: null,
       headingPath: "Alpha#Entry",
     }, {
@@ -89,6 +91,64 @@ describe("live mirror binding", () => {
       }],
     }, "text");
     expect(heading).toEqual({ from: 9, to: 40 });
+  });
+
+  it("uses a canonical heading identity before its stale heading path", () => {
+    const range = resolveMirrorRange({
+      path: "Target.md",
+      html: "",
+      line: 2,
+      blockId: "heading-canonical",
+      ordinal: 4,
+      anchor: null,
+      headingPath: "Heading",
+    }, {
+      revision: 7,
+      view_blocks: [], blocks: [{
+        ordinal: 4,
+        kind: "heading",
+        parent: null,
+        from: 12,
+        to: 21,
+        anchor: null,
+        heading_path: "Renamed",
+        heading_level: 2,
+        section_to: 48,
+        task_status: null,
+      }],
+    }, "text");
+
+    expect(range).toEqual({ from: 12, to: 48 });
+  });
+
+  it("falls back to an authored anchor when a restored draft has no live ordinal", () => {
+    const content: EmbedContent = {
+      path: "Target.md",
+      html: "",
+      line: 2,
+      blockId: "block-canonical",
+      ordinal: null,
+      anchor: "authored-anchor",
+      headingPath: null,
+    };
+    const parse: LiveParse = {
+      revision: 8,
+      view_blocks: [], blocks: [{
+        ordinal: 5,
+        kind: "paragraph",
+        parent: null,
+        from: 8,
+        to: 44,
+        anchor: "authored-anchor",
+        heading_path: null,
+        heading_level: null,
+        section_to: null,
+        task_status: null,
+      }],
+    };
+
+    expect(resolveMirrorRange(content, parse, "before\n\nRestored draft text ^authored-anchor\n"))
+      .toEqual({ from: 8, to: 44 });
   });
 
   it("does not bind when an anchor or heading path matches more than one block", () => {
