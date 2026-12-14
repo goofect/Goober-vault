@@ -24,6 +24,21 @@ mod property_links {
         .await??)
     }
 }
+mod view_commands {
+    use tauri::State;
+    use tauri::async_runtime::spawn_blocking;
+
+    use crate::{AppState, HostResult};
+
+    #[tauri::command]
+    pub async fn layout_panel_view_save(
+        request: notes_core::views::LayoutPanelViewSaveRequest,
+        state: State<'_, AppState>,
+    ) -> HostResult<notes_core::views::SavedViewDocument> {
+        let session = state.session()?;
+        Ok(spawn_blocking(move || session.save_layout_panel_view(request)).await??)
+    }
+}
 mod workspace_state;
 
 use std::collections::HashMap;
@@ -93,6 +108,15 @@ pub struct HostError {
 
 impl From<notes_core::Error> for HostError {
     fn from(e: notes_core::Error) -> Self {
+        HostError {
+            code: e.code(),
+            message: e.to_string(),
+        }
+    }
+}
+
+impl From<notes_core::view_block::ViewBlockError> for HostError {
+    fn from(e: notes_core::view_block::ViewBlockError) -> Self {
         HostError {
             code: e.code(),
             message: e.to_string(),
@@ -928,23 +952,6 @@ async fn saved_view_read(
 ) -> HostResult<notes_core::views::SavedViewDocument> {
     let session = state.session()?;
     Ok(spawn_blocking(move || session.read_saved_view(&id)).await??)
-}
-
-#[tauri::command]
-async fn saved_view_validate(
-    view: notes_core::views::SavedViewSpec,
-    state: State<'_, AppState>,
-) -> HostResult<notes_core::views::SavedViewValidation> {
-    Ok(state.session()?.validate_saved_view(&view))
-}
-
-#[tauri::command]
-async fn saved_view_save(
-    request: notes_core::views::SavedViewSaveRequest,
-    state: State<'_, AppState>,
-) -> HostResult<notes_core::views::SavedViewDocument> {
-    let session = state.session()?;
-    Ok(spawn_blocking(move || session.save_saved_view(request)).await??)
 }
 
 #[tauri::command]
@@ -2098,10 +2105,9 @@ pub fn run(started: Instant) {
             layout_save_text,
             saved_views_list,
             saved_view_read,
-            saved_view_validate,
-            saved_view_save,
             saved_view_run,
             layout_panel_view_run,
+            view_commands::layout_panel_view_save,
             saved_view_write_back,
             property_app,
             property_app_set,
@@ -2203,6 +2209,81 @@ mod layout_generation_tests {
         assert!(require_current_generation(7, 7).is_ok());
         let error = require_current_generation(8, 7).unwrap_err();
         assert_eq!(error.code, "vault_changed");
+    }
+}
+
+#[cfg(test)]
+mod command_registry_tests {
+    use super::HostError;
+    use notes_core::VaultSession;
+    use serde_json::json;
+
+    /// Command names as Tauri exposes them: the last segment of each registered path.
+    fn registered() -> Vec<&'static str> {
+        include_str!("lib.rs")
+            .split_once(".invoke_handler(tauri::generate_handler![")
+            .and_then(|(_, rest)| rest.split_once("])"))
+            .map(|(handlers, _)| handlers)
+            .expect("the Tauri command registry is present")
+            .split(',')
+            .filter_map(|path| path.trim().rsplit("::").next())
+            .collect()
+    }
+
+    #[test]
+    fn saved_view_spec_write_commands_are_not_registered() {
+        let names = registered();
+        assert!(!names.contains(&"saved_view_validate"));
+        assert!(!names.contains(&"saved_view_save"));
+    }
+
+    #[test]
+    fn view_commands_the_renderer_calls_are_registered() {
+        let names = registered();
+        for name in [
+            "view_block_run",
+            "view_block_save",
+            "layout_panel_view_save",
+        ] {
+            assert!(names.contains(&name), "{name} is not registered");
+        }
+    }
+
+    #[test]
+    fn a_stale_view_block_request_reaches_the_renderer_as_a_revision_conflict() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("item.md"), "```view\nitem-view\n```\n").unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let session = VaultSession::open(dir.path(), data.path(), |_| {}).unwrap();
+        let parse = session
+            .live_open("item-session", "item.md", None, 1)
+            .unwrap();
+        // The arguments as `host.viewBlockRun` and `host.viewBlockSave` send them.
+        let target = json!({
+            "kind": "live",
+            "note_id": "item-session",
+            "rev": parse.revision + 1,
+            "block_ordinal": 0
+        });
+        let run = serde_json::from_value(json!({
+            "path": "item.md", "target": target, "sort": null,
+            "cursor": null, "page_size": 50, "today": "2026-12-13"
+        }))
+        .unwrap();
+        let save = serde_json::from_value(json!({
+            "path": "item.md", "target": target, "sort": null, "today": "2026-12-13"
+        }))
+        .unwrap();
+
+        for error in [
+            HostError::from(session.run_view_block(&run).unwrap_err()),
+            HostError::from(session.save_view_block(&save).unwrap_err()),
+        ] {
+            assert_eq!(
+                serde_json::to_value(error).unwrap()["code"],
+                "revision_conflict"
+            );
+        }
     }
 }
 

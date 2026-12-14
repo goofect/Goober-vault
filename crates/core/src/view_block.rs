@@ -195,17 +195,35 @@ pub fn generated_view_ids(caption: Option<&str>) -> impl Iterator<Item = String>
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ViewBlockTarget {
-    /// In an open editor session: the `ordinal`-th view fence (from 0) that starts at or
-    /// after editor position `from` of the live document. A mirror passes its slice start.
+    /// In an open editor session: a view fence in the named live revision, by the ordinal
+    /// assigned to it by the core parse of the whole note.
     Live {
-        key: String,
-        from: u32,
-        ordinal: u32,
+        note_id: String,
+        rev: u32,
+        block_ordinal: u32,
     },
-    /// In the saved file: the view fence that opens on `line` (1-based), as the rendered
-    /// HTML's `data-sourcepos` gives it. Static mirrors and hover previews use this.
-    Saved { line: u32 },
 }
+
+#[derive(Debug, thiserror::Error)]
+pub enum ViewBlockError {
+    #[error("view block revision conflict (requested {requested}, current {current})")]
+    RevisionConflict { requested: u32, current: u32 },
+    #[error(transparent)]
+    Core(#[from] crate::Error),
+}
+
+impl ViewBlockError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::RevisionConflict { .. } => "revision_conflict",
+            Self::Core(error) => error.code(),
+        }
+    }
+}
+
+pub type ViewBlockRunOutcome = std::result::Result<ViewBlockResult, ViewBlockError>;
+pub type ViewBlockSaveOutcome =
+    std::result::Result<crate::views::SavedViewDocument, ViewBlockError>;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct ViewBlockRequest {
@@ -268,6 +286,40 @@ mod tests {
 
     fn refusal(body: &str) -> String {
         parse_view_block(body).unwrap_err().message
+    }
+
+    #[test]
+    fn live_view_block_requests_carry_the_core_note_revision_and_ordinal() {
+        let input = serde_json::json!({
+            "path": "item.md",
+            "target": { "kind": "live", "note_id": "item-session", "rev": 7, "block_ordinal": 1 },
+            "sort": null,
+            "cursor": null,
+            "page_size": 50,
+            "today": "2026-12-13"
+        });
+        let request: ViewBlockRequest = serde_json::from_value(input.clone()).unwrap();
+        assert!(matches!(
+            request.target,
+            ViewBlockTarget::Live {
+                note_id,
+                rev: 7,
+                block_ordinal: 1
+            } if note_id == "item-session"
+        ));
+        assert!(input.get("formula").is_none());
+    }
+
+    #[test]
+    fn saved_line_view_block_targets_are_rejected() {
+        let target = serde_json::from_value::<ViewBlockTarget>(serde_json::json!({
+            "kind": "saved",
+            "line": 3
+        }));
+        assert!(
+            target.is_err(),
+            "a renderer must not address a view block by line"
+        );
     }
 
     #[test]

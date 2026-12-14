@@ -1,19 +1,35 @@
-// Loaders for fenced `view` blocks (6.3, D99). A live block names its fence by position in
-// an open session's live document; a static block (a static mirror, a hover preview) names
-// it by the source line the rendered HTML gives. The core reads the body in both cases.
+// Loaders for fenced `view` blocks (6.3, D99). Both paths name fences by the core parse
+// revision and ordinal; static blocks first resolve the rendered source line in that parse.
 
 import { host } from "../../host";
-import type { LiveParse } from "../../host/types";
+import type { LiveParse, Revision } from "../../host/types";
 import type { ViewBlockProps } from "../views/ViewBlock";
 import type { LiveSync } from "./liveSync";
 
 /** Rows per page of a live view block. */
 export const VIEW_BLOCK_PAGE_SIZE = 50;
+let staticViewBlockSerial = 0;
 
 export function liveViewBlockOrdinal(parse: LiveParse | null, from: number, position: number): number | null {
   if (!parse || position < from) return null;
-  const ordinal = parse.view_blocks.filter((blockFrom) => blockFrom >= from).indexOf(position);
+  const ordinal = parse.view_blocks.indexOf(position);
   return ordinal < 0 ? null : ordinal;
+}
+
+function sameRevision(left: Revision, right: Revision): boolean {
+  return left.size === right.size && left.mtime_ms === right.mtime_ms && left.hash === right.hash;
+}
+
+function lineStart(source: string, line: number): number | null {
+  if (!Number.isInteger(line) || line < 1) return null;
+  const editorSource = source.replace(/^\uFEFF/u, "").replace(/\r\n?/g, "\n");
+  let from = 0;
+  for (let current = 1; current < line; current++) {
+    const newline = editorSource.indexOf("\n", from);
+    if (newline < 0) return null;
+    from = newline + 1;
+  }
+  return from;
 }
 
 /** The view renderers load only when a note first shows a view block, so the editor chunk
@@ -53,10 +69,12 @@ export interface LiveViewBlock {
  *  because the core reads the block from the live document. */
 export function mountLiveViewBlock(container: HTMLElement, block: LiveViewBlock): () => void {
   const target = () => {
+    const parse = block.live.parse();
+    if (!parse) throw new Error("This view block is not present in the current core parse.");
     const from = block.from();
-    const ordinal = liveViewBlockOrdinal(block.live.parse(), from, block.position());
+    const ordinal = liveViewBlockOrdinal(parse, from, block.position());
     if (ordinal === null) throw new Error("This view block is not present in the current core parse.");
-    return { kind: "live" as const, key: block.live.key, from, ordinal };
+    return { kind: "live" as const, note_id: block.live.key, rev: parse.revision, block_ordinal: ordinal };
   };
   return mountViewBlock(container, {
     body: block.body,
@@ -76,11 +94,30 @@ export function mountLiveViewBlock(container: HTMLElement, block: LiveViewBlock)
 
 /** A read-only block from the saved file, at most `rowLimit` rows. */
 export function mountStaticViewBlock(path: string, line: number, body: string, container: HTMLElement, rowLimit: number): () => void {
-  return mountViewBlock(container, {
+  const key = `static-view-block-${path}\u0000${++staticViewBlockSerial}`;
+  let target: Promise<{ kind: "live"; note_id: string; rev: number; block_ordinal: number }> | undefined;
+  const blockTarget = () => target ??= (async () => {
+    const before = await host.noteRead(path);
+    if (before.lossy) throw new Error("This note is not valid UTF-8.");
+    const parse = await host.liveOpen(key, path, 0);
+    const after = await host.noteRead(path);
+    if (!sameRevision(before.revision, after.revision)) {
+      throw new Error("This view block changed while it was loading.");
+    }
+    const position = lineStart(before.text, line);
+    const ordinal = position === null ? -1 : parse.view_blocks.indexOf(position);
+    if (ordinal < 0) throw new Error("This view block is not present in the current core parse.");
+    return { kind: "live" as const, note_id: key, rev: parse.revision, block_ordinal: ordinal };
+  })();
+  const dispose = mountViewBlock(container, {
     body,
     path,
     mode: "static",
     rowLimit,
-    load: (cursor) => host.viewBlockRun({ path, target: { kind: "saved", line }, sort: null, cursor, page_size: rowLimit }),
+    load: async (cursor) => host.viewBlockRun({ path, target: await blockTarget(), sort: null, cursor, page_size: rowLimit }),
   });
+  return () => {
+    dispose();
+    if (target) void target.then(() => host.liveClose(key), () => host.liveClose(key)).catch(() => {});
+  };
 }

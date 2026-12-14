@@ -187,6 +187,19 @@ pub struct LayoutPanelViewRequest {
     pub overrides: Option<SavedViewOverrides>,
 }
 
+/// Saves a declared layout panel as a saved view. The source stays in the layout file,
+/// so the renderer sends only stable panel IDs and view presentation fields.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutPanelViewSaveRequest {
+    pub layout_id: String,
+    pub panel_id: String,
+    pub id: String,
+    pub name: String,
+    pub fields: Vec<SavedViewField>,
+    pub sort: Vec<SavedViewSort>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct SavedViewGroup {
     #[ts(type = "unknown | null")]

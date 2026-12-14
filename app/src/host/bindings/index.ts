@@ -60,6 +60,7 @@ export type * from "./LayoutNode";
 export type * from "./LayoutPanelEntry";
 export type * from "./LayoutPanelTarget";
 export type * from "./LayoutPanelViewRequest";
+export type * from "./LayoutPanelViewSaveRequest";
 export type * from "./LayoutRegistry";
 export type * from "./LayoutSaveRequest";
 export type * from "./LayoutSaveTextRequest";

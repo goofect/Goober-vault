@@ -5,12 +5,12 @@ import { codeFolding, ensureSyntaxTree, foldCode, foldedRanges, forceParsing, sy
 import { ChangeSet, Compartment, EditorSelection, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, type ViewUpdate } from "@codemirror/view";
 import { describe, expect, it, vi } from "vitest";
-import { blockDecorations, blockPreview } from "./blocks";
+import { blockDecorations, blockPreview, coreViewBlocksChanged } from "./blocks";
 import { readOnly } from "./extensions";
 import { obsidianMarkdown } from "./markdownSyntax";
 import { composing, composingField, focusEffect, livePreview, livePreviewPlugin, previewHooks, readOnlyReconfigured, type PreviewHooks } from "./livePreview";
 
-function makeView(doc: string, hooks: PreviewHooks = {}, extra: Extension[] = []) {
+function makeView(doc: string, hooks: PreviewHooks = {}, extra: Extension[] = [], coreViewBlocks?: readonly number[]) {
   const parent = document.createElement("div");
   document.body.append(parent);
   const view = new EditorView({
@@ -20,6 +20,8 @@ function makeView(doc: string, hooks: PreviewHooks = {}, extra: Extension[] = []
       extensions: [markdown({ base: markdownLanguage, extensions: obsidianMarkdown }), previewHooks.of(hooks), codeFolding(), ...extra, livePreview(), blockPreview()],
     }),
   });
+  ensureSyntaxTree(view.state, doc.length, 5000);
+  view.dispatch({ effects: coreViewBlocksChanged.of({ from: 0, positions: coreViewBlocks ?? [] }) });
   return { view, parent };
 }
 
@@ -45,6 +47,14 @@ function inlineDecorations(view: EditorView) {
   return decorations;
 }
 
+function blockWidgetAt(view: EditorView, from: number): unknown {
+  let widget: unknown;
+  blockDecorations(view.state).between(from, view.state.doc.length, (rangeFrom, _to, decoration) => {
+    if (rangeFrom === from && decoration.spec.widget) widget = decoration.spec.widget;
+  });
+  return widget;
+}
+
 function expectNoInlineDecorationsReused(
   before: ReturnType<typeof inlineDecorations>,
   after: ReturnType<typeof inlineDecorations>,
@@ -62,6 +72,39 @@ function expectInlineDecorationsRebuilt(
 }
 
 describe("live preview views", () => {
+  it("preserves distant view widgets when prose changes", () => {
+    const source = [
+      "Before",
+      "",
+      "```view",
+      "item-view",
+      "```",
+      "",
+      "middle prose",
+      "",
+      "```view",
+      "other-view",
+      "```",
+    ].join("\n");
+    const positions = [...source.matchAll(/^```view/gmu)].map((match) => match.index!);
+    const { view, parent } = makeView(source, {}, [], positions);
+    try {
+      const before = positions.map((position) => blockWidgetAt(view, position));
+      expect(before.every(Boolean)).toBe(true);
+
+      const proseFrom = source.indexOf("middle prose");
+      view.dispatch({ changes: { from: proseFrom, to: proseFrom + "middle prose".length, insert: "changed prose" } });
+
+      const updated = view.state.doc.toString();
+      const updatedPositions = [...updated.matchAll(/^```view/gmu)].map((match) => match.index!);
+      expect(updatedPositions).toHaveLength(before.length);
+      expect(updatedPositions.map((position) => blockWidgetAt(view, position))).toEqual(before);
+    } finally {
+      view.destroy();
+      parent.remove();
+    }
+  });
+
   it("rebuilds state-backed decorations when parsing advances without edits", () => {
     const source = [...Array.from({ length: 600 }, (_, index) => `entry ${index.toString().padStart(4, "0")}`), "", "---"].join("\n");
     const parent = document.createElement("div");
@@ -168,32 +211,43 @@ describe("live preview views", () => {
     }
   });
 
-  it("keeps distant decorations after a nearby edit and records build cost", () => {
+  it("hides a view block until the edited revision is reparsed and records build cost", () => {
     const source = [
       "**entry**",
       ...Array.from({ length: 80 }, (_, index) => `line ${index}`),
       "",
       "```view",
-      "item",
+      "item-view",
       "```",
     ].join("\n");
     const theme = new Compartment();
-    const { view, parent } = makeView(source, {}, [theme.of(EditorView.theme({}))]);
+    const viewFrom = source.lastIndexOf("```view");
+    const { view, parent } = makeView(source, {}, [theme.of(EditorView.theme({}))], [viewFrom]);
     try {
       ensureSyntaxTree(view.state, source.length, 5000);
       view.dispatch({ effects: focusEffect(false) });
       const fullStarted = performance.now();
       view.dispatch({ effects: theme.reconfigure(EditorView.theme({ ".cm-content": { lineHeight: "2em" } })) });
       const fullRebuild = performance.now() - fullStarted;
-      const from = source.lastIndexOf("```view");
       let before: unknown;
-      blockDecorations(view.state).between(from, source.length, (_from, _to, deco) => {
+      blockDecorations(view.state).between(viewFrom, source.length, (_from, _to, deco) => {
         if (deco.spec.widget) before = deco.spec.widget;
       });
       expect(before).toBeDefined();
 
       view.dispatch({ changes: { from: source.indexOf("entry"), to: source.indexOf("entry") + 5, insert: "item" } });
       const updatedFrom = view.state.doc.toString().lastIndexOf("```view");
+      expect(blockWidgetAt(view, updatedFrom)).toBe(before);
+
+      const bodyFrom = view.state.doc.toString().indexOf("item-view");
+      view.dispatch({ changes: { from: bodyFrom, to: bodyFrom + "item-view".length, insert: "updated-view" } });
+      let afterEdit: unknown;
+      blockDecorations(view.state).between(updatedFrom, view.state.doc.length, (_from, _to, deco) => {
+        if (deco.spec.widget) afterEdit = deco.spec.widget;
+      });
+      expect(afterEdit).toBeUndefined();
+
+      view.dispatch({ effects: coreViewBlocksChanged.of({ from: 0, positions: [updatedFrom] }) });
       let after: unknown;
       blockDecorations(view.state).between(updatedFrom, view.state.doc.length, (_from, _to, deco) => {
         if (deco.spec.widget) after = deco.spec.widget;
@@ -211,8 +265,9 @@ describe("live preview views", () => {
       const average = buildTimes.reduce((sum, value) => sum + value, 0) / buildTimes.length;
       console.info(`D146 decoration build cost: full ${fullRebuild.toFixed(3)} ms; edit ${average.toFixed(3)} ms average; ${source.length} characters`);
 
-      expect(after).toBe(before);
-      expect(updatedFrom).toBe(from - 1);
+      expect(after).toBeDefined();
+      expect((after as { body?: string }).body).toBe("updated-view");
+      expect(updatedFrom).toBe(viewFrom - 1);
     } finally {
       view.destroy();
       parent.remove();
@@ -236,17 +291,14 @@ describe("live preview views", () => {
 
   it("keeps decorations between disjoint edits in one transaction", () => {
     const source = [
-      "```view",
-      "first",
-      "```",
+      "| first |",
+      "| --- |",
       "",
-      "```view",
-      "middle",
-      "```",
+      "| middle |",
+      "| --- |",
       "",
-      "```view",
-      "last",
-      "```",
+      "| last |",
+      "| --- |",
     ].join("\n");
     const { view, parent } = makeView(source);
     const widgetFor = (body: string) => {
@@ -325,7 +377,7 @@ describe("live preview views", () => {
   });
 
   it("maps changed decorations through later transactions in one view update", () => {
-    const source = ["entry", ...Array.from({ length: 80 }, (_, index) => `line ${index}`), "", "```view", "item", "```"].join("\n");
+    const source = ["entry", ...Array.from({ length: 80 }, (_, index) => `line ${index}`), "", "| item |", "| --- |"].join("\n");
     const { view, parent } = makeView(source);
     try {
       ensureSyntaxTree(view.state, source.length, 5000);
@@ -345,14 +397,14 @@ describe("live preview views", () => {
   });
 
   it("keeps distant block decorations across mapped transactions", () => {
-    const source = ["**entry**", ...Array.from({ length: 80 }, (_, index) => `line ${index}`), "", "```view", "item", "```"].join("\n");
+    const source = ["**entry**", ...Array.from({ length: 80 }, (_, index) => `line ${index}`), "", "| item |", "| --- |"].join("\n");
     const { view, parent } = makeView(source);
     try {
       ensureSyntaxTree(view.state, source.length, 5000);
       view.dispatch({ effects: focusEffect(false) });
       const findFar = () => {
         let widget: unknown;
-        const from = view.state.doc.toString().lastIndexOf("```view");
+        const from = view.state.doc.toString().lastIndexOf("| item |");
         blockDecorations(view.state).between(from, view.state.doc.length, (_at, _to, value) => {
           if (value.spec.widget) widget = value.spec.widget;
         });
@@ -393,6 +445,7 @@ describe("live preview views", () => {
     });
     try {
       ensureSyntaxTree(view.state, source.length, 5000);
+      view.dispatch({ effects: coreViewBlocksChanged.of({ from: 0, positions: [source.indexOf("```view")] }) });
       view.dispatch({ effects: focusEffect(false) });
       const widget = () => {
         let found: unknown;
@@ -413,7 +466,7 @@ describe("live preview views", () => {
   });
 
   it("defers full decoration rebuilds until composition commits", async () => {
-    const source = "# Entry\n\n```view\nitem\n```";
+    const source = "# Entry\n\n| item |\n| --- |";
     const theme = new Compartment();
     const { view, parent } = makeView(source, {}, [theme.of(EditorView.theme({}))]);
     const widget = () => {
@@ -432,7 +485,7 @@ describe("live preview views", () => {
       view.contentDOM.dispatchEvent(new Event("compositionstart", { bubbles: true }));
       view.dispatch({ changes: [
         { from: 0, to: 0, insert: "#" },
-        { from: source.indexOf("view"), to: source.indexOf("view") + 4, insert: "text" },
+        { from: source.indexOf("---"), to: source.indexOf("---") + 3, insert: "text" },
       ] });
       ensureSyntaxTree(view.state, view.state.doc.length, 5000);
       view.dispatch({ effects: theme.reconfigure(EditorView.theme({ ".cm-content": { lineHeight: "2em" } })) });
@@ -452,7 +505,7 @@ describe("live preview views", () => {
 
   it("does not rebuild decorations when the read-only compartment changes", () => {
     const source = ["**entry**", ...Array.from({ length: 80 }, (_, index) => `line ${index}`), "", "```view", "item", "```"].join("\n");
-    const { view, parent } = makeView(source, {}, [readOnly.of(EditorState.readOnly.of(false))]);
+    const { view, parent } = makeView(source, {}, [readOnly.of(EditorState.readOnly.of(false))], [source.lastIndexOf("```view")]);
     try {
       ensureSyntaxTree(view.state, source.length, 5000);
       view.dispatch({ effects: focusEffect(false) });
@@ -503,6 +556,7 @@ describe("live preview views", () => {
           blockPreview(),
         ],
       }));
+      view.dispatch({ effects: coreViewBlocksChanged.of({ from: 0, positions: [loaded.indexOf("```view")] }) });
 
       expect(widget()).toBeDefined();
       const afterInline = inlineDecorations(view);

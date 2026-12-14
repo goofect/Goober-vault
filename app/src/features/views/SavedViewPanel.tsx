@@ -476,14 +476,14 @@ export function SavedViewPanel(props: {
     setSaveStatus(null);
     setControlError(null);
     try {
-      const view = {
-        ...current.view,
+      const saved = await host.layoutPanelViewSave({
+        layout_id: current.layoutId,
+        panel_id: current.panelId,
         id,
         name,
         fields: withIdentityField(current.view.fields),
         sort: current.view.sort.length || !current.isInline ? current.view.sort : defaultPanelSort(),
-      };
-      const saved = await host.savedViewSave({ view, expected_hash: null });
+      });
       setSaveStatus(`Saved ${saved.view.id}.json`);
       setSaveFormOpen(false);
     } catch (error: unknown) {

@@ -34,6 +34,7 @@ use notes_core::view_block::{
     ViewBlockDiagnostic, ViewBlockRequest, ViewBlockResult, ViewBlockSaveRequest,
     ViewBlockSeverity, ViewBlockTarget,
 };
+use notes_core::views::LayoutPanelViewSaveRequest;
 use notes_core::views::{
     IntrinsicFileField, LayoutPanelViewRequest, SavedViewConnect, SavedViewDiagnostic,
     SavedViewDocument, SavedViewDrop, SavedViewEdge, SavedViewField, SavedViewGroup, SavedViewKind,
@@ -127,6 +128,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         LayoutPanelEntry,
         LayoutPanelTarget,
         LayoutPanelViewRequest,
+        LayoutPanelViewSaveRequest,
         LayoutRegistry,
         LayoutSaveRequest,
         LayoutSaveTextRequest,
