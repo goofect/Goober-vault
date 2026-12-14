@@ -6540,6 +6540,147 @@ mod tests {
         assert!(text.ends_with("# Alpha item\n\ndraft / Alpha item\n"));
     }
 
+    #[test]
+    fn constructor_creation_preserves_bom_schema_crlf_template_and_unicode_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let schemas = dir.path().join(".notes-app/schemas");
+        fs::create_dir_all(&schemas).unwrap();
+        let schema = serde_json::json!({
+            "$id": "Alpha",
+            "x-notes": {"constructor": {
+                "path": "Entries/{{slug}}.md",
+                "body": "# {{title}}\r\nText 😀\r\n"
+            }}
+        });
+        let json = serde_json::to_string_pretty(&schema)
+            .unwrap()
+            .replace('\n', "\r\n");
+        let mut bytes = b"\xEF\xBB\xBF".to_vec();
+        bytes.extend_from_slice(json.as_bytes());
+        fs::write(schemas.join("Alpha.schema.json"), bytes).unwrap();
+        let (_idx, session, _events) = open(&dir);
+
+        let created = session
+            .create_constructor_note("Alpha", "Élève 東京")
+            .unwrap();
+        assert_eq!(created, "Entries/élève-東京.md");
+        assert_eq!(
+            fs::read(dir.path().join(&created)).unwrap(),
+            "# Élève 東京\r\nText 😀\r\n".as_bytes()
+        );
+
+        assert!(session.create_constructor_note("Alpha", "  ").is_err());
+        assert_eq!(fs::read_dir(dir.path().join("Entries")).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn constructor_creation_keeps_two_racing_actions_from_overwriting_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let schemas = dir.path().join(".notes-app/schemas");
+        fs::create_dir_all(&schemas).unwrap();
+        fs::write(
+            schemas.join("Alpha.json"),
+            r##"{"$id":"Alpha","x-notes":{"constructor":{"path":"Entries/{{slug}}.md","body":"# {{title}}\n"}}}"##,
+        )
+        .unwrap();
+        let (_idx, session, _events) = open(&dir);
+        let start = std::sync::Barrier::new(3);
+
+        let (first, second) = std::thread::scope(|scope| {
+            let first = scope.spawn(|| {
+                start.wait();
+                session.create_constructor_note("Alpha", "Alpha item")
+            });
+            let second = scope.spawn(|| {
+                start.wait();
+                session.create_constructor_note("Alpha", "Alpha item")
+            });
+            start.wait();
+            (
+                first.join().unwrap().unwrap(),
+                second.join().unwrap().unwrap(),
+            )
+        });
+
+        let mut paths = [first, second];
+        paths.sort();
+        assert_eq!(paths, ["Entries/alpha-item 2.md", "Entries/alpha-item.md"]);
+        assert_eq!(
+            fs::read_to_string(dir.path().join("Entries/alpha-item.md")).unwrap(),
+            "# Alpha item\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("Entries/alpha-item 2.md")).unwrap(),
+            "# Alpha item\n"
+        );
+    }
+
+    #[test]
+    fn constructor_hints_return_empty_for_empty_source_and_error_for_missing_source() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            r#"{"related":{"range":["Alpha"]}}"#,
+        )
+        .unwrap();
+        fs::write(dir.path().join("Alpha.md"), "").unwrap();
+        let (_idx, session, _events) = open(&dir);
+        session.wait_for_index_barrier().unwrap();
+
+        assert!(
+            session
+                .constructor_schema_hints("Alpha.md", 0)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            session
+                .constructor_schema_hints("Alpha.md", u32::MAX)
+                .is_err()
+        );
+        assert!(session.constructor_schema_hints("Missing.md", 0).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn constructor_hints_reject_symlinked_source_notes() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            r#"{"related":{"range":["Alpha"]}}"#,
+        )
+        .unwrap();
+        fs::write(dir.path().join("Alpha.md"), "[[Missing]]\n").unwrap();
+        symlink(dir.path().join("Alpha.md"), dir.path().join("Linked.md")).unwrap();
+        let (_idx, session, _events) = open(&dir);
+
+        assert!(session.constructor_schema_hints("Linked.md", 0).is_err());
+    }
+
+    #[test]
+    fn constructor_creation_refuses_an_invalid_declared_recipe() {
+        let dir = tempfile::tempdir().unwrap();
+        let schemas = dir.path().join(".notes-app/schemas");
+        fs::create_dir_all(&schemas).unwrap();
+        fs::write(
+            schemas.join("Alpha.json"),
+            r#"{"$id":"Alpha","x-notes":{"constructor":{"path":""}}}"#,
+        )
+        .unwrap();
+        let (_idx, session, _events) = open(&dir);
+
+        assert!(
+            session
+                .create_constructor_note("Alpha", "Alpha item")
+                .is_err()
+        );
+        assert!(!dir.path().join("Alpha/alpha-item.md").exists());
+    }
+
     #[cfg(unix)]
     #[test]
     fn constructor_creation_refuses_symlinked_parent_directories() {
