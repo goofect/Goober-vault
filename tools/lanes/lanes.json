@@ -69,7 +69,6 @@
         "W1: drag ghosts for blocks (tab ghosts, the palette, completion and hover previews are already on main)",
         "W1: layout editor tree edits: add, duplicate, move, indent and outdent nodes, and delete non-panel nodes (the outline, selection and panel removal are already on main)",
         "W1: layout editor: the generated property form, live preview, fallback-layout editing and the layout-file actions the roadmap names; then finish the declared-layouts row in docs/audit/w1.md",
-        "W1: D84 panel kinds: the saved-view kinds panels cannot show yet (canvas stays in W6); finish the partial row in docs/audit/w1.md",
         {
           "slice": "W1: exit criteria pass end to end",
           "after": "W1: constructors part 2"
@@ -128,7 +127,8 @@
         "Stage 3 UI: query, table and conflict screens (D73)",
         "Stage 3: saved-view writebacks through revision-checked patches (D30; finish the partial row in docs/audit/stage-3.md)",
         "Stage 3: on_connect drag-to-connect from the drag origin with two-step replacement (D56, D63). Include the D56 domain and range check with a warning before writing, which core does not do today.",
-        "Stage 3: non-blocking schema shapes and transition controls with guard and required-input data (D33, D74, D95)"
+        "Stage 3: non-blocking schema shapes and transition controls with guard and required-input data (D33, D74, D95)",
+        "W1: D84 panel kinds: the saved-view kinds panels cannot show yet (canvas stays in W6); finish the partial row in docs/audit/w1.md. SavedViewPanel.tsx rejects board and graph panels as unrenderable: the layout side already routes them. Reuse the existing graph feature for graph panels; if it needs a change outside your files, do the rest and name it."
       ]
     },
     "B": {
@@ -196,8 +196,7 @@
         "crates/core/src/note.rs"
       ],
       "queue": [
-        "W4.4 Entrypoint kinds (D128)",
-        "W4.5 Enable state and misbehavior tests (D128)"
+        "W4.4 Entrypoint kinds (D128)"
       ]
     },
     "E": {
@@ -240,7 +239,8 @@
         "FIX-D139b replay block locations on merge || FILES crates/core/src/catalog.rs. ROADMAP D139. REQUIRED: when incomparable checkpoints merge, block locations are recomputed by replaying identity.transition in causal order (vector clock, then device ID and sequence), not taken from either snapshot. TEST: two devices move one block differently; the result is the same in both load orders. || HOW: 1) Read the fix slices in docs/build-playbook.md and the named roadmap decisions (grep, do not read the roadmap whole). 2) Confirm the gap in the code by name. 3) Write a failing test that reproduces it with neutral fixture names in a temp dir. 4) Make the smallest root-cause fix and check every caller. No new dependency, no refactor. If the code already does it, keep the passing test as your change and say so. If it needs a decision the roadmap does not make, change no behaviour: commit a test marked ignored with the question, and say so. 5) Do not edit docs/audit/roadmap-conformance.md; put the outcome in your final message. This slice may change existing lines of the shared files it names where the fix requires it, and nothing else in them.",
         "FIX-D129 recreate is new, taken path refused || FILES crates/core/src/identity.rs, crates/core/src/catalog.rs, crates/core/src/ops.rs. ROADMAP D129. REQUIRED: a note recreated at a deleted path gets a new identity and the old app values stay with the orphan, offered as a review; a rename or move onto a taken path is refused in planning, before the journal. TEST: one test per behaviour. || HOW: 1) Read the fix slices in docs/build-playbook.md and the named roadmap decisions (grep, do not read the roadmap whole). 2) Confirm the gap in the code by name. 3) Write a failing test that reproduces it with neutral fixture names in a temp dir. 4) Make the smallest root-cause fix and check every caller. No new dependency, no refactor. If the code already does it, keep the passing test as your change and say so. If it needs a decision the roadmap does not make, change no behaviour: commit a test marked ignored with the question, and say so. 5) Do not edit docs/audit/roadmap-conformance.md; put the outcome in your final message. This slice may change existing lines of the shared files it names where the fix requires it, and nothing else in them.",
         "FIX-D130 block app values need a minted ID || FILES crates/core/src/catalog.rs, crates/core/src/storage.rs. ROADMAP D130, 4.5. REQUIRED: writing an app-only value on a block mints a catalog ID if it has none; values never attach to a fingerprint, path or content hash, and never follow identical text that appears later. TEST: write, delete the block text, paste the same text: no value follows. || HOW: 1) Read the fix slices in docs/build-playbook.md and the named roadmap decisions (grep, do not read the roadmap whole). 2) Confirm the gap in the code by name. 3) Write a failing test that reproduces it with neutral fixture names in a temp dir. 4) Make the smallest root-cause fix and check every caller. No new dependency, no refactor. If the code already does it, keep the passing test as your change and say so. If it needs a decision the roadmap does not make, change no behaviour: commit a test marked ignored with the question, and say so. 5) Do not edit docs/audit/roadmap-conformance.md; put the outcome in your final message. This slice may change existing lines of the shared files it names where the fix requires it, and nothing else in them.",
-        "F8 schema formula is a derived value || FILES crates/core/src/formula.rs, crates/core/src/index.rs, crates/core/src/metadata.rs, crates/core/src/views.rs, crates/core/src/session.rs. ROADMAP D153, D29, D71, D85; docs/build-playbook.md F8. REQUIRED: a schema formula field is a derived value (source formula) in the same tier as a derivation rule; an authored or app value beats it on the note itself and through nearest on a linked note, the formula is not evaluated for that note, and an info diagnostic names the field; a null formula leaves the seed default; a rule and a formula that disagree give no effective value. TEST: one test per rule, on the current note and on a linked note. || HOW: write the failing test first, make the smallest root-cause fix, check every caller. A change to lines another lane wrote in shared files is allowed where the decision requires it."
+        "F8 schema formula is a derived value || FILES crates/core/src/formula.rs, crates/core/src/index.rs, crates/core/src/metadata.rs, crates/core/src/views.rs, crates/core/src/session.rs. ROADMAP D153, D29, D71, D85; docs/build-playbook.md F8. REQUIRED: a schema formula field is a derived value (source formula) in the same tier as a derivation rule; an authored or app value beats it on the note itself and through nearest on a linked note, the formula is not evaluated for that note, and an info diagnostic names the field; a null formula leaves the seed default; a rule and a formula that disagree give no effective value. TEST: one test per rule, on the current note and on a linked note. || HOW: write the failing test first, make the smallest root-cause fix, check every caller. A change to lines another lane wrote in shared files is allowed where the decision requires it.",
+        "FIX-D139c identity transition ordering cost || FILES crates/core/src/catalog.rs. ROADMAP D139. REQUIRED: identity_transitions_in_causal_order must not compare every pair or recurse once per event: merge the per-device sequences (each already in order), taking among the heads one that no other head precedes by vector clock, ties by device ID; when no head can be taken, the blocked cycle is not applied and is diagnosed as now. Behaviour is unchanged and the existing tests still pass. TEST: 5,000 transitions from two devices order correctly. || HOW: read the D139 text and the current function, keep the same signature, add the test first. Change nothing else."
       ]
     },
     "G": {
@@ -251,7 +251,8 @@
         "crates/core/src/formula*.rs",
         "crates/core/src/predicates.rs",
         "crates/core/src/views.rs",
-        "crates/core/src/metrics*.rs"
+        "crates/core/src/metrics*.rs",
+        "crates/core/tests/index_cache_bench.rs"
       ],
       "queue": [
         "FIX-D126 cache_ table prefix || FILES crates/core/src/index.rs and every query that names those tables. ROADMAP D126, Appendix A. REQUIRED: cache tables are named with the cache_ prefix as Appendix A writes them; bump the index schema version so old indexes rebuild. TEST: the schema test lists no unprefixed cache table and a rebuild from an old version works. || HOW: 1) Read the fix slices in docs/build-playbook.md and the named roadmap decisions (grep, do not read the roadmap whole). 2) Confirm the gap in the code by name. 3) Write a failing test that reproduces it with neutral fixture names in a temp dir. 4) Make the smallest root-cause fix and check every caller. No new dependency, no refactor. If the code already does it, keep the passing test as your change and say so. If it needs a decision the roadmap does not make, change no behaviour: commit a test marked ignored with the question, and say so. 5) Do not edit docs/audit/roadmap-conformance.md; put the outcome in your final message. This slice may change existing lines of the shared files it names where the fix requires it, and nothing else in them."

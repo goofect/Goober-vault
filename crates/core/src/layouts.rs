@@ -559,7 +559,7 @@ pub fn encode_layout_for_save(id: &str, raw: &Value) -> Result<(LayoutDocument, 
     Ok((document, bytes))
 }
 
-fn layout_directory(root: &Path) -> Result<Option<PathBuf>, LayoutDiagnostic> {
+pub(crate) fn layout_directory(root: &Path) -> Result<Option<PathBuf>, LayoutDiagnostic> {
     let app_data = root.join(".notes-app");
     let layouts = app_data.join("layouts");
     for (path, relative) in [(&app_data, ".notes-app"), (&layouts, ".notes-app/layouts")] {
