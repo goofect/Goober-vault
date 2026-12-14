@@ -106,6 +106,7 @@
         "app/src/features/record/**",
         "app/src/features/catalog/**",
         "app/src/features/metrics/**",
+        "app/src/features/problems/**",
         "docs/audit/stage-3.md",
         "app/src/host/index.ts",
         "crates/core/src/view_block.rs"

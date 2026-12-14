@@ -1363,8 +1363,8 @@ fn property_value(property: &Value) -> Option<Value> {
     }
 }
 
-fn property_set_entry(key: &str, value: &Value, parents: &[String]) -> Value {
-    let mut property = serde_json::json!({"key":key,"parents":parents});
+fn property_set_entry(key: &str, value: &Value, heads: &[String]) -> Value {
+    let mut property = serde_json::json!({"key":key,"heads":heads});
     if value
         .as_object()
         .is_some_and(|object| object.len() == 1 && object.get("unset") == Some(&Value::Bool(true)))
@@ -1377,6 +1377,8 @@ fn property_set_entry(key: &str, value: &Value, parents: &[String]) -> Value {
         property["remove"] = Value::Bool(true);
     } else {
         property["value"] = value.clone();
+        property["value_type"] =
+            serde_json::to_value(crate::metadata::property_type(value)).unwrap();
     }
     property
 }
@@ -1396,15 +1398,30 @@ fn property_payload_for_mut<'a>(event: &'a mut CatalogEvent, key: &str) -> Optio
     }
 }
 
-/// The event IDs one property write superseded.
+/// The event IDs one property write superseded, including legacy and compacted ancestry.
 fn property_parents(property: &Value) -> impl Iterator<Item = &str> {
     property
-        .get("parents")
-        .or_else(|| property.get("resolves"))
+        .get("heads")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
+        .chain(
+            property
+                .get("parents")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str),
+        )
+        .chain(
+            property
+                .get("resolves")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str),
+        )
 }
 
 fn property_keys_in_event(event: &CatalogEvent) -> Vec<&str> {
@@ -3260,7 +3277,7 @@ impl Catalog {
         }
         let mut payload = serde_json::json!({
             "key": key,
-            "parents": expected,
+            "heads": expected,
             "resolves": expected,
         });
         if let Some(value) = value {
@@ -4108,6 +4125,11 @@ mod tests {
         let value = catalog
             .set_app_property("note-a", "field_status", Value::from("open"), &[])
             .unwrap();
+        let value_event = catalog.events().pop().unwrap();
+        let value_property = &value_event.payload["properties"][0];
+        assert_eq!(value_property["value"], "open");
+        assert_eq!(value_property["heads"], serde_json::json!([]));
+        assert!(value_property.get("parents").is_none());
 
         let unset = catalog
             .set_app_property(
@@ -4123,7 +4145,9 @@ mod tests {
         assert_eq!(unset_event.kind, "property.set");
         let unset_property = &unset_event.payload["properties"][0];
         assert_eq!(unset_property["unset"], true);
-        assert_eq!(unset_property["parents"], serde_json::json!(value.heads));
+        assert_eq!(unset_property["heads"], serde_json::json!(value.heads));
+        assert!(unset_property.get("parents").is_none());
+        assert!(unset_property.get("value_type").is_none());
         assert!(unset_property.get("value").is_none());
 
         assert!(
@@ -4162,8 +4186,39 @@ mod tests {
         assert_eq!(remove_event.kind, "property.set");
         let remove_property = &remove_event.payload["properties"][0];
         assert_eq!(remove_property["remove"], true);
-        assert_eq!(remove_property["parents"], serde_json::json!(unset.heads));
+        assert_eq!(remove_property["heads"], serde_json::json!(unset.heads));
+        assert!(remove_property.get("parents").is_none());
+        assert!(remove_property.get("value_type").is_none());
         assert!(remove_property.get("value").is_none());
+
+        assert!(value_property.get("value_type").is_some());
+    }
+
+    #[test]
+    fn property_reader_accepts_legacy_parents_events() {
+        let event = |sequence, parents| CatalogEvent {
+            format_version: FORMAT_VERSION,
+            device_id: "device-a".into(),
+            sequence,
+            lamport: sequence,
+            kind: "property.set".into(),
+            entity: "item".into(),
+            payload: serde_json::json!({
+                "properties":[{"key":"status","value":"ready","parents":parents}]
+            }),
+        };
+        let events = vec![
+            event(1, serde_json::json!([])),
+            event(2, serde_json::json!(["device-a:1"])),
+        ];
+
+        let heads = property_heads_from_events(&events, "item", "status");
+        assert_eq!(heads.len(), 1);
+        assert_eq!(heads[0].sequence, 2);
+        assert_eq!(
+            property_payload_for(&heads[0], "status").unwrap()["value"],
+            "ready"
+        );
     }
 
     #[test]
@@ -4515,6 +4570,10 @@ mod tests {
             let resolved = catalog
                 .resolve_app_property("note-a", key, resolution, &conflicted.heads)
                 .unwrap();
+            let event = catalog.events().pop().unwrap();
+            assert_eq!(event.kind, "property.resolve");
+            assert_eq!(event.payload["heads"], serde_json::json!(conflicted.heads));
+            assert!(event.payload.get("parents").is_none());
             assert!(!resolved.conflicted);
             assert_eq!(resolved.present, expected_present);
             assert_eq!(resolved.value, expected_value);
