@@ -16,6 +16,7 @@ pub mod index;
 pub mod keymap;
 pub mod layouts;
 pub mod live;
+mod lock;
 pub mod markdown;
 pub mod metadata;
 pub mod note;
