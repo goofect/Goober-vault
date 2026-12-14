@@ -76,6 +76,16 @@ describe("block drag ghost", () => {
     expect(document.querySelector(".editor-block-drag-ghost")).toBeNull();
   });
 
+  it("does not create a custom image for an empty document", () => {
+    const editor = mountEditor("");
+    const setDragImage = vi.fn();
+
+    dragEvent(editor.contentDOM, { effectAllowed: "none", setData: vi.fn(), setDragImage });
+
+    expect(setDragImage).not.toHaveBeenCalled();
+    expect(document.querySelector(".editor-block-drag-ghost")).toBeNull();
+  });
+
   it("keeps the native drag when the browser rejects the custom image", () => {
     const editor = mountEditor("Alpha block", EditorSelection.range(0, 11));
     const setDragImage = vi.fn(() => { throw new Error("unsupported drag image"); });
@@ -83,6 +93,18 @@ describe("block drag ghost", () => {
 
     expect(event.defaultPrevented).toBe(false);
     expect(document.querySelector(".editor-block-drag-ghost")).toBeNull();
+  });
+
+  it("keeps selected markup as plain text", () => {
+    const selected = '<img src="invalid" onerror="alert(1)">';
+    const editor = mountEditor(selected, EditorSelection.range(0, selected.length));
+    const setDragImage = vi.fn();
+
+    dragEvent(editor.contentDOM, { effectAllowed: "none", setData: vi.fn(), setDragImage });
+
+    const [ghost] = setDragImage.mock.calls[0]!;
+    expect(ghost.textContent).toBe(selected);
+    expect(ghost.querySelector("img")).toBeNull();
   });
 
   it("bounds the one-line preview and keeps Unicode code points intact", () => {
@@ -94,5 +116,55 @@ describe("block drag ghost", () => {
 
     const [ghost] = setDragImage.mock.calls[0]!;
     expect(ghost.textContent).toBe(`${"a".repeat(119)}🙂…`);
+  });
+
+  it("does not split a multi-code-point grapheme at the preview limit", () => {
+    const selected = `${"a".repeat(119)}👩‍💻x`;
+    const editor = mountEditor(selected, EditorSelection.range(0, selected.length));
+    const setDragImage = vi.fn();
+
+    dragEvent(editor.contentDOM, { effectAllowed: "none", setData: vi.fn(), setDragImage });
+
+    const [ghost] = setDragImage.mock.calls[0]!;
+    expect(ghost.textContent).toBe(`${"a".repeat(119)}…`);
+  });
+
+  it("cleans up from document dragend if the editor is removed first", () => {
+    const editor = mountEditor("Alpha block", EditorSelection.range(0, 11));
+    const setDragImage = vi.fn();
+    dragEvent(editor.contentDOM, { effectAllowed: "none", setData: vi.fn(), setDragImage });
+    const [ghost] = setDragImage.mock.calls[0]!;
+
+    editor.destroy();
+    view = undefined;
+    document.body.dispatchEvent(new Event("dragend", { bubbles: true }));
+
+    expect(ghost.isConnected).toBe(false);
+  });
+
+  it("replaces the previous ghost when a second drag starts", () => {
+    const editor = mountEditor("Alpha Beta", EditorSelection.range(0, 5));
+    const firstDragImage = vi.fn();
+    dragEvent(editor.contentDOM, {
+      effectAllowed: "none",
+      setData: vi.fn(),
+      setDragImage: firstDragImage,
+    });
+    const [firstGhost] = firstDragImage.mock.calls[0]!;
+
+    editor.dispatch({ selection: EditorSelection.range(6, 10) });
+    const secondDragImage = vi.fn();
+    dragEvent(editor.contentDOM, {
+      effectAllowed: "none",
+      setData: vi.fn(),
+      setDragImage: secondDragImage,
+    });
+    const [secondGhost] = secondDragImage.mock.calls[0]!;
+
+    expect(firstGhost.isConnected).toBe(false);
+    expect(secondGhost.textContent).toBe("Beta");
+    expect(secondGhost.isConnected).toBe(true);
+    document.body.dispatchEvent(new Event("dragend", { bubbles: true }));
+    expect(secondGhost.isConnected).toBe(false);
   });
 });

@@ -154,14 +154,30 @@ const semanticEditorTheme = EditorView.theme({
 
 const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.platform);
 const MAX_BLOCK_DRAG_GHOST_CODE_POINTS = 120;
+const blockDragGraphemeSegmenter = typeof Intl.Segmenter === "undefined"
+  ? undefined
+  : new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 function blockDragGhostText(text: string): string {
   let preview = "";
   let count = 0;
-  for (const character of text) {
-    if (count === MAX_BLOCK_DRAG_GHOST_CODE_POINTS) return `${preview}…`;
-    preview += character;
-    count += 1;
+  if (!blockDragGraphemeSegmenter) {
+    for (const character of text) {
+      if (count === MAX_BLOCK_DRAG_GHOST_CODE_POINTS) return `${preview}…`;
+      preview += character;
+      count += 1;
+    }
+    return preview;
+  }
+
+  for (const { segment } of blockDragGraphemeSegmenter.segment(text)) {
+    let segmentCodePoints = 0;
+    for (const _ of segment) {
+      segmentCodePoints += 1;
+      if (count + segmentCodePoints > MAX_BLOCK_DRAG_GHOST_CODE_POINTS) return `${preview}…`;
+    }
+    preview += segment;
+    count += segmentCodePoints;
   }
   return preview;
 }
