@@ -24,7 +24,7 @@ const originalRect = HTMLElement.prototype.getBoundingClientRect;
 const clientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
 const clientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
 
-function row(entityId: string, note: string): QueryRow {
+function row(entityId: string, note: string, rules?: QueryRow["rules"]): QueryRow {
   return {
     entity_id: entityId,
     note,
@@ -33,6 +33,7 @@ function row(entityId: string, note: string): QueryRow {
     kind: null,
     properties: [],
     formulas: {},
+    ...(rules ? { rules } : {}),
   };
 }
 
@@ -116,6 +117,22 @@ describe("BoardPanel", () => {
       cursor: null,
       page_size: 100,
     }));
+  });
+
+  it("applies card-scoped rule tokens and emits their style tags on the card root", async () => {
+    hostMock.layoutPanelViewRun.mockResolvedValue(result([row("item-a", "item-a.md", {
+      styles: [{ target: "card", set: { accent: "var(--card-accent)", style_tag: ["board-card"] } }],
+      diagnostics: [],
+    })]));
+
+    mount();
+
+    const card = await vi.waitFor(() => {
+      const element = root.querySelector<HTMLElement>(".workspace-board-card");
+      expect(element?.getAttribute("data-style")).toBe("board-card");
+      return element!;
+    });
+    expect(card.style.getPropertyValue("--rule-accent")).toBe("var(--card-accent)");
   });
 
   it("loads the next page into the matching group", async () => {

@@ -164,6 +164,28 @@ describe("following a note's rule styles", () => {
     stop();
   });
 
+  it("keeps a block with only style tags and passes them to its line decoration", async () => {
+    const taggedRow: QueryRow = {
+      ...row("b1", null),
+      rules: {
+        styles: [{ target: "block", set: { style_tag: ["focus", "callout"] } }],
+        diagnostics: [],
+      },
+    };
+    const { api } = backend([taggedRow]);
+    const applied: LineStyles[][] = [];
+    const stop = followNoteRuleStyles({
+      backend: api,
+      path: "Record.md",
+      apply: (entries) => applied.push(entries),
+      onDelta: () => () => {},
+    });
+    await flush();
+
+    expect(applied.at(-1)).toEqual([{ from: 3, to: 3, variables: {}, styleTags: "focus callout" }]);
+    stop();
+  });
+
   it("forwards note-level rule diagnostics even when no rule style applies", async () => {
     const failed: QueryRow = {
       ...row("b1", null),
