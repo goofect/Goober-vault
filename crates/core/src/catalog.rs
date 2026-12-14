@@ -4145,6 +4145,7 @@ mod tests {
         assert_eq!(unset_property["unset"], true);
         assert_eq!(unset_property["heads"], serde_json::json!(value.heads));
         assert!(unset_property.get("parents").is_none());
+        assert!(unset_property.get("value_type").is_none());
         assert!(unset_property.get("value").is_none());
 
         assert!(
@@ -4185,7 +4186,10 @@ mod tests {
         assert_eq!(remove_property["remove"], true);
         assert_eq!(remove_property["heads"], serde_json::json!(unset.heads));
         assert!(remove_property.get("parents").is_none());
+        assert!(remove_property.get("value_type").is_none());
         assert!(remove_property.get("value").is_none());
+
+        assert!(value_property.get("value_type").is_some());
     }
 
     #[test]
