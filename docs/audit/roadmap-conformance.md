@@ -13,34 +13,28 @@ Code audited: `main` at b151ae6. Method: seven read-only passes by area, then fi
 
 The index schema version moved from 19 to 20.
 
-## Decisions needed
+## Status on 2026-12-13
 
-1. Settled for this change: view sort, keymap `when`, migration operations and theme bindings (D113, D120, 5.8, 6.3) follow the committed roadmap. The uncommitted draft differs on all four and adds D126 (cache names) and D127 (context slices); adopting it needs its own change to roadmap, schemas, parsers and fixtures.
-2. External delete then recreate at the same path: does the new note keep the old app values? Renaming onto such a path still fails halfway.
-3. Block app values on an unminted block follow identical content at the same path.
-4. An incomplete block move cannot be dismissed.
-5. Layout `expression` sources still send formula text from the renderer. Fixing it means requests by layout and panel ID.
-6. App-only property writes do not refresh saved views.
-7. A scan limit fails the whole view. Should it list the affected rows instead?
-8. Should combining merges skip ill-typed scopes (draft only) and two-store conflicts?
-9. Which schema is active for the keymap when a note matches several?
-10. `in_degree` still counts symmetric edges.
-11. Authored values beat formulas on linked notes; the formula wins on the current note.
-12. Spec or code: property event format, lone CR next to LF, lossy display of invalid UTF-8, formulas evaluated in Rust instead of compiled to SQL, `--note-*` against `--rule-*` style variables, top-level `predicate` in tree view blocks, saved view `rules`.
+The committed roadmap (D129–D152) answers all but one of the earlier questions. Items marked done were checked against the code by search and reading, not by running the app.
 
-## Open, not fixed
+**Still being built** (queued in `tools/lanes/lanes.json`):
 
-- A device that has not seen a retirement can checkpoint a post-retirement write that replaces an older value (read from code). Checkpoints written before this change are not repaired.
-- Merging incomparable checkpoints can revive an old block location (4.4).
-- Note relink has no UI (D19, D52). Block orphan reviews are lost on restart.
-- A rename that finishes during vault open records no identity transitions (read from code).
-- Adding a property to a paragraph ending in `^id` may break the anchor (read from code).
-- The SQL view and cache for effective properties apply `override` only: no merge modes, no `!unset` (Appendix A).
-- Empty link slots have no picker; defaults have no override action (D78, D82).
-- The theme layer of W2a is absent. The fallback layout differs from D83 and D124.
-- `on_connect` does no domain or range check (D56). `nearest()` skips unreadable notes silently.
-- Editor decorations rebuild the whole document; view blocks are addressed by a Lezer ordinal.
-- Section 10 tests still missing: randomized edit parity (D42), Rust oracles for relation closure and promoted edges (D76, D104), the cross-store conflict (D32).
+| Gap | Decision | Lane |
+| --- | --- | --- |
+| A note recreated at a deleted path; rename onto a taken path | D129 | F |
+| Block app values need a minted ID | D130 | F |
+| Finish and Dismiss buttons for an incomplete block move | D131 | A2 |
+| Block locations after merging incomparable checkpoints | D139 | F |
+| Rejected checkpoints shown in the app | D138 | A2 |
+| Orphan reviews lost on restart | D140 | A2 |
+| `on_connect` domain and range checks | D144 | A2 |
+| Property events use `parents`, not `heads` and `value_type` | D137, 4.3 | F |
+
+**Needs a decision**
+
+- Authored values beat formulas on linked notes, while the formula wins on the current note. The roadmap does not say which is right. Not re-checked in code.
+
+**Done since the audit:** D103 (merge modes in the view, cache and resolver), D131 core, D132, D133, D134, D135, D136, D138 and D152, D141, D142, D143, D145, D146, the note relink UI, the W2a theme loader, the three-panel fallback layout, and the section 10 tests for D32, D42, D76 and D104.
 
 ## Not verified
 

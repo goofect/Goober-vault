@@ -75,6 +75,8 @@ pub struct LinkSuggestion {
     pub title: String,
     /// The alias that matched, when it was not the name.
     pub alias: Option<String>,
+    /// The target name plus its own link-field keys, for a colliding alias.
+    pub label: Option<String>,
 }
 
 /// A heading a link can point at (`[[Note#Heading]]`).
@@ -2250,7 +2252,7 @@ fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> Result<()> {
                 relation_property_value(&value_type, text, json)
             };
             if let Some(value) = value {
-                file_values.insert((file_id, key), value);
+                file_values.insert((file_id, key.to_lowercase()), value);
             }
         }
     }
@@ -2268,7 +2270,9 @@ fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> Result<()> {
         for row in rows {
             let (file_id, key, json) = row?;
             if let Ok(value) = serde_json::from_str(&json) {
-                file_values.entry((file_id, key)).or_insert(value);
+                file_values
+                    .entry((file_id, key.to_lowercase()))
+                    .or_insert(value);
             }
         }
     }
@@ -2277,7 +2281,8 @@ fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> Result<()> {
     {
         let mut stmt = tx.prepare_cached(
             "SELECT file_id,disambiguate_json FROM field_rules
-             WHERE value_type='link' AND disambiguate_json!='[]'",
+             WHERE value_type='link' AND disambiguate_json!='[]'
+             ORDER BY file_id,display_order",
         )?;
         let rows = stmt.query_map([], |row| {
             Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
@@ -2286,9 +2291,14 @@ fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> Result<()> {
             let (file_id, json) = row?;
             if let Ok(keys) = serde_json::from_str::<Vec<String>>(&json) {
                 let entry = policies.entry(file_id).or_default();
-                entry.extend(keys);
-                entry.sort();
-                entry.dedup();
+                for key in keys {
+                    if !entry
+                        .iter()
+                        .any(|seen| seen.to_lowercase() == key.to_lowercase())
+                    {
+                        entry.push(key);
+                    }
+                }
             }
         }
     }
@@ -2325,13 +2335,18 @@ fn refresh_link_diagnostics(tx: &Transaction<'_>, vault: &Vault) -> Result<()> {
                 let (left_id, left_path) = &group[left];
                 let (right_id, right_path) = &group[right];
                 let mut keys = policies.get(left_id).cloned().unwrap_or_default();
-                keys.extend(policies.get(right_id).into_iter().flatten().cloned());
-                keys.sort();
-                keys.dedup();
+                for key in policies.get(right_id).into_iter().flatten() {
+                    if !keys
+                        .iter()
+                        .any(|seen| seen.to_lowercase() == key.to_lowercase())
+                    {
+                        keys.push(key.clone());
+                    }
+                }
                 let distinguishable = keys.iter().any(|key| {
                     match (
-                        file_values.get(&(*left_id, key.clone())),
-                        file_values.get(&(*right_id, key.clone())),
+                        file_values.get(&(*left_id, key.to_lowercase())),
+                        file_values.get(&(*right_id, key.to_lowercase())),
                     ) {
                         (Some(left), Some(right)) => left != right,
                         _ => false,
@@ -5707,6 +5722,8 @@ where
                     exclusive_maximum: None,
                     min_length: None,
                     max_length: None,
+                    pattern: None,
+                    format: None,
                     storage,
                     merge,
                     default: default_json
@@ -7522,6 +7539,8 @@ where
                     exclusive_maximum: None,
                     min_length: None,
                     max_length: None,
+                    pattern: None,
+                    format: None,
                     storage,
                     merge,
                     default: default_json
@@ -8385,6 +8404,88 @@ where
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    fn alias_completion_label(&self, file_id: i64, title: &str) -> Result<String> {
+        let fields = {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT disambiguate_json FROM field_rules
+                 WHERE file_id=?1 AND value_type='link' ORDER BY display_order",
+            )?;
+            stmt.query_map([file_id], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let mut keys = Vec::new();
+        let mut seen_keys = HashSet::new();
+        for json in fields {
+            let field_keys = serde_json::from_str::<Vec<String>>(&json)
+                .map_err(|error| Error::Catalog(error.to_string()))?;
+            for key in field_keys {
+                if seen_keys.insert(key.to_lowercase()) {
+                    keys.push(key);
+                }
+            }
+        }
+
+        let mut values = Vec::new();
+        for key in keys {
+            let property = self
+                .conn
+                .query_row(
+                    "SELECT value_type,value_text,value_num,value_json FROM properties
+                     WHERE file_id=?1 AND block_id IS NULL AND key=?2 COLLATE NOCASE AND conflict=0
+                     ORDER BY property_id DESC LIMIT 1",
+                    params![file_id, key],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, Option<String>>(1)?,
+                            row.get::<_, Option<f64>>(2)?,
+                            row.get::<_, Option<String>>(3)?,
+                        ))
+                    },
+                )
+                .optional()?;
+            let value = property.and_then(|(value_type, text, number, json)| {
+                if value_type == "number" {
+                    number
+                        .and_then(serde_json::Number::from_f64)
+                        .map(Value::Number)
+                } else {
+                    relation_property_value(&value_type, text, json)
+                }
+            });
+            let value = match value {
+                Some(value) => Some(value),
+                None => self
+                    .conn
+                    .query_row(
+                        "SELECT default_json FROM field_rules
+                         WHERE file_id=?1 AND key=?2 COLLATE NOCASE AND default_json IS NOT NULL",
+                        params![file_id, key],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()?
+                    .map(|json| {
+                        serde_json::from_str::<Value>(&json)
+                            .map_err(|error| Error::Catalog(error.to_string()))
+                    })
+                    .transpose()?,
+            };
+            if let Some(value) = value {
+                let value = match value {
+                    Value::String(value) => value,
+                    value => value.to_string(),
+                };
+                values.push(format!("{key}: {value}"));
+            }
+        }
+
+        Ok(if values.is_empty() {
+            title.to_string()
+        } else {
+            format!("{title} — {}", values.join(", "))
+        })
+    }
+
     /// Notes to offer while typing `[[query`: names and aliases containing the query, those
     /// that start with it first, then shorter names.
     pub fn suggest_links(&self, query: &str, limit: usize) -> Result<Vec<LinkSuggestion>> {
@@ -8392,24 +8493,46 @@ where
         let pattern = format!("%{}%", like_escape(&q));
         let prefix = format!("{}%", like_escape(&q));
         let mut stmt = self.conn.prepare_cached(
-            "SELECT path, title, alias FROM (
-               SELECT f.path, f.title, NULL AS alias, f.title_key AS key FROM files f
+            "SELECT suggestions.file_id,suggestions.path,suggestions.title,suggestions.alias,
+                    suggestions.alias IS NOT NULL AND (
+                      SELECT COUNT(DISTINCT other.file_id) FROM aliases other
+                      WHERE other.key=suggestions.alias_key
+                    )>1
+             FROM (
+               SELECT f.id AS file_id,f.path,f.title,NULL AS alias,f.title_key AS key,
+                      NULL AS alias_key FROM files f
                WHERE f.title_key LIKE ?1 ESCAPE '\\'
                UNION ALL
-               SELECT f.path, f.title, a.alias, a.key FROM aliases a JOIN files f ON f.id = a.file_id
+               SELECT f.id AS file_id,f.path,f.title,a.alias,a.key,a.key AS alias_key
+               FROM aliases a JOIN files f ON f.id = a.file_id
                WHERE a.key LIKE ?1 ESCAPE '\\'
-             )
+             ) suggestions
              ORDER BY key LIKE ?2 ESCAPE '\\' DESC, length(key), key, path
              LIMIT ?3",
         )?;
         let rows = stmt.query_map(params![pattern, prefix, limit as i64], |r| {
-            Ok(LinkSuggestion {
-                path: r.get(0)?,
-                title: r.get(1)?,
-                alias: r.get(2)?,
-            })
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, bool>(4)?,
+            ))
         })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(stmt);
+        rows.into_iter()
+            .map(|(file_id, path, title, alias, colliding_alias)| {
+                Ok(LinkSuggestion {
+                    path,
+                    title: title.clone(),
+                    alias,
+                    label: colliding_alias
+                        .then(|| self.alias_completion_label(file_id, &title))
+                        .transpose()?,
+                })
+            })
+            .collect()
     }
 
     /// Ranks candidates against a note's declared link-field policy.
@@ -8457,7 +8580,8 @@ where
             .map(|field| {
                 self.conn
                     .query_row(
-                        "SELECT disambiguate_json FROM field_rules WHERE file_id=?1 AND key=?2",
+                        "SELECT disambiguate_json FROM field_rules
+                         WHERE file_id=?1 AND key=?2 COLLATE NOCASE AND value_type='link'",
                         params![file_id, field],
                         |row| row.get(0),
                     )
@@ -8493,10 +8617,10 @@ where
                    JOIN properties current_value
                      ON current_value.file_id=current.id
                     AND current_value.block_id IS NULL
-                    AND current_value.key=candidate_value.key
+                    AND current_value.key=candidate_value.key COLLATE NOCASE
                    WHERE candidate_value.file_id=candidate.id
                      AND candidate_value.block_id IS NULL
-                     AND candidate_value.key=?{position}
+                     AND candidate_value.key=?{position} COLLATE NOCASE
                      AND candidate_value.conflict=0 AND current_value.conflict=0
                      AND candidate_value.value_type=current_value.value_type
                      AND candidate_value.value_text IS current_value.value_text
@@ -8535,12 +8659,18 @@ where
         let limit_position = arguments.len() + 1;
         arguments.push(rusqlite::types::Value::Integer(limit as i64));
         let sql = format!(
-            "SELECT suggestions.path,suggestions.title,suggestions.alias
+            "SELECT suggestions.file_id,suggestions.path,suggestions.title,suggestions.alias,
+                    suggestions.alias IS NOT NULL AND (
+                      SELECT COUNT(DISTINCT other.file_id) FROM aliases other
+                      WHERE other.key=suggestions.alias_key
+                    )>1
              FROM (
-               SELECT f.path,f.title,NULL AS alias,f.title_key AS key FROM files f
+               SELECT f.id AS file_id,f.path,f.title,NULL AS alias,f.title_key AS key,
+                      NULL AS alias_key FROM files f
                WHERE f.title_key LIKE ?1 ESCAPE '\\'
                UNION ALL
-               SELECT f.path,f.title,a.alias,a.key FROM aliases a JOIN files f ON f.id=a.file_id
+               SELECT f.id AS file_id,f.path,f.title,a.alias,a.key,a.key AS alias_key
+               FROM aliases a JOIN files f ON f.id=a.file_id
                WHERE a.key LIKE ?1 ESCAPE '\\'
              ) suggestions
              JOIN files candidate ON candidate.path=suggestions.path
@@ -8553,13 +8683,28 @@ where
         );
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(arguments.iter()), |row| {
-            Ok(LinkSuggestion {
-                path: row.get(0)?,
-                title: row.get(1)?,
-                alias: row.get(2)?,
-            })
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, bool>(4)?,
+            ))
         })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(stmt);
+        rows.into_iter()
+            .map(|(file_id, path, title, alias, colliding_alias)| {
+                Ok(LinkSuggestion {
+                    path,
+                    title: title.clone(),
+                    alias,
+                    label: colliding_alias
+                        .then(|| self.alias_completion_label(file_id, &title))
+                        .transpose()?,
+                })
+            })
+            .collect()
     }
 
     /// The headings and block IDs of one note, in order, for `[[Note#` and `[[Note#^`.
@@ -12990,6 +13135,129 @@ mod tests {
             "M/Alpha.md",
             "the field's policy ranks within the range"
         );
+    }
+
+    #[test]
+    fn alias_suggestion_labels_use_each_candidates_ordered_link_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/first.schema.json"),
+            r#"{
+              "$id":"first_schema",
+              "x-notes":{"match":[{"property":"fixture_class","equals":"first"}]},
+              "properties":{
+                "fixture_class":{"type":"string"},
+                "attribute_a":{"type":"string"},
+                "attribute_b":{"type":"string"},
+                "attribute_c":{"type":"string"},
+                "attribute_d":{"type":"string"},
+                "attribute_e":{"type":"string"},
+                "link_one":{"type":"string","x-notes":{"kind":"link","disambiguate_by":["ATTRIBUTE_B","ATTRIBUTE_A","attribute_b"]}},
+                "link_two":{"type":"string","x-notes":{"kind":"link","disambiguate_by":["attribute_c","attribute_e","attribute_a"]}}
+              }
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".notes-app/schemas/second.schema.json"),
+            r#"{
+              "$id":"second_schema",
+              "x-notes":{"match":[{"property":"fixture_class","equals":"second"}]},
+              "properties":{
+                "fixture_class":{"type":"string"},
+                "attribute_a":{"type":"string"},
+                "attribute_b":{"type":"string"},
+                "attribute_c":{"type":"string"},
+                "attribute_d":{"type":"string"},
+                "link_one":{"type":"string","x-notes":{"kind":"link","disambiguate_by":["attribute_c","attribute_b","attribute_d"]}}
+              }
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Alpha.md"),
+            "---\nfixture_class: first\nATTRIBUTE_A: 東京\nATTRIBUTE_B: 共有\nATTRIBUTE_C: 共享\nATTRIBUTE_D: shared\naliases: [共同名称]\n---\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Bravo.md"),
+            "---\nfixture_class: second\nATTRIBUTE_A: 東京\nATTRIBUTE_B: 共有\nATTRIBUTE_C: 共享\nATTRIBUTE_D: shared\naliases: [共同名称]\n---\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Charlie.md"),
+            "---\nfixture_class: first\nATTRIBUTE_A: 東京\nATTRIBUTE_B: 共有\nATTRIBUTE_C: 共享\nATTRIBUTE_D: first\naliases: [Asymmetric name]\n---\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Delta.md"),
+            "---\nfixture_class: second\nATTRIBUTE_A: 東京\nATTRIBUTE_B: 共有\nATTRIBUTE_C: 共享\nATTRIBUTE_D: second\naliases: [Asymmetric name]\n---\n",
+        )
+        .unwrap();
+
+        let vault = Vault::open(dir.path()).unwrap();
+        let (_index_dir, mut index) = index_for(&dir);
+        index.sync(&vault).unwrap();
+        let reader = index.reader().unwrap();
+        let suggestions = reader.suggest_links("共同", 10).unwrap();
+
+        let labels = suggestions
+            .iter()
+            .map(|suggestion| {
+                (
+                    suggestion.path.as_str(),
+                    serde_json::to_value(suggestion).unwrap()["label"]
+                        .as_str()
+                        .map(str::to_owned),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            labels,
+            [
+                (
+                    "Alpha.md",
+                    Some("Alpha — ATTRIBUTE_B: 共有, ATTRIBUTE_A: 東京, attribute_c: 共享".into()),
+                ),
+                (
+                    "Bravo.md",
+                    Some(
+                        "Bravo — attribute_c: 共享, attribute_b: 共有, attribute_d: shared".into()
+                    ),
+                ),
+            ]
+        );
+
+        let empty_query = reader.suggest_links("", 10).unwrap();
+        assert_eq!(
+            empty_query
+                .iter()
+                .filter(|suggestion| suggestion.alias.as_deref() == Some("共同名称"))
+                .count(),
+            2
+        );
+
+        for path in ["Alpha.md", "Bravo.md"] {
+            assert!(
+                reader
+                    .property_inspector(path, None, None)
+                    .unwrap()
+                    .diagnostics
+                    .iter()
+                    .any(|diagnostic| diagnostic.code == "alias_collision")
+            );
+        }
+        for path in ["Charlie.md", "Delta.md"] {
+            assert!(
+                !reader
+                    .property_inspector(path, None, None)
+                    .unwrap()
+                    .diagnostics
+                    .iter()
+                    .any(|diagnostic| diagnostic.code == "alias_collision")
+            );
+        }
     }
 
     #[test]

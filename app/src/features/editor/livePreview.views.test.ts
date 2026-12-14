@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import { blockDecorations, blockPreview, coreViewBlocksChanged } from "./blocks";
 import { readOnly } from "./extensions";
 import { obsidianMarkdown } from "./markdownSyntax";
-import { composing, composingField, focusEffect, livePreview, livePreviewPlugin, previewHooks, readOnlyReconfigured, type PreviewHooks } from "./livePreview";
+import { composing, composingField, drawStaticViewBlocks, focusEffect, livePreview, livePreviewPlugin, previewHooks, readOnlyReconfigured, type PreviewHooks } from "./livePreview";
 
 function makeView(doc: string, hooks: PreviewHooks = {}, extra: Extension[] = [], coreViewBlocks?: readonly number[]) {
   const parent = document.createElement("div");
@@ -72,6 +72,22 @@ function expectInlineDecorationsRebuilt(
 }
 
 describe("live preview views", () => {
+  it("marks static view block roots for scoped styles", () => {
+    const root = document.createElement("div");
+    root.innerHTML = '<pre data-sourcepos="2:1-2:14"><code class="language-view">item-view</code></pre>';
+    const disposeView = vi.fn();
+    const draw = vi.fn(() => disposeView);
+
+    const dispose = drawStaticViewBlocks(root, "item.md", draw, 20);
+    try {
+      expect(root.querySelector<HTMLElement>(".cm-lp-view-block")?.dataset.scopeId).toBe("view-block");
+      expect(draw).toHaveBeenCalledWith("item.md", 2, "item-view", expect.any(HTMLElement), 20);
+    } finally {
+      dispose();
+    }
+    expect(disposeView).toHaveBeenCalledOnce();
+  });
+
   it("preserves distant view widgets when prose changes", () => {
     const source = [
       "Before",

@@ -6096,6 +6096,7 @@ mod tests {
               "properties":{
                 "fixture_class":{"type":"string"},
                 "attribute_a":{"type":"string"},
+                "non_link_field":{"type":"string","x-notes":{"disambiguate_by":["attribute_a"]}},
                 "link_field":{"type":"string","x-notes":{"kind":"link","disambiguate_by":["attribute_a"]}}
               }
             }"#,
@@ -6110,6 +6111,7 @@ mod tests {
             }"#,
         )
         .unwrap();
+        fs::write(schemas.join("broken.schema.json"), "{").unwrap();
         fs::write(
             dir.path().join("Current.md"),
             "---\nfixture_class: current\nattribute_a: local\n---\n",
@@ -6125,15 +6127,20 @@ mod tests {
         .unwrap();
         fs::write(
             dir.path().join("A/Alpha.md"),
-            "---\nfixture_class: target\nattribute_a: different\n---\n",
+            "---\nfixture_class: target\nATTRIBUTE_A: different\n---\n",
         )
         .unwrap();
         fs::write(
             dir.path().join("M/Alpha.md"),
-            "---\nfixture_class: target\nattribute_a: local\n---\n",
+            "---\nfixture_class: target\nATTRIBUTE_A: local\n---\n",
         )
         .unwrap();
         let (_index, session, _events) = open(&dir);
+
+        assert!(matches!(
+            session.suggest_links_for_note("Missing.md", "link_field", "alpha", 10),
+            Err(crate::Error::NotANote(_))
+        ));
 
         let completion_order = session
             .suggest_links("alpha", 10)
@@ -6167,6 +6174,25 @@ mod tests {
                 .path,
             "M/Alpha.md"
         );
+
+        let case_variant_field_order = session
+            .suggest_links_for_note("Current.md", "LINK_FIELD", "alpha", 10)
+            .unwrap()
+            .into_iter()
+            .map(|suggestion| suggestion.path)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            case_variant_field_order,
+            ["0/Alpha.md", "M/Alpha.md", "A/Alpha.md"]
+        );
+
+        let non_link_field_order = session
+            .suggest_links_for_note("Current.md", "non_link_field", "alpha", 10)
+            .unwrap()
+            .into_iter()
+            .map(|suggestion| suggestion.path)
+            .collect::<Vec<_>>();
+        assert_eq!(non_link_field_order, completion_order);
     }
 
     #[test]

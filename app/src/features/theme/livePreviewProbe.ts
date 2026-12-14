@@ -3,10 +3,8 @@ import { EditorView } from "@codemirror/view";
 import { noteEditorExtensions } from "../editor/extensions";
 import "../../styles/index.css";
 import { applyTheme } from "./apply";
-import { renderedLineBoxHeights } from "./lineBoxes";
+import { probeRenderedLineBoxInvariant, type LineBoxProbeAction } from "./lineBoxes";
 import type { ThemeLoad } from "../../host";
-
-type ProbeResult = { action: string; status: "pass" | "fail"; heights: number[] };
 
 const output = document.querySelector<HTMLElement>("#results")
   ?? (() => { throw new Error("The Live Preview probe page is incomplete."); })();
@@ -40,53 +38,43 @@ function settleLayout(): Promise<void> {
   return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 }
 
-function sameHeights(expected: number[], actual: number[]): boolean {
-  return expected.length === actual.length
-    && expected.every((height, index) => Math.abs(height - actual[index]!) <= 0.01);
-}
-
 async function run(): Promise<void> {
   applyTheme(null);
-  await settleLayout();
-  const baseline = renderedLineBoxHeights(view.contentDOM);
-  const results: ProbeResult[] = [];
   const themes = [
     theme("paper", { "--text-size": "14px", "--font-text": "Arial, sans-serif", "--accent": "#2b5b84" }),
     theme("compact", { "--text-size": "11px", "--font-text": "monospace", "--accent": "#536a44" }),
   ];
+  const actions: LineBoxProbeAction[] = [];
+  const lastLine = view.state.doc.line(view.state.doc.lines);
+  actions.push({
+    action: `cursor to line ${view.state.doc.lines}`,
+    run: () => view.dispatch({ selection: { anchor: lastLine.from } }),
+  });
 
   for (const selected of themes) {
-    applyTheme(selected, { typography: true });
-    await settleLayout();
-    const afterSwitch = renderedLineBoxHeights(view.contentDOM);
-    results.push({
+    actions.push({
       action: `switch to ${selected.theme_id}`,
-      status: sameHeights(baseline, afterSwitch) ? "pass" : "fail",
-      heights: afterSwitch,
+      run: () => applyTheme(selected, { typography: true }),
     });
 
     for (let lineNumber = 1; lineNumber <= view.state.doc.lines; lineNumber += 1) {
       const line = view.state.doc.line(lineNumber);
-      view.dispatch({ selection: { anchor: line.from } });
-      await settleLayout();
-      const afterCursorMove = renderedLineBoxHeights(view.contentDOM);
-      results.push({
+      actions.push({
         action: `${selected.theme_id} cursor to line ${lineNumber}`,
-        status: sameHeights(baseline, afterCursorMove) ? "pass" : "fail",
-        heights: afterCursorMove,
+        run: () => view.dispatch({ selection: { anchor: line.from } }),
       });
     }
   }
 
-  const failed = results.some((result) => result.status === "fail");
+  const report = await probeRenderedLineBoxInvariant(view.contentDOM, actions, settleLayout);
   output.textContent = JSON.stringify({
     engine: navigator.userAgent,
     measurement: "HTMLElement.getBoundingClientRect().height for each rendered .cm-line",
-    baseline,
-    results,
-    status: failed ? "fail" : "pass",
+    baseline: report.baseline,
+    results: report.results,
+    status: report.status,
   }, null, 2);
-  output.dataset.status = failed ? "fail" : "pass";
+  output.dataset.status = report.status;
 }
 
 void run().catch((error: unknown) => {
