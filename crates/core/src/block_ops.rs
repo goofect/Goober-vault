@@ -1608,10 +1608,21 @@ fn drive_journal(
                             journal.source_after_refs_hash.clone(),
                         );
                     }
-                    Ok(false) => {
-                        journal.source_refs_skipped =
-                            Some("source changed after the destination commit".into());
-                    }
+                    Ok(false) => match disk_hash(root, &journal.source).as_deref() {
+                        Some(hash) if hash == journal.source_after_refs_hash => {
+                            journal.source_refs_written = true;
+                            journal.source_refs_skipped = None;
+                        }
+                        Some(hash) if hash == journal.source_after_remove_hash => {
+                            journal.source_refs_written = true;
+                            journal.source_removed = true;
+                            journal.source_refs_skipped = None;
+                        }
+                        _ => {
+                            journal.source_refs_skipped =
+                                Some("source changed after the destination commit".into());
+                        }
+                    },
                     Err(error) => journal.source_refs_skipped = Some(error.to_string()),
                 }
             }
@@ -1649,8 +1660,13 @@ fn drive_journal(
                     written_hashes.insert(note.clone(), after_hash.clone());
                 }
                 Ok(false) => {
-                    journal.referrers[index].skipped =
-                        Some("referrer changed during the move".into());
+                    if disk_hash(root, &note).as_deref() == Some(after_hash.as_str()) {
+                        journal.referrers[index].done = true;
+                        journal.referrers[index].skipped = None;
+                    } else {
+                        journal.referrers[index].skipped =
+                            Some("referrer changed during the move".into());
+                    }
                 }
                 Err(error) => journal.referrers[index].skipped = Some(error.to_string()),
             }
@@ -1690,8 +1706,15 @@ fn drive_journal(
                         );
                     }
                     Ok(false) => {
-                        journal.source_refs_skipped =
-                            Some("source changed before block removal".into());
+                        if disk_hash(root, &journal.source).as_deref()
+                            == Some(journal.source_after_remove_hash.as_str())
+                        {
+                            journal.source_removed = true;
+                            journal.source_refs_skipped = None;
+                        } else {
+                            journal.source_refs_skipped =
+                                Some("source changed before block removal".into());
+                        }
                     }
                     Err(error) => journal.source_refs_skipped = Some(error.to_string()),
                 }
@@ -2742,7 +2765,10 @@ fn heading_level(source: &str, block: &Block) -> Result<usize> {
     let text = source
         .get(line.0..line.1)
         .ok_or_else(|| Error::UnsafePatch("heading line is outside the source".into()))?;
-    let trimmed = text.trim_start_matches(' ');
+    let trimmed = text
+        .strip_prefix('\u{feff}')
+        .unwrap_or(text)
+        .trim_start_matches(' ');
     let atx = trimmed.bytes().take_while(|byte| *byte == b'#').count();
     if (1..=6).contains(&atx)
         && trimmed
@@ -3919,6 +3945,371 @@ mod tests {
         let sweep = sweep_block_move(&fresh_vault, &reader, &journal_dir, &report.move_id).unwrap();
         assert!(!sweep.sweep_pending);
         assert!(incomplete_block_moves(&journal_dir).unwrap().is_empty());
+    }
+
+    #[test]
+    fn extract_preserves_bom_crlf_and_unicode_with_an_empty_skeleton() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        let local_dir = tempfile::tempdir().unwrap();
+        let source_text = "\u{feff}## Café 🧩\r\n\r\n### 子 😀\r\n\r\nRésumé text.\r\n";
+        fs::write(vault_dir.path().join("Source.md"), source_text).unwrap();
+        let vault = Vault::open(vault_dir.path()).unwrap();
+        let catalog = Catalog::open(
+            vault_dir.path(),
+            &local_dir.path().join("catalog-device.json"),
+        )
+        .unwrap();
+        let source_file = vault.read_note("Source.md").unwrap();
+        let analysis = analyze(source_text);
+        let fingerprints = crate::metadata::block_fingerprints("Source.md", source_text, &analysis);
+        let ordinal = analysis
+            .blocks
+            .iter()
+            .position(|block| block.heading_path.as_deref() == Some("Café 🧩"))
+            .unwrap();
+        let source_id = catalog.mint_identity(&fingerprints[ordinal]).unwrap();
+        let (mut index, _) =
+            crate::index::Index::open(&local_dir.path().join("index.sqlite")).unwrap();
+        index.sync_with_catalog(&vault, &catalog).unwrap();
+        let reader = index.reader().unwrap();
+        let journal_dir = local_dir.path().join("move-journals");
+
+        let plan = plan_block_extract(
+            &vault,
+            &catalog,
+            &reader,
+            BlockExtractRequest {
+                source: BlockRef {
+                    note: "Source.md".into(),
+                    block_id: source_id,
+                },
+                destination: "Extracted.md".into(),
+                title: "Café 🧩".into(),
+                skeleton: String::new(),
+                expected_source: source_file.revision,
+            },
+        )
+        .unwrap();
+
+        let report = commit_block_extract(&vault, &catalog, &journal_dir, plan).unwrap();
+
+        assert_eq!(report.state, BlockMoveState::Completed);
+        let source_after = fs::read(vault.root().join("Source.md")).unwrap();
+        let destination_after = fs::read_to_string(vault.root().join("Extracted.md")).unwrap();
+        assert!(source_after.starts_with(b"\xef\xbb\xbf"));
+        assert!(
+            String::from_utf8(source_after)
+                .unwrap()
+                .contains("## Café 🧩\r\n\r\n![[Café 🧩]]")
+        );
+        assert!(destination_after.starts_with("# Café 🧩\r\n^"));
+        assert!(destination_after.contains("## 子 😀\r\n\r\nRésumé text."));
+    }
+
+    #[test]
+    fn extract_refuses_missing_or_evicted_sources_without_writing() {
+        let missing = fixture(false);
+        fs::remove_file(missing.vault.root().join("Source.md")).unwrap();
+        let reader = missing.index.reader().unwrap();
+        let error = plan_block_extract(
+            &missing.vault,
+            &missing.catalog,
+            &reader,
+            BlockExtractRequest {
+                source: missing.source.clone(),
+                destination: "Extracted.md".into(),
+                title: "Extracted".into(),
+                skeleton: String::new(),
+                expected_source: missing.source_revision.clone(),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.code(), "not_found");
+        assert!(!missing.vault.root().join("Extracted.md").exists());
+        assert!(
+            incomplete_block_moves(&missing.journal_dir)
+                .unwrap()
+                .is_empty()
+        );
+
+        let mut evicted = fixture(false);
+        evicted.vault.mark_unavailable_for_test("Source.md");
+        fs::remove_file(evicted.vault.root().join("Source.md")).unwrap();
+        let reader = evicted.index.reader().unwrap();
+        let error = plan_block_extract(
+            &evicted.vault,
+            &evicted.catalog,
+            &reader,
+            BlockExtractRequest {
+                source: evicted.source.clone(),
+                destination: "Extracted.md".into(),
+                title: "Extracted".into(),
+                skeleton: String::new(),
+                expected_source: evicted.source_revision.clone(),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.code(), "file_unavailable");
+        assert!(!evicted.vault.root().join("Extracted.md").exists());
+        assert!(
+            incomplete_block_moves(&evicted.journal_dir)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn extract_refuses_an_empty_source_note_without_writing() {
+        let mut fixture = fixture(false);
+        fs::write(fixture.vault.root().join("Source.md"), "").unwrap();
+        let source_revision = fixture.vault.read_note("Source.md").unwrap().revision;
+        fixture
+            .index
+            .sync_with_catalog(&fixture.vault, &fixture.catalog)
+            .unwrap();
+        let reader = fixture.index.reader().unwrap();
+
+        let error = plan_block_extract(
+            &fixture.vault,
+            &fixture.catalog,
+            &reader,
+            BlockExtractRequest {
+                source: fixture.source.clone(),
+                destination: "Extracted.md".into(),
+                title: "Extracted".into(),
+                skeleton: String::new(),
+                expected_source: source_revision,
+            },
+        )
+        .unwrap_err();
+
+        assert_eq!(error.code(), "block_gone");
+        assert_eq!(
+            fs::read(fixture.vault.root().join("Source.md")).unwrap(),
+            b""
+        );
+        assert!(!fixture.vault.root().join("Extracted.md").exists());
+        assert!(
+            incomplete_block_moves(&fixture.journal_dir)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn extract_refuses_an_unreadable_referrer_without_writing() {
+        let fixture = fixture(true);
+        let referrer = fixture.vault.root().join("Referrer.md");
+        fs::remove_file(&referrer).unwrap();
+        fs::create_dir(&referrer).unwrap();
+        let reader = fixture.index.reader().unwrap();
+
+        let error = plan_block_extract(
+            &fixture.vault,
+            &fixture.catalog,
+            &reader,
+            BlockExtractRequest {
+                source: fixture.source.clone(),
+                destination: "Extracted.md".into(),
+                title: "Extracted".into(),
+                skeleton: String::new(),
+                expected_source: fixture.source_revision.clone(),
+            },
+        )
+        .unwrap_err();
+
+        assert_eq!(error.code(), "io");
+        assert!(!fixture.vault.root().join("Extracted.md").exists());
+        assert!(
+            incomplete_block_moves(&fixture.journal_dir)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn extract_commit_rejects_stale_source_and_referrer_revisions() {
+        let source_stale = fixture(false);
+        let reader = source_stale.index.reader().unwrap();
+        let plan = plan_block_extract(
+            &source_stale.vault,
+            &source_stale.catalog,
+            &reader,
+            BlockExtractRequest {
+                source: source_stale.source.clone(),
+                destination: "Extracted.md".into(),
+                title: "Extracted".into(),
+                skeleton: String::new(),
+                expected_source: source_stale.source_revision.clone(),
+            },
+        )
+        .unwrap();
+        let source_path = source_stale.vault.root().join("Source.md");
+        fs::write(&source_path, "external edit\n").unwrap();
+        let error = commit_block_extract(
+            &source_stale.vault,
+            &source_stale.catalog,
+            &source_stale.journal_dir,
+            plan,
+        )
+        .unwrap_err();
+        assert_eq!(error.code(), "stale_plan");
+        assert_eq!(fs::read_to_string(source_path).unwrap(), "external edit\n");
+        assert!(!source_stale.vault.root().join("Extracted.md").exists());
+        assert!(
+            incomplete_block_moves(&source_stale.journal_dir)
+                .unwrap()
+                .is_empty()
+        );
+
+        let referrer_stale = fixture(true);
+        let reader = referrer_stale.index.reader().unwrap();
+        let plan = plan_block_extract(
+            &referrer_stale.vault,
+            &referrer_stale.catalog,
+            &reader,
+            BlockExtractRequest {
+                source: referrer_stale.source.clone(),
+                destination: "Extracted.md".into(),
+                title: "Extracted".into(),
+                skeleton: String::new(),
+                expected_source: referrer_stale.source_revision.clone(),
+            },
+        )
+        .unwrap();
+        assert!(
+            plan.summary
+                .referrers
+                .iter()
+                .any(|referrer| referrer.note == "Referrer.md")
+        );
+        let referrer_path = referrer_stale.vault.root().join("Referrer.md");
+        fs::write(&referrer_path, "external edit\n").unwrap();
+        let error = commit_block_extract(
+            &referrer_stale.vault,
+            &referrer_stale.catalog,
+            &referrer_stale.journal_dir,
+            plan,
+        )
+        .unwrap_err();
+        assert_eq!(error.code(), "stale_plan");
+        assert_eq!(
+            fs::read_to_string(referrer_path).unwrap(),
+            "external edit\n"
+        );
+        assert!(!referrer_stale.vault.root().join("Extracted.md").exists());
+        assert!(
+            incomplete_block_moves(&referrer_stale.journal_dir)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn concurrent_extractions_to_the_same_destination_do_not_overwrite_or_lose_content() {
+        let mut fixture = fixture(false);
+        let reader = fixture.index.reader().unwrap();
+        let make_plan = || {
+            plan_block_extract(
+                &fixture.vault,
+                &fixture.catalog,
+                &reader,
+                BlockExtractRequest {
+                    source: fixture.source.clone(),
+                    destination: "Extracted.md".into(),
+                    title: "Extracted".into(),
+                    skeleton: String::new(),
+                    expected_source: fixture.source_revision.clone(),
+                },
+            )
+            .unwrap()
+        };
+        let first_plan = make_plan();
+        let second_plan = make_plan();
+        assert_eq!(
+            first_plan.journal.source_after_refs_hash,
+            second_plan.journal.source_after_refs_hash
+        );
+        assert_eq!(
+            first_plan.journal.source_after_remove_hash,
+            second_plan.journal.source_after_remove_hash
+        );
+        assert_eq!(
+            first_plan.journal.destination_after_hash,
+            second_plan.journal.destination_after_hash
+        );
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let (first, second) = std::thread::scope(|scope| {
+            let first_barrier = barrier.clone();
+            let first_vault = &fixture.vault;
+            let first_catalog = &fixture.catalog;
+            let first_journal_dir = &fixture.journal_dir;
+            let first = scope.spawn(move || {
+                first_barrier.wait();
+                commit_block_extract(first_vault, first_catalog, first_journal_dir, first_plan)
+            });
+            let second_barrier = barrier.clone();
+            let second_vault = &fixture.vault;
+            let second_catalog = &fixture.catalog;
+            let second_journal_dir = &fixture.journal_dir;
+            let second = scope.spawn(move || {
+                second_barrier.wait();
+                commit_block_extract(
+                    second_vault,
+                    second_catalog,
+                    second_journal_dir,
+                    second_plan,
+                )
+            });
+            (first.join().unwrap(), second.join().unwrap())
+        });
+
+        assert!(first.is_ok() || second.is_ok());
+        for result in [&first, &second] {
+            match result {
+                Ok(_) => {}
+                Err(error) => assert!(matches!(
+                    error,
+                    Error::StalePlan(_) | Error::AlreadyExists(_)
+                )),
+            }
+        }
+        let destination_after =
+            fs::read_to_string(fixture.vault.root().join("Extracted.md")).unwrap();
+        assert!(destination_after.contains("Moved text"));
+        fixture
+            .index
+            .sync_with_catalog(&fixture.vault, &fixture.catalog)
+            .unwrap();
+        let reader = fixture.index.reader().unwrap();
+        let recovered = recover_block_moves(
+            &fixture.vault,
+            &fixture.catalog,
+            &reader,
+            &fixture.journal_dir,
+        )
+        .unwrap();
+        for report in &recovered {
+            assert_eq!(report.state, BlockMoveState::Completed, "{report:#?}");
+            if report.sweep_pending {
+                let sweep = sweep_block_move(
+                    &fixture.vault,
+                    &reader,
+                    &fixture.journal_dir,
+                    &report.move_id,
+                )
+                .unwrap();
+                assert!(!sweep.sweep_pending);
+            }
+        }
+        let source_after = fs::read_to_string(fixture.vault.root().join("Source.md")).unwrap();
+        assert!(source_after.contains("![[Extracted]]"));
+        let incomplete = incomplete_block_moves(&fixture.journal_dir).unwrap();
+        assert!(
+            incomplete.is_empty(),
+            "{incomplete:#?}; {first:?}; {second:?}"
+        );
     }
 
     #[test]
