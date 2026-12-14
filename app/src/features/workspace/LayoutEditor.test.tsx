@@ -50,6 +50,16 @@ function openEditor() {
   return opener;
 }
 
+function openFallbackEditor() {
+  setState("activeLayoutId", null);
+  const opener = document.createElement("button");
+  opener.textContent = "Open fallback editor";
+  document.body.append(opener);
+  opener.focus();
+  window.dispatchEvent(new CustomEvent("workspace:layout-edit", { detail: { layoutId: null } }));
+  return opener;
+}
+
 beforeEach(() => {
   root = document.createElement("div");
   document.body.append(root);
@@ -121,6 +131,208 @@ describe("layout JSON editor", () => {
     panelLabel?.click();
     expect(panelItem.getAttribute("aria-selected")).toBe("true");
     expect(rootItem.getAttribute("aria-selected")).toBe("false");
+  });
+
+  it("generates panel fields from the selected descriptor and previews draft changes", () => {
+    openEditor();
+    const panelItem = [...root.querySelectorAll<HTMLLIElement>("[role='treeitem']")]
+      .find((item) => item.getAttribute("aria-label") === "Alpha (list)")!;
+    panelItem.focus();
+
+    const name = root.querySelector<HTMLInputElement>("input[aria-label='Panel name']");
+    const kind = root.querySelector<HTMLSelectElement>("select[aria-label='Panel kind']");
+    const preview = root.querySelector<HTMLElement>("[aria-label='Layout preview']");
+    expect(name?.value).toBe("Alpha");
+    expect(kind?.value).toBe("list");
+    expect(preview?.textContent).toContain("Alpha");
+
+    name!.value = "Bravo";
+    name!.dispatchEvent(new Event("input", { bubbles: true }));
+
+    const draft = JSON.parse(root.querySelector<HTMLTextAreaElement>("textarea")!.value);
+    expect(draft.root.children[0].tabs[0].name).toBe("Bravo");
+    expect(draft.root.children[0].tabs[0].extension).toEqual({ keep: true });
+    expect(root.querySelector("[role='treeitem'][aria-label='Bravo (list)']")).not.toBeNull();
+    expect(preview?.textContent).toContain("Bravo");
+    expect(hostMock.layoutSaveText).not.toHaveBeenCalled();
+  });
+
+  it("keeps Unicode panel names intact in the generated form and preview", () => {
+    openEditor();
+    root.querySelector<HTMLLIElement>("[aria-label='Alpha (list)']")!.focus();
+    const name = root.querySelector<HTMLInputElement>("input[aria-label='Panel name']")!;
+    const panelName = "Māori café — 東京 🧑🏽‍💻";
+
+    name.value = panelName;
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+
+    const draft = JSON.parse(root.querySelector<HTMLTextAreaElement>("textarea")!.value);
+    expect(draft.root.children[0].tabs[0].name).toBe(panelName);
+    expect(root.querySelector("[aria-label='Layout preview']")?.textContent).toContain(panelName);
+    expect(
+      [...root.querySelectorAll<HTMLElement>("[role='treeitem']")]
+        .some((item) => item.getAttribute("aria-label") === `${panelName} (list)`),
+    ).toBe(true);
+  });
+
+  it("edits generated source and tree fields while retaining undeclared members", () => {
+    const current = layout();
+    const panel = (current.raw as { root: { children: Array<{ tabs: Array<Record<string, unknown>> }> } })
+      .root.children[0].tabs[0];
+    Object.assign(panel, {
+      kind: "tree",
+      source: { schema: "Alpha", extension: { keep: true } },
+      predicate: "connects",
+      dir: "outgoing",
+      depth: 4,
+    });
+    setState("layoutRegistry", { layouts: [current], diagnostics: [] });
+    openEditor();
+    root.querySelector<HTMLLIElement>("[aria-label='Alpha (tree)']")!.focus();
+
+    const sourceKind = root.querySelector<HTMLSelectElement>("select[aria-label='Source kind']")!;
+    expect(sourceKind.value).toBe("schema");
+    expect(root.querySelector<HTMLInputElement>("input[aria-label='Tree predicate']")?.value).toBe("connects");
+    expect(root.querySelector<HTMLSelectElement>("select[aria-label='Tree direction']")?.value).toBe("outgoing");
+
+    sourceKind.value = "tag";
+    sourceKind.dispatchEvent(new Event("change", { bubbles: true }));
+    const sourceValue = root.querySelector<HTMLInputElement>("input[aria-label='Source value']")!;
+    sourceValue.value = "Beta";
+    sourceValue.dispatchEvent(new Event("input", { bubbles: true }));
+    const predicate = root.querySelector<HTMLInputElement>("input[aria-label='Tree predicate']")!;
+    predicate.value = "links-to";
+    predicate.dispatchEvent(new Event("input", { bubbles: true }));
+
+    const draft = JSON.parse(root.querySelector<HTMLTextAreaElement>("textarea")!.value);
+    expect(draft.root.children[0].tabs[0]).toMatchObject({
+      source: { tag: "Beta", extension: { keep: true } },
+      predicate: "links-to",
+      dir: "outgoing",
+      depth: 4,
+      extension: { keep: true },
+    });
+  });
+
+  it("keeps unsupported panel kinds and their data intact in the generated form", () => {
+    const current = layout();
+    const panel = (current.raw as { root: { children: Array<{ tabs: Array<Record<string, unknown>> }> } })
+      .root.children[0].tabs[0];
+    Object.assign(panel, { kind: "future_kind", future_member: { keep: true } });
+    setState("layoutRegistry", { layouts: [current], diagnostics: [] });
+    openEditor();
+    root.querySelector<HTMLLIElement>("[aria-label='Alpha (future_kind)']")!.focus();
+
+    expect(root.querySelector<HTMLSelectElement>("select[aria-label='Panel kind']")?.value).toBe("future_kind");
+    root.querySelector<HTMLInputElement>("input[aria-label='Panel name']")!.value = "Bravo";
+    root.querySelector<HTMLInputElement>("input[aria-label='Panel name']")!
+      .dispatchEvent(new Event("input", { bubbles: true }));
+
+    const draft = JSON.parse(root.querySelector<HTMLTextAreaElement>("textarea")!.value);
+    expect(draft.root.children[0].tabs[0]).toMatchObject({
+      kind: "future_kind",
+      name: "Bravo",
+      future_member: { keep: true },
+    });
+  });
+
+  it("shows an accessible preview message for invalid JSON without changing the draft", () => {
+    openEditor();
+    const textarea = root.querySelector<HTMLTextAreaElement>("textarea")!;
+    textarea.value = "{ invalid";
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+
+    expect(root.querySelector("[aria-label='Layout preview']")?.textContent).toContain("valid JSON");
+    expect(textarea.value).toBe("{ invalid");
+  });
+
+  it("edits the code fallback as a draft and creates a declared layout on first save", async () => {
+    const opener = openFallbackEditor();
+    expect(root.querySelector("h2")?.textContent).toContain("Create layout from fallback");
+    const textarea = root.querySelector<HTMLTextAreaElement>("textarea")!;
+    const fallbackDraft = JSON.parse(textarea.value);
+    expect(fallbackDraft.root).toEqual({ tabs: [{ kind: "editor" }] });
+    expect(fallbackDraft.docks).toEqual({
+      left: { tabs: [{ kind: "file_tree" }] },
+      right: { tabs: [{ kind: "record", follow_focus: true }] },
+    });
+    expect(hostMock.layoutSaveText).not.toHaveBeenCalled();
+
+    const id = root.querySelector<HTMLInputElement>("input[aria-label='Layout ID']")!;
+    id.value = "layout-created";
+    id.dispatchEvent(new Event("input", { bubbles: true }));
+    const name = root.querySelector<HTMLInputElement>("input[aria-label='Layout name']")!;
+    name.value = "Alpha";
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+    const savedRaw = JSON.parse(textarea.value);
+    const created = {
+      ...layout(),
+      spec: { ...layout().spec, id: "layout-created", name: "Alpha" },
+      hash: "hash-created",
+      raw: savedRaw,
+    };
+    hostMock.layoutSaveText.mockResolvedValue(created);
+
+    root.querySelector<HTMLButtonElement>(".layout-editor-actions button:last-child")!.click();
+
+    await vi.waitFor(() => expect(hostMock.layoutSaveText).toHaveBeenCalledOnce());
+    expect(hostMock.layoutSaveText).toHaveBeenCalledWith({
+      id: "layout-created",
+      raw_json: JSON.stringify(savedRaw, null, 2),
+      expected_hash: null,
+    });
+    await vi.waitFor(() => expect(state.activeLayoutId).toBe("layout-created"));
+    expect(state.layoutRegistry?.layouts.map(({ spec }) => spec.id)).toEqual(["layout-created", "layout-main"]);
+    expect(root.querySelector("dialog")?.open).toBe(false);
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it("keeps a fallback draft open when its create-only file action finds an existing ID", async () => {
+    openFallbackEditor();
+    const id = root.querySelector<HTMLInputElement>("input[aria-label='Layout ID']")!;
+    id.value = "layout-main";
+    id.dispatchEvent(new Event("input", { bubbles: true }));
+    const draft = root.querySelector<HTMLTextAreaElement>("textarea")!.value;
+    hostMock.layoutSaveText.mockRejectedValue(new Error("layout 'layout-main' already exists"));
+
+    root.querySelector<HTMLButtonElement>(".layout-editor-actions button:last-child")!.click();
+
+    await vi.waitFor(() => expect(root.querySelector('[role="status"]')?.textContent).toContain("already exists"));
+    expect(root.querySelector("dialog")?.open).toBe(true);
+    expect(root.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe(draft);
+    expect(hostMock.layoutSaveText).toHaveBeenCalledWith(expect.objectContaining({
+      id: "layout-main",
+      expected_hash: null,
+    }));
+    expect(state.activeLayoutId).toBeNull();
+  });
+
+  it("saves an existing layout copy through the create-only path", async () => {
+    openEditor();
+    root.querySelector<HTMLButtonElement>("button[aria-label='Save as new layout']")!.click();
+    const id = root.querySelector<HTMLInputElement>("input[aria-label='Layout ID']")!;
+    await vi.waitFor(() => expect(document.activeElement).toBe(id));
+    id.value = "layout-copy";
+    id.dispatchEvent(new Event("input", { bubbles: true }));
+    const savedRaw = JSON.parse(root.querySelector<HTMLTextAreaElement>("textarea")!.value);
+    const copy = {
+      ...layout(),
+      spec: { ...layout().spec, id: "layout-copy" },
+      hash: "hash-copy",
+      raw: savedRaw,
+    };
+    hostMock.layoutSaveText.mockResolvedValue(copy);
+
+    root.querySelector<HTMLButtonElement>(".layout-editor-actions button:last-child")!.click();
+
+    await vi.waitFor(() => expect(hostMock.layoutSaveText).toHaveBeenCalledOnce());
+    expect(hostMock.layoutSaveText).toHaveBeenCalledWith({
+      id: "layout-copy",
+      raw_json: JSON.stringify(savedRaw, null, 2),
+      expected_hash: null,
+    });
+    await vi.waitFor(() => expect(state.activeLayoutId).toBe("layout-copy"));
+    expect(state.layoutRegistry?.layouts.map(({ spec }) => spec.id)).toEqual(["layout-copy", "layout-main"]);
   });
 
   it("disables outdent for the only child of a split with unknown members", () => {
