@@ -3,5 +3,6 @@
 /**
  * One key of an undo or redo of app-only values (D22): a value to set again or, with
  * `retire`, the absence the key had before, restored by retiring it (§5.1).
+ * D147 records that absence as a revision-checked remove so inheritance resumes.
  */
 export type AppPropertyRestore = { key: string, value: unknown, retire: boolean, expected_heads: Array<string>, };
