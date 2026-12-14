@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const hostMock = vi.hoisted(() => ({ windowZoom: vi.fn(), noteBlocks: vi.fn(), blockMakePortable: vi.fn() }));
+const hostMock = vi.hoisted(() => ({ freeFormCssSetEnabled: vi.fn(), windowZoom: vi.fn(), noteBlocks: vi.fn(), blockMakePortable: vi.fn() }));
 const registryMock = vi.hoisted(() => ({ editorSessionFor: vi.fn() }));
 vi.mock("./features/editor/registry", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./features/editor/registry")>()),
@@ -527,5 +527,19 @@ describe("note commands", () => {
       code: "keymap_command_unknown",
       message: "'item.missing' (mod+4) is not a known command.",
     })]);
+  });
+});
+
+describe("free-form CSS commands", () => {
+  it("lists turning it on and off, and each asks the host to switch this device", async () => {
+    hostMock.freeFormCssSetEnabled.mockResolvedValue({ enabled: false, css: "", diagnostics: [], keep_previous: false });
+    for (const [id, enabled] of [["css.free_form.disable", false], ["css.free_form.enable", true]] as const) {
+      const command = commandsForCurrentWorkspace().find((entry) => entry.id === id);
+      expect(command).toBeDefined();
+      command!.run();
+      await vi.waitFor(() => expect(hostMock.freeFormCssSetEnabled).toHaveBeenLastCalledWith(enabled));
+    }
+    expect(commandsForCurrentWorkspace().find((entry) => entry.id === "css.free_form.disable")!.title)
+      .toBe("Turn off free-form CSS");
   });
 });

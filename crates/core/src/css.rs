@@ -4,13 +4,29 @@ use cssparser::{
     StyleSheetParser, Token,
 };
 
+use std::fs;
+use std::io::Read;
+use std::path::Path;
+
+use serde::Serialize;
+use ts_rs::TS;
+
+use crate::metadata::DiagnosticSeverity;
+
 const MAX_FREE_FORM_CSS_BYTES: usize = 256 * 1024;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The per-device switch, in the per-vault app data and never in the vault (D156, D128).
+pub const FREE_FORM_SWITCH_FILE: &str = "free-form-css.json";
+/// The stylesheet, relative to the vault root.
+pub const FREE_FORM_STYLESHEET_PATH: &str = ".notes-app/themes/free-form.css";
+const MAX_SWITCH_BYTES: u64 = 4 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct CssDiagnostic {
     pub code: String,
     pub message: String,
-    pub line: Option<usize>,
+    pub severity: DiagnosticSeverity,
+    pub line: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,8 +39,22 @@ fn diagnostic(code: &str, message: impl Into<String>, line: Option<usize>) -> Cs
     CssDiagnostic {
         code: code.to_owned(),
         message: message.into(),
-        line,
+        severity: match code {
+            "css.state_invalid" | "css.height_check" | "css.maker_unbalanced" => {
+                DiagnosticSeverity::Error
+            }
+            _ => DiagnosticSeverity::Warning,
+        },
+        line: line.map(|line| line as u32),
     }
+}
+
+fn too_large() -> CssDiagnostic {
+    diagnostic(
+        "css.too_large",
+        "The stylesheet exceeds the 256 KiB limit and was skipped.",
+        None,
+    )
 }
 
 /// Parses a user stylesheet, removes disallowed rules and addresses, and serializes the result.
@@ -32,11 +62,7 @@ pub fn read_free_form_css(source: &str) -> FreeFormCss {
     if source.len() > MAX_FREE_FORM_CSS_BYTES {
         return FreeFormCss {
             css: String::new(),
-            diagnostics: vec![diagnostic(
-                "css.too_large",
-                "The stylesheet exceeds the 256 KiB limit and was skipped.",
-                None,
-            )],
+            diagnostics: vec![too_large()],
         };
     }
 
@@ -698,6 +724,149 @@ fn hex(value: u8) -> Option<u8> {
     }
 }
 
+/// Whether this device lets the vault's stylesheet apply (section 11).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FreeFormSwitch {
+    On,
+    /// A missing file, or `"enabled": false`.
+    Off,
+    /// An unreadable file or an unknown `version`: the CSS stays off.
+    Invalid(CssDiagnostic),
+}
+
+fn state_invalid(reason: &str) -> FreeFormSwitch {
+    FreeFormSwitch::Invalid(diagnostic(
+        "css.state_invalid",
+        format!("{FREE_FORM_SWITCH_FILE} cannot be used ({reason}), so free-form CSS stays off."),
+        None,
+    ))
+}
+
+/// Reads `free-form-css.json` from the per-vault app data. A missing file means off.
+pub fn read_free_form_switch(store_dir: Option<&Path>) -> FreeFormSwitch {
+    let Some(dir) = store_dir else {
+        return FreeFormSwitch::Off;
+    };
+    let file = match fs::File::open(dir.join(FREE_FORM_SWITCH_FILE)) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return FreeFormSwitch::Off,
+        Err(error) => return state_invalid(&error.to_string()),
+    };
+    let mut bytes = Vec::new();
+    if let Err(error) = file.take(MAX_SWITCH_BYTES + 1).read_to_end(&mut bytes) {
+        return state_invalid(&error.to_string());
+    }
+    if bytes.len() as u64 > MAX_SWITCH_BYTES {
+        return state_invalid("the file is too large");
+    }
+    let Ok(document) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return state_invalid("it is not valid JSON");
+    };
+    if document.get("version").and_then(serde_json::Value::as_u64) != Some(1) {
+        return state_invalid("its version is not 1");
+    }
+    match document.get("enabled") {
+        Some(serde_json::Value::Bool(true)) => FreeFormSwitch::On,
+        Some(serde_json::Value::Bool(false)) => FreeFormSwitch::Off,
+        _ => state_invalid("`enabled` is not true or false"),
+    }
+}
+
+/// Writes the switch with a temporary file and a rename. A file that cannot be used is
+/// replaced, since turning the CSS off or on again is how the person repairs it.
+pub fn write_free_form_switch(store_dir: &Path, enabled: bool) -> crate::Result<()> {
+    let path = store_dir.join(FREE_FORM_SWITCH_FILE);
+    let io = |source| crate::Error::Io {
+        path: path.clone(),
+        source,
+    };
+    fs::create_dir_all(store_dir).map_err(io)?;
+    let text = format!("{{ \"version\": 1, \"enabled\": {enabled} }}\n");
+    let temporary = store_dir.join(format!(
+        ".{FREE_FORM_SWITCH_FILE}.{}.tmp",
+        uuid::Uuid::new_v4()
+    ));
+    fs::write(&temporary, text).map_err(io)?;
+    fs::rename(&temporary, &path).map_err(|error| {
+        let _ = fs::remove_file(&temporary);
+        io(error)
+    })
+}
+
+/// What the renderer receives for the free-form stylesheet: never the raw file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct FreeFormCssLoad {
+    /// The switch is on for this device.
+    pub enabled: bool,
+    /// The serialized stylesheet, without the `user-override` wrapper. Empty when nothing applies.
+    pub css: String,
+    pub diagnostics: Vec<CssDiagnostic>,
+    /// The new text was refused as a whole (section 15), so a stylesheet already applied stays.
+    pub keep_previous: bool,
+}
+
+impl FreeFormCssLoad {
+    fn nothing(enabled: bool, diagnostics: Vec<CssDiagnostic>) -> Self {
+        Self {
+            enabled,
+            css: String::new(),
+            diagnostics,
+            keep_previous: false,
+        }
+    }
+}
+
+/// Loads the vault's stylesheet when this device's switch is on (sections 11, 12, 15). A
+/// missing or off switch applies nothing whatever the file holds, and the file is not read.
+/// A file that cannot be read now (placeholder, invalid UTF-8) is an error, not an empty
+/// stylesheet, so the caller keeps what it applied before.
+pub fn load_free_form_css(
+    vault_root: &Path,
+    store_dir: Option<&Path>,
+) -> crate::Result<FreeFormCssLoad> {
+    match read_free_form_switch(store_dir) {
+        FreeFormSwitch::Off => return Ok(FreeFormCssLoad::nothing(false, Vec::new())),
+        FreeFormSwitch::Invalid(problem) => {
+            return Ok(FreeFormCssLoad::nothing(false, vec![problem]));
+        }
+        FreeFormSwitch::On => {}
+    }
+    let path = vault_root.join(FREE_FORM_STYLESHEET_PATH);
+    let io = |source| crate::Error::Io {
+        path: path.clone(),
+        source,
+    };
+    let file = match fs::File::open(&path) {
+        Ok(file) => file,
+        // An absent file means nothing to apply and no diagnostic (section 10).
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(FreeFormCssLoad::nothing(true, Vec::new()));
+        }
+        Err(error) => return Err(io(error)),
+    };
+    let mut bytes = Vec::new();
+    file.take(MAX_FREE_FORM_CSS_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(io)?;
+    if bytes.len() > MAX_FREE_FORM_CSS_BYTES {
+        return Ok(FreeFormCssLoad {
+            enabled: true,
+            css: String::new(),
+            diagnostics: vec![too_large()],
+            keep_previous: true,
+        });
+    }
+    let source = String::from_utf8(bytes)
+        .map_err(|_| crate::Error::InvalidEncoding(FREE_FORM_STYLESHEET_PATH.to_owned()))?;
+    let read = read_free_form_css(&source);
+    Ok(FreeFormCssLoad {
+        enabled: true,
+        css: read.css,
+        diagnostics: read.diagnostics,
+        keep_previous: false,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::read_free_form_css;
@@ -975,5 +1144,141 @@ mod tests {
 
     fn codes_of(loaded: &super::FreeFormCss) -> Vec<&str> {
         loaded.diagnostics.iter().map(|d| d.code.as_str()).collect()
+    }
+
+    mod switch {
+        use super::super::{
+            FREE_FORM_STYLESHEET_PATH, FREE_FORM_SWITCH_FILE, FreeFormSwitch, load_free_form_css,
+            read_free_form_switch, write_free_form_switch,
+        };
+        use std::fs;
+
+        struct Fixture {
+            vault: tempfile::TempDir,
+            store: tempfile::TempDir,
+        }
+
+        fn fixture(stylesheet: Option<&[u8]>, switch: Option<&str>) -> Fixture {
+            let fixture = Fixture {
+                vault: tempfile::tempdir().unwrap(),
+                store: tempfile::tempdir().unwrap(),
+            };
+            if let Some(bytes) = stylesheet {
+                let path = fixture.vault.path().join(FREE_FORM_STYLESHEET_PATH);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, bytes).unwrap();
+            }
+            if let Some(text) = switch {
+                fs::write(fixture.store.path().join(FREE_FORM_SWITCH_FILE), text).unwrap();
+            }
+            fixture
+        }
+
+        fn load(fixture: &Fixture) -> super::super::FreeFormCssLoad {
+            load_free_form_css(fixture.vault.path(), Some(fixture.store.path())).unwrap()
+        }
+
+        const SHEET: &[u8] = b".item { color: red; }";
+
+        #[test]
+        fn a_missing_or_off_switch_applies_nothing_whatever_the_file_holds() {
+            for switch in [None, Some(r#"{ "version": 1, "enabled": false }"#)] {
+                let loaded = load(&fixture(Some(SHEET), switch));
+                assert!(!loaded.enabled);
+                assert!(loaded.css.is_empty());
+                assert!(loaded.diagnostics.is_empty());
+            }
+            let fixture = fixture(Some(SHEET), None);
+            assert!(
+                load_free_form_css(fixture.vault.path(), None)
+                    .unwrap()
+                    .css
+                    .is_empty()
+            );
+        }
+
+        #[test]
+        fn an_invalid_switch_keeps_the_css_off_with_one_error() {
+            for text in [
+                "not json",
+                r#"{ "version": 2, "enabled": true }"#,
+                r#"{ "enabled": true }"#,
+                r#"{ "version": 1, "enabled": "yes" }"#,
+                "[]",
+            ] {
+                let fixture = fixture(Some(SHEET), Some(text));
+                assert!(matches!(
+                    read_free_form_switch(Some(fixture.store.path())),
+                    FreeFormSwitch::Invalid(_)
+                ));
+                let loaded = load(&fixture);
+                assert!(!loaded.enabled && loaded.css.is_empty(), "{text}");
+                assert_eq!(loaded.diagnostics.len(), 1);
+                assert_eq!(loaded.diagnostics[0].code, "css.state_invalid");
+            }
+        }
+
+        #[test]
+        fn an_on_switch_applies_the_serialized_file_and_an_absent_file_is_silent() {
+            let on = Some(r#"{ "version": 1, "enabled": true }"#);
+            let loaded = load(&fixture(Some(SHEET), on));
+            assert!(loaded.enabled && !loaded.keep_previous);
+            assert!(loaded.css.contains(".item"));
+
+            let absent = load(&fixture(None, on));
+            assert!(absent.enabled && absent.css.is_empty() && absent.diagnostics.is_empty());
+        }
+
+        #[test]
+        fn an_oversized_file_is_skipped_whole_and_asks_to_keep_the_previous_version() {
+            let big = vec![b' '; 256 * 1024 + 1];
+            let loaded = load(&fixture(
+                Some(&big),
+                Some(r#"{ "version": 1, "enabled": true }"#),
+            ));
+            assert!(loaded.keep_previous && loaded.css.is_empty());
+            assert_eq!(loaded.diagnostics[0].code, "css.too_large");
+        }
+
+        #[test]
+        fn a_file_that_cannot_be_read_is_an_error_not_an_empty_stylesheet() {
+            let fixture = fixture(
+                Some(&[0xff, 0xfe, b'{']),
+                Some(r#"{ "version": 1, "enabled": true }"#),
+            );
+            assert!(load_free_form_css(fixture.vault.path(), Some(fixture.store.path())).is_err());
+        }
+
+        #[test]
+        fn the_switch_round_trips_and_leaves_no_temporary_file() {
+            let store = tempfile::tempdir().unwrap();
+            assert_eq!(
+                read_free_form_switch(Some(store.path())),
+                FreeFormSwitch::Off
+            );
+            write_free_form_switch(store.path(), true).unwrap();
+            assert_eq!(
+                read_free_form_switch(Some(store.path())),
+                FreeFormSwitch::On
+            );
+            write_free_form_switch(store.path(), false).unwrap();
+            assert_eq!(
+                read_free_form_switch(Some(store.path())),
+                FreeFormSwitch::Off
+            );
+            let names: Vec<_> = fs::read_dir(store.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect();
+            assert_eq!(names, [FREE_FORM_SWITCH_FILE]);
+
+            // Turning it on again repairs an unusable file.
+            fs::write(store.path().join(FREE_FORM_SWITCH_FILE), "garbage").unwrap();
+            write_free_form_switch(store.path(), true).unwrap();
+            assert_eq!(
+                read_free_form_switch(Some(store.path())),
+                FreeFormSwitch::On
+            );
+        }
     }
 }

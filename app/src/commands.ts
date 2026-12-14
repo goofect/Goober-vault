@@ -10,6 +10,7 @@ import { editorSessionFor } from "./features/editor/registry";
 import { liveBlockEnd } from "./features/rules/noteRuleStyles";
 import { pickAndOpenFolder, setState, state } from "./state/vault";
 import { notifyAppearanceChanged } from "./state/appearance";
+import { setFreeFormCssEnabled } from "./features/theme/freeFormCss";
 import { errorText, host, type KeymapDiagnostic, type ZoomChange } from "./host";
 import { EditorView } from "@codemirror/view";
 import { keymapSpecificity, matchesKeymapWhen, type KeymapFocusContext } from "./keymapWhen";
@@ -158,6 +159,23 @@ export const commands: Command[] = [
     run: () => void makeBlockPortable().catch((error: unknown) => {
       setState("error", `The block could not be made portable: ${errorText(error)}`);
     }),
+  },
+  // "Turn off" must stay listed whatever the stylesheet does (D156 recovery path 1).
+  {
+    id: "css.free_form.enable",
+    title: "Turn on free-form CSS",
+    run: () => void setFreeFormCssEnabled(true).then(
+      () => setState("notice", "Free-form CSS is on for this device."),
+      (error: unknown) => setState("error", `Free-form CSS could not be turned on: ${errorText(error)}`),
+    ),
+  },
+  {
+    id: "css.free_form.disable",
+    title: "Turn off free-form CSS",
+    run: () => void setFreeFormCssEnabled(false).then(
+      () => setState("notice", "Free-form CSS is off for this device."),
+      (error: unknown) => setState("error", `Free-form CSS could not be turned off: ${errorText(error)}`),
+    ),
   },
   { id: "undo-rename", title: "Undo rename or move", run: () => { if (lastRename()) void undoRename(); } },
 ];
