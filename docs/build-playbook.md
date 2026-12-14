@@ -477,7 +477,7 @@ The numbered **Build order** of each workstream is its slice list: step n of W4 
 
 **W1 (roadmap W1).** Six steps, W1.1 to W1.6. Read W1 in full and Appendix B `workbench.json` before step 1. Anything unreadable becomes a **placeholder panel** with a diagnostic; one bad node never breaks the window. Decided, so build to it: panel kinds and descriptors (D124, D125), the fallback layout (D83, D89), `follow_focus` (D88), and the keymap `when` grammar and precedence (D120). Not specified, so do not build it: automatic layout switching.
 
-**W5.** Five steps. `notes context` is the last one (D127); it is read-only and prints identical bytes on repeated runs.
+**W5.** Five steps. `notes context` is the last one (D127); it is read-only and prints identical bytes on repeated runs. `max_chars` cuts block by block, keeps the start note's header, and fails with `context_limit_too_small` when that does not fit.
 
 **W7.** Step 5, undo coordination, follows D108, which is decided. W7 is last in the order (D116).
 
