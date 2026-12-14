@@ -77,7 +77,12 @@ pub struct FormulaCandidate {
 pub(crate) fn stops_rollup(code: &str) -> bool {
     matches!(
         code,
-        "cycle" | "formula_cycle" | "scan_limit" | "candidate_unavailable" | "formula_depth"
+        "cycle"
+            | "formula_cycle"
+            | "scan_limit"
+            | "candidate_unavailable"
+            | "formula_depth"
+            | "derived_conflict"
     )
 }
 
@@ -130,6 +135,12 @@ pub struct FormulaNearest {
 pub struct FormulaData {
     pub entity_id: String,
     pub properties: BTreeMap<String, FormulaValue>,
+    /// Schema formula fields whose asserted value takes precedence over their formula.
+    pub formula_overrides: BTreeSet<String>,
+    /// Fields blocked by a property conflict or `!unset`.
+    pub formula_blocked: BTreeSet<String>,
+    /// Fields where two derived values disagree.
+    pub formula_conflicts: BTreeSet<String>,
     pub metrics: BTreeMap<String, FormulaValue>,
     pub collections: FormulaCollections,
     /// Local date supplied by the caller, formatted `YYYY-MM-DD`.
@@ -1023,6 +1034,30 @@ impl FormulaEngine {
             .programs
             .get(formula_id)
             .ok_or_else(|| Error::Formula(format!("unknown formula {formula_id}")))?;
+        if contains_formula_key(&data.formula_conflicts, formula_id) {
+            return Ok(FormulaResult {
+                value: FormulaValue::Null,
+                diagnostics: vec![FormulaDiagnostic {
+                    code: "derived_conflict".into(),
+                    message: format!(
+                        "More than one derivation produces a different value for '{formula_id}'."
+                    ),
+                    severity: FormulaSeverity::Warning,
+                }],
+            });
+        }
+        if contains_formula_key(&data.formula_blocked, formula_id) {
+            return Ok(FormulaResult {
+                value: FormulaValue::Null,
+                diagnostics: Vec::new(),
+            });
+        }
+        if contains_formula_key(&data.formula_overrides, formula_id) {
+            return Ok(FormulaResult {
+                value: formula_property(data, formula_id),
+                diagnostics: vec![formula_override_diagnostic(formula_id)],
+            });
+        }
         let mut state = EvalState {
             engine: self,
             data,
@@ -1102,14 +1137,31 @@ impl EvalState<'_> {
         collections: &FormulaCollections,
         depth: usize,
     ) -> FormulaValue {
-        // The engine holds the current entity's formulas. A candidate's properties already
-        // carry the values of its own.
         let program = (entity == self.data.entity_id)
             .then(|| self.engine.programs.get(key))
             .flatten();
         let Some(program) = program else {
             return properties.get(key).cloned().unwrap_or(FormulaValue::Null);
         };
+        if contains_formula_key(&self.data.formula_conflicts, key) {
+            self.diagnostics.push(FormulaDiagnostic {
+                code: "derived_conflict".into(),
+                message: format!(
+                    "More than one derivation produces a different value for '{key}'."
+                ),
+                severity: FormulaSeverity::Warning,
+            });
+            return FormulaValue::Null;
+        }
+        if contains_formula_key(&self.data.formula_blocked, key) {
+            return FormulaValue::Null;
+        }
+        if contains_formula_key(&self.data.formula_overrides, key) {
+            self.diagnostics.push(formula_override_diagnostic(key));
+            return formula_property(self.data, key);
+        }
+        // The engine holds the current entity's formulas. A candidate's properties already
+        // carry the values of its own.
         let stack_key = (entity.to_string(), key.to_string());
         if !self.stack.insert(stack_key.clone()) {
             self.diag(
@@ -1127,7 +1179,11 @@ impl EvalState<'_> {
             depth + 1,
         );
         self.stack.remove(&stack_key);
-        value
+        if value == FormulaValue::Null {
+            formula_property(self.data, key)
+        } else {
+            value
+        }
     }
 
     fn metric_value(
@@ -1615,6 +1671,28 @@ impl EvalState<'_> {
             }
             _ => FormulaValue::Null,
         }
+    }
+}
+
+fn contains_formula_key(keys: &BTreeSet<String>, key: &str) -> bool {
+    keys.contains(&key.to_lowercase())
+}
+
+fn formula_property(data: &FormulaData, key: &str) -> FormulaValue {
+    data.properties
+        .iter()
+        .find(|(property, _)| property.eq_ignore_ascii_case(key))
+        .map(|(_, value)| value.clone())
+        .unwrap_or(FormulaValue::Null)
+}
+
+fn formula_override_diagnostic(key: &str) -> FormulaDiagnostic {
+    FormulaDiagnostic {
+        code: "derived_authored_wins".into(),
+        message: format!(
+            "Formula field '{key}' was not evaluated because an authored or app value takes precedence."
+        ),
+        severity: FormulaSeverity::Info,
     }
 }
 
