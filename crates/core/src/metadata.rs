@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::Path;
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -996,6 +997,8 @@ pub struct FieldSchema {
     pub exclusive_maximum: Option<f64>,
     pub min_length: Option<u64>,
     pub max_length: Option<u64>,
+    pub pattern: Option<String>,
+    pub format: Option<String>,
     pub storage: String,
     pub merge: String,
     pub default: Option<Value>,
@@ -1906,6 +1909,39 @@ impl SchemaRegistry {
                         span: property.value_span.clone(),
                     });
                 }
+                if field
+                    .pattern
+                    .as_deref()
+                    .and_then(pattern_regex)
+                    .is_some_and(|pattern| !pattern.is_match(text))
+                {
+                    out.push(SchemaDiagnostic {
+                        code: "property_pattern".into(),
+                        message: format!(
+                            "Property '{}' does not match its declared pattern.",
+                            property.key
+                        ),
+                        schema_id: resolved.field_sources.get(&property.key).cloned(),
+                        key: Some(property.key.clone()),
+                        span: property.value_span.clone(),
+                    });
+                }
+                if field
+                    .format
+                    .as_deref()
+                    .is_some_and(|format| !matches_format(format, text))
+                {
+                    out.push(SchemaDiagnostic {
+                        code: "property_format".into(),
+                        message: format!(
+                            "Property '{}' does not match its declared format.",
+                            property.key
+                        ),
+                        schema_id: resolved.field_sources.get(&property.key).cloned(),
+                        key: Some(property.key.clone()),
+                        span: property.value_span.clone(),
+                    });
+                }
             }
         }
 
@@ -2762,6 +2798,14 @@ fn parse_schema_value(value: &Value, fallback_id: &str) -> Result<SchemaDocument
                     exclusive_maximum: field.get("exclusiveMaximum").and_then(Value::as_f64),
                     min_length: field.get("minLength").and_then(Value::as_u64),
                     max_length: field.get("maxLength").and_then(Value::as_u64),
+                    pattern: field
+                        .get("pattern")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                    format: field
+                        .get("format")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
                     storage: notes
                         .and_then(|o| o.get("storage"))
                         .and_then(Value::as_str)
@@ -2868,13 +2912,57 @@ const SUPPORTED_JSON_SCHEMA_KEYWORDS: &[&str] = &[
     "extends",
 ];
 
+/// Compiled `pattern` values, shared because validation runs for every note.
+fn pattern_regex(pattern: &str) -> Option<regex::Regex> {
+    static CACHE: LazyLock<Mutex<HashMap<String, Option<regex::Regex>>>> =
+        LazyLock::new(Default::default);
+    CACHE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entry(pattern.to_string())
+        .or_insert_with(|| regex::Regex::new(pattern).ok())
+        .clone()
+}
+
+/// The D122 formats. A date without the date shape is already a type mismatch.
+fn matches_format(format: &str, text: &str) -> bool {
+    match format {
+        "date" => !is_date(text) || text.parse::<chrono::NaiveDate>().is_ok(),
+        // Local times without an offset are valid datetimes here.
+        "date-time" => {
+            !is_datetime(text)
+                || chrono::DateTime::parse_from_rfc3339(text).is_ok()
+                || ["%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S%.f"]
+                    .iter()
+                    .any(|shape| chrono::NaiveDateTime::parse_from_str(text, shape).is_ok())
+        }
+        "email" => text.split_once('@').is_some_and(|(local, domain)| {
+            !local.is_empty()
+                && !domain.is_empty()
+                && !domain.contains('@')
+                && !text.chars().any(char::is_whitespace)
+        }),
+        "uri" => text.split_once(':').is_some_and(|(scheme, _)| {
+            scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+                && scheme
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
+                && !text.chars().any(char::is_whitespace)
+        }),
+        _ => true,
+    }
+}
+
 fn unsupported_schema_keywords(value: &Value) -> Vec<String> {
     fn visit(value: &Value, unsupported: &mut BTreeSet<String>) {
         let Some(object) = value.as_object() else {
             return;
         };
         for (keyword, value) in object {
-            if !SUPPORTED_JSON_SCHEMA_KEYWORDS.contains(&keyword.as_str()) {
+            // A pattern this engine cannot compile (look-around, backreferences) is ignored too.
+            let unusable =
+                keyword == "pattern" && value.as_str().is_some_and(|p| pattern_regex(p).is_none());
+            if unusable || !SUPPORTED_JSON_SCHEMA_KEYWORDS.contains(&keyword.as_str()) {
                 unsupported.insert(keyword.clone());
                 continue;
             }
@@ -5982,6 +6070,51 @@ mod tests {
                 .any(|diagnostic| diagnostic.code == "property_range");
             assert_eq!(has_range_diagnostic, invalid, "value {value}");
         }
+    }
+
+    #[test]
+    fn pattern_and_format_report_values_that_do_not_match() {
+        let registry = SchemaRegistry::from_json_documents([(
+            "Alpha".into(),
+            serde_json::json!({
+                "$id":"Alpha",
+                "x-notes":{"match":[{"folder":"**"}]},
+                "properties":{
+                    "code":{"type":"string","pattern":"^a[0-9]+$"},
+                    "contact":{"type":"string","format":"email"},
+                    "link":{"type":"string","format":"uri"},
+                    "day":{"type":"string","format":"date"},
+                    "at":{"type":"string","format":"date-time"},
+                    "odd":{"type":"string","pattern":"(?=x)"}
+                }
+            }),
+        )]);
+        let check = |key: &str, value: &str| {
+            let source = format!("---\n{key}: \"{value}\"\n---\n");
+            let metadata = extract_properties(&source, &analyze(&source), &[]);
+            let schema = registry.resolve("Alpha.md", &metadata.properties);
+            registry
+                .validate(&schema, &metadata)
+                .into_iter()
+                .map(|diagnostic| diagnostic.code)
+                .filter(|code| code == "property_pattern" || code == "property_format")
+                .collect::<Vec<_>>()
+        };
+        for (key, good, bad) in [
+            ("code", "a12", "b12"),
+            ("contact", "item@example.org", "item.example.org"),
+            ("link", "https://example.org/a", "example.org/a"),
+            ("day", "2026-02-28", "2026-02-30"),
+            ("at", "2026-02-28T10:30", "2026-02-28T25:30"),
+        ] {
+            assert!(check(key, good).is_empty(), "{key} {good}");
+            assert_eq!(check(key, bad).len(), 1, "{key} {bad}");
+        }
+        assert!(check("odd", "y").is_empty());
+        assert!(registry.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "unsupported_schema_keyword_info"
+                && diagnostic.message.contains("pattern")
+        }));
     }
 
     #[test]
