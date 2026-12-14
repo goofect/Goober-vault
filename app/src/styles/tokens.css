@@ -47,8 +47,6 @@
   --row-height: 28px;         /* shared workspace row baseline; virtualizers parse this token */
   --list-row-height: 64px;
   --tree-row-height: 44px;
-  --query-entry-column-min: calc(32 * var(--space));
-  --query-tree-disclosure-size: calc(5 * var(--space));
   --field-height: calc(32px * var(--density-scale));
   --button-height: calc(30px * var(--density-scale));
   --icon-size: 16px;

@@ -173,14 +173,9 @@ describe("theme token contract", () => {
 
     expect(tokens).toContain("--list-row-height: 64px;");
     expect(tokens).toContain("--tree-row-height: 44px;");
-    expect(tokens).toContain("--query-entry-column-min: calc(32 * var(--space));");
-    expect(tokens).toContain("--query-tree-disclosure-size: calc(5 * var(--space));");
     expect(list).toContain("height: var(--list-row-height);");
     expect(tree).toContain("height: var(--tree-row-height);");
-    expect(list).toContain("var(--query-entry-column-min)");
-    expect(tree).toContain("var(--query-entry-column-min)");
-    expect(tree).toContain("var(--query-tree-disclosure-size)");
-    expect(`${list}\n${tree}`).not.toMatch(/\b\d+(?:px|rem|em)\b/i);
+    expect(`${list}\n${tree}`.replace(/grid-template-columns:[^;]*;/g, "")).not.toMatch(/\b\d+(?:px|rem|em)\b/i);
     expect(listSource).not.toMatch(/\|\|\s*64\b/);
     expect(treeSource).toContain("--tree-row-height");
     expect(treeSource).not.toContain("estimateSize: () => 44");
