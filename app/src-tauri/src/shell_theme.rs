@@ -1,14 +1,44 @@
 use notes_core::theme::{ThemeLoad, WindowMaterial, load_theme};
+use std::sync::{
+    Mutex,
+    atomic::{AtomicU64, Ordering},
+};
 use tauri::{
     AppHandle, Manager, State,
     window::{Effect, EffectState, EffectsBuilder},
 };
+
+static THEME_MATERIAL_GENERATION: AtomicU64 = AtomicU64::new(0);
+static THEME_MATERIAL_APPLICATION_LOCK: Mutex<()> = Mutex::new(());
+
+fn next_theme_material_generation() -> u64 {
+    THEME_MATERIAL_GENERATION
+        .fetch_add(1, Ordering::Relaxed)
+        .wrapping_add(1)
+}
+
+fn is_current_theme_material_generation(generation: u64) -> bool {
+    THEME_MATERIAL_GENERATION.load(Ordering::Relaxed) == generation
+}
+
+fn apply_if_current_theme_material(generation: u64, apply: impl FnOnce()) -> bool {
+    let _guard = THEME_MATERIAL_APPLICATION_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if is_current_theme_material_generation(generation) {
+        apply();
+        true
+    } else {
+        false
+    }
+}
 
 #[tauri::command]
 pub(crate) async fn theme_active(
     app: AppHandle,
     state: State<'_, crate::AppState>,
 ) -> crate::HostResult<ThemeLoad> {
+    let material_generation = next_theme_material_generation();
     let active = state.active_vault()?;
     let session = active.session;
     let workspace_state = active.workspace_state;
@@ -21,7 +51,9 @@ pub(crate) async fn theme_active(
         ))
     })
     .await??;
-    apply_window_material(&app, theme.window_material);
+    apply_if_current_theme_material(material_generation, || {
+        apply_window_material(&app, theme.window_material);
+    });
     Ok(theme)
 }
 
@@ -201,7 +233,10 @@ fn reduced_transparency_enabled() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::resolve_window_material;
+    use super::{
+        apply_if_current_theme_material, is_current_theme_material_generation,
+        next_theme_material_generation, resolve_window_material,
+    };
     use notes_core::theme::WindowMaterial;
 
     #[test]
@@ -259,5 +294,17 @@ mod tests {
                 "reduced transparency for {requested:?}"
             );
         }
+    }
+
+    #[test]
+    fn later_theme_loads_supersede_older_material_requests() {
+        let older = next_theme_material_generation();
+        let newer = next_theme_material_generation();
+        let mut applied = Vec::new();
+
+        assert!(is_current_theme_material_generation(newer));
+        assert!(!apply_if_current_theme_material(older, || applied.push(older)));
+        assert!(apply_if_current_theme_material(newer, || applied.push(newer)));
+        assert_eq!(applied, [newer]);
     }
 }

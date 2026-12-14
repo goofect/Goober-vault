@@ -1508,6 +1508,56 @@ mod tests {
     }
 
     #[test]
+    fn window_material_token_parses_after_bom_and_with_crlf_and_unicode() {
+        let document = VALID_THEME
+            .replace("Alpha Theme", "Café 🧭")
+            .replace(
+                "\"--text-size\": \"14px\"",
+                "\"--text-size\": \"14px\",\n        \"--window-material\": \"vibrancy\"",
+            )
+            .replace('\n', "\r\n");
+        let document = format!("\u{feff}{document}");
+        let loaded = themes(&[("Alpha.tokens.json", &document)], Some("Alpha"));
+
+        assert_eq!(loaded.theme_id.as_deref(), Some("Alpha"));
+        assert_eq!(loaded.window_material, WindowMaterial::Vibrancy);
+        assert_eq!(
+            loaded.css_variables.get("--text-size").map(String::as_str),
+            Some("14px")
+        );
+        assert!(!loaded.css_variables.contains_key("--window-material"));
+        assert!(loaded.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn malformed_window_material_values_report_info_and_disable_the_effect() {
+        for value in ["null", "false", "0", "[]", "{}", "\"\"", "\"Mica\""] {
+            let document = format!(
+                r##"{{"id":"Alpha","name":"Café 🧭","tokens":{{"--window-material":{value},"--border-subtle":"#e2e2de"}}}}"##
+            );
+            let loaded = themes(&[("Alpha.tokens.json", &document)], Some("Alpha"));
+
+            assert_eq!(loaded.theme_id.as_deref(), Some("Alpha"), "{value}");
+            assert_eq!(loaded.window_material, WindowMaterial::None, "{value}");
+            assert_eq!(loaded.diagnostics.len(), 1, "{value}");
+            assert_eq!(
+                loaded.diagnostics[0].severity,
+                ThemeDiagnosticSeverity::Info,
+                "{value}"
+            );
+            assert!(!loaded.css_variables.contains_key("--window-material"));
+            assert_eq!(
+                loaded
+                    .css_variables
+                    .get("--border-subtle")
+                    .map(String::as_str),
+                Some("#e2e2de"),
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
     fn unknown_window_material_reports_info_and_falls_back_to_none() {
         let document = r##"{
           "id": "Alpha",
