@@ -1188,22 +1188,62 @@ fn disk_hash(root: &Path, note: &str) -> Option<String> {
 }
 
 fn create_only_hash(root: &Path, note: &str, expected_len: usize) -> Result<Option<String>> {
+    create_only_hash_after_check(root, note, expected_len, || {})
+}
+
+fn create_only_hash_after_check(
+    root: &Path,
+    note: &str,
+    expected_len: usize,
+    after_check: impl FnOnce(),
+) -> Result<Option<String>> {
     let path = root.join(note);
-    let metadata = match fs::symlink_metadata(&path) {
+    let path_metadata = match fs::symlink_metadata(&path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(io_error(&path, error)),
     };
-    if metadata.file_type().is_symlink() || !metadata.is_file() {
+    if path_metadata.file_type().is_symlink() || !path_metadata.is_file() {
+        return Err(Error::InvalidPath(note.to_string()));
+    }
+    after_check();
+
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = match options.open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(io_error(&path, error)),
+    };
+    let metadata = file.metadata().map_err(|error| io_error(&path, error))?;
+    #[cfg(windows)]
+    let is_reparse_point = {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    };
+    #[cfg(not(windows))]
+    let is_reparse_point = metadata.file_type().is_symlink();
+    if is_reparse_point || !metadata.is_file() {
         return Err(Error::InvalidPath(note.to_string()));
     }
     if metadata.len() != expected_len as u64 {
         return Ok(Some(String::new()));
     }
+
     let mut bytes = Vec::with_capacity(expected_len);
-    File::open(&path)
-        .map_err(|error| io_error(&path, error))?
-        .take(expected_len.saturating_add(1) as u64)
+    file.take(expected_len.saturating_add(1) as u64)
         .read_to_end(&mut bytes)
         .map_err(|error| io_error(&path, error))?;
     if bytes.len() != expected_len {
@@ -5060,6 +5100,70 @@ mod tests {
             fs::read_to_string(fixture.vault.root().join("Source.md"))
                 .unwrap()
                 .contains("![[Extracted]]")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn extract_recovery_refuses_destination_symlink_swapped_after_check_and_keeps_source() {
+        use std::os::unix::fs::symlink;
+
+        let fixture = fixture(false);
+        let reader = fixture.index.reader().unwrap();
+        let plan = plan_block_extract(
+            &fixture.vault,
+            &fixture.catalog,
+            &reader,
+            BlockExtractRequest {
+                source: fixture.source.clone(),
+                destination: "Extracted.md".into(),
+                title: "Extracted".into(),
+                skeleton: "# Extracted\n\n".into(),
+                expected_source: fixture.source_revision.clone(),
+            },
+        )
+        .unwrap();
+        let journal = plan.journal;
+        save_journal(&fixture.journal_dir, &journal).unwrap();
+
+        let source_path = fixture.vault.root().join(&journal.source);
+        let source_before = fs::read(&source_path).unwrap();
+        let destination_path = fixture.vault.root().join(&journal.destination);
+        fs::write(&destination_path, &journal.destination_after).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let matching_file = outside.path().join("Entry.md");
+        fs::write(&matching_file, &journal.destination_after).unwrap();
+
+        let error = create_only_hash_after_check(
+            fixture.vault.root(),
+            &journal.destination,
+            journal.destination_after.len(),
+            || {
+                fs::remove_file(&destination_path).unwrap();
+                symlink(&matching_file, &destination_path).unwrap();
+            },
+        )
+        .unwrap_err();
+
+        assert_eq!(error.code(), "io");
+        assert_eq!(fs::read(&source_path).unwrap(), source_before);
+
+        let reports = recover_block_moves(
+            &fixture.vault,
+            &fixture.catalog,
+            &reader,
+            &fixture.journal_dir,
+        )
+        .unwrap();
+
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].state, BlockMoveState::Incomplete);
+        assert_eq!(fs::read(&source_path).unwrap(), source_before);
+        assert!(
+            fs::symlink_metadata(destination_path)
+                .unwrap()
+                .file_type()
+                .is_symlink()
         );
     }
 
