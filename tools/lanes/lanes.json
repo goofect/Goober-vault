@@ -214,12 +214,13 @@
         "crates/core/src/graph*.rs",
         "docs/spikes/w6*.md",
         "docs/spikes/w7*.md",
-        "app/src/features/workspace/**"
+        "app/src/features/workspace/**", "app/src/features/rules/**", "crates/core/src/rules.rs"
       ],
       "queue": [
         "W6 step 3: edge layer with on_connect write-back (6.3, D56, D63)",
         "W6 step 4: optional WebGPU edge and minimap renderer with a Canvas2D and DOM fallback",
-        "W3 typed rule styles on graph and canvas nodes (app/src/features/rules/canvasStyle.ts already maps rules to node styles)"
+        "W3 typed rule styles on graph and canvas nodes (app/src/features/rules/canvasStyle.ts already maps rules to node styles)",
+        "W3.1 style tag (D155): read slice W3.1 in docs/build-playbook.md and the roadmap sections it names; style_tag accumulates and reaches data-style on every styled item"
       ]
     },
     "F": {
