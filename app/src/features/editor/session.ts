@@ -253,7 +253,7 @@ export class EditorSession {
   async load(): Promise<void> {
     this.setStatus({ kind: "loading" });
     try {
-      const doc = await this.backend.read(this.path());
+      const doc = await this.readListed();
       if (this.closed) return;
       if (doc.note_entity_id && !this.adoptNoteEntityId(doc.note_entity_id)) {
         this.fail(new Error("This note identity is already open at another path. Close that session before reopening it here."));
@@ -262,6 +262,19 @@ export class EditorSession {
       this.adoptDisk(doc.text, doc.revision, !doc.lossy, doc.vault_read_only);
     } catch (e) {
       this.fail(e);
+    }
+  }
+
+  /** A note the app has just created is missing from the vault's file list until the next
+   *  index pass lists it (about a second), so `not_in_vault` is retried briefly on load. */
+  private async readListed() {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.backend.read(this.path());
+      } catch (e) {
+        if (hostErrorCode(e) !== "not_in_vault" || attempt > 5 || this.closed) throw e;
+        await new Promise((resolve) => setTimeout(resolve, 100 * attempt));
+      }
     }
   }
 
@@ -368,11 +381,23 @@ export class EditorSession {
         const status = this.status();
         if (status.kind !== "conflict" || status.reason !== "removed") return;
         if (this.restored) this.conflict("changed_on_disk", this.base);
-        else this.setStatus({ kind: this.dirty ? "dirty" : "clean" });
+        else {
+          this.setStatus({ kind: this.dirty ? "dirty" : "clean" });
+          if (this.dirty) this.scheduleAutosave();
+        }
       }
     } catch (e) {
       this.fail(e);
     }
+  }
+
+  /** After an index pass: a note the app has just created is missing from the vault's file
+   *  list until that pass lists it, so a "removed" note is read or checked again then. */
+  async recheckRemoved(): Promise<void> {
+    const status = this.status();
+    if (status.kind !== "conflict" || status.reason !== "removed") return;
+    if (this.base) await this.checkDisk();
+    else if (!this.restored && !this.dirty) await this.load();
   }
 
   /** Runs a write made outside this session (make portable) on a settled note, then takes
