@@ -127,8 +127,7 @@
         "Stage 3 UI: query, table and conflict screens (D73)",
         "Stage 3: saved-view writebacks through revision-checked patches (D30; finish the partial row in docs/audit/stage-3.md)",
         "Stage 3: on_connect drag-to-connect from the drag origin with two-step replacement (D56, D63). Include the D56 domain and range check with a warning before writing, which core does not do today.",
-        "Stage 3: non-blocking schema shapes and transition controls with guard and required-input data (D33, D74, D95)",
-        "W1: D84 panel kinds: the saved-view kinds panels cannot show yet (canvas stays in W6); finish the partial row in docs/audit/w1.md. SavedViewPanel.tsx rejects board and graph panels as unrenderable: the layout side already routes them. Reuse the existing graph feature for graph panels; if it needs a change outside your files, do the rest and name it."
+        "Stage 3: non-blocking schema shapes and transition controls with guard and required-input data (D33, D74, D95)"
       ]
     },
     "B": {

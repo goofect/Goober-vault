@@ -14,6 +14,7 @@ import { ProblemsPanel } from "../problems/ProblemsPanel";
 import { ConflictsPanel } from "../conflicts/ConflictsPanel";
 import { SavedViewPanel } from "../views/SavedViewPanel";
 import { CanvasPanel } from "../canvas/CanvasPanel";
+import { BoardPanel } from "./BoardPanel";
 import { GripVerticalIcon } from "../icons";
 import { panelStateHashes, projectLayoutAreas, type DockAreaProjection } from "./layoutProjection";
 import { captureLayoutWeights } from "./layoutWeights";
@@ -76,6 +77,14 @@ function targetNoteId(target: unknown): string | null {
   return target !== null && typeof target === "object" && !Array.isArray(target)
     && typeof (target as Record<string, unknown>).note === "string"
     ? (target as Record<string, string>).note
+    : null;
+}
+
+function savedViewSourceId(source: unknown): string | null {
+  if (!source || typeof source !== "object" || Array.isArray(source)) return null;
+  const entries = Object.entries(source);
+  return entries.length === 1 && entries[0][0] === "view" && typeof entries[0][1] === "string"
+    ? entries[0][1]
     : null;
 }
 
@@ -194,7 +203,29 @@ function panelContent(
             </section>
           );
         }
-        if (name === "list" || name === "table" || name === "board" || name === "tree" || name === "graph") {
+        if (name === "board") {
+          const panel = params && typeof params === "object"
+            ? params as { layoutId?: unknown; panelId?: unknown; followFocus?: unknown; panelName?: unknown }
+            : {};
+          return (
+            <BoardPanel
+              layoutId={typeof panel.layoutId === "string" ? panel.layoutId : ""}
+              panelId={typeof panel.panelId === "string" ? panel.panelId : panelId}
+              followFocus={panel.followFocus === true}
+              name={typeof panel.panelName === "string" ? panel.panelName : name}
+            />
+          );
+        }
+        if (name === "graph") {
+          const panel = params && typeof params === "object"
+            ? params as { source?: unknown }
+            : {};
+          const viewId = savedViewSourceId(panel.source);
+          return viewId
+            ? <CanvasPanel viewId={viewId} vaultKey={state.vaultKey ?? ""} vaultRoot={state.info?.root ?? ""} />
+            : <p role="status">Graph panels need a saved view.</p>;
+        }
+        if (name === "list" || name === "table" || name === "tree") {
           const panel = params && typeof params === "object"
             ? params as { layoutId?: unknown; panelId?: unknown; source?: unknown; followFocus?: unknown; panelName?: unknown; tree?: SavedViewTree }
             : {};
