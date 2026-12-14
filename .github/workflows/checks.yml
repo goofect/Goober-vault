@@ -34,6 +34,8 @@ jobs:
 
       - name: Install Tauri Linux dependencies
         run: |
+          # The runner image's Microsoft repository has returned 403, and nothing here needs it.
+          grep -l packages.microsoft.com /etc/apt/sources.list.d/* | xargs -r sudo rm
           sudo apt-get update
           sudo apt-get install --yes \
             build-essential \
@@ -115,3 +117,6 @@ jobs:
 
       - name: Exercise Windows filesystem and attribute checks
         run: cargo test -p notes-core storage::tests
+
+      - name: Exercise note and device-state locking (D151)
+        run: cargo test -p notes-core d151_
