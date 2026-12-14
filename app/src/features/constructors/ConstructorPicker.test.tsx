@@ -2,12 +2,18 @@
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { hostMock } = vi.hoisted(() => ({ hostMock: { constructorSelection: vi.fn() } }));
+const { hostMock } = vi.hoisted(() => ({
+  hostMock: {
+    constructorSelection: vi.fn(),
+    constructorCreate: vi.fn(),
+    noteCreate: vi.fn(),
+  },
+}));
 vi.mock("../../host", () => ({ host: hostMock, errorText: (error: unknown) => String(error) }));
 
 import { commands } from "../../commands";
 import type { ConstructorSelection } from "../../host";
-import { state } from "../../state/vault";
+import { setState, state } from "../../state/vault";
 import { ConstructorPicker } from "./ConstructorPicker";
 import { openConstructorPicker } from "./pickerState";
 
@@ -41,6 +47,9 @@ beforeEach(() => {
     },
   });
   hostMock.constructorSelection.mockReset();
+  hostMock.constructorCreate.mockReset();
+  hostMock.noteCreate.mockReset();
+  setState({ current: null, notice: null, error: null });
 });
 
 afterEach(() => {
@@ -60,11 +69,12 @@ afterEach(() => {
 });
 
 describe("constructor picker", () => {
-  it("opens from the palette command, accepts a selection, and returns focus", async () => {
+  it("creates the selected declared note from the palette and returns focus", async () => {
     hostMock.constructorSelection.mockResolvedValue({
       schema_ids: ["Bravo", "Alpha"],
       selected_schema_id: "Bravo",
     });
+    hostMock.constructorCreate.mockResolvedValue("Entries/alpha-item.md");
     const opener = document.createElement("button");
     root.append(opener);
     dispose = render(() => <ConstructorPicker />, root);
@@ -80,10 +90,14 @@ describe("constructor picker", () => {
     list.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
     list.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     expect(root.querySelector("[role='option'][aria-selected='true']")?.textContent).toBe("Alpha");
-    root.querySelector<HTMLButtonElement>("[data-constructor-use]")!.click();
+    const title = root.querySelector<HTMLInputElement>("[data-constructor-title]")!;
+    title.value = "Alpha item";
+    title.dispatchEvent(new Event("input", { bubbles: true }));
+    root.querySelector<HTMLButtonElement>("[data-constructor-create]")!.click();
 
-    expect(dialog.open).toBe(false);
-    expect(state.notice).toBe("Selected constructor: Alpha.");
+    await vi.waitFor(() => expect(hostMock.constructorCreate).toHaveBeenCalledWith("Alpha", "Alpha item"));
+    await vi.waitFor(() => expect(dialog.open).toBe(false));
+    expect(state.current).toBe("Entries/alpha-item.md");
     expect(document.activeElement).toBe(opener);
   });
 
@@ -94,28 +108,56 @@ describe("constructor picker", () => {
     openConstructorPicker();
 
     await vi.waitFor(() => expect(root.querySelector("[role='status']")?.textContent).toContain("No constructor"));
-    expect(root.querySelector<HTMLButtonElement>("[data-constructor-use]")!.disabled).toBe(true);
+    expect(root.querySelector("[data-constructor-create]")).toBeNull();
   });
 
-  it("passes ordered schema hints to the core and calls the chooser only after confirmation", async () => {
+  it("passes ordered schema hints to the core and creates only after confirmation", async () => {
     hostMock.constructorSelection.mockResolvedValue({
       schema_ids: ["Charlie", "Bravo", "Alpha"],
       selected_schema_id: null,
     });
-    const onChoose = vi.fn();
+    const onCreate = vi.fn(async () => {});
     dispose = render(() => <ConstructorPicker />, root);
 
-    openConstructorPicker({ schemaHints: ["Charlie", "Bravo"], onChoose });
+    openConstructorPicker({ schemaHints: ["Charlie", "Bravo"], title: "Alpha item", onCreate });
 
     await vi.waitFor(() => expect(hostMock.constructorSelection).toHaveBeenCalledWith(["Charlie", "Bravo"]));
-    expect(onChoose).not.toHaveBeenCalled();
+    expect(onCreate).not.toHaveBeenCalled();
     [...root.querySelectorAll<HTMLElement>("[role='option']")]
       .find((option) => option.textContent === "Bravo")!
       .click();
-    root.querySelector<HTMLButtonElement>("[data-constructor-use]")!.click();
+    root.querySelector<HTMLButtonElement>("[data-constructor-create]")!.click();
 
-    expect(onChoose).toHaveBeenCalledOnce();
-    expect(onChoose).toHaveBeenCalledWith("Bravo");
+    await vi.waitFor(() => expect(onCreate).toHaveBeenCalledOnce());
+    expect(onCreate).toHaveBeenCalledWith("Bravo", "Alpha item");
+  });
+
+  it("uses an explicit /instantiate schema without passing it as a predicate hint", async () => {
+    hostMock.constructorSelection.mockResolvedValue({
+      schema_ids: ["Alpha", "Bravo"],
+      selected_schema_id: null,
+    });
+    const onCreate = vi.fn(async () => {});
+    dispose = render(() => <ConstructorPicker />, root);
+
+    openConstructorPicker({ schemaId: "Bravo", title: "Alpha item", onCreate });
+
+    await vi.waitFor(() => expect(hostMock.constructorSelection).toHaveBeenCalledWith([]));
+    expect([...root.querySelectorAll<HTMLElement>("[role='option']")].map((option) => option.textContent)).toEqual(["Bravo"]);
+    expect(root.querySelector("[role='option'][aria-selected='true']")?.textContent).toBe("Bravo");
+  });
+
+  it("offers plain note creation for an unresolved link when no constructor is declared", async () => {
+    hostMock.constructorSelection.mockResolvedValue({ schema_ids: [], selected_schema_id: null });
+    const onCreatePlainNote = vi.fn(async () => {});
+    dispose = render(() => <ConstructorPicker />, root);
+
+    openConstructorPicker({ onCreatePlainNote });
+
+    await vi.waitFor(() => expect(root.querySelector("[role='status']")?.textContent).toContain("No constructor"));
+    root.querySelector<HTMLButtonElement>("[data-create-plain-note]")!.click();
+
+    expect(onCreatePlainNote).toHaveBeenCalledOnce();
   });
 
   it("ignores an earlier response when two picker requests race", async () => {

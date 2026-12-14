@@ -14,8 +14,10 @@ export function ConstructorPicker() {
   const pickerId = `constructor-picker-${++nextPickerId}`;
   const [selection, setSelection] = createSignal<ConstructorSelection | null>(null);
   const [selectedSchemaId, setSelectedSchemaId] = createSignal<string | null>(null);
+  const [title, setTitle] = createSignal("");
   const [activeIndex, setActiveIndex] = createSignal(0);
   const [loading, setLoading] = createSignal(false);
+  const [creating, setCreating] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   const virtual = createVirtualizer({
     get count() { return selection()?.schema_ids.length ?? 0; },
@@ -58,6 +60,7 @@ export function ConstructorPicker() {
     const version = ++loadVersion;
     setSelection(null);
     setSelectedSchemaId(null);
+    setTitle(current.title);
     setError(null);
     setLoading(true);
     if (!dialog.open) {
@@ -67,15 +70,20 @@ export function ConstructorPicker() {
 
     void host.constructorSelection(current.schemaHints).then((result) => {
       if (version !== loadVersion) return;
-      setSelection(result);
-      setSelectedSchemaId(
-        result.selected_schema_id && result.schema_ids.includes(result.selected_schema_id)
+      const schemaIds = current.schemaId
+        ? result.schema_ids.filter((schemaId) => schemaId === current.schemaId)
+        : result.schema_ids;
+      const selectedSchemaId = current.schemaId
+        ? schemaIds[0] ?? null
+        : result.selected_schema_id && schemaIds.includes(result.selected_schema_id)
           ? result.selected_schema_id
-          : null,
-      );
-      const selectedIndex = result.selected_schema_id
-        ? result.schema_ids.indexOf(result.selected_schema_id)
-        : -1;
+          : null;
+      if (current.schemaId && !schemaIds.length) {
+        setError(`No constructor is declared for “${current.schemaId}”.`);
+      }
+      setSelection({ schema_ids: schemaIds, selected_schema_id: selectedSchemaId });
+      setSelectedSchemaId(selectedSchemaId);
+      const selectedIndex = selectedSchemaId ? schemaIds.indexOf(selectedSchemaId) : -1;
       setActiveIndex(Math.max(0, selectedIndex));
       setLoading(false);
       queueMicrotask(() => {
@@ -95,18 +103,50 @@ export function ConstructorPicker() {
   });
 
   const close = () => {
+    if (creating()) return;
     loadVersion += 1;
     if (dialog.open) dialog.close();
     else setRequest(null);
   };
 
-  const choose = (event: SubmitEvent) => {
+  const choose = async (event: SubmitEvent) => {
     event.preventDefault();
     const schemaId = selectedSchemaId();
-    if (!schemaId || !selection()?.schema_ids.includes(schemaId)) return;
-    const onChoose = request()?.onChoose;
-    close();
-    onChoose?.(schemaId);
+    const current = request();
+    if (!schemaId || !selection()?.schema_ids.includes(schemaId) || !current?.onCreate || !title().trim()) return;
+    setCreating(true);
+    setError(null);
+    try {
+      await current.onCreate(schemaId, title().trim());
+      if (request() === current) {
+        loadVersion += 1;
+        if (dialog.open) dialog.close();
+        else setRequest(null);
+      }
+    } catch (cause) {
+      if (request() === current) setError(`The note could not be created: ${errorText(cause)}`);
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const createPlainNote = async () => {
+    const current = request();
+    if (!current?.onCreatePlainNote) return;
+    setCreating(true);
+    setError(null);
+    try {
+      await current.onCreatePlainNote();
+      if (request() === current) {
+        loadVersion += 1;
+        if (dialog.open) dialog.close();
+        else setRequest(null);
+      }
+    } catch (cause) {
+      if (request() === current) setError(`The note could not be created: ${errorText(cause)}`);
+    } finally {
+      setCreating(false);
+    }
   };
 
   const onListKeyDown = (event: KeyboardEvent) => {
@@ -135,6 +175,7 @@ export function ConstructorPicker() {
     <dialog
       class="command-palette constructor-picker"
       aria-labelledby="constructor-picker-title"
+      onCancel={(event) => { if (creating()) event.preventDefault(); }}
       onClose={() => {
         const activeElement = document.activeElement;
         const previous = opener;
@@ -143,6 +184,7 @@ export function ConstructorPicker() {
         setRequest(null);
         setSelection(null);
         setSelectedSchemaId(null);
+        setTitle("");
         setLoading(false);
         if (previous?.isConnected && (activeElement === dialog || dialog.contains(activeElement))) {
           previous.focus();
@@ -150,12 +192,26 @@ export function ConstructorPicker() {
       }}
       ref={dialog}
     >
-      <h2 id="constructor-picker-title">Choose a constructor</h2>
-      <form onSubmit={choose}>
+      <h2 id="constructor-picker-title">Create a note</h2>
+      <form onSubmit={choose} aria-busy={creating()}>
         <Show when={loading()}><p role="status">Loading constructors…</p></Show>
+        <Show when={creating()}><p role="status">Creating note…</p></Show>
         <Show when={error()}>{(message) => <p class="constructor-picker-error" role="alert">{message()}</p>}</Show>
         <Show when={!loading() && !error() && selection()?.schema_ids.length === 0}>
           <p role="status">No constructor schemas are declared.</p>
+        </Show>
+        <Show when={!loading() && !error() && !!schemaIds().length}>
+          <label id={`${pickerId}-title-label`} class="constructor-picker-label" for={`${pickerId}-title`}>Title</label>
+          <input
+            id={`${pickerId}-title`}
+            class="constructor-picker-title"
+            data-constructor-title
+            value={title()}
+            required
+            disabled={creating()}
+            autocomplete="off"
+            onInput={(event) => setTitle(event.currentTarget.value)}
+          />
         </Show>
         <p id={`${pickerId}-label`} class="constructor-picker-label" hidden={!schemaIds().length}>Schema</p>
         <div
@@ -198,14 +254,21 @@ export function ConstructorPicker() {
           </div>
         </div>
         <div class="constructor-picker-actions">
-          <button type="button" onClick={close}>Cancel</button>
-          <button
-            type="submit"
-            data-constructor-use
-            disabled={loading() || !!error() || !selectedSchemaId()}
-          >
-            Use constructor
-          </button>
+          <button type="button" onClick={close} disabled={creating()}>Cancel</button>
+          <Show when={!loading() && !error() && !!schemaIds().length}>
+            <button
+              type="submit"
+              data-constructor-create
+              disabled={creating() || !selectedSchemaId() || !title().trim() || !request()?.onCreate}
+            >
+              Create note
+            </button>
+          </Show>
+          <Show when={!loading() && !error() && !schemaIds().length && request()?.onCreatePlainNote}>
+            <button type="button" data-create-plain-note disabled={creating()} onClick={() => void createPlainNote()}>
+              Create plain note
+            </button>
+          </Show>
         </div>
       </form>
     </dialog>
