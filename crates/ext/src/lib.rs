@@ -6,8 +6,15 @@ use std::path::{Path, PathBuf};
 use notes_core::keymap::KeymapFile;
 use serde_json::{Map, Value, json};
 
+mod entrypoints;
 mod host;
 mod runtime;
+pub use entrypoints::{
+    CommandRegistration, CommandResult, EntrypointResult, ExportedFile, ExporterResult,
+    ImportedNote, ImporterResult, NotePatchHost, NotePatchOutcome, NotePatchRequest, PlannedImport,
+    apply_command_patches, apply_importer_plan, command_registration, plan_importer,
+    read_importer_payload, validate_entrypoint_payload, validate_entrypoint_result, write_exports,
+};
 pub use host::{HostQuerySpec, HostRequestContext, HostRequestHandler, SessionHost};
 pub use runtime::ExtensionRuntime;
 

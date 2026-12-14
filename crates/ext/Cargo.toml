@@ -11,6 +11,9 @@ serde.workspace = true
 serde_json.workspace = true
 wasmtime = { version = "=51.0.1", default-features = false, features = ["anyhow", "cranelift", "runtime", "std"] }
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "=1.1.6", features = ["fs"] }
+
 [dev-dependencies]
 tempfile = "3.27.0"
 wat = "1"

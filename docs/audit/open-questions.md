@@ -7,7 +7,17 @@ a passing result.
 
 ## Decision needed
 
-No roadmap decisions remain open. D119 conflict reports are stored beside the returning device's local state outside the vault; the report remains until explicitly removed, and anchored history is carried in one catalog registration event.
+Two questions from wiring extensions into the desktop app (W4, D128):
+
+- **Patch op fields.** `5.5` names the four op kinds but not their fields. The app
+  accepts `{ "kind", "block_id"?, "key"?, "value"? }`: no `block_id` means the
+  file's front matter, and `task.toggle` needs `block_id` and must be the only op in
+  its patch.
+- **What enabling covers.** The enabled set holds extension IDs, so a sync that
+  replaces an enabled extension's module runs the new code without asking. Should
+  enabling be tied to the module's hash?
+
+No other roadmap decisions remain open. D119 conflict reports are stored beside the returning device's local state outside the vault; the report remains until explicitly removed, and anchored history is carried in one catalog registration event.
 
 Provider, platform, and performance measurements remain separate; an
 unmeasured row is not a passing result.

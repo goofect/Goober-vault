@@ -17,19 +17,19 @@ The index schema version moved from 19 to 20.
 
 Code audited: `main` at 7cfa1cb. An item is one build slice (`docs/build-playbook.md`) or one gap decision (D129–D154). It scores 1 when built with automated tests, 0.5 when partly built, 0 when missing. Checked by reading code and test names, not by running the app.
 
-**87.5 of 108 (81%).** Slices 66.5 of 82; decisions 21 of 26. This is a count of items, not of effort: the remaining items are larger than average, W7 above all.
+**90 of 108 (83%),** updated after #133 (D126) and the desktop extension wiring. Slices 69 of 82; decisions 21 of 26. This is a count of items, not of effort: the remaining items are larger than average, W7 above all.
 
 | Part | Score | Not finished |
 | --- | --- | --- |
 | Stage 0, baseline | 8 / 8 | |
 | Stage 1, app data and transfer | 11 / 11 | |
 | Stage 2, metadata and editing | 11 / 11 | |
-| Stage 3, queries and relations | 9 / 10 | Index cache tables lack the `cache_` prefix (D126); saved-view writebacks and drag-to-connect have no UI |
+| Stage 3, queries and relations | 9.5 / 10 | Saved-view writebacks and drag-to-connect have no UI |
 | Stage 4, sessions and Live Preview | 7 / 7 | |
 | W1, workspace | 5 / 6 | Board and graph panels; block extraction and the other constructor triggers |
 | W2, tokens and themes | 4 / 5 | Window materials: only the platform report exists |
 | W3, visual rules | 3.5 / 4 | Canvas nodes do not use rule styles |
-| W4, extensions | 3 / 5 | Entrypoint kinds; enable state. The desktop app does not load `crates/ext` yet |
+| W4, extensions | 5 / 5 | |
 | W5, CLI | 3 / 5 | Migration runner; `notes context` |
 | W6, canvas | 2 / 4 | Edge layer with write-back; optional WebGPU renderer |
 | W7, collaboration | 0 / 6 | Not started beyond the trace spike report |
