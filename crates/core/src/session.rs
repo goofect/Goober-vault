@@ -1140,7 +1140,7 @@ impl Shared {
         let vault = self.vault.read().unwrap();
         let app_properties = self.catalog.all_app_properties();
         for identity in self.catalog.note_identity_records() {
-            if vault.confirms_note_gone(&identity.path)
+            if (identity.orphaned || vault.confirms_note_gone(&identity.path))
                 && app_properties.iter().any(|entry| {
                     entry.entity == identity.id
                         && (entry.state.value.is_some() || entry.state.conflicted)
@@ -2829,7 +2829,7 @@ impl VaultSession {
         let app_properties = self.shared.catalog.all_app_properties();
         let mut reviews = Vec::new();
         for identity in self.shared.catalog.note_identity_records() {
-            if current_paths.contains(&identity.path)
+            if (!identity.orphaned && current_paths.contains(&identity.path))
                 || !app_properties.iter().any(|entry| {
                     entry.entity == identity.id
                         && (entry.state.value.is_some() || entry.state.conflicted)
@@ -2985,7 +2985,7 @@ impl VaultSession {
             .catalog
             .note_identity_records()
             .into_iter()
-            .find(|identity| identity.id == note_id)
+            .find(|identity| identity.id == note_id && !identity.orphaned)
         else {
             return Ok(None);
         };
@@ -5964,7 +5964,13 @@ impl VaultSession {
         let vault = self.vault();
         let snapshots = note_identity_snapshots(&vault, Some(path));
         self.shared.catalog.refresh()?;
-        let claimed = self.shared.catalog.note_identity_records();
+        let claimed = self
+            .shared
+            .catalog
+            .note_identity_records()
+            .into_iter()
+            .filter(|identity| !identity.orphaned)
+            .collect::<Vec<_>>();
         let to = ops::trash(&vault, path, |name| {
             let below = format!("{name}/");
             claimed
@@ -7735,6 +7741,122 @@ mod tests {
             Some(Value::String("ready".into()))
         );
         assert!(session.note_identity_reviews().unwrap().is_empty());
+    }
+
+    #[test]
+    fn recreated_note_at_same_path_gets_new_identity_and_keeps_old_values_for_review() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("item.md"), "Entry.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        session.wait_for_index_barrier().unwrap();
+        let old_id = session
+            .shared
+            .catalog
+            .note_identity_for_path("item.md")
+            .unwrap()
+            .id;
+        session
+            .set_app_property("item.md", "status", Value::String("ready".into()), &[])
+            .unwrap();
+
+        fs::remove_file(dir.path().join("item.md")).unwrap();
+        session.reconcile();
+        session.wait_for_index_barrier().unwrap();
+        assert_eq!(session.note_identity_reviews().unwrap()[0].note_id, old_id);
+
+        fs::write(dir.path().join("item.md"), "Entry.\n").unwrap();
+        session.reconcile();
+        session.wait_for_index_barrier().unwrap();
+
+        let new_id = session
+            .shared
+            .catalog
+            .note_identity_for_path("item.md")
+            .unwrap()
+            .id;
+        assert_ne!(new_id, old_id);
+        let reviews = session.note_identity_reviews().unwrap();
+        assert_eq!(reviews.len(), 1);
+        assert_eq!(reviews[0].note_id, old_id);
+        assert_eq!(reviews[0].from_path, "item.md");
+        assert_eq!(reviews[0].candidate_paths, ["item.md"]);
+        assert_eq!(
+            session.shared.catalog.app_property(&old_id, "status").value,
+            Some(Value::String("ready".into()))
+        );
+        assert_eq!(
+            session.app_property("item.md", "status").unwrap().value,
+            None
+        );
+        assert_eq!(session.note_identity_path(&old_id).unwrap(), None);
+
+        assert_eq!(
+            session.relink_note_identity("item.md", "item.md").unwrap(),
+            old_id
+        );
+        session.wait_for_index_barrier().unwrap();
+        assert_eq!(
+            session
+                .shared
+                .catalog
+                .note_identity_for_path("item.md")
+                .unwrap()
+                .id,
+            old_id
+        );
+        assert_eq!(
+            session.app_property("item.md", "status").unwrap().value,
+            Some(Value::String("ready".into()))
+        );
+        assert!(session.note_identity_reviews().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_orphaned_identity_does_not_block_a_move_to_its_former_path() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("source.md"), "Source.\n").unwrap();
+        fs::write(dir.path().join("item.md"), "Entry.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        session.wait_for_index_barrier().unwrap();
+        let old_id = session
+            .shared
+            .catalog
+            .note_identity_for_path("item.md")
+            .unwrap()
+            .id;
+        let source_id = session
+            .shared
+            .catalog
+            .note_identity_for_path("source.md")
+            .unwrap()
+            .id;
+        session
+            .set_app_property("item.md", "status", Value::String("ready".into()), &[])
+            .unwrap();
+
+        fs::remove_file(dir.path().join("item.md")).unwrap();
+        session.reconcile();
+        session.wait_for_index_barrier().unwrap();
+
+        session.rename("source.md", "item.md").unwrap();
+        session.wait_for_index_barrier().unwrap();
+        assert_eq!(
+            session
+                .shared
+                .catalog
+                .note_identity_for_path("item.md")
+                .unwrap()
+                .id,
+            source_id
+        );
+        assert_eq!(
+            session.shared.catalog.app_property(&old_id, "status").value,
+            Some(Value::String("ready".into()))
+        );
+        assert_eq!(
+            session.app_property("item.md", "status").unwrap().value,
+            None
+        );
     }
 
     #[test]

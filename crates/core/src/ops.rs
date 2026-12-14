@@ -808,6 +808,17 @@ mod tests {
     }
 
     #[test]
+    fn a_taken_target_is_refused_before_the_rename_journal_is_written() {
+        let mut f = Fixture::new(&[("item.md", "source"), ("entry.md", "target")]);
+        let result = f.rename("item.md", "entry.md");
+
+        assert!(matches!(result, Err(Error::AlreadyExists(_))));
+        assert!(!f.journal().exists());
+        assert_eq!(f.read("item.md"), "source");
+        assert_eq!(f.read("entry.md"), "target");
+    }
+
+    #[test]
     fn a_note_changed_after_planning_is_skipped_not_overwritten() {
         let mut f = Fixture::new(&[("Entry.md", ""), ("Uses.md", "[[Entry]]")]);
         let v = f.vault();
