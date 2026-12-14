@@ -15,7 +15,7 @@ The index schema version moved from 19 to 20.
 
 ## Status on 2026-12-13
 
-The committed roadmap (D129–D152) answers all but one of the earlier questions. Items marked done were checked against the code by search and reading, not by running the app.
+The committed roadmap (D129–D154) answers the earlier questions. Items marked done were checked against the code by search and reading, not by running the app.
 
 **Still being built** (queued in `tools/lanes/lanes.json`):
 
@@ -29,10 +29,8 @@ The committed roadmap (D129–D152) answers all but one of the earlier questions
 | Orphan reviews lost on restart | D140 | A2 |
 | `on_connect` domain and range checks | D144 | A2 |
 | Property events use `parents`, not `heads` and `value_type` | D137, 4.3 | F |
-
-**Needs a decision**
-
-- Authored values beat formulas on linked notes, while the formula wins on the current note. The roadmap does not say which is right. Not re-checked in code.
+| Formulas beat authored values on the current note | D153 | F |
+| Window materials (`--window-material`) | D154 | C |
 
 **Done since the audit:** D103 (merge modes in the view, cache and resolver), D131 core, D132, D133, D134, D135, D136, D138 and D152, D141, D142, D143, D145, D146, the note relink UI, the W2a theme loader, the three-panel fallback layout, and the section 10 tests for D32, D42, D76 and D104.
 
