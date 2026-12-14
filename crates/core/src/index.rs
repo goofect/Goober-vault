@@ -158,7 +158,7 @@ pub struct PropertyKey {
 }
 
 /// Bump when the schema changes; an index with another version is rebuilt.
-const SCHEMA_VERSION: i64 = 22;
+const SCHEMA_VERSION: i64 = 23;
 /// Notes read and parsed in parallel per step, so only this many bodies are in memory.
 const CHUNK: usize = 16;
 const STATEMENT_CACHE_CAPACITY: usize = 128;
@@ -9590,7 +9590,7 @@ mod tests {
     }
 
     #[test]
-    fn version_21_cache_tables_are_rebuilt_with_the_prefixed_schema() {
+    fn version_22_cache_tables_are_rebuilt_with_the_prefixed_schema() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("index.sqlite");
         {
@@ -9601,7 +9601,7 @@ mod tests {
                  CREATE TABLE relation_edges_cache(value TEXT);
                  CREATE TABLE relation_closure_cache(value TEXT);
                  CREATE TABLE promoted_edges_cache(value TEXT);
-                 PRAGMA user_version=21;",
+                 PRAGMA user_version=22;",
             )
             .unwrap();
         }
@@ -9610,7 +9610,7 @@ mod tests {
 
         assert_eq!(
             rebuilt,
-            Some(format!("schema version 21, expected {SCHEMA_VERSION}"))
+            Some(format!("schema version 22, expected {SCHEMA_VERSION}"))
         );
         for table in [
             "block_ancestry_cache",
