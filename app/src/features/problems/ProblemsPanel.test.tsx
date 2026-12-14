@@ -18,6 +18,7 @@ vi.mock("../../host", () => ({
 }));
 
 import { setState } from "../../state/vault";
+import { notifyAppearanceChanged } from "../../state/appearance";
 import { resetCatalog, setCatalog } from "../catalog/catalog";
 import { ProblemsPanel } from "./ProblemsPanel";
 
@@ -36,6 +37,7 @@ let dispose: (() => void) | undefined;
 const originalRect = HTMLElement.prototype.getBoundingClientRect;
 const clientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
 const clientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+const originalRowHeight = document.documentElement.style.getPropertyValue("--row-height");
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -67,11 +69,36 @@ afterEach(() => {
   else Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
   if (clientWidth) Object.defineProperty(HTMLElement.prototype, "clientWidth", clientWidth);
   else Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
+  if (originalRowHeight) document.documentElement.style.setProperty("--row-height", originalRowHeight);
+  else document.documentElement.style.removeProperty("--row-height");
   vi.unstubAllGlobals();
   setState({ vaultKey: null, indexVersion: 0, problemsVersion: 0, diagnostics: [] });
 });
 
 describe("ProblemsPanel", () => {
+  it("sizes virtual rows from the semantic row-height token", async () => {
+    document.documentElement.style.setProperty("--row-height", "40px");
+    hostMock.workspaceProblems.mockResolvedValueOnce(Array.from({ length: 1_000 }, (_, index) => problem(index)));
+    dispose = render(() => <ProblemsPanel />, root);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const canvas = root.querySelector<HTMLElement>(".problems-panel-canvas")!;
+    expect(parseFloat(canvas.style.height)).toBe(120_000);
+  });
+
+  it("remeasures virtual rows after the semantic density token changes", async () => {
+    document.documentElement.style.setProperty("--row-height", "40px");
+    hostMock.workspaceProblems.mockResolvedValueOnce(Array.from({ length: 1_000 }, (_, index) => problem(index)));
+    dispose = render(() => <ProblemsPanel />, root);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    document.documentElement.style.setProperty("--row-height", "32px");
+    notifyAppearanceChanged();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const canvas = root.querySelector<HTMLElement>(".problems-panel-canvas")!;
+    expect(parseFloat(canvas.style.height)).toBe(96_000);
+  });
+
   it("keeps the DOM bounded and labels severity and row position for a large result", async () => {
     hostMock.workspaceProblems.mockResolvedValueOnce(Array.from({ length: 10_000 }, (_, index) => problem(index)));
     dispose = render(() => <ProblemsPanel />, root);
@@ -82,8 +109,14 @@ describe("ProblemsPanel", () => {
     expect(rows.length).toBeGreaterThan(8);
     expect(rows.length).toBeLessThan(100);
     expect(list.getAttribute("aria-label")).toBe("Active diagnostics");
+    expect(list.tabIndex).toBe(0);
+    expect(root.querySelector("[role='listitem']")?.getAttribute("aria-posinset")).toBe("1");
     expect(root.querySelector("[role='listitem']")?.getAttribute("aria-setsize")).toBe("10000");
     expect(root.querySelector("[role='listitem']")?.getAttribute("aria-label")).toContain("warning");
+    expect([...root.querySelectorAll(".problems-panel-severity")].map((label) => label.textContent?.trim()))
+      .toContain("warning");
+    expect([...root.querySelectorAll(".problems-panel-severity")].map((label) => label.textContent?.trim()))
+      .toContain("error");
     expect(root.querySelector(".problems-panel-header")?.textContent).toContain("10,000 diagnostics");
   });
 
