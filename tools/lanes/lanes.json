@@ -114,7 +114,7 @@
         "app/src/features/problems/**",
         "docs/audit/stage-3.md",
         "app/src/host/index.ts",
-        "crates/core/src/view_block.rs"
+        "crates/core/src/view_block.rs", "app/src/features/canvas/CanvasPanel*"
       ],
       "queue": [
         "FIX-D150 completion ranking and labels || ROADMAP 6.4, D57, D150. REQUIRED: completing [[ inside a link-type field's value ranks by that field's disambiguate_by keys; prose completion has no such ranking; a collision label is the name followed by key: value for the candidate's own schema's link-field keys, in declaration order, repeats dropped. || HOW: Read docs/build-playbook.md fix batch F7 and the named roadmap decisions (grep, do not read the roadmap whole). Write a failing test per decision, make the smallest root-cause fix, check every caller. A change to lines another lane wrote in shared files is allowed where the decision requires it. If a decision cannot be met as written, do not improvise: say why in your final message.",
