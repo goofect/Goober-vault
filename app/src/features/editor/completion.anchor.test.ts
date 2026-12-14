@@ -40,8 +40,10 @@ describe("completion popover positioning", () => {
     }
   });
 
-  it("selects the measured rectangle fallback when anchor positioning is unavailable", async () => {
-    vi.stubGlobal("CSS", { supports: () => false });
+  it("selects the measured rectangle fallback when the logical anchor area is unsupported", async () => {
+    // This also accepts the former physical spelling, modeling partial CSS support.
+    const supports = vi.fn((feature: string) => feature !== "position-area: block-end span-inline-end");
+    vi.stubGlobal("CSS", { supports });
     const parent = document.createElement("div");
     document.body.append(parent);
     const view = new EditorView({
@@ -63,6 +65,7 @@ describe("completion popover positioning", () => {
 
       const popover = parent.querySelector(".cm-tooltip-autocomplete");
       expect(popover?.classList.contains("cm-completion-rect-fallback")).toBe(true);
+      expect(supports).toHaveBeenCalledWith("position-area: block-end span-inline-end");
     } finally {
       view.destroy();
       parent.remove();

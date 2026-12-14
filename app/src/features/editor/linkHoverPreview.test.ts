@@ -49,8 +49,11 @@ afterEach(() => {
 });
 
 describe("internal link hover previews", () => {
-  it("shows an inert text excerpt after a short hover and closes on scroll", async () => {
+  it("uses one measured rectangle when the logical anchor area is unsupported and closes on scroll", async () => {
     vi.useFakeTimers();
+    // This also accepts the former physical spelling, modeling partial CSS support.
+    const supports = vi.fn((feature: string) => feature !== "position-area: block-end span-inline-end");
+    vi.stubGlobal("CSS", { supports });
     const embed = vi.fn(async (target: string) => ({
       path: `${target}.md`,
       html: "<h1>Alpha</h1><p>Bravo <b>text</b></p><script>ignored()</script>",
@@ -76,7 +79,9 @@ describe("internal link hover previews", () => {
       expect(popup.querySelector("strong")?.textContent).toBe("item.md");
       expect(popup.querySelector("p")?.textContent).toBe("Alpha Bravo text");
       expect(popup.querySelector("script")).toBeNull();
+      expect(popup.classList.contains("cm-link-preview-rect-fallback")).toBe(true);
       expect(measure).toHaveBeenCalledOnce();
+      expect(supports).toHaveBeenCalledWith("position-area: block-end span-inline-end");
       expect(popup.style.left).toBe("100px");
       expect(popup.style.top).toBe("128px");
       expect(view.state.doc.toString()).toBe(source);
