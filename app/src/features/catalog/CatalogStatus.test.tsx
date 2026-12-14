@@ -200,6 +200,23 @@ describe("CatalogStatus", () => {
     dispose();
   });
 
+  it("shows checkpoint rejections when sync has no incomplete devices or ambiguous fingerprints", () => {
+    const diagnostics = [
+      "Rejected checkpoint checkpoint-a from device-a: does not list retirement of device-b through sequence 2.",
+      "Rejected checkpoint checkpoint-c from device-c: does not list retirement of device-d through sequence 4.",
+    ];
+    handleCatalogEvent({
+      type: "catalog_sync_updated",
+      state: { incomplete_devices: [], ambiguous_fingerprints: [], diagnostics },
+    } as never);
+
+    const { root, dispose } = mount();
+    const list = root.querySelector('[role="list"][aria-label="Catalog sync diagnostics"]');
+    expect(list?.textContent).toContain(diagnostics[0]);
+    expect(list?.textContent).toContain(diagnostics[1]);
+    dispose();
+  });
+
   it("offers each exact candidate and Not the same block, and never relinks by itself", () => {
     handleCatalogEvent({
       type: "identity_review_updated",
