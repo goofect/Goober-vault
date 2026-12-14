@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { render } from "solid-js/web";
+import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LayoutDock, LayoutDocument } from "../../host";
 
-const dockMock = vi.hoisted(() => ({ createDockview: vi.fn(), moveCallback: undefined as ((event: { panel: { id: string; title?: string }; to: { id: string } }) => void) | undefined, api: undefined as any }));
+const dockMock = vi.hoisted(() => ({ createDockview: vi.fn(), moveCallback: undefined as ((event: { panel: { id: string; title?: string }; to: { id: string } }) => void) | undefined, activeCallback: undefined as ((event: { panel: any; origin: "user" | "api" }) => void) | undefined, api: undefined as any }));
 const hostMock = vi.hoisted(() => ({ savedViewRead: vi.fn(), savedViewRun: vi.fn() }));
 vi.mock("../../host", () => ({ host: hostMock }));
 vi.mock("dockview", () => ({
@@ -13,13 +14,15 @@ vi.mock("dockview", () => ({
 
 import { DockArea } from "./DockArea";
 import { projectLayoutAreas } from "./layoutProjection";
+import { attachWorkspaceTransitionRoot } from "./workspaceTransition";
 import { setState } from "../../state/vault";
 
 let dispose: (() => void) | undefined;
+let detachTransitionRoot: (() => void) | undefined;
 let root: HTMLDivElement;
 let resizeObserver: typeof ResizeObserver | undefined;
 
-function layout(strip: LayoutDock["strip"] = "folded"): LayoutDocument {
+function layout(strip: LayoutDock["strip"] = "folded", includeSecondDockPanel = false): LayoutDocument {
   return {
     spec: {
       format: 2,
@@ -33,9 +36,14 @@ function layout(strip: LayoutDock["strip"] = "folded"): LayoutDocument {
         side: "left",
         size: 0.2,
         strip,
-        root: { node_type: "tabs", id: "dock-tabs", panels: [{
-          kind: "list", id: "dock-panel", name: "entry", source: { folder: "/" }, follow_focus: false, raw: { icon: "file", badge: { view: "entry-view" } },
-        }] },
+        root: { node_type: "tabs", id: "dock-tabs", panels: [
+          {
+            kind: "list", id: "dock-panel", name: "entry", source: { folder: "/" }, follow_focus: false, raw: { icon: "file", badge: { view: "entry-view" } },
+          },
+          ...(includeSecondDockPanel ? [{
+            kind: "list" as const, id: "dock-panel-two", name: "topic", source: { folder: "/" }, follow_focus: false, raw: {},
+          }] : []),
+        ] },
       }],
     },
     hash: "hash",
@@ -46,24 +54,48 @@ function layout(strip: LayoutDock["strip"] = "folded"): LayoutDocument {
 }
 
 function makeApi() {
-  const panel = { id: "dock-panel", group: { id: "dock-tabs" }, api: { setActive: vi.fn() } };
+  const group: any = { id: "dock-tabs", activePanel: undefined };
+  const makePanel = (id: string) => {
+    let panel: any;
+    panel = {
+      id,
+      group,
+      api: {
+        setActive: vi.fn(() => {
+          group.activePanel = panel;
+          dockMock.activeCallback?.({ panel, origin: "api" });
+        }),
+      },
+    };
+    return panel;
+  };
+  const panel = makePanel("dock-panel");
+  const secondPanel = makePanel("dock-panel-two");
+  group.activePanel = panel;
+  const panels = new Map([[panel.id, panel], [secondPanel.id, secondPanel]]);
   return {
+    group,
+    panels: [...panels.values()],
     fromJSON: vi.fn(),
     layout: vi.fn(),
-    getPanel: vi.fn((id: string) => id === panel.id ? panel : undefined),
+    getPanel: vi.fn((id: string) => panels.get(id)),
     onDidMovePanel: vi.fn((callback: (event: { panel: { id: string; title?: string }; to: { id: string } }) => void) => {
       dockMock.moveCallback = callback;
       return { dispose: vi.fn() };
     }),
     onDidLayoutChange: vi.fn(() => ({ dispose: vi.fn() })),
-    onDidActivePanelChange: vi.fn(() => ({ dispose: vi.fn() })),
+    onDidActivePanelChange: vi.fn((callback: (event: { panel: any; origin: "user" | "api" }) => void) => {
+      dockMock.activeCallback = callback;
+      return { dispose: vi.fn() };
+    }),
     dispose: vi.fn(),
     panel,
+    secondPanel,
   };
 }
 
-function mount(folded: boolean, strip: LayoutDock["strip"] = "folded") {
-  const source = layout(strip);
+function mount(folded: boolean | (() => boolean), strip: LayoutDock["strip"] = "folded", includeSecondDockPanel = false) {
+  const source = layout(strip, includeSecondDockPanel);
   const projection = projectLayoutAreas(source, 1000, 600);
   if (!projection.ok) throw new Error(projection.diagnostic.message);
   root = document.createElement("div");
@@ -80,7 +112,7 @@ function mount(folded: boolean, strip: LayoutDock["strip"] = "folded") {
     <DockArea
       dock={projection.docks[0].dock}
       layout={projection.docks[0].layout}
-      folded={folded}
+      folded={typeof folded === "function" ? folded() : folded}
       size={0.2}
       workspaceWidth={1000}
       workspaceHeight={600}
@@ -111,10 +143,15 @@ beforeEach(() => {
 afterEach(() => {
   dispose?.();
   root?.remove();
+  setState({ vaultKey: null, activeLayoutId: null });
+  detachTransitionRoot?.();
+  detachTransitionRoot = undefined;
   if (resizeObserver === undefined) delete (globalThis as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver;
   else globalThis.ResizeObserver = resizeObserver;
   dockMock.createDockview.mockReset();
   dockMock.moveCallback = undefined;
+  dockMock.activeCallback = undefined;
+  vi.unstubAllGlobals();
 });
 
 describe("D86 dock area", () => {
@@ -136,24 +173,237 @@ describe("D86 dock area", () => {
     expect(hostMock.savedViewRun.mock.calls.at(-1)?.[0]).not.toHaveProperty("view");
   });
 
-  it("shows panel strip entries when folded and activates/unfolds the selected panel", async () => {
+  it("transitions the visible dock tab change but keeps keyboard and API selections immediate", async () => {
+    const { api, onActivePanel } = mount(false, "folded", true);
+    let transitionUpdate: (() => void) | undefined;
+    const startViewTransition = vi.fn((update: () => void) => {
+      transitionUpdate = update;
+      return {};
+    });
+    vi.stubGlobal("CSS", { supports: vi.fn().mockReturnValue(true) });
+    detachTransitionRoot = attachWorkspaceTransitionRoot({ startViewTransition } as unknown as HTMLElement);
+
+    await Promise.resolve();
+    expect(api.group.activePanel).toBe(api.panel);
+    api.secondPanel.api.setActive();
+    expect(api.group.activePanel).toBe(api.secondPanel);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(api.group.activePanel).toBe(api.secondPanel);
+    expect(onActivePanel).not.toHaveBeenCalled();
+
+    const tab = document.createElement("div");
+    tab.className = "dv-tab";
+    root.querySelector(".workspace-dock-root")?.append(tab);
+    tab.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    api.group.activePanel = api.panel;
+    dockMock.activeCallback?.({ panel: api.panel, origin: "user" });
+    expect(startViewTransition).toHaveBeenCalledOnce();
+    expect(api.group.activePanel).toBe(api.secondPanel);
+    expect(onActivePanel).not.toHaveBeenCalled();
+    transitionUpdate?.();
+    expect(api.group.activePanel).toBe(api.panel);
+    expect(onActivePanel).toHaveBeenCalledWith("dock-left", "dock-tabs", "dock-panel");
+    startViewTransition.mockClear();
+    onActivePanel.mockClear();
+    api.panel.api.setActive.mockClear();
+    api.secondPanel.api.setActive.mockClear();
+
+    tab.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    api.group.activePanel = api.secondPanel;
+    dockMock.activeCallback?.({ panel: api.secondPanel, origin: "user" });
+    expect(startViewTransition).not.toHaveBeenCalled();
+    expect(api.group.activePanel).toBe(api.secondPanel);
+    tab.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }));
+
+    tab.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 }));
+    api.group.activePanel = api.panel;
+    dockMock.activeCallback?.({ panel: api.panel, origin: "user" });
+    expect(startViewTransition).not.toHaveBeenCalled();
+    await Promise.resolve();
+
+    tab.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    api.group.activePanel = api.secondPanel;
+    dockMock.activeCallback?.({ panel: api.secondPanel, origin: "user" });
+
+    expect(startViewTransition).toHaveBeenCalledOnce();
+    expect(api.group.activePanel).toBe(api.panel);
+    expect(onActivePanel).toHaveBeenCalledTimes(2);
+    transitionUpdate?.();
+    expect(api.group.activePanel).toBe(api.secondPanel);
+    expect(api.panel.api.setActive).toHaveBeenCalledOnce();
+    expect(api.secondPanel.api.setActive).toHaveBeenCalledOnce();
+    expect(onActivePanel.mock.calls.at(-1)).toEqual(["dock-left", "dock-tabs", "dock-panel-two"]);
+  });
+
+  it("transitions to a sibling from an expanded always-visible dock strip", async () => {
+    const { api, onActivePanel } = mount(false, "always", true);
+    let transitionUpdate: (() => void) | undefined;
+    const startViewTransition = vi.fn((update: () => void) => {
+      transitionUpdate = update;
+      return {};
+    });
+    vi.stubGlobal("CSS", { supports: vi.fn().mockReturnValue(true) });
+    detachTransitionRoot = attachWorkspaceTransitionRoot({ startViewTransition } as unknown as HTMLElement);
+    await Promise.resolve();
+
+    root.querySelector<HTMLButtonElement>('button[aria-label="topic"]')!.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, detail: 1 }),
+    );
+
+    expect(startViewTransition).toHaveBeenCalledOnce();
+    expect(api.group.activePanel).toBe(api.panel);
+    expect(api.secondPanel.api.setActive).not.toHaveBeenCalled();
+    expect(onActivePanel).not.toHaveBeenCalled();
+    transitionUpdate?.();
+    expect(api.group.activePanel).toBe(api.secondPanel);
+    expect(api.secondPanel.api.setActive).toHaveBeenCalledOnce();
+    expect(onActivePanel).toHaveBeenCalledWith("dock-left", "dock-tabs", "dock-panel-two");
+  });
+
+  it("keeps keyboard activation immediate when a pointer tab transition is pending", async () => {
+    const { api, onActivePanel } = mount(false, "folded", true);
+    let transitionUpdate: (() => void) | undefined;
+    const startViewTransition = vi.fn((update: () => void) => {
+      transitionUpdate = update;
+      return {};
+    });
+    vi.stubGlobal("CSS", { supports: vi.fn().mockReturnValue(true) });
+    detachTransitionRoot = attachWorkspaceTransitionRoot({ startViewTransition } as unknown as HTMLElement);
+    await Promise.resolve();
+
+    api.group.activePanel = api.secondPanel;
+    dockMock.activeCallback?.({ panel: api.secondPanel, origin: "user" });
+    expect(api.group.activePanel).toBe(api.panel);
+    expect(onActivePanel).not.toHaveBeenCalled();
+
+    const tab = document.createElement("div");
+    tab.className = "dv-tab";
+    tab.dataset.tabPanelId = api.panel.id;
+    root.querySelector(".workspace-dock-root")?.append(tab);
+    tab.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    tab.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true }));
+    transitionUpdate?.();
+
+    expect(api.group.activePanel).toBe(api.panel);
+    expect(api.secondPanel.api.setActive).not.toHaveBeenCalled();
+    expect(onActivePanel).not.toHaveBeenCalled();
+  });
+
+  it("unfolds and activates a focused strip panel in the same workspace transition", async () => {
     const { api, onFoldChange, onActivePanel } = mount(true);
+    const startViewTransition = vi.fn((update: () => void) => {
+      update();
+      return {};
+    });
+    vi.stubGlobal("CSS", { supports: vi.fn().mockReturnValue(true) });
+    detachTransitionRoot = attachWorkspaceTransitionRoot({ startViewTransition } as unknown as HTMLElement);
     await Promise.resolve();
     expect(api.fromJSON).toHaveBeenCalledOnce();
     const entry = root.querySelector<HTMLButtonElement>('button[aria-label="entry"]');
     expect(entry).not.toBeNull();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(entry?.querySelector(".workspace-dock-badge")?.textContent).toBe("5");
-    entry?.click();
+    entry?.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+
+    expect(startViewTransition).toHaveBeenCalledOnce();
     expect(onFoldChange).toHaveBeenCalledWith("dock-left", false);
-    await new Promise((resolve) => requestAnimationFrame(resolve));
     expect(api.panel.api.setActive).toHaveBeenCalledOnce();
     expect(onActivePanel).toHaveBeenCalledWith("dock-left", "dock-tabs", "dock-panel");
+  });
+
+  it("unfolds and activates a keyboard-selected strip panel immediately", async () => {
+    const { api, onFoldChange, onActivePanel } = mount(true);
+    const startViewTransition = vi.fn();
+    vi.stubGlobal("CSS", { supports: vi.fn().mockReturnValue(true) });
+    detachTransitionRoot = attachWorkspaceTransitionRoot({ startViewTransition } as unknown as HTMLElement);
+    await Promise.resolve();
+
+    root.querySelector<HTMLButtonElement>('button[aria-label="entry"]')!.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, detail: 0 }),
+    );
+
+    expect(startViewTransition).not.toHaveBeenCalled();
+    expect(onFoldChange).toHaveBeenCalledWith("dock-left", false);
+    expect(api.panel.api.setActive).toHaveBeenCalledOnce();
+    expect(onActivePanel).toHaveBeenCalledWith("dock-left", "dock-tabs", "dock-panel");
+  });
+
+  it("folds a dock through a workspace transition from a pointer action", () => {
+    const { onFoldChange } = mount(false);
+    let transitionUpdate: (() => void) | undefined;
+    const startViewTransition = vi.fn((update: () => void) => {
+      transitionUpdate = update;
+      return {};
+    });
+    vi.stubGlobal("CSS", { supports: vi.fn().mockReturnValue(true) });
+    detachTransitionRoot = attachWorkspaceTransitionRoot({ startViewTransition } as unknown as HTMLElement);
+
+    root.querySelector<HTMLButtonElement>(".workspace-dock-fold")!.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, detail: 1 }),
+    );
+
+    expect(startViewTransition).toHaveBeenCalledOnce();
+    expect(onFoldChange).not.toHaveBeenCalled();
+    transitionUpdate!();
+    expect(onFoldChange).toHaveBeenCalledWith("dock-left", true);
+  });
+
+  it("folds a dock immediately when activated from the keyboard", () => {
+    const { onFoldChange } = mount(false);
+    const startViewTransition = vi.fn();
+    vi.stubGlobal("CSS", { supports: vi.fn().mockReturnValue(true) });
+    detachTransitionRoot = attachWorkspaceTransitionRoot({ startViewTransition } as unknown as HTMLElement);
+
+    root.querySelector<HTMLButtonElement>(".workspace-dock-fold")!.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, detail: 0 }),
+    );
+
+    expect(startViewTransition).not.toHaveBeenCalled();
+    expect(onFoldChange).toHaveBeenCalledWith("dock-left", true);
+  });
+
+  it("applies a keyboard fold after skipping a pending pointer fold", () => {
+    const [folded, setFolded] = createSignal(false);
+    const { onFoldChange } = mount(folded);
+    onFoldChange.mockImplementation((_dockId, nextFolded) => setFolded(nextFolded));
+    let transitionUpdate: (() => void) | undefined;
+    const skipTransition = vi.fn(() => transitionUpdate?.());
+    const startViewTransition = vi.fn((update: () => void) => {
+      transitionUpdate = update;
+      return { skipTransition };
+    });
+    vi.stubGlobal("CSS", { supports: vi.fn().mockReturnValue(true) });
+    detachTransitionRoot = attachWorkspaceTransitionRoot({ startViewTransition } as unknown as HTMLElement);
+
+    const foldButton = root.querySelector<HTMLButtonElement>(".workspace-dock-fold")!;
+    foldButton.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    foldButton.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 }));
+
+    expect(skipTransition).toHaveBeenCalledOnce();
+    expect(onFoldChange.mock.calls.map(([, nextFolded]) => nextFolded)).toEqual([true, false]);
+    expect(folded()).toBe(false);
   });
 
   it("keeps an always strip visible while the dock is expanded", () => {
     mount(false, "always");
     expect(root.querySelector(".workspace-dock-strip-item")).not.toBeNull();
+  });
+
+  it("activates a panel from an expanded always strip without a workspace transition", async () => {
+    const { api, onFoldChange, onActivePanel } = mount(false, "always");
+    const startViewTransition = vi.fn();
+    vi.stubGlobal("CSS", { supports: vi.fn().mockReturnValue(true) });
+    detachTransitionRoot = attachWorkspaceTransitionRoot({ startViewTransition } as unknown as HTMLElement);
+    await Promise.resolve();
+
+    root.querySelector<HTMLButtonElement>('button[aria-label="entry"]')!.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, detail: 1 }),
+    );
+
+    expect(startViewTransition).not.toHaveBeenCalled();
+    expect(onFoldChange).not.toHaveBeenCalled();
+    expect(api.panel.api.setActive).toHaveBeenCalledOnce();
+    expect(onActivePanel).toHaveBeenCalledWith("dock-left", "dock-tabs", "dock-panel");
   });
 
   it("accepts a dragged panel and moves it into the first dock group", async () => {

@@ -18,7 +18,7 @@ import { panelStateHashes, projectLayoutAreas, type DockAreaProjection } from ".
 import { captureLayoutWeights } from "./layoutWeights";
 import { captureLayoutPanelMoves, capturePanelMoveAcrossAreas, layoutMoveTargets } from "./layoutMovement";
 import { installSplitKeyboardResize } from "./splitKeyboardResize";
-import { attachWorkspaceTransitionRoot } from "./workspaceTransition";
+import { attachWorkspaceTransitionRoot, runWorkspaceTransition, skipWorkspaceTransition } from "./workspaceTransition";
 import { acceptsPanelDrop, createPanelGroupDragGhost, draggedPanelId, setPanelDragPayload } from "./workspaceDnd";
 
 const FILE_TREE_PANEL = "fallback-file-tree";
@@ -440,6 +440,26 @@ export function Workspace() {
   const [foldedDocksByLayout, setFoldedDocksByLayout] = createSignal<NonNullable<WorkspaceState["folded_docks"]>>({});
   const [dockSizesByLayout, setDockSizesByLayout] = createSignal<NonNullable<WorkspaceState["dock_sizes"]>>({});
   const [splitWeightsByLayout, setSplitWeightsByLayout] = createSignal<NonNullable<WorkspaceState["split_weights"]>>({});
+  const activePanelsByGroup = new Map<string, string>();
+  const activePanelRevisionsByGroup = new Map<string, number>();
+  const nextActivePanelRevision = (groupId: string) => {
+    const revision = (activePanelRevisionsByGroup.get(groupId) ?? 0) + 1;
+    activePanelRevisionsByGroup.set(groupId, revision);
+    return revision;
+  };
+  const invalidateActivePanelTransitions = () => {
+    for (const [groupId, revision] of activePanelRevisionsByGroup) {
+      activePanelRevisionsByGroup.set(groupId, revision + 1);
+    }
+  };
+  const rememberActivePanels = (dock: DockviewApi) => {
+    invalidateActivePanelTransitions();
+    activePanelsByGroup.clear();
+    for (const panel of dock.panels) {
+      const activePanel = panel.group.activePanel;
+      if (activePanel) activePanelsByGroup.set(panel.group.id, activePanel.id);
+    }
+  };
   let loadSequence = 0;
   let initialLayoutChoiceResolvedFor: string | null = null;
   let lastSavedSignature: string | null = null;
@@ -718,7 +738,10 @@ export function Workspace() {
             : restored.docks.find((area) => area.dock.id === areaId)?.layout;
           if (areaLayout) {
             dock.fromJSON(areaLayout, { reuseExistingPanels: false });
-            if (areaId === "root") activeLayoutProjection = areaLayout;
+            if (areaId === "root") {
+              rememberActivePanels(dock);
+              activeLayoutProjection = areaLayout;
+            }
           }
         }
         return;
@@ -929,6 +952,7 @@ export function Workspace() {
         if (fallbackLayout && (appliedLayoutKey !== FALLBACK_LAYOUT_KEY || !dock.getPanel(NOTE_PANEL))) {
           dock.fromJSON(fallbackLayout, { reuseExistingPanels: false });
         }
+        rememberActivePanels(dock);
         appliedLayoutKey = FALLBACK_LAYOUT_KEY;
         appliedLayoutHash = null;
         setDockAreas(projection.docks);
@@ -973,8 +997,11 @@ export function Workspace() {
       if (projection.main) {
         setMainAreaVisible(true);
         dock.fromJSON(projection.main, { reuseExistingPanels: false });
+        rememberActivePanels(dock);
       } else {
         dock.clear();
+        invalidateActivePanelTransitions();
+        activePanelsByGroup.clear();
         setMainAreaVisible(false);
       }
       appliedLayoutKey = key;
@@ -997,10 +1024,13 @@ export function Workspace() {
     const detachTransitionRoot = attachWorkspaceTransitionRoot(shell);
     const onToggleDock = (event: Event) => {
       const detail = (event as CustomEvent<{ layoutId?: string; dockId?: string }>).detail;
-      if (!detail?.layoutId || !detail.dockId || state.activeLayoutId !== detail.layoutId) return;
-      const document = state.layoutRegistry?.layouts.find((layout) => layout.spec.id === detail.layoutId);
-      if (!document?.spec.docks.some((dock) => dock.id === detail.dockId)) return;
-      setDockFolded(detail.layoutId, detail.dockId, !isDockFolded(detail.layoutId, detail.dockId));
+      const layoutId = detail?.layoutId;
+      const dockId = detail?.dockId;
+      if (!layoutId || !dockId || state.activeLayoutId !== layoutId) return;
+      const document = state.layoutRegistry?.layouts.find((layout) => layout.spec.id === layoutId);
+      if (!document?.spec.docks.some((dock) => dock.id === dockId)) return;
+      skipWorkspaceTransition();
+      setDockFolded(layoutId, dockId, !isDockFolded(layoutId, dockId));
     };
     window.addEventListener("workspace:toggle-dock", onToggleDock);
     const dock = createDockview(root, {
@@ -1017,6 +1047,7 @@ export function Workspace() {
       title: "Note",
       params: { followFocus: false },
     });
+    rememberActivePanels(dock);
     fallbackLayout = dock.toJSON();
 
     let initialized = false;
@@ -1058,14 +1089,72 @@ export function Workspace() {
         scheduleLayoutWrite(dock, "move");
       }
     });
+    let keyboardTabSelection = false;
+    const onTabKeyDown = (event: KeyboardEvent) => {
+      if (!(event.target instanceof Element)) return;
+      const tab = event.target.closest<HTMLElement>(".dv-tab");
+      if (!tab) return;
+      keyboardTabSelection = true;
+      if (event.key !== "Enter" && event.key !== " ") return;
+      const panelId = tab.dataset.tabPanelId;
+      const panel = panelId ? dock.getPanel(panelId) : undefined;
+      if (!panel) return;
+      nextActivePanelRevision(panel.group.id);
+      skipWorkspaceTransition();
+    };
+    const onTabClick = (event: MouseEvent) => {
+      if (event.detail !== 0 || !(event.target instanceof Element) || !event.target.closest(".dv-tab")) return;
+      keyboardTabSelection = true;
+      queueMicrotask(() => { keyboardTabSelection = false; });
+    };
+    const clearKeyboardTabSelection = () => { keyboardTabSelection = false; };
+    const onTabKeyUp = () => { queueMicrotask(clearKeyboardTabSelection); };
+    root.addEventListener("keydown", onTabKeyDown, true);
+    root.addEventListener("click", onTabClick, true);
+    window.addEventListener("keyup", onTabKeyUp, true);
+    window.addEventListener("blur", clearKeyboardTabSelection);
     const activePanelListener = dock.onDidActivePanelChange(({ panel, origin }) => {
-      const layoutId = state.activeLayoutId;
-      const vaultKey = state.vaultKey;
-      if (!panel || origin !== "user" || !layoutId || !vaultKey || lastSavedSignature === null) return;
-      const document = state.layoutRegistry?.layouts.find((layout) => layout.spec.id === layoutId);
+      if (!panel) return;
       const groupId = panel.group.id;
-      if (!document || !hasDeclaredTabPanel(document.spec.root, groupId, panel.id)) return;
-      recordActiveTab(layoutId, groupId, panel.id);
+      const previousPanelId = activePanelsByGroup.get(groupId);
+      if (origin !== "user") {
+        activePanelsByGroup.set(groupId, panel.id);
+        return;
+      }
+      const update = (activePanel = panel) => {
+        const layoutId = state.activeLayoutId;
+        if (!layoutId) return;
+        const currentDocument = state.layoutRegistry?.layouts.find((layout) => layout.spec.id === layoutId);
+        if (lastSavedSignature !== null
+          && currentDocument
+          && hasDeclaredTabPanel(currentDocument.spec.root, activePanel.group.id, activePanel.id)) {
+          recordActiveTab(layoutId, activePanel.group.id, activePanel.id);
+        }
+      };
+      if (keyboardTabSelection) {
+        nextActivePanelRevision(groupId);
+        activePanelsByGroup.set(groupId, panel.id);
+        skipWorkspaceTransition();
+        update();
+        return;
+      }
+      const previousPanel = previousPanelId ? dock.getPanel(previousPanelId) : undefined;
+      if (!previousPanel || previousPanel.group.id !== groupId || previousPanel.id === panel.id) {
+        nextActivePanelRevision(groupId);
+        activePanelsByGroup.set(groupId, panel.id);
+        update();
+        return;
+      }
+      const revision = nextActivePanelRevision(groupId);
+      previousPanel.api.setActive();
+      runWorkspaceTransition(() => {
+        if (activePanelRevisionsByGroup.get(groupId) !== revision) return;
+        const activePanel = dock.getPanel(panel.id);
+        if (!activePanel || activePanel.group.id !== groupId) return;
+        activePanel.api.setActive();
+        activePanelsByGroup.set(groupId, activePanel.id);
+        update(activePanel);
+      });
     });
     // Dockview closes a focused tab on Delete, and the fallback cannot reopen a panel.
     const onTabCloseKey = (event: KeyboardEvent) => {
@@ -1083,6 +1172,10 @@ export function Workspace() {
       window.removeEventListener("workspace:toggle-dock", onToggleDock);
       cancelLayoutWrite();
       registerAreaApi("root", null);
+      root.removeEventListener("keydown", onTabKeyDown, true);
+      root.removeEventListener("click", onTabClick, true);
+      window.removeEventListener("keyup", onTabKeyUp, true);
+      window.removeEventListener("blur", clearKeyboardTabSelection);
       shell.removeEventListener("keydown", onTabCloseKey, true);
       resizeObserver.disconnect();
       layoutListener.dispose();
