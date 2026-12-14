@@ -149,7 +149,7 @@
   line-height: 1.2;
 }
 .editor-title::placeholder { @apply text-fg-muted; }
-.editor-title:focus-visible { outline: none; }
+.editor-title:focus-visible { outline: var(--focus-ring); outline-offset: calc(var(--space) / 2); }
 .editor-compare { @apply flex flex-col flex-1 min-w-0 min-h-0 border-l border-line bg-bg-raised; }
 .editor-compare-title { @apply px-4 py-2 text-fg-muted; }
 .editor-compare-text { @apply flex-1 m-0 px-4 pb-8 overflow-auto font-code text-base whitespace-pre-wrap; }
@@ -331,7 +331,7 @@
   max-width: 100%;
 }
 .editor .cm-lp-facet[data-empty] { @apply bg-transparent border-dashed; }
-.editor .cm-lp-facet:focus-within { border-color: var(--accent); }
+.editor .cm-lp-facet:focus-within { border-color: var(--accent); outline: var(--focus-ring); outline-offset: 1px; }
 .editor .cm-lp-facet-key {
   @apply text-label font-semibold uppercase text-fg-muted mr-1;
   letter-spacing: var(--label-tracking);

@@ -80,7 +80,7 @@ export function StatusBar() {
   });
 
   return (
-    <footer class="status-bar" aria-live="polite">
+    <footer class="status-bar">
       <Show when={state.readOnly && state.info}>
         <Show when={identityIssue()}>
           {(issue) => (
@@ -110,8 +110,8 @@ export function StatusBar() {
           </button>
         </Show>
       </Show>
-      <Show when={state.error}>{(e) => <span class="status-error">{e()}</span>}</Show>
-      <Show when={!state.error && state.notice}>{(n) => <span>{n()}</span>}</Show>
+      <Show when={state.error}>{(e) => <span class="status-error" role="alert">{e()}</span>}</Show>
+      <Show when={!state.error && state.notice}>{(n) => <span role="status">{n()}</span>}</Show>
       <Show when={keymapIssues().length}>
         <FileDiagnostics summary={keymapDiagnosticsSummary(keymapIssues())} source="Keymap" issues={keymapIssues()} />
       </Show>
