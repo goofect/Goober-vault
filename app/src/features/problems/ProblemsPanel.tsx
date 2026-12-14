@@ -8,6 +8,7 @@ import {
   relink,
   relinkNoteIdentity,
 } from "../catalog/catalog";
+import { onAppearanceChange } from "../../state/appearance";
 import { state } from "../../state/vault";
 
 function severityLabel(problem: WorkspaceProblem): string {
@@ -145,12 +146,20 @@ export function ProblemsPanel() {
   const virtual = createVirtualizer({
     get count() { return problems().length; },
     getScrollElement: () => scroller,
-    estimateSize: () => 72,
+    estimateSize: () => {
+      const height = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row-height"));
+      return (Number.isFinite(height) && height > 0 ? height : 28) * 3;
+    },
     overscan: 8,
     getItemKey: (index) => {
       const problem = problems()[index];
       return problem ? `${problem.path}\u0000${problem.code}\u0000${index}` : index;
     },
+  });
+  onAppearanceChange(() => {
+    virtual.measure();
+    scroller.querySelectorAll<HTMLElement>(".problems-panel-item")
+      .forEach((row) => virtual.measureElement(row));
   });
   const rows = createMemo(() => virtual.getVirtualItems());
   const countLabel = createMemo(() => new Intl.NumberFormat().format(problems().length));
@@ -200,6 +209,8 @@ export function ProblemsPanel() {
               return (
                 <article
                   class="problems-panel-item"
+                  data-index={row.index}
+                  ref={virtual.measureElement}
                   role="listitem"
                   aria-posinset={row.index + 1}
                   aria-setsize={problems().length}
