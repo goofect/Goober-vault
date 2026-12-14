@@ -4547,6 +4547,12 @@ impl VaultSession {
                         "on_connect predicate '{predicate}' is not declared"
                     ))
                 })?;
+                if let Some(diagnostic) = registry.diagnostics.iter().find(|diagnostic| {
+                    diagnostic.code == "predicate_invalid_list"
+                        && diagnostic.predicate.as_deref() == Some(predicate.as_str())
+                }) {
+                    return Err(Error::InvalidQuery(diagnostic.message.clone()));
+                }
                 let mut failed_sides = Vec::new();
                 if !definition.domain.is_empty() || !definition.range.is_empty() {
                     let _published = self.shared.published.read().unwrap();
@@ -6693,6 +6699,80 @@ mod tests {
                 .iter()
                 .any(|diagnostic| diagnostic.code == "relation_range")
         );
+    }
+
+    #[test]
+    fn saved_view_connect_does_not_write_after_the_source_changes_during_confirmation() {
+        let dir = tempfile::tempdir().unwrap();
+        write_schema_connect_fixture(
+            &dir,
+            "actual_source_schema",
+            "target_schema",
+            r#"{"related":{"cardinality":"many","domain":["required_source_schema"]}}"#,
+        );
+        let (_index_dir, session, _events) = open(&dir);
+        let base = session
+            .read_note_source("source/Alpha.md")
+            .unwrap()
+            .revision;
+
+        let prompt = session
+            .saved_view_write_back(schema_connect_request(base.clone(), Vec::new()))
+            .unwrap();
+        assert_eq!(
+            prompt,
+            crate::views::SavedViewWriteBackOutcome::DomainRangeConfirmationRequired {
+                failed_sides: vec![crate::views::SavedViewConnectFailureSide::Domain],
+            }
+        );
+        fs::write(dir.path().join("source/Alpha.md"), "External edit.\n").unwrap();
+
+        let confirmed = session
+            .saved_view_write_back(schema_connect_request(
+                base,
+                vec![crate::views::SavedViewConnectFailureSide::Domain],
+            ))
+            .unwrap();
+
+        assert!(matches!(
+            confirmed,
+            crate::views::SavedViewWriteBackOutcome::Conflict { .. }
+        ));
+        assert_eq!(
+            fs::read_to_string(dir.path().join("source/Alpha.md")).unwrap(),
+            "External edit.\n"
+        );
+    }
+
+    #[test]
+    fn saved_view_connect_refuses_invalid_domain_or_range_declarations() {
+        for (predicate_declaration, side) in [
+            (
+                r#"{"related":{"cardinality":"many","domain":[7]}}"#,
+                "domain",
+            ),
+            (
+                r#"{"related":{"cardinality":"many","range":[false]}}"#,
+                "range",
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            write_connect_fixture(&dir, b"Alpha.\n", "Bravo.md");
+            fs::write(
+                dir.path().join(".notes-app/predicates.json"),
+                predicate_declaration,
+            )
+            .unwrap();
+            let (_index_dir, session, _events) = open(&dir);
+            let base = session.read_note_source("Alpha.md").unwrap().revision;
+
+            let error = session
+                .saved_view_write_back(connect_request("Alpha.md", "Bravo.md", base))
+                .unwrap_err();
+
+            assert!(matches!(error, Error::InvalidQuery(message) if message.contains(side)));
+            assert_eq!(fs::read(dir.path().join("Alpha.md")).unwrap(), b"Alpha.\n");
+        }
     }
 
     #[test]

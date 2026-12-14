@@ -932,6 +932,28 @@ describe("CanvasPanel", () => {
     }));
   });
 
+  it("does not retry a connection when the domain or range confirmation is declined", async () => {
+    useNotePaths();
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+      node("second", 200, { file: "Bravo.md", canonical_id: "note-second" }),
+    ], {}, { onConnect: { predicate: "relation", prompt_predicates: [] } }));
+    hostMock.savedViewWriteBack.mockResolvedValueOnce({
+      outcome: "domain_range_confirmation_required",
+      failed_sides: ["domain"],
+    });
+    hostMock.askYesNo.mockResolvedValue(false);
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="second"]')).not.toBeNull());
+    root.querySelector<HTMLButtonElement>('button[aria-label="Connect from Alpha.md"]')!.click();
+    root.querySelector<HTMLButtonElement>('button[aria-label="Connect to Bravo.md"]')!.click();
+
+    await vi.waitFor(() => expect(root.textContent).toContain("Connection cancelled."));
+    expect(hostMock.askYesNo.mock.calls[0]?.[0]).toContain("source note");
+    expect(hostMock.savedViewWriteBack).toHaveBeenCalledTimes(1);
+  });
+
   it("rechecks the source session before writing a confirmed replacement", async () => {
     useNotePaths();
     const sourceStatus: { current: { kind: "clean" | "dirty" } } = { current: { kind: "clean" } };
