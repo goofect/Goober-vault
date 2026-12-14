@@ -392,12 +392,21 @@ fn apply_importer_plan_with_writer(
             let file = create_import_file(&parent, name).map_err(|error| {
                 bad_result(format!("Could not create '{}': {error}", note.path))
             })?;
+            let identity = match import_file_identity(&file) {
+                Ok(identity) => identity,
+                Err(error) => {
+                    // Just created and still empty, and rollback cannot know it yet.
+                    remove_new_file(&parent, name);
+                    return Err(bad_result(format!(
+                        "Could not inspect '{}': {error}",
+                        note.path
+                    )));
+                }
+            };
             let created = CreatedImport {
                 parent: cleanup_parent,
                 name: name.to_owned(),
-                identity: import_file_identity(&file).map_err(|error| {
-                    bad_result(format!("Could not inspect '{}': {error}", note.path))
-                })?,
+                identity,
                 expected: note.markdown.as_bytes().to_vec(),
                 written: false,
                 file,
@@ -647,6 +656,16 @@ fn create_import_file(parent: &ImportDirectory, name: &str) -> io::Result<File> 
         .create_new(true)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE);
     options.open(parent.path.join(name))
+}
+
+#[cfg(unix)]
+fn remove_new_file(parent: &ImportDirectory, name: &str) {
+    let _ = unlinkat(&parent.handle, name, AtFlags::empty());
+}
+
+#[cfg(windows)]
+fn remove_new_file(parent: &ImportDirectory, name: &str) {
+    let _ = fs::remove_file(parent.path.join(name));
 }
 
 #[cfg(windows)]
