@@ -127,7 +127,7 @@ export const commands: Command[] = [
     title: "Edit workspace layout",
     run: () => {
       const layoutId = state.activeLayoutId;
-      if (layoutId) window.dispatchEvent(new CustomEvent("workspace:layout-edit", { detail: { layoutId } }));
+      window.dispatchEvent(new CustomEvent("workspace:layout-edit", { detail: { layoutId } }));
     },
   },
   { id: "import-vault", title: "Import a vault into a new folder", run: () => void importVault() },
@@ -156,9 +156,7 @@ export const commands: Command[] = [
 export function commandsForCurrentWorkspace(): Command[] {
   const layoutId = state.activeLayoutId;
   const document = state.layoutRegistry?.layouts.find((layout) => layout.spec.id === layoutId);
-  const baseCommands = layoutId && document
-    ? commands
-    : commands.filter((command) => command.id !== "layout.edit");
+  const baseCommands = commands;
   const dockCommands: Command[] = (layoutId ? document?.spec.docks ?? [] : []).map((dock) => ({
     id: `dock.toggle.${dock.id}`,
     title: `Toggle dock: ${dock.id}`,

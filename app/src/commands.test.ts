@@ -424,13 +424,24 @@ describe("layout editor command", () => {
     };
     const onEdit = vi.fn();
     window.addEventListener("workspace:layout-edit", onEdit);
-    expect(commandsForCurrentWorkspace().some((command) => command.id === "layout.edit")).toBe(false);
+    expect(commandsForCurrentWorkspace().some((command) => command.id === "layout.edit")).toBe(true);
     setState("layoutRegistry", { layouts: [layout], diagnostics: [] });
     setState("activeLayoutId", "layout-main");
     expect(commandsForCurrentWorkspace().some((command) => command.id === "layout.edit")).toBe(true);
     commands.find((command) => command.id === "layout.edit")!.run();
     expect(onEdit).toHaveBeenCalledOnce();
     expect((onEdit.mock.calls[0][0] as CustomEvent).detail).toEqual({ layoutId: "layout-main" });
+    window.removeEventListener("workspace:layout-edit", onEdit);
+  });
+
+  it("opens the code fallback editor when no declared layout is selected", () => {
+    const onEdit = vi.fn();
+    window.addEventListener("workspace:layout-edit", onEdit);
+    expect(commandsForCurrentWorkspace().some((command) => command.id === "layout.edit")).toBe(true);
+    commands.find((command) => command.id === "layout.edit")!.run();
+    expect(onEdit).toHaveBeenCalledOnce();
+    expect((onEdit.mock.calls[0][0] as CustomEvent).detail).toEqual({ layoutId: null });
+    expect(state.activeLayoutId).toBeNull();
     window.removeEventListener("workspace:layout-edit", onEdit);
   });
 });
