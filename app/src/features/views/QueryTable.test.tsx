@@ -81,13 +81,14 @@ describe("QueryTable", () => {
   it("applies typed row styles as fixed custom properties", async () => {
     const styled = {
       ...row(0),
-      rules: { styles: [{ target: "row" as const, set: { accent: "var(--accent)" } }], diagnostics: [] },
+      rules: { styles: [{ target: "row" as const, set: { accent: "var(--accent)", style_tag: ["dense-row"] } }], diagnostics: [] },
     };
     dispose = render(() => <QueryTable view={view} rows={[styled]} />, root);
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     const rendered = root.querySelector<HTMLElement>(".query-table-row")!;
     expect(rendered.style.getPropertyValue("--rule-accent")).toBe("var(--accent)");
+    expect(rendered.getAttribute("data-style")).toBe("dense-row");
   });
 
   it("keeps a far active cell announced without unbounding the rendered rows", async () => {

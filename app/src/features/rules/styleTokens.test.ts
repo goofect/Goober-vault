@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RuleEvaluation } from "../../host";
-import { ruleStyleAttribute, ruleStyleVariables, safeRuleStyleText } from "./styleTokens";
+import { ruleStyleAttribute, ruleStyleTags, ruleStyleVariables, safeRuleStyleText } from "./styleTokens";
 
 const evaluation = (styles: RuleEvaluation["styles"]): RuleEvaluation => ({ styles, diagnostics: [] });
 
@@ -34,6 +34,23 @@ describe("typed rule styles", () => {
     });
     expect(ruleStyleVariables(rules, "card")).toEqual({ "--rule-accent": "blue" });
     expect(ruleStyleVariables(rules, "node")).toEqual({});
+  });
+
+  it("emits only the selected target's valid style tags and omits the value when absent", () => {
+    const rules = evaluation([
+      { target: "row", set: { style_tag: ["dense", "pinned"] } },
+      { target: "card", set: { style_tag: ["board"] } },
+    ]);
+    expect(ruleStyleTags(rules, "row")).toBe("dense pinned");
+    expect(ruleStyleTags(rules, "card")).toBe("board");
+    expect(ruleStyleTags(evaluation([{ target: "block", set: {} }]), "block")).toBeUndefined();
+    expect(ruleStyleTags(undefined, "note")).toBeUndefined();
+  });
+
+  it("drops malformed, duplicate, and excess host tags at the renderer boundary", () => {
+    const tags = ["alpha", "bad_name", "beta", "alpha", "linebreak\n", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota"];
+    const rules = evaluation([{ target: "node", set: { style_tag: tags } as never }]);
+    expect(ruleStyleTags(rules, "node")).toBe("alpha beta gamma delta epsilon zeta eta theta");
   });
 
   it("rejects unsafe or malformed host values and serializes only custom properties", () => {

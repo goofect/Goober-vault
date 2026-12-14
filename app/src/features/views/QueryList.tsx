@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtual";
 import type { QueryRow, SavedViewField, SavedViewSpec } from "../../host";
-import { ruleStyleVariables } from "../rules";
+import { ruleStyleTags, ruleStyleVariables } from "../rules";
 import { fieldLabel, fieldValue, fileName } from "./viewField";
 
 type ReadyView = Pick<SavedViewSpec, "name" | "fields">;
@@ -132,6 +132,7 @@ export function QueryList(props: {
                     aria-setsize={props.rows.length}
                     aria-selected={focusedEntityId() === row().entity_id}
                     aria-label={accessibleName(row())}
+                    data-style={ruleStyleTags(row().rules, "row")}
                     style={{ transform: `translateY(${item.start}px)`, ...ruleStyleVariables(row().rules, "row") }}
                     onClick={() => {
                       setFocusedEntityId(row().entity_id);
