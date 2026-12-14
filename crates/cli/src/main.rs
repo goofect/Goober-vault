@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use clap::{Parser, Subcommand};
 use notes_core::catalog::Catalog;
+use notes_core::context::{self, ContextRequest};
 use notes_core::index::{Index, IndexReader};
 use notes_core::metadata::{DiagnosticSeverity, PropertyPatch, PropertyTarget, WorkspaceProblem};
 use notes_core::migrate;
@@ -104,6 +105,16 @@ enum Command {
         /// Apply the planned migration. Without this flag the command is a dry run.
         #[arg(long)]
         apply: bool,
+    },
+    /// Compile a declared, read-only context packet for one note.
+    Context {
+        vault: PathBuf,
+        context_id: String,
+        /// Path relative to the vault.
+        note_path: String,
+        /// Existing per-user index file. This command never creates or updates an index.
+        #[arg(long)]
+        index: PathBuf,
     },
     /// Render one note to sanitised HTML.
     Render {
@@ -1348,6 +1359,29 @@ fn run(cli: Cli) -> Result<(), CliError> {
             data_dir,
             apply,
         } => migrate_vault(&vault, &migration_id, &data_dir, apply, json)?,
+        Command::Context {
+            vault,
+            context_id,
+            note_path,
+            index,
+        } => {
+            let vault = open(&vault)?;
+            let index = open_index(&vault, &index)?;
+            let packet = context::compile(
+                &vault,
+                &index,
+                &ContextRequest {
+                    context_id,
+                    note_path,
+                },
+            )
+            .map_err(|error| error.to_string())?;
+            if json {
+                emit_json(serde_json::to_value(packet).map_err(|error| error.to_string())?)?;
+            } else {
+                print!("{}", packet.text);
+            }
+        }
         Command::Render { vault, note } => {
             let v = open(&vault)?;
             let r = v.render_note(&note).map_err(|e| e.to_string())?;

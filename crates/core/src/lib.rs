@@ -7,6 +7,7 @@ pub mod block_ops;
 pub mod catalog;
 pub mod census;
 pub mod constructors;
+pub mod context;
 pub mod derivations;
 pub mod error;
 pub mod formula;
