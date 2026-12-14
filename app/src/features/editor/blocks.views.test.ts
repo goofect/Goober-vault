@@ -208,6 +208,8 @@ describe("fenced view blocks", () => {
       view.dispatch({ effects: focusEffect(false) });
       expect(calls.map(({ from, body }) => [coreViewBlocks.indexOf(from()), body])).toEqual([[0, "entries"], [1, '{"id":"inline"}']]);
       expect([...parent.querySelectorAll(".cm-lp-view-block-content")].map((n) => n.textContent)).toEqual(["drawn 0", "drawn 1"]);
+      expect([...parent.querySelectorAll<HTMLElement>(".cm-lp-view-block")].map((block) => block.dataset.scopeId))
+        .toEqual(["view-block", "view-block"]);
 
       // Clicking the label reveals the block's source; the widget is removed and disposed.
       view.dispatch({ effects: focusEffect(true) });
