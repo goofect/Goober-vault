@@ -793,6 +793,8 @@ fn diagnostic(code: &str, message: impl Into<String>) -> ExtensionDiagnostic {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::sync::{Arc, Barrier};
+    use std::thread;
 
     use serde_json::{Value, json};
     use tempfile::tempdir;
@@ -1081,6 +1083,143 @@ mod tests {
                 .code,
             "extension.bad_result"
         );
+    }
+
+    #[test]
+    fn importer_payload_preserves_empty_crlf_bom_and_unicode_input() {
+        let entrypoint = entrypoint(EntrypointKind::Importer, None);
+        let temp = tempdir().expect("temporary importer inputs");
+        let input = temp.path().join("entrée.TXT");
+        let text = "\u{feff}Alpha α\r\nBeta\r\n";
+        fs::write(&input, text.as_bytes()).expect("write UTF-8 input");
+
+        let payload: Value = serde_json::from_slice(
+            &read_importer_payload(&entrypoint, &input).expect("read UTF-8 input"),
+        )
+        .expect("JSON payload");
+        assert_eq!(payload["name"], "entrée.TXT");
+        assert_eq!(payload["text"], text);
+        validate_entrypoint_payload(
+            &entrypoint,
+            &serde_json::to_vec(&payload).expect("encode payload"),
+        )
+        .expect("valid UTF-8 importer payload");
+
+        let empty_input = temp.path().join("empty.txt");
+        fs::write(&empty_input, []).expect("write empty input");
+        let empty_payload: Value = serde_json::from_slice(
+            &read_importer_payload(&entrypoint, &empty_input).expect("read empty input"),
+        )
+        .expect("empty JSON payload");
+        assert_eq!(empty_payload["text"], "");
+    }
+
+    #[test]
+    fn importer_payload_rejects_missing_non_file_and_invalid_utf8_inputs() {
+        let entrypoint = entrypoint(EntrypointKind::Importer, None);
+        let temp = tempdir().expect("temporary importer inputs");
+        let missing = temp.path().join("missing.txt");
+        assert_eq!(
+            read_importer_payload(&entrypoint, &missing)
+                .unwrap_err()
+                .code,
+            "extension.bad_request"
+        );
+
+        let directory = temp.path().join("folder.txt");
+        fs::create_dir(&directory).expect("create non-file input");
+        assert_eq!(
+            read_importer_payload(&entrypoint, &directory)
+                .unwrap_err()
+                .code,
+            "extension.bad_request"
+        );
+
+        let invalid_utf8 = temp.path().join("invalid.txt");
+        fs::write(&invalid_utf8, [0xff, 0xfe]).expect("write invalid UTF-8 input");
+        assert_eq!(
+            read_importer_payload(&entrypoint, &invalid_utf8)
+                .unwrap_err()
+                .code,
+            "extension.bad_request"
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            let unreadable = temp.path().join("unreadable.txt");
+            fs::write(&unreadable, "content").expect("write unreadable input");
+            fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000))
+                .expect("remove read permission");
+            assert_eq!(
+                read_importer_payload(&entrypoint, &unreadable)
+                    .unwrap_err()
+                    .code,
+                "extension.bad_request"
+            );
+        }
+    }
+
+    #[test]
+    fn entrypoint_payload_and_result_limits_reject_the_first_oversized_byte() {
+        let command = entrypoint(EntrypointKind::Command, None);
+        let mut exact_result = br#"{"message":""#.to_vec();
+        exact_result.resize(super::MAX_RESULT_BYTES - 2, b'x');
+        exact_result.extend_from_slice(b"\"}");
+        assert_eq!(exact_result.len(), super::MAX_RESULT_BYTES);
+        assert!(validate_entrypoint_result(&command, &[], &exact_result).is_ok());
+
+        exact_result.push(b' ');
+        assert_eq!(
+            validate_entrypoint_result(&command, &[], &exact_result)
+                .unwrap_err()
+                .code,
+            "extension.bad_result"
+        );
+
+        let mut oversized_payload = br#"{}"#.to_vec();
+        oversized_payload.resize(super::MAX_RESULT_BYTES + 1, b' ');
+        assert_eq!(
+            validate_entrypoint_payload(&command, &oversized_payload)
+                .unwrap_err()
+                .code,
+            "extension.bad_request"
+        );
+    }
+
+    #[test]
+    fn racing_import_actions_never_overwrite_the_same_destination() {
+        let temp = tempdir().expect("temporary import root");
+        let first = super::PlannedImport {
+            path: "item.md".into(),
+            markdown: "first".into(),
+        };
+        let second = super::PlannedImport {
+            path: "item.md".into(),
+            markdown: "second".into(),
+        };
+        let barrier = Arc::new(Barrier::new(3));
+        let root_a = temp.path().to_path_buf();
+        let root_b = root_a.clone();
+        let barrier_a = Arc::clone(&barrier);
+        let barrier_b = Arc::clone(&barrier);
+
+        let first_action = thread::spawn(move || {
+            barrier_a.wait();
+            apply_importer_plan(&root_a, &[first], true)
+        });
+        let second_action = thread::spawn(move || {
+            barrier_b.wait();
+            apply_importer_plan(&root_b, &[second], true)
+        });
+        barrier.wait();
+
+        let first_result = first_action.join().expect("first import action");
+        let second_result = second_action.join().expect("second import action");
+        assert_ne!(first_result.is_ok(), second_result.is_ok());
+        let saved = fs::read_to_string(temp.path().join("item.md")).expect("single import");
+        assert!(saved == "first" || saved == "second");
     }
 
     #[test]
