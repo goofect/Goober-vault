@@ -9,11 +9,11 @@ run is diagnostic only and is not counted as a platform result.
 
 | Criterion | Windows Tauri WebView2 | macOS WKWebView | Linux WebKitGTK |
 |---|---|---|---|
-| 1. Layer precedence | **pass** — layered editor and user-override `white-space` rules both lost to CodeMirror's unlayered `break-spaces`; the later user-override color won on an app-owned decoration class without `!important`. | not run — unavailable in this environment | not run — unavailable in this environment |
-| 2. Reach of custom properties | **pass** — production extension token values reached editor background/text, font size/family, line height, cursor, selection, and completion popup. A probe-only theme extension demonstrated token styling for gutters and active line; pane-local surface/text tokens reached its editor. | not run — unavailable in this environment | not run — unavailable in this environment |
-| 3. Switching without app writes | **pass** — view states stayed stable; no app-originated writes or `.cm-line` descendant style mutations. Current `.cm-content` keys were `{tab-size}` (allowlist: `padding-top`, `padding-bottom`, `min-height`, `tab-size`, `height`); one transient CodeMirror viewport `height` change was cleared before observer delivery, and an unchanged `tab-size: 4px` serialization was a no-op. Three CDP trials per switch each recorded one `UpdateLayoutTree`: median duration 2.603/2.219 ms (theme/density, 100 lines) and 2.407/2.297 ms (theme/density, 10,000 lines). | not run — unavailable in this environment | not run — unavailable in this environment |
-| 4. App classes on decorations | **pass** — line and mark decoration classes were styled in `@layer editor`. The line's background conflicts with CodeMirror's active-line background; the winning route was the CodeMirror theme extension, not a layered built-in-class override. | not run — unavailable in this environment | not run — unavailable in this environment |
-| 5. Pane-root scope | **pass** — custom properties set on `.pane-root` reached its editor and overrode inherited root tokens. Nested-transclusion isolation remains a W2b test, as specified. | not run — unavailable in this environment | not run — unavailable in this environment |
+| 1. Layer precedence | **pass** — layered editor and user-override `white-space` rules both lost to CodeMirror's unlayered `break-spaces`; the later user-override color won on an app-owned decoration class without `!important`. | **pass** — `break-spaces` won over the layered rules, and the user-override color won on the app class | not run — unavailable in this environment |
+| 2. Reach of custom properties | **pass** — production extension token values reached editor background/text, font size/family, line height, cursor, selection, and completion popup. A probe-only theme extension demonstrated token styling for gutters and active line; pane-local surface/text tokens reached its editor. | **pass** — every probed token value reached the editor, gutters, cursor, selection, active line, and completion popup | not run — unavailable in this environment |
+| 3. Switching without app writes | **pass** — view states stayed stable; no app-originated writes or `.cm-line` descendant style mutations. Current `.cm-content` keys were `{tab-size}` (allowlist: `padding-top`, `padding-bottom`, `min-height`, `tab-size`, `height`); one transient CodeMirror viewport `height` change was cleared before observer delivery, and an unchanged `tab-size: 4px` serialization was a no-op. Three CDP trials per switch each recorded one `UpdateLayoutTree`: median duration 2.603/2.219 ms (theme/density, 100 lines) and 2.407/2.297 ms (theme/density, 10,000 lines). | **pass** — view states stayed stable, with no `.cm-line` descendant or other editor style mutations; `.cm-content` keys stayed on the allowlist | not run — unavailable in this environment |
+| 4. App classes on decorations | **pass** — line and mark decoration classes were styled in `@layer editor`. The line's background conflicts with CodeMirror's active-line background; the winning route was the CodeMirror theme extension, not a layered built-in-class override. | **pass** — line and mark decoration classes were styled | not run — unavailable in this environment |
+| 5. Pane-root scope | **pass** — custom properties set on `.pane-root` reached its editor and overrode inherited root tokens. Nested-transclusion isolation remains a W2b test, as specified. | **pass** — a `.pane-root` token set reached its editor | not run — unavailable in this environment |
 
 The Windows Tauri WebView2 probe passed all five criteria under revised D23.
 The inline-style observer checked current `.cm-content` keys against the
@@ -23,6 +23,12 @@ serialization as a no-op. No app-originated editor style write was observed.
 The theme/density commands update root attributes and notify size-sensitive
 virtualizers.
 Screenshots in light and dark root themes were inspected in the actual Tauri
-window. macOS WKWebView and Linux WebKitGTK remain `not run`; no result is
-inferred for those platforms. W2a is verified on Windows only under D107; do
-not claim cross-platform completion until those cells are run.
+window. Linux WebKitGTK remains `not run`; no result is inferred for it. W2a is
+verified on Windows and macOS under D107; do not claim the Linux cell until it
+is run.
+
+The macOS run was on 2026-12-14, macOS 27.0.1 arm64, in the Tauri WKWebView:
+`npx tauri dev --no-watch --config spikes/editor-styling/tauri.spike.json` from
+`app/`, with the result posted to the ignored
+`app/spikes/stage-4/results/editor-styling.json`. No screenshot was inspected
+and no style recalculation count was taken on macOS.
