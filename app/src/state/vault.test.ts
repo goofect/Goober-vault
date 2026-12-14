@@ -130,6 +130,39 @@ describe("layout registry refresh", () => {
     expect(state.problemsVersion).toBeGreaterThan(problemsVersion);
   });
 
+  it("keeps the newest result when same-vault layout refreshes finish out of order", async () => {
+    const initial = { layouts: [], diagnostics: [{ path: "Alpha.json", code: "initial", message: "initial" }] };
+    const stale = { layouts: [], diagnostics: [{ path: "Alpha.json", code: "stale", message: "stale" }] };
+    const latest = { layouts: [], diagnostics: [{ path: "Alpha.json", code: "latest", message: "latest" }] };
+    let resolveStale!: (value: typeof stale) => void;
+    const delayed = new Promise<typeof stale>((resolve) => { resolveStale = resolve; });
+    host.vaultOpen.mockResolvedValue(opened);
+    host.layoutsList.mockResolvedValueOnce(initial).mockReturnValueOnce(delayed).mockResolvedValueOnce(latest);
+    const { handleVaultEvent, openFolder, state } = await load();
+
+    await openFolder("/vaults/Alpha");
+    const staleRefresh = handleVaultEvent({ type: "layouts_changed" });
+    await handleVaultEvent({ type: "layouts_changed" });
+    expect(state.layoutRegistry).toEqual(latest);
+
+    resolveStale(stale);
+    await staleRefresh;
+    expect(state.layoutRegistry).toEqual(latest);
+  });
+
+  it("retains the last registry when a refresh cannot read the layout declarations", async () => {
+    const loaded = { layouts: [], diagnostics: [{ path: "Alpha.json", code: "loaded", message: "loaded" }] };
+    host.vaultOpen.mockResolvedValue(opened);
+    host.layoutsList.mockResolvedValueOnce(loaded).mockRejectedValueOnce(new Error("layout files are temporarily unavailable"));
+    const { handleVaultEvent, openFolder, state } = await load();
+
+    await openFolder("/vaults/Alpha");
+    await handleVaultEvent({ type: "layouts_changed" });
+
+    expect(state.layoutRegistry).toEqual(loaded);
+    expect(state.error).toBe("layout files are temporarily unavailable");
+  });
+
   it("ignores a delayed layout read from a vault that is no longer open", async () => {
     const first = { layouts: [], diagnostics: [{ path: "Alpha.json", code: "first", message: "first" }] };
     const second = { layouts: [], diagnostics: [{ path: "Bravo.json", code: "second", message: "second" }] };
