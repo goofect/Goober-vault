@@ -4,6 +4,23 @@ import { describe, expect, it } from "vitest";
 
 const read = (name) => readFileSync(new URL(name, import.meta.url), "utf8");
 
+function colorToken(block, name) {
+  const value = block.match(new RegExp(`--${name}:\\s*(#[\\da-f]{6})\\s*;`, "i"))?.[1];
+  if (!value) throw new Error(`Missing color token ${name}`);
+  return value;
+}
+
+function luminance(hex) {
+  const channels = hex.slice(1).match(/../g).map((channel) => Number.parseInt(channel, 16) / 255)
+    .map((channel) => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+  return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+}
+
+function contrastRatio(left, right) {
+  const values = [luminance(left), luminance(right)].sort((a, b) => b - a);
+  return (values[0] + 0.05) / (values[1] + 0.05);
+}
+
 describe("theme token contract", () => {
   it("resolves every root token in explicit light and dark themes", () => {
     const tokens = read("./tokens.css");
@@ -105,6 +122,70 @@ describe("theme token contract", () => {
 
     expect(actionHover).toContain("color: var(--accent);");
     expect(livePreviewHover).toContain("color: var(--accent);");
+  });
+
+  it("uses semantic tokens for three-way compare preview size, spacing, and color", () => {
+    const editor = read("./editor.css");
+    const tokens = read("./tokens.css");
+    const index = read("./index.css");
+    const panel = editor.slice(editor.indexOf(".editor-three-way {"), editor.indexOf("/* Markdown syntax"));
+
+    expect(tokens).toContain("--compare-preview-max-height:");
+    expect(panel).toContain("max-height: var(--compare-preview-max-height);");
+    expect(panel).toContain("text-fg-muted");
+    expect(panel).toContain("text-danger");
+    expect(panel).not.toMatch(/(?:#[\da-f]{3,8}\b|rgba?\(|\b\d+(?:px|rem|em)\b)/i);
+    expect(index).toContain("--spacing: var(--space);");
+    expect(index).toContain("--color-fg-muted: var(--text-secondary);");
+    expect(index).toContain("--color-danger: var(--danger);");
+  });
+
+  it("keeps compare text and focus colors readable in both themes", () => {
+    const lightTokens = read("./tokens.css");
+    const darkTokens = read("./tokens-dark.css");
+    const light = lightTokens.match(/:root\s*\{([^}]*)\}/s)?.[1] ?? "";
+    const dark = darkTokens.match(/:root\[data-theme="dark"\]\s*\{([^}]*)\}/s)?.[1] ?? "";
+    const themes = [["light", light], ["dark", dark]];
+    const components = read("./components.css");
+
+    expect(light).toContain("--focus-ring: 2px solid var(--accent);");
+    expect(components).toContain(":focus-visible { outline: var(--focus-ring);");
+
+    for (const [theme, values] of themes) {
+      for (const background of ["surface-base", "surface-elevated"]) {
+        for (const foreground of ["text-primary", "text-secondary", "danger"]) {
+          expect(contrastRatio(colorToken(values, foreground), colorToken(values, background)), `${foreground} on ${background} in ${theme}`)
+            .toBeGreaterThanOrEqual(4.5);
+        }
+      }
+      expect(contrastRatio(colorToken(values, "accent"), colorToken(values, "surface-base")), `focus ring in ${theme}`)
+        .toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it("keeps query list and tree geometry on density-aware tokens", () => {
+    const tokens = read("./tokens.css");
+    const components = read("./components.css");
+    const list = components.match(/\.query-list-option\s*\{([^}]*)\}/s)?.[1] ?? "";
+    const tree = components.match(/\.query-tree-item\s*\{([^}]*)\}/s)?.[1] ?? "";
+    const listSource = read("../features/views/QueryList.tsx");
+    const treeSource = read("../features/views/QueryTree.tsx");
+
+    expect(tokens).toContain("--list-row-height: 64px;");
+    expect(tokens).toContain("--tree-row-height: 44px;");
+    expect(tokens).toContain("--query-entry-column-min: calc(32 * var(--space));");
+    expect(tokens).toContain("--query-tree-disclosure-size: calc(5 * var(--space));");
+    expect(list).toContain("height: var(--list-row-height);");
+    expect(tree).toContain("height: var(--tree-row-height);");
+    expect(list).toContain("var(--query-entry-column-min)");
+    expect(tree).toContain("var(--query-entry-column-min)");
+    expect(tree).toContain("var(--query-tree-disclosure-size)");
+    expect(`${list}\n${tree}`).not.toMatch(/\b\d+(?:px|rem|em)\b/i);
+    expect(listSource).not.toMatch(/\|\|\s*64\b/);
+    expect(treeSource).toContain("--tree-row-height");
+    expect(treeSource).not.toContain("estimateSize: () => 44");
+    expect(tokens.match(/:root\[data-density="compact"\]\s*\{([^}]*)\}/s)?.[1]).toContain("--list-row-height: 56px;");
+    expect(tokens.match(/:root\[data-density="compact"\]\s*\{([^}]*)\}/s)?.[1]).toContain("--tree-row-height: 38.5px;");
   });
 });
 

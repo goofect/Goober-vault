@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtual";
 import type { QueryRow, SavedViewField, SavedViewSpec } from "../../host";
+import { onAppearanceChange } from "../../state/appearance";
 import { ruleStyleTags, ruleStyleVariables } from "../rules";
 import { fieldLabel, fieldValue, fileName } from "./viewField";
 
@@ -23,8 +24,7 @@ export function QueryList(props: {
     const active = focusedEntityId();
     return active ? props.rows.findIndex((row) => row.entity_id === active) : -1;
   });
-  const rowHeight = () =>
-    parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--list-row-height")) || 64;
+  const rowHeight = () => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--list-row-height"));
   const virtual = createVirtualizer({
     get count() { return props.rows.length; },
     getScrollElement: () => scroller,
@@ -38,6 +38,7 @@ export function QueryList(props: {
       return [...indexes, active].sort((left, right) => left - right);
     },
   });
+  onAppearanceChange(() => virtual.measure());
   const virtualItems = createMemo(() => virtual.getVirtualItems());
   const activeOptionId = createMemo(() => {
     const active = focusedEntityId();

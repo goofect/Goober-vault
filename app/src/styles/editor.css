@@ -163,7 +163,7 @@
 .editor-three-way-versions figcaption,
 .editor-three-way-hunk-versions figcaption { @apply text-fg-muted font-ui; font-size: var(--label-size); }
 .editor-three-way-versions pre,
-.editor-three-way-hunk-versions pre { @apply m-0 p-2 bg-bg-raised border border-line rounded-md font-code whitespace-pre-wrap overflow-auto; font-size: var(--code-size); max-height: 14rem; }
+.editor-three-way-hunk-versions pre { @apply m-0 p-2 bg-bg-raised border border-line rounded-md font-code whitespace-pre-wrap overflow-auto; font-size: var(--code-size); max-height: var(--compare-preview-max-height); }
 .editor-three-way-hunks { @apply grid gap-2 pl-6; }
 .editor-three-way-hunks fieldset { @apply grid gap-2 min-w-0 p-3 border border-line rounded-md; }
 .editor-three-way-hunks legend { @apply px-1 font-ui; font-size: var(--label-size); }

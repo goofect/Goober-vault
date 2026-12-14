@@ -44,7 +44,11 @@
   --space: calc(4px * var(--density-scale)); /* every gap is a multiple of this */
   --radius: 6px;
   --radius-small: 4px;
-  --row-height: 28px;         /* tree/list rows; virtualizers parse this token */
+  --row-height: 28px;         /* shared workspace row baseline; virtualizers parse this token */
+  --list-row-height: 64px;
+  --tree-row-height: 44px;
+  --query-entry-column-min: calc(32 * var(--space));
+  --query-tree-disclosure-size: calc(5 * var(--space));
   --field-height: calc(32px * var(--density-scale));
   --button-height: calc(30px * var(--density-scale));
   --icon-size: 16px;
@@ -53,6 +57,7 @@
   --dock-resize-step: 16px;
   --indent: 16px;             /* per tree level */
   --measure: 700px;           /* note text width (the same for every font in the column) */
+  --compare-preview-max-height: calc(56 * var(--space));
   --title-size: 1.85em;
   --h1-size: 1.6em;
   --h2-size: 1.4em;
@@ -66,4 +71,6 @@
 :root[data-density="compact"] {
   --density-scale: 0.875;
   --row-height: 24.5px;
+  --list-row-height: 56px;
+  --tree-row-height: 38.5px;
 }

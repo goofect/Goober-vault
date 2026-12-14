@@ -503,8 +503,8 @@
   .query-list-canvas { @apply relative min-w-full; }
   .query-list-option {
     @apply absolute left-0 top-0 grid min-w-full items-center gap-3 px-3 py-2 border-b border-line bg-bg text-left;
-    grid-template-columns: minmax(8rem, 0.8fr) minmax(0, 1.2fr);
-    height: 64px;
+    grid-template-columns: minmax(var(--query-entry-column-min), 0.8fr) minmax(0, 1.2fr);
+    height: var(--list-row-height);
   }
   .query-list-option[aria-selected="true"] { background: var(--selection); box-shadow: inset 3px 0 var(--accent); }
   .query-list-entry-cell { @apply flex min-w-0 flex-col overflow-hidden; }
@@ -520,8 +520,8 @@
   .query-tree-canvas { @apply relative min-w-full; }
   .query-tree-item {
     @apply absolute left-0 top-0 grid min-w-full items-center gap-2 border-b border-line bg-bg px-2 text-left;
-    grid-template-columns: 1.25rem minmax(8rem, 0.8fr) minmax(0, 1.2fr);
-    height: 44px;
+    grid-template-columns: var(--query-tree-disclosure-size) minmax(var(--query-entry-column-min), 0.8fr) minmax(0, 1.2fr);
+    height: var(--tree-row-height);
   }
   .query-tree-item[aria-selected="true"] { background: var(--selection); box-shadow: inset 3px 0 var(--accent); }
   .query-tree-disclosure { @apply text-center text-fg-muted; }

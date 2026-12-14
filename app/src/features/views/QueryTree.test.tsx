@@ -2,6 +2,7 @@
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { QueryRow, SavedViewEdge, SavedViewSpec } from "../../host";
+import { notifyAppearanceChanged } from "../../state/appearance";
 import { setState, state } from "../../state/vault";
 import { QueryTree } from "./QueryTree";
 
@@ -35,6 +36,7 @@ let dispose: (() => void) | undefined;
 const originalRect = HTMLElement.prototype.getBoundingClientRect;
 const clientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
 const clientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+const originalTreeRowHeight = document.documentElement.style.getPropertyValue("--tree-row-height");
 
 beforeEach(() => {
   const rect = {
@@ -44,6 +46,7 @@ beforeEach(() => {
   HTMLElement.prototype.getBoundingClientRect = () => rect as DOMRect;
   Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 240 });
   Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 720 });
+  document.documentElement.style.setProperty("--tree-row-height", "44px");
   setState("treeParents", null);
   root = document.createElement("div");
   document.body.append(root);
@@ -59,6 +62,8 @@ afterEach(() => {
   else Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
   if (clientWidth) Object.defineProperty(HTMLElement.prototype, "clientWidth", clientWidth);
   else Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
+  if (originalTreeRowHeight) document.documentElement.style.setProperty("--tree-row-height", originalTreeRowHeight);
+  else document.documentElement.style.removeProperty("--tree-row-height");
 });
 
 describe("QueryTree", () => {
@@ -87,6 +92,31 @@ describe("QueryTree", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(root.querySelector<HTMLElement>("[role='treeitem']")?.getAttribute("data-style")).toBe("tree-note");
+  });
+
+  it("sizes virtual rows from the semantic tree-height token", async () => {
+    document.documentElement.style.setProperty("--tree-row-height", "52px");
+    const rows = [row("entry.md"), row("item.md"), row("group.md")];
+    const edges = [edge("entry.md", "item.md"), edge("entry.md", "group.md")];
+    dispose = render(() => <QueryTree view={view} rows={rows} edges={edges} focusedNote="entry.md" />, root);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(parseFloat(root.querySelector<HTMLElement>(".query-tree-canvas")!.style.height)).toBe(156);
+  });
+
+  it("remeasures virtual rows when appearance changes their semantic height", async () => {
+    const rows = [row("entry.md"), row("item.md"), row("group.md")];
+    const edges = [edge("entry.md", "item.md"), edge("entry.md", "group.md")];
+    dispose = render(() => <QueryTree view={view} rows={rows} edges={edges} focusedNote="entry.md" />, root);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const canvas = root.querySelector<HTMLElement>(".query-tree-canvas")!;
+    expect(parseFloat(canvas.style.height)).toBe(132);
+
+    document.documentElement.style.setProperty("--tree-row-height", "52px");
+    notifyAppearanceChanged();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(parseFloat(canvas.style.height)).toBe(156);
   });
 
   it("follows incoming edges and navigates and collapses with the keyboard", async () => {
