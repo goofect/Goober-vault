@@ -95,6 +95,18 @@ fn check_new_path(path: &str) -> Result<()> {
     Ok(())
 }
 
+/// The vault scan skips links, so nothing is created through a linked folder.
+fn check_no_linked_folder(root: &Path, path: &str) -> Result<()> {
+    let mut folder = root.to_path_buf();
+    for name in Path::new(path).components() {
+        folder.push(name);
+        if fs::symlink_metadata(&folder).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            return Err(invalid(path, "links are not part of the vault"));
+        }
+    }
+    Ok(())
+}
+
 fn io_err(path: &Path) -> impl FnOnce(io::Error) -> Error + '_ {
     move |source| Error::Io {
         path: path.to_path_buf(),
@@ -187,6 +199,7 @@ pub fn create_note(root: &Path, path: &str, text: &str) -> Result<String> {
     if !is_note(Path::new(&path)) {
         return Err(invalid(&path, "a note must end in .md"));
     }
+    check_no_linked_folder(root, &path)?;
     let abs = root.join(&path);
     if let Some(dir) = abs.parent() {
         fs::create_dir_all(dir).map_err(io_err(dir))?;
@@ -207,6 +220,7 @@ pub fn create_note(root: &Path, path: &str, text: &str) -> Result<String> {
 /// Creates a folder (and any missing folders above it).
 pub fn create_folder(root: &Path, path: &str) -> Result<()> {
     check_new_path(path)?;
+    check_no_linked_folder(root, path)?;
     let abs = root.join(path);
     if exists(&abs) {
         return Err(Error::AlreadyExists(path.to_string()));
@@ -714,6 +728,20 @@ mod tests {
         fn read(&self, path: &str) -> String {
             fs::read_to_string(self.vault_dir.path().join(path)).unwrap()
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nothing_is_created_through_a_linked_folder() {
+        let vault = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), vault.path().join("Group")).unwrap();
+
+        assert!(create_note(vault.path(), "Group/Alpha", "").is_err());
+        assert!(create_note(vault.path(), "Group/Item/Alpha", "").is_err());
+        assert!(create_folder(vault.path(), "Group/Item").is_err());
+
+        assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
     }
 
     #[test]

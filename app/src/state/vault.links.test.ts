@@ -68,6 +68,18 @@ describe("link navigation", () => {
     expect(state.notice).toContain("heading or block was not found");
   });
 
+  it("hands an unresolved link to its constructor flow when one is supplied", async () => {
+    host.linkResolve.mockResolvedValue(null);
+    const onMissing = vi.fn();
+    const { followLink, setState, state } = await loadOpenVault();
+    setState({ notice: null });
+
+    await followLink("entry", onMissing);
+
+    expect(onMissing).toHaveBeenCalledOnce();
+    expect(state.notice).toBeNull();
+  });
+
   it("does not send an external URL to vault link resolution", async () => {
     const { followLink, state } = await loadOpenVault();
 

@@ -77,6 +77,7 @@
   .workspace-board-list:focus-visible { outline: var(--focus-ring); outline-offset: calc(-1 * var(--border-width)); }
   .workspace-board-canvas { @apply relative min-w-full; }
   .workspace-board-card { @apply absolute flex flex-col overflow-hidden text-left; inset-block-start: 0; inset-inline: var(--space); gap: var(--space); height: var(--workspace-board-card-height); padding: var(--space); border: var(--border-width) solid var(--border-subtle); background: var(--surface-base); color: var(--text-primary); cursor: pointer; }
+  .view-block-static-board .workspace-board-card { cursor: default; }
   .workspace-board-card[aria-selected="true"] { background: var(--selection); box-shadow: inset var(--border-width) 0 var(--accent); }
   .workspace-board-card::after { content: var(--rule-badge-text, none); position: absolute; inset-block-start: var(--space); inset-inline-end: var(--space); }
   .workspace-board-entry { @apply overflow-hidden text-ellipsis whitespace-nowrap font-semibold; }

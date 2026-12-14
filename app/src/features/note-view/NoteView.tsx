@@ -1,7 +1,8 @@
 import { Show } from "solid-js";
 import { host } from "../../host";
 import { Editor, type EmbedContent, hostBackend, type ImageSource, type Suggestions } from "../editor";
-import { followLink, notePathChanged, pickAndOpenFolder, runSearch, state } from "../../state/vault";
+import { followLink, notePathChanged, pickAndOpenFolder, runSearch, setState, state } from "../../state/vault";
+import { openConstructorCreation } from "../constructors/actions";
 import { renameFromTitle, titleFocus } from "../file-tree/actions";
 import { Backlinks } from "../backlinks/Backlinks";
 import { FolderOpenIcon } from "../icons";
@@ -13,6 +14,10 @@ function linkTarget(raw: string): string {
   } catch {
     return raw;
   }
+}
+
+function unresolvedTitle(target: string): string {
+  return target.split("#", 1)[0]!.split("/").pop()!.replace(/\.md$/i, "");
 }
 
 /** `![[note]]` content: the host resolves the link and renders the note (sanitised), in
@@ -110,7 +115,26 @@ export function NoteView(props: { path?: string } = {}) {
                 line={props.path ? null : state.scrollToLine}
                 backend={hostBackend}
                 onPathChange={notePathChanged}
-                onFollowLink={(target) => void followLink(linkTarget(target))}
+                onFollowLink={(target, position) => {
+                  const decoded = linkTarget(target);
+                  void followLink(decoded, async () => {
+                    const plainNotePath = decoded.split("#", 1)[0]!;
+                    if (position === undefined) {
+                      setState("notice", `No note called “${decoded}” in this folder.`);
+                      return;
+                    }
+                    const schemaHints = await host.constructorSchemaHints(path(), position);
+                    openConstructorCreation({
+                      schemaHints,
+                      title: unresolvedTitle(plainNotePath),
+                      plainNotePath,
+                    });
+                  });
+                }}
+                onInstantiate={(schemaId, created) => openConstructorCreation({
+                  schemaId,
+                  onCreated: created,
+                })}
                 onTag={(tag) => void runSearch(tag)}
                 embed={embed}
                 image={image}

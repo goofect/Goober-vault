@@ -4689,6 +4689,23 @@ where
             .optional()?)
     }
 
+    /// Returns the predicates for unresolved source edges covering a source byte offset.
+    pub(crate) fn unresolved_relation_predicates_at(
+        &self,
+        path: &str,
+        byte_offset: u32,
+    ) -> Result<Vec<String>> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT DISTINCT predicate FROM relation_edge_sources
+             WHERE source_path=?1 AND target_path IS NULL
+               AND span_start <= ?2 AND span_end > ?2
+             ORDER BY predicate",
+        )?;
+        Ok(statement
+            .query_map((path, byte_offset), |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     /// The IDs of the schemas a note matches, in matching order (D10).
     pub fn note_schema_ids(&self, path: &str) -> Result<Vec<String>> {
         let mut statement = self.conn.prepare_cached(
@@ -4769,6 +4786,119 @@ where
             &derivations,
             known_properties.as_ref(),
         )
+    }
+
+    pub(crate) fn context_reachable(
+        &self,
+        vault: &Vault,
+        predicate: &str,
+        starts: &[String],
+        direction: &str,
+        depth: u8,
+    ) -> Result<Vec<(u8, String)>> {
+        if !matches!(direction, "incoming" | "outgoing") {
+            return Err(Error::InvalidQuery("invalid context direction".into()));
+        }
+        let edges = self
+            .relation_metrics(vault)?
+            .edges
+            .into_iter()
+            .filter(|edge| edge.predicate == predicate);
+        let mut adjacency = HashMap::<String, Vec<String>>::new();
+        for edge in edges {
+            let (from, to) = match direction {
+                "outgoing" => (edge.source, edge.target),
+                "incoming" => (edge.target, edge.source),
+                _ => return Err(Error::InvalidQuery("invalid context direction".into())),
+            };
+            adjacency.entry(from).or_default().push(to);
+        }
+        for neighbors in adjacency.values_mut() {
+            neighbors.sort();
+            neighbors.dedup();
+        }
+
+        let mut distances = HashMap::<String, u8>::new();
+        let mut pending = std::collections::VecDeque::new();
+        let mut roots = starts.to_vec();
+        roots.sort();
+        roots.dedup();
+        for root in roots {
+            distances.insert(root.clone(), 0);
+            pending.push_back(root);
+        }
+        while let Some(current) = pending.pop_front() {
+            let current_depth = distances[&current];
+            if current_depth >= depth {
+                continue;
+            }
+            for neighbor in adjacency.get(&current).into_iter().flatten() {
+                if !distances.contains_key(neighbor) {
+                    let next_depth = current_depth + 1;
+                    distances.insert(neighbor.clone(), next_depth);
+                    pending.push_back(neighbor.clone());
+                }
+            }
+        }
+        let mut reached = distances
+            .into_iter()
+            .filter(|(_, distance)| *distance > 0)
+            .map(|(path, distance)| (distance, path))
+            .collect::<Vec<_>>();
+        reached.sort();
+        Ok(reached)
+    }
+
+    pub(crate) fn visit_context_rows(
+        &self,
+        vault: &Vault,
+        paths: &[String],
+        formula_ids: &[String],
+        today: &str,
+        mut visit: impl FnMut(usize, QueryRow) -> Result<bool>,
+    ) -> Result<()> {
+        let metrics = QueryMetrics {
+            backlinks: self.backlink_metrics(vault)?,
+            relations: self.relation_metrics(vault)?,
+        };
+        let derivations = crate::derivations::DerivationRegistry::load(vault.root());
+        let known_properties = self.known_rule_properties(vault, &derivations)?;
+        for (position, path) in paths.iter().enumerate() {
+            let request = QueryRequest {
+                scope: QueryScope::Notes,
+                filters: Vec::new(),
+                formula_ids: formula_ids.to_vec(),
+                cursor: None,
+                page_size: 1,
+                today: today.to_string(),
+                note: Some(path.clone()),
+            };
+            validate_query_request(&request)?;
+            let page = self.query_with_context(
+                vault,
+                &request,
+                &metrics,
+                &derivations,
+                known_properties.as_ref(),
+            )?;
+            let mut row = page.rows.into_iter().next().ok_or_else(|| {
+                Error::InvalidQuery(format!("context note '{path}' is not indexed"))
+            })?;
+            row.formulas.retain(|key, result| {
+                !result
+                    .diagnostics
+                    .iter()
+                    .any(|diagnostic| diagnostic.code == "unknown_formula")
+                    || !row
+                        .properties
+                        .iter()
+                        .any(|property| property.key.eq_ignore_ascii_case(key))
+            });
+            if !visit(position, row)? {
+                break;
+            }
+        }
+        Ok(())
     }
 
     /// Reads all pages for a note-scoped block subscription. Ordinary queries remain

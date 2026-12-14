@@ -53,6 +53,25 @@ const IDLE_CHECKPOINT_INTERVAL: Duration = Duration::from_secs(30);
 const WRITE_RETRIES: u32 = 3;
 const DISMISSED_REVIEWS_FILE: &str = "dismissed-reviews.json";
 
+fn constructor_path_with_suffix(path: &str, suffix: u32) -> String {
+    let (parent, name) = path
+        .rsplit_once('/')
+        .map_or(("", path), |(parent, name)| (parent, name));
+    let (stem, extension) = name
+        .rsplit_once('.')
+        .map_or((name, ""), |(stem, extension)| (stem, extension));
+    let name = if extension.is_empty() {
+        format!("{stem} {suffix}")
+    } else {
+        format!("{stem} {suffix}.{extension}")
+    };
+    if parent.is_empty() {
+        name
+    } else {
+        format!("{parent}/{name}")
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum DismissedReviewKind {
@@ -4499,6 +4518,7 @@ impl VaultSession {
                 predicate,
                 replace_of,
                 replace_app_revision,
+                confirmed_domain_range,
             } => {
                 let view = registry.get(&view_id).ok_or_else(|| {
                     Error::InvalidQuery(format!("saved view '{view_id}' is missing or invalid"))
@@ -4546,6 +4566,46 @@ impl VaultSession {
                         "on_connect predicate '{predicate}' is not declared"
                     ))
                 })?;
+                if let Some(diagnostic) = registry.diagnostics.iter().find(|diagnostic| {
+                    diagnostic.code == "predicate_invalid_list"
+                        && diagnostic.predicate.as_deref() == Some(predicate.as_str())
+                }) {
+                    return Err(Error::InvalidQuery(diagnostic.message.clone()));
+                }
+                let mut failed_sides = Vec::new();
+                if !definition.domain.is_empty() || !definition.range.is_empty() {
+                    let _published = self.shared.published.read().unwrap();
+                    let reader = self.shared.reader.lock().unwrap();
+                    if !definition.domain.is_empty() {
+                        let source_schemas = reader.note_schema_ids(&source_path)?;
+                        if !definition
+                            .domain
+                            .iter()
+                            .any(|schema| source_schemas.contains(schema))
+                        {
+                            failed_sides.push(crate::views::SavedViewConnectFailureSide::Domain);
+                        }
+                    }
+                    if !definition.range.is_empty() {
+                        let target_schemas = reader.note_schema_ids(&target_path)?;
+                        if !definition
+                            .range
+                            .iter()
+                            .any(|schema| target_schemas.contains(schema))
+                        {
+                            failed_sides.push(crate::views::SavedViewConnectFailureSide::Range);
+                        }
+                    }
+                }
+                if !failed_sides.is_empty()
+                    && confirmed_domain_range.as_ref() != Some(&failed_sides)
+                {
+                    return Ok(
+                        crate::views::SavedViewWriteBackOutcome::DomainRangeConfirmationRequired {
+                            failed_sides,
+                        },
+                    );
+                }
                 let many =
                     definition.cardinality != Some(crate::predicates::PredicateCardinality::One);
                 let app_state = if storage.as_deref() == Some("app") {
@@ -4689,6 +4749,71 @@ impl VaultSession {
     ) -> Result<crate::constructors::ConstructorSelection> {
         let registry = crate::metadata::SchemaRegistry::load(&self.shared.root)?;
         Ok(registry.constructor_selection(schema_hints))
+    }
+
+    pub fn constructor_schema_hints(
+        &self,
+        source_path: &str,
+        editor_position: u32,
+    ) -> Result<Vec<String>> {
+        let source = self.vault().read_note_source(source_path)?;
+        let offsets = crate::source_offset::SourceOffsetMap::new(source.text.as_bytes())
+            .map_err(|error| Error::UnsafePatch(error.to_string()))?;
+        let byte_offset = offsets
+            .source_byte_from_editor_utf16(editor_position as usize)
+            .map_err(|error| Error::UnsafePatch(error.to_string()))?;
+        let byte_offset = u32::try_from(byte_offset)
+            .map_err(|_| Error::UnsafePatch("link position is outside the indexed range".into()))?;
+        let reader = self.shared.reader.lock().unwrap();
+        if reader.indexed_hash(source_path)?.as_deref() != Some(source.revision.hash.as_str()) {
+            return Ok(Vec::new());
+        }
+        let unresolved = reader
+            .unresolved_relation_predicates_at(source_path, byte_offset)?
+            .into_iter()
+            .collect::<HashSet<_>>();
+        drop(reader);
+        let predicates = crate::predicates::PredicateRegistry::load(&self.shared.root)
+            .map_err(|error| Error::Catalog(error.to_string()))?;
+        let mut seen = HashSet::new();
+        let mut hints = Vec::new();
+        for (name, definition) in predicates.definitions {
+            if unresolved.contains(&name) {
+                for schema_id in definition.range {
+                    if seen.insert(schema_id.clone()) {
+                        hints.push(schema_id);
+                    }
+                }
+            }
+        }
+        Ok(hints)
+    }
+
+    pub fn create_constructor_note(&self, schema_id: &str, title: &str) -> Result<String> {
+        self.writable()?;
+        let _save = self.shared.save_lock.lock().unwrap();
+        let registry = crate::metadata::SchemaRegistry::load(&self.shared.root)?;
+        let definition = registry
+            .constructor_definition(schema_id)
+            .ok_or_else(|| Error::SchemaNotFound(schema_id.to_string()))?;
+        let (path, text) = definition.render_note(title)?;
+        let mut candidate = path.clone();
+        let mut suffix = 2u32;
+        loop {
+            match crate::block_ops::create_note_if_absent(&self.shared.root, &candidate, &text) {
+                Ok(true) => break,
+                Ok(false) | Err(Error::AlreadyExists(_)) => {
+                    candidate = constructor_path_with_suffix(&path, suffix);
+                    suffix = suffix.checked_add(1).ok_or_else(|| {
+                        Error::InvalidPath("too many notes use this constructor path".into())
+                    })?;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        crate::write_token::issue_bytes(&self.shared.root.join(&candidate), text.as_bytes());
+        self.enqueue(Job::Saved);
+        Ok(candidate)
     }
 
     pub fn schema_adopt_active(
@@ -6422,6 +6547,265 @@ mod tests {
         (idx, s, rx)
     }
 
+    #[test]
+    fn constructor_creation_expands_the_declared_recipe_and_uses_free_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let schemas = dir.path().join(".notes-app/schemas");
+        fs::create_dir_all(&schemas).unwrap();
+        fs::write(
+            schemas.join("Alpha.json"),
+            r##"{
+              "$id":"Alpha",
+              "properties":{"status":{"type":"string","default":"draft"}},
+              "x-notes":{"constructor":{
+                "path":"Entries/{{slug}}.md",
+                "properties":{"label":"{{title}}"},
+                "body":"# {{title}}\n\n{{status}} / {{label}}\n"
+              }}
+            }"##,
+        )
+        .unwrap();
+        let (_idx, session, _events) = open(&dir);
+
+        let created = session
+            .create_constructor_note("Alpha", "Alpha item")
+            .unwrap();
+        let second = session
+            .create_constructor_note("Alpha", "Alpha item")
+            .unwrap();
+
+        assert_eq!(created, "Entries/alpha-item.md");
+        assert_eq!(second, "Entries/alpha-item 2.md");
+        let text = fs::read_to_string(dir.path().join(&created)).unwrap();
+        assert!(text.starts_with("---\n\"label\": \"Alpha item\"\n\"status\": \"draft\"\n---\n"));
+        assert!(text.ends_with("# Alpha item\n\ndraft / Alpha item\n"));
+    }
+
+    #[test]
+    fn constructor_creation_preserves_bom_schema_crlf_template_and_unicode_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let schemas = dir.path().join(".notes-app/schemas");
+        fs::create_dir_all(&schemas).unwrap();
+        let schema = serde_json::json!({
+            "$id": "Alpha",
+            "x-notes": {"constructor": {
+                "path": "Entries/{{slug}}.md",
+                "body": "# {{title}}\r\nText 😀\r\n"
+            }}
+        });
+        let json = serde_json::to_string_pretty(&schema)
+            .unwrap()
+            .replace('\n', "\r\n");
+        let mut bytes = b"\xEF\xBB\xBF".to_vec();
+        bytes.extend_from_slice(json.as_bytes());
+        fs::write(schemas.join("Alpha.schema.json"), bytes).unwrap();
+        let (_idx, session, _events) = open(&dir);
+
+        let created = session
+            .create_constructor_note("Alpha", "Élève 東京")
+            .unwrap();
+        assert_eq!(created, "Entries/élève-東京.md");
+        assert_eq!(
+            fs::read(dir.path().join(&created)).unwrap(),
+            "# Élève 東京\r\nText 😀\r\n".as_bytes()
+        );
+
+        assert!(session.create_constructor_note("Alpha", "  ").is_err());
+        assert_eq!(fs::read_dir(dir.path().join("Entries")).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn constructor_creation_keeps_two_racing_actions_from_overwriting_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let schemas = dir.path().join(".notes-app/schemas");
+        fs::create_dir_all(&schemas).unwrap();
+        fs::write(
+            schemas.join("Alpha.json"),
+            r##"{"$id":"Alpha","x-notes":{"constructor":{"path":"Entries/{{slug}}.md","body":"# {{title}}\n"}}}"##,
+        )
+        .unwrap();
+        let (_idx, session, _events) = open(&dir);
+        let start = std::sync::Barrier::new(3);
+
+        let (first, second) = std::thread::scope(|scope| {
+            let first = scope.spawn(|| {
+                start.wait();
+                session.create_constructor_note("Alpha", "Alpha item")
+            });
+            let second = scope.spawn(|| {
+                start.wait();
+                session.create_constructor_note("Alpha", "Alpha item")
+            });
+            start.wait();
+            (
+                first.join().unwrap().unwrap(),
+                second.join().unwrap().unwrap(),
+            )
+        });
+
+        let mut paths = [first, second];
+        paths.sort();
+        assert_eq!(paths, ["Entries/alpha-item 2.md", "Entries/alpha-item.md"]);
+        assert_eq!(
+            fs::read_to_string(dir.path().join("Entries/alpha-item.md")).unwrap(),
+            "# Alpha item\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("Entries/alpha-item 2.md")).unwrap(),
+            "# Alpha item\n"
+        );
+    }
+
+    #[test]
+    fn constructor_hints_return_empty_for_empty_source_and_error_for_missing_source() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            r#"{"related":{"range":["Alpha"]}}"#,
+        )
+        .unwrap();
+        fs::write(dir.path().join("Alpha.md"), "").unwrap();
+        let (_idx, session, _events) = open(&dir);
+        session.wait_for_index_barrier().unwrap();
+
+        assert!(
+            session
+                .constructor_schema_hints("Alpha.md", 0)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            session
+                .constructor_schema_hints("Alpha.md", u32::MAX)
+                .is_err()
+        );
+        assert!(session.constructor_schema_hints("Missing.md", 0).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn constructor_hints_reject_symlinked_source_notes() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            r#"{"related":{"range":["Alpha"]}}"#,
+        )
+        .unwrap();
+        fs::write(dir.path().join("Alpha.md"), "[[Missing]]\n").unwrap();
+        symlink(dir.path().join("Alpha.md"), dir.path().join("Linked.md")).unwrap();
+        let (_idx, session, _events) = open(&dir);
+
+        assert!(session.constructor_schema_hints("Linked.md", 0).is_err());
+    }
+
+    #[test]
+    fn constructor_creation_refuses_an_invalid_declared_recipe() {
+        let dir = tempfile::tempdir().unwrap();
+        let schemas = dir.path().join(".notes-app/schemas");
+        fs::create_dir_all(&schemas).unwrap();
+        fs::write(
+            schemas.join("Alpha.json"),
+            r#"{"$id":"Alpha","x-notes":{"constructor":{"path":""}}}"#,
+        )
+        .unwrap();
+        let (_idx, session, _events) = open(&dir);
+
+        assert!(
+            session
+                .create_constructor_note("Alpha", "Alpha item")
+                .is_err()
+        );
+        assert!(!dir.path().join("Alpha/alpha-item.md").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn constructor_creation_refuses_symlinked_parent_directories() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let schemas = dir.path().join(".notes-app/schemas");
+        fs::create_dir_all(&schemas).unwrap();
+        fs::write(
+            schemas.join("Alpha.json"),
+            r#"{"$id":"Alpha","x-notes":{"constructor":{"path":"Entries/{{slug}}.md"}}}"#,
+        )
+        .unwrap();
+        symlink(outside.path(), dir.path().join("Entries")).unwrap();
+        let (_idx, session, _events) = open(&dir);
+
+        assert!(
+            session
+                .create_constructor_note("Alpha", "Alpha item")
+                .is_err()
+        );
+        assert!(!outside.path().join("alpha-item.md").exists());
+    }
+
+    #[test]
+    fn constructor_hints_use_unresolved_edge_spans_and_join_ranges_in_registry_order() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            r#"{
+              "zeta":{"range":["Shared","Zulu"],"promote":[{"heading":"Scope"}]},
+              "alpha":{"range":["Alpha","Shared"],"promote":[{"heading":"Scope"}]},
+              "related":{"range":["Related"]}
+            }"#,
+        )
+        .unwrap();
+        let source = "\u{feff}😀\r\n## Scope\r\nA [[Missing]]\r\n## Other\r\nB [[Missing]]\r\nrelated:: [[Missing]]\r\n";
+        fs::write(dir.path().join("Alpha.md"), source).unwrap();
+        let (_idx, session, _events) = open(&dir);
+        session.wait_for_index_barrier().unwrap();
+
+        let editor = crate::source_offset::SourceOffsetMap::new(source.as_bytes()).unwrap();
+        let text = editor.editor_text();
+        let positions = text
+            .match_indices("[[Missing]]")
+            .map(|(byte, _)| text[..byte + 2].encode_utf16().count() as u32)
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            session
+                .constructor_schema_hints("Alpha.md", positions[0])
+                .unwrap(),
+            ["Alpha", "Shared", "Zulu"]
+        );
+        assert!(
+            session
+                .constructor_schema_hints("Alpha.md", positions[1])
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            session
+                .constructor_schema_hints("Alpha.md", positions[2])
+                .unwrap(),
+            ["Related"]
+        );
+
+        let changed_source = "😀\r\n## Scope\r\n[[Missing]]\r\n";
+        fs::write(dir.path().join("Alpha.md"), changed_source).unwrap();
+        let changed_editor =
+            crate::source_offset::SourceOffsetMap::new(changed_source.as_bytes()).unwrap();
+        let changed_text = changed_editor.editor_text();
+        let target_start = changed_text.find("[[Missing]]").unwrap();
+        let position = changed_text[..target_start + 2].encode_utf16().count() as u32;
+        assert!(
+            session
+                .constructor_schema_hints("Alpha.md", position)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
     fn write_connect_fixture(dir: &tempfile::TempDir, source: &[u8], target: &str) {
         fs::create_dir_all(dir.path().join(".notes-app/views")).unwrap();
         fs::write(
@@ -6457,7 +6841,306 @@ mod tests {
             predicate: "related".into(),
             replace_of: None,
             replace_app_revision: None,
+            confirmed_domain_range: None,
         }
+    }
+
+    fn write_schema_connect_fixture(
+        dir: &tempfile::TempDir,
+        source_schema: &str,
+        target_schema: &str,
+        predicate_declaration: &str,
+    ) {
+        fs::create_dir_all(dir.path().join(".notes-app/views")).unwrap();
+        fs::create_dir_all(dir.path().join(".notes-app/schemas")).unwrap();
+        fs::write(
+            dir.path().join(".notes-app/views/graph.json"),
+            r#"{
+              "id":"graph","name":"Graph","kind":"graph","source":"notes",
+              "on_connect":{"predicate":"related"}
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(".notes-app/predicates.json"),
+            predicate_declaration,
+        )
+        .unwrap();
+        for (folder, file, schema_id) in [
+            ("source", "source.schema.json", source_schema),
+            ("target", "target.schema.json", target_schema),
+        ] {
+            let schema = serde_json::json!({
+                "$id": schema_id,
+                "x-notes": { "match": [{ "folder": format!("{folder}/**") }] },
+                "properties": {
+                    "related": {
+                        "type": "array",
+                        "items": { "type": "string", "x-notes": { "kind": "link" } }
+                    }
+                }
+            });
+            fs::write(
+                dir.path().join(".notes-app/schemas").join(file),
+                serde_json::to_vec(&schema).unwrap(),
+            )
+            .unwrap();
+        }
+        fs::create_dir_all(dir.path().join("source")).unwrap();
+        fs::create_dir_all(dir.path().join("target")).unwrap();
+        fs::write(dir.path().join("source/Alpha.md"), "Alpha.\n").unwrap();
+        fs::write(dir.path().join("target/Bravo.md"), "Bravo.\n").unwrap();
+    }
+
+    fn schema_connect_request(
+        base: Revision,
+        confirmed_domain_range: Vec<crate::views::SavedViewConnectFailureSide>,
+    ) -> crate::views::SavedViewWriteBack {
+        crate::views::SavedViewWriteBack::Connect {
+            view_id: "graph".into(),
+            source_path: "source/Alpha.md".into(),
+            target_path: "target/Bravo.md".into(),
+            base,
+            target: PropertyTarget::File,
+            predicate: "related".into(),
+            replace_of: None,
+            replace_app_revision: None,
+            confirmed_domain_range: Some(confirmed_domain_range),
+        }
+    }
+
+    #[test]
+    fn saved_view_connect_requires_confirmation_when_source_is_outside_domain() {
+        let dir = tempfile::tempdir().unwrap();
+        write_schema_connect_fixture(
+            &dir,
+            "actual_source_schema",
+            "target_schema",
+            r#"{"related":{"cardinality":"many","domain":["required_source_schema"],"range":["target_schema"]}}"#,
+        );
+        let (_index_dir, session, _events) = open(&dir);
+        let base = session
+            .read_note_source("source/Alpha.md")
+            .unwrap()
+            .revision;
+
+        let outcome = session
+            .saved_view_write_back(schema_connect_request(base, Vec::new()))
+            .unwrap();
+
+        assert_eq!(
+            outcome,
+            crate::views::SavedViewWriteBackOutcome::DomainRangeConfirmationRequired {
+                failed_sides: vec![crate::views::SavedViewConnectFailureSide::Domain],
+            }
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("source/Alpha.md")).unwrap(),
+            "Alpha.\n"
+        );
+    }
+
+    #[test]
+    fn saved_view_connect_requires_confirmation_when_target_is_outside_range() {
+        let dir = tempfile::tempdir().unwrap();
+        write_schema_connect_fixture(
+            &dir,
+            "source_schema",
+            "actual_target_schema",
+            r#"{"related":{"cardinality":"many","domain":["source_schema"],"range":["required_target_schema"]}}"#,
+        );
+        let (_index_dir, session, _events) = open(&dir);
+        let base = session
+            .read_note_source("source/Alpha.md")
+            .unwrap()
+            .revision;
+
+        let outcome = session
+            .saved_view_write_back(schema_connect_request(base, Vec::new()))
+            .unwrap();
+
+        assert_eq!(
+            outcome,
+            crate::views::SavedViewWriteBackOutcome::DomainRangeConfirmationRequired {
+                failed_sides: vec![crate::views::SavedViewConnectFailureSide::Range],
+            }
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("source/Alpha.md")).unwrap(),
+            "Alpha.\n"
+        );
+    }
+
+    #[test]
+    fn saved_view_connect_writes_only_after_confirming_failed_domain_and_range() {
+        let dir = tempfile::tempdir().unwrap();
+        write_schema_connect_fixture(
+            &dir,
+            "actual_source_schema",
+            "actual_target_schema",
+            r#"{"related":{"cardinality":"many","domain":["required_source_schema"],"range":["required_target_schema"]}}"#,
+        );
+        let (_index_dir, session, _events) = open(&dir);
+        let base = session
+            .read_note_source("source/Alpha.md")
+            .unwrap()
+            .revision;
+
+        let prompt = session
+            .saved_view_write_back(schema_connect_request(base.clone(), Vec::new()))
+            .unwrap();
+        assert_eq!(
+            prompt,
+            crate::views::SavedViewWriteBackOutcome::DomainRangeConfirmationRequired {
+                failed_sides: vec![
+                    crate::views::SavedViewConnectFailureSide::Domain,
+                    crate::views::SavedViewConnectFailureSide::Range,
+                ],
+            }
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("source/Alpha.md")).unwrap(),
+            "Alpha.\n"
+        );
+
+        let confirmed = session
+            .saved_view_write_back(schema_connect_request(
+                base,
+                vec![
+                    crate::views::SavedViewConnectFailureSide::Domain,
+                    crate::views::SavedViewConnectFailureSide::Range,
+                ],
+            ))
+            .unwrap();
+        assert!(matches!(
+            confirmed,
+            crate::views::SavedViewWriteBackOutcome::Saved { .. }
+        ));
+        assert!(
+            fs::read_to_string(dir.path().join("source/Alpha.md"))
+                .unwrap()
+                .contains("[[target/Bravo]]")
+        );
+        session.wait_for_index_barrier().unwrap();
+        let inspector = session
+            .property_inspector("source/Alpha.md", None, None, "2026-12-14")
+            .unwrap();
+        let relation = inspector
+            .properties
+            .iter()
+            .find(|property| property.key == "related")
+            .expect("the written relation remains visible in the inspector");
+        assert!(
+            relation
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "relation_domain")
+        );
+        assert!(
+            relation
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "relation_range")
+        );
+    }
+
+    #[test]
+    fn saved_view_connect_does_not_write_after_the_source_changes_during_confirmation() {
+        let dir = tempfile::tempdir().unwrap();
+        write_schema_connect_fixture(
+            &dir,
+            "actual_source_schema",
+            "target_schema",
+            r#"{"related":{"cardinality":"many","domain":["required_source_schema"]}}"#,
+        );
+        let (_index_dir, session, _events) = open(&dir);
+        let base = session
+            .read_note_source("source/Alpha.md")
+            .unwrap()
+            .revision;
+
+        let prompt = session
+            .saved_view_write_back(schema_connect_request(base.clone(), Vec::new()))
+            .unwrap();
+        assert_eq!(
+            prompt,
+            crate::views::SavedViewWriteBackOutcome::DomainRangeConfirmationRequired {
+                failed_sides: vec![crate::views::SavedViewConnectFailureSide::Domain],
+            }
+        );
+        fs::write(dir.path().join("source/Alpha.md"), "External edit.\n").unwrap();
+
+        let confirmed = session
+            .saved_view_write_back(schema_connect_request(
+                base,
+                vec![crate::views::SavedViewConnectFailureSide::Domain],
+            ))
+            .unwrap();
+
+        assert!(matches!(
+            confirmed,
+            crate::views::SavedViewWriteBackOutcome::Conflict { .. }
+        ));
+        assert_eq!(
+            fs::read_to_string(dir.path().join("source/Alpha.md")).unwrap(),
+            "External edit.\n"
+        );
+    }
+
+    #[test]
+    fn saved_view_connect_refuses_invalid_domain_or_range_declarations() {
+        for (predicate_declaration, side) in [
+            (
+                r#"{"related":{"cardinality":"many","domain":[7]}}"#,
+                "domain",
+            ),
+            (
+                r#"{"related":{"cardinality":"many","range":[false]}}"#,
+                "range",
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            write_connect_fixture(&dir, b"Alpha.\n", "Bravo.md");
+            fs::write(
+                dir.path().join(".notes-app/predicates.json"),
+                predicate_declaration,
+            )
+            .unwrap();
+            let (_index_dir, session, _events) = open(&dir);
+            let base = session.read_note_source("Alpha.md").unwrap().revision;
+
+            let error = session
+                .saved_view_write_back(connect_request("Alpha.md", "Bravo.md", base))
+                .unwrap_err();
+
+            assert!(matches!(error, Error::InvalidQuery(message) if message.contains(side)));
+            assert_eq!(fs::read(dir.path().join("Alpha.md")).unwrap(), b"Alpha.\n");
+        }
+    }
+
+    #[test]
+    fn saved_view_connect_does_not_check_undeclared_domain_or_range() {
+        let dir = tempfile::tempdir().unwrap();
+        write_schema_connect_fixture(
+            &dir,
+            "actual_source_schema",
+            "actual_target_schema",
+            r#"{"related":{"cardinality":"many"}}"#,
+        );
+        let (_index_dir, session, _events) = open(&dir);
+        let base = session
+            .read_note_source("source/Alpha.md")
+            .unwrap()
+            .revision;
+
+        let outcome = session
+            .saved_view_write_back(schema_connect_request(base, Vec::new()))
+            .unwrap();
+
+        assert!(matches!(
+            outcome,
+            crate::views::SavedViewWriteBackOutcome::Saved { .. }
+        ));
     }
 
     #[test]
@@ -9716,7 +10399,8 @@ mod tests {
         let revision = match dropped {
             crate::views::SavedViewWriteBackOutcome::Saved { revision } => revision,
             crate::views::SavedViewWriteBackOutcome::Conflict { .. }
-            | crate::views::SavedViewWriteBackOutcome::ConfirmationRequired { .. } => {
+            | crate::views::SavedViewWriteBackOutcome::ConfirmationRequired { .. }
+            | crate::views::SavedViewWriteBackOutcome::DomainRangeConfirmationRequired { .. } => {
                 panic!("the initial drop should save")
             }
         };
@@ -9730,6 +10414,7 @@ mod tests {
                 predicate: "related".into(),
                 replace_of: None,
                 replace_app_revision: None,
+                confirmed_domain_range: None,
             })
             .unwrap();
         assert!(matches!(
@@ -9761,6 +10446,7 @@ mod tests {
                 predicate: "unlisted".into(),
                 replace_of: None,
                 replace_app_revision: None,
+                confirmed_domain_range: None,
             }),
             Err(Error::InvalidQuery(_))
         ));
@@ -9989,6 +10675,7 @@ mod tests {
             predicate: "related".into(),
             replace_of,
             replace_app_revision: None,
+            confirmed_domain_range: None,
         };
         let first = session
             .saved_view_write_back(request(source.revision.clone(), None))
@@ -10090,6 +10777,7 @@ mod tests {
                 predicate: "relation_a".into(),
                 replace_of: None,
                 replace_app_revision: None,
+                confirmed_domain_range: None,
             })
             .unwrap();
         assert!(matches!(
@@ -10159,6 +10847,7 @@ mod tests {
                 predicate: "related".into(),
                 replace_of,
                 replace_app_revision,
+                confirmed_domain_range: None,
             }
         };
         let confirmation = session
