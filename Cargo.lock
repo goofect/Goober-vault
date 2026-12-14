@@ -2746,6 +2746,7 @@ version = "0.0.1"
 dependencies = [
  "clap",
  "notes-core",
+ "rusqlite",
  "serde_json",
 ]
 

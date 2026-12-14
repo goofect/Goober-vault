@@ -66,3 +66,8 @@ pub use session::{
 };
 pub use source_offset::{LineTerminator, OffsetMapError, SourceEdit, SourceOffsetMap};
 pub use vault::{Diagnostic, DiagnosticKind, EntryKind, TreeEntry, Vault, VaultInfo};
+
+/// Reads the validated, persisted identity from a vault's `.notes-app/vault.json`.
+pub fn read_vault_identity(root: impl AsRef<std::path::Path>) -> Result<Option<String>> {
+    identity::read_vault_id(root.as_ref())
+}

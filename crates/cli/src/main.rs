@@ -1,14 +1,19 @@
 //! notes: the core without a window. Patches use the core's revision-checked save path.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
 use clap::{Parser, Subcommand};
-use notes_core::index::IndexReader;
+use notes_core::catalog::Catalog;
+use notes_core::index::{Index, IndexReader};
 use notes_core::metadata::{DiagnosticSeverity, PropertyPatch, PropertyTarget, WorkspaceProblem};
 use notes_core::query::{QueryPage, QueryRequest};
 use notes_core::session::PropertyPatchOutcome;
+use notes_core::storage::{FilesystemKind, SyncSettings};
+use notes_core::transfer::{
+    BackupOptions, DraftSource, backup_workspace_with_drafts, export_obsidian, import_vault,
+};
 use notes_core::{
     EntryKind, Revision, SaveOutcome, Vault, VaultSession, census::census, search::search,
 };
@@ -104,6 +109,116 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Rebuild or inspect the derived SQLite index.
+    Index {
+        #[command(subcommand)]
+        command: IndexCommand,
+    },
+    /// Import, export, or back up workspace files through the core transfer paths.
+    Transfer {
+        #[command(subcommand)]
+        command: TransferCommand,
+    },
+    /// Inspect or checkpoint the synced catalog.
+    Catalog {
+        #[command(subcommand)]
+        command: CatalogCommand,
+    },
+    /// Check SQLite storage locations, sync roots, and note encodings.
+    Doctor {
+        vault: PathBuf,
+        /// Existing or future per-user SQLite index path; the draft path is its sibling.
+        #[arg(long)]
+        index: PathBuf,
+        /// Folder containing the device-local sync.json file.
+        #[arg(long, required = true)]
+        settings_dir: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum IndexCommand {
+    /// Rebuild the index in one core transaction.
+    Rebuild {
+        vault: PathBuf,
+        #[arg(long)]
+        index: PathBuf,
+        /// Folder containing the device-local sync.json file.
+        #[arg(long, required = true)]
+        settings_dir: PathBuf,
+    },
+    /// Inspect an index without creating or updating it.
+    Status {
+        vault: PathBuf,
+        #[arg(long)]
+        index: PathBuf,
+        /// Folder containing the device-local sync.json file.
+        #[arg(long, required = true)]
+        settings_dir: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum TransferCommand {
+    /// Copy a source vault into an existing destination without overwriting.
+    Import {
+        source: PathBuf,
+        destination: PathBuf,
+    },
+    /// Export Markdown notes and authored anchors only.
+    Export {
+        vault: PathBuf,
+        destination: PathBuf,
+    },
+    /// Create and verify a workspace backup in a new destination folder.
+    Backup {
+        vault: PathBuf,
+        destination: PathBuf,
+        /// Leave schemas, predicates, and task statuses out of the backup.
+        #[arg(long)]
+        exclude_data_model: bool,
+        /// Leave the synced catalog out of the backup.
+        #[arg(long)]
+        exclude_catalog: bool,
+        /// Leave themes and rules out of the backup.
+        #[arg(long)]
+        exclude_themes_and_rules: bool,
+        /// Leave saved views out of the backup.
+        #[arg(long)]
+        exclude_views: bool,
+        /// Leave layouts and the keymap out of the backup.
+        #[arg(long)]
+        exclude_layouts_and_keymap: bool,
+        /// Leave migrations and contexts out of the backup.
+        #[arg(long)]
+        exclude_migrations_and_contexts: bool,
+        /// Leave Yrs logs out of the backup.
+        #[arg(long)]
+        exclude_yrs_logs: bool,
+        /// Path to this vault's device-local draft SQLite file; opts into including a snapshot.
+        #[arg(long, value_name = "SQLITE", requires = "vault_id")]
+        drafts: Option<PathBuf>,
+        /// Vault ID from `.notes-app/vault.json`; required with --drafts.
+        #[arg(long, value_name = "ID", requires = "drafts")]
+        vault_id: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum CatalogCommand {
+    /// Create a durable catalog checkpoint.
+    Checkpoint {
+        vault: PathBuf,
+        #[arg(long)]
+        index: PathBuf,
+        /// Folder containing the device-local sync.json file.
+        #[arg(long, required = true)]
+        settings_dir: PathBuf,
+    },
+    /// List unresolved catalog and synchronization conflicts.
+    Conflicts { vault: PathBuf },
+    /// List catalog devices in device-ID order.
+    Devices { vault: PathBuf },
 }
 
 fn open(path: &std::path::Path) -> Result<Vault, String> {
@@ -354,6 +469,455 @@ fn patch_note(options: PatchOptions) -> Result<(), CliError> {
     Ok(())
 }
 
+fn quote(value: &str) -> Result<String, String> {
+    serde_json::to_string(value).map_err(|error| error.to_string())
+}
+
+fn sync_settings(settings_dir: &Path) -> SyncSettings {
+    SyncSettings::load(settings_dir)
+}
+
+fn validate_draft_source(
+    vault: &Path,
+    path: &Path,
+    vault_identity: &str,
+) -> Result<PathBuf, String> {
+    let actual_identity = notes_core::read_vault_identity(vault)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "vault has no persisted identity for a draft backup".to_string())?;
+    if actual_identity != vault_identity {
+        return Err(format!(
+            "--vault-id {vault_identity:?} does not match the vault identity {actual_identity:?}"
+        ));
+    }
+
+    let path = path
+        .canonicalize()
+        .map_err(|error| format!("cannot resolve draft store {}: {error}", path.display()))?;
+    let belongs_to_vault = path.is_file()
+        && path.file_name() == Some(std::ffi::OsStr::new("drafts.sqlite"))
+        && path
+            .parent()
+            .and_then(Path::file_name)
+            .is_some_and(|name| name == std::ffi::OsStr::new(vault_identity))
+        && path
+            .parent()
+            .and_then(Path::parent)
+            .and_then(Path::file_name)
+            == Some(std::ffi::OsStr::new(notes_core::identity::VAULTS_DIR));
+    if !belongs_to_vault {
+        return Err(format!(
+            "draft store path does not belong to vault identity {vault_identity:?}: {}",
+            path.display()
+        ));
+    }
+    Ok(path)
+}
+
+fn app_store_path(
+    vault: &Vault,
+    path: &std::path::Path,
+    settings: &SyncSettings,
+) -> Result<PathBuf, String> {
+    if !settings.problems.is_empty() {
+        let mut problems = settings.problems.clone();
+        problems.sort();
+        return Err(format!("invalid sync settings: {}", problems.join("; ")));
+    }
+    let location =
+        notes_core::index::inspect_storage_location(path, vault.root(), &settings.sync_roots);
+    if location.inside_vault {
+        return Err(format!(
+            "app-owned SQLite files must be outside the vault: {}",
+            location.path.display()
+        ));
+    }
+    if location.unresolved_symlink {
+        return Err(format!(
+            "app-owned SQLite file path is an unresolved symlink: {}",
+            location.path.display()
+        ));
+    }
+    match location.filesystem {
+        FilesystemKind::Network | FilesystemKind::Fuse => {
+            return Err(format!(
+                "app-owned SQLite files must be on a local filesystem: {}",
+                location.path.display()
+            ));
+        }
+        FilesystemKind::Local | FilesystemKind::Unknown => {}
+    }
+    if let Some((root, reason)) = location.sync_root {
+        return Err(format!(
+            "app-owned SQLite files must be outside sync root {} ({}): {reason}",
+            root.display(),
+            location.path.display()
+        ));
+    }
+    Ok(location.path)
+}
+
+/// The reasons `notes_core::transfer` gives for entries it leaves out by design.
+const DELIBERATE_SKIPS: [&str; 3] = [
+    "an imported copy gets its own vault identity",
+    "symbolic links are not followed",
+    "not a regular file or folder",
+];
+
+fn print_import_report(report: notes_core::transfer::ImportReport) -> Result<(), String> {
+    let mut copied = report.copied;
+    let mut skipped = report.skipped;
+    let mut renamed = report.renamed;
+    let mut mismatched = report.mismatched;
+    let mismatched_count = mismatched.len();
+    // Every other skip means a file that should have been copied was not.
+    let failed_count = skipped
+        .iter()
+        .filter(|item| !DELIBERATE_SKIPS.contains(&item.reason.as_str()))
+        .count();
+    copied.sort();
+    skipped.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.reason.cmp(&b.reason)));
+    renamed.sort();
+    mismatched.sort();
+
+    println!("copied\t{}", copied.len());
+    for path in copied {
+        println!("copied_path\t{}", quote(&path)?);
+    }
+    println!("skipped\t{}", skipped.len());
+    for item in skipped {
+        println!(
+            "skipped_path\t{}\t{}",
+            quote(&item.path)?,
+            quote(&item.reason)?
+        );
+    }
+    println!("renamed\t{}", renamed.len());
+    for (from, to) in renamed {
+        println!("renamed_path\t{}\t{}", quote(&from)?, quote(&to)?);
+    }
+    println!("mismatched\t{}", mismatched.len());
+    for path in mismatched {
+        println!("mismatched_path\t{}", quote(&path)?);
+    }
+    if mismatched_count != 0 {
+        return Err(format!(
+            "transfer integrity verification failed for {mismatched_count} file(s)"
+        ));
+    }
+    if failed_count != 0 {
+        return Err(format!("transfer could not copy {failed_count} file(s)"));
+    }
+    Ok(())
+}
+
+fn print_catalog_conflicts(catalog: &Catalog) -> Result<(), String> {
+    let state = catalog.sync_state();
+    let mut incomplete = state.incomplete_devices;
+    let mut ambiguous = state.ambiguous_fingerprints;
+    incomplete.sort();
+    ambiguous.sort();
+
+    let mut properties = catalog
+        .all_app_properties()
+        .into_iter()
+        .filter(|entry| entry.state.conflicted)
+        .collect::<Vec<_>>();
+    properties.sort_by(|a, b| a.entity.cmp(&b.entity).then_with(|| a.key.cmp(&b.key)));
+
+    let events = catalog.events();
+    let schema_ids = events
+        .iter()
+        .filter(|event| event.kind == "schema.version")
+        .map(|event| event.entity.clone())
+        .collect::<std::collections::BTreeSet<_>>();
+    let schema_conflicts = schema_ids
+        .into_iter()
+        .filter_map(|id| {
+            let heads = catalog.schema_heads(&id);
+            (heads.len() > 1).then_some((id, heads))
+        })
+        .collect::<Vec<_>>();
+    let count = incomplete.len() + ambiguous.len() + properties.len() + schema_conflicts.len();
+
+    println!("conflicts\t{count}");
+    for device in incomplete {
+        println!("incomplete_device\t{}", quote(&device)?);
+    }
+    for fingerprint in ambiguous {
+        println!("ambiguous_fingerprint\t{}", quote(&fingerprint)?);
+    }
+    for entry in properties {
+        let mut heads = entry.state.heads;
+        heads.sort();
+        println!(
+            "property_conflict\t{}\t{}\t{}",
+            quote(&entry.entity)?,
+            quote(&entry.key)?,
+            serde_json::to_string(&heads).map_err(|error| error.to_string())?
+        );
+    }
+    for (id, heads) in schema_conflicts {
+        println!(
+            "schema_conflict\t{}\t{}",
+            quote(&id)?,
+            serde_json::to_string(&heads).map_err(|error| error.to_string())?
+        );
+    }
+    Ok(())
+}
+
+fn print_catalog_devices(catalog: &Catalog) -> Result<(), String> {
+    println!("device\tretired\tlast_sequence\tacknowledged_checkpoints");
+    for device in catalog.devices() {
+        println!(
+            "{}\t{}\t{}\t{}",
+            quote(&device.device_id)?,
+            device.retired,
+            device.last_sequence,
+            serde_json::to_string(&device.acknowledged_checkpoints)
+                .map_err(|error| error.to_string())?
+        );
+    }
+    Ok(())
+}
+
+fn print_doctor(
+    vault: &Vault,
+    index_path: &std::path::Path,
+    settings_dir: &std::path::Path,
+) -> Result<bool, String> {
+    let settings = sync_settings(settings_dir);
+    let mut failed = false;
+    match notes_core::index::ensure_supported_sqlite_version() {
+        Ok(()) => println!("sqlite\tsupported"),
+        Err(error) => {
+            println!("sqlite\tunsupported\t{}", quote(&error.to_string())?);
+            failed = true;
+        }
+    }
+    let mut settings_problems = settings.problems.clone();
+    settings_problems.sort();
+    failed |= !settings_problems.is_empty();
+    for problem in settings_problems {
+        println!("sync_settings\tignored\t{}", quote(&problem)?);
+    }
+
+    let draft_path = index_path.with_file_name("drafts.sqlite");
+    for (name, path) in [("index", index_path), ("drafts", draft_path.as_path())] {
+        let location =
+            notes_core::index::inspect_storage_location(path, vault.root(), &settings.sync_roots);
+        let filesystem = match location.filesystem {
+            FilesystemKind::Local => "local",
+            FilesystemKind::Network => "network",
+            FilesystemKind::Fuse => "fuse",
+            FilesystemKind::Unknown => "unknown",
+        };
+        println!(
+            "storage\t{name}\t{}\t{filesystem}\t{}",
+            if location.unresolved_symlink {
+                "unresolved_symlink"
+            } else if location.inside_vault {
+                "inside_vault"
+            } else {
+                "outside_vault"
+            },
+            quote(&location.path.to_string_lossy())?
+        );
+        if location.inside_vault
+            || location.unresolved_symlink
+            || matches!(
+                location.filesystem,
+                FilesystemKind::Network | FilesystemKind::Fuse
+            )
+            || location.sync_root.is_some()
+        {
+            failed = true;
+        }
+        if let Some((root, reason)) = location.sync_root {
+            println!(
+                "sync_root\t{name}\t{}\t{}",
+                quote(&root.to_string_lossy())?,
+                quote(&reason)?
+            );
+        }
+    }
+
+    let mut notes = vault
+        .notes()
+        .map(|entry| entry.path.clone())
+        .collect::<Vec<_>>();
+    notes.sort();
+    for path in notes {
+        match vault.read_note_source(&path) {
+            Ok(source) => println!(
+                "encoding\t{}\t{}",
+                quote(&path)?,
+                if source.lossy {
+                    "invalid_utf8"
+                } else {
+                    "valid_utf8"
+                }
+            ),
+            Err(error) => {
+                println!(
+                    "encoding\t{}\tunavailable\t{}",
+                    quote(&path)?,
+                    quote(&error.to_string())?
+                );
+                failed = true;
+            }
+        }
+    }
+
+    let mut diagnostics = vault.diagnostics();
+    diagnostics.sort_by(|a, b| {
+        a.path
+            .cmp(&b.path)
+            .then_with(|| format!("{:?}", a.kind).cmp(&format!("{:?}", b.kind)))
+            .then_with(|| a.message.cmp(&b.message))
+    });
+    for diagnostic in diagnostics {
+        if matches!(
+            diagnostic.kind,
+            notes_core::vault::DiagnosticKind::UnreadableFolder
+                | notes_core::vault::DiagnosticKind::UnreadableFile
+        ) {
+            failed = true;
+        }
+        if diagnostic.kind != notes_core::vault::DiagnosticKind::NotUtf8 {
+            println!(
+                "vault_diagnostic\t{}\t{:?}\t{}",
+                quote(&diagnostic.path)?,
+                diagnostic.kind,
+                quote(&diagnostic.message)?
+            );
+        }
+    }
+    Ok(failed)
+}
+
+fn rebuild_index(
+    vault_path: &std::path::Path,
+    index_path: &std::path::Path,
+    settings_dir: &std::path::Path,
+) -> Result<(), CliError> {
+    let vault = Vault::open(vault_path).map_err(|error| error.to_string())?;
+    let settings = sync_settings(settings_dir);
+    let index_path = app_store_path(&vault, index_path, &settings)?;
+    if index_path.exists()
+        && notes_core::index::current_schema_is_complete_for_rebuild(&index_path)
+            .map_err(|error| error.to_string())?
+            == Some(false)
+    {
+        return Err("index schema is incomplete; refusing to rebuild".into());
+    }
+    notes_core::index::ensure_replaceable_index(&index_path).map_err(|error| error.to_string())?;
+    let state_path = Catalog::device_state_path_for(&index_path);
+    let state_path = app_store_path(&vault, &state_path, &settings)?;
+    let (mut index, recovered) = Index::open(&index_path).map_err(|error| error.to_string())?;
+    let catalog = Catalog::open(vault.root(), &state_path).map_err(|error| error.to_string())?;
+    if let Some(reason) = recovered {
+        println!("index_recovered\t{}", quote(&reason)?);
+    }
+    let report = index
+        .rebuild_with_catalog(&vault, &catalog)
+        .map_err(|error| error.to_string())?;
+    println!("status\trebuilt");
+    println!("added\t{}", report.added.len());
+    println!("changed\t{}", report.changed.len());
+    println!("unchanged\t{}", report.unchanged);
+    println!("hashed\t{}", report.hashed);
+    println!("identity_reviews\t{}", report.identity_reviews.len());
+    let mut unreadable = vault
+        .diagnostics()
+        .into_iter()
+        .filter(|diagnostic| {
+            matches!(
+                diagnostic.kind,
+                notes_core::vault::DiagnosticKind::UnreadableFolder
+                    | notes_core::vault::DiagnosticKind::UnreadableFile
+            )
+        })
+        .collect::<Vec<_>>();
+    unreadable.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.message.cmp(&b.message)));
+    for diagnostic in &unreadable {
+        println!(
+            "unreadable\t{}\t{}",
+            quote(&diagnostic.path)?,
+            quote(&diagnostic.message)?
+        );
+    }
+    if !unreadable.is_empty() {
+        return Err(format!(
+            "index rebuild encountered {} unreadable vault entry(ies)",
+            unreadable.len()
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn inspect_index(
+    vault_path: &std::path::Path,
+    index_path: &std::path::Path,
+    settings_dir: &std::path::Path,
+) -> Result<(), CliError> {
+    let vault = Vault::open(vault_path).map_err(|error| error.to_string())?;
+    let settings = sync_settings(settings_dir);
+    let index_path = app_store_path(&vault, index_path, &settings)?;
+    if !index_path.exists() {
+        println!("status\tmissing");
+        println!("path\t{}", quote(&index_path.to_string_lossy())?);
+        return Ok(());
+    }
+    if notes_core::index::current_schema_is_complete(&index_path)
+        .map_err(|error| error.to_string())?
+        == Some(false)
+    {
+        println!("status\tnot_ready");
+        println!("path\t{}", quote(&index_path.to_string_lossy())?);
+        println!("reason\tincomplete_schema");
+        return Ok(());
+    }
+    let _reader = IndexReader::open(&index_path).map_err(|error| error.to_string())?;
+    let size = std::fs::metadata(&index_path)
+        .map_err(|error| format!("cannot inspect index file: {error}"))?
+        .len();
+    println!("status\tready");
+    println!("path\t{}", quote(&index_path.to_string_lossy())?);
+    println!("bytes\t{size}");
+    Ok(())
+}
+
+fn checkpoint_catalog(
+    vault_path: &std::path::Path,
+    index_path: &std::path::Path,
+    settings_dir: &std::path::Path,
+) -> Result<(), CliError> {
+    let vault = Vault::open(vault_path).map_err(|error| error.to_string())?;
+    let settings = sync_settings(settings_dir);
+    let index_path = app_store_path(&vault, index_path, &settings)?;
+    let state_path = Catalog::device_state_path_for(&index_path);
+    let state_path = app_store_path(&vault, &state_path, &settings)?;
+    // A new device state would register another device that never acknowledges
+    // checkpoints, so a mistyped --index must not create one.
+    if !state_path.is_file() {
+        return Err(format!(
+            "no device state beside the index: {}; open the vault in the app or run \
+             `notes index rebuild` first",
+            state_path.display()
+        )
+        .into());
+    }
+    let catalog = Catalog::open(vault.root(), &state_path).map_err(|error| error.to_string())?;
+    let hash = catalog
+        .checkpoint_now()
+        .map_err(|error| error.to_string())?;
+    println!("checkpoint\t{hash}");
+    Ok(())
+}
+
 fn run(cli: Cli) -> Result<(), CliError> {
     match cli.command {
         Command::Validate {
@@ -482,6 +1046,115 @@ fn run(cli: Cli) -> Result<(), CliError> {
                 );
             }
         }
+        Command::Index { command } => match command {
+            IndexCommand::Rebuild {
+                vault,
+                index,
+                settings_dir,
+            } => rebuild_index(&vault, &index, &settings_dir)?,
+            IndexCommand::Status {
+                vault,
+                index,
+                settings_dir,
+            } => inspect_index(&vault, &index, &settings_dir)?,
+        },
+        Command::Transfer { command } => {
+            match command {
+                TransferCommand::Import {
+                    source,
+                    destination,
+                } => print_import_report(
+                    import_vault(&source, &destination).map_err(|error| error.to_string())?,
+                )?,
+                TransferCommand::Export { vault, destination } => print_import_report(
+                    export_obsidian(&vault, &destination).map_err(|error| error.to_string())?,
+                )?,
+                TransferCommand::Backup {
+                    vault,
+                    destination,
+                    exclude_data_model,
+                    exclude_catalog,
+                    exclude_themes_and_rules,
+                    exclude_views,
+                    exclude_layouts_and_keymap,
+                    exclude_migrations_and_contexts,
+                    exclude_yrs_logs,
+                    drafts,
+                    vault_id,
+                } => {
+                    let draft_path = drafts
+                        .as_deref()
+                        .zip(vault_id.as_deref())
+                        .map(|(path, vault_identity)| {
+                            validate_draft_source(&vault, path, vault_identity)
+                        })
+                        .transpose()?;
+                    let draft_source = draft_path.as_deref().zip(vault_id.as_deref()).map(
+                        |(path, vault_identity)| DraftSource {
+                            path,
+                            vault_identity,
+                        },
+                    );
+                    let report = backup_workspace_with_drafts(
+                        &vault,
+                        &destination,
+                        BackupOptions {
+                            data_model: !exclude_data_model,
+                            catalog: !exclude_catalog,
+                            themes_and_rules: !exclude_themes_and_rules,
+                            views: !exclude_views,
+                            layouts_and_keymap: !exclude_layouts_and_keymap,
+                            migrations_and_contexts: !exclude_migrations_and_contexts,
+                            yrs_logs: !exclude_yrs_logs,
+                            drafts: draft_source.is_some(),
+                        },
+                        draft_source,
+                    )
+                    .map_err(|error| error.to_string())?;
+                    let mut files = report.files;
+                    files.sort_by(|a, b| a.path.cmp(&b.path));
+                    println!("manifest\t{}", report.manifest_blake3);
+                    println!("files\t{}", files.len());
+                    for file in files {
+                        println!(
+                            "file\t{}\t{}\t{}",
+                            quote(&file.path)?,
+                            file.size,
+                            file.blake3
+                        );
+                    }
+                }
+            }
+        }
+        Command::Catalog { command } => match command {
+            CatalogCommand::Checkpoint {
+                vault,
+                index,
+                settings_dir,
+            } => checkpoint_catalog(&vault, &index, &settings_dir)?,
+            CatalogCommand::Conflicts { vault } => {
+                let vault = Vault::open(&vault).map_err(|error| error.to_string())?;
+                let catalog =
+                    Catalog::open_read_only(vault.root()).map_err(|error| error.to_string())?;
+                print_catalog_conflicts(&catalog)?;
+            }
+            CatalogCommand::Devices { vault } => {
+                let vault = Vault::open(&vault).map_err(|error| error.to_string())?;
+                let catalog =
+                    Catalog::open_read_only(vault.root()).map_err(|error| error.to_string())?;
+                print_catalog_devices(&catalog)?;
+            }
+        },
+        Command::Doctor {
+            vault,
+            index,
+            settings_dir,
+        } => {
+            let vault = Vault::open(&vault).map_err(|error| error.to_string())?;
+            if print_doctor(&vault, &index, &settings_dir)? {
+                return Err("doctor found storage or file-read errors".into());
+            }
+        }
     }
     Ok(())
 }
@@ -510,5 +1183,88 @@ fn main() -> ExitCode {
             eprintln!("error: {e}");
             ExitCode::from(2)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct TestDirectory(PathBuf);
+
+    impl TestDirectory {
+        fn new() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let unique = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "notes-cli-doctor-{}-{unique}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TestDirectory {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn doctor_reports_a_note_that_disappears_after_the_vault_scan() {
+        let temp = TestDirectory::new();
+        let vault_path = temp.0.join("vault");
+        std::fs::create_dir(&vault_path).unwrap();
+        std::fs::write(vault_path.join("Alpha.md"), "A neutral entry.\n").unwrap();
+
+        let vault = Vault::open(&vault_path).unwrap();
+        std::fs::remove_file(vault_path.join("Alpha.md")).unwrap();
+
+        assert!(print_doctor(&vault, &temp.0.join("index.sqlite"), &temp.0).unwrap());
+    }
+
+    #[test]
+    fn import_report_with_mismatched_files_returns_an_error() {
+        let report = notes_core::transfer::ImportReport {
+            mismatched: vec!["Alpha.md".into()],
+            ..Default::default()
+        };
+
+        assert!(print_import_report(report).is_err());
+    }
+
+    #[test]
+    fn import_report_with_write_zero_returns_an_error() {
+        use std::io::Write as _;
+
+        struct ZeroWriter;
+        impl std::io::Write for ZeroWriter {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Ok(0)
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let source = ZeroWriter.write_all(b"content").unwrap_err();
+        assert_eq!(source.kind(), std::io::ErrorKind::WriteZero);
+        let report = notes_core::transfer::ImportReport {
+            skipped: vec![notes_core::transfer::TransferItem {
+                path: "Alpha.md".into(),
+                reason: source.to_string(),
+            }],
+            ..Default::default()
+        };
+
+        assert!(print_import_report(report).is_err());
     }
 }

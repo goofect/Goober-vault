@@ -3309,8 +3309,10 @@ impl Catalog {
         schema_heads_from(&self.events.lock().unwrap(), schema_id)
     }
 
+    /// The device state in the store folder that holds the index. The app and the CLI
+    /// must agree on it, or one machine appears in the catalog as two devices.
     pub fn device_state_path_for(index_path: &Path) -> PathBuf {
-        index_path.with_extension("device.json")
+        index_path.with_file_name("device.json")
     }
 }
 

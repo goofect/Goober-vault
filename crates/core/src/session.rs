@@ -651,7 +651,6 @@ pub struct SessionStorage {
 
 /// In a vault's store folder.
 const INDEX_FILE: &str = "index.sqlite";
-const DEVICE_FILE: &str = "device.json";
 const JOURNAL_DIR: &str = "journal";
 
 #[derive(Debug, Clone)]
@@ -2066,7 +2065,10 @@ impl VaultSession {
             vault.record_diagnostic(&warning.path, warning.kind, warning.message);
         }
         let (mut index, rebuilt) = Index::open(&path)?;
-        let catalog = Arc::new(Catalog::open(&root, &store_dir.join(DEVICE_FILE))?);
+        let catalog = Arc::new(Catalog::open(
+            &root,
+            &Catalog::device_state_path_for(&path),
+        )?);
         // A rename finished just now completes like one finished in a session (D141), before
         // the index could read the move as someone else's.
         if let Some(report) = &recovered {
