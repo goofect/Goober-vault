@@ -413,6 +413,78 @@ describe("CanvasPanel", () => {
     expect(hostMock.savedViewWriteBack).toHaveBeenCalledTimes(1);
   });
 
+  it("does not send duplicate connection actions while the first write is pending", async () => {
+    useNotePaths();
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+      node("second", 200, { file: "Bravo.md", canonical_id: "note-second" }),
+    ], {}, { onConnect: { predicate: "relation", prompt_predicates: [] } }));
+    let completeWrite: ((result: unknown) => void) | undefined;
+    hostMock.savedViewWriteBack.mockImplementation(() => new Promise((resolve) => {
+      completeWrite = resolve;
+    }));
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="second"]')).not.toBeNull());
+    root.querySelector<HTMLButtonElement>('button[aria-label="Connect from Alpha.md"]')!.click();
+    const targetAction = root.querySelector<HTMLButtonElement>('button[aria-label="Connect to Bravo.md"]')!;
+    targetAction.click();
+    targetAction.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+
+    await vi.waitFor(() => expect(hostMock.savedViewWriteBack).toHaveBeenCalledTimes(1));
+    expect(root.querySelector<HTMLButtonElement>('button[aria-label="Connect from Alpha.md"]')?.disabled).toBe(true);
+    expect(hostMock.savedViewWriteBack).toHaveBeenCalledTimes(1);
+
+    completeWrite?.({
+      outcome: "saved",
+      revision: { size: 0, mtime_ms: null, hash: "saved" },
+    });
+    await vi.waitFor(() => expect(root.textContent).toContain("Connection saved."));
+  });
+
+  it("reports a card whose canonical note no longer resolves without writing", async () => {
+    hostMock.noteIdentityPath.mockResolvedValue(null);
+    hostMock.blockIdentityPath.mockResolvedValue(null);
+    hostMock.savedViewRead.mockResolvedValue(documentWith([
+      node("first", 0, { canonical_id: "note-first" }),
+      node("second", 200, { file: "Bravo.md", canonical_id: "note-second" }),
+    ], {}, { onConnect: { predicate: "relation", prompt_predicates: [] } }));
+    mount();
+
+    await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="second"]')).not.toBeNull());
+    root.querySelector<HTMLButtonElement>('button[aria-label="Connect from Alpha.md"]')!.click();
+    root.querySelector<HTMLButtonElement>('button[aria-label="Connect to Bravo.md"]')!.click();
+
+    await vi.waitFor(() => expect(root.textContent).toContain("A selected card no longer resolves"));
+    expect(hostMock.savedViewWriteBack).not.toHaveBeenCalled();
+  });
+
+  it("shows an empty-canvas message without drawing edges or connect controls", async () => {
+    hostMock.savedViewRead.mockResolvedValue(documentWith([]));
+    hostMock.savedViewRun.mockResolvedValue({ edges: [{
+      predicate: "relation",
+      source: "Alpha.md",
+      target: "Bravo.md",
+      origins: ["authored"],
+    }] });
+    mount();
+
+    await vi.waitFor(() => expect(root.textContent).toContain("This canvas has no cards."));
+    expect(root.querySelector(".spatial-canvas-edges")).toBeNull();
+    expect(root.querySelector(".spatial-canvas-connect-control")).toBeNull();
+    expect(hostMock.savedViewWriteBack).not.toHaveBeenCalled();
+  });
+
+  it("reports an invalid declared canvas instead of showing connect controls", async () => {
+    hostMock.savedViewRead.mockRejectedValue(new Error("invalid on_connect declaration"));
+    mount();
+
+    await vi.waitFor(() => expect(root.textContent).toContain("Canvas could not be loaded"));
+    expect(root.textContent).toContain("invalid on_connect declaration");
+    expect(root.querySelector(".spatial-canvas-connect-control")).toBeNull();
+    expect(hostMock.savedViewWriteBack).not.toHaveBeenCalled();
+  });
+
   it("keeps the cards visible and reports an edge-query failure", async () => {
     hostMock.savedViewRead.mockResolvedValue(documentWith([
       node("first", 0, { canonical_id: "note-first" }),
