@@ -6,6 +6,11 @@
   .workspace-shell { @apply grid h-full; }
   .workspace-main { @apply min-h-0 min-w-0 overflow-hidden; grid-area: main; }
   .workspace-shell[data-fallback] .dv-tab .dv-default-tab-action { display: none; }
+  /* A dock with one panel needs no tab strip: the panel's own heading names it. */
+  .workspace-dock .dv-tabs-and-actions-container.dv-single-tab { display: none; }
+  .search .sidebar-label { @apply sr-only; }
+  /* Mixed from the theme's own accent and ink, so it stays readable on a themed surface. */
+  .tree .tree-row[aria-current="page"] { color: color-mix(in srgb, var(--accent) 75%, var(--text-primary)); }
   .workspace-dock { @apply relative flex min-h-0 min-w-0 overflow-hidden border-line bg-bg; }
   .workspace-dock-left, .workspace-dock-right { flex-direction: row; }
   .workspace-dock-top, .workspace-dock-bottom { flex-direction: column; }
@@ -21,10 +26,13 @@
   .workspace-dock-strip-item:focus-visible, .workspace-dock-fold:focus-visible { outline: var(--focus-ring); }
   .workspace-dock-badge { @apply absolute -right-1 -top-1 min-w-4 rounded-full bg-accent px-1 text-center text-label; color: var(--accent-contrast); }
   .workspace-dock-fold { @apply absolute z-20 rounded-sm border border-line bg-bg-raised px-1 py-0.5 text-label text-fg; }
-  .workspace-dock-left .workspace-dock-fold { right: var(--space); top: var(--space); }
-  .workspace-dock-right .workspace-dock-fold { left: var(--space); top: var(--space); }
-  .workspace-dock-top .workspace-dock-fold { right: var(--space); bottom: var(--space); }
+  .workspace-dock-left .workspace-dock-fold, .workspace-dock-right .workspace-dock-fold { left: var(--space); bottom: var(--space); }
+  .workspace-dock-top .workspace-dock-fold { right: var(--space); top: var(--space); }
   .workspace-dock-bottom .workspace-dock-fold { right: var(--space); top: var(--space); }
+  @media (any-hover: hover) {
+    .workspace-dock:not(.workspace-dock-folded) > .workspace-dock-fold { opacity: 0; }
+    .workspace-dock:not(.workspace-dock-folded):hover > .workspace-dock-fold, .workspace-dock:not(.workspace-dock-folded) > .workspace-dock-fold:focus-visible { opacity: 1; }
+  }
   .workspace-dock-viewport { @apply min-h-0 min-w-0 flex-1 overflow-hidden; }
   .workspace-dock-viewport[hidden] { display: none; }
   .workspace-dock-root { @apply h-full min-h-0 min-w-0; }
@@ -39,8 +47,13 @@
   .workspace-dock-sash:focus-visible { outline: var(--focus-ring); }
   .workspace-dock-drag-over { outline: var(--focus-ring); }
   .workspace-panel-content { @apply h-full min-h-0 min-w-0 overflow-hidden; }
-  .workspace-panel-shell { @apply flex h-full min-h-0 min-w-0 flex-col overflow-hidden; }
-  .workspace-panel-tools { @apply relative z-10 flex shrink-0 items-center gap-1 border-b border-line bg-bg px-2 py-1 text-label text-fg-muted; }
+  .workspace-panel-shell { @apply relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden; }
+  /* Drag and move controls float in a corner, out of the content's way until wanted. */
+  .workspace-panel-tools { @apply absolute bottom-1 right-1 z-10 flex items-center gap-1 rounded-md border border-line bg-bg p-1 text-label text-fg-muted; }
+  @media (any-hover: hover) {
+    .workspace-panel-tools { opacity: 0; }
+    .workspace-panel-shell:hover > .workspace-panel-tools, .workspace-panel-tools:focus-within, .workspace-panel-tools:has([open]) { opacity: 1; }
+  }
   .workspace-panel-drag { @apply flex min-h-7 min-w-7 items-center justify-center rounded-sm border border-line bg-bg-raised text-fg; cursor: grab; }
   .workspace-panel-drag:active { cursor: grabbing; }
   .workspace-panel-drag:focus-visible { outline: var(--focus-ring); }
@@ -113,15 +126,15 @@
     --table-field-column-min: calc(48 * var(--space));
     --table-cell-padding: calc(3 * var(--space));
     --table-header-extra-height: calc(2 * var(--space));
-    --dv-tabs-and-actions-container-height: var(--row-height);
-    --dv-tabs-and-actions-container-font-size: var(--label-size);
+    --dv-tabs-and-actions-container-height: calc(var(--row-height) + 3 * var(--space));
+    --dv-tabs-and-actions-container-font-size: var(--text-size);
     --dv-group-view-background-color: var(--surface-base);
     --dv-tabs-and-actions-container-background-color: var(--surface-elevated);
     --dv-activegroup-visiblepanel-tab-background-color: var(--surface-base);
     --dv-activegroup-hiddenpanel-tab-background-color: var(--surface-elevated);
     --dv-inactivegroup-visiblepanel-tab-background-color: var(--surface-base);
     --dv-inactivegroup-hiddenpanel-tab-background-color: var(--surface-elevated);
-    --dv-tab-divider-color: var(--border-subtle);
+    --dv-tab-divider-color: transparent;
     --dv-activegroup-visiblepanel-tab-color: var(--text-primary);
     --dv-activegroup-hiddenpanel-tab-color: var(--text-secondary);
     --dv-inactivegroup-visiblepanel-tab-color: var(--text-secondary);
@@ -135,6 +148,10 @@
     --dv-drag-over-border-color: var(--accent);
     --dv-drag-over-border: 2px solid var(--accent);
   }
+  .workspace-theme .dv-tabs-and-actions-container { border-bottom: var(--border-width) solid var(--border-subtle); }
+  .workspace-theme .dv-tabs-container { align-items: flex-end; gap: var(--space); padding-inline: calc(3 * var(--space)); }
+  .workspace-theme .dv-tabs-container .dv-tab { height: calc(var(--row-height) + var(--space)); padding-inline: calc(3 * var(--space)); border: var(--border-width) solid transparent; border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; }
+  .workspace-theme .dv-tabs-container .dv-tab.dv-active-tab { border-color: var(--border-subtle); font-weight: 600; }
   .workspace-theme .dv-sash[role="separator"]:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
   .query-table-row,
   .query-list-option,
