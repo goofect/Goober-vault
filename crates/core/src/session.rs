@@ -635,6 +635,60 @@ pub enum PropertyPatchOutcome {
     ConfirmationRequired { existing: Value },
 }
 
+struct QueryCancellationWatchdog {
+    finished: Arc<AtomicBool>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl Drop for QueryCancellationWatchdog {
+    fn drop(&mut self) {
+        self.finished.store(true, Ordering::SeqCst);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn run_query_with_cancellation<T, F>(
+    reader: &crate::index::IndexReader,
+    cancelled: Arc<F>,
+    query: impl FnOnce() -> Result<T>,
+) -> Result<T>
+where
+    F: Fn() -> bool + Send + Sync + 'static,
+{
+    let interrupt = reader.interrupt_handle();
+    let finished = Arc::new(AtomicBool::new(false));
+    let watcher_finished = Arc::clone(&finished);
+    let watcher_cancelled = Arc::clone(&cancelled);
+    let worker = std::thread::Builder::new()
+        .name("extension-query-cancellation".into())
+        .spawn(move || {
+            while !watcher_finished.load(Ordering::SeqCst) {
+                if watcher_cancelled() {
+                    interrupt.interrupt();
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        })
+        .map_err(|error| {
+            Error::InvalidQuery(format!(
+                "could not start query cancellation watcher: {error}"
+            ))
+        })?;
+    let watcher = QueryCancellationWatchdog {
+        finished,
+        worker: Some(worker),
+    };
+    let result = query();
+    drop(watcher);
+    if cancelled() {
+        Err(Error::InvalidQuery("saved view query was cancelled".into()))
+    } else {
+        result
+    }
+}
+
 /// Where a session keeps its device-local state, outside the vault.
 #[derive(Debug, Clone, Default)]
 pub struct SessionStorage {
@@ -3766,6 +3820,60 @@ impl VaultSession {
             .lock()
             .unwrap()
             .run_saved_view(&vault, request)
+    }
+
+    pub fn run_saved_view_cancellable<F>(
+        &self,
+        request: &crate::views::SavedViewRequest,
+        cancelled: F,
+    ) -> Result<crate::views::SavedViewResult>
+    where
+        F: Fn() -> bool + Send + Sync + 'static,
+    {
+        let cancelled = Arc::new(cancelled);
+        let _published = loop {
+            if cancelled() {
+                return Err(Error::InvalidQuery("saved view query was cancelled".into()));
+            }
+            match self.shared.published.try_read() {
+                Ok(guard) => break guard,
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(std::sync::TryLockError::Poisoned(error)) => break error.into_inner(),
+            }
+        };
+        let vault = loop {
+            if cancelled() {
+                return Err(Error::InvalidQuery("saved view query was cancelled".into()));
+            }
+            match self.shared.vault.try_read() {
+                Ok(guard) => break guard.clone(),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(std::sync::TryLockError::Poisoned(error)) => break error.into_inner().clone(),
+            }
+        };
+        let reader = loop {
+            if cancelled() {
+                return Err(Error::InvalidQuery("saved view query was cancelled".into()));
+            }
+            match self.shared.reader.try_lock() {
+                Ok(guard) => break guard,
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(std::sync::TryLockError::Poisoned(error)) => break error.into_inner(),
+            }
+        };
+        if cancelled() {
+            return Err(Error::InvalidQuery("saved view query was cancelled".into()));
+        }
+
+        run_query_with_cancellation(&reader, Arc::clone(&cancelled), || {
+            reader.run_saved_view_cancellable(&vault, request, &|| cancelled())
+        })
     }
 
     fn layout_panel_view_spec(
@@ -7925,6 +8033,150 @@ mod tests {
                 break;
             }
         }
+    }
+
+    #[test]
+    fn cancelled_saved_view_stops_waiting_for_the_shared_reader() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Alpha.md"), "Alpha.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let session = Arc::new(session);
+        let reader = session.shared.reader.lock().unwrap();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let checks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let request = crate::views::SavedViewRequest {
+            id: "missing".into(),
+            focused_note: None,
+            cursor: None,
+            page_size: 1,
+            today: "2026-12-13".into(),
+            view: None,
+            overrides: None,
+        };
+        let (done_tx, done_rx) = mpsc::channel();
+        let worker = {
+            let session = Arc::clone(&session);
+            let cancelled = Arc::clone(&cancelled);
+            let checks = Arc::clone(&checks);
+            std::thread::spawn(move || {
+                let result = session.run_saved_view_cancellable(&request, move || {
+                    checks.fetch_add(1, Ordering::SeqCst);
+                    cancelled.load(Ordering::SeqCst)
+                });
+                let _ = done_tx.send(result);
+            })
+        };
+
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while checks.load(Ordering::SeqCst) < 4 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        cancelled.store(true, Ordering::SeqCst);
+        let before_unlock = done_rx.recv_timeout(Duration::from_millis(100));
+        let stopped_before_unlock = before_unlock.is_ok();
+        drop(reader);
+        let result = match before_unlock {
+            Ok(result) => result,
+            Err(_) => done_rx
+                .recv_timeout(Duration::from_secs(1))
+                .expect("query exits after the reader lock is released"),
+        };
+        worker.join().unwrap();
+
+        assert!(
+            checks.load(Ordering::SeqCst) >= 4,
+            "query waited on the reader"
+        );
+        assert!(
+            stopped_before_unlock,
+            "query stopped before the reader unlocked"
+        );
+        assert!(matches!(
+            result,
+            Err(Error::InvalidQuery(message)) if message.contains("cancelled")
+        ));
+    }
+
+    #[test]
+    fn query_cancellation_interrupts_sql_running_on_reader() {
+        let index_dir = tempfile::tempdir().unwrap();
+        let (index, _) = crate::index::Index::open(&index_dir.path().join("index.sqlite"))
+            .expect("open temporary index");
+        let reader = index.reader().expect("open index reader");
+        drop(index);
+
+        let (sql_started_tx, sql_started_rx) = mpsc::sync_channel(1);
+        let progress_handler = reader.install_test_progress_handler(sql_started_tx);
+        let interrupt = reader.interrupt_handle();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let query_finished = Arc::new(AtomicBool::new(false));
+        let (cancel_result_tx, cancel_result_rx) = mpsc::channel();
+        let canceller = {
+            let cancelled = Arc::clone(&cancelled);
+            let query_finished = Arc::clone(&query_finished);
+            std::thread::spawn(move || {
+                let sql_started = sql_started_rx.recv_timeout(Duration::from_secs(2)).is_ok();
+                if sql_started {
+                    cancelled.store(true, Ordering::SeqCst);
+                }
+                let deadline = Instant::now() + Duration::from_secs(1);
+                while !query_finished.load(Ordering::SeqCst) && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                let stopped_before_fallback = query_finished.load(Ordering::SeqCst);
+                if !stopped_before_fallback {
+                    interrupt.interrupt();
+                }
+                let _ = cancel_result_tx.send((sql_started, stopped_before_fallback));
+            })
+        };
+        let result = run_query_with_cancellation(
+            &reader,
+            Arc::new({
+                let cancelled = Arc::clone(&cancelled);
+                move || cancelled.load(Ordering::SeqCst)
+            }),
+            || reader.run_long_recursive_query_for_test(),
+        );
+        query_finished.store(true, Ordering::SeqCst);
+        let (sql_started, stopped_before_fallback) = cancel_result_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("canceller completed");
+        canceller.join().unwrap();
+        drop(progress_handler);
+
+        assert!(sql_started, "the recursive query reached SQLite execution");
+        assert!(
+            stopped_before_fallback,
+            "cancellation did not interrupt the active SQLite query"
+        );
+        assert!(matches!(
+            result,
+            Err(Error::InvalidQuery(message)) if message.contains("cancelled")
+        ));
+    }
+
+    #[test]
+    fn reading_an_unavailable_note_keeps_its_indexed_blocks() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Alpha.md");
+        fs::write(&path, "Alpha.\n").unwrap();
+        let (_index_dir, session, _events) = open(&dir);
+        let blocks = session.blocks("Alpha.md").unwrap();
+
+        session.watcher.lock().unwrap().take();
+        let mut vault = session.shared.vault.write().unwrap();
+        Arc::get_mut(&mut *vault)
+            .unwrap()
+            .mark_unavailable_for_test("Alpha.md");
+        drop(vault);
+        fs::remove_file(path).unwrap();
+
+        assert!(matches!(
+            session.vault().read_note("Alpha.md"),
+            Err(Error::FileUnavailable(_))
+        ));
+        assert_eq!(session.blocks("Alpha.md").unwrap(), blocks);
     }
 
     #[test]
