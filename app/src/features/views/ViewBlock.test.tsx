@@ -56,7 +56,7 @@ type ReadyOptions = {
   groupBy?: string;
   groups?: SavedViewResult["groups"];
 };
-const ready = (kind: SavedViewSpec["kind"], rows: QueryRow[], options: ReadyOptions = {}): ViewBlockResult => ({
+const ready = (kind: SavedViewSpec["kind"], rows: QueryRow[], options: ReadyOptions = {}): Extract<ViewBlockResult, { status: "ready" }> => ({
   status: "ready",
   body: options.body ?? "entries\n",
   caption: options.caption === undefined ? "Entries" : options.caption,
@@ -184,6 +184,66 @@ describe("view blocks", () => {
     expect(board.container.querySelector(".workspace-board-count")?.textContent).toBe("1+");
     expect(board.container.querySelector(".view-block-more")?.textContent).toBe("4 more entries");
     expect(board.container.querySelector('[role="listbox"], [role="option"], button')).toBeNull();
+  });
+
+  it("renders Unicode group labels and declared fields as text", async () => {
+    const label = '<img src=x onerror="alert(1)"> Δοκιμή 東京';
+    const boardRow: QueryRow = {
+      ...row("Alpha/Éntry.md"),
+      properties: [{
+        key: "status",
+        value_type: "text",
+        value: label,
+        source: null,
+        source_block_id: null,
+        origin: "frontmatter",
+        axis: null,
+        inheritance_depth: 0,
+        conflicted: false,
+        diagnostics: [],
+      }],
+    };
+    const loaded = ready("board", [boardRow], {
+      groupBy: "status",
+      groups: [{ value: label, entity_ids: [boardRow.entity_id] }],
+    });
+    loaded.result.fields = [{ file: "name" }, "status"];
+    const board = mount(() => Promise.resolve(loaded));
+    await settle();
+
+    const groupLabel = board.container.querySelector<HTMLElement>(".workspace-board-group-label");
+    expect(groupLabel?.textContent).toBe(`status: ${label}`);
+    expect(groupLabel?.querySelector("img")).toBeNull();
+    expect(board.container.querySelector(".workspace-board-field > span:last-child")?.textContent).toBe(label);
+    expect(board.container.querySelector('[role="option"]')?.getAttribute("aria-label")).toContain(label);
+  });
+
+  it("shows the empty state when a board has no groups or entries", async () => {
+    const board = mount(() => Promise.resolve(ready("board", [], { groupBy: "status" })));
+    await settle();
+
+    expect(board.container.querySelector(".workspace-board-status")?.textContent).toBe("No entries.");
+    expect(board.container.querySelector('[role="listbox"]')).toBeNull();
+  });
+
+  it("ignores a failed page request after a newer sort query starts", async () => {
+    let rejectNext!: (reason: Error) => void;
+    const load = vi.fn<Load>()
+      .mockResolvedValueOnce(ready("table", [row("Alpha/One.md")], { next: "next", total: 2 }))
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectNext = reject; }))
+      .mockResolvedValueOnce(ready("table", [row("Alpha/Sorted.md")], { total: 1 }));
+    const table = mount(load, { path: "Racing.md" });
+    await settle();
+
+    table.container.querySelector<HTMLButtonElement>(".saved-view-load-more")?.click();
+    table.container.querySelector<HTMLElement>('[role="columnheader"]')?.click();
+    await settle();
+    expect(table.container.textContent).toContain("Sorted");
+
+    rejectNext(new Error("stale page failure"));
+    await settle();
+    expect(table.container.textContent).toContain("Sorted");
+    expect(table.container.textContent).not.toContain("stale page failure");
   });
 
   it("sorts a table by a header for the session only, and saves an inline spec with that sort", async () => {

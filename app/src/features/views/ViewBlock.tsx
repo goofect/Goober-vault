@@ -179,7 +179,9 @@ export function ViewBlock(props: ViewBlockProps) {
         loadingMore: false,
       });
     } catch (error: unknown) {
-      set({ status: "message", alert: true, text: `More entries could not be loaded: ${errorText(error)}` });
+      if (page === generation) {
+        set({ status: "message", alert: true, text: `More entries could not be loaded: ${errorText(error)}` });
+      }
     }
   }
 
