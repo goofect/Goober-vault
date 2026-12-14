@@ -26,7 +26,7 @@ function supportsAnchoredPreview(): boolean {
   return CSS.supports("anchor-name: --link-preview-target")
     && CSS.supports("anchor-scope: --completion-caret, --link-preview-target")
     && CSS.supports("position-anchor: --link-preview-target")
-    && CSS.supports("position-area: block-end span-right")
+    && CSS.supports("position-area: block-end span-inline-end")
     && CSS.supports("position-try-fallbacks: flip-block");
 }
 
