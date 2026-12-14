@@ -1472,6 +1472,13 @@ fn drive_journal(
     let destination_hash = if journal.destination_create_only {
         match create_only_hash(root, &journal.destination, journal.destination_after.len()) {
             Ok(hash) => hash,
+            Err(error) if journal.destination_written => {
+                journal.source_refs_skipped = Some(format!(
+                    "destination changed after extraction commit: {error}"
+                ));
+                save_journal(journal_dir, journal)?;
+                return Err(error);
+            }
             Err(error) => {
                 let _ = fs::remove_file(journal_path(journal_dir, &journal.move_id));
                 return Err(error);
@@ -1480,6 +1487,17 @@ fn drive_journal(
     } else {
         disk_hash(root, &journal.destination)
     };
+    if journal.destination_create_only
+        && journal.destination_written
+        && destination_hash.as_deref() != Some(journal.destination_after_hash.as_str())
+    {
+        let error = Error::StalePlan(
+            "destination changed after extraction commit; the external edit was preserved".into(),
+        );
+        journal.source_refs_skipped = Some(error.to_string());
+        save_journal(journal_dir, journal)?;
+        return Err(error);
+    }
     if !journal.destination_written {
         if journal.destination_create_only {
             if destination_hash.as_deref() == Some(journal.destination_after_hash.as_str()) {
@@ -2513,7 +2531,7 @@ pub fn recover_block_moves(
     for (_, mut journal) in read_journals(journal_dir)? {
         match resume_journal(vault, journal_dir, catalog, reader, &mut journal, None) {
             Ok(report) => reports.push(report),
-            Err(Error::StalePlan(_)) => {
+            Err(Error::StalePlan(_)) if !journal.destination_written => {
                 // The journal was written, but the commit point was never reached. Drop
                 // the stale plan and let the UI create a fresh one.
             }
@@ -2565,7 +2583,7 @@ fn unique_move_anchor(
     ))
 }
 
-fn validate_new_note_path(root: &Path, note: &str) -> Result<()> {
+fn validated_note_path(root: &Path, note: &str) -> Result<(PathBuf, bool)> {
     let relative = Path::new(note);
     let portable_path = note.split('/').all(|component| {
         !component.is_empty()
@@ -2647,12 +2665,24 @@ fn validate_new_note_path(root: &Path, note: &str) -> Result<()> {
             return Err(Error::InvalidPath(note.to_string()));
         }
     }
-    let path = root.join(relative);
+    Ok((root.join(relative), missing_parent))
+}
+
+fn validate_new_note_path(root: &Path, note: &str) -> Result<()> {
+    let (path, _) = validated_note_path(root, note)?;
     match fs::symlink_metadata(&path) {
         Ok(_) => Err(Error::AlreadyExists(note.to_string())),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(io_error(&path, error)),
     }
+}
+
+fn validate_note_parent(root: &Path, note: &str) -> Result<()> {
+    let (_, missing_parent) = validated_note_path(root, note)?;
+    if missing_parent {
+        return Err(Error::InvalidPath(note.to_string()));
+    }
+    Ok(())
 }
 
 fn create_parent_directories(root: &Path, note: &str) -> Result<Vec<PathBuf>> {
@@ -2716,6 +2746,16 @@ fn create_parent_directories(root: &Path, note: &str) -> Result<Vec<PathBuf>> {
     Ok(created)
 }
 
+fn link_note_if_absent(root: &Path, note: &str, temporary: &Path) -> Result<bool> {
+    validate_note_parent(root, note)?;
+    let path = root.join(note);
+    match fs::hard_link(temporary, &path) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(io_error(&path, error)),
+    }
+}
+
 fn create_note_if_absent(root: &Path, note: &str, text: &str) -> Result<bool> {
     let mut created_dirs = create_parent_directories(root, note)?;
     let path = root.join(note);
@@ -2733,17 +2773,15 @@ fn create_note_if_absent(root: &Path, note: &str, text: &str) -> Result<bool> {
             .map_err(|error| io_error(&temporary, error))?;
         file.sync_all()
             .map_err(|error| io_error(&temporary, error))?;
-        match fs::hard_link(&temporary, &path) {
-            Ok(()) => {
-                fs::remove_file(&temporary).map_err(|error| io_error(&temporary, error))?;
-                #[cfg(unix)]
-                File::open(parent)
-                    .and_then(|directory| directory.sync_all())
-                    .map_err(|error| io_error(parent, error))?;
-                Ok(true)
-            }
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
-            Err(error) => Err(io_error(&path, error)),
+        if link_note_if_absent(root, note, &temporary)? {
+            fs::remove_file(&temporary).map_err(|error| io_error(&temporary, error))?;
+            #[cfg(unix)]
+            File::open(parent)
+                .and_then(|directory| directory.sync_all())
+                .map_err(|error| io_error(parent, error))?;
+            Ok(true)
+        } else {
+            Ok(false)
         }
     })();
     if temporary.exists() {
@@ -4447,6 +4485,101 @@ mod tests {
     }
 
     #[test]
+    fn extract_recovery_preserves_post_commit_destination_edits() {
+        let fixture = fixture(false);
+        let reader = fixture.index.reader().unwrap();
+        let plan = plan_block_extract(
+            &fixture.vault,
+            &fixture.catalog,
+            &reader,
+            BlockExtractRequest {
+                source: fixture.source.clone(),
+                destination: "Extracted.md".into(),
+                title: "Extracted".into(),
+                skeleton: "# Extracted\n\n".into(),
+                expected_source: fixture.source_revision.clone(),
+            },
+        )
+        .unwrap();
+        let mut journal = plan.journal;
+        journal.destination_written = true;
+        journal.source_refs_written = true;
+        save_journal(&fixture.journal_dir, &journal).unwrap();
+
+        fs::write(
+            fixture.vault.root().join(&journal.source),
+            &journal.source_after_refs,
+        )
+        .unwrap();
+        assert!(journal.source_after_refs.contains("[[Extracted#^block-a]]"));
+        assert!(journal.source_after_refs.contains("Moved text"));
+        let external_destination = format!("{}\nExternal edit.\n", journal.destination_after);
+        fs::write(
+            fixture.vault.root().join(&journal.destination),
+            &external_destination,
+        )
+        .unwrap();
+        assert!(destination_has_anchor(fixture.vault.root(), &journal));
+
+        let reports = recover_block_moves(
+            &fixture.vault,
+            &fixture.catalog,
+            &reader,
+            &fixture.journal_dir,
+        )
+        .unwrap();
+
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].state, BlockMoveState::Incomplete);
+        assert_eq!(
+            fs::read_to_string(fixture.vault.root().join(&journal.destination)).unwrap(),
+            external_destination
+        );
+        let source_after = fs::read_to_string(fixture.vault.root().join(&journal.source)).unwrap();
+        assert!(source_after.contains("[[Extracted#^block-a]]"));
+        assert!(source_after.contains("Moved text"));
+        assert!(!source_after.contains("![[Extracted]]"));
+        let incomplete = incomplete_block_moves(&fixture.journal_dir).unwrap();
+        assert_eq!(incomplete.len(), 1);
+        assert!(
+            incomplete[0]
+                .reason
+                .contains("destination changed after extraction commit")
+        );
+        assert!(incomplete[0].pending_notes.contains(&journal.source));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+
+            let destination = fixture.vault.root().join(&journal.destination);
+            fs::remove_file(&destination).unwrap();
+            symlink(fixture.vault.root().join(&journal.source), &destination).unwrap();
+
+            let reports = recover_block_moves(
+                &fixture.vault,
+                &fixture.catalog,
+                &reader,
+                &fixture.journal_dir,
+            )
+            .unwrap();
+
+            assert_eq!(reports.len(), 1);
+            assert_eq!(reports[0].state, BlockMoveState::Incomplete);
+            assert!(
+                fs::symlink_metadata(destination)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
+            assert_eq!(
+                incomplete_block_moves(&fixture.journal_dir).unwrap().len(),
+                1
+            );
+        }
+    }
+
+    #[test]
     fn extract_creates_missing_destination_folders_and_refuses_symlinks() {
         let fixture = fixture(false);
         let reader = fixture.index.reader().unwrap();
@@ -4529,6 +4662,29 @@ mod tests {
         assert_eq!(results.into_iter().filter(|created| *created).count(), 1);
         let written = fs::read_to_string(root.path().join("New/Entry.md")).unwrap();
         assert!(matches!(written.as_str(), "Alpha\n" | "Bravo\n"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn extract_create_only_link_rechecks_parent_after_directory_setup() {
+        use std::os::unix::fs::symlink;
+
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let destination = "Nested/Entry.md";
+        create_parent_directories(root.path(), destination).unwrap();
+        let temporary = root.path().join(".extract.tmp");
+        fs::write(&temporary, "entry\n").unwrap();
+        let parent = root.path().join("Nested");
+        fs::rename(&parent, root.path().join("Retained")).unwrap();
+        symlink(outside.path(), &parent).unwrap();
+
+        let error = link_note_if_absent(root.path(), destination, &temporary).unwrap_err();
+
+        assert_eq!(error.code(), "invalid_path");
+        assert!(!outside.path().join("Entry.md").exists());
+        assert!(!root.path().join("Retained/Entry.md").exists());
+        assert!(temporary.exists());
     }
 
     #[test]
