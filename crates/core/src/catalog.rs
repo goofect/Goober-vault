@@ -30,6 +30,14 @@ static CATALOG_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLo
 struct CatalogOperationLock {
     state_path: Option<PathBuf>,
     local: Arc<Mutex<()>>,
+    #[cfg(test)]
+    blocked_test_event: Arc<Mutex<Option<std::sync::mpsc::Sender<CatalogOperationTestEvent>>>>,
+}
+
+#[cfg(test)]
+enum CatalogOperationTestEvent {
+    LockBlocked,
+    Finished(std::result::Result<(), String>),
 }
 
 struct CatalogOperationGuard<'a> {
@@ -43,17 +51,26 @@ impl CatalogOperationLock {
         let file = if let Some(state_path) = &self.state_path {
             let parent = state_path.parent().unwrap_or_else(|| Path::new("."));
             fs::create_dir_all(parent).map_err(|error| io_error(parent, error))?;
-            let mut lock_name = state_path.file_name().unwrap_or_default().to_os_string();
-            lock_name.push(".lock");
-            let path = parent.join(lock_name);
             let file = OpenOptions::new()
                 .read(true)
                 .write(true)
                 .create(true)
                 .truncate(false)
-                .open(&path)
-                .map_err(|error| io_error(&path, error))?;
-            file.lock().map_err(|error| io_error(&path, error))?;
+                .open(state_path)
+                .map_err(|error| io_error(state_path, error))?;
+            #[cfg(test)]
+            match file.try_lock() {
+                Ok(()) => file.unlock().map_err(|error| io_error(state_path, error))?,
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    if let Some(event) = self.blocked_test_event.lock().unwrap().as_ref() {
+                        let _ = event.send(CatalogOperationTestEvent::LockBlocked);
+                    }
+                }
+                Err(std::fs::TryLockError::Error(error)) => {
+                    return Err(io_error(state_path, error));
+                }
+            }
+            file.lock().map_err(|error| io_error(state_path, error))?;
             Some(file)
         } else {
             None
@@ -82,6 +99,8 @@ fn operation_lock(state_path: &Path) -> CatalogOperationLock {
     CatalogOperationLock {
         state_path: Some(state_path.to_path_buf()),
         local,
+        #[cfg(test)]
+        blocked_test_event: Arc::new(Mutex::new(None)),
     }
 }
 
@@ -692,6 +711,15 @@ fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
         let _ = fs::remove_file(tmp);
     }
     result
+}
+
+/// Updates the locked device state without replacing its inode, which is the counter
+/// lock shared by other app and CLI processes.
+fn write_device_state(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = OpenOptions::new().write(true).truncate(false).open(path)?;
+    file.set_len(0)?;
+    file.write_all(bytes)?;
+    file.sync_all()
 }
 
 fn checkpoint_hash(vector_clock: &BTreeMap<String, u64>) -> Result<String> {
@@ -1694,7 +1722,7 @@ fn new_device_state(state_path: &Path) -> Result<DeviceState> {
         local_counter: 0,
     };
     let bytes = serde_json::to_vec(&state).map_err(|error| Error::Catalog(error.to_string()))?;
-    replace_file(state_path, &bytes).map_err(|error| io_error(state_path, error))?;
+    write_device_state(state_path, &bytes).map_err(|error| io_error(state_path, error))?;
     Ok(state)
 }
 
@@ -1750,6 +1778,8 @@ impl Catalog {
             CatalogOperationLock {
                 state_path: None,
                 local: Arc::new(Mutex::new(())),
+                #[cfg(test)]
+                blocked_test_event: Arc::new(Mutex::new(None)),
             },
         );
         catalog.read_only = true;
@@ -1775,6 +1805,7 @@ impl Catalog {
         let _writer = operation.lock()?;
         let read = read_catalog(vault_root)?;
         let stored: Option<DeviceState> = match fs::read(state_path) {
+            Ok(bytes) if bytes.is_empty() => None,
             Ok(bytes) => Some(serde_json::from_slice(&bytes).map_err(|e| {
                 Error::Catalog(format!(
                     "invalid local device state {}: {e}",
@@ -1825,7 +1856,7 @@ impl Catalog {
                 local_counter: last_local_counter(&read.events, &new_device),
                 device_id: new_device,
             };
-            replace_file(
+            write_device_state(
                 state_path,
                 &serde_json::to_vec(&state).map_err(|error| Error::Catalog(error.to_string()))?,
             )
@@ -1866,7 +1897,7 @@ impl Catalog {
                     .max(last_local_counter(&read.events, &state.device_id));
                 let bytes =
                     serde_json::to_vec(&state).map_err(|e| Error::Catalog(e.to_string()))?;
-                replace_file(state_path, &bytes).map_err(|e| io_error(state_path, e))?;
+                write_device_state(state_path, &bytes).map_err(|e| io_error(state_path, e))?;
             } else {
                 let old_device = state.device_id.clone();
                 let mut unpublished: Vec<CatalogEvent> =
@@ -1889,7 +1920,8 @@ impl Catalog {
                 };
                 let bytes = serde_json::to_vec(&state)
                     .map_err(|error| Error::Catalog(error.to_string()))?;
-                replace_file(state_path, &bytes).map_err(|error| io_error(state_path, error))?;
+                write_device_state(state_path, &bytes)
+                    .map_err(|error| io_error(state_path, error))?;
                 let catalog =
                     Self::from_read(vault_root, state_path, state, read, operation.clone());
                 let mut registration = serde_json::json!({"restored_from": old_device});
@@ -1921,7 +1953,7 @@ impl Catalog {
         }
         let state = self.state.lock().unwrap().clone();
         let bytes = serde_json::to_vec(&state).map_err(|e| Error::Catalog(e.to_string()))?;
-        replace_file(&self.state_path, &bytes).map_err(|e| io_error(&self.state_path, e))
+        write_device_state(&self.state_path, &bytes).map_err(|e| io_error(&self.state_path, e))
     }
 
     pub fn device_id(&self) -> String {
@@ -2730,7 +2762,7 @@ impl Catalog {
         if !self.read_only {
             let state_bytes =
                 serde_json::to_vec(&*state).map_err(|e| Error::Catalog(e.to_string()))?;
-            replace_file(&self.state_path, &state_bytes)
+            write_device_state(&self.state_path, &state_bytes)
                 .map_err(|e| io_error(&self.state_path, e))?;
         }
         drop(state);
@@ -5423,24 +5455,67 @@ mod tests {
         let local = tempfile::tempdir().unwrap();
         let state_path = local.path().join("device.json");
         let catalog = Arc::new(Catalog::open(vault.path(), &state_path).unwrap());
-        // Held the way another process holds it (D151).
         let held = OpenOptions::new()
-            .create(true)
-            .truncate(false)
+            .read(true)
             .write(true)
-            .open(local.path().join("device.json.lock"))
+            .open(&state_path)
             .unwrap();
         held.lock().unwrap();
+        let (writer_event_tx, writer_event_rx) = std::sync::mpsc::channel();
+        *catalog.operation.blocked_test_event.lock().unwrap() = Some(writer_event_tx.clone());
         let writer = {
             let catalog = catalog.clone();
             std::thread::spawn(move || {
-                catalog.set_app_property("item", "status", Value::from(1), &[])
+                let result = catalog
+                    .set_app_property("item", "status", Value::from(1), &[])
+                    .map(|_| ())
+                    .map_err(|error| error.to_string());
+                let _ = writer_event_tx.send(CatalogOperationTestEvent::Finished(result));
             })
         };
-        std::thread::sleep(std::time::Duration::from_millis(200));
-        assert!(!writer.is_finished());
-        held.unlock().unwrap();
-        writer.join().unwrap().unwrap();
+        let first = writer_event_rx.recv().unwrap();
+        let blocked = matches!(first, CatalogOperationTestEvent::LockBlocked);
+        if blocked {
+            held.unlock().unwrap();
+            assert!(matches!(
+                writer_event_rx.recv().unwrap(),
+                CatalogOperationTestEvent::Finished(Ok(()))
+            ));
+        } else {
+            held.unlock().unwrap();
+            assert!(matches!(first, CatalogOperationTestEvent::Finished(Ok(()))));
+        }
+        writer.join().unwrap();
+        assert!(blocked, "catalog writes must lock device.json itself");
+        assert!(!local.path().join("device.json.lock").exists());
+
+        held.lock().unwrap();
+        let (second_tx, second_rx) = std::sync::mpsc::channel();
+        *catalog.operation.blocked_test_event.lock().unwrap() = Some(second_tx.clone());
+        let second_writer = {
+            let catalog = catalog.clone();
+            std::thread::spawn(move || {
+                let result = catalog
+                    .set_app_property("item", "other", Value::from(2), &[])
+                    .map(|_| ())
+                    .map_err(|error| error.to_string());
+                let _ = second_tx.send(CatalogOperationTestEvent::Finished(result));
+            })
+        };
+        let first = second_rx.recv().unwrap();
+        let same_inode = matches!(first, CatalogOperationTestEvent::LockBlocked);
+        if same_inode {
+            held.unlock().unwrap();
+            assert!(matches!(
+                second_rx.recv().unwrap(),
+                CatalogOperationTestEvent::Finished(Ok(()))
+            ));
+        } else {
+            held.unlock().unwrap();
+            assert!(matches!(first, CatalogOperationTestEvent::Finished(Ok(()))));
+        }
+        second_writer.join().unwrap();
+        assert!(same_inode, "the counter lock must keep device.json's inode");
     }
 
     #[test]
@@ -6038,6 +6113,8 @@ mod tests {
             CatalogOperationLock {
                 state_path: None,
                 local: Arc::new(Mutex::new(())),
+                #[cfg(test)]
+                blocked_test_event: Arc::new(Mutex::new(None)),
             },
         );
 

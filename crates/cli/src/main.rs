@@ -413,6 +413,11 @@ fn patch_note(options: PatchOptions) -> Result<(), CliError> {
     } else {
         PropertyTarget::Block(scope)
     };
+    if notes_core::session::note_has_unsaved_draft(&vault, &data_dir, &note)
+        .map_err(|error| error.to_string())?
+    {
+        return Err(format!("note_has_unsaved_draft: {note} has an unsaved draft").into());
+    }
     let session =
         VaultSession::open(&vault, &data_dir, |_| {}).map_err(|error| error.to_string())?;
     if toggle_task {
