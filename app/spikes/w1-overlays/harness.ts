@@ -110,7 +110,7 @@ async function run() {
       ["anchor-name", "anchor-name: --link-preview-target"],
       ["anchor-scope", "anchor-scope: --completion-caret, --link-preview-target"],
       ["position-anchor", "position-anchor: --link-preview-target"],
-      ["position-area", "position-area: block-end span-right"],
+      ["position-area", "position-area: block-end span-inline-end"],
       ["position-try-fallbacks", "position-try-fallbacks: flip-block"],
     ].map(([name, property]) => [name, CSS.supports(property!)])) as Record<string, boolean>;
     const anchorSupported = Object.values(anchorSupport).every(Boolean);
