@@ -799,7 +799,7 @@ fn canonical_alias(aliases: &HashMap<String, String>, id: &str) -> String {
 }
 
 fn identity_map_from_events(events: &[CatalogEvent]) -> HashMap<String, String> {
-    identity_candidates_from_events(events)
+    active_identity_candidates_from_events(events)
         .into_iter()
         .filter_map(|(fingerprint, ids)| {
             (ids.len() == 1).then(|| (fingerprint, ids.into_iter().next().unwrap()))
@@ -808,10 +808,66 @@ fn identity_map_from_events(events: &[CatalogEvent]) -> HashMap<String, String> 
 }
 
 fn ambiguous_identity_keys(events: &[CatalogEvent]) -> BTreeSet<String> {
-    identity_candidates_from_events(events)
+    active_identity_candidates_from_events(events)
         .into_iter()
         .filter_map(|(fingerprint, ids)| (ids.len() > 1).then_some(fingerprint))
         .collect()
+}
+
+fn active_identity_candidates_from_events(
+    events: &[CatalogEvent],
+) -> HashMap<String, BTreeSet<String>> {
+    let mut identities = identity_candidates_from_events(events);
+    let aliases = alias_map_from_events(events);
+    let transitions = identity_transitions_in_causal_order(events).0;
+    for orphan in events
+        .iter()
+        .filter(|event| event.kind == "identity.orphan")
+    {
+        let Some(fingerprint_value) = orphan.payload.get("fingerprint") else {
+            continue;
+        };
+        let fingerprint = fingerprint_value.to_string();
+        let id = canonical_alias(&aliases, &orphan.entity);
+        let reactivated = transitions.iter().any(|transition| {
+            if !identity_event_happens_after(transition, orphan) {
+                return false;
+            }
+            let Some(items) = transition
+                .payload
+                .get("transitions")
+                .and_then(Value::as_array)
+            else {
+                return false;
+            };
+            items.iter().any(|item| {
+                item.get("block_id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|transition_id| canonical_alias(&aliases, transition_id) == id)
+                    && item.get("to").is_some_and(|to| to == fingerprint_value)
+            })
+        });
+        if !reactivated && let Some(candidates) = identities.get_mut(&fingerprint) {
+            candidates.remove(&id);
+            if candidates.is_empty() {
+                identities.remove(&fingerprint);
+            }
+        }
+    }
+    identities
+}
+
+fn identity_event_happens_after(after: &CatalogEvent, before: &CatalogEvent) -> bool {
+    if after.device_id == before.device_id {
+        return after.sequence > before.sequence;
+    }
+    let (Some(after_clock), Some(before_clock)) = (
+        identity_transition_clock(after),
+        identity_transition_clock(before),
+    ) else {
+        return false;
+    };
+    clock_dominates(&after_clock, &before_clock) && !clock_dominates(&before_clock, &after_clock)
 }
 
 fn io_error(path: &Path, source: io::Error) -> Error {
@@ -1600,7 +1656,10 @@ fn read_catalog_from(root: &Path, use_fallbacks: bool) -> Result<(CatalogRead, b
         events.retain(|event| {
             !matches!(
                 event.kind.as_str(),
-                "checkpoint.identities" | "identity.mint" | "identity.transition"
+                "checkpoint.identities"
+                    | "identity.mint"
+                    | "identity.transition"
+                    | "identity.orphan"
             )
         });
         events.extend(identity_history);
@@ -1698,7 +1757,11 @@ fn parse_hashed_catalog_event(line: &[u8]) -> Option<CatalogEvent> {
 fn is_identity_replay_event(event: &CatalogEvent) -> bool {
     matches!(
         event.kind.as_str(),
-        "identity.mint" | "identity.transition" | "checkpoint.identities" | "alias.add"
+        "identity.mint"
+            | "identity.transition"
+            | "identity.orphan"
+            | "checkpoint.identities"
+            | "alias.add"
     ) || (event.kind == "device.register" && event.payload.get("identity_reconciliation").is_some())
 }
 
@@ -2862,7 +2925,7 @@ impl Catalog {
     /// aliases even when note bytes did not change.
     pub fn identity_state_hash(&self) -> Result<String> {
         let events = self.events.lock().unwrap().clone();
-        let identities = identity_candidates_from_events(&events)
+        let identities = active_identity_candidates_from_events(&events)
             .into_iter()
             .collect::<BTreeMap<_, _>>();
         let aliases = alias_map_from_events(&events)
@@ -2884,7 +2947,7 @@ impl Catalog {
         }
         let events = self.events.lock().unwrap().clone();
         let aliases = alias_map_from_events(&events);
-        let identities = self.identities.lock().unwrap();
+        let identities = identity_candidates_from_events(&events);
         let mut requested_by_root = HashMap::<String, Vec<String>>::new();
         for requested in relevant_ids {
             requested_by_root
@@ -2893,22 +2956,24 @@ impl Catalog {
                 .push(requested.clone());
         }
         let mut by_id = HashMap::<String, Vec<BlockFingerprint>>::new();
-        for (encoded, id) in identities.iter() {
-            let canonical = canonical_alias(&aliases, id);
-            let Some(requested) = requested_by_root.get(&canonical) else {
-                continue;
-            };
+        for (encoded, ids) in identities {
             let fingerprint: BlockFingerprint =
-                serde_json::from_str(encoded).map_err(|e| Error::Catalog(e.to_string()))?;
-            by_id
-                .entry(canonical.clone())
-                .or_default()
-                .push(fingerprint.clone());
-            for raw_id in requested {
+                serde_json::from_str(&encoded).map_err(|e| Error::Catalog(e.to_string()))?;
+            for id in ids {
+                let canonical = canonical_alias(&aliases, &id);
+                let Some(requested) = requested_by_root.get(&canonical) else {
+                    continue;
+                };
                 by_id
-                    .entry(raw_id.clone())
+                    .entry(canonical.clone())
                     .or_default()
                     .push(fingerprint.clone());
+                for raw_id in requested {
+                    by_id
+                        .entry(raw_id.clone())
+                        .or_default()
+                        .push(fingerprint.clone());
+                }
             }
         }
         for fingerprints in by_id.values_mut() {
@@ -3372,7 +3437,7 @@ impl Catalog {
             .unwrap()
             .checked_add(1)
             .ok_or_else(|| Error::Catalog("catalog Lamport clock exhausted".into()))?;
-        if kind == "identity.transition" {
+        if matches!(kind, "identity.transition" | "identity.orphan") {
             let mut vector_clock = self.vector_clock.lock().unwrap().clone();
             vector_clock.insert(state.device_id.clone(), sequence);
             payload["vector_clock"] =
@@ -3547,6 +3612,34 @@ impl Catalog {
         let ids = self.reserve_identities(fingerprints)?;
         self.flush_identity_mints_locked()?;
         Ok(ids)
+    }
+
+    /// Stops an externally disappeared block from being rediscovered by its old fingerprint.
+    pub fn orphan_identity(&self, id: &str, fingerprint: &BlockFingerprint) -> Result<()> {
+        let _operation = self.operation.lock()?;
+        self.refresh_locked()?;
+        let key = fingerprint.key()?;
+        let events = self.events.lock().unwrap().clone();
+        let aliases = alias_map_from_events(&events);
+        let id = canonical_alias(&aliases, id);
+        let active = active_identity_candidates_from_events(&events);
+        if !active
+            .get(&key)
+            .is_some_and(|candidates| candidates.contains(&id))
+        {
+            return Ok(());
+        }
+        let fingerprint: Value =
+            serde_json::from_str(&key).map_err(|error| Error::Catalog(error.to_string()))?;
+        self.append(
+            "identity.orphan",
+            &id,
+            serde_json::json!({"fingerprint":fingerprint}),
+        )?;
+        let events = self.events.lock().unwrap().clone();
+        *self.identities.lock().unwrap() = identity_map_from_events(&events);
+        *self.ambiguous_identities.lock().unwrap() = ambiguous_identity_keys(&events);
+        Ok(())
     }
 
     /// Reserves IDs during an index pass; `flush_identity_mints` persists all chunks in one
@@ -3771,8 +3864,29 @@ impl Catalog {
                 "the target fingerprint has more than one identity".into(),
             ));
         }
-        let mut identity = self.identities.lock().unwrap().get(&from_key).cloned();
-        let target_identity = self.identities.lock().unwrap().get(&to_key).cloned();
+        let events = self.events.lock().unwrap().clone();
+        let historical = identity_candidates_from_events(&events);
+        let active = active_identity_candidates_from_events(&events);
+        let active_source_ids = active.get(&from_key).cloned().unwrap_or_default();
+        let orphaned_source_ids = historical
+            .get(&from_key)
+            .into_iter()
+            .flatten()
+            .filter(|id| !active_source_ids.contains(*id))
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        if orphaned_source_ids.len() > 1 {
+            return Err(Error::Catalog(
+                "the source fingerprint has more than one orphaned identity".into(),
+            ));
+        }
+        let mut identity = orphaned_source_ids
+            .into_iter()
+            .next()
+            .or_else(|| active_source_ids.iter().next().cloned());
+        let target_identity = active
+            .get(&to_key)
+            .and_then(|ids| (ids.len() == 1).then(|| ids.iter().next().unwrap().clone()));
         if identity.is_none() {
             identity = Some(self.reserve_identities(std::slice::from_ref(from))?[0].clone());
             self.flush_identity_mints_locked()?;
@@ -3935,7 +4049,7 @@ impl Catalog {
         }
         let _operation = self.operation.lock()?;
         self.refresh_locked()?;
-        let entity = self.app_property_entity_locked(entity, true)?;
+        let entity = self.app_property_entity_locked(entity, false)?;
         let mut seen = BTreeSet::new();
         let mut properties = Vec::with_capacity(writes.len());
         for write in writes {
@@ -3958,6 +4072,7 @@ impl Catalog {
             }
             properties.push(property_set_entry(&write.key, &write.value, &expected));
         }
+        let entity = self.app_property_entity_locked(&entity, true)?;
         self.append(
             "property.set",
             &entity,
@@ -3978,7 +4093,7 @@ impl Catalog {
     ) -> Result<AppPropertyState> {
         let _operation = self.operation.lock()?;
         self.refresh_locked()?;
-        let entity = self.app_property_entity_locked(entity, true)?;
+        let entity = self.app_property_entity_locked(entity, false)?;
         let current = self.app_property(&entity, key);
         let mut expected = competing_heads.to_vec();
         let mut actual = current.heads.clone();
@@ -3989,6 +4104,7 @@ impl Catalog {
                 "app-property conflict changed before resolution".into(),
             ));
         }
+        let entity = self.app_property_entity_locked(&entity, true)?;
         let mut payload = serde_json::json!({
             "key": key,
             "heads": expected,
@@ -4009,7 +4125,7 @@ impl Catalog {
     ) -> Result<AppPropertyState> {
         let _operation = self.operation.lock()?;
         self.refresh_locked()?;
-        let entity = self.app_property_entity_locked(entity, true)?;
+        let entity = self.app_property_entity_locked(entity, false)?;
         let current = self.app_property(&entity, key);
         let mut expected = expected_heads.to_vec();
         let mut actual = current.heads.clone();
@@ -4018,6 +4134,7 @@ impl Catalog {
         if expected != actual || expected.is_empty() || current.conflicted {
             return Err(Error::Catalog("app-property revision conflict".into()));
         }
+        let entity = self.app_property_entity_locked(&entity, true)?;
         self.append(
             "property.set",
             &entity,
@@ -4046,7 +4163,7 @@ impl Catalog {
         }
         let _operation = self.operation.lock()?;
         self.refresh_locked()?;
-        let entity = self.app_property_entity_locked(entity, true)?;
+        let entity = self.app_property_entity_locked(entity, false)?;
         let mut seen = BTreeSet::new();
         let mut properties = Vec::new();
         let mut removals = Vec::new();
@@ -4080,6 +4197,7 @@ impl Catalog {
         }
         properties.extend(removals);
         if !properties.is_empty() {
+            let entity = self.app_property_entity_locked(&entity, true)?;
             self.append(
                 "property.set",
                 &entity,
@@ -5027,6 +5145,24 @@ mod tests {
                 .set_app_property(&unresolved, "status", Value::from("ready"), &[])
                 .is_err()
         );
+        assert!(
+            catalog
+                .set_app_property(
+                    &provisional,
+                    "status",
+                    Value::from("stale"),
+                    &["device-a:1".into()],
+                )
+                .is_err()
+        );
+        assert!(catalog.set_app_properties(&provisional, &[]).is_err());
+        assert_eq!(catalog.identity_for(&old_fingerprint).unwrap(), None);
+        assert!(
+            !catalog
+                .events()
+                .iter()
+                .any(|event| event.kind == "identity.mint")
+        );
 
         catalog
             .set_app_property(&provisional, "status", Value::from("ready"), &[])
@@ -5070,12 +5206,11 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "Question: which durable catalog representation retires an externally deleted fingerprint while preserving explicit relink?"]
     fn deleted_block_reinserted_at_same_fingerprint_needs_new_identity() {
         let vault = tempfile::tempdir().unwrap();
         let local = tempfile::tempdir().unwrap();
         let state_path = local.path().join("device.json");
-        let catalog = Catalog::open(vault.path(), &state_path).unwrap();
+        let mut catalog = Catalog::open(vault.path(), &state_path).unwrap();
         let source = "# Group A\n\nAlpha.\n";
         fs::write(vault.path().join("item.md"), source).unwrap();
         let analysis = crate::markdown::analyze(source);
@@ -5089,6 +5224,7 @@ mod tests {
             .set_app_property(&provisional, "status", Value::from("ready"), &[])
             .unwrap();
         let old_id = catalog.identity_for(&fingerprint).unwrap().unwrap();
+        catalog.checkpoint_limits = (1, u64::MAX);
 
         let deleted_source = "# Group A\n\n";
         fs::write(vault.path().join("item.md"), deleted_source).unwrap();
@@ -5100,6 +5236,8 @@ mod tests {
                 &deleted_analysis,
             ))])
             .unwrap();
+        catalog.orphan_identity(&old_id, &fingerprint).unwrap();
+        assert_eq!(catalog.identity_for(&fingerprint).unwrap(), None);
         drop(catalog);
 
         let catalog = Catalog::open(vault.path(), &state_path).unwrap();
@@ -5110,12 +5248,70 @@ mod tests {
             .as_ref()
             .unwrap()[0]
             .clone();
+        assert!(later_id.starts_with(PROVISIONAL_PREFIX));
         assert_ne!(later_id, old_id);
         assert_eq!(
             catalog.app_property(&old_id, "status").value,
             Some(Value::from("ready"))
         );
         assert_eq!(catalog.app_property(&later_id, "status").value, None);
+        assert_eq!(
+            catalog
+                .confirm_identity_relink(&fingerprint, &fingerprint)
+                .unwrap(),
+            old_id
+        );
+        assert_eq!(catalog.identity_for(&fingerprint).unwrap(), Some(old_id));
+    }
+
+    #[test]
+    fn racing_block_app_property_writes_mint_once_and_conflict_on_the_second_write() {
+        let vault = tempfile::tempdir().unwrap();
+        let local = tempfile::tempdir().unwrap();
+        let catalog = std::sync::Arc::new(
+            Catalog::open(vault.path(), &local.path().join("device.json")).unwrap(),
+        );
+        let fingerprint = BlockFingerprint::new("item.md", &[], "paragraph", "Alpha", 0);
+        let provisional = catalog
+            .identities_or_provisional(std::slice::from_ref(&fingerprint))
+            .unwrap()[0]
+            .clone();
+        let start = std::sync::Arc::new(std::sync::Barrier::new(3));
+        let writes = [Value::from("ready"), Value::from("open")].map(|value| {
+            let catalog = catalog.clone();
+            let start = start.clone();
+            let provisional = provisional.clone();
+            std::thread::spawn(move || {
+                start.wait();
+                catalog.set_app_property(&provisional, "status", value, &[])
+            })
+        });
+        start.wait();
+        let results = writes.map(|write| write.join().unwrap());
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+        assert_eq!(results.iter().filter(|result| result.is_err()).count(), 1);
+        assert_eq!(
+            catalog
+                .events()
+                .iter()
+                .filter(|event| event.kind == "identity.mint")
+                .count(),
+            1
+        );
+        assert_eq!(
+            catalog
+                .events()
+                .iter()
+                .filter(|event| event.kind == "property.set")
+                .count(),
+            1
+        );
+        let id = catalog.identity_for(&fingerprint).unwrap().unwrap();
+        assert!(!id.starts_with(PROVISIONAL_PREFIX));
+        assert!(matches!(
+            catalog.app_property(&id, "status").value,
+            Some(Value::String(value)) if value == "ready" || value == "open"
+        ));
     }
 
     #[test]

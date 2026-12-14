@@ -4383,6 +4383,11 @@ impl Index {
             } else {
                 current_identity_evidence(vault, &tx, &orphaned)?
             };
+            if let Some(catalog) = catalog {
+                for previous in &orphaned {
+                    catalog.orphan_identity(&previous.block_id, &previous.fingerprint)?;
+                }
+            }
             for previous in orphaned {
                 let (candidates, _matched_by, source_evidence) =
                     identity_candidates(&evidence, &previous);
@@ -9362,6 +9367,24 @@ mod tests {
             .block
             .block_id
             .clone();
+        catalog
+            .set_app_property(&block_id, "status", Value::from("ready"), &[])
+            .unwrap();
+        index
+            .sync_with_catalog(&Vault::open(vault_dir.path()).unwrap(), &catalog)
+            .unwrap();
+        let block_id = index
+            .reader()
+            .unwrap()
+            .blocks("A.md")
+            .unwrap()
+            .blocks
+            .into_iter()
+            .find(|block| block.heading_path.as_deref() == Some("Heading"))
+            .unwrap()
+            .block
+            .block_id;
+        assert!(!block_id.starts_with(crate::catalog::PROVISIONAL_PREFIX));
         let cached_value: f64 = index
             .conn
             .query_row(
@@ -9398,6 +9421,16 @@ mod tests {
             .unwrap();
         assert_eq!(retained_value, 1.0, "eviction keeps the merged cache row");
         assert_eq!(index.reader().unwrap().note_count().unwrap(), 1);
+        assert_eq!(
+            catalog.app_property(&block_id, "status").value,
+            Some(Value::from("ready"))
+        );
+        assert!(
+            catalog
+                .events()
+                .iter()
+                .all(|event| event.kind != "identity.orphan")
+        );
         assert_eq!(
             index
                 .reader()
@@ -14341,6 +14374,112 @@ mod tests {
             view_has_root_child(&index),
             "the view did not see resumed inheritance"
         );
+    }
+
+    #[test]
+    fn block_app_value_stays_orphaned_when_identical_text_is_pasted_later() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        let local = tempfile::tempdir().unwrap();
+        let source = "\u{feff}# Group A\r\n\r\nAlpha.\r\n";
+        fs::write(vault_dir.path().join("item.md"), source).unwrap();
+        let source_bytes = fs::read(vault_dir.path().join("item.md")).unwrap();
+        let catalog_path = local.path().join("device.json");
+        let catalog = Catalog::open(vault_dir.path(), &catalog_path).unwrap();
+        let (_index_dir, mut index) = index_for(&vault_dir);
+        let vault = Vault::open(vault_dir.path()).unwrap();
+        index.sync_with_catalog(&vault, &catalog).unwrap();
+
+        let fingerprint = crate::metadata::block_fingerprints(
+            "item.md",
+            source,
+            &crate::markdown::analyze(source),
+        )
+        .into_iter()
+        .find(|fingerprint| fingerprint.kind == "paragraph")
+        .unwrap();
+        let provisional = index
+            .reader()
+            .unwrap()
+            .blocks("item.md")
+            .unwrap()
+            .blocks
+            .into_iter()
+            .find(|block| block.kind == "paragraph")
+            .unwrap()
+            .block
+            .block_id;
+        assert!(provisional.starts_with(crate::catalog::PROVISIONAL_PREFIX));
+        catalog
+            .set_app_property(&provisional, "status", Value::from("ready"), &[])
+            .unwrap();
+        assert_eq!(
+            fs::read(vault_dir.path().join("item.md")).unwrap(),
+            source_bytes
+        );
+        let old_id = catalog.identity_for(&fingerprint).unwrap().unwrap();
+        index
+            .sync_with_catalog(&Vault::open(vault_dir.path()).unwrap(), &catalog)
+            .unwrap();
+
+        let deleted = "\u{feff}# Group A\r\n\r\n";
+        fs::write(vault_dir.path().join("item.md"), deleted).unwrap();
+        let report = index
+            .sync_with_catalog(&Vault::open(vault_dir.path()).unwrap(), &catalog)
+            .unwrap();
+        assert!(
+            report
+                .identity_reviews
+                .iter()
+                .any(|review| review.block_id == old_id)
+        );
+        assert_eq!(catalog.identity_for(&fingerprint).unwrap(), None);
+        drop(catalog);
+
+        let catalog = Catalog::open(vault_dir.path(), &catalog_path).unwrap();
+        fs::write(vault_dir.path().join("item.md"), source).unwrap();
+        index
+            .sync_with_catalog(&Vault::open(vault_dir.path()).unwrap(), &catalog)
+            .unwrap();
+        let pasted_id = index
+            .reader()
+            .unwrap()
+            .blocks("item.md")
+            .unwrap()
+            .blocks
+            .into_iter()
+            .find(|block| block.kind == "paragraph")
+            .unwrap()
+            .block
+            .block_id;
+        assert!(pasted_id.starts_with(crate::catalog::PROVISIONAL_PREFIX));
+        assert_ne!(pasted_id, old_id);
+        assert_eq!(
+            catalog.app_property(&old_id, "status").value,
+            Some(Value::from("ready"))
+        );
+        assert_eq!(catalog.app_property(&pasted_id, "status").value, None);
+
+        assert_eq!(
+            catalog
+                .confirm_identity_relink(&fingerprint, &fingerprint)
+                .unwrap(),
+            old_id
+        );
+        index
+            .sync_with_catalog(&Vault::open(vault_dir.path()).unwrap(), &catalog)
+            .unwrap();
+        let confirmed_id = index
+            .reader()
+            .unwrap()
+            .blocks("item.md")
+            .unwrap()
+            .blocks
+            .into_iter()
+            .find(|block| block.kind == "paragraph")
+            .unwrap()
+            .block
+            .block_id;
+        assert_eq!(confirmed_id, old_id);
     }
 
     #[test]
