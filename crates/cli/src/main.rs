@@ -8,6 +8,7 @@ use clap::{Parser, Subcommand};
 use notes_core::catalog::Catalog;
 use notes_core::index::{Index, IndexReader};
 use notes_core::metadata::{DiagnosticSeverity, PropertyPatch, PropertyTarget, WorkspaceProblem};
+use notes_core::migrate;
 use notes_core::query::{QueryPage, QueryRequest};
 use notes_core::session::PropertyPatchOutcome;
 use notes_core::storage::{FilesystemKind, SyncSettings};
@@ -92,6 +93,17 @@ enum Command {
         /// Prior value confirmed for replacing a cardinality-one predicate.
         #[arg(long, conflicts_with_all = ["remove", "toggle_task"])]
         replace: Option<String>,
+    },
+    /// Plan or apply a declared, revision-checked vault migration.
+    Migrate {
+        vault: PathBuf,
+        migration_id: String,
+        /// Per-user data folder shared with the desktop app; it must be outside the vault.
+        #[arg(long, value_name = "DIR")]
+        data_dir: PathBuf,
+        /// Apply the planned migration. Without this flag the command is a dry run.
+        #[arg(long)]
+        apply: bool,
     },
     /// Render one note to sanitised HTML.
     Render {
@@ -499,6 +511,89 @@ fn patch_note(options: PatchOptions, json: bool) -> Result<(), CliError> {
                 "confirmation required; repeat with --replace set to the current value from the note"
                     .into(),
             );
+        }
+    }
+    Ok(())
+}
+
+fn migrate_vault(
+    vault_path: &Path,
+    migration_id: &str,
+    data_dir: &Path,
+    apply: bool,
+    json: bool,
+) -> Result<(), CliError> {
+    let vault = Vault::open(vault_path).map_err(|error| error.to_string())?;
+    let report = if apply {
+        migrate::apply(&vault, migration_id, data_dir)
+    } else {
+        migrate::plan(&vault, migration_id, data_dir)
+    }
+    .map_err(|error| error.to_string())?;
+    if json {
+        let output = serde_json::to_value(&report).map_err(|error| error.to_string())?;
+        if report.status == "partial" {
+            return Err(CliError::WithOutput {
+                message: "migration was only partially applied".into(),
+                output,
+                exit_code: 2,
+            });
+        }
+        emit_json(output)?;
+    } else {
+        println!("migration\t{}\t{}", report.id, report.status);
+        for file in &report.files {
+            println!(
+                "file\t{}\t{}\t{}",
+                quote(&file.path)?,
+                file.before_hash,
+                file.after_hash
+            );
+            for patch in &file.patches {
+                println!(
+                    "patch\t{}\t{}\t{}\t{}",
+                    quote(&file.path)?,
+                    patch.start,
+                    patch.end,
+                    quote(&patch.replacement)?
+                );
+            }
+        }
+        for change in &report.catalog_changes {
+            let target = match &change.target {
+                PropertyTarget::File => "file".to_string(),
+                PropertyTarget::Block(id) => format!("block:{id}"),
+            };
+            let value = change
+                .value
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()
+                .map_err(|error| error.to_string())?
+                .unwrap_or_default();
+            println!(
+                "catalog_change\t{}\t{}\t{}\t{}\t{}",
+                quote(&change.path)?,
+                quote(&target)?,
+                quote(&change.key)?,
+                quote(&change.operation)?,
+                quote(&value)?
+            );
+        }
+        for path in &report.applied {
+            println!("applied\t{}", quote(path)?);
+        }
+        for skipped in &report.skipped {
+            println!(
+                "skipped\t{}\t{}",
+                quote(&skipped.path)?,
+                quote(&skipped.reason)?
+            );
+        }
+        if report.status == "partial" {
+            return Err(CliError::Conflict(
+                "migration was only partially applied".into(),
+            ));
         }
     }
     Ok(())
@@ -1247,6 +1342,12 @@ fn run(cli: Cli) -> Result<(), CliError> {
             },
             json,
         )?,
+        Command::Migrate {
+            vault,
+            migration_id,
+            data_dir,
+            apply,
+        } => migrate_vault(&vault, &migration_id, &data_dir, apply, json)?,
         Command::Render { vault, note } => {
             let v = open(&vault)?;
             let r = v.render_note(&note).map_err(|e| e.to_string())?;

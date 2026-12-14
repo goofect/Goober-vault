@@ -4094,11 +4094,36 @@ impl Index {
             .filter_map(|(entry, row)| row.as_ref().map(|_| entry.path.clone()))
             .collect::<HashSet<_>>();
         identity_paths.extend(gone.iter().map(|(path, _)| path.clone()));
-        let previous_identities = if let Some(catalog) = catalog {
+        let mut previous_identities = if let Some(catalog) = catalog {
             previous_block_identities(&self.conn, &identity_paths, clear, catalog)?
         } else {
             Vec::new()
         };
+        if matches!(scope, SyncScope::Full)
+            && let Some(catalog) = catalog
+        {
+            // A disappeared block no longer has an index row after its first review pass.
+            // On open and full reconciliation, recover its last catalog fingerprint so
+            // the review can be derived again from the current files.
+            let already_seen = previous_identities
+                .iter()
+                .map(|identity| identity.block_id.clone())
+                .collect::<HashSet<_>>();
+            let fingerprints = catalog.identity_fingerprints_by_id(&catalog.identity_ids())?;
+            for (block_id, fingerprints) in fingerprints {
+                if already_seen.contains(&block_id) {
+                    continue;
+                }
+                if let Some(fingerprint) = fingerprints.into_iter().next() {
+                    previous_identities.push(PreviousBlockIdentity {
+                        block_id,
+                        path: fingerprint.path.clone(),
+                        anchor: None,
+                        fingerprint,
+                    });
+                }
+            }
+        }
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM task_statuses", [])?;
         {
@@ -8195,6 +8220,26 @@ where
             }
         }
         Ok(backlinks)
+    }
+
+    pub(crate) fn indexed_note_revision(
+        &self,
+        path: &str,
+    ) -> Result<Option<crate::note::Revision>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT size, modified, hash FROM files WHERE path = ?1",
+                [path],
+                |row| {
+                    Ok(crate::note::Revision {
+                        size: row.get::<_, i64>(0)? as u64,
+                        mtime_ms: row.get::<_, Option<i64>>(1)?.map(|value| value as u64),
+                        hash: row.get(2)?,
+                    })
+                },
+            )
+            .optional()?)
     }
 
     /// Every indexed link: (source note, target as written, kind, line), by note and line.
