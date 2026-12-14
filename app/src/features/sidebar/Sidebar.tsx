@@ -40,11 +40,11 @@ function TagList() {
     () => host.tagList().catch(() => [] as TagCount[]),
   );
   return (
-    <div class="tag-list" role="list" aria-label="Tags">
+    <div class="tag-list" role="group" aria-label="Tags">
       <Show when={(tags() ?? []).length > 0} fallback={<p class="empty">No tags in this folder.</p>}>
         <For each={tags()}>
           {(t) => (
-            <button class="tag-row" role="listitem" style={{ "--depth": String(t.name.split("/").length - 1) }} onClick={() => void runSearch(`#${t.name}`)}>
+            <button class="tag-row" style={{ "--depth": String(t.name.split("/").length - 1) }} onClick={() => void runSearch(`#${t.name}`)}>
               <TagIcon aria-hidden="true" />
               <span class="tag-name">{t.name.split("/").pop()}</span>
               <span class="tag-count">{t.notes}</span>
@@ -54,6 +54,16 @@ function TagList() {
       </Show>
     </div>
   );
+}
+
+/** Arrow keys move between the two views, as in any tab list; only the chosen tab is a Tab stop. */
+function onTabsKeyDown(event: KeyboardEvent & { currentTarget: HTMLElement }) {
+  const next = event.key === "ArrowRight" || event.key === "ArrowLeft" ? (state.sidebarView === "files" ? "tags" : "files")
+    : event.key === "Home" ? "files" : event.key === "End" ? "tags" : null;
+  if (!next) return;
+  event.preventDefault();
+  setState("sidebarView", next);
+  event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')[next === "files" ? 0 : 1]?.focus();
 }
 
 /** The folder's name (click to open another), the search field, and files or tags. */
@@ -72,12 +82,12 @@ export function Sidebar() {
           when={state.query.trim()}
           fallback={
             <>
-              <div class="sidebar-views" role="tablist" aria-label="List">
-                <button role="tab" class="sidebar-view" aria-selected={state.sidebarView === "files"} onClick={() => setState("sidebarView", "files")}>
+              <div class="sidebar-views" role="tablist" aria-label="List" onKeyDown={onTabsKeyDown}>
+                <button role="tab" class="sidebar-view" tabIndex={state.sidebarView === "files" ? 0 : -1} aria-selected={state.sidebarView === "files"} onClick={() => setState("sidebarView", "files")}>
                   <FilesIcon aria-hidden="true" />
                   Notes
                 </button>
-                <button role="tab" class="sidebar-view" aria-selected={state.sidebarView === "tags"} onClick={() => setState("sidebarView", "tags")}>
+                <button role="tab" class="sidebar-view" tabIndex={state.sidebarView === "tags" ? 0 : -1} aria-selected={state.sidebarView === "tags"} onClick={() => setState("sidebarView", "tags")}>
                   <TagIcon aria-hidden="true" />
                   Tags
                 </button>

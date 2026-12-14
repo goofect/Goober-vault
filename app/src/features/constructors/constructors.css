@@ -5,7 +5,7 @@
   width: 100%;
   min-height: var(--field-height);
   padding: 0 calc(2 * var(--space));
-  border: var(--border-width) solid var(--border-subtle);
+  border: var(--border-width) solid var(--border-control);
   border-radius: var(--radius-small);
   background: var(--surface-base);
   color: var(--text-primary);
