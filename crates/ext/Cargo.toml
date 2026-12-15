@@ -15,5 +15,5 @@ wasmtime = { version = "=51.0.1", default-features = false, features = ["anyhow"
 rustix = { version = "=1.1.6", features = ["fs"] }
 
 [dev-dependencies]
-tempfile = "3.27.0"
-wat = "1"
+tempfile.workspace = true
+wat.workspace = true

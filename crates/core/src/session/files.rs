@@ -1,0 +1,158 @@
+//! Creating, renaming, trashing and reconciling files.
+
+use super::*;
+
+impl VaultSession {
+    /// Creates a note (adding `.md` if the path has none). Never replaces a file.
+    pub fn create_note(&self, path: &str, text: &str) -> Result<String> {
+        self.writable()?;
+        let _save = self.shared.save_lock.lock().unwrap();
+        let created = ops::create_note(&self.shared.root, path, text)?;
+        crate::write_token::issue_bytes(&self.shared.root.join(&created), text.as_bytes());
+        self.enqueue(Job::Saved);
+        Ok(created)
+    }
+
+    pub fn create_folder(&self, path: &str) -> Result<()> {
+        self.writable()?;
+        let _save = self.shared.save_lock.lock().unwrap();
+        ops::create_folder(&self.shared.root, path)?;
+        self.enqueue(Job::Saved);
+        Ok(())
+    }
+
+    /// Renames or moves a note, attachment or folder, rewriting links to it. Notes edited
+    /// meanwhile are left alone and listed as skipped.
+    pub fn rename(&self, from: &str, to: &str) -> Result<RenameReport> {
+        self.writable()?;
+        let _save = self.shared.save_lock.lock().unwrap();
+        let vault = self.vault();
+        let mut snapshots = note_identity_snapshots(&vault, Some(from));
+        let report = {
+            let reader = self.shared.reader.lock().unwrap();
+            ops::rename(&vault, &reader, &self.shared.journal_dir, from, to)?
+        };
+        for (path, before) in ops::pending_rewrites(&self.shared.journal_dir) {
+            let snapshot = crate::metadata::snapshot_block_identities(&path, &before);
+            snapshots.entry(path).or_insert(snapshot);
+        }
+        let identity_result = preserve_moved_note_ids(
+            &self.shared.root,
+            &self.shared.catalog,
+            snapshots,
+            &report.moved,
+            &report.rewritten,
+        );
+        ops::finish(&self.shared.journal_dir);
+        self.after_move(&report);
+        identity_result?;
+        Ok(report)
+    }
+
+    /// Undoes the last rename this vault had, if nothing has taken its old place.
+    pub fn undo_rename(&self) -> Result<RenameReport> {
+        self.writable()?;
+        let _save = self.shared.save_lock.lock().unwrap();
+        let vault = self.vault();
+        let snapshots = note_identity_snapshots(&vault, None);
+        let report = ops::undo_last_rename(&self.shared.root, &self.shared.journal_dir)?;
+        let identity_result = preserve_moved_note_ids(
+            &self.shared.root,
+            &self.shared.catalog,
+            snapshots,
+            &report.moved,
+            &report.rewritten,
+        );
+        self.after_move(&report);
+        identity_result?;
+        Ok(report)
+    }
+
+    /// Moves a note, attachment or folder to the vault's `.trash` folder. Catalog
+    /// identities move with it, so a new file at the old path starts without its values.
+    pub fn trash(&self, path: &str) -> Result<String> {
+        self.writable()?;
+        let _save = self.shared.save_lock.lock().unwrap();
+        let vault = self.vault();
+        let snapshots = note_identity_snapshots(&vault, Some(path));
+        self.shared.catalog.refresh()?;
+        let claimed = self
+            .shared
+            .catalog
+            .note_identity_records()
+            .into_iter()
+            .filter(|identity| !identity.orphaned)
+            .collect::<Vec<_>>();
+        let to = ops::trash(&vault, path, |name| {
+            let below = format!("{name}/");
+            claimed
+                .iter()
+                .any(|identity| identity.path == name || identity.path.starts_with(&below))
+        })?;
+        let below = format!("{path}/");
+        let moved = vault
+            .notes()
+            .filter_map(|note| {
+                if note.path == path {
+                    return Some((note.path.clone(), to.clone()));
+                }
+                let rest = note.path.strip_prefix(&below)?;
+                Some((note.path.clone(), format!("{to}/{rest}")))
+            })
+            .collect::<Vec<_>>();
+        let identity_result = preserve_moved_note_ids(
+            &self.shared.root,
+            &self.shared.catalog,
+            snapshots,
+            &moved,
+            &[],
+        );
+        crate::write_token::issue_absent(&self.shared.root.join(path));
+        if let Ok(bytes) = std::fs::read(self.shared.root.join(&to)) {
+            crate::write_token::issue_bytes(&self.shared.root.join(&to), &bytes);
+        }
+        self.enqueue(Job::Saved);
+        identity_result?;
+        Ok(to)
+    }
+
+    pub(super) fn after_move(&self, report: &RenameReport) {
+        for (from, to) in &report.moved {
+            crate::write_token::issue_absent(&self.shared.root.join(from));
+            if let Ok(bytes) = std::fs::read(self.shared.root.join(to)) {
+                crate::write_token::issue_bytes(&self.shared.root.join(to), &bytes);
+            }
+        }
+        for path in &report.rewritten {
+            if let Ok(bytes) = std::fs::read(self.shared.root.join(path)) {
+                crate::write_token::issue_bytes(&self.shared.root.join(path), &bytes);
+            }
+        }
+        self.shared
+            .touched
+            .lock()
+            .unwrap()
+            .extend(report.rewritten.iter().cloned());
+        self.shared
+            .pending_renames
+            .lock()
+            .unwrap()
+            .extend(report.moved.iter().cloned());
+        self.enqueue(Job::Saved);
+    }
+
+    /// Asks the writer for a full reconciliation pass. In a read-only vault this is the
+    /// Refresh action: a full in-memory rescan (D69).
+    pub fn reconcile(&self) {
+        self.enqueue(Job::Reconcile);
+    }
+
+    /// Asks the writer to clear the index and build it again from the files.
+    pub fn rebuild_index(&self) {
+        self.enqueue(Job::Rebuild);
+    }
+
+    pub fn note_kind(&self, path: &str) -> Option<EntryKind> {
+        self.vault().lookup(path).ok().map(|e| e.kind)
+    }
+}

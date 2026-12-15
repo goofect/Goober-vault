@@ -1,0 +1,211 @@
+//! Search, link resolution, backlinks, tags, anchors and embeds.
+
+use super::*;
+
+impl VaultSession {
+    pub fn search(&self, query: &str, limit: usize) -> Result<Vec<Hit>> {
+        let _published = self.shared.published.read().unwrap();
+        let vault = self.vault();
+        let reader = self.shared.reader.lock().unwrap();
+        search(&vault, &reader, query, limit)
+    }
+
+    /// Resolves a note or attachment target. Note fragments are looked up in the index;
+    /// attachments resolve to their vault-relative path without a fragment line.
+    pub fn resolve_link(&self, target: &str) -> Result<Option<LinkTarget>> {
+        let _published = self.shared.published.read().unwrap();
+        let vault = self.vault();
+        let Some(entry) = vault.resolve_link(target) else {
+            return Ok(None);
+        };
+        let (line, fragment_missing) = if entry.kind == EntryKind::Attachment {
+            (None, false)
+        } else {
+            let fragment = target
+                .split('|')
+                .next()
+                .unwrap_or("")
+                .split_once('#')
+                .map(|(_, f)| f.trim());
+            match fragment.filter(|f| !f.is_empty()) {
+                None => (None, false),
+                Some(f) => {
+                    let line = self
+                        .shared
+                        .reader
+                        .lock()
+                        .unwrap()
+                        .fragment_line(&entry.path, f)?;
+                    (line, line.is_none())
+                }
+            }
+        };
+        Ok(Some(LinkTarget {
+            path: entry.path.clone(),
+            line,
+            fragment_missing,
+        }))
+    }
+
+    /// Lists indexed links that currently resolve to the note at `path`.
+    pub fn backlinks(&self, path: &str) -> Result<Vec<Backlink>> {
+        let _published = self.shared.published.read().unwrap();
+        let vault = self.vault();
+        self.shared.reader.lock().unwrap().backlinks(&vault, path)
+    }
+
+    pub fn tags(&self) -> Result<Vec<TagCount>> {
+        self.shared.reader.lock().unwrap().tags()
+    }
+
+    pub fn notes_with_tag(&self, tag: &str) -> Result<Vec<String>> {
+        self.shared.reader.lock().unwrap().notes_with_tag(tag)
+    }
+
+    pub fn suggest_links(&self, query: &str, limit: usize) -> Result<Vec<LinkSuggestion>> {
+        self.shared
+            .reader
+            .lock()
+            .unwrap()
+            .suggest_links(query, limit)
+    }
+
+    pub fn suggest_links_for_note(
+        &self,
+        current_note: &str,
+        field: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<LinkSuggestion>> {
+        self.shared
+            .reader
+            .lock()
+            .unwrap()
+            .suggest_links_for_note(current_note, field, query, limit)
+    }
+
+    pub fn suggest_links_for_property(
+        &self,
+        current_note: &str,
+        field: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<LinkSuggestion>> {
+        let _published = self.shared.published.read().unwrap();
+        let predicates = crate::predicates::PredicateRegistry::load(&self.shared.root)
+            .map_err(|error| crate::Error::Catalog(error.to_string()))?;
+        let range = predicates
+            .definitions
+            .get(field)
+            .map(|predicate| predicate.range.clone())
+            .unwrap_or_default();
+        let reader = self.shared.reader.lock().unwrap();
+        reader.suggest_links_in_range(current_note, field, query, limit, &range)
+    }
+
+    pub fn anchors(&self, path: &str) -> Result<NoteAnchors> {
+        self.shared.reader.lock().unwrap().anchors(path)
+    }
+
+    pub fn blocks(&self, path: &str) -> Result<crate::index::NoteBlocks> {
+        self.shared.reader.lock().unwrap().blocks(path)
+    }
+
+    /// Resolve a fragment to the identity and portable location hint the editor needs
+    /// to bind an embed to the current LiveDoc. Block identities follow catalog aliases;
+    /// source offsets are deliberately not returned from the saved index.
+    pub fn embed_slice(
+        &self,
+        path: &str,
+        fragment: &str,
+    ) -> Result<Option<crate::index::EmbedSlice>> {
+        let _published = self.shared.published.read().unwrap();
+        let blocks = self.shared.reader.lock().unwrap().blocks(path)?.blocks;
+        if let Some(id) = fragment.strip_prefix('^') {
+            let anchored = blocks
+                .iter()
+                .filter(|block| {
+                    block
+                        .authored_anchor
+                        .as_deref()
+                        .is_some_and(|a| a.eq_ignore_ascii_case(id))
+                })
+                .collect::<Vec<_>>();
+            if let Some(block) = anchored.first() {
+                return Ok(Some(crate::index::EmbedSlice {
+                    block_id: Some(block.block.block_id.clone()),
+                    ordinal: None,
+                    anchor: block.authored_anchor.clone(),
+                    heading_path: None,
+                    line: Some(block.line),
+                    ambiguous: false,
+                }));
+            }
+
+            self.shared.catalog.refresh()?;
+            let canonical = self.shared.catalog.resolve_identity(id)?;
+            let matches = blocks
+                .iter()
+                .filter(|block| {
+                    self.shared
+                        .catalog
+                        .resolve_identity(&block.block.block_id)
+                        .ok()
+                        .as_deref()
+                        == Some(canonical.as_str())
+                })
+                .collect::<Vec<_>>();
+            let [block] = matches.as_slice() else {
+                return Ok((!matches.is_empty()).then_some(crate::index::EmbedSlice {
+                    block_id: None,
+                    ordinal: None,
+                    anchor: None,
+                    heading_path: None,
+                    line: None,
+                    ambiguous: true,
+                }));
+            };
+            let ordinal = if block.authored_anchor.is_none() {
+                self.shared
+                    .reader
+                    .lock()
+                    .unwrap()
+                    .block_location(&block.block.block_id)?
+                    .map(|location| location.ordinal)
+            } else {
+                None
+            };
+            return Ok(Some(crate::index::EmbedSlice {
+                block_id: Some(block.block.block_id.clone()),
+                ordinal,
+                anchor: block.authored_anchor.clone(),
+                heading_path: None,
+                line: Some(block.line),
+                ambiguous: false,
+            }));
+        }
+
+        let heading = fragment.trim();
+        let matched = blocks.iter().find(|block| {
+            block.kind == "heading"
+                && block.heading_path.as_deref().is_some_and(|path| {
+                    path.eq_ignore_ascii_case(heading)
+                        || path
+                            .rsplit('#')
+                            .next()
+                            .is_some_and(|last| last.eq_ignore_ascii_case(heading))
+                })
+        });
+        let Some(block) = matched else {
+            return Ok(None);
+        };
+        Ok(Some(crate::index::EmbedSlice {
+            block_id: Some(block.block.block_id.clone()),
+            ordinal: None,
+            anchor: None,
+            heading_path: block.heading_path.clone(),
+            line: Some(block.line),
+            ambiguous: false,
+        }))
+    }
+}

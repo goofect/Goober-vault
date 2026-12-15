@@ -83,15 +83,6 @@ pub enum Error {
     Live(String),
 }
 
-impl From<crate::live::LiveError> for Error {
-    fn from(error: crate::live::LiveError) -> Self {
-        match error {
-            crate::live::LiveError::StaleRevision { .. } => Error::LiveStale(error.to_string()),
-            crate::live::LiveError::Offsets(_) => Error::Live(error.to_string()),
-        }
-    }
-}
-
 impl Error {
     /// A short, stable code for the Host API, so the UI can tell errors apart without parsing text.
     pub fn code(&self) -> &'static str {

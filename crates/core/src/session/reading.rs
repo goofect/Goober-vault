@@ -1,0 +1,137 @@
+//! Rendering notes, reading their source, and identity lookups.
+
+use super::*;
+
+impl VaultSession {
+    pub fn render_note(&self, path: &str) -> Result<RenderedNote> {
+        self.vault().render_note(path)
+    }
+
+    /// Loads one note's editable source on demand, with the revision it was read from.
+    pub fn read_note_source(&self, path: &str) -> Result<NoteSource> {
+        let mut source = self.vault().read_note_source(path)?;
+        source.note_entity_id = self.note_identity_id(path)?;
+        source.vault_read_only = self.shared.read_only;
+        Ok(source)
+    }
+
+    /// Reads a direct Markdown property from the current note revision. The CLI uses the
+    /// returned revision to bind a `--replace` confirmation to the bytes it inspected.
+    pub(super) fn direct_property_value(
+        &self,
+        path: &str,
+        target: &crate::metadata::PropertyTarget,
+        key: &str,
+    ) -> Result<(Revision, Option<Value>, Option<String>)> {
+        let file = self.vault().read_note(path)?;
+        let revision = file.revision.clone();
+        let source = file
+            .text()
+            .ok_or_else(|| Error::InvalidEncoding(path.to_string()))?;
+        self.shared.catalog.refresh()?;
+        let analysis = analyze(source);
+        let fingerprints = block_fingerprints(path, source, &analysis);
+        let block_ids = self
+            .shared
+            .catalog
+            .identities_or_provisional(&fingerprints)?;
+        let metadata = crate::metadata::extract_properties(source, &analysis, &block_ids);
+        let body_tags = analysis
+            .tags
+            .iter()
+            .map(|tag| tag.name.clone())
+            .collect::<Vec<_>>();
+        let schemas = crate::metadata::SchemaRegistry::load(&self.shared.root)?;
+        let resolved = schemas.resolve_with_tags(path, &metadata.properties, &body_tags);
+        let storage = resolved.fields.iter().find_map(|(field_key, field)| {
+            field_key
+                .eq_ignore_ascii_case(key)
+                .then_some(field.storage.clone())
+        });
+        let target_block = match target {
+            crate::metadata::PropertyTarget::File => None,
+            crate::metadata::PropertyTarget::Block(block_id) => {
+                Some(self.shared.catalog.resolve_identity(block_id)?)
+            }
+        };
+        let mut matches = metadata.properties.into_iter().filter(|property| {
+            property.key.eq_ignore_ascii_case(key)
+                && match (&target_block, &property.block_id) {
+                    (None, None) => true,
+                    (Some(target), Some(block_id)) => self
+                        .shared
+                        .catalog
+                        .resolve_identity(block_id)
+                        .is_ok_and(|block_id| &block_id == target),
+                    _ => false,
+                }
+        });
+        let value = matches.next().map(|property| property.value);
+        if matches.next().is_some() {
+            return Err(Error::UnsafePatch(format!(
+                "property '{key}' is duplicated in the requested scope"
+            )));
+        }
+        Ok((revision, value, storage))
+    }
+
+    /// Returns the indexed catalog identity for a note without minting one. A note that
+    /// has not reached the index yet uses its vault-relative path as a temporary session key.
+    pub fn note_identity_id(&self, path: &str) -> Result<Option<String>> {
+        let _published = self.shared.published.read().unwrap();
+        self.shared.catalog.refresh()?;
+        Ok(self
+            .shared
+            .catalog
+            .note_identity_for_path(path)
+            .map(|identity| identity.id))
+    }
+
+    /// The IDs of the schemas the indexed note matches, in matching order (D10).
+    pub fn note_schema_ids(&self, path: &str) -> Result<Vec<String>> {
+        let _published = self.shared.published.read().unwrap();
+        self.shared.reader.lock().unwrap().note_schema_ids(path)
+    }
+
+    /// Resolves a pinned layout note ID to its current indexed path without minting or
+    /// repairing an identity. Missing paths remain unavailable until the person relinks.
+    pub fn note_identity_path(&self, note_id: &str) -> Result<Option<String>> {
+        let _published = self.shared.published.read().unwrap();
+        self.shared.catalog.refresh()?;
+        let Some(identity) = self
+            .shared
+            .catalog
+            .note_identity_records()
+            .into_iter()
+            .find(|identity| identity.id == note_id && !identity.orphaned)
+        else {
+            return Ok(None);
+        };
+        let vault = self.vault();
+        Ok(vault
+            .lookup(&identity.path)
+            .is_ok_and(|entry| entry.kind == crate::vault::EntryKind::Note)
+            .then_some(identity.path))
+    }
+
+    /// Resolves a pinned block ID to the current note path without minting or repairing an identity.
+    pub fn block_identity_path(&self, block_id: &str) -> Result<Option<String>> {
+        let _published = self.shared.published.read().unwrap();
+        self.shared.catalog.refresh()?;
+        let canonical_id = self.shared.catalog.resolve_identity(block_id)?;
+        let location = self
+            .shared
+            .reader
+            .lock()
+            .unwrap()
+            .block_location(&canonical_id)?;
+        let Some(location) = location else {
+            return Ok(None);
+        };
+        let vault = self.vault();
+        Ok(vault
+            .lookup(&location.path)
+            .is_ok_and(|entry| entry.kind == crate::vault::EntryKind::Note)
+            .then_some(location.path))
+    }
+}
