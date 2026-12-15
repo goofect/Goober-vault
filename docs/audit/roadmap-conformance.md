@@ -17,7 +17,9 @@ The index schema version moved from 19 to 20.
 
 Code audited: `main` at 7cfa1cb. An item is one build slice (`docs/build-playbook.md`) or one gap decision (D129–D154). It scores 1 when built with automated tests, 0.5 when partly built, 0 when missing. Checked by reading code and test names, not by running the app.
 
-**90 of 108 (83%),** updated after #133 (D126) and the desktop extension wiring. Slices 69 of 82; decisions 21 of 26. This is a count of items, not of effort: the remaining items are larger than average, W7 above all.
+**92 of 108 (85%),** updated after #133 (D126) and the desktop extension wiring. Slices 71 of 82; decisions 21 of 26. This is a count of items, not of effort: the remaining items are larger than average, W7 above all.
+
+W5 was rescored on 2026-12-15. The migration runner (#145) and `notes context` (#154) were built after the count above. `notes query <view-id> | --expr` and the `context.compile` Host request were added with the W5 finishing change. Only the W5 row was rechecked; the other rows still describe 7cfa1cb.
 
 | Part | Score | Not finished |
 | --- | --- | --- |
@@ -30,7 +32,7 @@ Code audited: `main` at 7cfa1cb. An item is one build slice (`docs/build-playboo
 | W2, tokens and themes | 4 / 5 | Window materials: only the platform report exists |
 | W3, visual rules | 3.5 / 4 | Canvas nodes do not use rule styles |
 | W4, extensions | 5 / 5 | |
-| W5, CLI | 3 / 5 | Migration runner; `notes context` |
+| W5, CLI | 5 / 5 | |
 | W6, canvas | 2 / 4 | Edge layer with write-back; optional WebGPU renderer |
 | W7, collaboration | 0 / 6 | Not started beyond the trace spike report |
 
