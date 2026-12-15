@@ -1,0 +1,863 @@
+//! The index writer: opening, rebuilding and syncing the index against the vault, and committing a pass.
+
+use super::*;
+
+impl Index {
+    /// Opens the index at `path`, creating it, or rebuilding it if it is unusable.
+    /// Returns the reason when it had to start over.
+    pub fn open(path: &Path) -> Result<(Index, Option<String>)> {
+        ensure_supported_sqlite_version()?;
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir).map_err(|source| crate::Error::Io {
+                path: dir.to_path_buf(),
+                source,
+            })?;
+        }
+        // Opening can switch the journal mode or rebuild the schema; serialize that work
+        // with syncs so concurrent first CLI opens cannot race SQLite initialization.
+        let parent = path.parent().unwrap_or_else(|| Path::new("."));
+        let mut lock_name = path.file_name().unwrap_or_default().to_os_string();
+        lock_name.push(".sync.lock");
+        let lock_path = parent.join(lock_name);
+        let open_lock = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)
+            .map_err(|source| crate::Error::Io {
+                path: lock_path.clone(),
+                source,
+            })?;
+        open_lock.lock().map_err(|source| crate::Error::Io {
+            path: lock_path,
+            source,
+        })?;
+        let existed = path.exists();
+        match try_open(path) {
+            Ok(conn) => Ok((
+                Index {
+                    conn,
+                    path: path.to_path_buf(),
+                    memory: false,
+                },
+                None,
+            )),
+            Err(OpenFailure::Fatal(error)) => Err(error.into()),
+            Err(OpenFailure::Rebuild(reason)) => {
+                remove_db(path);
+                let conn = try_open(path).map_err(OpenFailure::into_sql)?;
+                let why = if existed { Some(reason) } else { None };
+                Ok((
+                    Index {
+                        conn,
+                        path: path.to_path_buf(),
+                        memory: false,
+                    },
+                    why,
+                ))
+            }
+        }
+    }
+
+    /// An index held only in memory, for a vault opened read-only because no local folder
+    /// can hold one (D66). It is built on each open and never touches the disk.
+    pub fn open_in_memory() -> Result<Index> {
+        ensure_supported_sqlite_version()?;
+        let uri = format!(
+            "file:notes-index-{}?mode=memory&cache=shared",
+            uuid::Uuid::new_v4().simple()
+        );
+        let conn = Connection::open_with_flags(&uri, memory_flags())?;
+        conn.set_prepared_statement_cache_capacity(STATEMENT_CACHE_CAPACITY);
+        conn.busy_timeout(BUSY_TIMEOUT)?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        conn.execute_batch(SCHEMA)?;
+        conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        Ok(Index {
+            conn,
+            path: PathBuf::from(uri),
+            memory: true,
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Starts a write transaction that holds SQLite's per-index writer lock until the
+    /// returned transaction is dropped. Note-file writes use it to coordinate sessions.
+    pub(crate) fn begin_writer_lock(&mut self) -> Result<Transaction<'_>> {
+        Ok(self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?)
+    }
+
+    /// A read-only connection for queries. Any number may exist beside the one writer.
+    pub fn reader(&self) -> Result<IndexReader> {
+        if self.memory {
+            let conn = Connection::open_with_flags(&self.path, memory_flags())?;
+            conn.busy_timeout(BUSY_TIMEOUT)?;
+            conn.pragma_update(None, "foreign_keys", "ON")?;
+            conn.pragma_update(None, "query_only", "ON")?;
+            return Ok(IndexReader {
+                conn: OwnedConnection(conn),
+            });
+        }
+        IndexReader::open(&self.path)
+    }
+
+    /// Truncates the WAL after an idle writer batch. A busy reader can defer the work;
+    /// the next idle interval will retry it.
+    pub(crate) fn checkpoint_wal_if_idle(&self) -> Result<bool> {
+        let (busy, _log_frames, _checkpointed_frames): (i64, i64, i64) =
+            self.conn
+                .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })?;
+        Ok(busy == 0)
+    }
+
+    /// Clears the index and builds it again from the vault, in one transaction: readers
+    /// see the old index until the new one is complete.
+    pub fn rebuild(&mut self, vault: &Vault) -> Result<SyncReport> {
+        self.prepare_rebuild(vault)?.commit()
+    }
+
+    pub fn rebuild_with_catalog(&mut self, vault: &Vault, catalog: &Catalog) -> Result<SyncReport> {
+        self.prepare_rebuild_with_catalog(vault, catalog)?.commit()
+    }
+
+    /// A rebuild, ready to commit.
+    pub fn prepare_rebuild(&mut self, vault: &Vault) -> Result<PendingSync<'_>> {
+        let mut pending = self.prepare(vault, SyncScope::Full, true, None)?;
+        pending.report.rebuilt = Some("rebuild requested".into());
+        Ok(pending)
+    }
+
+    pub fn prepare_rebuild_with_catalog<'a>(
+        &'a mut self,
+        vault: &Vault,
+        catalog: &'a Catalog,
+    ) -> Result<PendingSync<'a>> {
+        let mut pending = self.prepare(vault, SyncScope::Full, true, Some(catalog))?;
+        pending.report.rebuilt = Some("rebuild requested".into());
+        Ok(pending)
+    }
+
+    /// Brings the index in line with the vault, hashing every note (`SyncScope::Full`).
+    pub fn sync(&mut self, vault: &Vault) -> Result<SyncReport> {
+        self.sync_scoped(vault, SyncScope::Full)
+    }
+
+    pub fn sync_with_catalog(&mut self, vault: &Vault, catalog: &Catalog) -> Result<SyncReport> {
+        self.prepare(vault, SyncScope::Full, false, Some(catalog))?
+            .commit()
+    }
+
+    /// Brings the index in line with the vault. Notes are streamed through BLAKE3 as the
+    /// scope says; bodies are loaded and parsed only when the hash changes, in bounded
+    /// batches.
+    pub fn sync_scoped(&mut self, vault: &Vault, scope: SyncScope<'_>) -> Result<SyncReport> {
+        self.prepare(vault, scope, false, None)?.commit()
+    }
+
+    /// A sync, written but not committed: readers keep seeing the index as it was until
+    /// `commit`, so the caller can publish it together with the matching vault snapshot.
+    /// Dropping it rolls everything back.
+    pub fn prepare_sync(&mut self, vault: &Vault, scope: SyncScope<'_>) -> Result<PendingSync<'_>> {
+        self.prepare(vault, scope, false, None)
+    }
+
+    pub fn prepare_sync_with_catalog<'a>(
+        &'a mut self,
+        vault: &Vault,
+        scope: SyncScope<'_>,
+        catalog: &'a Catalog,
+    ) -> Result<PendingSync<'a>> {
+        self.prepare(vault, scope, false, Some(catalog))
+    }
+
+    pub(super) fn prepare<'a>(
+        &'a mut self,
+        vault: &Vault,
+        scope: SyncScope<'_>,
+        clear: bool,
+        catalog: Option<&'a Catalog>,
+    ) -> Result<PendingSync<'a>> {
+        let sync_lock = if self.memory {
+            None
+        } else {
+            let parent = self.path.parent().unwrap_or_else(|| Path::new("."));
+            fs::create_dir_all(parent).map_err(|source| Error::Io {
+                path: parent.to_path_buf(),
+                source,
+            })?;
+            let mut lock_name = self.path.file_name().unwrap_or_default().to_os_string();
+            lock_name.push(".sync.lock");
+            let lock_path = parent.join(lock_name);
+            let file = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(&lock_path)
+                .map_err(|source| Error::Io {
+                    path: lock_path.clone(),
+                    source,
+                })?;
+            file.lock().map_err(|source| Error::Io {
+                path: lock_path,
+                source,
+            })?;
+            Some(file)
+        };
+        if let Some(catalog) = catalog {
+            catalog.refresh()?;
+            catalog.observe_schema_versions()?;
+        }
+        let schemas = SchemaRegistry::load(vault.root())?;
+        let predicates = crate::predicates::PredicateRegistry::load(vault.root())
+            .map_err(|error| Error::Catalog(error.to_string()))?;
+        for diagnostic in predicates
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "inheritance_axis_deferred_info")
+        {
+            vault.record_diagnostic(
+                ".notes-app/predicates.json",
+                DiagnosticKind::DeferredInheritanceAxis,
+                diagnostic.message.clone(),
+            );
+        }
+        let task_statuses = crate::metadata::TaskStatusMap::load(vault.root());
+        for message in task_statuses.diagnostics() {
+            vault.record_diagnostic(
+                ".notes-app/tasks.json",
+                DiagnosticKind::InvalidTaskStatuses,
+                message.clone(),
+            );
+        }
+        let note_paths_by_id = if let Some(catalog) = catalog {
+            let note_paths = vault
+                .notes()
+                .map(|note| note.path.clone())
+                .collect::<Vec<_>>();
+            catalog
+                .ensure_note_identities(&note_paths)?
+                .into_iter()
+                .map(|(path, id)| (id, path))
+                .collect()
+        } else {
+            HashMap::new()
+        };
+        let app_property_entries = if let Some(catalog) = catalog {
+            catalog
+                .all_app_properties()
+                .into_iter()
+                .map(|mut entry| {
+                    entry.entity = catalog.resolve_identity(&entry.entity)?;
+                    if let Some(path) = note_paths_by_id.get(&entry.entity) {
+                        entry.entity = path.clone();
+                    }
+                    Ok(entry)
+                })
+                .collect::<Result<Vec<_>>>()?
+        } else {
+            Vec::new()
+        };
+        let mut app_properties = HashMap::<String, Vec<AppPropertyEntry>>::new();
+        for entry in app_property_entries.iter().cloned() {
+            app_properties
+                .entry(entry.entity.clone())
+                .or_default()
+                .push(entry);
+        }
+        let app_property_hash = blake3::hash(
+            &serde_json::to_vec(&app_property_entries)
+                .map_err(|error| Error::Catalog(error.to_string()))?,
+        )
+        .to_hex()
+        .to_string();
+        let identity_hash = match catalog {
+            Some(catalog) => catalog.identity_state_hash()?,
+            None => "legacy-identities".into(),
+        };
+        let previous_schema_hash: Option<String> = if clear {
+            None
+        } else {
+            self.conn
+                .query_row(
+                    "SELECT value FROM metadata_state WHERE key='schema_hash'",
+                    [],
+                    |r| r.get(0),
+                )
+                .optional()?
+        };
+        let schemas_changed =
+            clear || previous_schema_hash.as_deref() != Some(schemas.content_hash.as_str());
+        let previous_predicate_hash: Option<String> = if clear {
+            None
+        } else {
+            self.conn
+                .query_row(
+                    "SELECT value FROM metadata_state WHERE key='predicate_hash'",
+                    [],
+                    |r| r.get(0),
+                )
+                .optional()?
+        };
+        let predicates_changed =
+            clear || previous_predicate_hash.as_deref() != Some(predicates.content_hash.as_str());
+        let previous_app_property_hash: Option<String> = if clear {
+            None
+        } else {
+            self.conn
+                .query_row(
+                    "SELECT value FROM metadata_state WHERE key='app_property_hash'",
+                    [],
+                    |r| r.get(0),
+                )
+                .optional()?
+        };
+        let app_properties_changed =
+            clear || previous_app_property_hash.as_deref() != Some(app_property_hash.as_str());
+        let previous_identity_hash: Option<String> = if clear {
+            None
+        } else {
+            self.conn
+                .query_row(
+                    "SELECT value FROM metadata_state WHERE key='identity_hash'",
+                    [],
+                    |r| r.get(0),
+                )
+                .optional()?
+        };
+        let identities_changed =
+            clear || previous_identity_hash.as_deref() != Some(identity_hash.as_str());
+        let previous_task_status_hash: Option<String> = if clear {
+            None
+        } else {
+            self.conn
+                .query_row(
+                    "SELECT value FROM metadata_state WHERE key='task_status_hash'",
+                    [],
+                    |r| r.get(0),
+                )
+                .optional()?
+        };
+        let task_statuses_changed =
+            clear || previous_task_status_hash.as_deref() != Some(task_statuses.content_hash());
+        let derived_metadata_changed = clear
+            || schemas_changed
+            || predicates_changed
+            || app_properties_changed
+            || identities_changed
+            || task_statuses_changed;
+        let started = Instant::now();
+        let mut report = SyncReport::default();
+
+        let mut known: HashMap<String, Row> = HashMap::new();
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, path, hash, size, modified FROM files")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(1)?,
+                Row {
+                    id: r.get(0)?,
+                    hash: r.get(2)?,
+                    size: r.get(3)?,
+                    mtime_ms: r.get(4)?,
+                },
+            ))
+        })?;
+        for row in rows {
+            let (path, row) = row?;
+            known.insert(path, row);
+        }
+        drop(stmt);
+
+        let mut pending: Vec<(&TreeEntry, Option<Row>)> = Vec::new();
+        let mut unchanged = Vec::new();
+        let vault_note_count = vault.notes().count();
+        for e in vault.notes() {
+            match known.remove(&e.path) {
+                Some(r)
+                    if !derived_metadata_changed
+                        && matches!(scope, SyncScope::Changed(hints) if !hints.contains(&e.path))
+                        && vault.meta(e.id).is_some_and(|m| {
+                            m.size as i64 == r.size
+                                && m.mtime_ms.is_some()
+                                && m.mtime_ms.map(|t| t as i64) == r.mtime_ms
+                        }) =>
+                {
+                    report.unchanged += 1;
+                }
+                Some(r) => {
+                    report.hashed += 1;
+                    match vault.note_revision(&e.path) {
+                        Ok(revision) if revision.hash == r.hash && !derived_metadata_changed => {
+                            unchanged.push((r, revision));
+                        }
+                        Ok(_) => pending.push((e, Some(r))),
+                        Err(Error::FileUnavailable(_)) => {
+                            // The old rows and identities stay in place until hydration succeeds.
+                        }
+                        Err(_) => {
+                            // A read failure does not confirm deletion. Keep the old indexed
+                            // note and identity until metadata can distinguish absence.
+                            let _ = r;
+                        }
+                    }
+                }
+                None => {
+                    report.hashed += 1;
+                    pending.push((e, None));
+                }
+            }
+        }
+        // Whatever is left in `known` is gone from the vault, unless the walk could not
+        // inspect that path. Keep those old rows until a later successful reconciliation
+        // can distinguish a deletion from an unreadable folder or file.
+        let unavailable: Vec<String> = vault
+            .diagnostics()
+            .into_iter()
+            .filter(|d| {
+                matches!(
+                    d.kind,
+                    DiagnosticKind::UnreadableFolder
+                        | DiagnosticKind::UnreadableFile
+                        | DiagnosticKind::FileUnavailable
+                        | DiagnosticKind::HydrationTimeout
+                )
+            })
+            .map(|d| d.path)
+            .collect();
+        let mut gone: Vec<(String, Row)> = known
+            .into_iter()
+            .filter(|(path, _)| {
+                vault.confirms_note_gone(path)
+                    && !unavailable.iter().any(|unreadable| {
+                        path == unreadable
+                            || (!unreadable.is_empty()
+                                && path.starts_with(&format!("{unreadable}/")))
+                    })
+            })
+            .collect();
+        gone.sort_by(|a, b| a.0.cmp(&b.0));
+        let bulk_rebuild_note_caches = !pending.is_empty() && pending.len() == vault_note_count;
+        let relation_dirty_paths = pending
+            .iter()
+            .map(|(entry, _)| entry.path.clone())
+            .chain(gone.iter().map(|(path, _)| path.clone()))
+            .collect::<HashSet<_>>();
+        let relation_full_rebuild = clear
+            || schemas_changed
+            || predicates_changed
+            || app_properties_changed
+            || identities_changed
+            || task_statuses_changed
+            || !gone.is_empty()
+            || pending.iter().any(|(_, row)| row.is_none());
+
+        let mut identity_paths = pending
+            .iter()
+            .filter_map(|(entry, row)| row.as_ref().map(|_| entry.path.clone()))
+            .collect::<HashSet<_>>();
+        identity_paths.extend(gone.iter().map(|(path, _)| path.clone()));
+        let mut previous_identities = if let Some(catalog) = catalog {
+            previous_block_identities(&self.conn, &identity_paths, clear, catalog)?
+        } else {
+            Vec::new()
+        };
+        if matches!(scope, SyncScope::Full)
+            && let Some(catalog) = catalog
+        {
+            // A disappeared block no longer has an index row after its first review pass.
+            // On open and full reconciliation, recover its last catalog fingerprint so
+            // the review can be derived again from the current files.
+            let already_seen = previous_identities
+                .iter()
+                .map(|identity| identity.block_id.clone())
+                .collect::<HashSet<_>>();
+            let fingerprints = catalog.identity_fingerprints_by_id(&catalog.identity_ids())?;
+            for (block_id, fingerprints) in fingerprints {
+                if already_seen.contains(&block_id) {
+                    continue;
+                }
+                if let Some(fingerprint) = fingerprints.into_iter().next() {
+                    previous_identities.push(PreviousBlockIdentity {
+                        block_id,
+                        path: fingerprint.path.clone(),
+                        anchor: None,
+                        fingerprint,
+                    });
+                }
+            }
+        }
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM task_statuses", [])?;
+        {
+            let mut insert = tx.prepare_cached(
+                "INSERT INTO task_statuses(character,label,counts) VALUES(?1,?2,?3)",
+            )?;
+            for definition in task_statuses.definitions() {
+                let counts = match definition.counts {
+                    crate::metadata::TaskStatusCounts::Open => "open",
+                    crate::metadata::TaskStatusCounts::Complete => "complete",
+                    crate::metadata::TaskStatusCounts::Excluded => "excluded",
+                };
+                insert.execute(params![definition.character, definition.label, counts])?;
+            }
+        }
+        if bulk_rebuild_note_caches {
+            tx.execute_batch(
+                "DROP INDEX IF EXISTS cache_block_ancestry_by_ancestor;
+                 DROP INDEX IF EXISTS cache_effective_properties_by_key;",
+            )?;
+        }
+        // A rebuild re-reads every available note, but leaves unavailable or unreadable rows
+        // in place. A path is removed only after the metadata walk confirms it is gone.
+        // Block identity is globally unique. A move can assign the source's durable ID to
+        // a destination note that sorts earlier in `pending`; release all rows being
+        // replaced before inserting either side so row order cannot cause a transient
+        // UNIQUE violation inside this transaction.
+        for (_, row) in &pending {
+            if let Some(row) = row {
+                delete_query_caches_for_file(&tx, row.id)?;
+                tx.execute("DELETE FROM blocks WHERE file_id=?1", [row.id])?;
+            }
+        }
+        for (_, row) in &gone {
+            delete_query_caches_for_file(&tx, row.id)?;
+            tx.execute("DELETE FROM blocks WHERE file_id=?1", [row.id])?;
+        }
+        for (row, revision) in unchanged {
+            tx.execute(
+                "UPDATE files SET size=?2, modified=?3 WHERE id=?1",
+                params![
+                    row.id,
+                    revision.size as i64,
+                    revision.mtime_ms.map(|m| m as i64)
+                ],
+            )?;
+            report.unchanged += 1;
+        }
+        // Every read goes through the bounded content-read queue, which refuses a job
+        // when full. Keep the indexer's outstanding reads well under that bound so large
+        // machines do not report readable notes as unavailable, and saves still fit.
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .min(crate::note::INDEX_READ_THREADS_MAX);
+        let mut note_identity_hash_updates = Vec::new();
+        for chunk in pending.chunks(CHUNK) {
+            let per = chunk.len().div_ceil(threads).max(1);
+            let read: Vec<_> = std::thread::scope(|s| {
+                let handles: Vec<_> = chunk
+                    .chunks(per)
+                    .map(|part| {
+                        s.spawn(move || {
+                            part.iter()
+                                .map(|(e, _)| {
+                                    vault.read_note_lossy(&e.path).map(|(file, lossy)| {
+                                        let analysis = analyze(&file.text_lossy());
+                                        (file, analysis, lossy)
+                                    })
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .flat_map(|h| h.join().unwrap_or_default())
+                    .collect()
+            });
+
+            let fingerprint_groups: Vec<Option<Vec<crate::catalog::BlockFingerprint>>> = chunk
+                .iter()
+                .zip(&read)
+                .map(|((entry, row), result)| {
+                    let (file, analysis, _) = result.as_ref().ok()?;
+                    if !derived_metadata_changed
+                        && row.as_ref().is_some_and(|r| r.hash == file.revision.hash)
+                    {
+                        return None;
+                    }
+                    let text = file.text_lossy();
+                    Some(block_fingerprints(&entry.path, &text, analysis))
+                })
+                .collect();
+            let mut identities_by_note: Vec<Option<Vec<String>>> = if let Some(catalog) = catalog {
+                // Unminted blocks use derived IDs; the sole write exception below repairs a
+                // proven portable-anchor save that stopped before its catalog event.
+                catalog.identities_or_provisional_groups(&fingerprint_groups)?
+            } else {
+                fingerprint_groups
+                    .iter()
+                    .map(|group| {
+                        group
+                            .as_ref()
+                            .map(|fps| legacy_identity_ids(fps))
+                            .transpose()
+                    })
+                    .collect::<Result<Vec<_>>>()?
+            };
+
+            if let Some(catalog) = catalog {
+                for (index, result) in read.iter().enumerate() {
+                    let (Some((_, analysis, false)), Some(fingerprints), Some(block_ids)) = (
+                        result.as_ref().ok(),
+                        fingerprint_groups[index].as_deref(),
+                        identities_by_note[index].as_mut(),
+                    ) else {
+                        continue;
+                    };
+                    crate::metadata::recover_portable_identities(
+                        catalog,
+                        analysis,
+                        fingerprints,
+                        block_ids,
+                    )?;
+                }
+            }
+            for (index, ((entry, row), result)) in chunk.iter().zip(read).enumerate() {
+                let (file, analysis, lossy) = match result {
+                    Ok(result) => result,
+                    Err(Error::FileUnavailable(message)) => {
+                        // Returning drops the transaction, including any pre-delete done for
+                        // a possible identity move, so neither rows nor IDs are lost.
+                        if row.is_some() {
+                            return Err(Error::FileUnavailable(message));
+                        }
+                        // A new placeholder has no prior rows to preserve. Leave it out of
+                        // the index until a later read can hydrate its contents.
+                        continue;
+                    }
+                    Err(error) => {
+                        // Keep an existing note intact if the file became unavailable or
+                        // unreadable after hashing. Dropping this transaction restores its
+                        // blocks and identity before returning the diagnostic.
+                        if row.is_some() {
+                            return Err(error);
+                        }
+                        continue;
+                    }
+                };
+                if catalog.is_some() {
+                    note_identity_hash_updates
+                        .push((entry.path.clone(), file.revision.hash.clone()));
+                }
+                match row {
+                    Some(r) if r.hash == file.revision.hash && !derived_metadata_changed => {
+                        tx.execute(
+                            "UPDATE files SET size=?2, modified=?3 WHERE id=?1",
+                            params![
+                                r.id,
+                                file.revision.size as i64,
+                                file.revision.mtime_ms.map(|m| m as i64)
+                            ],
+                        )?;
+                        report.unchanged += 1;
+                    }
+                    Some(r) if r.hash == file.revision.hash => {
+                        let block_ids = identities_by_note[index].as_deref().unwrap_or(&[]);
+                        write_note(
+                            &tx,
+                            Some(r.id),
+                            entry,
+                            &file,
+                            &analysis,
+                            NoteWriteOptions {
+                                block_ids,
+                                app_properties: &app_properties,
+                                schemas: &schemas,
+                                task_statuses: &task_statuses,
+                                lossy,
+                            },
+                        )?;
+                        report.unchanged += 1;
+                    }
+                    Some(r) => {
+                        let block_ids = identities_by_note[index].as_deref().unwrap_or(&[]);
+                        write_note(
+                            &tx,
+                            Some(r.id),
+                            entry,
+                            &file,
+                            &analysis,
+                            NoteWriteOptions {
+                                block_ids,
+                                app_properties: &app_properties,
+                                schemas: &schemas,
+                                task_statuses: &task_statuses,
+                                lossy,
+                            },
+                        )?;
+                        report
+                            .changed
+                            .push((entry.path.clone(), file.revision.clone()));
+                    }
+                    None => {
+                        let block_ids = identities_by_note[index].as_deref().unwrap_or(&[]);
+                        let renamed_from = gone
+                            .iter()
+                            .position(|(_, g)| g.hash == file.revision.hash)
+                            .or(renamed_file_by_identity(&tx, &gone, block_ids)?);
+                        if let Some(i) = renamed_from {
+                            let (from, old) = gone.remove(i);
+                            write_note(
+                                &tx,
+                                Some(old.id),
+                                entry,
+                                &file,
+                                &analysis,
+                                NoteWriteOptions {
+                                    block_ids,
+                                    app_properties: &app_properties,
+                                    schemas: &schemas,
+                                    task_statuses: &task_statuses,
+                                    lossy,
+                                },
+                            )?;
+                            report.renamed.push((from, entry.path.clone()));
+                        } else {
+                            let block_ids = identities_by_note[index].as_deref().unwrap_or(&[]);
+                            write_note(
+                                &tx,
+                                None,
+                                entry,
+                                &file,
+                                &analysis,
+                                NoteWriteOptions {
+                                    block_ids,
+                                    app_properties: &app_properties,
+                                    schemas: &schemas,
+                                    task_statuses: &task_statuses,
+                                    lossy,
+                                },
+                            )?;
+                            report.added.push(entry.path.clone());
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(catalog) = catalog {
+            catalog.update_note_identity_hashes(&note_identity_hash_updates)?;
+        }
+        for (path, row) in gone {
+            tx.execute("DELETE FROM fts WHERE rowid=?1", [row.id])?;
+            tx.execute("DELETE FROM files WHERE id=?1", [row.id])?;
+            report.removed.push(path);
+        }
+        let mut orphaned_identities = Vec::new();
+        if catalog.is_some() {
+            let mut seen = HashSet::new();
+            let mut orphaned = Vec::new();
+            for previous in &previous_identities {
+                if previous
+                    .block_id
+                    .starts_with(crate::catalog::PROVISIONAL_PREFIX)
+                    || previous.block_id.starts_with("legacy:")
+                    || !seen.insert(previous.block_id.clone())
+                {
+                    continue;
+                }
+                let still_present: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM blocks WHERE block_id=?1)",
+                    [&previous.block_id],
+                    |row| row.get(0),
+                )?;
+                if still_present {
+                    continue;
+                }
+                orphaned.push(previous.clone());
+            }
+            let evidence = if orphaned.is_empty() {
+                Vec::new()
+            } else {
+                current_identity_evidence(vault, &tx, &orphaned)?
+            };
+            orphaned_identities.extend(
+                orphaned
+                    .iter()
+                    .map(|previous| (previous.block_id.clone(), previous.fingerprint.clone())),
+            );
+            for previous in orphaned {
+                let (candidates, _matched_by, source_evidence) =
+                    identity_candidates(&evidence, &previous);
+                let probable_move = candidates.len() == 1 && !source_evidence;
+                report.identity_reviews.push(IdentityReview {
+                    block_id: previous.block_id.clone(),
+                    from_path: previous.path.clone(),
+                    anchor: previous.anchor.clone(),
+                    fingerprint: previous.fingerprint.clone(),
+                    candidates,
+                    probable_move,
+                });
+            }
+        }
+        if let Some(catalog) = catalog {
+            tx.execute("DELETE FROM block_aliases", [])?;
+            let mut stmt = tx
+                .prepare_cached("INSERT INTO block_aliases(alias_id,canonical_id) VALUES(?1,?2)")?;
+            for (alias, canonical) in catalog.aliases()? {
+                stmt.execute(params![alias, canonical])?;
+            }
+        }
+        if bulk_rebuild_note_caches {
+            rebuild_note_query_cache_indexes(&tx)?;
+        }
+        refresh_relation_caches(
+            &tx,
+            vault,
+            &predicates,
+            if relation_full_rebuild {
+                None
+            } else {
+                Some(&relation_dirty_paths)
+            },
+        )?;
+        refresh_link_diagnostics(&tx, vault)?;
+        refresh_shape_condition_diagnostics(&tx, vault, &schemas)?;
+        tx.execute("INSERT INTO metadata_state(key,value) VALUES('schema_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[schemas.content_hash])?;
+        tx.execute("INSERT INTO metadata_state(key,value) VALUES('predicate_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[predicates.content_hash])?;
+        tx.execute("INSERT INTO metadata_state(key,value) VALUES('app_property_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[app_property_hash])?;
+        tx.execute("INSERT INTO metadata_state(key,value) VALUES('identity_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[identity_hash])?;
+        tx.execute("INSERT INTO metadata_state(key,value) VALUES('task_status_hash',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[task_statuses.content_hash()])?;
+        Ok(PendingSync {
+            tx,
+            report,
+            started,
+            _sync_lock: sync_lock,
+            catalog,
+            orphaned_identities,
+        })
+    }
+}
+
+impl PendingSync<'_> {
+    /// Makes the new index visible to readers.
+    pub fn commit(self) -> Result<SyncReport> {
+        let PendingSync {
+            tx,
+            report,
+            started,
+            _sync_lock,
+            catalog,
+            orphaned_identities,
+        } = self;
+        if let Some(catalog) = catalog {
+            for (id, fingerprint) in orphaned_identities {
+                catalog.orphan_identity(&id, &fingerprint)?;
+            }
+        }
+        tx.commit()?;
+        let mut report = report;
+        report.ms = started.elapsed().as_secs_f64() * 1000.0;
+        Ok(report)
+    }
+}

@@ -1,0 +1,700 @@
+//! SQLite version rule (D45), storage-location checks and the index schema.
+
+use super::*;
+
+pub(super) fn parse_relation_cardinality(
+    value: Option<String>,
+) -> Result<Option<crate::metadata::RelationCardinality>> {
+    value
+        .map(|value| match value.as_str() {
+            "one" => Ok(crate::metadata::RelationCardinality::One),
+            "many" => Ok(crate::metadata::RelationCardinality::Many),
+            _ => Err(Error::Catalog(format!(
+                "unknown relation cardinality '{value}'"
+            ))),
+        })
+        .transpose()
+}
+
+pub(super) fn sqlite_version_is_supported(version: i32) -> bool {
+    // SQLite encodes its version as major * 1_000_000 + minor * 1_000 + patch.
+    // Compare the components so the 3.52 line is rejected as a whole, while later
+    // 3.x releases (including a future three-digit minor) remain accepted.
+    let (major, minor, patch) = (
+        version / 1_000_000,
+        (version / 1_000) % 1_000,
+        version % 1_000,
+    );
+    (major == 3 && minor == 51 && patch >= 3) || (major == 3 && minor >= 53) || major > 3
+}
+
+pub(super) fn check_sqlite_version(version: i32, label: &str) -> Result<()> {
+    if sqlite_version_is_supported(version) {
+        Ok(())
+    } else {
+        Err(Error::UnsupportedSqliteVersion(label.to_owned()))
+    }
+}
+
+pub fn ensure_supported_sqlite_version() -> Result<()> {
+    check_sqlite_version(rusqlite::version_number(), rusqlite::version())
+}
+
+pub(super) fn resolve_storage_path(path: &Path) -> (PathBuf, PathBuf, bool) {
+    let target = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join(path)
+    };
+    let mut probe = target.as_path();
+    let mut missing = Vec::new();
+    let mut unresolved_symlink = false;
+    let (resolved, filesystem_path) = loop {
+        if let Ok(existing) = probe.canonicalize() {
+            let mut resolved = existing.clone();
+            for component in missing.iter().rev() {
+                if component == std::ffi::OsStr::new("..") {
+                    resolved.pop();
+                } else if component != std::ffi::OsStr::new(".") {
+                    resolved.push(component);
+                }
+            }
+            break (resolved, existing);
+        }
+        if std::fs::symlink_metadata(probe).is_ok_and(|metadata| metadata.file_type().is_symlink())
+        {
+            unresolved_symlink = true;
+            break (target.clone(), target.clone());
+        }
+        let Some(name) = probe.file_name() else {
+            if probe.components().next_back() == Some(std::path::Component::ParentDir) {
+                missing.push(std::ffi::OsString::from(".."));
+                let Some(parent) = probe.parent() else {
+                    break (target.clone(), target.clone());
+                };
+                probe = parent;
+                continue;
+            }
+            break (target.clone(), target.clone());
+        };
+        missing.push(name.to_os_string());
+        let Some(parent) = probe.parent() else {
+            break (target.clone(), target.clone());
+        };
+        probe = parent;
+    };
+    (resolved, filesystem_path, unresolved_symlink)
+}
+
+/// Inspects a future or existing app-owned database path without creating it.
+pub fn inspect_storage_location(
+    path: &Path,
+    vault_root: &Path,
+    declared_sync_roots: &[PathBuf],
+) -> StorageLocationStatus {
+    let (resolved, filesystem_path, unresolved_symlink) = resolve_storage_path(path);
+    let vault_root = vault_root
+        .canonicalize()
+        .unwrap_or_else(|_| vault_root.to_path_buf());
+    let sync_root = crate::storage::sync_root_for(&resolved, declared_sync_roots)
+        .map(|hit| (hit.root, hit.reason))
+        .or_else(|| {
+            declared_sync_roots.iter().find_map(|root| {
+                let (root, _, _) = resolve_storage_path(root);
+                resolved
+                    .starts_with(&root)
+                    .then(|| (root, "declared in sync.json".into()))
+            })
+        });
+    StorageLocationStatus {
+        path: resolved.clone(),
+        inside_vault: resolved.starts_with(vault_root),
+        unresolved_symlink,
+        filesystem: crate::storage::filesystem_kind(&filesystem_path),
+        sync_root,
+    }
+}
+
+pub(super) const SCHEMA: &str = "
+CREATE TABLE files(
+  id INTEGER PRIMARY KEY,          -- the note's identity; kept across renames
+  path TEXT NOT NULL UNIQUE,       -- its current location
+  size INTEGER NOT NULL,
+  modified INTEGER,
+  hash TEXT NOT NULL,              -- BLAKE3 of the bytes indexed
+  title TEXT NOT NULL,
+  title_key TEXT NOT NULL,         -- title in lower case, for lookups
+  lossy INTEGER NOT NULL DEFAULT 0,
+  frontmatter_raw TEXT,            -- exact YAML text: the authority
+  frontmatter_json TEXT            -- the same data as a JSON tree, NULL if the YAML is invalid
+);
+CREATE TABLE blocks(
+  block_id TEXT NOT NULL UNIQUE,  -- durable identity minted in the vault catalog
+  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  parent_id TEXT REFERENCES blocks(block_id) DEFERRABLE INITIALLY DEFERRED,
+  ordinal INTEGER NOT NULL,        -- location
+  kind TEXT NOT NULL,
+  task_status TEXT,
+  line_start INTEGER NOT NULL,     -- location (1-based, inclusive)
+  line_end INTEGER NOT NULL,
+  byte_start INTEGER NOT NULL,     -- location: exact source range, end exclusive,
+  byte_end INTEGER NOT NULL,       --   valid for the revision in files.hash only
+  anchor TEXT,                     -- identity: an authored ^id, or NULL
+  anchor_status TEXT,              -- 'primary' | 'duplicate' | NULL
+  heading_path TEXT,               -- generated location for headings, e.g. 'Intro#Details'
+  PRIMARY KEY(file_id, ordinal)
+);
+CREATE INDEX blocks_by_anchor ON blocks(file_id, anchor COLLATE NOCASE) WHERE anchor IS NOT NULL;
+CREATE INDEX blocks_by_id ON blocks(block_id);
+CREATE INDEX blocks_by_parent ON blocks(parent_id);
+CREATE TABLE block_aliases(alias_id TEXT PRIMARY KEY, canonical_id TEXT NOT NULL);
+CREATE VIEW block_resolution AS
+  SELECT block_id AS ref_id, block_id, file_id FROM blocks
+  UNION ALL SELECT a.alias_id, b.block_id, b.file_id FROM block_aliases a JOIN blocks b ON b.block_id=a.canonical_id;
+CREATE TABLE links(
+  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  ordinal INTEGER NOT NULL,
+  target TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  line INTEGER NOT NULL,
+  wiki INTEGER NOT NULL CHECK(wiki IN (0,1)),
+  block_id TEXT REFERENCES blocks(block_id) ON DELETE CASCADE,
+  span_start INTEGER,
+  span_end INTEGER,
+  CHECK((span_start IS NULL)=(span_end IS NULL)),
+  PRIMARY KEY(file_id, ordinal)
+);
+CREATE INDEX links_by_target ON links(target);
+CREATE TABLE properties(
+  property_id INTEGER PRIMARY KEY,
+  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  block_id TEXT REFERENCES blocks(block_id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  origin TEXT NOT NULL CHECK(origin IN ('frontmatter','line','span','catalog')),
+  value_type TEXT NOT NULL CHECK(value_type IN ('text','number','boolean','date','datetime','link','enum','list')),
+  value_text TEXT,
+  value_num REAL,
+  value_json TEXT CHECK(value_json IS NULL OR json_valid(value_json)),
+  span_start INTEGER,
+  span_end INTEGER,
+  conflict INTEGER NOT NULL DEFAULT 0 CHECK(conflict IN (0,1)),
+  CHECK((span_start IS NULL)=(span_end IS NULL))
+);
+CREATE INDEX properties_by_block ON properties(block_id,key);
+CREATE INDEX properties_by_file ON properties(file_id,key) WHERE block_id IS NULL;
+CREATE INDEX properties_by_file_id ON properties(file_id,property_id);
+CREATE TABLE field_rules(
+  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  value_type TEXT NOT NULL,
+  items_json TEXT CHECK(items_json IS NULL OR json_valid(items_json)),
+  object_value INTEGER NOT NULL DEFAULT 0 CHECK(object_value IN (0,1)),
+  relation_cardinality TEXT CHECK(relation_cardinality IS NULL OR relation_cardinality IN ('one','many')),
+  merge_mode TEXT NOT NULL DEFAULT 'override' CHECK(merge_mode IN ('override','union','intersect','min','max')),
+  storage TEXT NOT NULL DEFAULT 'markdown' CHECK(storage IN ('markdown','app')),
+  schema_id TEXT,
+  default_json TEXT CHECK(default_json IS NULL OR json_valid(default_json)),
+  placement TEXT,
+  enum_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(enum_json)),
+  minimum REAL,
+  maximum REAL,
+  auto_link INTEGER NOT NULL DEFAULT 0 CHECK(auto_link IN (0,1)),
+  canonicalize_aliases INTEGER NOT NULL DEFAULT 0 CHECK(canonicalize_aliases IN (0,1)),
+  widget TEXT,
+  formula TEXT,
+  mirror TEXT,
+  disambiguate_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(disambiguate_json)),
+  relation INTEGER NOT NULL DEFAULT 0 CHECK(relation IN (0,1)),
+  display_order INTEGER NOT NULL DEFAULT 0,
+  required INTEGER NOT NULL DEFAULT 0 CHECK(required IN (0,1)),
+  prompt INTEGER NOT NULL DEFAULT 0 CHECK(prompt IN (0,1)),
+  PRIMARY KEY(file_id,key)
+) WITHOUT ROWID;
+CREATE TABLE schema_matches(
+  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  schema_id TEXT NOT NULL,
+  ordinal INTEGER NOT NULL,
+  PRIMARY KEY(file_id,schema_id)
+) WITHOUT ROWID;
+CREATE INDEX schema_matches_by_id ON schema_matches(schema_id,file_id);
+CREATE TABLE schema_bindings(
+  file_id INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+  children_predicate TEXT
+) WITHOUT ROWID;
+CREATE TABLE metadata_diagnostics(
+  diagnostic_id INTEGER PRIMARY KEY,
+  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  block_id TEXT,
+  property_id INTEGER,
+  code TEXT NOT NULL,
+  severity TEXT NOT NULL CHECK(severity IN ('error','warning','info')),
+  message TEXT NOT NULL,
+  schema_id TEXT,
+  key TEXT,
+  span_start INTEGER,
+  span_end INTEGER
+);
+CREATE TABLE metadata_state(key TEXT PRIMARY KEY,value TEXT NOT NULL) WITHOUT ROWID;
+CREATE VIEW block_ancestry AS
+  WITH RECURSIVE walk(block_id,ancestor_id,depth) AS (
+    SELECT block_id,block_id,0 FROM blocks
+    UNION ALL
+    SELECT w.block_id,b.parent_id,w.depth+1 FROM walk w JOIN blocks b ON b.block_id=w.ancestor_id
+      WHERE b.parent_id IS NOT NULL AND w.depth<256
+  ) SELECT block_id,ancestor_id,depth FROM walk;
+CREATE VIEW property_candidates AS
+  WITH candidates AS (
+    SELECT b.file_id,a.block_id AS target_id,p.block_id AS source_block_id,p.key,p.property_id,a.depth
+      FROM block_ancestry a JOIN blocks b ON b.block_id=a.block_id
+      JOIN properties p ON p.block_id=a.ancestor_id
+    UNION ALL
+    SELECT b.file_id,b.block_id,p.block_id AS source_block_id,p.key,p.property_id,
+           1+(SELECT MAX(x.depth) FROM block_ancestry x WHERE x.block_id=b.block_id)
+      FROM blocks b JOIN properties p ON p.file_id=b.file_id AND p.block_id IS NULL
+  )
+  SELECT file_id,target_id,source_block_id,
+         FIRST_VALUE(key) OVER(
+           PARTITION BY file_id,target_id,key COLLATE NOCASE ORDER BY property_id
+         ) AS key,
+         property_id,depth
+    FROM candidates;
+CREATE VIEW scope_property_states AS
+  WITH grouped AS (
+    SELECT c.file_id,c.target_id,c.key,c.source_block_id,c.depth,
+           COALESCE(fr.merge_mode,'override') AS merge_mode,
+           COALESCE(fr.storage,'markdown') AS storage,
+           CASE WHEN fr.object_value=1 THEN NULL ELSE fr.value_type END AS declared_type,
+           COUNT(*) AS entry_count,
+           MAX(p.conflict) AS property_conflict,
+           MAX(CASE WHEN (COALESCE(fr.storage,'markdown')='app' AND p.origin<>'catalog')
+                          OR (COALESCE(fr.storage,'markdown')<>'app' AND p.origin='catalog')
+                    THEN 1 ELSE 0 END) AS storage_conflict,
+           MAX(CASE WHEN (p.origin<>'catalog' AND p.value_text='!unset')
+                         OR (p.origin='catalog' AND p.value_json='{\"unset\":true}')
+                    THEN 1 ELSE 0 END) AS unset_value,
+           COALESCE(MIN(CASE WHEN p.origin='catalog' THEN p.property_id END),MIN(p.property_id)) AS property_id
+      FROM property_candidates c
+      JOIN properties p ON p.property_id=c.property_id
+      LEFT JOIN field_rules fr ON fr.file_id=c.file_id AND fr.key=c.key COLLATE NOCASE
+     GROUP BY c.file_id,c.target_id,c.key COLLATE NOCASE,c.source_block_id,c.depth,
+              COALESCE(fr.merge_mode,'override'),COALESCE(fr.storage,'markdown'),
+              fr.value_type,fr.object_value
+  )
+  SELECT g.file_id,g.target_id,g.key,g.source_block_id,g.depth,g.merge_mode,g.storage,
+         g.declared_type,g.entry_count,g.property_conflict,g.storage_conflict,g.unset_value,
+         p.property_id,p.value_type,p.value_text,p.value_num,p.value_json,p.origin,
+         CASE WHEN g.storage_conflict=1 THEN 'storage_conflict'
+              WHEN g.property_conflict=1 OR g.entry_count>1 THEN 'duplicate_conflict'
+              WHEN g.unset_value=1 THEN 'unset'
+              ELSE 'valid' END AS status,
+         CASE WHEN g.merge_mode IN ('union','intersect')
+                    THEN p.value_type='list' AND json_type(p.value_json)='array'
+              WHEN g.merge_mode IN ('min','max')
+                    THEN (COALESCE(g.declared_type,p.value_type)='number'
+                          AND p.value_type='number' AND p.value_num IS NOT NULL)
+                      OR (COALESCE(g.declared_type,p.value_type)='date' AND p.value_text IS NOT NULL
+                          AND p.value_text=substr(p.value_text,1,10)
+                          AND length(CAST(p.value_text AS BLOB))=10
+                          AND substr(p.value_text,1,10) GLOB '????-??-??'
+                          AND p.value_num IS NOT NULL
+                          AND date(substr(p.value_text,1,10))=substr(p.value_text,1,10))
+                      -- value_num is derived by Rust's RFC3339 parser, so SQL accepts the same datetimes.
+                      OR (COALESCE(g.declared_type,p.value_type)='datetime'
+                          AND p.value_text IS NOT NULL AND p.value_num IS NOT NULL)
+              ELSE 1 END AS type_fits
+    FROM grouped g JOIN properties p ON p.property_id=g.property_id;
+CREATE VIEW effective_properties_override AS
+  WITH ranked AS (
+    SELECT s.*,ROW_NUMBER() OVER(
+      PARTITION BY target_id,key ORDER BY depth
+    ) AS rn
+      FROM scope_property_states s
+     WHERE merge_mode='override'
+  )
+  SELECT target_id,key,COALESCE(declared_type,value_type) AS value_type,
+         CASE WHEN status='valid' THEN value_text END AS value_text,
+         CASE WHEN status='valid' THEN value_num END AS value_num,
+         CASE WHEN status='valid' THEN value_json END AS value_json,
+         source_block_id,origin,depth AS inheritance_depth,
+         CASE WHEN status IN ('storage_conflict','duplicate_conflict') THEN 1 ELSE 0 END AS has_conflict
+    FROM ranked WHERE rn=1;
+CREATE VIEW merge_contributors AS
+  WITH bounded AS (
+    SELECT s.*,
+           MIN(CASE WHEN status='unset' THEN depth END) OVER(
+             PARTITION BY target_id,key
+           ) AS unset_depth
+      FROM scope_property_states s
+     WHERE merge_mode<>'override'
+  )
+  SELECT target_id,key,merge_mode,declared_type,property_id,value_type,value_text,value_num,
+         value_json,source_block_id,origin,depth
+    FROM bounded
+   WHERE status='valid' AND type_fits=1 AND (unset_depth IS NULL OR depth<unset_depth);
+CREATE VIEW effective_list_properties AS
+  WITH contributors AS (
+    SELECT * FROM merge_contributors WHERE merge_mode IN ('union','intersect')
+  ), scopes AS (
+    SELECT target_id,key,merge_mode,COUNT(*) AS scope_count,MIN(depth) AS depth
+      FROM contributors GROUP BY target_id,key,merge_mode
+  ), sources AS (
+    SELECT *,ROW_NUMBER() OVER(PARTITION BY target_id,key,merge_mode ORDER BY depth,property_id) AS rn
+      FROM contributors
+  ), items AS (
+    SELECT DISTINCT c.target_id,c.key,c.merge_mode,c.depth,j.type AS item_type,j.value AS item_value
+      FROM contributors c JOIN json_each(c.value_json) j
+  ), counted AS (
+    SELECT target_id,key,merge_mode,item_type,item_value,COUNT(DISTINCT depth) AS scope_count
+      FROM items GROUP BY target_id,key,merge_mode,item_type,item_value
+  )
+  SELECT s.target_id,s.key,COALESCE(src.declared_type,'list') AS value_type,
+         NULL AS value_text,NULL AS value_num,
+         COALESCE((
+           SELECT json_group_array(
+                    CASE WHEN i.item_type IN ('array','object') THEN json(i.item_value)
+                         WHEN i.item_type='true' THEN json('true')
+                         WHEN i.item_type='false' THEN json('false')
+                         ELSE i.item_value END
+                  )
+             FROM counted i
+            WHERE i.target_id=s.target_id AND i.key=s.key AND i.merge_mode=s.merge_mode
+              AND (s.merge_mode='union' OR i.scope_count=s.scope_count)
+         ),'[]') AS value_json,
+         src.source_block_id,src.origin,s.depth AS inheritance_depth,0 AS has_conflict
+    FROM scopes s JOIN sources src
+      ON src.target_id=s.target_id AND src.key=s.key AND src.merge_mode=s.merge_mode AND src.rn=1;
+CREATE VIEW effective_extreme_properties AS
+  WITH ranked AS (
+    SELECT c.*,
+           MIN(c.depth) OVER (PARTITION BY target_id,key,merge_mode) AS nearest_depth,
+           ROW_NUMBER() OVER(
+      PARTITION BY target_id,key,merge_mode
+      ORDER BY CASE WHEN merge_mode='min' THEN value_num END ASC,
+               CASE WHEN merge_mode='max' THEN value_num END DESC,
+               depth,property_id
+    ) AS rn
+      FROM merge_contributors c WHERE merge_mode IN ('min','max')
+  )
+  SELECT target_id,key,COALESCE(declared_type,value_type) AS value_type,value_text,value_num,value_json,
+         source_block_id,origin,nearest_depth AS inheritance_depth,0 AS has_conflict
+    FROM ranked WHERE rn=1;
+CREATE VIEW effective_merge_empty_properties AS
+  WITH bounded AS (
+    SELECT s.*,
+           MIN(CASE WHEN status='unset' THEN depth END) OVER(
+             PARTITION BY target_id,key
+           ) AS unset_depth,
+           ROW_NUMBER() OVER(
+             PARTITION BY target_id,key
+             ORDER BY CASE WHEN status IN ('storage_conflict','duplicate_conflict') THEN 0 ELSE 1 END,
+                      depth
+           ) AS rn
+      FROM scope_property_states s
+     WHERE merge_mode<>'override'
+  )
+  SELECT b.target_id,b.key,COALESCE(b.declared_type,b.value_type) AS value_type,
+         NULL AS value_text,NULL AS value_num,NULL AS value_json,
+         b.source_block_id,b.origin,b.depth AS inheritance_depth,
+         CASE WHEN b.status IN ('storage_conflict','duplicate_conflict') THEN 1 ELSE 0 END AS has_conflict
+    FROM bounded b
+   WHERE b.rn=1 AND b.unset_depth IS NULL
+     AND NOT EXISTS(
+       SELECT 1 FROM merge_contributors c WHERE c.target_id=b.target_id AND c.key=b.key
+     );
+CREATE VIEW effective_unset_properties AS
+  WITH ranked AS (
+    SELECT s.*,ROW_NUMBER() OVER(PARTITION BY target_id,key ORDER BY depth) AS rn
+      FROM scope_property_states s
+     WHERE merge_mode<>'override' AND status='unset'
+  )
+  SELECT r.target_id,r.key,COALESCE(r.declared_type,r.value_type) AS value_type,
+         NULL AS value_text,NULL AS value_num,NULL AS value_json,
+         r.source_block_id,r.origin,r.depth AS inheritance_depth,0 AS has_conflict
+    FROM ranked r
+   WHERE r.rn=1 AND NOT EXISTS(
+     SELECT 1 FROM merge_contributors c WHERE c.target_id=r.target_id AND c.key=r.key
+   );
+CREATE VIEW effective_properties AS
+  WITH resolved AS (
+    SELECT target_id,key,value_type,value_text,value_num,value_json,source_block_id,origin,
+           inheritance_depth,has_conflict FROM effective_properties_override
+    UNION ALL
+    SELECT target_id,key,value_type,value_text,value_num,value_json,source_block_id,origin,
+           inheritance_depth,has_conflict FROM effective_list_properties
+    UNION ALL
+    SELECT target_id,key,value_type,value_text,value_num,value_json,source_block_id,origin,
+           inheritance_depth,has_conflict FROM effective_extreme_properties
+    UNION ALL
+    SELECT target_id,key,value_type,value_text,value_num,value_json,source_block_id,origin,
+           inheritance_depth,has_conflict FROM effective_merge_empty_properties
+    UNION ALL
+    SELECT target_id,key,value_type,value_text,value_num,value_json,source_block_id,origin,
+           inheritance_depth,has_conflict FROM effective_unset_properties
+  ), depth_limited AS (
+    SELECT DISTINCT a.block_id AS target_id
+      FROM block_ancestry a JOIN blocks ancestor ON ancestor.block_id=a.ancestor_id
+     WHERE a.depth=256
+  )
+  SELECT r.target_id,r.key,r.value_type,
+         CASE WHEN d.target_id IS NULL THEN r.value_text END AS value_text,
+         CASE WHEN d.target_id IS NULL THEN r.value_num END AS value_num,
+         CASE WHEN d.target_id IS NULL THEN r.value_json END AS value_json,
+         r.source_block_id,r.origin,r.inheritance_depth,r.has_conflict,
+         d.target_id IS NOT NULL AS limit_exceeded
+    FROM resolved r LEFT JOIN depth_limited d ON d.target_id=r.target_id;
+CREATE TABLE cache_block_ancestry(
+  block_id TEXT NOT NULL,
+  ancestor_id TEXT NOT NULL,
+  depth INTEGER NOT NULL,
+  PRIMARY KEY(block_id,ancestor_id)
+) WITHOUT ROWID;
+CREATE INDEX cache_block_ancestry_by_ancestor
+  ON cache_block_ancestry(ancestor_id,block_id);
+CREATE TABLE cache_effective_properties(
+  target_id TEXT NOT NULL,
+  key TEXT NOT NULL,
+  value_type TEXT NOT NULL,
+  value_text TEXT,
+  value_num REAL,
+  value_json TEXT,
+  source_block_id TEXT,
+  origin TEXT NOT NULL,
+  inheritance_depth INTEGER NOT NULL,
+  has_conflict INTEGER NOT NULL,
+  limit_exceeded INTEGER NOT NULL,
+  PRIMARY KEY(target_id,key)
+) WITHOUT ROWID;
+CREATE INDEX cache_effective_properties_by_key
+  ON cache_effective_properties(key,target_id);
+CREATE TABLE predicate_rules(
+  name TEXT PRIMARY KEY,
+  inverse TEXT,
+  symmetric INTEGER NOT NULL CHECK(symmetric IN (0,1)),
+  transitive INTEGER NOT NULL CHECK(transitive IN (0,1)),
+  max_depth INTEGER NOT NULL CHECK(max_depth BETWEEN 1 AND 32)
+) WITHOUT ROWID;
+CREATE TABLE relation_edge_sources(
+  edge_id INTEGER PRIMARY KEY,
+  predicate TEXT NOT NULL,
+  origin_key TEXT NOT NULL,
+  source_path TEXT NOT NULL,
+  target_path TEXT,
+  target_text TEXT NOT NULL,
+  origin TEXT NOT NULL CHECK(origin IN ('authored','promoted')),
+  block_id TEXT,
+  span_start INTEGER,
+  span_end INTEGER,
+  CHECK((span_start IS NULL)=(span_end IS NULL))
+);
+CREATE INDEX relation_edge_sources_by_predicate
+  ON relation_edge_sources(predicate,source_path,target_path);
+CREATE INDEX relation_edge_sources_by_target
+  ON relation_edge_sources(predicate,target_path,source_path);
+CREATE VIEW promoted_edges AS
+  SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end
+    FROM relation_edge_sources WHERE origin='promoted';
+CREATE VIEW relation_edges AS
+  SELECT predicate,origin_key,source_path,target_path,target_text,origin,block_id,span_start,span_end
+    FROM relation_edge_sources
+  UNION ALL
+  SELECT r.inverse,e.origin_key,e.target_path,e.source_path,e.source_path,e.origin,e.block_id,e.span_start,e.span_end
+    FROM relation_edge_sources e JOIN predicate_rules r ON r.name=e.predicate
+   WHERE r.inverse IS NOT NULL AND e.target_path IS NOT NULL
+  UNION ALL
+  SELECT e.predicate,e.origin_key,e.target_path,e.source_path,e.source_path,e.origin,e.block_id,e.span_start,e.span_end
+    FROM relation_edge_sources e JOIN predicate_rules r ON r.name=e.predicate
+   WHERE r.symmetric=1 AND e.target_path IS NOT NULL;
+CREATE VIEW relation_closure AS
+  WITH RECURSIVE walk(predicate,source_path,target_path,depth,max_depth) AS (
+    SELECT e.predicate,e.source_path,e.target_path,1,
+           CASE WHEN r.transitive=1 THEN COALESCE(r.max_depth,12) ELSE 1 END
+      FROM relation_edges e LEFT JOIN predicate_rules r ON r.name=e.predicate
+     WHERE e.target_path IS NOT NULL
+    UNION
+    SELECT w.predicate,w.source_path,e.target_path,w.depth+1,w.max_depth
+      FROM walk w JOIN relation_edges e
+        ON e.predicate=w.predicate AND e.source_path=w.target_path
+     WHERE w.depth<w.max_depth AND e.target_path IS NOT NULL
+  )
+  SELECT predicate,source_path,target_path,MIN(depth) AS depth
+    FROM walk WHERE source_path<>target_path
+   GROUP BY predicate,source_path,target_path;
+CREATE TABLE cache_relation_edges(
+  cache_id INTEGER PRIMARY KEY,
+  predicate TEXT NOT NULL,
+  origin_key TEXT NOT NULL,
+  source_path TEXT NOT NULL,
+  target_path TEXT,
+  target_text TEXT NOT NULL,
+  origin TEXT NOT NULL CHECK(origin IN ('authored','promoted')),
+  block_id TEXT,
+  span_start INTEGER,
+  span_end INTEGER
+);
+CREATE INDEX cache_relation_edges_by_target
+  ON cache_relation_edges(predicate,target_path,source_path);
+CREATE TABLE cache_relation_closure(
+  predicate TEXT NOT NULL,
+  source_path TEXT NOT NULL,
+  target_path TEXT NOT NULL,
+  depth INTEGER NOT NULL,
+  PRIMARY KEY(predicate,source_path,target_path)
+) WITHOUT ROWID;
+CREATE INDEX cache_relation_closure_by_target
+  ON cache_relation_closure(predicate,target_path,source_path);
+CREATE TABLE cache_promoted_edges(
+  cache_id INTEGER PRIMARY KEY,
+  predicate TEXT NOT NULL,
+  origin_key TEXT NOT NULL,
+  source_path TEXT NOT NULL,
+  target_path TEXT,
+  target_text TEXT NOT NULL,
+  origin TEXT NOT NULL CHECK(origin='promoted'),
+  block_id TEXT,
+  span_start INTEGER,
+  span_end INTEGER
+);
+CREATE INDEX cache_promoted_edges_by_target
+  ON cache_promoted_edges(predicate,target_path,source_path);
+CREATE TABLE tasks(
+  block_id TEXT PRIMARY KEY REFERENCES blocks(block_id) ON DELETE CASCADE,
+  status_char TEXT NOT NULL,
+  done INTEGER NOT NULL CHECK(done IN (0,1)),
+  counts INTEGER NOT NULL DEFAULT 1 CHECK(counts IN (0,1)),
+  CHECK(counts=1 OR done=0)
+);
+CREATE VIEW block_task_rollup AS
+  SELECT a.ancestor_id AS block_id,SUM(t.counts) AS task_count,SUM(t.done) AS completed_task_count,
+    CASE WHEN SUM(t.counts)=0 THEN NULL ELSE 1.0*SUM(t.done)/SUM(t.counts) END AS task_progress
+  FROM block_ancestry a JOIN tasks t ON t.block_id=a.block_id GROUP BY a.ancestor_id;
+CREATE VIEW file_task_rollup AS
+  SELECT b.file_id,SUM(t.counts) AS task_count,SUM(t.done) AS completed_task_count,
+    CASE WHEN SUM(t.counts)=0 THEN NULL ELSE 1.0*SUM(t.done)/SUM(t.counts) END AS task_progress
+  FROM tasks t JOIN blocks b ON b.block_id=t.block_id GROUP BY b.file_id;
+CREATE TABLE tags(
+  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  tag TEXT NOT NULL,               -- as written, without '#'
+  key TEXT NOT NULL,               -- lower case: tags compare case-insensitively
+  line INTEGER                     -- body line; NULL for a front matter tag
+);
+CREATE INDEX tags_by_key ON tags(key);
+CREATE TABLE aliases(
+  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  alias TEXT NOT NULL,             -- from front matter `aliases`
+  key TEXT NOT NULL
+);
+CREATE INDEX aliases_by_key ON aliases(key);
+CREATE TABLE file_diagnostics(
+  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  severity TEXT NOT NULL DEFAULT 'warning' CHECK(severity IN ('error','warning','info')),
+  message TEXT NOT NULL
+);
+CREATE TABLE task_statuses(
+  character TEXT PRIMARY KEY NOT NULL,
+  label TEXT NOT NULL,
+  counts TEXT NOT NULL CHECK(counts IN ('open','complete','excluded'))
+) WITHOUT ROWID;
+CREATE VIRTUAL TABLE fts USING fts5(
+  title, body,
+  content='', contentless_delete=1,
+  tokenize='unicode61 remove_diacritics 2'
+);
+";
+
+pub(super) fn schema_objects(conn: &Connection) -> rusqlite::Result<BTreeSet<(String, String)>> {
+    let mut statement = conn.prepare(
+        "SELECT type, name FROM sqlite_schema
+         WHERE type IN ('table', 'index', 'view', 'trigger')
+           AND (type = 'index' OR name NOT LIKE 'sqlite_%')
+         ORDER BY type, name",
+    )?;
+    statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect()
+}
+
+pub(super) fn is_corrupt_sqlite_error(error: &rusqlite::Error) -> bool {
+    matches!(
+        error,
+        rusqlite::Error::SqliteFailure(code, _)
+            if matches!(
+                code.code,
+                rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase
+            )
+    )
+}
+
+/// Checks the full current schema without modifying the index.
+///
+/// `None` means the file has another schema version and normal open handling should decide
+/// whether to rebuild it. `Some(false)` means its current version is missing a required
+/// table, index, view, or trigger.
+pub fn current_schema_is_complete(path: &Path) -> Result<Option<bool>> {
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version != SCHEMA_VERSION {
+        return Ok(None);
+    }
+
+    let expected = Connection::open_in_memory()?;
+    expected.execute_batch(SCHEMA)?;
+    let expected = schema_objects(&expected)?;
+    let actual = schema_objects(&conn)?;
+    Ok(Some(expected.is_subset(&actual)))
+}
+
+/// Lets `Index::open` decide whether a corrupt derived index can be rebuilt.
+pub fn current_schema_is_complete_for_rebuild(path: &Path) -> Result<Option<bool>> {
+    match current_schema_is_complete(path) {
+        Err(Error::Index(error)) if is_corrupt_sqlite_error(&error) => Ok(None),
+        result => result,
+    }
+}
+
+/// Refuses a path that [`Index::open`] must not be given when a person typed it. `open`
+/// replaces a file it cannot use and adds its tables to an unversioned database, so this
+/// allows only a missing or empty file, an index of any version, or a damaged file with
+/// the index's own name. The draft store beside the index is never one of these.
+pub fn ensure_replaceable_index(path: &Path) -> Result<()> {
+    match fs::metadata(path) {
+        Ok(metadata) if metadata.is_file() && metadata.len() == 0 => return Ok(()),
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(source) => {
+            return Err(Error::Io {
+                path: path.to_path_buf(),
+                source,
+            });
+        }
+    }
+    let tables = || -> rusqlite::Result<BTreeSet<String>> {
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        let mut statement = conn.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'")?;
+        statement.query_map([], |row| row.get(0))?.collect()
+    };
+    let replaceable = match tables() {
+        Ok(tables) => tables.is_empty() || (tables.contains("files") && tables.contains("fts")),
+        Err(error) if is_corrupt_sqlite_error(&error) => {
+            path.file_name() == Some(std::ffi::OsStr::new("index.sqlite"))
+        }
+        Err(error) => return Err(error.into()),
+    };
+    if !replaceable {
+        return Err(Error::Index(rusqlite::Error::InvalidParameterName(
+            format!(
+                "{} is not a notes index; refusing to replace it",
+                path.display()
+            ),
+        )));
+    }
+    Ok(())
+}
