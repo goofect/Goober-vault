@@ -27,7 +27,9 @@ Other rows may also be out of date: D129, D130, D140, D144, D153 and D154 have f
 
 Code audited: `main` at 7cfa1cb. An item is one build slice (`docs/build-playbook.md`) or one gap decision (D129–D154). It scores 1 when built with automated tests, 0.5 when partly built, 0 when missing. Checked by reading code and test names, not by running the app.
 
-**90 of 108 (83%),** updated after #133 (D126) and the desktop extension wiring. Slices 69 of 82; decisions 21 of 26. This is a count of items, not of effort: the remaining items are larger than average, W7 above all.
+**95 of 108 (88%),** updated after #133 (D126) and the desktop extension wiring, then for W2, W5 and W6 on 2026-12-15. Slices 74 of 82; decisions 21 of 26. This is a count of items, not of effort: the remaining items are larger than average, W7 above all.
+
+W5 was rescored on 2026-12-15. The migration runner (#145) and `notes context` (#154) were built after the count above. `notes query <view-id> | --expr` and the `context.compile` Host request were added with the W5 finishing change. The W2 and W6 rows follow the update above. The other rows still describe 7cfa1cb.
 
 | Part | Score | Not finished |
 | --- | --- | --- |
@@ -40,7 +42,7 @@ Code audited: `main` at 7cfa1cb. An item is one build slice (`docs/build-playboo
 | W2, tokens and themes | 5 / 5 | W2b built (#134, then this change); native runs are `not run` (see below) |
 | W3, visual rules | 3.5 / 4 | Canvas nodes do not use rule styles |
 | W4, extensions | 5 / 5 | |
-| W5, CLI | 3 / 5 | Migration runner; `notes context` |
+| W5, CLI | 5 / 5 | |
 | W6, canvas | 4 / 4 | 2,000-node pan and zoom smoothness is unmeasured |
 | W7, collaboration | 0 / 6 | Not started beyond the trace spike report |
 

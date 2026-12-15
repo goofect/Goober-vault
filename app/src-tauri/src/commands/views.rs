@@ -182,6 +182,16 @@ pub(crate) async fn saved_view_run(
     Ok(spawn_blocking(move || session.run_saved_view(&request)).await??)
 }
 
+/// `context.compile` (W5, D127): the same read-only packet `notes context` prints.
+#[tauri::command]
+pub(crate) async fn context_compile(
+    request: notes_core::context::ContextRequest,
+    state: State<'_, AppState>,
+) -> HostResult<notes_core::context::ContextPacket> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.compile_context(&request)).await??)
+}
+
 #[tauri::command]
 pub(crate) async fn layout_panel_view_run(
     request: notes_core::views::LayoutPanelViewRequest,

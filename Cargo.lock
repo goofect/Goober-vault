@@ -2789,6 +2789,7 @@ dependencies = [
 name = "notes-cli"
 version = "0.0.1"
 dependencies = [
+ "chrono",
  "clap",
  "notes-core",
  "rusqlite",

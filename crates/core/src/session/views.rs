@@ -315,6 +315,19 @@ impl VaultSession {
             .run_saved_view(&vault, request)
     }
 
+    /// Compiles a declared context slice (D127) from one published index and vault snapshot.
+    /// This is the call `notes context` makes, so the app and the CLI print the same bytes.
+    /// It reads only and never writes.
+    pub fn compile_context(
+        &self,
+        request: &crate::context::ContextRequest,
+    ) -> Result<crate::context::ContextPacket> {
+        let _published = self.shared.published.read().unwrap();
+        let vault = self.shared.vault.read().unwrap().clone();
+        let reader = self.shared.reader.lock().unwrap();
+        crate::context::compile(&vault, &reader, request)
+    }
+
     pub fn run_saved_view_cancellable<F>(
         &self,
         request: &crate::views::SavedViewRequest,

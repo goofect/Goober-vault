@@ -5,8 +5,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use notes_core::catalog::Catalog;
-use notes_core::index::Index;
+use notes_core::index::{Index, IndexReader};
 use notes_core::vault::Vault;
+use notes_core::views::SavedViewRequest;
 
 struct TestDirectory(PathBuf);
 
@@ -342,4 +343,209 @@ fn validate_reports_core_diagnostics_deterministically_and_never_writes() {
     let catalog = Catalog::open_read_only(&vault_path).unwrap();
     assert_eq!(catalog.events().len(), event_count);
     assert_eq!(fs::read(vault_path.join("Alpha.md")).unwrap(), alpha_before);
+}
+
+fn invoke_view(vault: &Path, index: &Path, arguments: &[&str], json: bool) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_notes"));
+    command
+        .arg("query")
+        .arg(vault)
+        .arg("--index")
+        .arg(index)
+        .args(arguments);
+    if json {
+        command.arg("--json");
+    }
+    command.output().unwrap()
+}
+
+/// A vault with three entries out of display order, one saved board view, and its index.
+fn view_fixture(temp: &TestDirectory) -> (PathBuf, PathBuf) {
+    let vault_path = temp.path().join("vault");
+    let index_path = temp.path().join("index.sqlite");
+    fs::create_dir_all(vault_path.join(".notes-app/views")).unwrap();
+    fs::create_dir_all(vault_path.join("Group")).unwrap();
+    fs::write(
+        vault_path.join("Group/Zulu.md"),
+        "---\nstatus: active\nrank: 1\n---\nA neutral entry.\n\n- [ ] item one\n",
+    )
+    .unwrap();
+    fs::write(
+        vault_path.join("Group/Beta.md"),
+        "---\nstatus: inactive\nrank: 3\n---\nAnother neutral entry.\n",
+    )
+    .unwrap();
+    fs::write(
+        vault_path.join("Group/Alpha.md"),
+        "---\nstatus: active\nrank: 2\n---\nA third neutral entry.\n",
+    )
+    .unwrap();
+    fs::write(
+        vault_path.join(".notes-app/views/entries.json"),
+        r#"{
+          "id":"entries","name":"Entries","kind":"board",
+          "source":{"folder":"Group/**","where":"property(\"status\") == \"active\""},
+          "fields":["status","rank"],"group_by":"status",
+          "sort":[{"field":"rank","dir":"asc"}]
+        }"#,
+    )
+    .unwrap();
+
+    let vault = Vault::open(&vault_path).unwrap();
+    let (mut index, _) = Index::open(&index_path).unwrap();
+    index.sync(&vault).unwrap();
+    drop(index);
+    (vault_path, index_path)
+}
+
+#[test]
+fn saved_view_query_matches_the_core_call_the_app_uses_and_never_writes() {
+    let temp = TestDirectory::new();
+    let (vault_path, index_path) = view_fixture(&temp);
+    let index_before = fs::read(&index_path).unwrap();
+
+    let output = invoke_view(
+        &vault_path,
+        &index_path,
+        &["entries", "--today", "2026-12-11"],
+        true,
+    );
+    assert!(
+        output.status.success(),
+        "view query failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let printed: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+
+    // The desktop app runs a saved view through this same reader call.
+    let vault = Vault::open(&vault_path).unwrap();
+    let reader = IndexReader::open(&index_path).unwrap();
+    let expected = reader
+        .run_saved_view(
+            &vault,
+            &SavedViewRequest {
+                id: "entries".into(),
+                focused_note: None,
+                cursor: None,
+                page_size: 100,
+                today: "2026-12-11".into(),
+                view: None,
+                overrides: None,
+            },
+        )
+        .unwrap();
+    drop(reader);
+    assert_eq!(printed, serde_json::to_value(&expected).unwrap());
+
+    let rows = printed["page"]["rows"].as_array().unwrap();
+    let notes = rows
+        .iter()
+        .map(|row| row["note"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(notes, ["Group/Zulu.md", "Group/Alpha.md"]);
+    assert_eq!(printed["groups"][0]["value"], "active");
+
+    let again = invoke_view(
+        &vault_path,
+        &index_path,
+        &["entries", "--today", "2026-12-11"],
+        true,
+    );
+    assert_eq!(again.stdout, output.stdout);
+
+    let human = invoke_view(
+        &vault_path,
+        &index_path,
+        &["entries", "--today", "2026-12-11"],
+        false,
+    );
+    assert!(human.status.success());
+    let human = output_text(&human);
+    assert!(human.starts_with("NOTE\tPROPERTIES\tFORMULAS\n"));
+    assert!(human.find("Group/Zulu.md").unwrap() < human.find("Group/Alpha.md").unwrap());
+    assert!(!human.contains("Group/Beta.md"));
+    assert!(human.contains("group\t\"active\"\t2\n"));
+
+    assert_eq!(fs::read(&index_path).unwrap(), index_before);
+}
+
+#[test]
+fn expression_query_runs_a_typed_where_over_notes_or_blocks() {
+    let temp = TestDirectory::new();
+    let (vault_path, index_path) = view_fixture(&temp);
+    let index_before = fs::read(&index_path).unwrap();
+
+    let notes = invoke_view(
+        &vault_path,
+        &index_path,
+        &["--expr", r#"property("status") == "inactive""#],
+        true,
+    );
+    assert!(
+        notes.status.success(),
+        "expression query failed: {}",
+        String::from_utf8_lossy(&notes.stderr)
+    );
+    let notes: serde_json::Value = serde_json::from_slice(&notes.stdout).unwrap();
+    let rows = notes["page"]["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["note"], "Group/Beta.md");
+    assert!(rows[0]["block_id"].is_null());
+
+    let blocks = invoke_view(
+        &vault_path,
+        &index_path,
+        &[
+            "--expr",
+            r#"property("status") == "active""#,
+            "--scope",
+            "blocks",
+        ],
+        true,
+    );
+    assert!(
+        blocks.status.success(),
+        "block expression query failed: {}",
+        String::from_utf8_lossy(&blocks.stderr)
+    );
+    let blocks: serde_json::Value = serde_json::from_slice(&blocks.stdout).unwrap();
+    let rows = blocks["page"]["rows"].as_array().unwrap();
+    assert!(!rows.is_empty());
+    assert!(rows.iter().all(|row| row["note"] != "Group/Beta.md"));
+
+    // An expression is compiled by the core: bad syntax is invalid input, not a conflict.
+    let invalid = invoke_view(&vault_path, &index_path, &["--expr", "property("], true);
+    assert_eq!(invalid.status.code(), Some(1));
+    let error: serde_json::Value = serde_json::from_slice(&invalid.stdout).unwrap();
+    assert_eq!(error["exit_code"], 1);
+
+    assert_eq!(fs::read(&index_path).unwrap(), index_before);
+}
+
+#[test]
+fn view_query_rejects_missing_views_and_mixed_sources_with_exit_1() {
+    let temp = TestDirectory::new();
+    let (vault_path, index_path) = view_fixture(&temp);
+
+    let missing = invoke_view(&vault_path, &index_path, &["no-such-view"], false);
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("no-such-view"));
+
+    for arguments in [
+        &[][..],
+        &["entries", "--expr", "true"][..],
+        &["entries", "--request-file", "request.json"][..],
+        &["--request-file", "request.json", "--page-size", "5"][..],
+        &["entries", "--scope", "blocks"][..],
+        &["entries", "--today", "11/12/2026"][..],
+        &["entries", "--page-size", "0"][..],
+    ] {
+        let output = invoke_view(&vault_path, &index_path, arguments, false);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{arguments:?} must be invalid input; stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }

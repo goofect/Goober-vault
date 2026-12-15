@@ -6,6 +6,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use ts_rs::TS;
 
 use crate::index::IndexReader;
 use crate::markdown::analyze;
@@ -30,20 +31,22 @@ const BLOCK_KINDS: &[&str] = &[
 ];
 const MAX_CONTEXT_SPEC_BYTES: u64 = 1024 * 1024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum ContextFormat {
     Json,
     Markdown,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Asks for one declared context slice, started at a note given by vault-relative path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ContextRequest {
     pub context_id: String,
     pub note_path: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// The compiled packet: `text` is the exact output, already in the spec's `format`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct ContextPacket {
     pub context_id: String,
     pub format: ContextFormat,
@@ -206,9 +209,9 @@ pub fn compile(
         if header_chars > spec.max_chars {
             included.pop();
             if position == 0 {
-                return Err(invalid(format!(
-                    "context_limit_too_small: need {header_chars} characters"
-                )));
+                return Err(Error::ContextLimitTooSmall {
+                    needed: header_chars,
+                });
             }
             cut = Some(OmittedCounts {
                 notes: paths.len() - position,
