@@ -1,6 +1,7 @@
 export type * from "./AppPropertyRestore";
 export type * from "./AppPropertyState";
 export type * from "./AppPropertyWrite";
+export type * from "./AppliedWindowMaterial";
 export type * from "./Backlink";
 export type * from "./BackupOptions";
 export type * from "./BackupReport";

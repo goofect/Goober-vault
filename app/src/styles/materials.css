@@ -1,0 +1,37 @@
+/* Native window materials (W2b, D154). The shell applies the material to the whole window
+   and sets data-window-material on the root only while the window shows one. Chrome
+   (docks, dock strips, the sidebar, the status bar) lets it through a tint of the theme's
+   own chrome colour; --window-material-tint is the smallest tint that keeps text at
+   4.5:1 (features/theme/material.ts). Editor and reading surfaces stay opaque. Without the
+   attribute none of these rules match, and the chrome tokens stay the opaque fallback. */
+:root[data-window-material] {
+  --window-material-chrome: color-mix(in srgb, var(--surface-elevated) var(--window-material-tint, 100%), transparent);
+}
+:root[data-window-material],
+:root[data-window-material] body,
+:root[data-window-material] #root,
+:root[data-window-material] .app,
+:root[data-window-material] .workspace-shell {
+  background-color: transparent;
+}
+:root[data-window-material] .workspace-dock,
+:root[data-window-material] .workspace-dock-strip,
+:root[data-window-material] .status-bar {
+  background-color: var(--window-material-chrome);
+}
+:root[data-window-material] .workspace-dock .sidebar,
+:root[data-window-material] .workspace-dock .workspace-dock-strip-item {
+  background-color: transparent;
+}
+:root[data-window-material] .workspace-dock .workspace-theme {
+  --dv-group-view-background-color: transparent;
+  --dv-tabs-and-actions-container-background-color: transparent;
+  --dv-activegroup-hiddenpanel-tab-background-color: transparent;
+  --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
+}
+/* A dock can hold an editor or a canvas: those are reading surfaces and keep their backing. */
+:root[data-window-material] .workspace-dock .workspace-panel-content[data-panel-kind="editor"],
+:root[data-window-material] .workspace-dock .workspace-panel-content[data-panel-kind="canvas"],
+:root[data-window-material] .workspace-main {
+  background-color: var(--surface-base);
+}

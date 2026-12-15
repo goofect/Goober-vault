@@ -1,6 +1,7 @@
 import { createSignal } from "solid-js";
 import { host } from "../../host";
 import type { ThemeDiagnostic, ThemeLoad } from "../../host";
+import { refreshWindowMaterial } from "./material";
 
 const STYLE_ID = "active-theme-tokens";
 const SELECTOR = ":root[data-active-theme]";
@@ -66,7 +67,8 @@ export function loadActiveTheme(reset = false): Promise<void> {
   return host
     .themeActive()
     .then((theme) => {
-      applyThemeForGeneration(theme, requestGeneration, themeLoadGeneration);
+      // The theme's tokens decide the chrome tint, so the material is shown after them.
+      if (applyThemeForGeneration(theme, requestGeneration, themeLoadGeneration)) return refreshWindowMaterial();
     })
     .catch((error: unknown) => {
       if (applyThemeForGeneration(null, requestGeneration, themeLoadGeneration)) {

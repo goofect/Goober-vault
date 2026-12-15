@@ -541,6 +541,7 @@ pub fn run(started: Instant) {
             commands::views::workspace_state_read,
             commands::views::workspace_state_write,
             shell_theme::theme_active,
+            shell_theme::window_material_refresh,
             commands::views::layouts_list,
             commands::views::keymap_read,
             commands::views::layout_save,

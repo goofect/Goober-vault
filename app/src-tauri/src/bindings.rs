@@ -61,6 +61,7 @@ use crate::extensions::{
     ExtensionCommandRun, ExtensionEntrypoint, ExtensionImportNote, ExtensionInfo, ExtensionPatch,
     ExtensionPatchOutcome,
 };
+use crate::shell_theme::AppliedWindowMaterial;
 use crate::workspace_state::{PanelViewState, WindowGeometry, WorkspaceState, ZoomChange};
 use crate::{
     CloseRequest, CloseRequestKind, EmbedLoad, HostError, Metrics, OpenedVault, VaultEnvelope,
@@ -245,6 +246,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         WindowGeometry,
         WorkspaceState,
         ZoomChange,
+        AppliedWindowMaterial,
     ];
 
     for entry in std::fs::read_dir(out_dir)? {
