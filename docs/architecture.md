@@ -4,11 +4,36 @@
 
 - `crates/core/` owns vault scanning, Markdown parsing, the rebuildable index, search,
   note reads and revision-aware saves. It has no Tauri dependency.
+- `crates/ext/` owns extension manifests and the Wasmtime runtime (W4). It depends on
+  `notes-core` and has no Tauri dependency.
+- `crates/cli/` is the `notes` command line over `notes-core`.
 - `app/src-tauri/` is the Host API. Commands validate inputs and call `notes-core`; it
   owns the active `VaultSession` and sends typed events over Tauri channels.
 - `app/src/` is the SolidJS renderer. Screens call the host client in `app/src/host/`;
   they do not invoke Tauri commands directly.
 - `app/` is the only frontend package. Setup and commands are in `docs/development.md`.
+
+## Code layout
+
+Large modules are split by feature into child files, so one change touches one small
+file and parallel work rarely meets in the same file.
+
+- **Tests beside their module.** A core module's unit tests live in `<module>/tests.rs`,
+  declared as `#[cfg(test)] mod tests;`, so they keep access to private items.
+- **`VaultSession` by feature.** `session.rs` keeps opening, the index writer thread,
+  the watcher and shared state. Its public methods live in `impl VaultSession` blocks in
+  `session/`: `workspace`, `reading`, `live`, `lookup`, `views`, `schemas`, `properties`,
+  `edits`, `catalog` and `files`. Methods stay on `VaultSession`, so callers do not
+  change. A method that only sibling modules call is `pub(super)`.
+- **Host commands by feature.** Command bodies live in `app/src-tauri/src/commands/`, one
+  file per feature (`vault`, `editor`, `properties`, `views`, `catalog`, `drafts`,
+  `lookup`, `files`, `blocks`, `schemas`, `shell`). The `generate_handler!` list stays in
+  `lib.rs`, because the command registry tests read it from there.
+- **Direction of dependencies (target).** Pure parsing and value code (`markdown`,
+  `source_offset`, `formula`, `predicates`) at the bottom; stores (`index`, `catalog`,
+  `storage`) above them; feature logic above that; `session` on top. Some modules still
+  depend on each other in both directions (`index` and `catalog`, `catalog` and
+  `metadata`, `migrate` on `session`); new code should not add more.
 
 ## Vault open and index
 
@@ -157,18 +182,16 @@ it knowingly:
 
 ## Planned parts and where they attach
 
-These are specified in `docs/implementation-roadmap.md` and are not built yet. Do not
-describe them as working in other docs.
+These are specified in `docs/implementation-roadmap.md`;
+`docs/audit/roadmap-conformance.md` records which parts are built.
 
-- **Extensions (W4, D123, D128).** The Wasmtime runtime and the manifest parser live in
-  `crates/core`, which keeps its no-Tauri rule; the host only forwards `extension.invoke`
-  and the enable list. An extension is a core WASM module with no WASI whose only import is
-  `notes_host.request`. Each invocation gets a fresh `Store` with fuel, memory and
-  wall-clock limits. Extensions never write to disk or SQLite: patches they propose go
-  through the revision-checked save path after the person confirms them. Whether an
-  extension runs is device-local. The enabled list is `extensions-enabled.json` in the
-  vault's per-user app data beside the index, never inside the vault, and the watcher gains
-  `.notes-app/extensions` when W4 lands.
+- **Extensions (W4, D123, D128).** Built in `crates/ext` (see the package boundary
+  above); the host forwards `extension.invoke` and the enable list. An extension is a
+  core WASM module with no WASI whose only import is `notes_host.request`. Each
+  invocation gets a fresh `Store` with fuel, memory and wall-clock limits. Extensions
+  never write to disk or SQLite: patches they propose go through the revision-checked
+  save path after the person confirms them. The enabled list is device-local, beside the
+  index, never inside the vault.
 - **Caches (D42, D126).** Materialized caches that come with typed queries are named
   `cache_<name>`. Each is checked in CI against an Appendix A view or a named code oracle
   (D104). The derived tables above (`tags`, `aliases`, `blocks`) are not caches.
