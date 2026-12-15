@@ -169,6 +169,8 @@ use app_properties::*;
 use block_identities::*;
 #[allow(unused_imports)]
 use catalog_files::*;
+/// Atomic writers the collaboration logs and markers share with the catalog (W7).
+pub(crate) use catalog_files::{replace_file, write_new_atomic};
 #[allow(unused_imports)]
 use catalog_open::*;
 #[allow(unused_imports)]

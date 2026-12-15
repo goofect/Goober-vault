@@ -23,6 +23,7 @@ uuid = { version = "1.29.3", features = ["v4"] }
 toml = "1.2.3"
 chrono = "0.4.45"
 cssparser = "=0.38.0"
+yrs = { version = "0.28.2", features = ["sync"] }
 
 [target.'cfg(unix)'.dependencies]
 # statfs, for the filesystem-type check (D50, D51). Already in the lockfile via std users.

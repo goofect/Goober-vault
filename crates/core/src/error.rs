@@ -81,6 +81,12 @@ pub enum Error {
     /// No live document is open under this key, or its edits could not be applied.
     #[error("{0}")]
     Live(String),
+    /// A collaboration request on a shared note could not be carried out (W7).
+    #[error("{0}")]
+    Collab(String),
+    /// The `.md` file is not the version a compare was resolved against (7.6, W7).
+    #[error("{0}")]
+    CollabStaleDisk(String),
 }
 
 impl Error {
@@ -123,6 +129,8 @@ impl Error {
             Error::SchemaNotFound(_) => "schema_not_found",
             Error::LiveStale(_) => "live_stale",
             Error::Live(_) => "live",
+            Error::Collab(_) => "collab",
+            Error::CollabStaleDisk(_) => "stale_disk",
         }
     }
 }

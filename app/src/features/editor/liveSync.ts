@@ -86,6 +86,40 @@ export class LiveSync {
     void this.backend.close(this.key).catch(() => {});
   }
 
+  /** Runs one request that changes the core's document itself (a collaboration pass,
+   *  W7) with nothing else in flight. Pending edits are sent first; the request gets the
+   *  next revision. Edits typed while it runs are held, and `settle` rewrites them for the
+   *  document the request produced (in the core's order, they come after it). */
+  async exclusive<T>(
+    request: (revision: number) => Promise<T>,
+    settle: (result: T, held: SourceEdit[][]) => SourceEdit[][],
+  ): Promise<T> {
+    // Settle until the core holds exactly the editor's text: nothing pending, nothing out.
+    while (this.inFlight || (this.pending.length > 0 && !this.broken && !this.closed)) {
+      if (this.inFlight) await this.inFlight;
+      else await this.flush();
+    }
+    if (this.closed) throw new Error("The live document is closed.");
+    if (this.broken) throw new Error("The live document must restart first.");
+    const revision = ++this.revision;
+    const attempt = (async () => {
+      const result = await request(revision);
+      this.pending = settle(result, this.pending);
+      return result;
+    })();
+    const done = attempt.then(() => {}, () => { this.broken = true; });
+    this.inFlight = done.finally(() => {
+      if (this.inFlight === guarded) this.inFlight = null;
+    });
+    const guarded = this.inFlight;
+    return attempt;
+  }
+
+  /** Keeps a parse a collaboration pass returned, if it still describes the editor. */
+  accept(parse: LiveParse | null): void {
+    if (parse && !this.closed && parse.revision === this.revision) this.setParse(parse);
+  }
+
   /** True when the core's copy needs a restart with the session's exact text. */
   get needsReset(): boolean {
     return this.broken;
