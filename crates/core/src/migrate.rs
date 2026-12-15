@@ -1791,7 +1791,7 @@ fn build_journal(
                 });
                 continue;
             }
-            if crate::session::note_has_unsaved_draft(vault.root(), data_dir, &entry.path)? {
+            if crate::drafts::note_has_unsaved_draft(vault.root(), data_dir, &entry.path)? {
                 catalog_actions.truncate(note_action_start);
                 catalog_changes.truncate(note_change_start);
                 skipped.push(MigrationSkip {
@@ -2309,7 +2309,7 @@ fn run_journal(
             continue;
         }
         if !change.path.starts_with(".notes-app/")
-            && crate::session::note_has_unsaved_draft(vault.root(), data_dir, &change.path)?
+            && crate::drafts::note_has_unsaved_draft(vault.root(), data_dir, &change.path)?
         {
             skipped.push(MigrationSkip {
                 path: change.path.clone(),

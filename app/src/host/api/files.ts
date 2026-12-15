@@ -1,0 +1,25 @@
+// Creating, importing, exporting, backing up, renaming and trashing files.
+
+import { invoke } from "@tauri-apps/api/core";
+import type { BackupOptions, BackupReport, DraftRestoreOutcome, ImportReport, RenameReport } from "../types";
+
+export const filesApi = {
+  /** Creates a note (".md" is added if missing); never replaces a file. Returns its path. */
+  noteCreate: (path: string, text = "") => invoke<string>("note_create", { path, text }),
+  vaultImport: (source: string, destination: string) =>
+    invoke<ImportReport>("vault_import", { source, destination }),
+  vaultExportObsidian: (destination: string) =>
+    invoke<ImportReport>("vault_export_obsidian", { destination }),
+  vaultBackupWorkspace: (destination: string, options: BackupOptions) =>
+    invoke<BackupReport>("vault_backup_workspace", { destination, options }),
+  /** Restores unsaved drafts from a backup of this vault; without `confirmed` it only counts them. */
+  vaultRestoreDrafts: (backup: string, confirmed: boolean) =>
+    invoke<DraftRestoreOutcome>("vault_restore_drafts", { backup, confirmed }),
+  folderCreate: (path: string) => invoke<void>("folder_create", { path }),
+  /** Renames or moves a note, attachment or folder and rewrites the links to it. */
+  pathRename: (from: string, to: string) => invoke<RenameReport>("path_rename", { from, to }),
+  /** Undoes the last rename, restoring links in notes not edited since. */
+  renameUndo: () => invoke<RenameReport>("rename_undo"),
+  /** Moves to the vault's .trash folder. Returns the new path. */
+  pathTrash: (path: string) => invoke<string>("path_trash", { path }),
+};
