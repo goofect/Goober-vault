@@ -27,6 +27,9 @@ export function CanvasGraphics(props: {
   nodes: readonly CanvasNode[];
   bounds: CanvasWorldBounds;
   viewport: CanvasViewport;
+  /** Canvas zoom: the world layer is scaled by this, and the edge and viewport sizes are in
+   *  world units. Defaults to 1. */
+  zoom?: number;
   onRendererMode: (mode: CanvasRendererMode) => void;
   onNavigate: (left: number, top: number) => void;
 }) {
@@ -43,9 +46,11 @@ export function CanvasGraphics(props: {
   let disposed = false;
 
   const [mode, setMode] = createSignal<CanvasRendererMode>("dom");
+  const zoom = () => props.zoom ?? 1;
+  // The minimap keeps its screen size at every zoom, so it is sized from the screen viewport.
   const miniMapSize = createMemo(() => {
-    const availableWidth = Math.max(0, props.viewport.width - 2 * MAP_GAP);
-    const availableHeight = Math.max(0, props.viewport.height - 2 * MAP_GAP);
+    const availableWidth = Math.max(0, props.viewport.width * zoom() - 2 * MAP_GAP);
+    const availableHeight = Math.max(0, props.viewport.height * zoom() - 2 * MAP_GAP);
     const width = Math.min(MAP_WIDTH, availableWidth, availableHeight * MAP_WIDTH / MAP_HEIGHT);
     const fittedWidth = width < 128 ? 0 : width;
     return { width: fittedWidth, height: fittedWidth * MAP_HEIGHT / MAP_WIDTH };
@@ -58,8 +63,8 @@ export function CanvasGraphics(props: {
     miniMapSize().height,
   ));
   const miniMapPosition = createMemo(() => ({
-    left: props.viewport.left + Math.max(MAP_GAP, props.viewport.width - miniMapSize().width - MAP_GAP),
-    top: props.viewport.top + Math.max(MAP_GAP, props.viewport.height - miniMapSize().height - MAP_GAP),
+    left: props.viewport.left + Math.max(MAP_GAP, props.viewport.width * zoom() - miniMapSize().width - MAP_GAP) / zoom(),
+    top: props.viewport.top + Math.max(MAP_GAP, props.viewport.height * zoom() - miniMapSize().height - MAP_GAP) / zoom(),
   }));
 
   createEffect(() => props.onRendererMode(mode()));
@@ -104,12 +109,15 @@ export function CanvasGraphics(props: {
     const layout = miniMapLayout();
     if (viewport.width <= 0 || viewport.height <= 0) return;
 
-    const ratio = pixelRatio();
+    // Edge canvases sit in the scaled world, so their backing follows the zoom too; the
+    // minimap is counter-scaled and keeps the device ratio.
+    const mapRatio = pixelRatio();
+    const ratio = clamp(mapRatio * zoom(), 0.1, 4);
     prepareCanvas(edgeCanvas, viewport.width, viewport.height, ratio);
     prepareCanvas(gpuEdgeCanvas, viewport.width, viewport.height, ratio);
     if (layout) {
-      prepareCanvas(minimapCanvas, layout.width, layout.height, ratio);
-      prepareCanvas(gpuMinimapCanvas, layout.width, layout.height, ratio);
+      prepareCanvas(minimapCanvas, layout.width, layout.height, mapRatio);
+      prepareCanvas(gpuMinimapCanvas, layout.width, layout.height, mapRatio);
     }
     const edgeContext = safe2dContext(edgeCanvas);
     const minimapContext = layout ? safe2dContext(minimapCanvas) : null;
@@ -118,7 +126,7 @@ export function CanvasGraphics(props: {
       return;
     }
 
-    const style = readEdgeStyle(edgeCanvas, edgeColorSwatch, labelColorSwatch, surfaceColorSwatch);
+    const style = readEdgeStyle(edgeCanvas, edgeColorSwatch, labelColorSwatch, surfaceColorSwatch, zoom());
     const minimapStyle = readMiniMapStyle(edgeColorSwatch, viewportColorSwatch);
     try {
       if (currentMode === "webgpu") {
@@ -136,7 +144,7 @@ export function CanvasGraphics(props: {
         if (layout) {
           if (!minimapRenderer || !minimapContext) throw new Error("WebGPU minimap renderer is unavailable.");
           const minimapLines = canvasMiniMapLines(layout, minimapStyle.nodeColor, minimapStyle.viewportColor)
-            .map((line) => scaleLine(line, ratio));
+            .map((line) => scaleLine(line, mapRatio));
           minimapRenderer.draw(minimapLines);
           minimapContext.clearRect(0, 0, layout.width, layout.height);
         }
@@ -144,7 +152,7 @@ export function CanvasGraphics(props: {
         edgeContext.setTransform(ratio, 0, 0, ratio, 0, 0);
         drawCanvasEdges(edgeContext, edges, viewport, style);
         if (layout && minimapContext) {
-          minimapContext.setTransform(ratio, 0, 0, ratio, 0, 0);
+          minimapContext.setTransform(mapRatio, 0, 0, mapRatio, 0, 0);
           drawCanvasMiniMap(minimapContext, layout, minimapStyle);
         }
       }
@@ -192,6 +200,8 @@ export function CanvasGraphics(props: {
           top: `${miniMapPosition().top}px`,
           width: `${miniMapSize().width}px`,
           height: `${miniMapSize().height}px`,
+          transform: zoom() === 1 ? undefined : `scale(${1 / zoom()})`,
+          "transform-origin": zoom() === 1 ? undefined : "0 0",
         }}
         onClick={(event) => {
           const rect = event.currentTarget.getBoundingClientRect();
@@ -280,13 +290,15 @@ function readEdgeStyle(
   edgeSwatch: HTMLElement,
   labelSwatch: HTMLElement,
   surfaceSwatch: HTMLElement,
+  zoom: number,
 ): CanvasDrawStyle {
   return {
     edgeColor: readColor(edgeSwatch),
     labelColor: readColor(labelSwatch),
     surfaceColor: readColor(surfaceSwatch),
     labelFont: typeof getComputedStyle === "function" ? getComputedStyle(canvas).font : "",
-    lineWidth: 1,
+    // One screen pixel at every zoom, as the SVG edges draw with a non-scaling stroke.
+    lineWidth: 1 / zoom,
     arrowLength: 6,
     arrowWidth: 3,
   };

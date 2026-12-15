@@ -1,4 +1,5 @@
 use notes_core::theme::{ThemeLoad, WindowMaterial, load_theme};
+use serde::Serialize;
 use std::sync::{
     Mutex,
     atomic::{AtomicU64, Ordering},
@@ -7,6 +8,65 @@ use tauri::{
     AppHandle, Manager, State,
     window::{Effect, EffectState, EffectsBuilder},
 };
+use ts_rs::TS;
+
+/// The native material the shell has applied to the main window, after the platform,
+/// availability and reduced-transparency checks (D154). The renderer uses it only to let
+/// chrome surfaces show the material; it never sees the theme's `--window-material` value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(rename_all = "lowercase")]
+pub enum AppliedWindowMaterial {
+    None,
+    Vibrancy,
+    Mica,
+    Acrylic,
+}
+
+impl From<WindowMaterial> for AppliedWindowMaterial {
+    fn from(material: WindowMaterial) -> Self {
+        match material {
+            WindowMaterial::Vibrancy => Self::Vibrancy,
+            WindowMaterial::Mica => Self::Mica,
+            WindowMaterial::Acrylic => Self::Acrylic,
+            WindowMaterial::None | WindowMaterial::Auto => Self::None,
+        }
+    }
+}
+
+/// What the active theme asked for and what the window shows now. Reduced transparency
+/// can change while the app runs, so the request is kept and resolved again on refresh.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct MaterialState {
+    requested: WindowMaterial,
+    applied: WindowMaterial,
+}
+
+impl MaterialState {
+    const fn new() -> Self {
+        Self {
+            requested: WindowMaterial::None,
+            applied: WindowMaterial::None,
+        }
+    }
+
+    /// Records a newly resolved material. Returns it when the window must change, and
+    /// `None` when the window already shows it, so a refresh never re-applies an effect.
+    fn update(
+        &mut self,
+        requested: WindowMaterial,
+        resolved: WindowMaterial,
+    ) -> Option<WindowMaterial> {
+        self.requested = requested;
+        if self.applied == resolved {
+            return None;
+        }
+        self.applied = resolved;
+        Some(resolved)
+    }
+}
+
+static MATERIAL_STATE: Mutex<MaterialState> = Mutex::new(MaterialState::new());
 
 static THEME_MATERIAL_GENERATION: AtomicU64 = AtomicU64::new(0);
 static THEME_MATERIAL_APPLICATION_LOCK: Mutex<()> = Mutex::new(());
@@ -57,6 +117,23 @@ pub(crate) async fn theme_active(
     Ok(theme)
 }
 
+/// Resolves the active theme's material again (for example after the person turned OS
+/// reduced transparency on or off) and returns what the window shows now.
+#[tauri::command]
+pub(crate) fn window_material_refresh(app: AppHandle) -> AppliedWindowMaterial {
+    let _guard = THEME_MATERIAL_APPLICATION_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let requested = material_state().requested;
+    apply_window_material(&app, requested).into()
+}
+
+fn material_state() -> std::sync::MutexGuard<'static, MaterialState> {
+    MATERIAL_STATE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+}
+
 fn requested_platform_material(requested: WindowMaterial) -> WindowMaterial {
     #[cfg(target_os = "macos")]
     {
@@ -93,12 +170,15 @@ fn resolve_window_material(
     }
 }
 
-fn apply_window_material(app: &AppHandle, requested: WindowMaterial) {
+fn apply_window_material(app: &AppHandle, requested: WindowMaterial) -> WindowMaterial {
     let candidate = requested_platform_material(requested);
     let available = native_material_available(candidate);
     let reduced_transparency = available && reduced_transparency_enabled();
     let material = resolve_window_material(requested, available, reduced_transparency);
-    let effects = match material {
+    let Some(change) = material_state().update(requested, material) else {
+        return material;
+    };
+    let effects = match change {
         WindowMaterial::Vibrancy => Some(
             EffectsBuilder::new()
                 .effect(Effect::Sidebar)
@@ -112,6 +192,7 @@ fn apply_window_material(app: &AppHandle, requested: WindowMaterial) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.set_effects(effects);
     }
+    material
 }
 
 #[cfg(target_os = "macos")]
@@ -234,8 +315,9 @@ fn reduced_transparency_enabled() -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_if_current_theme_material, is_current_theme_material_generation,
-        next_theme_material_generation, resolve_window_material,
+        AppliedWindowMaterial, MaterialState, apply_if_current_theme_material,
+        is_current_theme_material_generation, next_theme_material_generation,
+        resolve_window_material,
     };
     use notes_core::theme::WindowMaterial;
 
@@ -306,5 +388,40 @@ mod tests {
         assert!(!apply_if_current_theme_material(older, || applied.push(older)));
         assert!(apply_if_current_theme_material(newer, || applied.push(newer)));
         assert_eq!(applied, [newer]);
+    }
+
+    #[test]
+    fn a_refresh_changes_the_window_only_when_the_resolved_material_changes() {
+        let mut state = MaterialState::new();
+        assert_eq!(
+            state.update(WindowMaterial::Auto, WindowMaterial::None),
+            None
+        );
+        assert_eq!(
+            state.update(WindowMaterial::Auto, WindowMaterial::Mica),
+            Some(WindowMaterial::Mica)
+        );
+        assert_eq!(
+            state.update(WindowMaterial::Auto, WindowMaterial::Mica),
+            None
+        );
+        // Reduced transparency turned on while the app runs: the material is cleared.
+        assert_eq!(
+            state.update(WindowMaterial::Auto, WindowMaterial::None),
+            Some(WindowMaterial::None)
+        );
+        assert_eq!(state.requested, WindowMaterial::Auto);
+    }
+
+    #[test]
+    fn the_renderer_sees_only_applied_materials() {
+        assert_eq!(
+            AppliedWindowMaterial::from(WindowMaterial::Auto),
+            AppliedWindowMaterial::None
+        );
+        assert_eq!(
+            serde_json::to_value(AppliedWindowMaterial::from(WindowMaterial::Vibrancy)).unwrap(),
+            serde_json::json!("vibrancy")
+        );
     }
 }
