@@ -64,7 +64,7 @@ trade-offs or microservices. One process serves one person's vault.
 | API gateway | The Tauri host: it validates inputs, checks the vault generation, and is the only path from the renderer to the core. The renderer never sends SQL or formulas. |
 | Message queue | The bounded queue into the single index-writer thread. A full queue or missed watcher event schedules a full reconciliation instead of dropping work. |
 | Event-driven architecture | Typed `VaultEvent`s over Tauri channels, tagged with a generation so stale events are dropped. Catalog state is an append-only event log per device. |
-| Event error handling | A busy index write retries up to three times with a growing wait (100, 200, 300 ms); a pass that still fails is reported as `index_failed` and marks the next pass a full reconciliation. A block-move sweep retries with capped exponential backoff (250 ms doubling, at most 30 s). Catalog events carry `(device_id, sequence)`, so replaying one twice is harmless. Events from a retired or restored device go to `.notes-app/catalog/conflicts/` instead of being applied: the app's dead-letter folder. There is one writer, so retries need no jitter. |
+| Event error handling | A busy index write retries up to three times with a growing wait (100, 200, 300 ms); a pass that still fails is reported as `index_failed` and marks the next pass a full reconciliation. A block-move sweep retries with capped exponential backoff (250 ms doubling, at most 30 s). Catalog events carry `(device_id, sequence)`, so replaying one twice is harmless. Events from a retired or restored device go to `.notes-app/catalog/conflicts/` instead of being applied: the app's dead-letter folder. There is one writer, so these retries need no jitter. Collaboration sync is the exception: several devices retry against the same synced files, so its backoff has ±20% jitter (D118). |
 | Event sourcing | App-only data is an append-only catalog of events per device; checkpoints are the snapshots, and pruning after every active device acknowledges a checkpoint is the compaction. Events and checkpoints carry `format_version`; one the app does not understand stops that device's replay and is reported, never skipped or rewritten. |
 | Rate limiting and back-pressure | Watcher bursts are coalesced; extension calls run with fuel, memory and wall-clock limits; queries are paged and cancellable. |
 | Caching | SQLite is a derived, rebuildable index. Typed `cache_<name>` tables are checked against their oracle in CI (D42, D126). |
@@ -262,6 +262,41 @@ These are specified in `docs/implementation-roadmap.md`;
   read-only text packet about a note and its neighbors, built by the core. The Host API
   request is `context.compile`. It does not write anything, and the same input gives the
   same bytes.
+
+## Real-time collaboration (W7)
+
+Off unless `.notes-app/collab.json` shares the note's folder or the whole vault
+(`{ "vault": true }` or `{ "folders": ["Shared"] }`). Code: `crates/core/src/collab*`,
+`session/collab.rs`, `commands/collab.rs`, and in the renderer `features/editor/collab.ts`.
+
+- **Shared document.** A shared note's open live session gets a Yrs text holding the
+  editor's LF text (UTF-16 offsets, as CodeMirror). Every device renders it to the same
+  bytes with the note's BOM and its one line terminator; a note that mixes terminators is
+  not shared, because rendering it would normalize them (D41). The first device writes a
+  *seed* from the saved text. Seeds are deterministic (the Yrs client ID comes from the
+  text), so two devices that start at once from the same text do not duplicate it; a
+  second seed with different text is refused, never merged.
+- **Logs (transport).** Each device appends one immutable file per update to
+  `.notes-app/yrs/<note-entity-id>/<device-id>/<sequence>.json`, with a BLAKE3 of the
+  update. The sync provider moves the files. Readers apply each device's contiguous
+  prefix and stop at a gap, a bad hash or an unknown format ("sync incomplete").
+- **One writer.** `.notes-app/materializations/<note-entity-id>.json` holds a 30 s lease,
+  the hash of the last materialized bytes, and the hash of an external edit that paused
+  writing. Only the holder writes the `.md`, through the ordinary revision-checked save
+  (so with a write token). Others only check the file. Nothing reads the `.md` back into
+  Yrs, so a write cannot start a loop, and two holders at once write identical bytes.
+- **External edits (7.6).** Bytes no materialization wrote pause writing for every
+  device; the editor shows its conflict banner and three-way compare, and the confirmed
+  text becomes one shared edit that is written over the version compared.
+- **Sync loop (D118).** A watcher event on `yrs/`, `materializations/` or `collab.json`
+  makes open shared editors pull. A pass that cannot finish returns a delay (250 ms,
+  doubling, 30 s cap, ±20% jitter, reset on progress); the editor waits it, and "Retry
+  sync" in the status bar goes at once.
+- **Editor.** Every request that changes the core's shared document runs with nothing
+  else in flight (`LiveSync.exclusive`). Typing during it is rebased with CodeMirror
+  change mapping. Remote edits apply with `addToHistory: false` and a remote origin and
+  are never fed back. Cmd+Z on a shared note is Yrs's `UndoManager`, scoped to this
+  device's own text edits (D108).
 
 ## Current limits
 
