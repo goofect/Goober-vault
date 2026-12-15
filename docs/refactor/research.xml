@@ -25,7 +25,7 @@
       <topic>Fault tolerance</topic>
       <source href="https://www.geeksforgeeks.org/system-design/fault-tolerance-in-system-design/" read="2026-12-15">Fault Tolerance in System Design (GeeksforGeeks)</source>
       <says>Retries with timeouts, circuit breakers, fault isolation, graceful degradation and failure simulation.</says>
-      <here>The app already has each: capped backoff on index writes, a hydration timeout, query cancellation, the read-only fallback (D66) and the data-safety tests. Keep them when code moves.</here>
+      <here>The app already has each: index writes retry at 100, 200 and 300 ms, block-move sweeps back off exponentially from 250 ms, a hydration timeout, query cancellation, the read-only fallback (D66) and the data-safety tests. Keep them when code moves.</here>
     </finding>
     <finding id="F-GFG-RELIABILITY" applies="partly" basis="reported">
       <topic>Reliability</topic>
@@ -62,6 +62,18 @@
       <source href="https://www.geeksforgeeks.org/cloud-computing/what-is-data-backup-and-disaster-recovery/" read="2026-12-15">What is Data Backup and Disaster Recovery (GeeksforGeeks)</source>
       <says>The 3-2-1 rule, integrity checks and restore drills.</says>
       <here>The app has a BLAKE3-verified workspace backup and detects a device restored from backup (roadmap 4.2).</here>
+    </finding>
+    <finding id="F-GFG-OOP" applies="partly" basis="reported">
+      <topic>Object-oriented concepts for system design</topic>
+      <source href="https://www.geeksforgeeks.org/system-design/object-oriented-programingoop-concepts-for-designing-sytems/" read="2026-12-15">OOP Concepts for Designing Systems (GeeksforGeeks)</source>
+      <says>Encapsulation, abstraction, inheritance and polymorphism as tools for designing components with clear boundaries.</says>
+      <here>Rust has no inheritance; the rest maps to private fields with named methods (encapsulation) and traits (abstraction, polymorphism). The mapping branch applied it: the session publishes through an <code>EventSink</code> trait, and its shared state is built from small components (<code>MoveReports</code>, <code>QuerySubscriptions</code>). See <ref to="conventions.xml#C-RS-13"/>.</here>
+    </finding>
+    <finding id="F-GFG-UML" applies="partly" basis="reported">
+      <topic>UML</topic>
+      <source href="https://www.geeksforgeeks.org/system-design/unified-modeling-language-uml-introduction/" read="2026-12-15">Unified Modeling Language (UML) Introduction (GeeksforGeeks)</source>
+      <says>Structural diagrams (class, component, package, deployment) and behavioural ones (sequence, state machine) to communicate a design.</says>
+      <here>The mapping branch adds <path>docs/uml.md</path> with six Mermaid diagrams of those kinds, each naming its source files. Diagrams describe the code; they never decide anything the roadmap or these documents do not.</here>
     </finding>
   </section>
 

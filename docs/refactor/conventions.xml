@@ -92,6 +92,12 @@ mod tests;</example>
       <statement>Each module starts with a <code>//!</code> line naming its layer and its one job.</statement>
       <example lang="rust">//! Store layer: the append-only catalog of identity and app-property events.</example>
     </rule>
+    <rule id="C-RS-13" status="proposed" basis="reported">
+      <statement>New shared session state becomes a small component with private fields and named methods, composed into the session's shared state, not another <code>Mutex</code> field beside the others. The session reaches the outside through traits such as <code>EventSink</code>, not closure types.</statement>
+      <why>Each component can be read and tested on its own, and its locking stays inside it.</why>
+      <cite file="docs/architecture.md" part="added on the mapping branch"/>
+      <cite finding="F-GFG-OOP"/>
+    </rule>
   </section>
 
   <section id="host">
