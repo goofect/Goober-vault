@@ -5503,6 +5503,11 @@ fn a_catalog_failure_after_a_save_is_reported_and_does_not_hide_the_save() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("A.md"), "# Heading\n\nbefore\n").unwrap();
     let (_index, session, events) = open(&dir);
+    // The gap below is a missing per-event file; segments have their own tests (D40).
+    session
+        .shared
+        .catalog
+        .set_event_layout(crate::catalog::EventLayout::PerEvent);
     let old_file = session.vault().read_note("A.md").unwrap();
     let old_source = old_file.text().unwrap();
     let fingerprints = crate::metadata::block_fingerprints(

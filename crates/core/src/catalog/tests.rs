@@ -4334,3 +4334,291 @@ fn catalog_refuses_symlinked_app_data_directories() {
     assert!(Catalog::open(vault.path(), &outside.path().join("device.json")).is_err());
     assert!(fs::read_dir(outside.path()).unwrap().next().is_none());
 }
+
+// Segment writer (D40).
+
+fn segmented(vault: &Path, local: &Path) -> Catalog {
+    let mut catalog = Catalog::open(vault, &local.join("device.json")).unwrap();
+    catalog.checkpoint_limits = (u64::MAX, u64::MAX);
+    catalog.set_event_layout(EventLayout::Segments);
+    catalog
+}
+
+fn append_events(catalog: &Catalog, count: u64, padding: usize) {
+    let _operation = catalog.operation.lock().unwrap();
+    for index in 0..count {
+        catalog
+            .append(
+                "property.set",
+                &format!("entity-{index}"),
+                serde_json::json!({
+                    "properties":[{"key":"key","value":index,"parents":[]}],
+                    "padding":"x".repeat(padding)
+                }),
+            )
+            .unwrap();
+    }
+}
+
+fn event_files(vault: &Path, device: &str) -> Vec<String> {
+    let mut names = fs::read_dir(vault.join(CATALOG_DIR).join(device))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| !name.starts_with("checkpoint-"))
+        .collect::<Vec<_>>();
+    names.sort();
+    names
+}
+
+fn segment_path(vault: &Path, device: &str, first: u64) -> PathBuf {
+    vault
+        .join(CATALOG_DIR)
+        .join(device)
+        .join(format!("{first:020}.ndjson"))
+}
+
+#[test]
+fn segment_writer_appends_hashed_lines_and_rolls_over_every_500_events() {
+    let vault = tempfile::tempdir().unwrap();
+    let local = tempfile::tempdir().unwrap();
+    let catalog = segmented(vault.path(), local.path());
+    // The first append also registers the device: 1,201 events in all.
+    append_events(&catalog, 1_200, 0);
+    let device = catalog.device_id();
+
+    assert_eq!(
+        event_files(vault.path(), &device),
+        [
+            "00000000000000000001.ndjson",
+            "00000000000000000501.ndjson",
+            "00000000000000001001.ndjson"
+        ]
+    );
+    let first = fs::read(segment_path(vault.path(), &device, 1)).unwrap();
+    assert_eq!(first.iter().filter(|byte| **byte == b'\n').count(), 500);
+    let read = read_catalog(vault.path()).unwrap();
+    assert_eq!(read.vector_clock.get(&device), Some(&1_201));
+    assert!(read.sync_state.incomplete_devices.is_empty());
+    assert_eq!(
+        read.tail_stats.get(&device).copied(),
+        catalog.tail_stats.lock().unwrap().get(&device).copied()
+    );
+
+    // A new session continues the active segment instead of starting another.
+    drop(catalog);
+    let reopened = segmented(vault.path(), local.path());
+    assert_eq!(reopened.events().len(), 1_201);
+    append_events(&reopened, 1, 0);
+    assert_eq!(event_files(vault.path(), &device).len(), 3);
+    let last = fs::read(segment_path(vault.path(), &device, 1_001)).unwrap();
+    assert_eq!(last.iter().filter(|byte| **byte == b'\n').count(), 202);
+}
+
+#[test]
+fn segment_writer_rolls_over_before_a_line_would_pass_one_mebibyte() {
+    let vault = tempfile::tempdir().unwrap();
+    let local = tempfile::tempdir().unwrap();
+    let catalog = segmented(vault.path(), local.path());
+    append_events(&catalog, 100, 12_000);
+    let device = catalog.device_id();
+
+    let files = event_files(vault.path(), &device);
+    assert!(files.len() >= 2, "{files:?}");
+    for name in &files {
+        let size = fs::metadata(vault.path().join(CATALOG_DIR).join(&device).join(name))
+            .unwrap()
+            .len();
+        assert!(size <= SEGMENT_BYTE_LIMIT, "{name} is {size} bytes");
+    }
+    let read = read_catalog(vault.path()).unwrap();
+    assert_eq!(read.vector_clock.get(&device), Some(&101));
+    assert!(read.sync_state.incomplete_devices.is_empty());
+}
+
+#[test]
+fn a_segment_append_that_stops_partway_is_taken_back() {
+    let vault = tempfile::tempdir().unwrap();
+    let local = tempfile::tempdir().unwrap();
+    let catalog = segmented(vault.path(), local.path());
+    catalog
+        .set_app_property("note", "one", 1.into(), &[])
+        .unwrap();
+    let device = catalog.device_id();
+    let path = segment_path(vault.path(), &device, 1);
+    let before = fs::read(&path).unwrap();
+
+    TRUNCATE_NEXT_WRITE.set(true);
+    assert!(
+        catalog
+            .set_app_property("note", "two", 2.into(), &[])
+            .is_err()
+    );
+    assert_eq!(fs::read(&path).unwrap(), before);
+    catalog.refresh().unwrap();
+    assert!(catalog.sync_state().incomplete_devices.is_empty());
+    catalog
+        .set_app_property("note", "two", 2.into(), &[])
+        .unwrap();
+    assert_eq!(event_files(vault.path(), &device).len(), 1);
+    assert_eq!(
+        catalog.app_property("note", "two").value,
+        Some(Value::from(2))
+    );
+}
+
+#[test]
+fn opening_drops_an_unterminated_line_a_crash_left_in_the_local_segment() {
+    let vault = tempfile::tempdir().unwrap();
+    let local = tempfile::tempdir().unwrap();
+    let catalog = segmented(vault.path(), local.path());
+    catalog
+        .set_app_property("note", "one", 1.into(), &[])
+        .unwrap();
+    let device = catalog.device_id();
+    drop(catalog);
+    let path = segment_path(vault.path(), &device, 1);
+    let complete = fs::read(&path).unwrap();
+    let mut torn = complete.clone();
+    torn.extend_from_slice(br#"{"format_version":1,"device_id":"#);
+    fs::write(&path, &torn).unwrap();
+
+    let reopened = segmented(vault.path(), local.path());
+    assert_eq!(fs::read(&path).unwrap(), complete);
+    assert!(reopened.sync_state().incomplete_devices.is_empty());
+    reopened
+        .set_app_property("note", "two", 2.into(), &[])
+        .unwrap();
+    let read = read_catalog(vault.path()).unwrap();
+    assert!(read.sync_state.incomplete_devices.is_empty());
+    assert_eq!(read.vector_clock.get(&device), Some(&3));
+}
+
+#[test]
+fn opening_removes_a_local_segment_holding_only_a_torn_line() {
+    let vault = tempfile::tempdir().unwrap();
+    let local = tempfile::tempdir().unwrap();
+    let catalog = segmented(vault.path(), local.path());
+    append_events(&catalog, 499, 0);
+    let device = catalog.device_id();
+    drop(catalog);
+    // The 501st event would have started the second segment.
+    let torn = segment_path(vault.path(), &device, 501);
+    fs::write(&torn, br#"{"format_version":1"#).unwrap();
+
+    let reopened = segmented(vault.path(), local.path());
+    assert!(!torn.exists());
+    assert!(reopened.sync_state().incomplete_devices.is_empty());
+    append_events(&reopened, 1, 0);
+    assert!(torn.is_file());
+    assert_eq!(
+        read_catalog(vault.path())
+            .unwrap()
+            .vector_clock
+            .get(&device),
+        Some(&501)
+    );
+}
+
+#[test]
+fn opening_adopts_a_whole_segment_line_whose_state_write_was_lost() {
+    let vault = tempfile::tempdir().unwrap();
+    let local = tempfile::tempdir().unwrap();
+    let catalog = segmented(vault.path(), local.path());
+    append_events(&catalog, 2, 0);
+    let device = catalog.device_id();
+    drop(catalog);
+    // The line reached disk; the process stopped before the device state was replaced.
+    let mut lost = test_event(&device, 4);
+    lost.lamport = 4;
+    let path = segment_path(vault.path(), &device, 1);
+    let mut bytes = fs::read(&path).unwrap();
+    bytes.extend(hashed_event_line(&lost));
+    fs::write(&path, bytes).unwrap();
+
+    let reopened = segmented(vault.path(), local.path());
+    append_events(&reopened, 1, 0);
+    let read = read_catalog(vault.path()).unwrap();
+    assert!(read.sync_state.incomplete_devices.is_empty());
+    assert_eq!(read.vector_clock.get(&device), Some(&5));
+    assert_eq!(event_files(vault.path(), &device).len(), 1);
+}
+
+#[test]
+fn switching_layouts_keeps_one_contiguous_sequence() {
+    let vault = tempfile::tempdir().unwrap();
+    let local = tempfile::tempdir().unwrap();
+    let catalog = segmented(vault.path(), local.path());
+    append_events(&catalog, 2, 0);
+    catalog.set_event_layout(EventLayout::PerEvent);
+    append_events(&catalog, 1, 0);
+    catalog.set_event_layout(EventLayout::Segments);
+    append_events(&catalog, 2, 0);
+    let device = catalog.device_id();
+
+    assert_eq!(
+        event_files(vault.path(), &device),
+        [
+            "00000000000000000001.ndjson",
+            "00000000000000000004.json",
+            "00000000000000000005.ndjson"
+        ]
+    );
+    let read = read_catalog(vault.path()).unwrap();
+    assert_eq!(read.vector_clock.get(&device), Some(&6));
+    assert!(read.sync_state.incomplete_devices.is_empty());
+}
+
+#[test]
+fn pruning_removes_closed_segments_a_checkpoint_covers_and_keeps_active_ones() {
+    let vault = tempfile::tempdir().unwrap();
+    let local_a = tempfile::tempdir().unwrap();
+    let local_b = tempfile::tempdir().unwrap();
+    let a = segmented(vault.path(), local_a.path());
+    let b = segmented(vault.path(), local_b.path());
+    append_events(&a, 1_000, 0);
+    b.set_app_property("note-b", "field_number", Value::from(5), &[])
+        .unwrap();
+    a.set_app_property("note-a", "field_number", Value::from(4), &[])
+        .unwrap();
+    let a_device = a.device_id();
+    let b_device = b.device_id();
+
+    a.checkpoint_now().unwrap();
+    b.refresh().unwrap();
+    // Both of A's closed segments were covered; each device's latest segment stays,
+    // because that device may still append to it.
+    assert!(!segment_path(vault.path(), &a_device, 1).exists());
+    assert!(!segment_path(vault.path(), &a_device, 501).exists());
+    assert!(segment_path(vault.path(), &a_device, 1_001).is_file());
+    assert!(segment_path(vault.path(), &b_device, 1).is_file());
+
+    let heads = a.app_property("note-a", "field_number").heads;
+    a.set_app_property("note-a", "field_number", Value::from(6), &heads)
+        .unwrap();
+    let reopened = Catalog::open(vault.path(), &local_a.path().join("device.json")).unwrap();
+    reopened.refresh().unwrap();
+    assert!(reopened.sync_state().incomplete_devices.is_empty());
+    assert_eq!(
+        reopened.app_property("note-a", "field_number").value,
+        Some(Value::from(6))
+    );
+    assert_eq!(
+        reopened.app_property("note-b", "field_number").value,
+        Some(Value::from(5))
+    );
+}
+
+#[test]
+fn a_vault_inside_a_declared_sync_root_keeps_one_file_per_event() {
+    let vault = tempfile::tempdir().unwrap();
+    assert_eq!(
+        EventLayout::for_vault(vault.path(), &[vault.path().to_path_buf()]),
+        EventLayout::PerEvent
+    );
+    if crate::storage::sync_root_for(vault.path(), &[]).is_none() {
+        assert_eq!(
+            EventLayout::for_vault(vault.path(), &[]),
+            EventLayout::Segments
+        );
+    }
+}

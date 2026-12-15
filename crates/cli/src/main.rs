@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use clap::{Parser, Subcommand};
-use notes_core::catalog::Catalog;
+use notes_core::catalog::{Catalog, EventLayout};
 use notes_core::context::{self, ContextRequest};
 use notes_core::index::{Index, IndexReader};
 use notes_core::metadata::{DiagnosticSeverity, PropertyPatch, PropertyTarget, WorkspaceProblem};
@@ -1086,6 +1086,7 @@ fn rebuild_index(
     let state_path = app_store_path(&vault, &state_path, &settings)?;
     let (mut index, recovered) = Index::open(&index_path).map_err(|error| error.to_string())?;
     let catalog = Catalog::open(vault.root(), &state_path).map_err(|error| error.to_string())?;
+    catalog.set_event_layout(EventLayout::for_vault(vault.root(), &settings.sync_roots));
     let report = index
         .rebuild_with_catalog(&vault, &catalog)
         .map_err(|error| error.to_string())?;
@@ -1235,6 +1236,7 @@ fn checkpoint_catalog(
         .into());
     }
     let catalog = Catalog::open(vault.root(), &state_path).map_err(|error| error.to_string())?;
+    catalog.set_event_layout(EventLayout::for_vault(vault.root(), &settings.sync_roots));
     let hash = catalog
         .checkpoint_now()
         .map_err(|error| error.to_string())?;
