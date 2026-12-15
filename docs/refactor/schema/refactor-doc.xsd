@@ -1,0 +1,446 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Schema for the refactor docs in docs/refactor/. Every element and attribute has a
+  plain-language definition below, so a reader or a tool can learn what each one means
+  without guessing from its name.
+
+  Validate:  xmllint -/-noout -/-schema docs/refactor/schema/refactor-doc.xsd docs/refactor/*.xml
+  (write the two dashes together; XML comments cannot contain them)
+-->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" elementFormDefault="unqualified" xml:lang="en">
+
+  <xs:import namespace="http://www.w3.org/XML/1998/namespace" schemaLocation="xml.xsd"/>
+
+  <!-- ============ Shared value types ============ -->
+
+  <xs:simpleType name="basisType">
+    <xs:annotation><xs:documentation>
+      How sure a statement is. checked: verified against the repository or a primary source on
+      the document's updated date. reported: taken from another document or thread and not
+      checked again. guess: a judgement or estimate; verify it before relying on it.
+    </xs:documentation></xs:annotation>
+    <xs:restriction base="xs:token">
+      <xs:enumeration value="checked"/>
+      <xs:enumeration value="reported"/>
+      <xs:enumeration value="guess"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="ruleStatusType">
+    <xs:annotation><xs:documentation>
+      existing: already a rule in the repository; the cited source wins if the two differ.
+      proposed: new, and not in force until Aidan agrees. agreed: new and in force.
+    </xs:documentation></xs:annotation>
+    <xs:restriction base="xs:token">
+      <xs:enumeration value="existing"/>
+      <xs:enumeration value="proposed"/>
+      <xs:enumeration value="agreed"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="decisionStatusType">
+    <xs:annotation><xs:documentation>Where a decision stands: proposed, agreed, rejected or superseded.</xs:documentation></xs:annotation>
+    <xs:restriction base="xs:token">
+      <xs:enumeration value="proposed"/>
+      <xs:enumeration value="agreed"/>
+      <xs:enumeration value="rejected"/>
+      <xs:enumeration value="superseded"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="stepStatusType">
+    <xs:annotation><xs:documentation>Where a plan step stands: planned, in-progress, done or dropped.</xs:documentation></xs:annotation>
+    <xs:restriction base="xs:token">
+      <xs:enumeration value="planned"/>
+      <xs:enumeration value="in-progress"/>
+      <xs:enumeration value="done"/>
+      <xs:enumeration value="dropped"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="levelType">
+    <xs:annotation><xs:documentation>A rough size: low, medium or high.</xs:documentation></xs:annotation>
+    <xs:restriction base="xs:token">
+      <xs:enumeration value="low"/>
+      <xs:enumeration value="medium"/>
+      <xs:enumeration value="high"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="appliesType">
+    <xs:annotation><xs:documentation>Whether a research finding applies to this app: yes, partly or no.</xs:documentation></xs:annotation>
+    <xs:restriction base="xs:token">
+      <xs:enumeration value="yes"/>
+      <xs:enumeration value="partly"/>
+      <xs:enumeration value="no"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- ============ Inline content ============ -->
+
+  <xs:group name="inlineGroup">
+    <xs:choice>
+      <xs:element name="code" type="xs:string">
+        <xs:annotation><xs:documentation>A short piece of code, a command, an identifier or a literal value, inside a sentence.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="path" type="xs:string">
+        <xs:annotation><xs:documentation>A file or folder path in the repository, relative to its root.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="em" type="inlineType">
+        <xs:annotation><xs:documentation>Words stressed for meaning, not for looks.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="ref" type="refType">
+        <xs:annotation><xs:documentation>A link: to an id in this doc set (attribute to) or to a web page (attribute href). Its text, when present, is the link text.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="guess" type="inlineType">
+        <xs:annotation><xs:documentation>Marks a sentence or phrase as a guess: a judgement or estimate not yet verified.</xs:documentation></xs:annotation>
+      </xs:element>
+    </xs:choice>
+  </xs:group>
+
+  <xs:complexType name="inlineType" mixed="true">
+    <xs:annotation><xs:documentation>Running text that may contain code, paths, emphasis, links and guess markers.</xs:documentation></xs:annotation>
+    <xs:group ref="inlineGroup" minOccurs="0" maxOccurs="unbounded"/>
+  </xs:complexType>
+
+  <xs:complexType name="refType" mixed="true">
+    <xs:group ref="inlineGroup" minOccurs="0" maxOccurs="unbounded"/>
+    <xs:attribute name="to" type="xs:string">
+      <xs:annotation><xs:documentation>An id in this document, or "file#id" for an id in another document of this set, for example "conventions.xml#C-RS-04".</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="href" type="xs:anyURI">
+      <xs:annotation><xs:documentation>A web address.</xs:documentation></xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <!-- ============ Blocks ============ -->
+
+  <xs:group name="blockGroup">
+    <xs:choice>
+      <xs:element name="p" type="inlineType">
+        <xs:annotation><xs:documentation>A paragraph.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="list" type="listType">
+        <xs:annotation><xs:documentation>A list of items. type="numbered" when order matters, "bullet" otherwise.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="codeblock" type="codeblockType">
+        <xs:annotation><xs:documentation>Several lines of code or commands, shown as written.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="note" type="noteType">
+        <xs:annotation><xs:documentation>An aside the reader should not miss. kind="warning" for a risk, "info" otherwise.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="section" type="sectionType">
+        <xs:annotation><xs:documentation>A titled part of a document. Sections nest, and their titles form the document's outline.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="docref" type="docrefType">
+        <xs:annotation><xs:documentation>A pointer to another document of this set, with a sentence on when to read it.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="rule" type="ruleType">
+        <xs:annotation><xs:documentation>A coding convention: one statement, why it exists, and how to check it.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="decision" type="decisionType">
+        <xs:annotation><xs:documentation>A refactor decision record: the context, the choice, the options not taken and what follows. Ids start with R, never D, which belongs to the roadmap.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="finding" type="findingType">
+        <xs:annotation><xs:documentation>One research result: what a source says, whether it applies here, and how.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="layer" type="layerType">
+        <xs:annotation><xs:documentation>One layer of the target architecture: its rank, what it is for, which layers it may use, and the modules in it.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="phase" type="phaseType">
+        <xs:annotation><xs:documentation>A group of plan steps that share one goal.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="question" type="questionType">
+        <xs:annotation><xs:documentation>An open question for Aidan, with a recommended answer.</xs:documentation></xs:annotation>
+      </xs:element>
+    </xs:choice>
+  </xs:group>
+
+  <xs:complexType name="listType">
+    <xs:sequence>
+      <xs:element name="item" maxOccurs="unbounded">
+        <xs:annotation><xs:documentation>One list item: running text, optionally followed by a nested list.</xs:documentation></xs:annotation>
+        <xs:complexType mixed="true">
+          <xs:choice minOccurs="0" maxOccurs="unbounded">
+            <xs:group ref="inlineGroup"/>
+            <xs:element name="list" type="listType"/>
+          </xs:choice>
+          <xs:attribute name="basis" type="basisType"/>
+        </xs:complexType>
+      </xs:element>
+    </xs:sequence>
+    <xs:attribute name="type" default="bullet">
+      <xs:simpleType>
+        <xs:restriction base="xs:token">
+          <xs:enumeration value="bullet"/>
+          <xs:enumeration value="numbered"/>
+        </xs:restriction>
+      </xs:simpleType>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="codeblockType">
+    <xs:simpleContent>
+      <xs:extension base="xs:string">
+        <xs:attribute name="lang" type="xs:token">
+          <xs:annotation><xs:documentation>The language of the code, such as rust, ts, sh or toml.</xs:documentation></xs:annotation>
+        </xs:attribute>
+      </xs:extension>
+    </xs:simpleContent>
+  </xs:complexType>
+
+  <xs:complexType name="noteType">
+    <xs:sequence>
+      <xs:element name="p" type="inlineType" maxOccurs="unbounded"/>
+    </xs:sequence>
+    <xs:attribute name="kind" default="info">
+      <xs:simpleType>
+        <xs:restriction base="xs:token">
+          <xs:enumeration value="info"/>
+          <xs:enumeration value="warning"/>
+        </xs:restriction>
+      </xs:simpleType>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="sectionType">
+    <xs:sequence>
+      <xs:element name="title" type="inlineType">
+        <xs:annotation><xs:documentation>The section's heading.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:group ref="blockGroup" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+    <xs:attribute name="id" type="xs:ID">
+      <xs:annotation><xs:documentation>A stable id, so other documents can link here. Never reused.</xs:documentation></xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="docrefType" mixed="true">
+    <xs:group ref="inlineGroup" minOccurs="0" maxOccurs="unbounded"/>
+    <xs:attribute name="href" type="xs:anyURI" use="required">
+      <xs:annotation><xs:documentation>The file name of the document, relative to docs/refactor/.</xs:documentation></xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="citeType">
+    <xs:annotation><xs:documentation>
+      Where a rule or decision comes from. Give whichever applies: file (a repository file and,
+      in part, which part of it), roadmap (a roadmap decision such as D45 or a section such as
+      "section 2, invariant 10"), href (a web page) or finding (an id in research.xml).
+    </xs:documentation></xs:annotation>
+    <xs:attribute name="file" type="xs:string"/>
+    <xs:attribute name="part" type="xs:string"/>
+    <xs:attribute name="roadmap" type="xs:string"/>
+    <xs:attribute name="href" type="xs:anyURI"/>
+    <xs:attribute name="finding" type="xs:string"/>
+  </xs:complexType>
+
+  <xs:complexType name="ruleType">
+    <xs:sequence>
+      <xs:element name="statement" type="inlineType">
+        <xs:annotation><xs:documentation>The rule itself, in one or two sentences.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="why" type="inlineType" minOccurs="0">
+        <xs:annotation><xs:documentation>The reason for the rule.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="example" type="codeblockType" minOccurs="0" maxOccurs="unbounded">
+        <xs:annotation><xs:documentation>A short example of following the rule.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="verify" type="inlineType" minOccurs="0">
+        <xs:annotation><xs:documentation>How a person or a tool checks that the rule was followed.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="cite" type="citeType" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+    <xs:attribute name="id" type="xs:ID" use="required"/>
+    <xs:attribute name="status" type="ruleStatusType" use="required"/>
+    <xs:attribute name="basis" type="basisType"/>
+  </xs:complexType>
+
+  <xs:complexType name="decisionType">
+    <xs:sequence>
+      <xs:element name="title" type="inlineType"/>
+      <xs:element name="context" type="inlineType">
+        <xs:annotation><xs:documentation>The problem and the forces behind the decision.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="choice" type="inlineType">
+        <xs:annotation><xs:documentation>What was decided.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="alternative" minOccurs="0" maxOccurs="unbounded">
+        <xs:annotation><xs:documentation>An option not taken. The name attribute names it; the text says why not.</xs:documentation></xs:annotation>
+        <xs:complexType mixed="true">
+          <xs:group ref="inlineGroup" minOccurs="0" maxOccurs="unbounded"/>
+          <xs:attribute name="name" type="xs:string" use="required"/>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="consequence" type="inlineType" minOccurs="0" maxOccurs="unbounded">
+        <xs:annotation><xs:documentation>Something that follows from the choice, good or bad.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="cite" type="citeType" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+    <xs:attribute name="id" type="xs:ID" use="required"/>
+    <xs:attribute name="status" type="decisionStatusType" use="required"/>
+    <xs:attribute name="basis" type="basisType"/>
+  </xs:complexType>
+
+  <xs:complexType name="findingType">
+    <xs:sequence>
+      <xs:element name="topic" type="inlineType">
+        <xs:annotation><xs:documentation>What the finding is about, in a few words.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="source" maxOccurs="unbounded">
+        <xs:annotation><xs:documentation>Where it comes from. The text is the source's title.</xs:documentation></xs:annotation>
+        <xs:complexType>
+          <xs:simpleContent>
+            <xs:extension base="xs:string">
+              <xs:attribute name="href" type="xs:anyURI" use="required"/>
+              <xs:attribute name="read" type="xs:date">
+                <xs:annotation><xs:documentation>The date the source was read for this finding.</xs:documentation></xs:annotation>
+              </xs:attribute>
+            </xs:extension>
+          </xs:simpleContent>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="says" type="inlineType">
+        <xs:annotation><xs:documentation>What the source says, in plain words.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="here" type="inlineType">
+        <xs:annotation><xs:documentation>What it means for this app.</xs:documentation></xs:annotation>
+      </xs:element>
+    </xs:sequence>
+    <xs:attribute name="id" type="xs:ID" use="required"/>
+    <xs:attribute name="applies" type="appliesType" use="required"/>
+    <xs:attribute name="basis" type="basisType" use="required"/>
+  </xs:complexType>
+
+  <xs:complexType name="layerType">
+    <xs:sequence>
+      <xs:element name="title" type="inlineType"/>
+      <xs:element name="purpose" type="inlineType">
+        <xs:annotation><xs:documentation>What belongs in the layer, and what never does.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="module" minOccurs="0" maxOccurs="unbounded">
+        <xs:annotation><xs:documentation>
+          A module placed in this layer. name: the module path in the target layout.
+          from: where it is today, when that differs. The text says what it holds.
+        </xs:documentation></xs:annotation>
+        <xs:complexType mixed="true">
+          <xs:group ref="inlineGroup" minOccurs="0" maxOccurs="unbounded"/>
+          <xs:attribute name="name" type="xs:string" use="required"/>
+          <xs:attribute name="from" type="xs:string"/>
+          <xs:attribute name="basis" type="basisType"/>
+        </xs:complexType>
+      </xs:element>
+    </xs:sequence>
+    <xs:attribute name="id" type="xs:ID" use="required"/>
+    <xs:attribute name="rank" type="xs:nonNegativeInteger" use="required">
+      <xs:annotation><xs:documentation>The layer's height. 0 is the bottom. A module may use modules of its own rank or lower, never higher.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="uses" type="xs:IDREFS">
+      <xs:annotation><xs:documentation>The ids of the layers this layer may use.</xs:documentation></xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="phaseType">
+    <xs:sequence>
+      <xs:element name="title" type="inlineType"/>
+      <xs:element name="goal" type="inlineType">
+        <xs:annotation><xs:documentation>What is true when the phase is done.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="step" type="stepType" maxOccurs="unbounded"/>
+    </xs:sequence>
+    <xs:attribute name="id" type="xs:ID" use="required"/>
+  </xs:complexType>
+
+  <xs:complexType name="stepType">
+    <xs:annotation><xs:documentation>One reviewable change: one pull request or one lane slice.</xs:documentation></xs:annotation>
+    <xs:sequence>
+      <xs:element name="title" type="inlineType"/>
+      <xs:element name="does" type="inlineType">
+        <xs:annotation><xs:documentation>What the step changes.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="needs" type="inlineType" minOccurs="0">
+        <xs:annotation><xs:documentation>What must be true before it starts.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="verify" type="inlineType">
+        <xs:annotation><xs:documentation>How to show it is done and changed nothing it should not.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="undo" type="inlineType" minOccurs="0">
+        <xs:annotation><xs:documentation>How to take it back.</xs:documentation></xs:annotation>
+      </xs:element>
+    </xs:sequence>
+    <xs:attribute name="id" type="xs:ID" use="required"/>
+    <xs:attribute name="status" type="stepStatusType" use="required"/>
+    <xs:attribute name="risk" type="levelType" use="required"/>
+    <xs:attribute name="by" type="xs:string">
+      <xs:annotation><xs:documentation>Who does it: a lane id such as R, or "by hand".</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="behaviour" default="unchanged">
+      <xs:annotation><xs:documentation>unchanged for a pure refactor step; changed when the step adds or alters behaviour, such as a new check.</xs:documentation></xs:annotation>
+      <xs:simpleType>
+        <xs:restriction base="xs:token">
+          <xs:enumeration value="unchanged"/>
+          <xs:enumeration value="changed"/>
+        </xs:restriction>
+      </xs:simpleType>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="questionType">
+    <xs:sequence>
+      <xs:element name="ask" type="inlineType"/>
+      <xs:element name="why" type="inlineType" minOccurs="0"/>
+      <xs:element name="recommend" type="inlineType" minOccurs="0"/>
+      <xs:element name="answer" type="inlineType" minOccurs="0">
+        <xs:annotation><xs:documentation>Aidan's answer, with its date, once given.</xs:documentation></xs:annotation>
+      </xs:element>
+    </xs:sequence>
+    <xs:attribute name="id" type="xs:ID" use="required"/>
+    <xs:attribute name="status" use="required">
+      <xs:simpleType>
+        <xs:restriction base="xs:token">
+          <xs:enumeration value="open"/>
+          <xs:enumeration value="answered"/>
+        </xs:restriction>
+      </xs:simpleType>
+    </xs:attribute>
+  </xs:complexType>
+
+  <!-- ============ The document ============ -->
+
+  <xs:element name="doc">
+    <xs:annotation><xs:documentation>
+      One refactor document. It opens with a title and a summary, so a reader knows in a few
+      lines whether to read on, and its sections give it an outline to navigate by.
+    </xs:documentation></xs:annotation>
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="title" type="inlineType"/>
+        <xs:element name="summary">
+          <xs:annotation><xs:documentation>What the document holds and who it is for, in one to three paragraphs.</xs:documentation></xs:annotation>
+          <xs:complexType>
+            <xs:sequence>
+              <xs:element name="p" type="inlineType" maxOccurs="unbounded"/>
+            </xs:sequence>
+          </xs:complexType>
+        </xs:element>
+        <xs:group ref="blockGroup" minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+      <xs:attribute name="id" type="xs:ID" use="required"/>
+      <xs:attribute name="status" use="required">
+        <xs:annotation><xs:documentation>draft: open for change. agreed: Aidan has accepted it. superseded: replaced; see its summary.</xs:documentation></xs:annotation>
+        <xs:simpleType>
+          <xs:restriction base="xs:token">
+            <xs:enumeration value="draft"/>
+            <xs:enumeration value="agreed"/>
+            <xs:enumeration value="superseded"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:attribute>
+      <xs:attribute name="updated" type="xs:date" use="required">
+        <xs:annotation><xs:documentation>The date of the last change. "checked" facts were true on this date.</xs:documentation></xs:annotation>
+      </xs:attribute>
+      <xs:attribute ref="xml:lang" use="required"/>
+    </xs:complexType>
+  </xs:element>
+
+</xs:schema>

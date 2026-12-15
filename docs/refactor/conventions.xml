@@ -1,0 +1,193 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?xml-model href="schema/refactor-doc.xsd" type="application/xml" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<doc xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="schema/refactor-doc.xsd"
+     id="conventions" status="draft" updated="2026-12-15" xml:lang="en">
+  <title>Coding conventions for the refactor</title>
+  <summary>
+    <p>The rules for writing and moving code in Goober-vault during and after the refactor. Rules marked <code>existing</code> already apply through <path>AGENTS.md</path>, the roadmap or the build playbook, and are listed so they sit in one place; their source wins if the wording differs. Rules marked <code>proposed</code> are new and apply once Aidan agrees, except where the refactor lanes already enforce them.</p>
+  </summary>
+
+  <section id="general">
+    <title>Every change</title>
+    <rule id="C-G-01" status="existing">
+      <statement>The roadmap decides what the app does. A refactor changes where code lives, never what it does.</statement>
+      <cite file="AGENTS.md" part="Source of truth"/>
+    </rule>
+    <rule id="C-G-02" status="proposed" basis="checked">
+      <statement>A commit either moves code or changes it, never both. Move first, unchanged apart from paths, <code>use</code> lines and visibility; edit in a later commit.</statement>
+      <why>A pure move can be checked mechanically (moved lines, same tests). Mixed with an edit, the edit hides in the move.</why>
+      <verify><code>git diff -M --color-moved=plain --color-moved-ws=allow-indentation-change</code> shows only moved lines plus module, <code>use</code> and visibility lines.</verify>
+      <cite file="tools/lanes/prompts/refactor.md"/>
+    </rule>
+    <rule id="C-G-03" status="existing">
+      <statement>One logical change per commit, small enough to review.</statement>
+      <cite file="AGENTS.md" part="How to work"/>
+    </rule>
+    <rule id="C-G-04" status="proposed" basis="guess">
+      <statement>A Rust file over about 1,500 lines of non-test code, or a TypeScript file over about 800, is a candidate to split. New code does not push a file past that.</statement>
+      <why>The numbers are a judgement, not a measured limit. The aim is files one person or agent can read in one sitting and that two lanes rarely edit at once.</why>
+    </rule>
+    <rule id="C-G-05" status="existing">
+      <statement>Neutral names in fixtures, tests and docs (<code>item</code>, <code>entry</code>, <code>owner</code>, <code>status</code>, <code>Alpha</code>). No domain examples.</statement>
+      <cite file="AGENTS.md" part="Examples and fixtures"/>
+    </rule>
+    <rule id="C-G-06" status="existing">
+      <statement>Add a dependency only with a reason, after checking its maintenance and licence.</statement>
+      <cite file="AGENTS.md" part="How to work"/>
+    </rule>
+  </section>
+
+  <section id="rust">
+    <title>Rust</title>
+    <rule id="C-RS-01" status="proposed" basis="reported">
+      <statement>A module may use modules of its own layer or lower layers only. Shared types go to the lowest layer that needs them.</statement>
+      <verify><code>cargo test -p notes-core --test architecture</code></verify>
+      <cite file="docs/refactor/target-architecture.xml" part="R2"/>
+    </rule>
+    <rule id="C-RS-02" status="proposed" basis="checked">
+      <statement>A module with children is <path>foo.rs</path> beside a <path>foo/</path> folder. No <path>mod.rs</path> files.</statement>
+      <verify><code>cargo clippy -- -W clippy::mod_module_files</code> reports nothing.</verify>
+      <cite finding="F-RUST-MODFILES"/>
+    </rule>
+    <rule id="C-RS-03" status="proposed" basis="reported">
+      <statement>Unit tests longer than a screen live in <path>foo/tests.rs</path> behind <code>#[cfg(test)] mod tests;</code>, so they keep access to private items. Tests across modules go in <path>crates/NAME/tests/</path>.</statement>
+      <example lang="rust">// crates/core/src/index.rs
+#[cfg(test)]
+mod tests;</example>
+    </rule>
+    <rule id="C-RS-04" status="proposed" basis="checked">
+      <statement>Narrowest visibility: private by default, <code>pub(super)</code> for siblings, <code>pub(crate)</code> inside the crate, <code>pub</code> only for what an adapter uses. A move never widens visibility beyond what the move needs.</statement>
+    </rule>
+    <rule id="C-RS-05" status="proposed" basis="checked">
+      <statement>A move keeps every public path. When an item moves, the old module re-exports it with <code>pub use</code>.</statement>
+      <why>The host, the CLI, the extension runtime and the generated bindings name these paths.</why>
+    </rule>
+    <rule id="C-RS-06" status="existing">
+      <statement>Typed errors; no <code>unwrap()</code> on anything that comes from a file or the user. Prefer small pure functions.</statement>
+      <cite file="docs/build-playbook.md" part="R1"/>
+    </rule>
+    <rule id="C-RS-07" status="existing">
+      <statement>Comrak is the only Markdown parser in Rust, and all UTF-8 and UTF-16 conversion goes through <code>SourceOffsetMap</code>.</statement>
+      <cite roadmap="section 2, invariants 4 and 6"/>
+    </rule>
+    <rule id="C-RS-08" status="existing">
+      <statement>One SQLite writer thread; readers open read-only connections. Every app-owned SQLite file meets the version rule and stays outside the vault and sync folders.</statement>
+      <cite roadmap="D45"/>
+      <cite roadmap="D50"/>
+    </rule>
+    <rule id="C-RS-09" status="proposed" basis="checked">
+      <statement>New public names follow the Rust API Guidelines: RFC 430 casing, <code>as_</code>/<code>to_</code>/<code>into_</code> conversions, no <code>get_</code> prefix on getters. Existing names are not renamed during a move.</statement>
+      <cite finding="F-RUST-API"/>
+    </rule>
+    <rule id="C-RS-10" status="proposed" basis="checked">
+      <statement>Dependencies used by more than one crate are declared once in <code>[workspace.dependencies]</code>; lint settings live in <code>[workspace.lints]</code> and every crate has <code>[lints] workspace = true</code>.</statement>
+      <why><code>rusqlite</code> and <code>tempfile</code> are declared twice today, and lint levels exist only as command-line flags in CI.</why>
+      <cite finding="F-RUST-MS"/>
+    </rule>
+    <rule id="C-RS-11" status="proposed" basis="reported">
+      <statement><code>VaultSession</code> methods check session state and call a service. Feature logic lives in the service module, not in <path>session/</path>.</statement>
+      <why>Phase 1 kept the logic in place while splitting the file. Moving it out is later work, one feature at a time.</why>
+    </rule>
+    <rule id="C-RS-12" status="proposed" basis="checked">
+      <statement>Each module starts with a <code>//!</code> line naming its layer and its one job.</statement>
+      <example lang="rust">//! Store layer: the append-only catalog of identity and app-property events.</example>
+    </rule>
+  </section>
+
+  <section id="host">
+    <title>Tauri host</title>
+    <rule id="C-TA-01" status="existing">
+      <statement>The host is thin: validate input, call the core, map errors. <path>crates/core</path> has no Tauri dependency.</statement>
+      <cite file="docs/architecture.md" part="Package boundary"/>
+    </rule>
+    <rule id="C-TA-02" status="proposed" basis="reported">
+      <statement>Command bodies live in <path>app/src-tauri/src/commands/FEATURE.rs</path>. The <code>generate_handler!</code> list stays in <path>lib.rs</path>, one path per line.</statement>
+      <why>The command-registry tests read that list from <path>lib.rs</path> with <code>include_str!</code>.</why>
+      <cite finding="F-TAURI-CMD"/>
+    </rule>
+    <rule id="C-TA-03" status="existing">
+      <statement>Command names are global and are never renamed by a refactor. A new or changed command follows playbook recipe R2: contract entry first, then core, host, client and regenerated bindings.</statement>
+      <verify><code>cargo test -p notes-app --test host_bindings</code></verify>
+      <cite file="docs/build-playbook.md" part="R2"/>
+    </rule>
+    <rule id="C-TA-04" status="proposed" basis="checked">
+      <statement>Managed state uses <code>std::sync</code> locks unless a lock is held across <code>.await</code>, and each state type has one alias used everywhere.</statement>
+      <cite finding="F-TAURI-STATE"/>
+    </rule>
+  </section>
+
+  <section id="ui">
+    <title>SolidJS UI</title>
+    <rule id="C-UI-01" status="existing">
+      <statement>The UI reaches the core only through <path>app/src/host/</path>. It never sends SQL or formula text, and components render answers rather than decide about notes.</statement>
+      <cite file="docs/build-playbook.md" part="R3"/>
+      <cite roadmap="section 2, invariant 5"/>
+    </rule>
+    <rule id="C-UI-02" status="proposed" basis="reported">
+      <statement>One client module per host feature under <path>app/src/host/api/</path>; only <path>transport.ts</path> calls Tauri, and there is one generation counter.</statement>
+      <cite file="docs/refactor/target-architecture.xml" part="R4"/>
+    </rule>
+    <rule id="C-UI-03" status="proposed" basis="guess">
+      <statement>A feature folder owns its components, state, styles and tests. Other features import it only through its <path>index.ts</path>.</statement>
+    </rule>
+    <rule id="C-UI-04" status="proposed" basis="checked">
+      <statement>Do not destructure component props; use <code>splitProps</code> and <code>mergeProps</code>. Derive values with functions or <code>createMemo</code>, not with effects that set other signals.</statement>
+      <why>Solid tracks reads of props; destructuring reads them once and loses updates.</why>
+    </rule>
+    <rule id="C-UI-05" status="existing">
+      <statement>Everything visible uses tokens; everything clickable has a keyboard path and a focus style; state is never shown by colour alone; long lists are virtualized.</statement>
+      <cite file="docs/build-playbook.md" part="R3, R4"/>
+    </rule>
+    <rule id="C-UI-06" status="proposed" basis="checked">
+      <statement>Stay on Solid 1.9 during the refactor.</statement>
+      <cite finding="F-SOLID2"/>
+    </rule>
+  </section>
+
+  <section id="editor">
+    <title>CodeMirror</title>
+    <rule id="C-CM-01" status="existing">
+      <statement>Lezer is for presentation only; edit validation uses the Comrak WASM build.</statement>
+      <cite roadmap="section 2, invariant 4"/>
+    </rule>
+    <rule id="C-CM-02" status="proposed" basis="checked">
+      <statement>An extension module exports a function that returns its extension and creates static extension values once.</statement>
+      <cite finding="F-CM6"/>
+    </rule>
+    <rule id="C-CM-03" status="proposed" basis="checked">
+      <statement>Data an extension keeps lives in a <code>StateField</code> updated by effects. View plugins hold DOM and handlers only and undo their changes in <code>destroy</code>. Settings change through compartments, not by rebuilding the editor.</statement>
+      <cite finding="F-CM6"/>
+    </rule>
+  </section>
+
+  <section id="tests">
+    <title>Tests</title>
+    <rule id="C-TE-01" status="existing">
+      <statement>New behaviour has tests from roadmap section 10; the Appendix A harness stays green after any index or schema change; tests never touch real vaults.</statement>
+      <cite file="AGENTS.md" part="Checks before you finish"/>
+    </rule>
+    <rule id="C-TE-02" status="proposed" basis="checked">
+      <statement>A refactor keeps every test name and assertion. Tests move with their code.</statement>
+      <verify>The <code>refactor-prove-a-move</code> skill; the lanes refuse a refactor slice that loses a test name.</verify>
+      <cite file=".agents/skills/refactor-prove-a-move/SKILL.md"/>
+    </rule>
+    <rule id="C-TE-03" status="proposed" basis="checked">
+      <statement>Before moving code that has no test, add a characterization test that pins what it does today, in its own commit.</statement>
+    </rule>
+  </section>
+
+  <section id="docs">
+    <title>These documents</title>
+    <rule id="C-DO-01" status="proposed" basis="checked">
+      <statement>Refactor docs are XML that validates against <path>docs/refactor/schema/refactor-doc.xsd</path>. Every new element gets a plain definition in the schema.</statement>
+      <verify><code>xmllint --noout --schema docs/refactor/schema/refactor-doc.xsd docs/refactor/*.xml</code></verify>
+      <cite finding="F-XML-XAG"/>
+    </rule>
+    <rule id="C-DO-02" status="proposed" basis="checked">
+      <statement>Mark how sure each statement is with <code>basis</code>, and wrap unverified sentences in <code>guess</code>.</statement>
+    </rule>
+    <rule id="C-DO-03" status="proposed" basis="checked">
+      <statement>Cite roadmap rules by section or D number instead of restating them. Refactor decisions use R ids; ids are never reused.</statement>
+    </rule>
+  </section>
+</doc>
