@@ -7853,3 +7853,223 @@ fn collaboration_paths_name_the_shared_note_or_the_opt_in() {
     );
     assert_eq!(super::collab_paths(&["Alpha.md".to_string()]), None);
 }
+
+#[test]
+fn canvas_moves_save_coordinates_and_keep_the_rest_of_the_view() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("Alpha.md"), "Alpha body.\n").unwrap();
+    fs::create_dir_all(dir.path().join(".notes-app/views")).unwrap();
+    let path = dir.path().join(".notes-app/views/spatial.json");
+    fs::write(
+        &path,
+        "{\n  \"id\": \"spatial\",\n  \"name\": \"Spatial\",\n  \"kind\": \"graph\",\n  \"source\": \"notes\",\n  \"nodes\": [\n    { \"id\": \"text\", \"type\": \"text\", \"text\": \"Item\", \"x\": 0, \"y\": 0, \"width\": 10, \"height\": 10 },\n    { \"id\": \"note\", \"type\": \"file\", \"file\": \"Alpha.md\", \"canonical_id\": \"note-alpha\", \"x\": 5, \"y\": 5, \"width\": 20, \"height\": 30 }\n  ]\n}\n",
+    )
+    .unwrap();
+    let (_index_dir, session, _events) = open(&dir);
+    let read = session.read_saved_view("spatial").unwrap();
+
+    let saved = session
+        .save_canvas_moves(crate::views::CanvasMoveRequest {
+            view_id: "spatial".into(),
+            expected_hash: read.hash.clone(),
+            moves: vec![
+                crate::graph::CanvasCardMove {
+                    node_id: "text".into(),
+                    x: -40,
+                    y: 12,
+                },
+                crate::graph::CanvasCardMove {
+                    node_id: "note".into(),
+                    x: 300,
+                    y: 8,
+                },
+            ],
+        })
+        .unwrap();
+    let bytes = fs::read(&path).unwrap();
+    assert!(bytes.starts_with(b"{"));
+    assert_eq!(session.read_saved_view("spatial").unwrap(), saved);
+    assert_eq!(saved.view.canvas.nodes[0].x, -40);
+    let position = saved.view.canvas.positions["note-alpha"];
+    assert_eq!(
+        (position.x, position.y, position.width, position.height),
+        (300, 8, 20, 30)
+    );
+    assert_eq!(saved.view.name, "Spatial");
+
+    // The hash from the first read is stale now: the move conflicts and writes nothing.
+    let stale = session.save_canvas_moves(crate::views::CanvasMoveRequest {
+        view_id: "spatial".into(),
+        expected_hash: read.hash,
+        moves: vec![crate::graph::CanvasCardMove {
+            node_id: "text".into(),
+            x: 1,
+            y: 1,
+        }],
+    });
+    assert!(matches!(stale, Err(Error::StalePlan(_))));
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+
+    // An unknown card is refused and leaves the file as it was.
+    let missing = session.save_canvas_moves(crate::views::CanvasMoveRequest {
+        view_id: "spatial".into(),
+        expected_hash: saved.hash.clone(),
+        moves: vec![crate::graph::CanvasCardMove {
+            node_id: "gone".into(),
+            x: 1,
+            y: 1,
+        }],
+    });
+    assert!(matches!(missing, Err(Error::InvalidQuery(_))));
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+}
+
+#[test]
+fn canvas_moves_refuse_a_view_that_is_not_a_canvas() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".notes-app/views")).unwrap();
+    fs::write(
+        dir.path().join(".notes-app/views/items.json"),
+        "{ \"id\": \"items\", \"name\": \"Items\", \"kind\": \"list\", \"source\": \"notes\" }\n",
+    )
+    .unwrap();
+    let (_index_dir, session, _events) = open(&dir);
+    let read = session.read_saved_view("items").unwrap();
+    let result = session.save_canvas_moves(crate::views::CanvasMoveRequest {
+        view_id: "items".into(),
+        expected_hash: read.hash,
+        moves: Vec::new(),
+    });
+    assert!(matches!(result, Err(Error::InvalidQuery(_))));
+}
+
+fn write_canvas_view(dir: &tempfile::TempDir, nodes: &str) {
+    fs::create_dir_all(dir.path().join(".notes-app/views")).unwrap();
+    fs::write(
+        dir.path().join(".notes-app/views/spatial.json"),
+        format!("{{ \"id\": \"spatial\", \"name\": \"Spatial\", \"kind\": \"graph\", \"source\": \"notes\", \"nodes\": {nodes} }}\n"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn canvas_cards_are_added_bound_to_note_identity_and_removed_without_touching_notes() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("Alpha.md"), "Alpha body.\n").unwrap();
+    write_canvas_view(
+        &dir,
+        "[{ \"id\": \"text\", \"type\": \"text\", \"text\": \"Item\", \"x\": 0, \"y\": 0, \"width\": 10, \"height\": 10 }]",
+    );
+    let (_index_dir, session, _events) = open(&dir);
+    let read = session.read_saved_view("spatial").unwrap();
+    let identity = session.note_identity_id("Alpha.md").unwrap();
+
+    let saved = session
+        .save_canvas_edits(crate::views::CanvasEditRequest {
+            view_id: "spatial".into(),
+            expected_hash: read.hash.clone(),
+            add: vec![
+                crate::views::CanvasCardAdd::Note {
+                    path: "Alpha.md".into(),
+                    x: 40,
+                    y: 50,
+                },
+                crate::views::CanvasCardAdd::Text {
+                    text: "Second".into(),
+                    x: -10,
+                    y: 0,
+                },
+            ],
+            remove: vec!["text".into()],
+        })
+        .unwrap();
+    let nodes = &saved.view.canvas.nodes;
+    assert_eq!(nodes.len(), 2);
+    assert_eq!(nodes[0].file.as_deref(), Some("Alpha.md"));
+    assert_eq!((nodes[0].x, nodes[0].y), (40, 50));
+    assert_eq!(
+        nodes[0].canonical_id,
+        identity.filter(|id| id != "Alpha.md")
+    );
+    assert_eq!(nodes[1].text.as_deref(), Some("Second"));
+    assert_ne!(nodes[0].id, nodes[1].id);
+    assert_eq!(
+        fs::read_to_string(dir.path().join("Alpha.md")).unwrap(),
+        "Alpha body.\n"
+    );
+
+    // Not a note, a stale hash: refused, and the view file stays as saved.
+    let bytes = fs::read(dir.path().join(".notes-app/views/spatial.json")).unwrap();
+    let missing = session.save_canvas_edits(crate::views::CanvasEditRequest {
+        view_id: "spatial".into(),
+        expected_hash: saved.hash.clone(),
+        add: vec![crate::views::CanvasCardAdd::Note {
+            path: "Missing.md".into(),
+            x: 0,
+            y: 0,
+        }],
+        remove: Vec::new(),
+    });
+    assert!(matches!(missing, Err(Error::InvalidQuery(_))));
+    let stale = session.save_canvas_edits(crate::views::CanvasEditRequest {
+        view_id: "spatial".into(),
+        expected_hash: read.hash,
+        add: Vec::new(),
+        remove: vec![nodes[1].id.clone()],
+    });
+    assert!(matches!(stale, Err(Error::StalePlan(_))));
+    assert_eq!(
+        fs::read(dir.path().join(".notes-app/views/spatial.json")).unwrap(),
+        bytes
+    );
+}
+
+#[test]
+fn obsidian_canvas_imports_as_a_new_view_and_exports_without_replacing_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("Alpha.md"), "Alpha body.\n").unwrap();
+    let (_index_dir, session, _events) = open(&dir);
+    let text = r#"{
+  "nodes": [
+    { "id": "n1", "type": "file", "file": "Alpha.md", "x": 10, "y": 20, "width": 400, "height": 300 },
+    { "id": "n2", "type": "text", "text": "Item", "x": 500, "y": 20, "width": 200, "height": 100 }
+  ],
+  "edges": [{ "id": "e1", "fromNode": "n1", "toNode": "n2" }]
+}"#;
+    let first = session.import_canvas("Item map", text).unwrap();
+    let second = session.import_canvas("Item map", text).unwrap();
+    assert_eq!(first.view.id, "item-map");
+    assert_eq!(second.view.id, "item-map-2", "a taken ID is never replaced");
+    assert_eq!(first.view.kind, crate::views::SavedViewKind::Graph);
+    assert_eq!(first.view.canvas.edges.len(), 1);
+    let identity = session
+        .note_identity_id("Alpha.md")
+        .unwrap()
+        .filter(|id| id != "Alpha.md");
+    assert!(
+        identity.is_some(),
+        "an indexed note has a canonical identity"
+    );
+    assert_eq!(first.view.canvas.nodes[0].canonical_id, identity);
+
+    fs::write(dir.path().join("Item map.canvas"), "taken").unwrap();
+    let exported = session.export_canvas("item-map").unwrap();
+    assert_eq!(exported, "Item map 2.canvas");
+    assert_eq!(
+        fs::read_to_string(dir.path().join("Item map.canvas")).unwrap(),
+        "taken"
+    );
+    let json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(dir.path().join(&exported)).unwrap()).unwrap();
+    assert_eq!(json["nodes"][0]["file"], "Alpha.md");
+    assert!(
+        json["nodes"][0].get("canonical_id").is_none(),
+        "no app IDs leave the app"
+    );
+    assert_eq!(json["nodes"][0]["x"], 10);
+
+    assert!(matches!(
+        session.import_canvas("Bad", "{ not json"),
+        Err(Error::InvalidQuery(_))
+    ));
+}

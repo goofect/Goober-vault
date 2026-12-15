@@ -547,12 +547,17 @@ pub fn run(started: Instant) {
             commands::views::workspace_state_read,
             commands::views::workspace_state_write,
             shell_theme::theme_active,
+            shell_theme::window_material_refresh,
             commands::views::layouts_list,
             commands::views::keymap_read,
             commands::views::layout_save,
             commands::views::layout_save_text,
             commands::views::saved_views_list,
             commands::views::saved_view_read,
+            commands::views::canvas_cards_move,
+            commands::views::canvas_cards_edit,
+            commands::views::canvas_import,
+            commands::views::canvas_export,
             commands::views::saved_view_run,
             commands::views::context_compile,
             commands::migrations::migrations_list,
@@ -710,6 +715,10 @@ mod command_registry_tests {
             "migrations_list",
             "migration_plan",
             "migration_apply",
+            "canvas_cards_move",
+            "canvas_cards_edit",
+            "canvas_import",
+            "canvas_export",
         ] {
             assert!(names.contains(&name), "{name} is not registered");
         }
