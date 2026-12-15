@@ -308,6 +308,26 @@
         "app/src/features/editor/**"
       ],
       "queue": []
+    },
+    "R": {
+      "about": "Refactor: reshape the code into the layers of docs/refactor/target-architecture.xml, one behaviour-preserving step at a time",
+      "kind": "refactor",
+      "exclusive": true,
+      "owns": [
+        "crates/core/src/**",
+        "crates/core/tests/**",
+        "crates/cli/src/**",
+        "app/src-tauri/src/**",
+        "app/src/host/**"
+      ],
+      "queue": [
+        {
+          "slice": "R1 split index.rs: split the non-test code of crates/core/src/index.rs into child modules by job, keeping every public path (plan step P5-S1)",
+          "waitFor": "PR 187 merged"
+        },
+        "R2 split catalog.rs: split the non-test code of crates/core/src/catalog.rs into child modules by job, keeping every public path (plan step P5-S2)",
+        "R3 split metadata.rs: split the non-test code of crates/core/src/metadata.rs into child modules by job, keeping every public path (plan step P5-S3)"
+            ]
     }
   },
   "heartbeatMinutes": 1,
@@ -341,6 +361,45 @@
       "crates/cli/src/**"
     ],
     "rounds": 2
+  },
+  "refactor": {
+    "maxDeletedFiles": 40,
+    "maxRemovedLines": 25000,
+    "minKeptRatio": 0.9,
+    "reviewers": [
+      "refactor",
+      "contract"
+    ],
+    "quorum": 1
+  },
+  "codex": {
+    "builders": {
+      "mcp_servers": {
+        "serena": {
+          "command": "serena",
+          "args": [
+            "start-mcp-server",
+            "--project-from-cwd",
+            "--context=codex"
+          ],
+          "startup_timeout_sec": 60
+        },
+        "ast_grep": {
+          "command": "ast-grep-server",
+          "args": [],
+          "startup_timeout_sec": 30
+        }
+      }
+    },
+    "reviewers": {
+      "mcp_servers": {
+        "ast_grep": {
+          "command": "ast-grep-server",
+          "args": [],
+          "startup_timeout_sec": 30
+        }
+      }
+    }
   },
   "maxChecks": 3
 }
