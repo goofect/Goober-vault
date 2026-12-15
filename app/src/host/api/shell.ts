@@ -3,7 +3,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { ask, message, open } from "@tauri-apps/plugin-dialog";
 import { read, adopt, generation, setEventChannel } from "../transport";
-import type { Metrics, ThemeLoad, VaultEnvelope, VaultEvent } from "../types";
+import type { AppliedWindowMaterial, Metrics, ThemeLoad, VaultEnvelope, VaultEvent } from "../types";
 
 export const shellApi = {
   async pickFolder(title = "Open folder"): Promise<string | null> {
@@ -33,6 +33,8 @@ export const shellApi = {
   /** One zoom step; the host applies it and keeps it in workspace state (D31). */
   windowZoom: (change: import("../types").ZoomChange) => invoke<number>("window_zoom", { change }),
   themeActive: () => read<ThemeLoad>("theme_active"),
+  /** The native material the window shows now, resolved again by the shell (D154). */
+  windowMaterialRefresh: () => invoke<AppliedWindowMaterial>("window_material_refresh"),
   assetUrl: (path: string) => read<string>("asset_url", { path }),
   /** Vault events, only from the vault the screens show (see `generation`). */
   subscribe(onEvent: (e: VaultEvent) => void): Promise<void> {
