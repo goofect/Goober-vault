@@ -43,3 +43,26 @@ Build files: before a slice, a lane's `target` folder over `maxTargetGB` (defaul
 A worktree without `app/node_modules` gets a clone of the harness checkout's, so run `npm ci` in `app/` there once.
 
 `node tools/lanes/watch.mjs` is a live view: each lane's queue, what its agent is doing now, what it has cost, total spend today and in the last hour, and recent events. It only reads the harness's files. Cost shows when each agent run ends.
+
+## Refactor lanes
+
+A lane or a queue item with `"kind": "refactor"` moves code without changing what the app does. Such a slice:
+
+- gets `prompts/refactor.md` on top of `common.md` (move first, edit later; test names unchanged; `index.ts` and crate exports keep every name);
+- is reviewed by the seats in `refactor.reviewers` (default: `refactor`, which reads every line that is not a moved line, and `contract`), with no tester and no triage seat, and one seat's blocking defect sends it back (`refactor.quorum`, default 1);
+- has its own size limits (`refactor.maxDeletedFiles`, default 40; `refactor.maxRemovedLines`, default 25,000; renamed files are not deleted files), must add back at least `refactor.minKeptRatio` (default 0.9) of the lines it removes, and may not lose a test name.
+
+A lane with `"exclusive": true` holds the others: while it works on a slice, no other lane starts a new one, so nobody builds on files that are about to move. Lanes already in a slice finish it. The hold is let go when the slice merges, when the lane waits on you, or when its harness stops; a hold left by a harness that died is removed. Lane R is the refactor lane. It follows `docs/refactor/refactor-plan.xml`, and its first slice waits for `node tools/lanes/run.mjs --decide "phase 1 merged"`, which you run once the hand-made phase 1 refactor is on main.
+
+## Extra tools for the agents
+
+`.agents/skills/` holds repo skills that Codex finds on its own in every worktree. The `refactor-*` skills are recipes for each kind of move and the checks that prove a move changed nothing.
+
+`"codex"` in lanes.json passes extra Codex settings: `builders` to the agents that write (builder, tester, fixes) and `reviewers` to the read-only seats. Nested keys become `-c` flags, so MCP servers go under `mcp_servers`. A server whose command is not installed is left out with one log line, so a missing tool never stops a slice. As configured:
+
+| Server | For | Install |
+| --- | --- | --- |
+| `serena` (builders only) | Symbol-level navigation and edits through language servers (rust-analyzer for Rust, the TypeScript server for the UI): find references, replace a symbol's body, rename | `uv tool install -p 3.13 serena-agent`, then `serena init`; rust-analyzer from `rustup component add rust-analyzer` |
+| `ast_grep` (all seats) | Structural search of Rust and TypeScript by syntax pattern (search only, no edits) | ast-grep CLI (`cargo install ast-grep --locked` or `brew install ast-grep`), then `uv tool install git+https://github.com/ast-grep/ast-grep-mcp` for `ast-grep-server` |
+
+Serena can edit files from outside Codex's sandbox, so it is never given to the read-only review seats. Check both projects' licenses and recent activity before installing; ast-grep's MCP server calls itself experimental.

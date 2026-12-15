@@ -308,6 +308,34 @@
         "app/src/features/editor/**"
       ],
       "queue": []
+    },
+    "R": {
+      "about": "Refactor: reshape the code into the layers of docs/refactor/target-architecture.xml, one behaviour-preserving step at a time",
+      "kind": "refactor",
+      "exclusive": true,
+      "owns": [
+        "crates/core/src/**",
+        "crates/core/tests/**",
+        "crates/cli/src/**",
+        "app/src-tauri/src/**",
+        "app/src/host/**"
+      ],
+      "queue": [
+        {
+          "slice": "R1 host client split: split app/src/host/index.ts into one module per feature that matches app/src-tauri/src/commands/, with index.ts still exporting every name (plan step P3-S2)",
+          "waitFor": "phase 1 merged"
+        },
+        "R2 cycle migrate to session: move the unsaved-draft check that migrate.rs calls on session down to the module that owns drafts, keeping a delegate on session (plan step P4-S1)",
+        "R3 cycle index and catalog: move the catalog types that index.rs uses into a lower module so the two no longer import each other outside tests (plan step P4-S2)",
+        "R4 cycle catalog and metadata: move the items catalog.rs and metadata.rs take from each other into a lower module (plan step P4-S3)",
+        "R5 split index.rs: split the non-test code of crates/core/src/index.rs into child modules by job, keeping every public path (plan step P5-S1)",
+        "R6 split catalog.rs: split the non-test code of crates/core/src/catalog.rs into child modules by job, keeping every public path (plan step P5-S2)",
+        "R7 split metadata.rs: split the non-test code of crates/core/src/metadata.rs into child modules by job, keeping every public path (plan step P5-S3)",
+        {
+          "slice": "R8 layer check: add a notes-core test that fails when a module imports a module from a higher layer, using the layer table in docs/refactor/target-architecture.xml (plan step P6-S1)",
+          "kind": "feature"
+        }
+      ]
     }
   },
   "heartbeatMinutes": 1,
@@ -337,10 +365,55 @@
       "crates/core/src/ops.rs",
       "crates/core/src/storage.rs",
       "crates/core/src/transfer.rs",
+      "crates/core/src/block_ops/**",
+      "crates/core/src/catalog/**",
+      "crates/core/src/note/**",
+      "crates/core/src/ops/**",
+      "crates/core/src/storage/**",
+      "crates/core/src/transfer/**",
       "crates/ext/**",
       "crates/cli/src/**"
     ],
     "rounds": 2
+  },
+  "refactor": {
+    "maxDeletedFiles": 40,
+    "maxRemovedLines": 25000,
+    "minKeptRatio": 0.9,
+    "reviewers": [
+      "refactor",
+      "contract"
+    ],
+    "quorum": 1
+  },
+  "codex": {
+    "builders": {
+      "mcp_servers": {
+        "serena": {
+          "command": "serena",
+          "args": [
+            "start-mcp-server",
+            "--project-from-cwd",
+            "--context=codex"
+          ],
+          "startup_timeout_sec": 60
+        },
+        "ast_grep": {
+          "command": "ast-grep-server",
+          "args": [],
+          "startup_timeout_sec": 30
+        }
+      }
+    },
+    "reviewers": {
+      "mcp_servers": {
+        "ast_grep": {
+          "command": "ast-grep-server",
+          "args": [],
+          "startup_timeout_sec": 30
+        }
+      }
+    }
   },
   "maxChecks": 3
 }

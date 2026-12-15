@@ -148,8 +148,39 @@ async function takeSharedLock(id) {
 }
 let holdingLock = false;
 const dropSharedLock = () => { if (holdingLock) fs.rmSync(lockDir, { recursive: true, force: true }); holdingLock = false; };
+
+// A lane with "exclusive": true (a refactor that moves files) holds the other lanes: while it works on
+// a slice, no other lane starts a new one, so nobody builds on files that are about to move. Lanes
+// already in the middle of a slice finish it. The hold is a folder like the shared lock, with the
+// same owner file, and a hold whose process is gone is removed.
+const holdDir = path.join(root, '_locks', 'hold');
+const holder = () => { try { return fs.readFileSync(path.join(holdDir, 'owner'), 'utf8').split(' ')[0]; } catch { return null; } };
+function dropDeadHold() {
+  let pid;
+  try { pid = Number(fs.readFileSync(path.join(holdDir, 'owner'), 'utf8').split(' ')[2]); } catch { return; }
+  if (!pid) return;
+  try { process.kill(pid, 0); } catch (e) { if (e.code === 'ESRCH') fs.rmSync(holdDir, { recursive: true, force: true }); }
+}
+const holding = new Set();
+async function waitForHold(id, take) {
+  fs.mkdirSync(path.dirname(holdDir), { recursive: true });
+  let said = false;
+  for (;;) {
+    dropDeadHold();
+    const by = holder();
+    if (by === id) { if (take) holding.add(id); return; }
+    if (!by) {
+      if (!take) return;
+      try { fs.mkdirSync(holdDir); fs.writeFileSync(path.join(holdDir, 'owner'), `${id} ${new Date().toISOString()} ${process.pid}`); holding.add(id); log(id, 'holding the other lanes until this slice lands'); return; } catch { continue; }
+    }
+    if (!said) { log(id, `waiting: lane ${by} is refactoring and holds the other lanes`); said = true; }
+    if (stopAll || stopAsked(id)) throw new Error('stopped while another lane held the others');
+    await pause(30);
+  }
+}
+const dropHold = (id) => { if (holding.has(id) && holder() === id) fs.rmSync(holdDir, { recursive: true, force: true }); holding.delete(id); };
 // Ctrl+C or kill: stop the agents and let go of the shared-files lock.
-for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { for (const c of children) c.kill('SIGTERM'); dropSharedLock(); log('all', `stopped with ${signal}`); process.exit(130); });
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { for (const c of children) c.kill('SIGTERM'); dropSharedLock(); for (const id of [...holding]) dropHold(id); log('all', `stopped with ${signal}`); process.exit(130); });
 
 // Bring the newest main into the lane's branch with a merge (no history rewrite, no force push)
 // and run the full check again. Pull requests are squash-merged, so main stays one commit per slice.
@@ -232,6 +263,43 @@ const credits = (u) => {
 };
 const dollars = (c) => c * cfg.dollarsPerCredit;
 const sliceName = (item) => (typeof item === 'string' ? item : item.slice);
+// A slice is a "feature" unless it or its lane says "kind": "refactor". Refactor slices move code
+// without changing behaviour, so they get move-aware size limits, a refactor reviewer and their own prompt.
+const itemOf = (l, slice) => l.queue.find((q) => sliceName(q) === slice);
+const kindOf = (l, slice) => (typeof itemOf(l, slice) === 'object' && itemOf(l, slice).kind) || l.kind || 'feature';
+const refactorCfg = () => ({ maxDeletedFiles: 40, maxRemovedLines: 25000, minKeptRatio: 0.9, reviewers: ['refactor', 'contract'], quorum: 1, ...(cfg.refactor || {}) });
+
+// Extra Codex settings from lanes.json "codex": "builders" for the agents that write (builder, tester,
+// fixes), "reviewers" for the read-only seats. Nested objects become dotted keys, so
+// { "mcp_servers": { "x": { "command": "x" } } } is passed as -c mcp_servers.x.command="x".
+// An MCP server whose command is not installed is left out with a warning, so a missing tool never
+// stops a slice; "enabled": false leaves it out too.
+const toml = (v) => (Array.isArray(v) ? `[${v.map(toml).join(', ')}]` : typeof v === 'string' ? JSON.stringify(v) : String(v));
+function codexArgs(settings = {}) {
+  const out = [];
+  const walk = (prefix, v) => {
+    if (v && typeof v === 'object' && !Array.isArray(v)) { for (const [k, x] of Object.entries(v)) walk(prefix ? `${prefix}.${k}` : k, x); return; }
+    if (!/^[A-Za-z0-9_.-]+$/.test(prefix)) return log('all', `codex setting ${prefix} skipped: only letters, digits, _ - and . are allowed in a key`);
+    out.push('-c', `${prefix}=${toml(v)}`);
+  };
+  for (const [k, v] of Object.entries(settings)) {
+    if (k !== 'mcp_servers') { walk(k, v); continue; }
+    for (const [name, server] of Object.entries(v || {})) {
+      if (server.enabled === false) continue;
+      if (!onPath(server.command)) { warnOnce(`MCP server ${name} left out: ${server.command} is not installed`); continue; }
+      walk(`mcp_servers.${name}`, server);
+    }
+  }
+  return out;
+}
+const found = new Map();
+function onPath(command) {
+  if (!command) return false;
+  if (!found.has(command)) found.set(command, command.includes('/') ? fs.existsSync(command) : spawnSync(process.platform === 'win32' ? 'where' : 'which', [command], { encoding: 'utf8' }).status === 0);
+  return found.get(command);
+}
+const warned = new Set();
+const warnOnce = (msg) => { if (!warned.has(msg)) { warned.add(msg); log('all', msg); } };
 let stopAll = false;
 let creditsGone = false;
 // Codex reports an empty balance or a spent usage limit as an error. Words vary, so match broadly.
@@ -270,7 +338,9 @@ const recentMain = () => {
 function prompt(id, lane, slice) {
   const common = fs.readFileSync(path.join(here, 'prompts', 'common.md'), 'utf8').replace('{{SHARED}}', cfg.shared.join(', ')).replace('{{SHARED_EDIT}}', (cfg.sharedEdit || []).join(', '));
   const laneFile = path.join(here, 'prompts', `${id}.md`);
-  const extra = fs.existsSync(laneFile) ? fs.readFileSync(laneFile, 'utf8') : '';
+  const refactorFile = path.join(here, 'prompts', 'refactor.md');
+  const extra = [kindOf(lane, slice) === 'refactor' && fs.existsSync(refactorFile) ? fs.readFileSync(refactorFile, 'utf8') : '',
+    fs.existsSync(laneFile) ? fs.readFileSync(laneFile, 'utf8') : ''].filter(Boolean).join('\n\n');
   const retry = state.slices[`${id}:${slice}`]?.lastFailure;
   const settled = decisions(state.slices[`${id}:${slice}`]);
   return [common, `Your lane: ${id}, ${lane.about}.`, `Files your lane owns: ${lane.owns.join(', ')}.`, extra, recentMain(), settled,
@@ -297,6 +367,7 @@ function runCodex(id, dir, text, logBase, sandbox = 'workspace-write', role = ''
     if (model) a.push('-c', `model=${JSON.stringify(model)}`);
     if (effort) a.push('-c', `model_reasoning_effort=${JSON.stringify(effort)}`);
     if (ballot) a.push('--ephemeral', '--ignore-user-config', '--output-schema', path.join(here, 'council-ballot.schema.json'));
+    a.push(...codexArgs(ballot ? cfg.codex?.reviewers : cfg.codex?.builders));
     a.push(text);
     // stdin must be closed: with an open pipe, codex exec waits forever for extra prompt text.
     const child = spawn('codex', a, { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -410,8 +481,12 @@ async function council(id, l, slice, dir, logBase, st) {
     const { code } = await runCodex(id, dir, text, base, sandbox, role, ballot);
     return { code, base, note: fs.existsSync(`${base}.md`) ? fs.readFileSync(`${base}.md`, 'utf8').trim() : '' };
   };
+  // A refactor is judged by the refactor seat (is it a pure move?) beside the contract seat, and one
+  // seat's defect is enough to send it back: a move that changes behaviour is never a matter of taste.
+  // It gets no tester: the existing tests, unchanged, are what proves a move.
+  const refactor = kindOf(l, slice) === 'refactor';
   // The tester runs once per slice; later tries are review fixes, like the fix rounds.
-  if (c.tester && !st.tested) {
+  if (c.tester && !st.tested && !refactor) {
     const t = await agent('tester', brief('tester'), 'workspace-write');
     if (halted()) return { why: 'stopped' };
     if (t.code !== 0) return { why: 'the tester did not finish' };
@@ -435,9 +510,9 @@ async function council(id, l, slice, dir, logBase, st) {
       commitAll(dir, `Check fixes: ${slice}`, f.base);
     }
   };
-  const seats = c.reviewers || [];
+  const seats = refactor ? refactorCfg().reviewers : c.reviewers || [];
   if (!seats.length) return null;
-  const quorum = Math.min(c.quorum || 1, seats.length);
+  const quorum = Math.min((refactor ? refactorCfg().quorum : c.quorum) || 1, seats.length);
   const rules = () => fs.readFileSync(path.join(here, 'prompts', 'council-ballot.md'), 'utf8');
   // Runs one seat. Returns { role, blocking, text } or null when it gave no ballot.
   const vote = async (role, settings) => {
@@ -467,7 +542,7 @@ async function council(id, l, slice, dir, logBase, st) {
     const broken = c.check ? await verify(round) : null;
     if (broken === 'stopped') return { why: 'stopped' };
     if (broken) return { why: broken.split('\n')[0], findings: broken };
-    if (round === 1 && c.triage) {
+    if (round === 1 && c.triage && !refactor) {
       const guarded = (c.protected || []).map(toRe);
       const risky = gone.length || sh('git', ['diff', '--name-only', `origin/${cfg.base}...HEAD`], dir).out.trim().split('\n').some((f) => guarded.some((r) => r.test(f)));
       if (!risky) {
@@ -603,12 +678,28 @@ async function build(id, l, slice, st, dir, branch, head, mine) {
   const ok = allowed(l);
   const outside = files.filter((f) => !ok.some((r) => r.test(f)));
   if (outside.length) { const why = `changed files outside the lane: ${outside.join(', ')}`; fail(why, why); return 'retry'; }
-  // A slice that deletes a lot is far more likely a mistake than a feature.
-  const deleted = sh('git', ['diff', '--name-only', '--diff-filter=D', `origin/${cfg.base}...HEAD`], dir).out.trim().split('\n').filter(Boolean);
-  const stat = sh('git', ['diff', '--numstat', `origin/${cfg.base}...HEAD`], dir).out.trim().split('\n').filter(Boolean);
+  // A slice that deletes a lot is far more likely a mistake than a feature. A refactor moves code, so
+  // a renamed file is not a deleted one, its limits are higher, and what it removes must come back:
+  // most removed lines reappear elsewhere and no test name disappears.
+  const r = kindOf(l, slice) === 'refactor' ? refactorCfg() : null;
+  const renames = r ? ['--find-renames'] : [];
+  const deleted = sh('git', ['diff', '--name-only', '--diff-filter=D', ...renames, `origin/${cfg.base}...HEAD`], dir).out.trim().split('\n').filter(Boolean);
+  const stat = sh('git', ['diff', '--numstat', ...renames, `origin/${cfg.base}...HEAD`], dir).out.trim().split('\n').filter(Boolean);
   const removedLines = stat.reduce((n, l) => n + (Number(l.split('\t')[1]) || 0), 0);
-  if (deleted.length > (cfg.maxDeletedFiles ?? 3) || removedLines > (cfg.maxRemovedLines ?? 1500)) {
+  const addedLines = stat.reduce((n, l) => n + (Number(l.split('\t')[0]) || 0), 0);
+  if (deleted.length > ((r || cfg).maxDeletedFiles ?? 3) || removedLines > ((r || cfg).maxRemovedLines ?? 1500)) {
     const why = `deletes too much (${deleted.length} files, ${removedLines} lines); split it or explain why in the final message`;
+    fail(why, why);
+    return 'retry';
+  }
+  if (r && addedLines < removedLines * r.minKeptRatio) {
+    const why = `a refactor moves code, but this removes ${removedLines} lines and adds only ${addedLines}; put the code back or make it a feature slice`;
+    fail(why, why);
+    return 'retry';
+  }
+  const lost = r ? removedTests(dir) : [];
+  if (lost.length) {
+    const why = `a refactor keeps every test name, and these are gone: ${lost.join(', ').slice(0, 300)}`;
     fail(why, why);
     return 'retry';
   }
@@ -635,6 +726,7 @@ async function lane(id) {
     const st = state.slices[key] || (state.slices[key] = { tries: 0 });
     if (st.status === 'done' || st.status === 'pushed') continue;
     if (st.status === 'needs-you') {
+      dropHold(id); // the other lanes go on while this one waits for you
       log(id, `waiting on you: ${st.reason}`);
       const note = once ? null : await reply(id);
       if (note === null) return;
@@ -661,6 +753,7 @@ async function lane(id) {
         if (changed()) { qi--; continue; }
       }
     }
+    if (!dry) await waitForHold(id, Boolean(l.exclusive));
     const branch = `lane/${id}/${slug(slice)}`;
     log(id, `start: ${slice}`);
     if (dry) { console.log(prompt(id, l, slice)); if (once) return; continue; }
@@ -761,6 +854,7 @@ async function lane(id) {
     }
     st.status = 'done';
     save();
+    dropHold(id);
     if (typeof item === 'object' && item.gate) {
       const next = l.queue[l.queue.indexOf(item) + 1];
       if (next) state.slices[`${id}:${sliceName(next)}`] = { tries: 0, status: 'needs-you', reason: `decision needed: ${item.gate}` };
@@ -818,7 +912,7 @@ async function supervise(id) {
   const waiting = () => fs.existsSync(path.join(controlDir, id));
   for (;;) {
     working += 1;
-    if (!waiting()) await lane(id).catch((e) => log(id, `stopped: ${e.message}`));
+    if (!waiting()) await lane(id).catch((e) => log(id, `stopped: ${e.message}`)).finally(() => dropHold(id));
     working -= 1;
     while (!once && !dry && !stopAll && !waiting() && working > 0) await pause(5);
     if (dry || stopAll || !waiting()) return;

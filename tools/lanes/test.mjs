@@ -22,14 +22,17 @@ const fs = require('fs'), path = require('path');
 const a = process.argv.slice(2);
 if (a[0] === '--version') process.exit(0);
 const dir = a[a.indexOf('-C') + 1], sandbox = a[a.indexOf('--sandbox') + 1], out = a[a.indexOf('--output-last-message') + 1], text = a.at(-1);
-const seat = text.match(/You are the (triage|contract|data safety|failure) reviewer/)?.[1].split(' ')[0];
+const seat = text.match(/You are the (triage|contract|data safety|failure|refactor) reviewer/)?.[1].split(' ')[0];
 const role = /reviewers reject/.test(text) ? 'fix' : /check\` fails/.test(text) ? 'check' : /You are the tester/.test(text) ? 'tester' : seat || 'builder';
 if (seat && !['--ephemeral', '--ignore-user-config', '--output-schema', 'model_reasoning_effort="' + (seat === 'triage' ? 'low' : 'medium') + '"'].every((x) => a.includes(x))) process.exit(1);
-fs.appendFileSync(${JSON.stringify(calls)}, role + ' ' + sandbox + (/removes or renames these existing tests: stays\\./.test(text) ? ' removed' : '') + (text.includes('keep the Z file') ? ' told' : '') + '\\n');
-const name = /Never good/.test(text) ? 'bad' : /Lone doubt/.test(text) ? 'lone' : /Unread change/.test(text) ? 'blind' : 'good';
+fs.appendFileSync(${JSON.stringify(calls)}, role + ' ' + sandbox + (/removes or renames these existing tests: stays\\./.test(text) ? ' removed' : '') + (text.includes('keep the Z file') ? ' told' : '') + (a.includes('mcp_servers.fake.command="node"') ? ' mcp' : '') + '\\n');
+const name = /Never good/.test(text) ? 'bad' : /Lone doubt/.test(text) ? 'lone' : /Unread change/.test(text) ? 'blind' : /Move it/.test(text) ? 'move' : /Lose it/.test(text) ? 'lose' : 'good';
 const put = (f) => { fs.mkdirSync(path.join(dir, 'src'), { recursive: true }); fs.writeFileSync(path.join(dir, 'src', f), f + role); };
 let note = role;
-if (role === 'builder') put(name);
+const keep = path.join(dir, 'src', 'keep.test.ts');
+if (role === 'builder' && name === 'move') { fs.mkdirSync(path.join(dir, 'src', 'moved'), { recursive: true }); fs.writeFileSync(path.join(dir, 'src', 'moved', 'keep.test.ts'), fs.readFileSync(keep)); fs.rmSync(keep); }
+else if (role === 'builder' && name === 'lose') fs.rmSync(keep);
+else if (role === 'builder') put(name);
 if (role === 'builder' && name === 'bad') fs.rmSync(path.join(dir, 'src', 'keep.test.ts'), { force: true });
 if (role === 'tester') put(name + '.test');
 if (role === 'fix') put(name + '.fixed');
@@ -37,8 +40,8 @@ if (role === 'check') put(name + '.checked');
 // Contract and data block until a fix lands (never, for the bad slice); triage blocks like them.
 if (seat) {
   const fixed = fs.existsSync(path.join(dir, 'src', name + '.fixed')) && name === 'good';
-  const blocks = name === 'lone' ? seat === 'data' : !fixed && seat !== 'failure';
-  const files = name === 'blind' ? [] : ['src/' + name];
+  const blocks = ['move', 'lose'].includes(name) ? false : name === 'lone' ? seat === 'data' : !fixed && seat !== 'failure';
+  const files = name === 'blind' ? [] : name === 'move' ? ['src/moved/keep.test.ts'] : name === 'lose' ? ['src/keep.test.ts'] : ['src/' + name];
   note = JSON.stringify({ files_reviewed: files, blocking_defects: blocks ? [{ file: 'src/' + name, line: 1, violated_rule: 'the slice', reason: 'is wrong' }] : [], advisory_notes: ['fine'] });
 }
 fs.writeFileSync(out, note);
@@ -53,7 +56,7 @@ if (a[1] === 'merge') fs.writeFileSync(merged, '');
 
 git(tmp, 'init', '-q', '--bare', '-b', 'main', 'origin.git');
 git(tmp, 'clone', '-q', 'origin.git', 'repo');
-for (const f of ['run.mjs', 'prompts/common.md', 'prompts/council-tester.md', 'prompts/council-ballot.md', 'prompts/council-triage.md', 'prompts/council-contract.md', 'prompts/council-data.md', 'prompts/council-failure.md', 'council-ballot.schema.json']) write(path.join(repo, 'tools/lanes', f), read(path.join(here, f)));
+for (const f of ['run.mjs', 'prompts/common.md', 'prompts/refactor.md', 'prompts/council-refactor.md', 'prompts/council-tester.md', 'prompts/council-ballot.md', 'prompts/council-triage.md', 'prompts/council-contract.md', 'prompts/council-data.md', 'prompts/council-failure.md', 'council-ballot.schema.json']) write(path.join(repo, 'tools/lanes', f), read(path.join(here, f)));
 // The full check fails on the bad slice until a check fix has run.
 write(path.join(repo, 'src/keep.test.ts'), 'it("stays", () => {});\n');
 write(path.join(repo, 'tools/work.mjs'), "import fs from 'node:fs';\nprocess.exit(fs.existsSync('src/bad') && !fs.existsSync('src/bad.checked') ? 1 : 0);\n");
@@ -177,6 +180,40 @@ try {
   assert.match(log(), /\[T\] restart: starting the lane again/);
   child.kill('SIGKILL');
   await exit(child);
+  // A refactor lane holds the others while it works, gets the refactor and contract seats only (no
+  // tester, no triage), and may move a file with its tests. Extra Codex settings reach the builder, and
+  // an MCP server that is not installed is left out.
+  config.lanes = {
+    X: { about: 'a refactor lane', kind: 'refactor', exclusive: true, owns: ['src/**'], queue: ['Move it'] },
+    Y: { about: 'a feature lane', owns: ['src/**'], queue: ['Add one file'] },
+    Z: { about: 'a careless refactor lane', kind: 'refactor', owns: ['src/**'], queue: ['Lose it'] },
+  };
+  config.codex = { builders: { mcp_servers: { fake: { command: 'node', args: ['x'] }, missing: { command: 'no-such-tool-xyz' } } } };
+  write(path.join(repo, 'tools/lanes/lanes.json'), JSON.stringify(config));
+  write(calls, '');
+  fs.rmSync(path.join(tmp, 'merged'), { force: true });
+  fs.rmSync(path.join(wt, '_approved'), { recursive: true, force: true });
+  child = harness('--lanes', 'X');
+  await until(() => log().includes('[X] ready for review'));
+  assert.match(log(), /\[X\] holding the other lanes until this slice lands/);
+  assert.match(log(), /MCP server missing left out: no-such-tool-xyz is not installed/);
+  assert.deepEqual(read(calls).trim().split('\n').sort(), ['builder workspace-write mcp', 'contract read-only', 'refactor read-only'], read(calls));
+  const other = harness('--lanes', 'Y');
+  await until(() => log().includes('[Y] waiting: lane X is refactoring and holds the other lanes'));
+  other.kill('SIGKILL');
+  await exit(other);
+  child.kill('SIGKILL');
+  await exit(child);
+  // The hold of a harness that died is dropped, and the other lane goes on.
+  assert.ok(fs.existsSync(path.join(wt, '_locks/hold')), 'the killed harness left its hold');
+  child = harness('--lanes', 'Y');
+  await until(() => log().includes('[Y] start: Add one file'));
+  child.kill('SIGKILL');
+  await exit(child);
+  // A refactor that removes code and tests without putting them back is refused.
+  child = harness('--once', '--lanes', 'Z');
+  await exit(child);
+  assert.match(log(), /\[Z\] failed: a refactor moves code, but this removes 1 lines and adds only 0/, log());
   console.log('harness test passed');
 } finally {
   child?.kill('SIGKILL');
