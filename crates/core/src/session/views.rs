@@ -36,12 +36,10 @@ impl VaultSession {
             initial
         };
         let subscription_id = uuid::Uuid::new_v4().to_string();
-        self.shared.query_subscriptions.lock().unwrap().insert(
+        self.shared.query_subscriptions.insert(
             subscription_id.clone(),
-            QuerySubscriptionState {
-                request,
-                rows: query_rows(initial.rows.clone()),
-            },
+            request,
+            query_rows(initial.rows.clone()),
         );
         Ok(QuerySubscription {
             subscription_id,
@@ -50,12 +48,7 @@ impl VaultSession {
     }
 
     pub fn query_unsubscribe(&self, subscription_id: &str) -> bool {
-        self.shared
-            .query_subscriptions
-            .lock()
-            .unwrap()
-            .remove(subscription_id)
-            .is_some()
+        self.shared.query_subscriptions.remove(subscription_id)
     }
 
     pub fn saved_views(&self) -> Result<crate::views::SavedViewRegistry> {

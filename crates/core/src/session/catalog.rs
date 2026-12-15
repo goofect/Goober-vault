@@ -115,9 +115,11 @@ impl VaultSession {
             ));
         }
         self.persist_review_dismissal(dismissal)?;
-        (self.shared.sink)(vec![VaultEvent::IdentityReviewUpdated {
-            reviews: self.identity_reviews(),
-        }]);
+        self.shared
+            .sink
+            .publish(vec![VaultEvent::IdentityReviewUpdated {
+                reviews: self.identity_reviews(),
+            }]);
         Ok(())
     }
 
@@ -221,9 +223,11 @@ impl VaultSession {
             .lock()
             .unwrap()
             .remove(block_id);
-        (self.shared.sink)(vec![VaultEvent::IdentityReviewUpdated {
-            reviews: self.identity_reviews(),
-        }]);
+        self.shared
+            .sink
+            .publish(vec![VaultEvent::IdentityReviewUpdated {
+                reviews: self.identity_reviews(),
+            }]);
         self.enqueue(Job::Reconcile);
         Ok(identity)
     }

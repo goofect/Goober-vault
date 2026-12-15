@@ -693,7 +693,23 @@ impl Drop for WriterLockGuard {
     }
 }
 
-type Sink = Arc<dyn Fn(Vec<VaultEvent>) + Send + Sync>;
+/// Where a session publishes its events: the abstraction the session depends on instead
+/// of any one receiver. The Tauri host's channel, the CLI and tests are implementations;
+/// any `Fn(Vec<VaultEvent>)` closure is one already, so callers can pass a closure.
+pub trait EventSink: Send + Sync {
+    fn publish(&self, events: Vec<VaultEvent>);
+}
+
+impl<F> EventSink for F
+where
+    F: Fn(Vec<VaultEvent>) + Send + Sync,
+{
+    fn publish(&self, events: Vec<VaultEvent>) {
+        self(events)
+    }
+}
+
+type Sink = Arc<dyn EventSink>;
 
 fn attach_hydration_notifier(
     vault: &Vault,
@@ -711,7 +727,7 @@ fn attach_hydration_notifier(
         }
         let count = paths.len() as u32;
         drop(paths);
-        sink(vec![VaultEvent::DiagnosticsChanged { count }]);
+        sink.publish(vec![VaultEvent::DiagnosticsChanged { count }]);
     }));
 }
 
@@ -777,9 +793,9 @@ struct Shared {
     /// What the last pass did, for measurement.
     last_report: Mutex<Option<SyncReport>>,
     /// Most recent reports, including the later result of each background referrer sweep.
-    block_move_reports: Mutex<HashMap<String, BlockMoveReport>>,
+    block_move_reports: MoveReports,
     /// Query subscriptions are evaluated against each newly published index revision.
-    query_subscriptions: Mutex<HashMap<String, QuerySubscriptionState>>,
+    query_subscriptions: QuerySubscriptions,
     /// Warnings about where the index lives and about `sync.json`, recomputed when
     /// `sync.json` changes (D68).
     storage_diagnostics: RwLock<Vec<Diagnostic>>,
@@ -799,10 +815,6 @@ struct Shared {
 }
 
 #[derive(Clone)]
-struct QuerySubscriptionState {
-    request: QueryRequest,
-    rows: BTreeMap<String, QueryRow>,
-}
 
 struct IndexBuildGuard<'a>(&'a AtomicBool);
 
@@ -1394,7 +1406,7 @@ impl Shared {
                 Arc::new(vault)
             }
             Err(e) => {
-                (self.sink)(vec![VaultEvent::IndexFailed {
+                self.sink.publish(vec![VaultEvent::IndexFailed {
                     message: e.to_string(),
                 }]);
                 return Err(e);
@@ -1457,7 +1469,7 @@ impl Shared {
                         .collect();
                     let count = self.diagnostics().len();
                     *self.diagnostic_count.lock().unwrap() = count;
-                    (self.sink)(vec![
+                    self.sink.publish(vec![
                         VaultEvent::IndexFailed {
                             message: e.to_string(),
                         },
@@ -1619,7 +1631,7 @@ impl Shared {
         }
         drop(last);
         if !events.is_empty() {
-            (self.sink)(events);
+            self.sink.publish(events);
         }
         Ok(())
     }
@@ -1877,12 +1889,7 @@ fn run_worker(shared: Arc<Shared>, mut index: Index, jobs: mpsc::Receiver<Job>) 
             hold_writer_lock(&mut index, request);
         }
         for move_id in move_sweeps {
-            let catalog_pending = shared
-                .block_move_reports
-                .lock()
-                .unwrap()
-                .get(&move_id)
-                .is_some_and(|report| report.catalog_pending);
+            let catalog_pending = shared.block_move_reports.catalog_pending(&move_id);
             schedule_move(&mut pending_moves, move_id, catalog_pending);
         }
         let due_moves = pending_moves
@@ -2049,18 +2056,7 @@ fn mark_query_page_refreshing(mut page: crate::query::QueryPage) -> crate::query
 /// Let subscribers show formulas as unavailable without waiting for the writer. The
 /// completed pass publishes ordinary row deltas and clears these temporary values.
 fn publish_query_refreshing(shared: &Shared) -> BTreeMap<String, Vec<String>> {
-    let subscriptions = shared
-        .query_subscriptions
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|(id, subscription)| {
-            (
-                id.clone(),
-                subscription.rows.values().cloned().collect::<Vec<_>>(),
-            )
-        })
-        .collect::<Vec<_>>();
+    let subscriptions = shared.query_subscriptions.rows();
     let mut events = Vec::new();
     let mut refreshing = BTreeMap::new();
     for (subscription_id, rows) in subscriptions {
@@ -2083,7 +2079,7 @@ fn publish_query_refreshing(shared: &Shared) -> BTreeMap<String, Vec<String>> {
         });
     }
     if !events.is_empty() {
-        (shared.sink)(events);
+        shared.sink.publish(events);
     }
     refreshing
 }
@@ -2092,18 +2088,7 @@ fn publish_query_refreshing(shared: &Shared) -> BTreeMap<String, Vec<String>> {
 /// publishes what changed, so `today()` in formulas and visual rules turns over at local
 /// midnight without an edit (W3). A query that asked for another date keeps it.
 fn refresh_query_day(shared: &Shared, previous: &str, today: &str) {
-    let moved = {
-        let mut subscriptions = shared.query_subscriptions.lock().unwrap();
-        let mut moved = false;
-        for subscription in subscriptions.values_mut() {
-            if subscription.request.today == previous {
-                subscription.request.today = today.to_string();
-                moved = true;
-            }
-        }
-        moved
-    };
-    if moved {
+    if shared.query_subscriptions.move_day(previous, today) {
         publish_query_deltas(shared, &BTreeMap::new());
     }
 }
@@ -2133,13 +2118,7 @@ fn start_day_clock(shared: &Arc<Shared>) {
 /// Re-evaluate active subscriptions after a complete index publication. The subscription
 /// mutex is never held while reading SQLite or computing formulas.
 fn publish_query_deltas(shared: &Shared, refreshing: &BTreeMap<String, Vec<String>>) {
-    let subscriptions = shared
-        .query_subscriptions
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|(id, subscription)| (id.clone(), subscription.request.clone()))
-        .collect::<Vec<_>>();
+    let subscriptions = shared.query_subscriptions.requests();
     if subscriptions.is_empty() {
         return;
     }
@@ -2161,27 +2140,16 @@ fn publish_query_deltas(shared: &Shared, refreshing: &BTreeMap<String, Vec<Strin
         let Ok(updated) = updated else {
             continue;
         };
-        let mut subscriptions = shared.query_subscriptions.lock().unwrap();
-        let Some(subscription) = subscriptions.get_mut(&subscription_id) else {
+        let Some(RowChanges {
+            added,
+            changed,
+            removed,
+        }) = shared
+            .query_subscriptions
+            .replace_rows(&subscription_id, updated)
+        else {
             continue;
         };
-        let added = updated
-            .iter()
-            .filter(|(id, _)| !subscription.rows.contains_key(*id))
-            .map(|(_, row)| row.clone())
-            .collect::<Vec<_>>();
-        let changed = updated
-            .iter()
-            .filter(|(id, row)| subscription.rows.get(*id).is_some_and(|old| old != *row))
-            .map(|(_, row)| row.clone())
-            .collect::<Vec<_>>();
-        let removed = subscription
-            .rows
-            .keys()
-            .filter(|id| !updated.contains_key(*id))
-            .cloned()
-            .collect::<Vec<_>>();
-        subscription.rows = updated;
         let refreshed = refreshing
             .get(&subscription_id)
             .cloned()
@@ -2201,7 +2169,7 @@ fn publish_query_deltas(shared: &Shared, refreshing: &BTreeMap<String, Vec<Strin
         }
     }
     if !events.is_empty() {
-        (shared.sink)(events);
+        shared.sink.publish(events);
     }
 }
 
@@ -2230,57 +2198,9 @@ fn refuse_duplicate_schema(status: &crate::metadata::SchemaStatus) -> Result<()>
     Ok(())
 }
 
-fn same_visible_move_report(left: &BlockMoveReport, right: &BlockMoveReport) -> bool {
-    let mut left = left.clone();
-    let mut right = right.clone();
-    left.written_hashes.clear();
-    left.sweep_written_hashes.clear();
-    right.written_hashes.clear();
-    right.sweep_written_hashes.clear();
-    left == right
-}
-
-/// Finished moves kept in memory for `block_move_report`; unfinished ones are never dropped.
-const FINISHED_REPORTS_KEPT: usize = 32;
-
-/// Stores the latest report for a move and drops the oldest-arbitrary finished ones beyond
-/// `FINISHED_REPORTS_KEPT`, so a long session does not grow the map without bound.
-fn remember_move_report(reports: &mut HashMap<String, BlockMoveReport>, report: BlockMoveReport) {
-    fn finished(report: &BlockMoveReport) -> bool {
-        report.state == crate::block_ops::BlockMoveState::Completed
-            && !report.catalog_pending
-            && !report.sweep_pending
-            && report.skipped_referrers.is_empty()
-    }
-    let current = report.move_id.clone();
-    reports.insert(current.clone(), report);
-    let extra = reports
-        .values()
-        .filter(|report| finished(report))
-        .count()
-        .saturating_sub(FINISHED_REPORTS_KEPT);
-    let drop = reports
-        .iter()
-        .filter(|(id, report)| **id != current && finished(report))
-        .map(|(id, _)| id.clone())
-        .take(extra)
-        .collect::<Vec<_>>();
-    for id in drop {
-        reports.remove(&id);
-    }
-}
-
 fn publish_move_report(shared: &Shared, report: BlockMoveReport) {
-    let changed = {
-        let mut reports = shared.block_move_reports.lock().unwrap();
-        let changed = reports
-            .get(&report.move_id)
-            .is_none_or(|previous| !same_visible_move_report(previous, &report));
-        remember_move_report(&mut reports, report.clone());
-        changed
-    };
-    if changed {
-        (shared.sink)(vec![VaultEvent::BlockMoveUpdated {
+    if shared.block_move_reports.publish(report.clone()) {
+        shared.sink.publish(vec![VaultEvent::BlockMoveUpdated {
             report: Box::new(report),
         }]);
     }
@@ -2291,11 +2211,18 @@ mod edits;
 mod files;
 mod live;
 mod lookup;
+mod move_reports;
 mod properties;
+mod query_subscriptions;
 mod reading;
 mod schemas;
 mod views;
 mod workspace;
+
+use move_reports::MoveReports;
+#[cfg(test)]
+use move_reports::{FINISHED_REPORTS_KEPT, remember_move_report};
+use query_subscriptions::{QuerySubscriptions, RowChanges};
 
 impl VaultSession {
     /// Walks the folder, opens (or rebuilds) its index outside the vault, syncs it, and
@@ -2447,14 +2374,8 @@ impl VaultSession {
             touched: Mutex::new(HashSet::new()),
             watcher_gate: Mutex::new(()),
             last_report: Mutex::new(None),
-            block_move_reports: Mutex::new(
-                recovered_block_moves
-                    .iter()
-                    .cloned()
-                    .map(|report| (report.move_id.clone(), report))
-                    .collect(),
-            ),
-            query_subscriptions: Mutex::new(HashMap::new()),
+            block_move_reports: MoveReports::new(&recovered_block_moves),
+            query_subscriptions: QuerySubscriptions::new(),
             storage_diagnostics: RwLock::new(storage_diagnostics),
             conflict_patterns: RwLock::new(conflict_patterns),
             storage: storage_paths,
@@ -2597,8 +2518,8 @@ impl VaultSession {
             touched: Mutex::new(HashSet::new()),
             watcher_gate: Mutex::new(()),
             last_report: Mutex::new(None),
-            block_move_reports: Mutex::new(HashMap::new()),
-            query_subscriptions: Mutex::new(HashMap::new()),
+            block_move_reports: MoveReports::new(&[]),
+            query_subscriptions: QuerySubscriptions::new(),
             storage_diagnostics: RwLock::new(storage_diagnostics),
             conflict_patterns: RwLock::new(conflict_patterns),
             storage: StoragePaths {
@@ -2765,7 +2686,7 @@ impl VaultSession {
                             settings_events.push(VaultEvent::ThemesChanged);
                         }
                         if !settings_events.is_empty() {
-                            (shared.sink)(settings_events);
+                            shared.sink.publish(settings_events);
                         }
                         if !visible.is_empty() {
                             shared.touched.lock().unwrap().extend(visible);

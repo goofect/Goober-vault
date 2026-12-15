@@ -72,7 +72,7 @@ pub use query::{
 };
 pub use search::{Hit, HitKind};
 pub use session::{
-    LinkTarget, NoteIdentityReview, NoteState, SessionStorage, VaultEvent, VaultSession,
+    EventSink, LinkTarget, NoteIdentityReview, NoteState, SessionStorage, VaultEvent, VaultSession,
 };
 pub use source_offset::{LineTerminator, OffsetMapError, SourceEdit, SourceOffsetMap};
 pub use vault::{Diagnostic, DiagnosticKind, EntryKind, TreeEntry, Vault, VaultInfo};

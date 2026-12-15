@@ -5984,13 +5984,19 @@ fn live_query_rows_carry_typed_rule_styles_and_turn_over_at_local_midnight() {
         .unwrap();
     assert_eq!(style.badge_text.as_deref(), Some("overdue"));
     {
-        let subscriptions = session.shared.query_subscriptions.lock().unwrap();
+        let subscriptions = &session.shared.query_subscriptions;
         assert_eq!(
-            subscriptions[&following.subscription_id].request.today,
+            subscriptions
+                .request(&following.subscription_id)
+                .unwrap()
+                .today,
             "2026-12-12"
         );
         assert_eq!(
-            subscriptions[&pinned.subscription_id].request.today,
+            subscriptions
+                .request(&pinned.subscription_id)
+                .unwrap()
+                .today,
             "2026-12-01"
         );
     }

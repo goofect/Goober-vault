@@ -212,12 +212,7 @@ impl VaultSession {
 
     /// Returns the latest in-process report, including any completed background sweep.
     pub fn block_move_report(&self, move_id: &str) -> Option<BlockMoveReport> {
-        self.shared
-            .block_move_reports
-            .lock()
-            .unwrap()
-            .get(move_id)
-            .cloned()
+        self.shared.block_move_reports.get(move_id)
     }
 
     /// Retries an incomplete move after an index barrier, discovering indexed referrers
@@ -282,21 +277,14 @@ impl VaultSession {
             &self.shared.journal_dir,
             move_id,
         )?;
-        self.shared
-            .block_move_reports
-            .lock()
-            .unwrap()
-            .remove(move_id);
+        self.shared.block_move_reports.forget(move_id);
         // The catalog changed and no note did, so the watcher will not say so.
         self.enqueue(Job::Saved);
         Ok(())
     }
 
     pub(super) fn after_block_move(&self, report: &BlockMoveReport) {
-        remember_move_report(
-            &mut self.shared.block_move_reports.lock().unwrap(),
-            report.clone(),
-        );
+        self.shared.block_move_reports.remember(report.clone());
         register_move_writes(&self.shared, &report.written_hashes);
         if !report.written_hashes.is_empty() {
             self.enqueue(Job::Saved);
@@ -375,7 +363,7 @@ impl VaultSession {
     }
 
     pub(super) fn report_identity_failure(&self, path: &str, error: impl std::fmt::Display) {
-        (self.shared.sink)(vec![VaultEvent::IndexFailed {
+        self.shared.sink.publish(vec![VaultEvent::IndexFailed {
             message: format!(
                 "{path} was saved, but its block identities could not be recorded: {error}"
             ),
