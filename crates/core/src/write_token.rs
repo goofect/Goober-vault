@@ -32,6 +32,18 @@ pub(crate) fn issue_bytes(path: &Path, bytes: &[u8]) {
     );
 }
 
+/// Like [`issue_bytes`], for a file whose final BLAKE3 hash is already known, such as a
+/// catalog segment after an append.
+pub(crate) fn issue_hash(path: &Path, hash: String) {
+    tokens().lock().unwrap().insert(
+        path.to_path_buf(),
+        Token {
+            hash: Some(hash),
+            expires_at: Instant::now() + TOKEN_TTL,
+        },
+    );
+}
+
 pub(crate) fn issue_absent(path: &Path) {
     tokens().lock().unwrap().insert(
         path.to_path_buf(),

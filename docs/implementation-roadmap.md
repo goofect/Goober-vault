@@ -155,7 +155,7 @@ per-user app data (not synced):
 
 ### 4.2 Catalog events
 
-* The target layout appends events as one JSON line each to **per-device NDJSON segment files** (D40, proposed). Until the spike ledger below is complete, writers produce one immutable file per event, and readers accept both layouts. A line is `{format_version, device_id, sequence, lamport, kind, entity, payload, line_hash}`, where `line_hash` is the BLAKE3 of the other fields. Kinds: `device.register`, `device.retire`, `device.ack`, `identity.mint`, `identity.transition`, `alias.add`, `property.set`, `property.resolve`, `schema.version`, `schema.resolve`, `migration.apply`.
+* A device appends events as one JSON line each to **per-device NDJSON segment files** (D40) when nothing marks the vault as sync-managed. Inside a detected or declared sync folder it writes one immutable file per event until that provider passes the spike ledger below, and readers accept both layouts in one sequence. A line is `{format_version, device_id, sequence, lamport, kind, entity, payload, line_hash}`, where `line_hash` is the BLAKE3 of the other fields. Kinds: `device.register`, `device.retire`, `device.ack`, `identity.mint`, `identity.transition`, `alias.add`, `property.set`, `property.resolve`, `schema.version`, `schema.resolve`, `migration.apply`.
 
 * **Segments.** Only the owning device writes its segments. A segment is named `<first-seq>.ndjson` and rolls over at 500 events or 1 MiB. A segment is closed once the same device has a later segment or a checkpoint covers it, and closed segments are never modified. A reader treats a last line with no newline, invalid JSON, or a wrong `line_hash` as not yet synced: it stops at that point, shows "sync incomplete", and retries. It never repairs or skips the line.
 
@@ -773,7 +773,7 @@ Before building the rest of the stage, prototype two views of one note, one bloc
 
 * **Mounting.** Mirrors mount an editor only while in or near the viewport and render static output otherwise (D7). The count of mirrors is not limited. Canvas cards always mount on focus only (D7, `W6`).
 
-* **Static until focus (proposed, spike-validated).** Mounting a full `EditorView` for every mirror near the viewport can cause layout thrash while scrolling a dashboard. The alternative is to render every mirror as static output and mount an editor on pointer-down or focus, flushing and tearing it down on blur. Task checkboxes then dispatch the same revision-checked task patch without any editor. This depends on the static render matching Live Preview exactly, so it uses the same token set and the same decorations pipeline, and the spike (7.1) must show no visible jump or lost selection at the handoff. If it fails, keep viewport-bounded mounting.
+* **Static until focus (not adopted).** Mounting a full `EditorView` for every mirror near the viewport can cause layout thrash while scrolling a dashboard. The alternative is to render every mirror as static output and mount an editor on pointer-down or focus, flushing and tearing it down on blur. Task checkboxes then dispatch the same revision-checked task patch without any editor. This depends on the static render matching Live Preview exactly, so it uses the same token set and the same decorations pipeline, and the spike (7.1) must show no visible jump or lost selection at the handoff. If it fails, keep viewport-bounded mounting. **Outcome (2026-12-15):** not adopted. The spike measured live mirrors inside budget, and no static render matches Live Preview exactly, so mirrors keep viewport-bounded mounting (D7, `docs/spikes/stage-4-editor.md`).
 
 ### 7.4 Cycles
 
@@ -1271,7 +1271,7 @@ Every stage and workstream ships with automated tests grouped by invariant. Diff
 | --- | --- | --- |
 | SQLite version rule | 3.51.3 and later 3.51 releases, and 3.53.0 and later; every 3.52 release refused | Hard startup assertion (D45) |
 | Index & draft storage | OS local non-roaming app-data dir | `sync.json` chosen folder (D50, D66) |
-| Catalog segment rollover | 500 events or 1 MiB | Internal (`4.2`, spike-gated D40) |
+| Catalog segment rollover | 500 events or 1 MiB | Internal (`4.2`, D40) |
 | Catalog checkpoint threshold | 1,000 events or 16 MiB | Internal (`4.4`) |
 | Transitive predicate `max_depth` | 12 | `.notes-app/predicates.json` (`6.1`) |
 | Tree view `dir` & `depth` | `dir: "incoming"`, `depth: predicate.max_depth ?? 12` | Panel/view/block `dir`, `depth` (`6.3`, `W1`, D125) |
@@ -1295,7 +1295,7 @@ Every stage and workstream ships with automated tests grouped by invariant. Diff
 
 * **D6.** Live Preview hides Markdown syntax markers via `Decoration.replace` on lines without a selection while preserving line-level styling across all lines.
 
-* **D7.** Block mirrors mount live `EditorView` instances only near/inside the viewport (or on focus, pending Stage 4 spike) and render static output otherwise. Canvas cards (`W6`) are the exception: a card mounts an editor only while it has focus and is static output otherwise, whatever the spike decides for mirrors inside a document, because a canvas shows many cards at once.
+* **D7.** Block mirrors mount live `EditorView` instances only near/inside the viewport and render static output otherwise. The Stage 4 spike kept this over static-until-focus (2026-12-15, `docs/spikes/stage-4-editor.md`). Canvas cards (`W6`) are the exception: a card mounts an editor only while it has focus and is static output otherwise, whatever the spike decides for mirrors inside a document, because a canvas shows many cards at once.
 
 * **D8.** All UTF-16 ↔ UTF-8 and line-ending offset conversions go through `SourceOffsetMap` at the session/core boundary.
 
@@ -1361,7 +1361,7 @@ Every stage and workstream ships with automated tests grouped by invariant. Diff
 
 * **D39.** Predicates may declare `promote` scope selectors so prose wikilinks inside matching scopes project virtual typed relation edges without altering Markdown.
 
-* **D40.** *(Proposed, spike-gated)* Catalog events append to per-device NDJSON segment files (`<first-seq>.ndjson`), falling back to one immutable file per event on any provider that fails the sync spike (D51).
+* **D40.** Catalog events append to per-device NDJSON segment files (`<first-seq>.ndjson`) where no sync provider is detected or declared, and use one immutable file per event inside any provider folder until that provider passes the sync spike (D51). Decided 2026-12-15; see `docs/spikes/catalog-sync.md`.
 
 * **D41.** Line-ending normalization to LF is never automatic and is never nudged on import or first edit.
 
@@ -1485,7 +1485,7 @@ Every stage and workstream ships with automated tests grouped by invariant. Diff
 
 * **D101.** Two companion guides (`docs/how-the-app-works.md` and `docs/build-playbook.md`) translate this specification into plain-English explanations and ordered implementation slices.
 
-* **D102.** `W2a` runs a cross-platform probe verifying Live Preview line-height invariance across themes and CSS `@scope` / `[data-scope-id]` fallback isolation on WebKitGTK.
+* **D102.** `W2a` runs a cross-platform probe verifying Live Preview line-height invariance across themes and CSS `@scope` / `[data-scope-id]` fallback isolation on WebKitGTK. Editor line boxes are fixed-length base tokens a theme cannot set, so theme typography (`--text-size`, `--font-text`) applies (2026-12-15, `docs/spikes/w2a-theme-loader.md`).
 
 * **D103.** Schema fields declare how values combine along an inheritance axis via `merge`: `override` (default), `union`, `intersect`, `min`, or `max`. A scope with a duplicate-key conflict contributes nothing, an `!unset` ends the walk, and a scope whose stored value type does not fit the mode (a list for `union` and `intersect`, a number, date, or datetime for `min` and `max`) is ignored with an `info` diagnostic that names the scope and the key. A scope with a storage-authority conflict (D32) contributes nothing, like a duplicate-key conflict. In `override`, a storage-authority conflict behaves like D12: no effective value, and inheritance stops there (`5.1`, Appendix A).
 
