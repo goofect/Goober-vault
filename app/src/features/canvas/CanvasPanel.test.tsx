@@ -9,6 +9,7 @@ const hostMock = vi.hoisted(() => ({
   savedViewRead: vi.fn(),
   savedViewRun: vi.fn(),
   savedViewWriteBack: vi.fn(),
+  canvasCardsMove: vi.fn(),
   noteRead: vi.fn(),
   askYesNo: vi.fn(),
   vaultSnapshot: vi.fn(),
@@ -1869,5 +1870,132 @@ describe("CanvasPanel", () => {
     expect(card).not.toBeNull();
     expect(card?.style.left).toBe("0px");
     expect(card?.style.top).toBe("0px");
+  });
+
+  describe("zoom and arranging cards", () => {
+    function keyDown(target: Element, key: string, init: KeyboardEventInit = {}) {
+      const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+      target.dispatchEvent(event);
+      return event;
+    }
+
+    it("zooms the world layer and culls cards in world units", async () => {
+      hostMock.savedViewRead.mockResolvedValue(documentWith([
+        node("first", 0, { canonical_id: "note-first" }),
+        node("second", 1200, { file: "Bravo.md", canonical_id: "note-second" }),
+      ]));
+      mount();
+      await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="first"]')).not.toBeNull());
+      // 400 px wide at 100%: the card at 1200 is outside the viewport and its overscan.
+      expect(root.querySelector('[data-canvas-node-id="second"]')).toBeNull();
+
+      const zoomOut = root.querySelector<HTMLButtonElement>('[aria-label="Zoom out"]')!;
+      for (let step = 0; step < 6; step++) zoomOut.click();
+      const world = root.querySelector<HTMLElement>(".spatial-canvas-world")!;
+      expect(world.dataset.zoom).toBe("0.25");
+      expect(world.style.transform).toBe("scale(0.25)");
+      expect(root.querySelector<HTMLElement>(".spatial-canvas-sizer")!.style.width).toBe(`${1300 * 0.25}px`);
+      await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="second"]')).not.toBeNull());
+      expect(root.querySelector('[aria-label^="Zoom 25%"]')).not.toBeNull();
+      expect(zoomOut.disabled).toBe(true);
+
+      const viewport = root.querySelector<HTMLElement>(".spatial-canvas-viewport")!;
+      expect(keyDown(viewport, "0").defaultPrevented).toBe(true);
+      expect(world.dataset.zoom).toBe("1");
+      keyDown(viewport, "+");
+      expect(world.dataset.zoom).toBe("1.1");
+    });
+
+    it("zooms with Ctrl and the wheel or a trackpad pinch, and leaves plain scrolling alone", async () => {
+      mount();
+      await vi.waitFor(() => expect(root.querySelector(".spatial-canvas-world")).not.toBeNull());
+      const viewport = root.querySelector<HTMLElement>(".spatial-canvas-viewport")!;
+      const plain = new WheelEvent("wheel", { deltaY: 100, bubbles: true, cancelable: true });
+      viewport.dispatchEvent(plain);
+      expect(plain.defaultPrevented).toBe(false);
+      const pinch = new WheelEvent("wheel", { deltaY: -100, ctrlKey: true, bubbles: true, cancelable: true });
+      viewport.dispatchEvent(pinch);
+      expect(pinch.defaultPrevented).toBe(true);
+      expect(Number(root.querySelector<HTMLElement>(".spatial-canvas-world")!.dataset.zoom)).toBeGreaterThan(1);
+    });
+
+    it("drags a card by its move control and saves only its new coordinates", async () => {
+      hostMock.savedViewRead.mockResolvedValue(documentWith([node("first", 0, { canonical_id: "note-first" })]));
+      hostMock.canvasCardsMove.mockImplementation(async (request: { moves: Array<{ node_id: string; x: number; y: number }> }) => ({
+        ...documentWith([node("first", 0, { canonical_id: "note-first" })], {
+          "note-first": { x: request.moves[0]!.x, y: request.moves[0]!.y, width: 100, height: 80 },
+        }),
+        hash: "after-move",
+      }));
+      mount();
+      await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="first"]')).not.toBeNull());
+      const handle = root.querySelector<HTMLElement>(".spatial-canvas-move-control")!;
+      handle.dispatchEvent(pointerEvent("pointerdown", 7, 10, 10));
+      window.dispatchEvent(pointerEvent("pointermove", 7, 60, 40));
+      const card = root.querySelector<HTMLElement>('[data-canvas-node-id="first"]')!;
+      expect(card.style.transform).toBe("translate(50px, 30px)");
+      window.dispatchEvent(pointerEvent("pointerup", 7, 60, 40));
+
+      await vi.waitFor(() => expect(hostMock.canvasCardsMove).toHaveBeenCalledTimes(1));
+      expect(hostMock.canvasCardsMove).toHaveBeenCalledWith({
+        view_id: "spatial",
+        expected_hash: "revision",
+        moves: [{ node_id: "first", x: 50, y: 30 }],
+      });
+      expect(card.style.transform).toBe("");
+      expect(hostMock.savedViewWriteBack).not.toHaveBeenCalled();
+    });
+
+    it("moves a card with the arrow keys as one save, with the hash from the last save", async () => {
+      hostMock.savedViewRead.mockResolvedValue(documentWith([
+        node("anchor", 0, { type: "text", text: "Anchor" }),
+        node("first", 200, { canonical_id: "note-first" }),
+      ]));
+      hostMock.canvasCardsMove.mockImplementation(async () => ({ ...documentWith([
+        node("anchor", 0, { type: "text", text: "Anchor" }),
+        node("first", 200, { canonical_id: "note-first" }),
+      ], { "note-first": { x: 280, y: 16, width: 100, height: 80 } }), hash: "second" }));
+      mount();
+      await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="first"] .spatial-canvas-move-control')).not.toBeNull());
+      const handle = root.querySelector<HTMLElement>('[data-canvas-node-id="first"] .spatial-canvas-move-control')!;
+      const cardBefore = root.querySelector('[data-canvas-node-id="first"]');
+      keyDown(handle, "ArrowRight");
+      keyDown(handle, "ArrowRight", { shiftKey: true });
+      keyDown(handle, "ArrowDown");
+      // Shown at once, before the save, on the same element: focus and a live editor stay.
+      expect(root.querySelector<HTMLElement>('[data-canvas-node-id="first"]')!.style.left).toBe("280px");
+      expect(root.querySelector('[data-canvas-node-id="first"]')).toBe(cardBefore);
+
+      await vi.waitFor(() => expect(hostMock.canvasCardsMove).toHaveBeenCalledTimes(1));
+      expect(hostMock.canvasCardsMove.mock.calls[0]![0]).toEqual({
+        view_id: "spatial",
+        expected_hash: "revision",
+        moves: [{ node_id: "first", x: 280, y: 16 }],
+      });
+      keyDown(root.querySelector<HTMLElement>('[data-canvas-node-id="first"] .spatial-canvas-move-control')!, "ArrowLeft");
+      await vi.waitFor(() => expect(hostMock.canvasCardsMove).toHaveBeenCalledTimes(2));
+      expect(hostMock.canvasCardsMove.mock.calls[1]![0]).toMatchObject({ expected_hash: "second", moves: [{ node_id: "first", x: 264, y: 16 }] });
+    });
+
+    it("shows the saved file again when the canvas changed on disk", async () => {
+      hostMock.savedViewRead
+        .mockResolvedValueOnce(documentWith([node("first", 0, { canonical_id: "note-first" })]))
+        .mockResolvedValueOnce({
+          ...documentWith([node("first", 0, { canonical_id: "note-first" })], {
+            "note-first": { x: 0, y: 120, width: 100, height: 80 },
+          }),
+          hash: "disk",
+        });
+      hostMock.canvasCardsMove.mockRejectedValue({ code: "stale_plan", message: "changed" });
+      mount();
+      await vi.waitFor(() => expect(root.querySelector(".spatial-canvas-move-control")).not.toBeNull());
+      const handle = root.querySelector<HTMLElement>(".spatial-canvas-move-control")!;
+      handle.dispatchEvent(pointerEvent("pointerdown", 3, 0, 0));
+      window.dispatchEvent(pointerEvent("pointerup", 3, 40, 0));
+
+      await vi.waitFor(() => expect(root.textContent).toContain("The canvas changed on disk, so the move was not saved."));
+      await vi.waitFor(() => expect(root.querySelector<HTMLElement>('[data-canvas-node-id="first"]')!.style.top).toBe("0px"));
+      expect(hostMock.savedViewRead).toHaveBeenCalledTimes(2);
+    });
   });
 });

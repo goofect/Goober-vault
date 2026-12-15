@@ -12,7 +12,22 @@ import { CanvasStyleTable, type CanvasStyle } from "../rules/canvasStyle";
 import { CANVAS_CARD_SCOPE_ID } from "../theme/scope";
 import { CanvasGraphics, type CanvasRendererMode } from "./CanvasGraphics";
 import "./canvas.css";
-import { CANVAS_CARD_OVERSCAN, canvasWorldBounds, effectiveCanvasNodes, normalizeCanvasPath, visibleCanvasEdges, visibleCanvasNodes } from "./viewport";
+import {
+  CANVAS_CARD_OVERSCAN,
+  CANVAS_MOVE_STEP,
+  CANVAS_ZOOM_MAX,
+  CANVAS_ZOOM_MIN,
+  canvasWorldBounds,
+  clampCanvasZoom,
+  effectiveCanvasNodes,
+  fitCanvasZoom,
+  moveCanvasNode,
+  nextCanvasZoom,
+  normalizeCanvasPath,
+  visibleCanvasEdges,
+  visibleCanvasNodes,
+  zoomedScroll,
+} from "./viewport";
 
 // GraphCanvas is serialized flat beside SavedViewSpec's declared fields.
 type CanvasView = SavedViewSpec & GraphCanvas;
@@ -30,7 +45,7 @@ const EMPTY_CANVAS_NODE_STYLES: CanvasNodeStyleRows = {
 type PanelState =
   | { status: "loading" }
   | { status: "message"; message: string }
-  | { status: "ready"; view: CanvasView };
+  | { status: "ready"; view: CanvasView; hash: string };
 
 export function CanvasPanel(props: { viewId: string; vaultKey: string; vaultRoot: string }) {
   const [panel, setPanel] = createSignal<PanelState>({ status: "loading" });
@@ -40,7 +55,7 @@ export function CanvasPanel(props: { viewId: string; vaultKey: string; vaultRoot
   });
   const loadedView = createMemo(() => {
     const current = panel();
-    return current.status === "ready" ? current.view : undefined;
+    return current.status === "ready" ? current : undefined;
   });
   let loadSequence = 0;
 
@@ -63,7 +78,7 @@ export function CanvasPanel(props: { viewId: string; vaultKey: string; vaultRoot
         setPanel({ status: "message", message: "The saved view is not a spatial canvas." });
         return;
       }
-      setPanel({ status: "ready", view: document.view as CanvasView });
+      setPanel({ status: "ready", view: document.view as CanvasView, hash: document.hash });
     }).catch((error: unknown) => {
       if (sequence === loadSequence) {
         setPanel({ status: "message", message: `Canvas could not be loaded: ${errorText(error)}` });
@@ -84,15 +99,25 @@ export function CanvasPanel(props: { viewId: string; vaultKey: string; vaultRoot
           {(message) => <p class="spatial-canvas-message" role="status">{message()}</p>}
         </Match>
         <Match when={loadedView()}>
-          {(view) => <CanvasViewport view={view()} vaultKey={props.vaultKey} vaultRoot={props.vaultRoot} />}
+          {(loaded) => <CanvasViewport view={loaded().view} hash={loaded().hash} vaultKey={props.vaultKey} vaultRoot={props.vaultRoot} />}
         </Match>
       </Switch>
     </div>
   );
 }
 
-function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: string }) {
+function CanvasViewport(props: { view: CanvasView; hash: string; vaultKey: string; vaultRoot: string }) {
   let viewportElement!: HTMLDivElement;
+  // The canvas as last read or saved; card moves update it before the save returns.
+  const [canvasView, setCanvasView] = createSignal<CanvasView>(props.view);
+  let viewHash = props.hash;
+  createEffect(on(() => [props.view, props.hash] as const, ([view, hash]) => {
+    setCanvasView(view);
+    viewHash = hash;
+  }, { defer: true }));
+  const [zoom, setZoom] = createSignal(1);
+  const [drag, setDrag] = createSignal<{ nodeId: string; pointerId: number; startX: number; startY: number; dx: number; dy: number } | null>(null);
+  const [moveStatus, setMoveStatus] = createSignal<string | null>(null);
   let pointerPreviewLine: SVGLineElement | undefined;
   let frame: number | undefined;
   let edgeRequest = 0;
@@ -105,7 +130,7 @@ function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: 
     if (!rename) return;
     setRenamedPaths((current) => {
       let next: Record<string, string> | undefined;
-      for (const node of props.view.nodes ?? []) {
+      for (const node of canvasView().nodes ?? []) {
         if (node.type !== "file" || !node.file) continue;
         const currentPath = current[node.id] ?? node.file;
         if (normalizeCanvasPath(currentPath) !== normalizeCanvasPath(rename.from)) continue;
@@ -117,7 +142,7 @@ function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: 
   }, { defer: true }));
   const nodes = createMemo(() => {
     const paths = renamedPaths();
-    return effectiveCanvasNodes(props.view.nodes ?? [], props.view.positions).map((node) => {
+    return effectiveCanvasNodes(canvasView().nodes ?? [], canvasView().positions).map((node) => {
       const file = paths[node.id];
       return file ? { ...node, file } : node;
     });
@@ -126,6 +151,13 @@ function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: 
   const [viewport, setViewport] = createSignal({ left: 0, top: 0, width: 0, height: 0 });
   const [rendererMode, setRendererMode] = createSignal<CanvasRendererMode>("dom");
   const visible = createMemo(() => visibleCanvasNodes(nodes(), viewport(), bounds(), CANVAS_CARD_OVERSCAN));
+  // A card's element lives as long as what it shows: a new path or identity makes a new
+  // card, as before, but a new position does not.
+  const cardKey = (node: CanvasNode) => [node.id, node.type, node.file ?? "", node.subpath ?? "", node.canonical_id ?? ""].join("\u0000");
+  const nodeByKey = createMemo(() => new Map(nodes().map((node) => [cardKey(node), node])));
+  const visibleKeys = createMemo(() => visible().map(cardKey), undefined, {
+    equals: (previous, next) => previous.length === next.length && previous.every((key, index) => key === next[index]),
+  });
   const [projectedEdges, setProjectedEdges] = createSignal<SavedViewEdge[]>([]);
   const [nodeRuleStyles, setNodeRuleStyles] = createSignal<CanvasNodeStyleRows>(EMPTY_CANVAS_NODE_STYLES);
   const [edgeError, setEdgeError] = createSignal<string | null>(null);
@@ -180,6 +212,7 @@ function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: 
     const source = connectingFrom();
     return [
       edgeError(),
+      moveStatus(),
       connectStatus(),
       source
         ? `Connecting from ${canvasNodeLabel(source)}. Drag to another card or choose its Connect to action. Press Escape to cancel.`
@@ -197,14 +230,151 @@ function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: 
   };
   const hasViewport = () => viewport().width > 0 && viewport().height > 0;
 
+  // The viewport is kept in world units, so culling, edges and the minimap ignore zoom.
   const measure = () => {
     if (!viewportElement) return;
+    const scale = zoom();
     setViewport({
-      left: viewportElement.scrollLeft,
-      top: viewportElement.scrollTop,
-      width: viewportElement.clientWidth,
-      height: viewportElement.clientHeight,
+      left: viewportElement.scrollLeft / scale,
+      top: viewportElement.scrollTop / scale,
+      width: viewportElement.clientWidth / scale,
+      height: viewportElement.clientHeight / scale,
     });
+  };
+
+  /** Zooms around a point given in pixels from the viewport's top-left corner, keeping the
+   *  world point under it in place. Without a point, the viewport's centre stays. */
+  const zoomTo = (next: number, anchor?: { x: number; y: number }) => {
+    if (!viewportElement) return;
+    const previous = zoom();
+    const target = clampCanvasZoom(next);
+    if (target === previous) return;
+    const point = anchor ?? { x: viewportElement.clientWidth / 2, y: viewportElement.clientHeight / 2 };
+    const left = zoomedScroll(viewportElement.scrollLeft, point.x, previous, target);
+    const top = zoomedScroll(viewportElement.scrollTop, point.y, previous, target);
+    setZoom(target);
+    viewportElement.scrollLeft = left;
+    viewportElement.scrollTop = top;
+    measure();
+  };
+  const zoomBy = (direction: 1 | -1) => zoomTo(nextCanvasZoom(zoom(), direction));
+  const zoomToFit = () => {
+    if (!viewportElement) return;
+    const fitted = fitCanvasZoom(bounds(), viewportElement.clientWidth, viewportElement.clientHeight);
+    setZoom(fitted);
+    viewportElement.scrollLeft = 0;
+    viewportElement.scrollTop = 0;
+    measure();
+  };
+  const onWheel = (event: WheelEvent) => {
+    // Pinch on a trackpad arrives as a wheel event with ctrlKey set.
+    if (!event.ctrlKey && !event.metaKey) return;
+    event.preventDefault();
+    const rect = viewportElement.getBoundingClientRect();
+    const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
+    zoomTo(zoom() * Math.exp(-delta / 300), { x: event.clientX - rect.left, y: event.clientY - rect.top });
+  };
+
+  // Moving the outermost card moves the world's origin; scroll by the same amount so the
+  // cards that did not move stay where they are on screen.
+  createEffect(on(bounds, (next, previous) => {
+    if (!previous || !viewportElement) return;
+    const dx = previous.left - next.left;
+    const dy = previous.top - next.top;
+    if (dx === 0 && dy === 0) return;
+    viewportElement.scrollLeft += dx * zoom();
+    viewportElement.scrollTop += dy * zoom();
+    measure();
+  }, { defer: true }));
+
+  const pendingMoves = new Map<string, { x: number; y: number }>();
+  let moveTimer: ReturnType<typeof setTimeout> | undefined;
+  let savingMoves = false;
+  let moveDisposed = false;
+  const reloadAfterFailedMove = async (message: string) => {
+    pendingMoves.clear();
+    setMoveStatus(message);
+    try {
+      const document = await host.savedViewRead(props.view.id);
+      if (moveDisposed) return;
+      setCanvasView(document.view as CanvasView);
+      viewHash = document.hash;
+    } catch (error: unknown) {
+      if (!moveDisposed) setMoveStatus(`${message} The canvas could not be read again: ${errorText(error)}`);
+    }
+  };
+  const flushMoves = async () => {
+    if (moveTimer !== undefined) clearTimeout(moveTimer);
+    moveTimer = undefined;
+    if (savingMoves || pendingMoves.size === 0) return;
+    savingMoves = true;
+    const moves = Array.from(pendingMoves, ([node_id, position]) => ({ node_id, ...position }));
+    pendingMoves.clear();
+    try {
+      const saved = await host.canvasCardsMove({ view_id: props.view.id, expected_hash: viewHash, moves });
+      viewHash = saved.hash;
+      // Moves made while this save ran stay on screen and are saved next.
+      let view = saved.view as CanvasView;
+      for (const [nodeId, position] of pendingMoves) view = moveCanvasNode(view, nodeId, position.x, position.y);
+      if (!moveDisposed) {
+        setCanvasView(view);
+        setMoveStatus(null);
+      }
+    } catch (error: unknown) {
+      if (moveDisposed) return;
+      const stale = typeof error === "object" && error !== null && (error as { code?: unknown }).code === "stale_plan";
+      await reloadAfterFailedMove(stale
+        ? "The canvas changed on disk, so the move was not saved. It now shows the saved file."
+        : `The card could not be moved: ${errorText(error)}`);
+    } finally {
+      savingMoves = false;
+    }
+    if (pendingMoves.size > 0) void flushMoves();
+  };
+  /** Shows a card at its new place now and saves it after a short pause, so a run of arrow
+   *  key presses is one write. */
+  const moveCard = (node: CanvasNode, x: number, y: number, immediately: boolean) => {
+    const roundedX = Math.round(x);
+    const roundedY = Math.round(y);
+    if (roundedX === node.x && roundedY === node.y) return;
+    setCanvasView((view) => moveCanvasNode(view, node.id, roundedX, roundedY));
+    pendingMoves.set(node.id, { x: roundedX, y: roundedY });
+    if (moveTimer !== undefined) clearTimeout(moveTimer);
+    if (immediately) void flushMoves();
+    else moveTimer = setTimeout(() => void flushMoves(), 400);
+  };
+  const beginCardDrag = (node: CanvasNode, event: PointerEvent) => {
+    if (event.button !== 0 || drag()) return;
+    event.preventDefault();
+    setMoveStatus(null);
+    setDrag({ nodeId: node.id, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, dx: 0, dy: 0 });
+  };
+  const updateCardDrag = (event: PointerEvent) => {
+    const active = drag();
+    if (!active || active.pointerId !== event.pointerId) return;
+    setDrag({ ...active, dx: (event.clientX - active.startX) / zoom(), dy: (event.clientY - active.startY) / zoom() });
+  };
+  const finishCardDrag = (event: PointerEvent, cancelled: boolean) => {
+    const active = drag();
+    if (!active || active.pointerId !== event.pointerId) return;
+    setDrag(null);
+    const node = nodes().find((candidate) => candidate.id === active.nodeId);
+    if (cancelled || !node) return;
+    moveCard(node, node.x + (event.clientX - active.startX) / zoom(), node.y + (event.clientY - active.startY) / zoom(), true);
+  };
+  const moveCardByKey = (node: CanvasNode, event: KeyboardEvent) => {
+    const step = event.shiftKey ? CANVAS_MOVE_STEP * 4 : CANVAS_MOVE_STEP;
+    const offsets: Record<string, [number, number]> = {
+      ArrowLeft: [-step, 0],
+      ArrowRight: [step, 0],
+      ArrowUp: [0, -step],
+      ArrowDown: [0, step],
+    };
+    const offset = offsets[event.key];
+    if (!offset) return;
+    event.preventDefault();
+    event.stopPropagation();
+    moveCard(node, node.x + offset[0], node.y + offset[1], false);
   };
   const scheduleMeasure = () => {
     if (frame !== undefined) return;
@@ -376,8 +546,8 @@ function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: 
     const rect = viewportElement.getBoundingClientRect();
     const sourceX = active.source.x - bounds().left + active.source.width / 2;
     const sourceY = active.source.y - bounds().top + active.source.height / 2;
-    const targetX = event.clientX - rect.left + viewportElement.scrollLeft;
-    const targetY = event.clientY - rect.top + viewportElement.scrollTop;
+    const targetX = (event.clientX - rect.left + viewportElement.scrollLeft) / zoom();
+    const targetY = (event.clientY - rect.top + viewportElement.scrollTop) / zoom();
     pointerPreviewLine.setAttribute("x1", String(sourceX));
     pointerPreviewLine.setAttribute("y1", String(sourceY));
     pointerPreviewLine.setAttribute("x2", String(targetX));
@@ -433,10 +603,21 @@ function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: 
     window.addEventListener("pointermove", updatePointerPreview);
     window.addEventListener("pointerup", finishPointerConnection);
     window.addEventListener("pointercancel", cancelPointerConnection);
+    const dragMove = (event: PointerEvent) => updateCardDrag(event);
+    const dragEnd = (event: PointerEvent) => finishCardDrag(event, false);
+    const dragCancel = (event: PointerEvent) => finishCardDrag(event, true);
+    window.addEventListener("pointermove", dragMove);
+    window.addEventListener("pointerup", dragEnd);
+    window.addEventListener("pointercancel", dragCancel);
+    viewportElement.addEventListener("wheel", onWheel, { passive: false });
     onCleanup(() => {
       window.removeEventListener("pointermove", updatePointerPreview);
       window.removeEventListener("pointerup", finishPointerConnection);
       window.removeEventListener("pointercancel", cancelPointerConnection);
+      window.removeEventListener("pointermove", dragMove);
+      window.removeEventListener("pointerup", dragEnd);
+      window.removeEventListener("pointercancel", dragCancel);
+      viewportElement.removeEventListener("wheel", onWheel);
     });
     if (typeof ResizeObserver !== "undefined") {
       const observer = new ResizeObserver(scheduleMeasure);
@@ -452,6 +633,9 @@ function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: 
   });
   onCleanup(() => {
     edgeRequest++;
+    // A move still waiting for its pause is saved now rather than lost.
+    moveDisposed = true;
+    void flushMoves();
     canvasStyleTable?.clear();
     canvasStyleTable = null;
   });
@@ -481,23 +665,42 @@ function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: 
         aria-label={props.view.name}
         tabIndex={0}
         onScroll={scheduleMeasure}
+        onKeyDown={(event) => {
+          // Only the viewport itself: a card's editor keeps its own keys.
+          if (event.target !== event.currentTarget || event.altKey) return;
+          if (event.key === "+" || event.key === "=") zoomBy(1);
+          else if (event.key === "-" || event.key === "_") zoomBy(-1);
+          else if (event.key === "0") zoomTo(1);
+          else return;
+          event.preventDefault();
+        }}
       >
         <Show when={hasViewport()} fallback={<p class="spatial-canvas-message" role="status">Canvas viewport is unavailable.</p>}>
           <Show when={nodes().length > 0} fallback={<p class="spatial-canvas-message" role="status">This canvas has no cards.</p>}>
             <div
+              class="spatial-canvas-sizer"
+              style={{ width: `${bounds().width * zoom()}px`, height: `${bounds().height * zoom()}px` }}
+            >
+            <div
               class="spatial-canvas-world"
               data-edge-renderer={rendererMode()}
-              style={{ width: `${bounds().width}px`, height: `${bounds().height}px` }}
+              data-zoom={zoom()}
+              style={{
+                width: `${bounds().width}px`,
+                height: `${bounds().height}px`,
+                transform: zoom() === 1 ? undefined : `scale(${zoom()})`,
+              }}
             >
               <CanvasGraphics
                 edges={positionedEdges()}
                 nodes={nodes()}
                 bounds={bounds()}
                 viewport={viewport()}
+                zoom={zoom()}
                 onRendererMode={setRendererMode}
                 onNavigate={(left, top) => {
-                  viewportElement.scrollLeft = left;
-                  viewportElement.scrollTop = top;
+                  viewportElement.scrollLeft = left * zoom();
+                  viewportElement.scrollTop = top * zoom();
                   measure();
                 }}
               />
@@ -545,37 +748,57 @@ function CanvasViewport(props: { view: CanvasView; vaultKey: string; vaultRoot: 
                   </For>
                 </svg>
               </Show>
-              <For each={visible()}>
-                {(node) => (
+              <For each={visibleKeys()}>
+                {(key) => {
+                  // Keyed by identity, so moving a card keeps its element, focus and editor.
+                  // The last node seen covers the moment between its removal and the card's.
+                  let last = nodeByKey().get(key)!;
+                  const node = () => (last = nodeByKey().get(key) ?? last);
+                  return (
                   <CanvasCard
-                    node={node}
+                    node={node()}
                     left={bounds().left}
                     top={bounds().top}
-                    viewState={viewStateFor(node.id)}
+                    viewState={viewStateFor(node().id)}
                     styleForNode={styleForNode}
                     styleTagsForNode={styleTagsForNode}
                     vaultKey={props.vaultKey}
                     vaultRoot={props.vaultRoot}
-                    canConnect={canConnect(node)}
+                    canConnect={canConnect(node())}
                     connectionActive={Boolean(connectingFrom())}
-                    connectingFrom={connectingFrom()?.id === node.id}
+                    connectingFrom={connectingFrom()?.id === node().id}
                     writing={writingConnection()}
                     onStartConnect={(event) => {
                       if (event.detail !== 0) return;
-                      beginKeyboardConnection(node);
+                      beginKeyboardConnection(node());
                     }}
-                    onStartPointerConnect={(event) => beginPointerConnection(node, event)}
+                    onStartPointerConnect={(event) => beginPointerConnection(node(), event)}
                     onConnectTo={() => {
                       const source = connectingFrom();
-                      if (source) chooseTarget(source, node);
+                      if (source) chooseTarget(source, node());
                     }}
+                    dragOffset={drag()?.nodeId === node().id ? { x: drag()!.dx, y: drag()!.dy } : null}
+                    onStartMove={(event) => beginCardDrag(node(), event)}
+                    onMoveKey={(event) => moveCardByKey(node(), event)}
                   />
-                )}
+                  );
+                }}
               </For>
+            </div>
             </div>
           </Show>
         </Show>
       </div>
+      <Show when={hasViewport() && nodes().length > 0}>
+        <div class="spatial-canvas-zoom" role="toolbar" aria-label="Canvas zoom">
+          <button type="button" class="editor-action" aria-label="Zoom out" disabled={zoom() <= CANVAS_ZOOM_MIN} onClick={() => zoomBy(-1)}>−</button>
+          <button type="button" class="editor-action" aria-label={`Zoom ${Math.round(zoom() * 100)}%, reset to 100%`} onClick={() => zoomTo(1)}>
+            {Math.round(zoom() * 100)}%
+          </button>
+          <button type="button" class="editor-action" aria-label="Zoom in" disabled={zoom() >= CANVAS_ZOOM_MAX} onClick={() => zoomBy(1)}>+</button>
+          <button type="button" class="editor-action" aria-label="Zoom to fit every card" onClick={zoomToFit}>Fit</button>
+        </div>
+      </Show>
       <Show when={feedback() || predicatePrompt()}>
         <div class="spatial-canvas-feedback">
           <Show when={feedback()}>
@@ -677,6 +900,9 @@ function CanvasCard(props: {
   onStartConnect: (event: MouseEvent) => void;
   onStartPointerConnect: (event: PointerEvent) => void;
   onConnectTo: () => void;
+  dragOffset: { x: number; y: number } | null;
+  onStartMove: (event: PointerEvent) => void;
+  onMoveKey: (event: KeyboardEvent) => void;
 }) {
   const [resolvedPath, setResolvedPath] = createSignal<string | null>(props.node.canonical_id ? null : props.node.file ?? null);
   const nodeStyle = createMemo(() => props.styleForNode(props.node, resolvedPath()));
@@ -701,7 +927,9 @@ function CanvasCard(props: {
         "border-width": nodeStyle().strokeWidth === undefined ? undefined : `${nodeStyle().strokeWidth}px`,
         color: nodeStyle().text,
         opacity: nodeStyle().opacity,
+        transform: props.dragOffset ? `translate(${props.dragOffset.x}px, ${props.dragOffset.y}px)` : undefined,
       }}
+      data-moving={props.dragOffset ? "true" : undefined}
     >
       <header class="spatial-canvas-card-title" data-has-rule-badge={Boolean(nodeStyle().badgeText || nodeStyle().badgeIcon)}>
         <span
@@ -733,6 +961,16 @@ function CanvasCard(props: {
             <Show when={nodeStyle().badgeText}>{nodeStyle().badgeText}</Show>
           </span>
         </Show>
+        <button
+          type="button"
+          class="editor-action spatial-canvas-move-control"
+          aria-label={`Move ${label()}. Drag, or use the arrow keys; Shift moves further.`}
+          title="Move"
+          onPointerDown={props.onStartMove}
+          onKeyDown={props.onMoveKey}
+        >
+          <span aria-hidden="true">⠿</span>
+        </button>
         <Show when={props.canConnect && (!props.connectionActive || props.connectingFrom)}>
           <button
             type="button"
