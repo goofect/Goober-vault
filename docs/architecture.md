@@ -64,7 +64,7 @@ trade-offs or microservices. One process serves one person's vault.
 | API gateway | The Tauri host: it validates inputs, checks the vault generation, and is the only path from the renderer to the core. The renderer never sends SQL or formulas. |
 | Message queue | The bounded queue into the single index-writer thread. A full queue or missed watcher event schedules a full reconciliation instead of dropping work. |
 | Event-driven architecture | Typed `VaultEvent`s over Tauri channels, tagged with a generation so stale events are dropped. Catalog state is an append-only event log per device. |
-| Event error handling | A busy index write retries with capped exponential backoff (250 ms doubling, at most 30 s); a pass that still fails is reported as `index_failed` and the next reconciliation repairs it. Catalog events carry `(device_id, sequence)`, so replaying one twice is harmless. Events from a retired or restored device go to `.notes-app/catalog/conflicts/` instead of being applied: the app's dead-letter folder. There is one writer, so retries need no jitter. |
+| Event error handling | A busy index write retries up to three times with a growing wait (100, 200, 300 ms); a pass that still fails is reported as `index_failed` and marks the next pass a full reconciliation. A block-move sweep retries with capped exponential backoff (250 ms doubling, at most 30 s). Catalog events carry `(device_id, sequence)`, so replaying one twice is harmless. Events from a retired or restored device go to `.notes-app/catalog/conflicts/` instead of being applied: the app's dead-letter folder. There is one writer, so retries need no jitter. |
 | Event sourcing | App-only data is an append-only catalog of events per device; checkpoints are the snapshots, and pruning after every active device acknowledges a checkpoint is the compaction. Events and checkpoints carry `format_version`; one the app does not understand stops that device's replay and is reported, never skipped or rewritten. |
 | Rate limiting and back-pressure | Watcher bursts are coalesced; extension calls run with fuel, memory and wall-clock limits; queries are paged and cancellable. |
 | Caching | SQLite is a derived, rebuildable index. Typed `cache_<name>` tables are checked against their oracle in CI (D42, D126). |
@@ -77,6 +77,26 @@ trade-offs or microservices. One process serves one person's vault.
 | Design patterns | Facade (`VaultSession`), Command (Host API commands and extension commands), Observer (`VaultEvent` subscriptions and live queries), Registry (predicates, derivations, rules, layouts, the command palette, all filled from declared files), Strategy (view kinds and value types chosen by declaration, D25). |
 | DRY in the build | Shared dependency versions (`serde`, `rusqlite`, `tempfile`, `wat`, ...) are declared once in the root `[workspace.dependencies]`. |
 | KISS and YAGNI | Features the roadmap marks proposed, deferred or spike-gated are not built. |
+
+## Object-oriented design in Rust
+
+Rust has structs, traits and modules instead of classes and inheritance, so the four
+OOP pillars (as in the GeeksforGeeks OOP concepts page) map like this. UML views of the
+same structure are in `docs/uml.md`.
+
+| Concept | How the code does it |
+| --- | --- |
+| Class and object | A struct with an `impl` block. `VaultSession` is the object a vault is opened as; its methods are grouped by feature in `session/*.rs`. |
+| Encapsulation | Fields are private; state that several features share sits behind a small type that owns its lock and its rules. `MoveReports` keeps its bound on finished reports and its "did anything visible change" check; `QuerySubscriptions` owns the diff between a subscription's last rows and a new result. Callers ask questions and hand over values; none reach into the map. Module privacy (`pub(super)`, `pub(crate)`) hides helpers from the rest of the crate. |
+| Abstraction | The session depends on `EventSink` (a trait with one method, `publish`), not on any receiver: the host's channel forwarder, the CLI and tests are implementations, and any `Fn(Vec<VaultEvent>)` closure is one already. The renderer depends on the `host` object, not on Tauri. |
+| Inheritance | Not used. Rust shares behaviour through traits and composition instead, which avoids deep hierarchies. |
+| Polymorphism | Open sets use traits (`EventSink`, blanket-implemented for closures). Closed sets the roadmap fixes use enums matched exhaustively, so the compiler finds every place a new case must be handled: writer `Job`s, `VaultEvent`s, view kinds, value types. |
+| Composition | `VaultSession` owns `Shared`, which owns its components (`MoveReports`, `QuerySubscriptions`, the read-only `IndexReader`): they are created with the session and dropped with it. |
+| Aggregation | The catalog and the current vault snapshot are held by `Arc` and can be shared or replaced (a new snapshot after each pass) without the session ending. |
+| Association | Commands in the host use a `VaultSession` without owning it; it belongs to `AppState` and is replaced when another folder opens. |
+
+When adding shared state to the session, prefer a new component with private fields and
+named methods over another `Mutex` field on `Shared`.
 
 ## Vault open and index
 
