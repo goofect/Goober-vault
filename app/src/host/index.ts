@@ -17,6 +17,7 @@ import { filesApi } from "./api/files";
 import { blocksApi } from "./api/blocks";
 import { schemasApi } from "./api/schemas";
 import { extensionsApi } from "./api/extensions";
+import { collabApi } from "./api/collab";
 
 import type { HostError, SavedViewSort } from "./types";
 
@@ -50,6 +51,7 @@ export const host = {
   ...blocksApi,
   ...schemasApi,
   ...extensionsApi,
+  ...collabApi,
 };
 
 /** Words for any error the host returns, or anything else thrown. */
