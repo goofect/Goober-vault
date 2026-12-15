@@ -41,7 +41,7 @@ fn windows_temp_path_exercises_drive_type_and_cloud_file_attributes() {
     assert_ne!(kind, FilesystemKind::Unknown);
     let metadata = std::fs::symlink_metadata(&path).unwrap();
     let attributes = metadata.file_attributes();
-    let expected = crate::note::windows_content_unavailable(attributes)
+    let expected = crate::platform::windows_content_unavailable(attributes)
         || attributes & (PINNED | UNPINNED) != 0;
     assert_eq!(has_cloud_attributes(&metadata), expected);
 }

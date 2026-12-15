@@ -228,5 +228,16 @@ fn heading_level(source: &str, block: &Block) -> u8 {
     if underline.starts_with('=') { 1 } else { 2 }
 }
 
+// Lives here rather than in `error.rs`, so the crate-wide error type does not depend on
+// the live editor layer.
+impl From<LiveError> for crate::Error {
+    fn from(error: LiveError) -> Self {
+        match error {
+            LiveError::StaleRevision { .. } => crate::Error::LiveStale(error.to_string()),
+            LiveError::Offsets(_) => crate::Error::Live(error.to_string()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;

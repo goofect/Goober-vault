@@ -13,10 +13,13 @@ use yaml_rust2::{Yaml, YamlLoader};
 
 use crate::catalog::{BlockFingerprint, Catalog};
 use crate::constructors::{ConstructorDefinition, ConstructorSelection, constructor_selection};
+pub(crate) use crate::fingerprint::{block_fingerprints, portable_anchor};
 use crate::formula::{FormulaData, FormulaEngine, FormulaValue};
 use crate::markdown::{Analysis, AnchorStatus, Block, analyze};
 use crate::note::{Revision, SaveOutcome};
 use crate::source_offset::{LineTerminator, SourceEdit, SourceOffsetMap};
+pub use crate::value_type::PropertyType;
+pub(crate) use crate::value_type::{is_date, is_datetime, property_type};
 use crate::vault::Vault;
 use crate::{Error, Result};
 
@@ -29,19 +32,6 @@ pub enum PropertyOrigin {
     Catalog,
     Virtual,
     Default,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-pub enum PropertyType {
-    Text,
-    Number,
-    Boolean,
-    Date,
-    Datetime,
-    Link,
-    Enum,
-    List,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -280,32 +270,6 @@ fn parse_value(raw: &str) -> Value {
                 })
         })
         .unwrap_or_else(|| Value::String(raw.to_string()))
-}
-
-pub(crate) fn property_type(value: &Value) -> PropertyType {
-    match value {
-        Value::Bool(_) => PropertyType::Boolean,
-        Value::Number(_) => PropertyType::Number,
-        Value::Array(_) | Value::Object(_) => PropertyType::List,
-        Value::String(s) if s.starts_with("[[") && s.ends_with("]]") => PropertyType::Link,
-        Value::String(s) if is_date(s) => PropertyType::Date,
-        Value::String(s) if is_datetime(s) => PropertyType::Datetime,
-        _ => PropertyType::Text,
-    }
-}
-
-fn is_date(value: &str) -> bool {
-    let b = value.as_bytes();
-    b.len() == 10
-        && b[4] == b'-'
-        && b[7] == b'-'
-        && b.iter()
-            .enumerate()
-            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
-}
-
-fn is_datetime(value: &str) -> bool {
-    value.contains('T') && value.len() >= 16
 }
 
 fn line_table(source: &str) -> Vec<(usize, usize, usize)> {
@@ -3434,68 +3398,6 @@ impl TaskStatusMap {
     }
 }
 
-pub(crate) fn block_fingerprints(
-    path: &str,
-    source: &str,
-    analysis: &Analysis,
-) -> Vec<BlockFingerprint> {
-    let mut ranks = HashMap::<(String, String, String), u32>::new();
-    analysis
-        .blocks
-        .iter()
-        .map(|block| {
-            let start = (block.byte_start as usize).min(source.len());
-            let end = (block.byte_end as usize).min(source.len());
-            let raw = source.get(start..end).unwrap_or("");
-            let without_anchor = raw
-                .rsplit_once('^')
-                .filter(|(prefix, id)| {
-                    prefix.chars().last().is_some_and(char::is_whitespace)
-                        && !id.is_empty()
-                        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-                })
-                .map(|(prefix, _)| prefix.trim_end())
-                .unwrap_or(raw);
-            let mut identity_text = without_anchor.to_string();
-            if block.task_status.is_some()
-                && let Some((start, _)) = identity_text.match_indices('[').next()
-            {
-                let status_start = start + 1;
-                if let Some(status) = identity_text[status_start..].chars().next() {
-                    let status_end = status_start + status.len_utf8();
-                    if identity_text.as_bytes().get(status_end) == Some(&b']') {
-                        identity_text.replace_range(status_start..status_end, " ");
-                    }
-                }
-            }
-            let headings = block.enclosing_headings.to_vec();
-            let base_fingerprint = BlockFingerprint::new(
-                path,
-                &headings,
-                if block.task_status.is_some() {
-                    "task"
-                } else {
-                    block.kind
-                },
-                &identity_text,
-                0,
-            );
-            let base = (
-                block.kind.to_string(),
-                headings.join("\u{1f}"),
-                base_fingerprint.content_hash.clone(),
-            );
-            let rank = ranks.entry(base).or_default();
-            let current = *rank;
-            *rank += 1;
-            BlockFingerprint {
-                occurrence_rank: current,
-                ..base_fingerprint
-            }
-        })
-        .collect()
-}
-
 fn fingerprint_group_key(fingerprint: &BlockFingerprint) -> String {
     serde_json::json!({
         "path": fingerprint.path,
@@ -4233,28 +4135,6 @@ fn flow_list_item_spans(
         spans.push((source_start + item_start)..(source_start + trimmed_end));
         item_just_finished = true;
     }
-}
-
-pub(crate) fn portable_anchor(fingerprint: &BlockFingerprint, collision: u32) -> Result<String> {
-    const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
-    let key = fingerprint.key()?;
-    let mut hasher = blake3::Hasher::new();
-    hasher.update(b"notes-app:portable-anchor:v1\0");
-    hasher.update(key.as_bytes());
-    hasher.update(&collision.to_le_bytes());
-    let digest = hasher.finalize();
-    let mut output = String::with_capacity(8);
-    let mut accumulator = 0u32;
-    let mut bits = 0u32;
-    for byte in digest.as_bytes().iter().take(5) {
-        accumulator = (accumulator << 8) | u32::from(*byte);
-        bits += 8;
-        while bits >= 5 {
-            bits -= 5;
-            output.push(ALPHABET[((accumulator >> bits) & 0x1f) as usize] as char);
-        }
-    }
-    Ok(output)
 }
 
 pub(crate) fn unique_portable_anchor(

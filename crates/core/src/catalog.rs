@@ -3,7 +3,6 @@
 //! The catalog is synced with a vault. Device sequence/counter state lives beside the
 //! rebuildable local index, so an index rebuild cannot mint different block identities.
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -13,7 +12,6 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
-use unicode_normalization::UnicodeNormalization;
 
 use crate::{Error, Result};
 
@@ -148,81 +146,7 @@ struct DeviceState {
     local_counter: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
-pub struct BlockFingerprint {
-    pub path: String,
-    pub heading_path: Vec<String>,
-    pub kind: String,
-    pub content_hash: String,
-    pub occurrence_rank: u32,
-}
-
-impl BlockFingerprint {
-    pub fn new(
-        path: &str,
-        heading_path: &[String],
-        kind: &str,
-        source: &str,
-        occurrence_rank: u32,
-    ) -> Self {
-        let normalized: Cow<'_, str> = if source.is_ascii() && !source.as_bytes().contains(&b'\r') {
-            Cow::Borrowed(source)
-        } else {
-            Cow::Owned(
-                source
-                    .replace("\r\n", "\n")
-                    .replace('\r', "\n")
-                    .nfc()
-                    .collect(),
-            )
-        };
-        Self {
-            path: normalize_fingerprint_text(path),
-            heading_path: heading_path
-                .iter()
-                .map(|part| normalize_fingerprint_text(part))
-                .collect(),
-            kind: kind.to_string(),
-            content_hash: blake3::hash(normalized.as_bytes()).to_hex().to_string(),
-            occurrence_rank,
-        }
-    }
-
-    pub(crate) fn key(&self) -> Result<String> {
-        // Keep the sorted key order used by the prior Value-based encoding. These strings
-        // are catalog map keys, so changing their byte representation would break lookup.
-        serde_json::to_string(&self.key_view()).map_err(|e| Error::Catalog(e.to_string()))
-    }
-}
-
-#[derive(Serialize)]
-struct FingerprintKey<'a> {
-    content_hash: &'a str,
-    heading_path: &'a [String],
-    kind: &'a str,
-    occurrence_rank: u32,
-    path: &'a str,
-}
-
-impl BlockFingerprint {
-    fn key_view(&self) -> FingerprintKey<'_> {
-        FingerprintKey {
-            content_hash: &self.content_hash,
-            heading_path: &self.heading_path,
-            kind: &self.kind,
-            occurrence_rank: self.occurrence_rank,
-            path: &self.path,
-        }
-    }
-}
-
-fn normalize_fingerprint_text(text: &str) -> String {
-    if text.is_ascii() {
-        text.to_string()
-    } else {
-        text.nfc().collect()
-    }
-}
+pub use crate::fingerprint::BlockFingerprint;
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct AppPropertyState {
@@ -2095,7 +2019,7 @@ fn property_set_entry(key: &str, value: &Value, heads: &[String]) -> Value {
     } else {
         property["value"] = value.clone();
         property["value_type"] =
-            serde_json::to_value(crate::metadata::property_type(value)).unwrap();
+            serde_json::to_value(crate::value_type::property_type(value)).unwrap();
     }
     property
 }
@@ -2311,7 +2235,8 @@ fn portable_anchor_is_authored(
             .filter_map(|block| block.anchor.as_deref())
             .collect::<HashSet<_>>();
         for collision in 0..=collision_limit {
-            if anchors.contains(crate::metadata::portable_anchor(fingerprint, collision)?.as_str())
+            if anchors
+                .contains(crate::fingerprint::portable_anchor(fingerprint, collision)?.as_str())
             {
                 return Ok(true);
             }
@@ -3724,7 +3649,8 @@ impl Catalog {
             let source = file.text_lossy();
             let analysis = crate::markdown::analyze(&source);
             let mut matched = None;
-            for fingerprint in crate::metadata::block_fingerprints(&entry.path, &source, &analysis)
+            for fingerprint in
+                crate::fingerprint::block_fingerprints(&entry.path, &source, &analysis)
             {
                 if Self::matches_provisional_id(entity, &fingerprint) {
                     if matched.is_some() {

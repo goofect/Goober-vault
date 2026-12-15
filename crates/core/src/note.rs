@@ -42,20 +42,8 @@ const HYDRATION_QUEUE: usize = 32;
 /// interactive reads and save checks keep room while a full index pass runs.
 pub(crate) const INDEX_READ_THREADS_MAX: usize = HYDRATION_QUEUE / 2;
 pub(crate) const HYDRATION_TIMEOUT: Duration = Duration::from_secs(30);
-#[cfg(any(target_os = "macos", test))]
-const MACOS_SF_DATALESS: u32 = 0x4000_0000;
-#[cfg(any(windows, test))]
-const WINDOWS_UNAVAILABLE_ATTRIBUTES: u32 = 0x0000_1000 | 0x0004_0000 | 0x0040_0000;
-
-#[cfg(any(target_os = "macos", test))]
-pub(crate) fn macos_content_unavailable(flags: u32) -> bool {
-    flags & MACOS_SF_DATALESS != 0
-}
-
-#[cfg(any(windows, test))]
-pub(crate) fn windows_content_unavailable(attributes: u32) -> bool {
-    attributes & WINDOWS_UNAVAILABLE_ATTRIBUTES != 0
-}
+#[cfg(test)]
+use crate::platform::{MACOS_SF_DATALESS, macos_content_unavailable, windows_content_unavailable};
 
 struct HydrationJob {
     operation: HydrationOperation,

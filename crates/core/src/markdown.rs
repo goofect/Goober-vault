@@ -14,7 +14,7 @@ use serde::Serialize;
 use serde_json::Value;
 use yaml_rust2::{Yaml, YamlLoader};
 
-use crate::vault::DiagnosticKind;
+use crate::diagnostic::DiagnosticKind;
 
 fn options() -> Options<'static> {
     let mut o = Options::default();

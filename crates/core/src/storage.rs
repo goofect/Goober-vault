@@ -263,7 +263,7 @@ pub(crate) fn has_cloud_attributes(metadata: &std::fs::Metadata) -> bool {
     #[cfg(target_os = "macos")]
     {
         use std::os::darwin::fs::MetadataExt;
-        if crate::note::macos_content_unavailable(metadata.st_flags()) {
+        if crate::platform::macos_content_unavailable(metadata.st_flags()) {
             return true;
         }
     }
@@ -273,7 +273,7 @@ pub(crate) fn has_cloud_attributes(metadata: &std::fs::Metadata) -> bool {
         const PINNED: u32 = 0x0008_0000;
         const UNPINNED: u32 = 0x0010_0000;
         let attributes = metadata.file_attributes();
-        if crate::note::windows_content_unavailable(attributes)
+        if crate::platform::windows_content_unavailable(attributes)
             || attributes & (PINNED | UNPINNED) != 0
         {
             return true;
@@ -332,7 +332,7 @@ pub const SYNC_SETTINGS_FILE: &str = "sync.json";
 #[derive(Debug, Clone)]
 pub struct SyncSettings {
     pub sync_roots: Vec<PathBuf>,
-    pub conflict_patterns: Vec<crate::vault::ConflictPattern>,
+    pub conflict_patterns: Vec<ConflictPattern>,
     /// The local folder the person chose for the index and drafts (D66).
     pub index_location: Option<PathBuf>,
     pub problems: Vec<String>,
@@ -342,7 +342,7 @@ impl Default for SyncSettings {
     fn default() -> Self {
         Self {
             sync_roots: Vec::new(),
-            conflict_patterns: crate::vault::default_conflict_patterns(),
+            conflict_patterns: default_conflict_patterns(),
             index_location: None,
             problems: Vec::new(),
         }
@@ -487,7 +487,7 @@ impl SyncSettings {
                     );
                     continue;
                 };
-                match crate::vault::ConflictPattern::new(provider, suffix) {
+                match ConflictPattern::new(provider, suffix) {
                     Ok(pattern) => settings.conflict_patterns.push(pattern),
                     Err(error) => settings.problems.push(format!(
                         "Conflict pattern '{provider}' has an invalid suffix: {error}"
@@ -626,6 +626,43 @@ pub(crate) fn cloud_root_for(path: &Path) -> Option<PathBuf> {
                 })
                 .map(Path::to_path_buf)
         })
+}
+
+/// A sync provider's conflict-copy name, kept as data (D51). `suffix` matches what the
+/// provider appends to the original file's stem; the extension is unchanged.
+#[derive(Debug, Clone)]
+pub struct ConflictPattern {
+    pub provider: String,
+    pub(crate) suffix: regex::Regex,
+}
+
+impl ConflictPattern {
+    pub fn new(provider: &str, suffix: &str) -> std::result::Result<Self, regex::Error> {
+        Ok(Self {
+            provider: provider.to_string(),
+            suffix: regex::Regex::new(&format!("^(?:{suffix})$"))?,
+        })
+    }
+}
+
+/// The shipped defaults (D51), each to be confirmed in the provider spike. Google Drive
+/// has no verified rule and falls under the generic numbered duplicate.
+pub fn default_conflict_patterns() -> Vec<ConflictPattern> {
+    [
+        ("Dropbox", r"(?i) \([^()]*conflicted copy[^()]*\)"),
+        (
+            "Syncthing",
+            r"\.sync-conflict-\d{8}-\d{6}(?:-[A-Za-z0-9]+)?",
+        ),
+        ("iCloud Drive", r" (?:[2-9]|[1-9]\d+)"),
+        ("OneDrive", r"-[A-Za-z0-9][A-Za-z0-9-]*"),
+        ("numbered duplicate", r" \([1-9]\d*\)"),
+    ]
+    .into_iter()
+    .map(|(provider, suffix)| {
+        ConflictPattern::new(provider, suffix).expect("shipped conflict patterns compile")
+    })
+    .collect()
 }
 
 #[cfg(test)]
