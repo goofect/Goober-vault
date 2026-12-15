@@ -54,8 +54,17 @@ use notes_core::{
     SchemaState, SchemaStatus, SchemaStatusDiagnostic, SkippedBlockReferrer, TagCount, TreeEntry,
     VaultEvent, VaultInfo,
 };
+use notes_library::citation::RefTarget;
+use notes_library::context::{ContextMode, SuggestContext};
+use notes_library::rank::{MatchReason, RankingWeights};
+use notes_library::registry::{Mark, WorkInfo, WorkStatus};
+use notes_library::search::{LibraryHit, SearchRequest, SearchResult, SnippetPart};
+use notes_library::source::SourceFormat;
+use notes_library::suggest::{SuggestRequest, SuggestionGroup, Suggestions};
+use notes_library::{AddWorkRequest, ArticlePreview, ArticleView, LibraryEvent, SourceEstimate};
 use ts_rs::{Config, TS};
 
+use crate::commands::library::ReferenceSuggestRequest;
 use crate::drafts::DraftRestoreOutcome;
 use crate::extensions::{
     ExtensionCommandRun, ExtensionEntrypoint, ExtensionImportNote, ExtensionInfo, ExtensionPatch,
@@ -245,6 +254,28 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         WindowGeometry,
         WorkspaceState,
         ZoomChange,
+        AddWorkRequest,
+        ArticlePreview,
+        ArticleView,
+        ContextMode,
+        LibraryEvent,
+        LibraryHit,
+        Mark,
+        MatchReason,
+        RankingWeights,
+        RefTarget,
+        ReferenceSuggestRequest,
+        SearchRequest,
+        SearchResult,
+        SnippetPart,
+        SourceEstimate,
+        SourceFormat,
+        SuggestContext,
+        SuggestRequest,
+        SuggestionGroup,
+        Suggestions,
+        WorkInfo,
+        WorkStatus,
     ];
 
     for entry in std::fs::read_dir(out_dir)? {

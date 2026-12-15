@@ -2748,6 +2748,7 @@ version = "0.0.1"
 dependencies = [
  "notes-core",
  "notes-ext",
+ "notes-library",
  "rusqlite",
  "serde",
  "serde_json",

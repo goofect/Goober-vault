@@ -368,6 +368,8 @@ pub struct AppState {
     frame_restored_for: AtomicU64,
     /// Wakes the window-frame saver after a move or resize.
     frame_changed: std::sync::mpsc::Sender<()>,
+    /// The Encyclopedia Library, opened on first use (W8). One per app, not per vault.
+    library: Mutex<Option<Arc<notes_library::Library>>>,
 }
 
 impl AppState {
@@ -465,6 +467,16 @@ pub fn run(started: Instant) {
                 responder.respond(vault_image_response(&app, &uri_path));
             });
         })
+        .register_asynchronous_uri_scheme_protocol(
+            "library-asset",
+            |context, request, responder| {
+                let app = context.app_handle().clone();
+                let uri_path = request.uri().path().to_owned();
+                std::thread::spawn(move || {
+                    responder.respond(commands::library::library_asset_response(&app, &uri_path));
+                });
+            },
+        )
         .on_window_event(|window, event| {
             if matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_))
                 && window.label() == MAIN_WINDOW
@@ -502,6 +514,7 @@ pub fn run(started: Instant) {
             applied_zoom: Mutex::new(100),
             frame_restored_for: AtomicU64::new(0),
             frame_changed,
+            library: Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
             commands::vault::vault_open,
@@ -623,6 +636,23 @@ pub fn run(started: Instant) {
             commands::properties::property_keys,
             commands::properties::property_values,
             commands::lookup::html_sanitize,
+            commands::library::library_list,
+            commands::library::library_inspect,
+            commands::library::library_add_work,
+            commands::library::library_set_enabled,
+            commands::library::library_set_priority,
+            commands::library::library_set_light,
+            commands::library::library_set_disk_budget,
+            commands::library::library_pause,
+            commands::library::library_resume,
+            commands::library::library_remove_work,
+            commands::library::library_search,
+            commands::library::library_suggest,
+            commands::library::library_mark,
+            commands::library::library_article,
+            commands::library::library_preview,
+            commands::library::library_citation,
+            commands::library::library_excerpt,
             commands::shell::vault_subscribe,
             commands::shell::ui_ready,
             commands::shell::metrics
