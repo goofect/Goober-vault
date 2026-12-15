@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use ts_rs::TS;
 
 use crate::catalog::{AppPropertyEntry, AppPropertyState, BlockFingerprint, Catalog};
 use crate::markdown::analyze;
@@ -33,14 +34,17 @@ struct ConfigChangePlan {
     dependencies: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+/// One byte-span replacement in a file's planned patch.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, TS)]
 pub struct MigrationPatch {
+    #[ts(type = "number")]
     pub start: u64,
+    #[ts(type = "number")]
     pub end: u64,
     pub replacement: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, TS)]
 pub struct MigrationFile {
     pub path: String,
     pub before_hash: String,
@@ -48,13 +52,15 @@ pub struct MigrationFile {
     pub patches: Vec<MigrationPatch>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, TS)]
 pub struct MigrationSkip {
     pub path: String,
     pub reason: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+/// A migration plan (`status` "planned") or the result of a run ("applied", "partial" or
+/// "already_applied"). A plan lists every byte-span patch, app-value change and skipped file.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, TS)]
 pub struct MigrationReport {
     pub id: String,
     pub description: Option<String>,
@@ -66,13 +72,26 @@ pub struct MigrationReport {
     pub applied: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, TS)]
 pub struct MigrationCatalogChange {
     pub path: String,
     pub target: PropertyTarget,
     pub key: String,
     pub operation: String,
+    #[ts(type = "unknown | null")]
     pub value: Option<Value>,
+}
+
+/// A declared migration in `.notes-app/migrations/`, as a picker lists it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, TS)]
+pub struct MigrationSummary {
+    pub id: String,
+    pub description: Option<String>,
+    /// A `migration.apply` event with this spec's hash is in the catalog (D35).
+    pub applied: bool,
+    /// Why the spec cannot be planned, such as invalid JSON or an applied ID whose spec
+    /// changed since. A listed problem never hides the other migrations.
+    pub problem: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -1970,6 +1989,52 @@ fn acquire_migration_lock(path: &Path) -> Result<crate::lock::LockedFile> {
             return Ok(locked);
         }
     }
+}
+
+/// Lists `.notes-app/migrations/*.json` by ID, reading only. A file whose name is not a
+/// valid ID is left out, as `notes migrate` could not name it.
+pub fn list(vault: &Vault) -> Result<Vec<MigrationSummary>> {
+    let directory = vault.root().join(".notes-app/migrations");
+    let entries = match fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(source) => return Err(io_error(&directory, source)),
+    };
+    let mut ids = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|source| io_error(&directory, source))?;
+        let name = entry.file_name();
+        let Some(id) = name.to_str().and_then(|name| name.strip_suffix(".json")) else {
+            continue;
+        };
+        if valid_id(id) {
+            ids.push(id.to_string());
+        }
+    }
+    ids.sort();
+    let catalog = Catalog::open_read_only(vault.root())?;
+    Ok(ids
+        .into_iter()
+        .map(|id| match read_spec(vault, &id) {
+            Ok((spec, spec_hash)) => {
+                let recorded = catalog.migration_application(&id).map(|(hash, _)| hash);
+                MigrationSummary {
+                    applied: recorded.as_deref() == Some(spec_hash.as_str()),
+                    problem: recorded.filter(|hash| *hash != spec_hash).map(|_| {
+                        format!("migration '{id}' was already recorded with a different spec")
+                    }),
+                    description: spec.description,
+                    id,
+                }
+            }
+            Err(error) => MigrationSummary {
+                id,
+                description: None,
+                applied: false,
+                problem: Some(error.to_string()),
+            },
+        })
+        .collect())
 }
 
 /// Plans a migration without creating a catalog writer, database, or journal.

@@ -25,6 +25,10 @@ import { frameTask } from "./frameTask";
 import { acceptsPanelDrop, createPanelGroupDragGhost, draggedPanelId, setPanelDragPayload } from "./workspaceDnd";
 import { FALLBACK_LAYOUT_KEY, FALLBACK_PANEL_IDS, fallbackLayoutDocument } from "./fallbackLayout";
 
+// `migration.run` only dispatches this event: the migration sheet and its client load from
+// here on first use, so they add nothing to the entry bundle.
+window.addEventListener("migrations:open", () => void import("../migrations").then((m) => m.openMigrations()));
+
 const NOTE_PANEL = FALLBACK_PANEL_IDS.note;
 const FALLBACK_EDITOR_MINIMUM_SHARE = 1 / 3;
 const FILE_TREE_COMPONENT = "file-tree";
