@@ -8,7 +8,6 @@ import { state } from "./state/vault";
 
 const Workspace = lazy(() => import("./features/workspace/Workspace").then(({ Workspace: component }) => ({ default: component })));
 const ConstructorPicker = lazy(() => import("./features/constructors/ConstructorPicker").then(({ ConstructorPicker: component }) => ({ default: component })));
-const MigrationSheet = lazy(() => import("./features/migrations/MigrationSheet").then(({ MigrationSheet: component }) => ({ default: component })));
 const ThemeDiagnostics = lazy(() => import("./features/theme/ThemeDiagnostics").then(({ ThemeDiagnostics: component }) => ({ default: component })));
 
 export function App() {
@@ -30,9 +29,6 @@ export function App() {
       <CommandPalette />
       <Suspense>
         <ConstructorPicker />
-      </Suspense>
-      <Suspense>
-        <MigrationSheet />
       </Suspense>
       <LayoutEditor />
     </div>

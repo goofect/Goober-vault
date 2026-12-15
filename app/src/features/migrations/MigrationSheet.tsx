@@ -4,7 +4,8 @@
 // the plan if the vault changed since it was shown.
 
 import { createEffect, createSignal, For, Show } from "solid-js";
-import { errorText, host, type MigrationReport, type MigrationSummary } from "../../host";
+import { errorText, type MigrationReport, type MigrationSummary } from "../../host";
+import { migrationsApi as host } from "../../host/api/migrations";
 import { setState } from "../../state/vault";
 import { migrationsOpen, setMigrationsOpen } from "./migrationsState";
 import "./migrations.css";

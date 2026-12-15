@@ -2,7 +2,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { read, generation, localToday } from "../transport";
-import type { ContextPacket, ContextRequest, KeymapFile, LayoutDocument, LayoutPanelViewRequest, LayoutPanelViewSaveRequest, LayoutRegistry, LayoutSaveRequest, LayoutSaveTextRequest, QueryPage, QueryRequest, QuerySubscription, SavedViewDocument, SavedViewRegistry, SavedViewRequest, SavedViewResult, SavedViewWriteBack, SavedViewWriteBackOutcome } from "../types";
+import type { KeymapFile, LayoutDocument, LayoutPanelViewRequest, LayoutPanelViewSaveRequest, LayoutRegistry, LayoutSaveRequest, LayoutSaveTextRequest, QueryPage, QueryRequest, QuerySubscription, SavedViewDocument, SavedViewRegistry, SavedViewRequest, SavedViewResult, SavedViewWriteBack, SavedViewWriteBackOutcome } from "../types";
 
 export const viewsApi = {
   /** Typed property filters and schema formula IDs. The local date supplies today(). */
@@ -41,7 +41,4 @@ export const viewsApi = {
   ),
   savedViewWriteBack: (request: SavedViewWriteBack) =>
     invoke<SavedViewWriteBackOutcome>("saved_view_write_back", { request }),
-  /** `context.compile` (D127): the read-only packet `notes context` prints, byte for byte.
-   * A limit too small for the start note's header fails with `context_limit_too_small`. */
-  contextCompile: (request: ContextRequest) => read<ContextPacket>("context_compile", { request }),
 };

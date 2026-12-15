@@ -514,7 +514,8 @@ the generated bindings. No raw SQL or formula source crosses the Host API.
 
 The roadmap's contract row names the start note `note_id`; like `note.patch`, the Host
 takes it as a vault-relative path. No screen calls `contextCompile` yet: the roadmap
-specifies the request but no UI for it.
+specifies the request but no UI for it. Until one does, the client is `contextApi` in
+`app/src/host/api/context.ts`, not a method on `host`, so it stays out of the entry bundle.
 
 ## Migrations Host API (5.8) — implemented
 
@@ -524,7 +525,8 @@ specifies the request but no UI for it.
 | `migrationPlan` | Migration ID | `MigrationReport` with status `planned` or `already_applied` | Unknown ID or invalid spec returns a typed host error | The dry run: files, exact byte-span patches, app-value changes and skipped files. Nothing is written. |
 | `migrationApply` | The reviewed `MigrationReport`, vault generation | `MigrationReport` with status `applied`, `partial` or `already_applied` | `stale_plan` when a fresh plan differs from the reviewed one; `read_only`; `vault_changed` | Writes only the plan the person accepted, through the same journaled, revision-checked run as `notes migrate --apply`. A file with an unsaved draft is skipped and listed. The run records `migration.apply` once (D35). |
 
-The command palette's `migration.run` opens a sheet that lists the migrations, shows the
+The client is `migrationsApi` in `app/src/host/api/migrations.ts`, used only by the
+migration sheet, which loads on demand. The command palette's `migration.run` opens a sheet that lists the migrations, shows the
 plan, and applies it only on "Apply this plan". Migrations walk the folder as it is on
 disk, as the CLI does, so a plan never comes from an index that trails an external edit.
 

@@ -5,7 +5,6 @@ import { backupWorkspace, exportObsidian, importVault, restoreDrafts } from "./f
 import { toggleSidebar } from "./features/sidebar/Sidebar";
 import { openCommandPalette } from "./features/commands/paletteState";
 import { openConstructorCreation } from "./features/constructors/actions";
-import { openMigrations } from "./features/migrations";
 import { extensionCommandIds, extensionCommands, refreshExtensions } from "./features/extensions/registry";
 import { editorSessionFor } from "./features/editor/registry";
 import { liveBlockEnd } from "./features/rules/noteRuleStyles";
@@ -153,7 +152,8 @@ export const commands: Command[] = [
   { id: "restore-drafts", title: "Restore unsaved drafts from a backup", run: () => void restoreDrafts() },
   { id: "inspector.fill_properties", title: "Fill in properties", run: fillProperties },
   { id: "constructor.choose", title: "Create note with constructor", run: () => openConstructorCreation() },
-  { id: "migration.run", title: "Run a migration", run: () => { if (state.info) openMigrations(); } },
+  // The workspace chunk opens the sheet on this event, so the entry bundle stays at budget.
+  { id: "migration.run", title: "Run a migration", run: () => { if (state.info) window.dispatchEvent(new Event("migrations:open")); } },
   {
     id: "block.make_portable",
     title: "Make block portable",

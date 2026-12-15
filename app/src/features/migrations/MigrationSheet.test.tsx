@@ -9,13 +9,16 @@ const { hostMock } = vi.hoisted(() => ({
     migrationApply: vi.fn(),
   },
 }));
-vi.mock("../../host", () => ({ host: hostMock, errorText: (error: unknown) => String((error as { message?: string }).message ?? error) }));
+vi.mock("../../host/api/migrations", () => ({ migrationsApi: hostMock }));
+vi.mock("../../host", () => ({ host: {}, errorText: (error: unknown) => String((error as { message?: string }).message ?? error) }));
 
 import { commands } from "../../commands";
 import type { MigrationReport } from "../../host";
 import { setState, state } from "../../state/vault";
 import { MigrationSheet } from "./MigrationSheet";
-import { openMigrations } from "./migrationsState";
+import { setMigrationsOpen } from "./migrationsState";
+
+const openMigrations = () => setMigrationsOpen(true);
 
 const showModalDescriptor = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "showModal");
 const closeDescriptor = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "close");
@@ -83,7 +86,13 @@ describe("migration sheet", () => {
     hostMock.migrationApply.mockResolvedValue(plan({ status: "applied", applied: ["Alpha.md"], skipped: [] }));
     dispose = render(() => <MigrationSheet />, root);
 
+    // The palette command only asks the workspace chunk to load and open the sheet.
+    const asked = vi.fn();
+    window.addEventListener("migrations:open", asked);
     commands.find((command) => command.id === "migration.run")!.run();
+    window.removeEventListener("migrations:open", asked);
+    expect(asked).toHaveBeenCalledOnce();
+    openMigrations();
 
     await vi.waitFor(() => expect(button("[data-migration-id='rename-owner']")).not.toBeNull());
     expect(root.querySelector("dialog")!.open).toBe(true);

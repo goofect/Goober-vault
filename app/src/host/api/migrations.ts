@@ -1,4 +1,6 @@
 // Declared migrations (5.8): list, plan (the dry run), and apply the plan the person reviewed.
+// Not spread into `host`: only the migration sheet calls these, and it loads on demand,
+// so they stay out of the entry bundle.
 
 import { invoke } from "@tauri-apps/api/core";
 import { generation, read } from "../transport";
