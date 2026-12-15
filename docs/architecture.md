@@ -25,6 +25,11 @@ file and parallel work rarely meets in the same file.
   `session/`: `workspace`, `reading`, `live`, `lookup`, `views`, `schemas`, `properties`,
   `edits`, `catalog` and `files`. Methods stay on `VaultSession`, so callers do not
   change. A method that only sibling modules call is `pub(super)`.
+- **Stores and features by topic.** `index.rs`, `catalog.rs` and `metadata.rs` keep their
+  types and constants; their functions and impl blocks live in `index/`, `catalog/` and
+  `metadata/`, one file per topic (for example `index/sync_pass.rs`, `index/read_*.rs`,
+  `catalog/block_identities.rs`, `metadata/patching.rs`). Each parent re-exports the
+  public items, so `crate::index::...` paths do not change.
 - **Host commands by feature.** Command bodies live in `app/src-tauri/src/commands/`, one
   file per feature (`vault`, `editor`, `properties`, `views`, `catalog`, `drafts`,
   `lookup`, `files`, `blocks`, `schemas`, `shell`). The `generate_handler!` list stays in
