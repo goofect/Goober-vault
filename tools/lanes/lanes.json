@@ -322,20 +322,12 @@
       ],
       "queue": [
         {
-          "slice": "R1 host client split: split app/src/host/index.ts into one module per feature that matches app/src-tauri/src/commands/, with index.ts still exporting every name (plan step P3-S2)",
-          "waitFor": "phase 1 merged"
+          "slice": "R1 split index.rs: split the non-test code of crates/core/src/index.rs into child modules by job, keeping every public path (plan step P5-S1)",
+          "waitFor": "PR 187 merged"
         },
-        "R2 cycle migrate to session: move the unsaved-draft check that migrate.rs calls on session down to the module that owns drafts, keeping a delegate on session (plan step P4-S1)",
-        "R3 cycle index and catalog: move the catalog types that index.rs uses into a lower module so the two no longer import each other outside tests (plan step P4-S2)",
-        "R4 cycle catalog and metadata: move the items catalog.rs and metadata.rs take from each other into a lower module (plan step P4-S3)",
-        "R5 split index.rs: split the non-test code of crates/core/src/index.rs into child modules by job, keeping every public path (plan step P5-S1)",
-        "R6 split catalog.rs: split the non-test code of crates/core/src/catalog.rs into child modules by job, keeping every public path (plan step P5-S2)",
-        "R7 split metadata.rs: split the non-test code of crates/core/src/metadata.rs into child modules by job, keeping every public path (plan step P5-S3)",
-        {
-          "slice": "R8 layer check: add a notes-core test that fails when a module imports a module from a higher layer, using the layer table in docs/refactor/target-architecture.xml (plan step P6-S1)",
-          "kind": "feature"
-        }
-      ]
+        "R2 split catalog.rs: split the non-test code of crates/core/src/catalog.rs into child modules by job, keeping every public path (plan step P5-S2)",
+        "R3 split metadata.rs: split the non-test code of crates/core/src/metadata.rs into child modules by job, keeping every public path (plan step P5-S3)"
+            ]
     }
   },
   "heartbeatMinutes": 1,
