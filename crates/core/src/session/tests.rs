@@ -7765,3 +7765,72 @@ fn compile_context_matches_the_cli_core_call_and_reports_a_too_small_limit_by_co
             .starts_with("context_limit_too_small: need ")
     );
 }
+
+/// 5.8 from the app: list, a dry run that writes nothing, a stale reviewed plan refused,
+/// then the reviewed plan applied once and listed as applied.
+#[test]
+fn migrations_from_the_app_apply_only_the_reviewed_plan() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".notes-app/migrations")).unwrap();
+    fs::write(
+        dir.path().join("Alpha.md"),
+        "---\nowner: Alpha\n---\nA neutral entry.\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join(".notes-app/predicates.json"),
+        "{\n  \"owner\": { \"cardinality\": \"one\" }\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join(".notes-app/migrations/rename-owner.json"),
+        r#"{"id":"rename-owner","description":"Rename owner","steps":[{"rename_predicate":{"from":"owner","to":"group"}}]}"#,
+    )
+    .unwrap();
+    fs::write(dir.path().join(".notes-app/migrations/broken.json"), "{").unwrap();
+    fs::write(
+        dir.path().join(".notes-app/migrations/not an id.json"),
+        "{}",
+    )
+    .unwrap();
+
+    let (_idx, session, _events) = open(&dir);
+    let listed = session.migrations().unwrap();
+    let ids = listed.iter().map(|m| m.id.as_str()).collect::<Vec<_>>();
+    assert_eq!(ids, ["broken", "rename-owner"]);
+    assert!(listed[0].problem.is_some());
+    assert_eq!(listed[1].description.as_deref(), Some("Rename owner"));
+    assert!(!listed[1].applied);
+
+    let before = fs::read(dir.path().join("Alpha.md")).unwrap();
+    let plan = session.plan_migration("rename-owner").unwrap();
+    assert_eq!(plan.status, "planned");
+    assert!(plan.files.iter().any(|file| file.path == "Alpha.md"));
+    assert_eq!(fs::read(dir.path().join("Alpha.md")).unwrap(), before);
+
+    // The person reviewed this plan, then the note changed: the old plan is refused.
+    fs::write(
+        dir.path().join("Alpha.md"),
+        "---\nowner: Alpha\n---\nA neutral entry, edited.\n",
+    )
+    .unwrap();
+    let stale = session.apply_migration(&plan).unwrap_err();
+    assert_eq!(stale.code(), "stale_plan");
+    assert_eq!(
+        fs::read_to_string(dir.path().join("Alpha.md")).unwrap(),
+        "---\nowner: Alpha\n---\nA neutral entry, edited.\n"
+    );
+
+    let reviewed = session.plan_migration("rename-owner").unwrap();
+    let applied = session.apply_migration(&reviewed).unwrap();
+    assert_eq!(applied.status, "applied", "{:?}", applied.skipped);
+    assert!(
+        fs::read_to_string(dir.path().join("Alpha.md"))
+            .unwrap()
+            .contains("group: Alpha")
+    );
+    let listed = session.migrations().unwrap();
+    assert!(listed.iter().any(|m| m.id == "rename-owner" && m.applied));
+    let again = session.plan_migration("rename-owner").unwrap();
+    assert_eq!(again.status, "already_applied");
+}

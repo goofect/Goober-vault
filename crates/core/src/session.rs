@@ -2211,6 +2211,7 @@ mod edits;
 mod files;
 mod live;
 mod lookup;
+mod migrations;
 mod move_reports;
 mod properties;
 mod query_subscriptions;

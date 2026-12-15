@@ -516,6 +516,18 @@ The roadmap's contract row names the start note `note_id`; like `note.patch`, th
 takes it as a vault-relative path. No screen calls `contextCompile` yet: the roadmap
 specifies the request but no UI for it.
 
+## Migrations Host API (5.8) — implemented
+
+| Name | Input | Output | Errors | Guarantee |
+| --- | --- | --- | --- | --- |
+| `migrationsList` | None | `MigrationSummary[]` by ID: description, whether applied, and any problem | An unreadable folder or catalog returns a typed host error | Reads only. One invalid spec is listed with its problem and never hides the others. |
+| `migrationPlan` | Migration ID | `MigrationReport` with status `planned` or `already_applied` | Unknown ID or invalid spec returns a typed host error | The dry run: files, exact byte-span patches, app-value changes and skipped files. Nothing is written. |
+| `migrationApply` | The reviewed `MigrationReport`, vault generation | `MigrationReport` with status `applied`, `partial` or `already_applied` | `stale_plan` when a fresh plan differs from the reviewed one; `read_only`; `vault_changed` | Writes only the plan the person accepted, through the same journaled, revision-checked run as `notes migrate --apply`. A file with an unsaved draft is skipped and listed. The run records `migration.apply` once (D35). |
+
+The command palette's `migration.run` opens a sheet that lists the migrations, shows the
+plan, and applies it only on "Apply this plan". Migrations walk the folder as it is on
+disk, as the CLI does, so a plan never comes from an index that trails an external edit.
+
 ### Later round
 
 Not needed by the UI yet: `blockMoveDiscard`. The consumer's rules: `base` is a file

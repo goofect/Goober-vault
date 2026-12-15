@@ -549,6 +549,9 @@ pub fn run(started: Instant) {
             commands::views::saved_view_read,
             commands::views::saved_view_run,
             commands::views::context_compile,
+            commands::migrations::migrations_list,
+            commands::migrations::migration_plan,
+            commands::migrations::migration_apply,
             commands::views::layout_panel_view_run,
             view_commands::layout_panel_view_save,
             commands::views::saved_view_write_back,
@@ -698,6 +701,9 @@ mod command_registry_tests {
             "view_block_save",
             "layout_panel_view_save",
             "context_compile",
+            "migrations_list",
+            "migration_plan",
+            "migration_apply",
         ] {
             assert!(names.contains(&name), "{name} is not registered");
         }

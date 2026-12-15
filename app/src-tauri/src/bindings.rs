@@ -23,6 +23,10 @@ use notes_core::metadata::{
     PropertyStorage, PropertyTarget, PropertyType, SchemaDiagnostic, WorkspaceConflict,
     WorkspaceProblem,
 };
+use notes_core::migrate::{
+    MigrationCatalogChange, MigrationFile, MigrationPatch, MigrationReport, MigrationSkip,
+    MigrationSummary,
+};
 use notes_core::query::{
     QueryDelta, QueryFilter, QueryOperator, QueryPage, QueryRequest, QueryRow, QueryScope,
     QuerySubscription,
@@ -107,6 +111,12 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         ContextFormat,
         ContextPacket,
         ContextRequest,
+        MigrationCatalogChange,
+        MigrationFile,
+        MigrationPatch,
+        MigrationReport,
+        MigrationSkip,
+        MigrationSummary,
         ExtensionCommandRun,
         ExtensionEntrypoint,
         ExtensionImportNote,
