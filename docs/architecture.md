@@ -29,11 +29,49 @@ file and parallel work rarely meets in the same file.
   file per feature (`vault`, `editor`, `properties`, `views`, `catalog`, `drafts`,
   `lookup`, `files`, `blocks`, `schemas`, `shell`). The `generate_handler!` list stays in
   `lib.rs`, because the command registry tests read it from there.
-- **Direction of dependencies (target).** Pure parsing and value code (`markdown`,
-  `source_offset`, `formula`, `predicates`) at the bottom; stores (`index`, `catalog`,
-  `storage`) above them; feature logic above that; `session` on top. Some modules still
-  depend on each other in both directions (`index` and `catalog`, `catalog` and
-  `metadata`, `migrate` on `session`); new code should not add more.
+- **Host client by feature.** `app/src/host/transport.ts` holds `invoke`, the vault
+  generation and shared helpers; `app/src/host/api/<feature>.ts` holds the methods, one
+  file per Rust command module. `app/src/host/index.ts` spreads them into the single
+  `host` object that screens use.
+- **Layers in the core.** The top-level modules form a DAG, from bottom to top:
+  - *Domain*: pure logic with no files, SQLite or threads (`markdown`, `source_offset`,
+    `formula`, `predicates`, `rules`, `fingerprint`, `value_type`, `diagnostic`, `error`,
+    `platform`, and a few more). They use only each other.
+  - *Store*: vault files, the SQLite index, the catalog, storage locations, locks and
+    drafts (`vault`, `note`, `storage`, `catalog`, `index`, `drafts`, ...).
+  - *Features*: `metadata`, `query`, `views`, `block_ops`, `ops`, `search`, `migrate`,
+    `context`, ...
+  - *Session*: `VaultSession`, the one front door that owns the writer thread and the
+    watcher. Only `lib.rs` names it.
+
+  `crates/core/tests/architecture.rs` fails on a dependency cycle, on any module but
+  `lib.rs` naming `session`, and on a domain module using anything outside the domain
+  list it keeps. When a lower module needs something from a higher one, move the shared
+  piece down (as `fingerprint`, `value_type` and `diagnostic` were) rather than import up.
+
+## System design principles
+
+How the general system design advice (for example the GeeksforGeeks system design
+tutorial) applies to a single-user desktop app. Much of that advice is for networked
+services and does not apply here: no load balancers, CDNs, sharding, replication, CAP
+trade-offs or microservices. One process serves one person's vault.
+
+| Principle | Where it lives in this app |
+| --- | --- |
+| Architectural style | A modular monolith: one Rust core, one host, one renderer, layered as above. Splitting into services would add IPC and failure modes with no scaling gain. |
+| Modularity and interfaces (LLD) | One module per feature on each side of the Host API (`session/`, `commands/`, `host/api/`), with matching names. The Host API is the only interface between renderer and core. |
+| SOLID: dependency direction | Layers depend downward only; `tests/architecture.rs` enforces it. `VaultSession` is a facade: callers see one type, features live in their own files. |
+| API gateway | The Tauri host: it validates inputs, checks the vault generation, and is the only path from the renderer to the core. The renderer never sends SQL or formulas. |
+| Message queue | The bounded queue into the single index-writer thread. A full queue or missed watcher event schedules a full reconciliation instead of dropping work. |
+| Event-driven architecture | Typed `VaultEvent`s over Tauri channels, tagged with a generation so stale events are dropped. Catalog state is an append-only event log per device. |
+| Rate limiting and back-pressure | Watcher bursts are coalesced; extension calls run with fuel, memory and wall-clock limits; queries are paged and cancellable. |
+| Caching | SQLite is a derived, rebuildable index. Typed `cache_<name>` tables are checked against their oracle in CI (D42, D126). |
+| Consistency and reliability | Revision-checked atomic writes; stale revisions conflict instead of merging. Renames are journalled and finished or dropped on the next open. Evicted files are unavailable, never deleted. |
+| Fault tolerance | Read-only mode when no local folder can hold the index (D66); invalid UTF-8 opens read-only; validation never blocks a save. |
+| Security | Extensions are WASM with no WASI and one host import; note HTML is sanitized; the index and drafts never live inside the vault. |
+| Testing and CI | Unit tests beside each module (`<module>/tests.rs`), integration tests in `crates/*/tests`, UI tests with Vitest, all run by `checks.yml`. |
+| Observability | `metrics` (startup time, memory), the diagnostics and Problems panels, and typed `index_failed` events. |
+| KISS and YAGNI | Features the roadmap marks proposed, deferred or spike-gated are not built. |
 
 ## Vault open and index
 

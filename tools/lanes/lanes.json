@@ -29,7 +29,7 @@
     "app/package.json",
     "app/package-lock.json",
     "spec/schemas/**",
-    "app/src/host/index.ts"
+    "app/src/host/index.ts", "app/src/host/transport.ts", "app/src/host/api/**"
   ],
   "sharedEdit": [
     "app/src/features/editor/**",
@@ -132,7 +132,7 @@
         "app/src/features/metrics/**",
         "app/src/features/problems/**",
         "docs/audit/stage-3.md",
-        "app/src/host/index.ts",
+        "app/src/host/index.ts", "app/src/host/transport.ts", "app/src/host/api/**",
         "crates/core/src/view_block.rs", "app/src/features/canvas/CanvasPanel*"
       ],
       "queue": [
