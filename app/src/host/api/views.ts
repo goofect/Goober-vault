@@ -2,7 +2,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { read, generation, localToday } from "../transport";
-import type { CanvasMoveRequest, KeymapFile, LayoutDocument, LayoutPanelViewRequest, LayoutPanelViewSaveRequest, LayoutRegistry, LayoutSaveRequest, LayoutSaveTextRequest, QueryPage, QueryRequest, QuerySubscription, SavedViewDocument, SavedViewRegistry, SavedViewRequest, SavedViewResult, SavedViewWriteBack, SavedViewWriteBackOutcome } from "../types";
+import type { CanvasEditRequest, CanvasMoveRequest, KeymapFile, LayoutDocument, LayoutPanelViewRequest, LayoutPanelViewSaveRequest, LayoutRegistry, LayoutSaveRequest, LayoutSaveTextRequest, QueryPage, QueryRequest, QuerySubscription, SavedViewDocument, SavedViewRegistry, SavedViewRequest, SavedViewResult, SavedViewWriteBack, SavedViewWriteBackOutcome } from "../types";
 
 export const viewsApi = {
   /** Typed property filters and schema formula IDs. The local date supplies today(). */
@@ -29,6 +29,12 @@ export const viewsApi = {
   savedViewRead: (id: string) => read<SavedViewDocument>("saved_view_read", { id }),
   /** Moves canvas cards; only coordinates change, and a stale hash conflicts (W6). */
   canvasCardsMove: (request: CanvasMoveRequest) => invoke<SavedViewDocument>("canvas_cards_move", { request }),
+  /** Adds and removes canvas cards; the core picks IDs and note identities (W6). */
+  canvasCardsEdit: (request: CanvasEditRequest) => invoke<SavedViewDocument>("canvas_cards_edit", { request }),
+  /** Imports a picked Obsidian `.canvas` file as a new canvas view (W6, 4.6). */
+  canvasImport: (path: string) => invoke<SavedViewDocument>("canvas_import", { path }),
+  /** Exports a canvas view to a new `.canvas` file at the vault root; returns its path. */
+  canvasExport: (viewId: string) => invoke<string>("canvas_export", { viewId }),
   savedViewRun: (request: Omit<SavedViewRequest, "today">) => read<SavedViewResult>(
     "saved_view_run",
     { request: { ...request, today: localToday() } },

@@ -10,6 +10,8 @@ const hostMock = vi.hoisted(() => ({
   savedViewRun: vi.fn(),
   savedViewWriteBack: vi.fn(),
   canvasCardsMove: vi.fn(),
+  canvasCardsEdit: vi.fn(),
+  canvasExport: vi.fn(),
   noteRead: vi.fn(),
   askYesNo: vi.fn(),
   vaultSnapshot: vi.fn(),
@@ -1996,6 +1998,81 @@ describe("CanvasPanel", () => {
       await vi.waitFor(() => expect(root.textContent).toContain("The canvas changed on disk, so the move was not saved."));
       await vi.waitFor(() => expect(root.querySelector<HTMLElement>('[data-canvas-node-id="first"]')!.style.top).toBe("0px"));
       expect(hostMock.savedViewRead).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe("adding, removing and exporting cards", () => {
+    const saved = (nodes: ReturnType<typeof node>[], hash: string) => ({ ...documentWith(nodes), hash });
+
+    it("adds the open note at the centre of the view", async () => {
+      setState("current", "Bravo.md");
+      hostMock.canvasCardsEdit.mockResolvedValue(saved([
+        node("first", 0, { canonical_id: "note-first" }),
+        node("added", 400, { file: "Bravo.md", canonical_id: "note-second" }),
+      ], "after-add"));
+      mount();
+      await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="first"]')).not.toBeNull());
+      root.querySelector<HTMLButtonElement>(".spatial-canvas-edit button")!.click();
+
+      await vi.waitFor(() => expect(hostMock.canvasCardsEdit).toHaveBeenCalledTimes(1));
+      // The 400 by 300 view is centred on (200, 150); a note card is 400 by 400.
+      expect(hostMock.canvasCardsEdit).toHaveBeenCalledWith({
+        view_id: "spatial",
+        expected_hash: "revision",
+        add: [{ kind: "note", path: "Bravo.md", x: 0, y: -50 }],
+        remove: [],
+      });
+      await vi.waitFor(() => expect(root.textContent).toContain("Added Bravo.md to the canvas."));
+      setState("current", null);
+    });
+
+    it("adds a text card from the form and closes it", async () => {
+      hostMock.canvasCardsEdit.mockResolvedValue(saved([
+        node("first", 0, { canonical_id: "note-first" }),
+        node("text", 200, { type: "text", text: "Item", file: undefined }),
+      ], "after-text"));
+      mount();
+      await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="first"]')).not.toBeNull());
+      const addText = Array.from(root.querySelectorAll<HTMLButtonElement>(".spatial-canvas-edit button")).find((button) => button.textContent === "Add text")!;
+      addText.click();
+      const textarea = root.querySelector<HTMLTextAreaElement>(".spatial-canvas-text-form textarea")!;
+      textarea.value = "  Item  ";
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      root.querySelector<HTMLFormElement>(".spatial-canvas-text-form")!.requestSubmit();
+
+      await vi.waitFor(() => expect(hostMock.canvasCardsEdit).toHaveBeenCalledTimes(1));
+      expect(hostMock.canvasCardsEdit.mock.calls[0]![0].add).toEqual([{ kind: "text", text: "Item", x: 70, y: 90 }]);
+      await vi.waitFor(() => expect(root.querySelector(".spatial-canvas-text-form")).toBeNull());
+      await vi.waitFor(() => expect(root.querySelector('[data-canvas-node-id="text"]')).not.toBeNull());
+    });
+
+    it("removes a card only after the person confirms", async () => {
+      hostMock.canvasCardsEdit.mockResolvedValue(saved([], "after-remove"));
+      hostMock.askYesNo.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      mount();
+      await vi.waitFor(() => expect(root.querySelector(".spatial-canvas-remove-control")).not.toBeNull());
+      root.querySelector<HTMLButtonElement>(".spatial-canvas-remove-control")!.click();
+      await settle();
+      expect(hostMock.canvasCardsEdit).not.toHaveBeenCalled();
+      expect(hostMock.askYesNo.mock.calls[0]![0]).toContain("The note stays in the vault.");
+
+      root.querySelector<HTMLButtonElement>(".spatial-canvas-remove-control")!.click();
+      await vi.waitFor(() => expect(hostMock.canvasCardsEdit).toHaveBeenCalledWith({
+        view_id: "spatial",
+        expected_hash: "revision",
+        add: [],
+        remove: ["first"],
+      }));
+      await vi.waitFor(() => expect(root.textContent).toContain("This canvas has no cards."));
+    });
+
+    it("exports to a new file and says where", async () => {
+      hostMock.canvasExport.mockResolvedValue("Spatial 2.canvas");
+      mount();
+      await vi.waitFor(() => expect(root.querySelector('[aria-label="Export as an Obsidian canvas"]')).not.toBeNull());
+      root.querySelector<HTMLButtonElement>('[aria-label="Export as an Obsidian canvas"]')!.click();
+      await vi.waitFor(() => expect(root.textContent).toContain("Exported to Spatial 2.canvas."));
+      expect(hostMock.canvasExport).toHaveBeenCalledWith("spatial");
     });
   });
 });

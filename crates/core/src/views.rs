@@ -252,6 +252,40 @@ pub struct CanvasMoveRequest {
     pub moves: Vec<crate::graph::CanvasCardMove>,
 }
 
+/// A card to add to a canvas view (W6). The core picks its ID and, for a note, the note's
+/// canonical identity.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CanvasCardAdd {
+    /// A note card bound to the note at this vault-relative path.
+    Note {
+        path: String,
+        #[ts(type = "number")]
+        x: i64,
+        #[ts(type = "number")]
+        y: i64,
+    },
+    /// A text card holding inline Markdown.
+    Text {
+        text: String,
+        #[ts(type = "number")]
+        x: i64,
+        #[ts(type = "number")]
+        y: i64,
+    },
+}
+
+/// Adds and removes canvas cards (W6). Removing a card never touches its note.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct CanvasEditRequest {
+    pub view_id: String,
+    pub expected_hash: String,
+    #[serde(default)]
+    pub add: Vec<CanvasCardAdd>,
+    #[serde(default)]
+    pub remove: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct SavedViewSaveRequest {
     pub view: SavedViewSpec,

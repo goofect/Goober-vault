@@ -1,5 +1,6 @@
 // Every action is a named command with an optional key. The palette lists this registry.
 
+import { importObsidianCanvas } from "./features/canvas/transfer";
 import { lastRename, newFolder, newNote, selected, setRenaming, trash, undoRename } from "./features/file-tree/actions";
 import { backupWorkspace, exportObsidian, importVault, restoreDrafts } from "./features/catalog";
 import { toggleSidebar } from "./features/sidebar/Sidebar";
@@ -142,6 +143,7 @@ export const commands: Command[] = [
     },
   },
   { id: "import-vault", title: "Import a vault into a new folder", run: () => void importVault() },
+  { id: "canvas.import", title: "Import an Obsidian canvas", run: () => void importObsidianCanvas() },
   { id: "export-obsidian", title: "Export notes for Obsidian", run: () => void exportObsidian() },
   { id: "backup-workspace", title: "Back up this vault's app data", run: () => void backupWorkspace() },
   {
