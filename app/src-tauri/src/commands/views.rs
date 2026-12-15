@@ -51,6 +51,17 @@ pub(crate) async fn workspace_state_write(
     spawn_blocking(move || store.write(value)).await?
 }
 
+/// Moves canvas cards (W6). The renderer sends card IDs and coordinates only, never a view
+/// spec, and a view changed on disk since it was read conflicts.
+#[tauri::command]
+pub(crate) async fn canvas_cards_move(
+    request: notes_core::views::CanvasMoveRequest,
+    state: State<'_, AppState>,
+) -> HostResult<notes_core::views::SavedViewDocument> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.save_canvas_moves(request)).await??)
+}
+
 #[tauri::command]
 pub(crate) async fn saved_views_list(
     state: State<'_, AppState>,

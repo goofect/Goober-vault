@@ -332,6 +332,98 @@ pub fn export_obsidian_canvas(
         .map_err(|error| format!("could not serialize JSON Canvas: {error}"))
 }
 
+/// One card moved on a canvas: its new top-left corner in canvas coordinates.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct CanvasCardMove {
+    pub node_id: String,
+    #[ts(type = "number")]
+    pub x: i64,
+    #[ts(type = "number")]
+    pub y: i64,
+}
+
+/// Moves canvas cards (W6) in a saved view's JSON, changing nothing but coordinates.
+///
+/// A file card whose canonical note or block ID is on no other card keeps its coordinates in
+/// `positions`, keyed by that ID, so a rename never loses them; its size comes from the
+/// position it had, or from the card. Every other card keeps them on the card itself.
+pub fn move_canvas_cards(document: &mut Value, moves: &[CanvasCardMove]) -> Result<(), String> {
+    let nodes = document
+        .get("nodes")
+        .and_then(Value::as_array)
+        .ok_or("the saved view has no canvas cards")?;
+    let mut canonical_counts = HashMap::<String, usize>::new();
+    for node in nodes {
+        if let Some(canonical_id) = node.get("canonical_id").and_then(Value::as_str) {
+            *canonical_counts.entry(canonical_id.to_owned()).or_default() += 1;
+        }
+    }
+    // Check every move first, so a bad one leaves the document unchanged.
+    let mut seen = BTreeSet::new();
+    for card in moves {
+        if !seen.insert(card.node_id.as_str()) {
+            return Err(format!("canvas card '{}' is moved twice", card.node_id));
+        }
+        if !nodes
+            .iter()
+            .any(|node| node.get("id").and_then(Value::as_str) == Some(card.node_id.as_str()))
+        {
+            return Err(format!("canvas card '{}' is missing", card.node_id));
+        }
+    }
+    let mut position_moves = Vec::new();
+    for card in moves {
+        let nodes = document
+            .get_mut("nodes")
+            .and_then(Value::as_array_mut)
+            .ok_or("the saved view has no canvas cards")?;
+        let node = nodes
+            .iter_mut()
+            .find(|node| node.get("id").and_then(Value::as_str) == Some(card.node_id.as_str()))
+            .ok_or_else(|| format!("canvas card '{}' is missing", card.node_id))?;
+        let canonical_id = node
+            .get("canonical_id")
+            .and_then(Value::as_str)
+            .filter(|id| canonical_counts.get(*id) == Some(&1))
+            .map(str::to_owned);
+        match canonical_id {
+            Some(canonical_id) => {
+                let size = |key: &str| node.get(key).cloned().unwrap_or(Value::Null);
+                position_moves.push((canonical_id, card.x, card.y, size("width"), size("height")));
+            }
+            None => {
+                let object = node
+                    .as_object_mut()
+                    .ok_or_else(|| format!("canvas card '{}' is not an object", card.node_id))?;
+                object.insert("x".into(), card.x.into());
+                object.insert("y".into(), card.y.into());
+            }
+        }
+    }
+    if position_moves.is_empty() {
+        return Ok(());
+    }
+    let object = document
+        .as_object_mut()
+        .ok_or("the saved view is not a JSON object")?;
+    let positions = object
+        .entry("positions")
+        .or_insert_with(|| Value::Object(Default::default()))
+        .as_object_mut()
+        .ok_or("canvas positions must be an object")?;
+    for (canonical_id, x, y, width, height) in position_moves {
+        let entry = positions
+            .entry(canonical_id)
+            .or_insert_with(|| serde_json::json!({ "width": width, "height": height }));
+        let entry = entry
+            .as_object_mut()
+            .ok_or("a canvas position must be an object")?;
+        entry.insert("x".into(), x.into());
+        entry.insert("y".into(), y.into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -458,5 +550,108 @@ mod tests {
             export_obsidian_canvas(&canvas, &BTreeMap::new()).unwrap(),
             "{}"
         );
+    }
+
+    #[test]
+    fn moving_cards_changes_only_their_coordinates() {
+        let mut document = serde_json::json!({
+            "id": "spatial",
+            "kind": "graph",
+            "custom": { "kept": true },
+            "nodes": [
+                { "id": "text", "type": "text", "text": "Alpha", "x": 0, "y": 0, "width": 10, "height": 10 },
+                { "id": "note", "type": "file", "file": "Alpha.md", "canonical_id": "note-alpha",
+                  "x": 5, "y": 5, "width": 20, "height": 30 },
+                { "id": "twin-a", "type": "file", "file": "Bravo.md", "canonical_id": "note-bravo",
+                  "x": 1, "y": 1, "width": 10, "height": 10 },
+                { "id": "twin-b", "type": "file", "file": "Bravo.md", "canonical_id": "note-bravo",
+                  "x": 2, "y": 2, "width": 10, "height": 10 }
+            ],
+            "positions": { "note-alpha": { "x": 7, "y": 7, "width": 40, "height": 50 } }
+        });
+        let moves = [
+            CanvasCardMove {
+                node_id: "text".into(),
+                x: -100,
+                y: 200,
+            },
+            CanvasCardMove {
+                node_id: "note".into(),
+                x: 300,
+                y: -4,
+            },
+            CanvasCardMove {
+                node_id: "twin-b".into(),
+                x: 9,
+                y: 9,
+            },
+        ];
+        move_canvas_cards(&mut document, &moves).unwrap();
+
+        assert_eq!(document["nodes"][0]["x"], -100);
+        assert_eq!(document["nodes"][0]["y"], 200);
+        // A unique canonical card moves in `positions` and keeps the size stored there.
+        assert_eq!(
+            document["positions"]["note-alpha"],
+            serde_json::json!({ "x": 300, "y": -4, "width": 40, "height": 50 })
+        );
+        assert_eq!(document["nodes"][1]["x"], 5);
+        // Two cards share an ID, so each keeps its own coordinates.
+        assert_eq!(document["nodes"][3]["x"], 9);
+        assert!(document["positions"].get("note-bravo").is_none());
+        assert_eq!(document["custom"]["kept"], true);
+        let canvas: GraphCanvas = serde_json::from_value(document).unwrap();
+        canvas.validate().unwrap();
+    }
+
+    #[test]
+    fn a_canonical_card_without_a_position_gets_one_with_its_own_size() {
+        let mut document = serde_json::json!({
+            "nodes": [{ "id": "note", "type": "file", "file": "Alpha.md", "canonical_id": "note-alpha",
+                        "x": 5, "y": 5, "width": 20, "height": 30 }]
+        });
+        move_canvas_cards(
+            &mut document,
+            &[CanvasCardMove {
+                node_id: "note".into(),
+                x: 1,
+                y: 2,
+            }],
+        )
+        .unwrap();
+        assert_eq!(
+            document["positions"]["note-alpha"],
+            serde_json::json!({ "x": 1, "y": 2, "width": 20, "height": 30 })
+        );
+    }
+
+    #[test]
+    fn moving_a_missing_or_repeated_card_changes_nothing() {
+        let original = serde_json::json!({
+            "nodes": [{ "id": "text", "type": "text", "text": "Alpha", "x": 0, "y": 0, "width": 10, "height": 10 }]
+        });
+        let mut document = original.clone();
+        let missing = [CanvasCardMove {
+            node_id: "gone".into(),
+            x: 1,
+            y: 1,
+        }];
+        assert!(move_canvas_cards(&mut document, &missing).is_err());
+        assert_eq!(document, original);
+        let repeated = [
+            CanvasCardMove {
+                node_id: "text".into(),
+                x: 1,
+                y: 1,
+            },
+            CanvasCardMove {
+                node_id: "text".into(),
+                x: 2,
+                y: 2,
+            },
+        ];
+        let mut document = original.clone();
+        assert!(move_canvas_cards(&mut document, &repeated).is_err());
+        assert_eq!(document, original);
     }
 }

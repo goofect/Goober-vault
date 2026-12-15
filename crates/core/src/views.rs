@@ -243,6 +243,15 @@ pub struct SavedViewDocument {
     pub hash: String,
 }
 
+/// Moves cards on a canvas view (W6). Only coordinates change; the hash from the last read
+/// must still match the file, or the request conflicts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct CanvasMoveRequest {
+    pub view_id: String,
+    pub expected_hash: String,
+    pub moves: Vec<crate::graph::CanvasCardMove>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct SavedViewSaveRequest {
     pub view: SavedViewSpec,

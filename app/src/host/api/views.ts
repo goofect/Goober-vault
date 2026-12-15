@@ -2,7 +2,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { read, generation, localToday } from "../transport";
-import type { KeymapFile, LayoutDocument, LayoutPanelViewRequest, LayoutPanelViewSaveRequest, LayoutRegistry, LayoutSaveRequest, LayoutSaveTextRequest, QueryPage, QueryRequest, QuerySubscription, SavedViewDocument, SavedViewRegistry, SavedViewRequest, SavedViewResult, SavedViewWriteBack, SavedViewWriteBackOutcome } from "../types";
+import type { CanvasMoveRequest, KeymapFile, LayoutDocument, LayoutPanelViewRequest, LayoutPanelViewSaveRequest, LayoutRegistry, LayoutSaveRequest, LayoutSaveTextRequest, QueryPage, QueryRequest, QuerySubscription, SavedViewDocument, SavedViewRegistry, SavedViewRequest, SavedViewResult, SavedViewWriteBack, SavedViewWriteBackOutcome } from "../types";
 
 export const viewsApi = {
   /** Typed property filters and schema formula IDs. The local date supplies today(). */
@@ -27,6 +27,8 @@ export const viewsApi = {
     invoke<LayoutDocument>("layout_save_text", { request, generation }),
   savedViewsList: () => read<SavedViewRegistry>("saved_views_list"),
   savedViewRead: (id: string) => read<SavedViewDocument>("saved_view_read", { id }),
+  /** Moves canvas cards; only coordinates change, and a stale hash conflicts (W6). */
+  canvasCardsMove: (request: CanvasMoveRequest) => invoke<SavedViewDocument>("canvas_cards_move", { request }),
   savedViewRun: (request: Omit<SavedViewRequest, "today">) => read<SavedViewResult>(
     "saved_view_run",
     { request: { ...request, today: localToday() } },

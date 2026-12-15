@@ -565,6 +565,71 @@ impl VaultSession {
         })
     }
 
+    /// Moves canvas cards and saves the view (W6). The renderer sends only card IDs and
+    /// coordinates, never a view spec; everything else in the file is kept. A file that
+    /// changed since `expected_hash` was read conflicts instead of being replaced.
+    pub fn save_canvas_moves(
+        &self,
+        request: crate::views::CanvasMoveRequest,
+    ) -> Result<crate::views::SavedViewDocument> {
+        self.writable()?;
+        let _save = self.shared.save_lock.lock().unwrap();
+        let path = crate::views::SavedViewSpec::path_in(&self.shared.root, &request.view_id)
+            .map_err(Error::InvalidQuery)?;
+        saved_view_directory(&self.shared.root, false)?;
+        let old_bytes = saved_view_file(&path)?;
+        if saved_view_hash(&old_bytes) != request.expected_hash {
+            return Err(Error::StalePlan(format!(
+                "saved view '{}' changed since it was read",
+                request.view_id
+            )));
+        }
+        let bom = old_bytes.starts_with(b"\xEF\xBB\xBF");
+        let text = std::str::from_utf8(&old_bytes[if bom { 3 } else { 0 }..]).map_err(|_| {
+            Error::InvalidQuery(format!("saved view '{}' is not UTF-8", request.view_id))
+        })?;
+        let mut document: serde_json::Value = serde_json::from_str(text).map_err(|error| {
+            Error::InvalidQuery(format!("saved view '{}': {error}", request.view_id))
+        })?;
+        if document.get("kind").and_then(serde_json::Value::as_str) != Some("graph") {
+            return Err(Error::InvalidQuery(format!(
+                "saved view '{}' is not a canvas",
+                request.view_id
+            )));
+        }
+        crate::graph::move_canvas_cards(&mut document, &request.moves)
+            .map_err(Error::InvalidQuery)?;
+        let view: crate::views::SavedViewSpec = serde_json::from_value(document.clone())
+            .map_err(|error| Error::InvalidQuery(error.to_string()))?;
+        view.validate().map_err(Error::InvalidQuery)?;
+        let mut bytes = if bom {
+            b"\xEF\xBB\xBF".to_vec()
+        } else {
+            Vec::new()
+        };
+        bytes.extend(
+            serde_json::to_vec_pretty(&document)
+                .map_err(|error| Error::InvalidQuery(error.to_string()))?,
+        );
+        bytes.push(b'\n');
+        if crate::note::write_atomic(&path, &bytes, &request.expected_hash)
+            .map_err(|source| Error::Io {
+                path: path.clone(),
+                source,
+            })?
+            .is_some()
+        {
+            return Err(Error::StalePlan(format!(
+                "saved view '{}' changed while it was being saved",
+                request.view_id
+            )));
+        }
+        Ok(crate::views::SavedViewDocument {
+            view,
+            hash: saved_view_hash(&bytes),
+        })
+    }
+
     pub fn saved_view_write_back(
         &self,
         request: crate::views::SavedViewWriteBack,

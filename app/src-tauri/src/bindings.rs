@@ -8,7 +8,9 @@ use notes_core::catalog::{
 use notes_core::constructors::ConstructorSelection;
 use notes_core::derivations::RuleFailureSummary;
 use notes_core::formula::{FormulaDiagnostic, FormulaResult, FormulaSeverity, FormulaValue};
-use notes_core::graph::{CanvasEdge, CanvasNode, CanvasNodeKind, CanvasPosition, GraphCanvas};
+use notes_core::graph::{
+    CanvasCardMove, CanvasEdge, CanvasNode, CanvasNodeKind, CanvasPosition, GraphCanvas,
+};
 use notes_core::index::{IdentityCandidate, IdentityMatch, IdentityReview};
 use notes_core::keymap::{KeymapBinding, KeymapDiagnostic, KeymapFile};
 use notes_core::layouts::{
@@ -36,7 +38,7 @@ use notes_core::view_block::{
     ViewBlockDiagnostic, ViewBlockRequest, ViewBlockResult, ViewBlockSaveRequest,
     ViewBlockSeverity, ViewBlockTarget,
 };
-use notes_core::views::LayoutPanelViewSaveRequest;
+use notes_core::views::{CanvasMoveRequest, LayoutPanelViewSaveRequest};
 use notes_core::views::{
     IntrinsicFileField, LayoutPanelViewRequest, SavedViewConnect, SavedViewDiagnostic,
     SavedViewDocument, SavedViewDrop, SavedViewEdge, SavedViewField, SavedViewGroup, SavedViewKind,
@@ -247,6 +249,8 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         WorkspaceState,
         ZoomChange,
         AppliedWindowMaterial,
+        CanvasCardMove,
+        CanvasMoveRequest,
     ];
 
     for entry in std::fs::read_dir(out_dir)? {
