@@ -4,11 +4,99 @@
 
 - `crates/core/` owns vault scanning, Markdown parsing, the rebuildable index, search,
   note reads and revision-aware saves. It has no Tauri dependency.
+- `crates/ext/` owns extension manifests and the Wasmtime runtime (W4). It depends on
+  `notes-core` and has no Tauri dependency.
+- `crates/cli/` is the `notes` command line over `notes-core`.
 - `app/src-tauri/` is the Host API. Commands validate inputs and call `notes-core`; it
   owns the active `VaultSession` and sends typed events over Tauri channels.
 - `app/src/` is the SolidJS renderer. Screens call the host client in `app/src/host/`;
   they do not invoke Tauri commands directly.
 - `app/` is the only frontend package. Setup and commands are in `docs/development.md`.
+
+## Code layout
+
+Large modules are split by feature into child files, so one change touches one small
+file and parallel work rarely meets in the same file.
+
+- **Tests beside their module.** A core module's unit tests live in `<module>/tests.rs`,
+  declared as `#[cfg(test)] mod tests;`, so they keep access to private items.
+- **`VaultSession` by feature.** `session.rs` keeps opening, the index writer thread,
+  the watcher and shared state. Its public methods live in `impl VaultSession` blocks in
+  `session/`: `workspace`, `reading`, `live`, `lookup`, `views`, `schemas`, `properties`,
+  `edits`, `catalog` and `files`. Methods stay on `VaultSession`, so callers do not
+  change. A method that only sibling modules call is `pub(super)`.
+- **Host commands by feature.** Command bodies live in `app/src-tauri/src/commands/`, one
+  file per feature (`vault`, `editor`, `properties`, `views`, `catalog`, `drafts`,
+  `lookup`, `files`, `blocks`, `schemas`, `shell`). The `generate_handler!` list stays in
+  `lib.rs`, because the command registry tests read it from there.
+- **Host client by feature.** `app/src/host/transport.ts` holds `invoke`, the vault
+  generation and shared helpers; `app/src/host/api/<feature>.ts` holds the methods, one
+  file per Rust command module. `app/src/host/index.ts` spreads them into the single
+  `host` object that screens use.
+- **Layers in the core.** The top-level modules form a DAG, from bottom to top:
+  - *Domain*: pure logic with no files, SQLite or threads (`markdown`, `source_offset`,
+    `formula`, `predicates`, `rules`, `fingerprint`, `value_type`, `diagnostic`, `error`,
+    `platform`, and a few more). They use only each other.
+  - *Store*: vault files, the SQLite index, the catalog, storage locations, locks and
+    drafts (`vault`, `note`, `storage`, `catalog`, `index`, `drafts`, ...).
+  - *Features*: `metadata`, `query`, `views`, `block_ops`, `ops`, `search`, `migrate`,
+    `context`, ...
+  - *Session*: `VaultSession`, the one front door that owns the writer thread and the
+    watcher. Only `lib.rs` names it.
+
+  `crates/core/tests/architecture.rs` fails on a dependency cycle, on any module but
+  `lib.rs` naming `session`, and on a domain module using anything outside the domain
+  list it keeps. When a lower module needs something from a higher one, move the shared
+  piece down (as `fingerprint`, `value_type` and `diagnostic` were) rather than import up.
+
+## System design principles
+
+How the general system design advice (for example the GeeksforGeeks system design
+tutorial) applies to a single-user desktop app. Much of that advice is for networked
+services and does not apply here: no load balancers, CDNs, sharding, replication, CAP
+trade-offs or microservices. One process serves one person's vault.
+
+| Principle | Where it lives in this app |
+| --- | --- |
+| Architectural style | A modular monolith: one Rust core, one host, one renderer, layered as above. Splitting into services would add IPC and failure modes with no scaling gain. |
+| Modularity and interfaces (LLD) | One module per feature on each side of the Host API (`session/`, `commands/`, `host/api/`), with matching names. The Host API is the only interface between renderer and core. |
+| SOLID: dependency direction | Layers depend downward only; `tests/architecture.rs` enforces it. `VaultSession` is a facade: callers see one type, features live in their own files. |
+| API gateway | The Tauri host: it validates inputs, checks the vault generation, and is the only path from the renderer to the core. The renderer never sends SQL or formulas. |
+| Message queue | The bounded queue into the single index-writer thread. A full queue or missed watcher event schedules a full reconciliation instead of dropping work. |
+| Event-driven architecture | Typed `VaultEvent`s over Tauri channels, tagged with a generation so stale events are dropped. Catalog state is an append-only event log per device. |
+| Event error handling | A busy index write retries up to three times with a growing wait (100, 200, 300 ms); a pass that still fails is reported as `index_failed` and marks the next pass a full reconciliation. A block-move sweep retries with capped exponential backoff (250 ms doubling, at most 30 s). Catalog events carry `(device_id, sequence)`, so replaying one twice is harmless. Events from a retired or restored device go to `.notes-app/catalog/conflicts/` instead of being applied: the app's dead-letter folder. There is one writer, so retries need no jitter. |
+| Event sourcing | App-only data is an append-only catalog of events per device; checkpoints are the snapshots, and pruning after every active device acknowledges a checkpoint is the compaction. Events and checkpoints carry `format_version`; one the app does not understand stops that device's replay and is reported, never skipped or rewritten. |
+| Rate limiting and back-pressure | Watcher bursts are coalesced; extension calls run with fuel, memory and wall-clock limits; queries are paged and cancellable. |
+| Caching | SQLite is a derived, rebuildable index. Typed `cache_<name>` tables are checked against their oracle in CI (D42, D126). |
+| Consistency and reliability | Revision-checked atomic writes; stale revisions conflict instead of merging. Renames are journalled and finished or dropped on the next open. Evicted files are unavailable, never deleted. |
+| Fault tolerance | Read-only mode when no local folder can hold the index (D66); invalid UTF-8 opens read-only; validation never blocks a save. |
+| Backup and recovery | `vault_backup_workspace` copies `.notes-app/` (and, if chosen, a draft snapshot) with a BLAKE3 manifest and verifies the copy after writing. A restored device is detected and gets a new device ID, so sequence numbers are never reused. The index is never backed up: it is rebuilt. |
+| Security | Extensions are WASM with no WASI and one host import; note HTML is sanitized; the index and drafts never live inside the vault. |
+| Testing and CI | Unit tests beside each module (`<module>/tests.rs`), integration tests in `crates/*/tests`, UI tests with Vitest, all run by `checks.yml`. |
+| Observability | `metrics` (startup time, memory), the diagnostics and Problems panels, and typed `index_failed` events. |
+| Design patterns | Facade (`VaultSession`), Command (Host API commands and extension commands), Observer (`VaultEvent` subscriptions and live queries), Registry (predicates, derivations, rules, layouts, the command palette, all filled from declared files), Strategy (view kinds and value types chosen by declaration, D25). |
+| DRY in the build | Shared dependency versions (`serde`, `rusqlite`, `tempfile`, `wat`, ...) are declared once in the root `[workspace.dependencies]`. |
+| KISS and YAGNI | Features the roadmap marks proposed, deferred or spike-gated are not built. |
+
+## Object-oriented design in Rust
+
+Rust has structs, traits and modules instead of classes and inheritance, so the four
+OOP pillars (as in the GeeksforGeeks OOP concepts page) map like this. UML views of the
+same structure are in `docs/uml.md`.
+
+| Concept | How the code does it |
+| --- | --- |
+| Class and object | A struct with an `impl` block. `VaultSession` is the object a vault is opened as; its methods are grouped by feature in `session/*.rs`. |
+| Encapsulation | Fields are private; state that several features share sits behind a small type that owns its lock and its rules. `MoveReports` keeps its bound on finished reports and its "did anything visible change" check; `QuerySubscriptions` owns the diff between a subscription's last rows and a new result. Callers ask questions and hand over values; none reach into the map. Module privacy (`pub(super)`, `pub(crate)`) hides helpers from the rest of the crate. |
+| Abstraction | The session depends on `EventSink` (a trait with one method, `publish`), not on any receiver: the host's channel forwarder, the CLI and tests are implementations, and any `Fn(Vec<VaultEvent>)` closure is one already. The renderer depends on the `host` object, not on Tauri. |
+| Inheritance | Not used. Rust shares behaviour through traits and composition instead, which avoids deep hierarchies. |
+| Polymorphism | Open sets use traits (`EventSink`, blanket-implemented for closures). Closed sets the roadmap fixes use enums matched exhaustively, so the compiler finds every place a new case must be handled: writer `Job`s, `VaultEvent`s, view kinds, value types. |
+| Composition | `VaultSession` owns `Shared`, which owns its components (`MoveReports`, `QuerySubscriptions`, the read-only `IndexReader`): they are created with the session and dropped with it. |
+| Aggregation | The catalog and the current vault snapshot are held by `Arc` and can be shared or replaced (a new snapshot after each pass) without the session ending. |
+| Association | Commands in the host use a `VaultSession` without owning it; it belongs to `AppState` and is replaced when another folder opens. |
+
+When adding shared state to the session, prefer a new component with private fields and
+named methods over another `Mutex` field on `Shared`.
 
 ## Vault open and index
 
@@ -157,18 +245,16 @@ it knowingly:
 
 ## Planned parts and where they attach
 
-These are specified in `docs/implementation-roadmap.md` and are not built yet. Do not
-describe them as working in other docs.
+These are specified in `docs/implementation-roadmap.md`;
+`docs/audit/roadmap-conformance.md` records which parts are built.
 
-- **Extensions (W4, D123, D128).** The Wasmtime runtime and the manifest parser live in
-  `crates/core`, which keeps its no-Tauri rule; the host only forwards `extension.invoke`
-  and the enable list. An extension is a core WASM module with no WASI whose only import is
-  `notes_host.request`. Each invocation gets a fresh `Store` with fuel, memory and
-  wall-clock limits. Extensions never write to disk or SQLite: patches they propose go
-  through the revision-checked save path after the person confirms them. Whether an
-  extension runs is device-local. The enabled list is `extensions-enabled.json` in the
-  vault's per-user app data beside the index, never inside the vault, and the watcher gains
-  `.notes-app/extensions` when W4 lands.
+- **Extensions (W4, D123, D128).** Built in `crates/ext` (see the package boundary
+  above); the host forwards `extension.invoke` and the enable list. An extension is a
+  core WASM module with no WASI whose only import is `notes_host.request`. Each
+  invocation gets a fresh `Store` with fuel, memory and wall-clock limits. Extensions
+  never write to disk or SQLite: patches they propose go through the revision-checked
+  save path after the person confirms them. The enabled list is device-local, beside the
+  index, never inside the vault.
 - **Caches (D42, D126).** Materialized caches that come with typed queries are named
   `cache_<name>`. Each is checked in CI against an Appendix A view or a named code oracle
   (D104). The derived tables above (`tags`, `aliases`, `blocks`) are not caches.

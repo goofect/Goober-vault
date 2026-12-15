@@ -40,40 +40,40 @@
   <phase id="P2">
     <title>Tests out of the large files</title>
     <goal>Large modules hold their code only; their tests sit beside them.</goal>
-    <step id="P2-S1" status="in-progress" risk="low" by="by hand">
+    <step id="P2-S1" status="done" risk="low" by="by hand">
       <title>Move inline tests to <path>MODULE/tests.rs</path></title>
       <does>Moves the test modules of 20 core files, unchanged, behind <code>#[cfg(test)] mod tests;</code>.</does>
-      <verify>Same test names; <code>cargo test --workspace</code> passes. Reported done in pull request 187, not yet merged.</verify>
+      <verify>Same test names; <code>cargo test --workspace</code> passes. Done in pull request 187, merged 2026-12-15.</verify>
     </step>
   </phase>
 
   <phase id="P3">
     <title>Split the files every lane shares</title>
     <goal><code>VaultSession</code>, the Tauri commands and the host client no longer sit in one file each.</goal>
-    <step id="P3-S1" status="in-progress" risk="medium" by="by hand">
+    <step id="P3-S1" status="done" risk="medium" by="by hand">
       <title>Split <path>session.rs</path></title>
       <does>Ten child modules under <path>session/</path>, each an <code>impl VaultSession</code> block; private helpers become <code>pub(super)</code>. Public API unchanged.</does>
-      <verify>Reported done in pull request 187.</verify>
+      <verify>Done in pull request 187, merged 2026-12-15.</verify>
     </step>
-    <step id="P3-S2" status="in-progress" risk="medium" by="by hand">
+    <step id="P3-S2" status="done" risk="medium" by="by hand">
       <title>Split Tauri commands and the host client</title>
       <does>Command bodies into <path>app/src-tauri/src/commands/</path>; the client into <path>host/transport.ts</path> and <path>host/api/</path>.</does>
-      <verify>Command names and screen imports unchanged; host binding and UI tests pass. Reported done in pull request 187.</verify>
+      <verify>Command names and screen imports unchanged; host binding and UI tests pass. Done in pull request 187, merged 2026-12-15.</verify>
     </step>
   </phase>
 
   <phase id="P4">
     <title>No cycles, and a test that keeps it so</title>
     <goal>Core modules form layers; a test fails on a new cycle or an upward import from the domain layer.</goal>
-    <step id="P4-S1" status="in-progress" risk="medium" by="by hand">
+    <step id="P4-S1" status="done" risk="medium" by="by hand">
       <title>Break the core cycles</title>
       <does>Moves shared items into new low modules (<code>fingerprint</code>, <code>value_type</code>, <code>diagnostic</code>, <code>platform</code>, <code>drafts</code>) with re-exports at the old paths.</does>
-      <verify>Reported done in pull request 187.</verify>
+      <verify>Done in pull request 187, merged 2026-12-15.</verify>
     </step>
-    <step id="P4-S2" status="in-progress" risk="low" by="by hand" behaviour="changed">
+    <step id="P4-S2" status="done" risk="low" by="by hand" behaviour="changed">
       <title>Layer test</title>
       <does>Adds <path>crates/core/tests/architecture.rs</path>.</does>
-      <verify>The test fails when a cycle is introduced on purpose, and passes on the branch. Reported in pull request 187.</verify>
+      <verify>The test fails when a cycle is introduced on purpose, and passes on the branch. Done in pull request 187, merged 2026-12-15.</verify>
     </step>
   </phase>
 
@@ -83,7 +83,7 @@
     <step id="P5-S1" status="planned" risk="medium" by="R">
       <title>Split <path>index.rs</path></title>
       <does>Groups its non-test code (about 4,500 lines before phase 2) into children by job, for example schema and migrations, sync, link and tag queries, block queries.</does>
-      <needs>Pull request 187 merged, then <code>node tools/lanes/run.mjs --decide "PR 187 merged"</code>.</needs>
+      <needs>Pull request 187 merged (done 2026-12-15), then <code>node tools/lanes/run.mjs --decide "PR 187 merged"</code>.</needs>
       <verify>The lane's refactor guards and reviewers; <code>cargo test -p notes-core --test budgets</code> no slower than on main.</verify>
       <undo>Revert the slice's pull request.</undo>
     </step>

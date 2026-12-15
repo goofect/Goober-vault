@@ -95,7 +95,7 @@ mod tests;</example>
     <rule id="C-RS-13" status="proposed" basis="reported">
       <statement>New shared session state becomes a small component with private fields and named methods, composed into the session's shared state, not another <code>Mutex</code> field beside the others. The session reaches the outside through traits such as <code>EventSink</code>, not closure types.</statement>
       <why>Each component can be read and tested on its own, and its locking stays inside it.</why>
-      <cite file="docs/architecture.md" part="added on the mapping branch"/>
+      <cite file="docs/architecture.md"/>
       <cite finding="F-GFG-OOP"/>
     </rule>
   </section>

@@ -1,0 +1,850 @@
+//! Typed queries, subscriptions, saved views, layouts and the keymap.
+
+use super::*;
+
+impl VaultSession {
+    /// Runs a typed query against one published index and vault snapshot.
+    pub fn query(&self, request: &QueryRequest) -> Result<crate::query::QueryPage> {
+        let _published = self.shared.published.read().unwrap();
+        let vault = self.shared.vault.read().unwrap().clone();
+        let page = self.shared.reader.lock().unwrap().query(&vault, request)?;
+        Ok(if self.shared.index_building.load(Ordering::SeqCst) {
+            mark_query_page_refreshing(page)
+        } else {
+            page
+        })
+    }
+
+    /// Registers a live query and returns its first page. Holding the publication read
+    /// lock through registration ensures the next index pass either precedes this result
+    /// or publishes a delta after it; no update can be lost in between. A note-scoped
+    /// block subscription reads every page so styling covers the whole note.
+    pub fn query_subscribe(&self, request: QueryRequest) -> Result<QuerySubscription> {
+        let _published = self.shared.published.read().unwrap();
+        let vault = self.shared.vault.read().unwrap().clone();
+        let reader = self.shared.reader.lock().unwrap();
+        let initial = if request.scope == crate::query::QueryScope::Blocks && request.note.is_some()
+        {
+            reader.query_all_pages(&vault, &request)?
+        } else {
+            reader.query(&vault, &request)?
+        };
+        drop(reader);
+        let initial = if self.shared.index_building.load(Ordering::SeqCst) {
+            mark_query_page_refreshing(initial)
+        } else {
+            initial
+        };
+        let subscription_id = uuid::Uuid::new_v4().to_string();
+        self.shared.query_subscriptions.insert(
+            subscription_id.clone(),
+            request,
+            query_rows(initial.rows.clone()),
+        );
+        Ok(QuerySubscription {
+            subscription_id,
+            initial,
+        })
+    }
+
+    pub fn query_unsubscribe(&self, subscription_id: &str) -> bool {
+        self.shared.query_subscriptions.remove(subscription_id)
+    }
+
+    pub fn saved_views(&self) -> Result<crate::views::SavedViewRegistry> {
+        let _directory = saved_view_directory(&self.shared.root, false)?;
+        Ok(crate::views::SavedViewRegistry::load(&self.shared.root))
+    }
+
+    /// Reads declared workspace layouts from the vault. This is also available in
+    /// a read-only session; the registry reports invalid entries without writing.
+    pub fn layouts(&self) -> crate::layouts::LayoutRegistry {
+        crate::layouts::LayoutRegistry::load(&self.shared.root)
+    }
+
+    /// Reads the synced keymap overlay in writable and read-only sessions.
+    pub fn keymap(&self) -> crate::keymap::KeymapFile {
+        crate::keymap::KeymapFile::load(&self.shared.root)
+    }
+
+    /// Saves one declared layout without merging a concurrent or external edit.
+    pub fn save_layout(
+        &self,
+        request: crate::layouts::LayoutSaveRequest,
+    ) -> Result<crate::layouts::LayoutDocument> {
+        self.writable()?;
+        let _save = self.shared.save_lock.lock().unwrap();
+        let (document, bytes) = crate::layouts::encode_layout_for_save(&request.id, &request.raw)
+            .map_err(Error::InvalidQuery)?;
+        let directory = match request.expected_hash.as_deref() {
+            None => crate::layouts::ensure_layout_directory(&self.shared.root)?,
+            Some(_) => crate::layouts::layout_directory(&self.shared.root)
+                .map_err(|diagnostic| Error::UnsafePatch(diagnostic.message))?
+                .ok_or_else(|| {
+                    Error::StalePlan(format!(
+                        "layout '{}' was removed since it was read",
+                        request.id
+                    ))
+                })?,
+        };
+        let path = directory.join(format!("{}.json", request.id));
+
+        match request.expected_hash.as_deref() {
+            None => {
+                match fs::symlink_metadata(&path) {
+                    Ok(_) => {
+                        return Err(Error::StalePlan(format!(
+                            "layout '{}' already exists",
+                            request.id
+                        )));
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(source) => return Err(Error::Io { path, source }),
+                }
+                write_new_layout(&path, &directory, &request.id, &bytes)?;
+            }
+            Some(expected_hash) => {
+                let current = match crate::layouts::read_layout(&self.shared.root, &request.id) {
+                    Ok(current) => current,
+                    Err(message) if message == "layout file is missing" => {
+                        return Err(Error::StalePlan(format!(
+                            "layout '{}' was removed since it was read",
+                            request.id
+                        )));
+                    }
+                    Err(message) => return Err(Error::UnsafePatch(message)),
+                };
+                if current.hash != expected_hash {
+                    return Err(Error::StalePlan(format!(
+                        "layout '{}' changed since it was read",
+                        request.id
+                    )));
+                }
+                if current.read_only {
+                    return Err(Error::UnsafePatch(format!(
+                        "layout '{}' has a newer format and cannot be rewritten",
+                        request.id
+                    )));
+                }
+                if crate::note::write_atomic(&path, &bytes, expected_hash)
+                    .map_err(|source| Error::Io {
+                        path: path.clone(),
+                        source,
+                    })?
+                    .is_some()
+                {
+                    return Err(Error::StalePlan(format!(
+                        "layout '{}' changed while it was being saved",
+                        request.id
+                    )));
+                }
+            }
+        }
+
+        let saved = crate::layouts::read_layout(&self.shared.root, &request.id)
+            .map_err(Error::InvalidQuery)?;
+        debug_assert_eq!(saved.hash, document.hash);
+        Ok(saved)
+    }
+
+    /// Parses a layout editor's JSON text without losing duplicate-key errors, then saves
+    /// through the same revision-checked writer as structured layout changes.
+    pub fn save_layout_text(
+        &self,
+        request: crate::layouts::LayoutSaveTextRequest,
+    ) -> Result<crate::layouts::LayoutDocument> {
+        let parsed = crate::layouts::parse_layout(request.raw_json.as_bytes(), &request.id)
+            .map_err(Error::InvalidQuery)?;
+        self.save_layout(crate::layouts::LayoutSaveRequest {
+            id: request.id,
+            raw: parsed.raw,
+            expected_hash: request.expected_hash,
+        })
+    }
+
+    pub fn read_saved_view(&self, id: &str) -> Result<crate::views::SavedViewDocument> {
+        let path = crate::views::SavedViewSpec::path_in(&self.shared.root, id)
+            .map_err(Error::InvalidQuery)?;
+        let registry = self.saved_views()?;
+        let view = registry.get(id).cloned().ok_or_else(|| {
+            Error::InvalidQuery(format!("saved view '{id}' is missing or invalid"))
+        })?;
+        let bytes = saved_view_file(&path)?;
+        Ok(crate::views::SavedViewDocument {
+            view,
+            hash: saved_view_hash(&bytes),
+        })
+    }
+
+    pub fn validate_saved_view(
+        &self,
+        view: &crate::views::SavedViewSpec,
+    ) -> crate::views::SavedViewValidation {
+        match view.validate() {
+            Ok(()) => crate::views::SavedViewValidation {
+                valid: true,
+                errors: Vec::new(),
+            },
+            Err(message) => crate::views::SavedViewValidation {
+                valid: false,
+                errors: vec![message],
+            },
+        }
+    }
+
+    /// Saves a view only after validating the typed spec and checking the hash the caller
+    /// read. Creation uses a no-replace hard link; updates use the same final hash check as
+    /// note writes and atomically replace the old file.
+    pub fn save_saved_view(
+        &self,
+        request: crate::views::SavedViewSaveRequest,
+    ) -> Result<crate::views::SavedViewDocument> {
+        self.writable()?;
+        let _save = self.shared.save_lock.lock().unwrap();
+        let crate::views::SavedViewSaveRequest {
+            mut view,
+            expected_hash,
+        } = request;
+        view.resolve_tree_defaults(
+            &crate::predicates::PredicateRegistry::load(&self.shared.root).unwrap_or_default(),
+        );
+        view.validate().map_err(Error::InvalidQuery)?;
+        let directory = saved_view_directory(&self.shared.root, true)?;
+        let path = crate::views::SavedViewSpec::path_in(&self.shared.root, &view.id)
+            .map_err(Error::InvalidQuery)?;
+        let bytes = serde_json::to_vec_pretty(&view)
+            .map_err(|error| Error::InvalidQuery(error.to_string()))?;
+        let mut bytes = bytes;
+        bytes.push(b'\n');
+
+        match expected_hash.as_deref() {
+            None => {
+                if fs::symlink_metadata(&path).is_ok() {
+                    return Err(Error::StalePlan(format!(
+                        "saved view '{}' already exists",
+                        view.id
+                    )));
+                }
+                let temporary = directory.join(format!(
+                    ".{}.{}.{}.tmp",
+                    view.id,
+                    std::process::id(),
+                    uuid::Uuid::new_v4()
+                ));
+                let result = (|| -> Result<()> {
+                    let mut file = OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(&temporary)
+                        .map_err(|source| Error::Io {
+                            path: temporary.clone(),
+                            source,
+                        })?;
+                    file.write_all(&bytes).map_err(|source| Error::Io {
+                        path: temporary.clone(),
+                        source,
+                    })?;
+                    file.sync_all().map_err(|source| Error::Io {
+                        path: temporary.clone(),
+                        source,
+                    })?;
+                    fs::hard_link(&temporary, &path).map_err(|source| {
+                        if source.kind() == std::io::ErrorKind::AlreadyExists {
+                            Error::StalePlan(format!(
+                                "saved view '{}' was created by another writer",
+                                view.id
+                            ))
+                        } else {
+                            Error::Io {
+                                path: path.clone(),
+                                source,
+                            }
+                        }
+                    })?;
+                    #[cfg(unix)]
+                    fs::File::open(&directory)
+                        .and_then(|directory| directory.sync_all())
+                        .map_err(|source| Error::Io {
+                            path: directory.clone(),
+                            source,
+                        })?;
+                    Ok(())
+                })();
+                let _ = fs::remove_file(&temporary);
+                result?;
+            }
+            Some(expected_hash) => {
+                let old_bytes = saved_view_file(&path)?;
+                if saved_view_hash(&old_bytes) != expected_hash {
+                    return Err(Error::StalePlan(format!(
+                        "saved view '{}' changed since it was read",
+                        view.id
+                    )));
+                }
+                if crate::note::write_atomic(&path, &bytes, expected_hash)
+                    .map_err(|source| Error::Io {
+                        path: path.clone(),
+                        source,
+                    })?
+                    .is_some()
+                {
+                    return Err(Error::StalePlan(format!(
+                        "saved view '{}' changed while it was being saved",
+                        view.id
+                    )));
+                }
+            }
+        }
+
+        Ok(crate::views::SavedViewDocument {
+            view,
+            hash: saved_view_hash(&bytes),
+        })
+    }
+
+    pub fn run_saved_view(
+        &self,
+        request: &crate::views::SavedViewRequest,
+    ) -> Result<crate::views::SavedViewResult> {
+        let _published = self.shared.published.read().unwrap();
+        let vault = self.shared.vault.read().unwrap().clone();
+        self.shared
+            .reader
+            .lock()
+            .unwrap()
+            .run_saved_view(&vault, request)
+    }
+
+    pub fn run_saved_view_cancellable<F>(
+        &self,
+        request: &crate::views::SavedViewRequest,
+        cancelled: F,
+    ) -> Result<crate::views::SavedViewResult>
+    where
+        F: Fn() -> bool + Send + Sync + 'static,
+    {
+        let cancelled = Arc::new(cancelled);
+        let _published = loop {
+            if cancelled() {
+                return Err(Error::InvalidQuery("saved view query was cancelled".into()));
+            }
+            match self.shared.published.try_read() {
+                Ok(guard) => break guard,
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(std::sync::TryLockError::Poisoned(error)) => break error.into_inner(),
+            }
+        };
+        let vault = loop {
+            if cancelled() {
+                return Err(Error::InvalidQuery("saved view query was cancelled".into()));
+            }
+            match self.shared.vault.try_read() {
+                Ok(guard) => break guard.clone(),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(std::sync::TryLockError::Poisoned(error)) => break error.into_inner().clone(),
+            }
+        };
+        let reader = loop {
+            if cancelled() {
+                return Err(Error::InvalidQuery("saved view query was cancelled".into()));
+            }
+            match self.shared.reader.try_lock() {
+                Ok(guard) => break guard,
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(std::sync::TryLockError::Poisoned(error)) => break error.into_inner(),
+            }
+        };
+        if cancelled() {
+            return Err(Error::InvalidQuery("saved view query was cancelled".into()));
+        }
+
+        run_query_with_cancellation(&reader, Arc::clone(&cancelled), || {
+            reader.run_saved_view_cancellable(&vault, request, &|| cancelled())
+        })
+    }
+
+    pub(super) fn layout_panel_view_spec(
+        &self,
+        layout_id: &str,
+        panel_id: &str,
+    ) -> Result<crate::views::SavedViewSpec> {
+        fn find_panels<'a>(
+            node: &'a crate::layouts::LayoutNode,
+            panel_id: &str,
+            found: &mut Vec<&'a crate::layouts::LayoutPanelEntry>,
+        ) {
+            match node {
+                crate::layouts::LayoutNode::Split { children, .. } => {
+                    for child in children {
+                        find_panels(&child.node, panel_id, found);
+                    }
+                }
+                crate::layouts::LayoutNode::Tabs { panels, .. } => {
+                    found.extend(panels.iter().filter(|panel| {
+                        !matches!(panel, crate::layouts::LayoutPanelEntry::Placeholder { .. })
+                            && panel.id() == Some(panel_id)
+                    }));
+                }
+                crate::layouts::LayoutNode::Placeholder { .. } => {}
+            }
+        }
+
+        let layout =
+            crate::layouts::read_layout(&self.shared.root, layout_id).map_err(|message| {
+                Error::InvalidQuery(format!("layout '{layout_id}' could not be read: {message}"))
+            })?;
+        let mut found = Vec::new();
+        find_panels(&layout.spec.root, panel_id, &mut found);
+        for dock in &layout.spec.docks {
+            find_panels(&dock.root, panel_id, &mut found);
+        }
+        let panel = match found.as_slice() {
+            [panel] => *panel,
+            [] => {
+                return Err(Error::InvalidQuery(format!(
+                    "panel '{panel_id}' is missing from layout '{layout_id}'"
+                )));
+            }
+            _ => {
+                return Err(Error::InvalidQuery(format!(
+                    "panel '{panel_id}' appears more than once in layout '{layout_id}'"
+                )));
+            }
+        };
+
+        let kind = match panel.kind() {
+            "list" => crate::views::SavedViewKind::List,
+            "table" => crate::views::SavedViewKind::Table,
+            "board" => crate::views::SavedViewKind::Board,
+            "tree" => crate::views::SavedViewKind::Tree,
+            "graph" => crate::views::SavedViewKind::Graph,
+            _ => {
+                return Err(Error::InvalidQuery(format!(
+                    "panel '{panel_id}' in layout '{layout_id}' is not a view panel"
+                )));
+            }
+        };
+        let id = panel.id().ok_or_else(|| {
+            Error::InvalidQuery(format!(
+                "panel '{panel_id}' in layout '{layout_id}' has no ID"
+            ))
+        })?;
+        let name = panel.name().ok_or_else(|| {
+            Error::InvalidQuery(format!(
+                "panel '{panel_id}' in layout '{layout_id}' has no name"
+            ))
+        })?;
+        let source = panel.raw().get("source").ok_or_else(|| {
+            Error::InvalidQuery(format!(
+                "panel '{panel_id}' in layout '{layout_id}' has an invalid source"
+            ))
+        })?;
+        let source_object = source.as_object().ok_or_else(|| {
+            Error::InvalidQuery(format!(
+                "panel '{panel_id}' in layout '{layout_id}' has an invalid source"
+            ))
+        })?;
+        let mut source_entries = source_object.iter();
+        let Some((source_kind, source_value)) = source_entries.next() else {
+            return Err(Error::InvalidQuery(format!(
+                "panel '{panel_id}' in layout '{layout_id}' has an invalid source"
+            )));
+        };
+        if source_entries.next().is_some() {
+            return Err(Error::InvalidQuery(format!(
+                "panel '{panel_id}' in layout '{layout_id}' has an invalid source"
+            )));
+        }
+        let view = if source_kind == "view" {
+            let view_id = source_value.as_str().ok_or_else(|| {
+                Error::InvalidQuery(format!(
+                    "panel '{panel_id}' in layout '{layout_id}' has an invalid saved view ID"
+                ))
+            })?;
+            crate::views::SavedViewRegistry::load(&self.shared.root)
+                .get(view_id)
+                .cloned()
+                .ok_or_else(|| {
+                    Error::InvalidQuery(format!(
+                        "saved view '{view_id}' referenced by panel '{panel_id}' in layout '{layout_id}' is missing or invalid"
+                    ))
+                })?
+        } else {
+            let source = if source_kind == "focus" && source_value == &Value::Bool(true) {
+                crate::views::SavedViewSource::Name("focus".into())
+            } else {
+                let source_value = source_value.as_str().ok_or_else(|| {
+                    Error::InvalidQuery(format!(
+                        "panel '{panel_id}' in layout '{layout_id}' has an invalid source"
+                    ))
+                })?;
+                let mut selector = crate::views::SavedViewSelector {
+                    scope: Some(crate::query::QueryScope::Notes),
+                    schema: None,
+                    folder: None,
+                    tag: None,
+                    links_to: None,
+                    links_from: None,
+                    expression: None,
+                };
+                match source_kind.as_str() {
+                    "folder" => selector.folder = Some(source_value.into()),
+                    "tag" => selector.tag = Some(source_value.into()),
+                    "schema" => selector.schema = Some(source_value.into()),
+                    "expression" => selector.expression = Some(source_value.into()),
+                    _ => {
+                        return Err(Error::InvalidQuery(format!(
+                            "panel '{panel_id}' in layout '{layout_id}' has an unsupported source"
+                        )));
+                    }
+                }
+                crate::views::SavedViewSource::Selector(selector)
+            };
+            let tree = match panel {
+                crate::layouts::LayoutPanelEntry::Tree { tree, .. } => tree.clone(),
+                _ => None,
+            };
+            crate::views::SavedViewSpec {
+                id: id.into(),
+                name: name.into(),
+                kind,
+                source,
+                fields: Vec::new(),
+                sort: Vec::new(),
+                group_by: None,
+                column_field: None,
+                tree,
+                edge_predicates: Vec::new(),
+                rules: Vec::new(),
+                on_drop: None,
+                on_connect: None,
+                canvas: crate::graph::GraphCanvas::default(),
+            }
+        };
+        Ok(view)
+    }
+
+    /// Resolves a declared layout panel from disk and runs it with only the device-local
+    /// column and sort overrides supplied by the renderer.
+    pub fn run_layout_panel_view(
+        &self,
+        request: &crate::views::LayoutPanelViewRequest,
+    ) -> Result<crate::views::SavedViewResult> {
+        let view = self.layout_panel_view_spec(&request.layout_id, &request.panel_id)?;
+        self.run_saved_view(&crate::views::SavedViewRequest {
+            id: view.id.clone(),
+            focused_note: request.focused_note.clone(),
+            cursor: request.cursor.clone(),
+            page_size: request.page_size,
+            today: request.today.clone(),
+            view: Some(view),
+            overrides: request.overrides.clone(),
+        })
+    }
+
+    /// Saves a declared panel using its source from the layout file, without receiving its
+    /// expression text from the renderer.
+    pub fn save_layout_panel_view(
+        &self,
+        request: crate::views::LayoutPanelViewSaveRequest,
+    ) -> Result<crate::views::SavedViewDocument> {
+        let mut view = self.layout_panel_view_spec(&request.layout_id, &request.panel_id)?;
+        view.id = request.id;
+        view.name = request.name;
+        view.fields = request.fields;
+        view.sort = request.sort;
+        self.save_saved_view(crate::views::SavedViewSaveRequest {
+            view,
+            expected_hash: None,
+        })
+    }
+
+    pub fn saved_view_write_back(
+        &self,
+        request: crate::views::SavedViewWriteBack,
+    ) -> Result<crate::views::SavedViewWriteBackOutcome> {
+        self.writable()?;
+        let registry = self.saved_views()?;
+        match request {
+            crate::views::SavedViewWriteBack::Drop {
+                view_id,
+                note_path,
+                base,
+                target,
+                value,
+            } => {
+                let view = registry.get(&view_id).ok_or_else(|| {
+                    Error::InvalidQuery(format!("saved view '{view_id}' is missing or invalid"))
+                })?;
+                let key = view
+                    .on_drop
+                    .as_ref()
+                    .map(|action| action.set.as_str())
+                    .ok_or_else(|| Error::InvalidQuery("view has no on_drop action".into()))?;
+                let exists = self
+                    .shared
+                    .reader
+                    .lock()
+                    .unwrap()
+                    .direct_property_value(&note_path, &target, key)?
+                    .is_some();
+                Ok(
+                    match self.patch_property(
+                        &note_path,
+                        &base,
+                        target,
+                        key,
+                        if exists {
+                            PropertyPatch::Set(value)
+                        } else {
+                            PropertyPatch::Add(value)
+                        },
+                    )? {
+                        SaveOutcome::Saved { revision } => {
+                            crate::views::SavedViewWriteBackOutcome::Saved { revision }
+                        }
+                        SaveOutcome::Conflict { disk } => {
+                            crate::views::SavedViewWriteBackOutcome::Conflict {
+                                disk: Some(disk),
+                                reason: None,
+                            }
+                        }
+                    },
+                )
+            }
+            crate::views::SavedViewWriteBack::Connect {
+                view_id,
+                source_path,
+                target_path,
+                base,
+                target,
+                predicate,
+                replace_of,
+                replace_app_revision,
+                confirmed_domain_range,
+            } => {
+                let view = registry.get(&view_id).ok_or_else(|| {
+                    Error::InvalidQuery(format!("saved view '{view_id}' is missing or invalid"))
+                })?;
+                if !view
+                    .connect_predicates()
+                    .iter()
+                    .any(|item| item == &predicate)
+                {
+                    return Err(Error::InvalidQuery(
+                        "predicate was not offered by this view's on_connect action".into(),
+                    ));
+                }
+                let vault = self.vault();
+                match self.check_note(&source_path, &base)? {
+                    NoteState::Unchanged => {}
+                    NoteState::Changed { disk } => {
+                        return Ok(crate::views::SavedViewWriteBackOutcome::Conflict {
+                            disk: Some(disk),
+                            reason: None,
+                        });
+                    }
+                    NoteState::Missing => return Err(Error::NotANote(source_path)),
+                }
+                let target_entry = vault.lookup(&target_path)?;
+                if target_entry.kind != EntryKind::Note {
+                    return Err(Error::NotANote(target_path));
+                }
+                let target_name = target_path
+                    .strip_suffix(".md")
+                    .or_else(|| target_path.strip_suffix(".MD"))
+                    .unwrap_or(&target_path);
+                let link = Value::String(format!("[[{target_name}]]"));
+                let (storage, direct_existing) = {
+                    let reader = self.shared.reader.lock().unwrap();
+                    (
+                        reader.field_storage(&source_path, &predicate)?,
+                        reader.direct_property_value(&source_path, &target, &predicate)?,
+                    )
+                };
+                let registry = crate::predicates::PredicateRegistry::load(&self.shared.root)
+                    .map_err(|error| Error::Catalog(error.to_string()))?;
+                let definition = registry.definitions.get(&predicate).ok_or_else(|| {
+                    Error::InvalidQuery(format!(
+                        "on_connect predicate '{predicate}' is not declared"
+                    ))
+                })?;
+                if let Some(diagnostic) = registry.diagnostics.iter().find(|diagnostic| {
+                    diagnostic.code == "predicate_invalid_list"
+                        && diagnostic.predicate.as_deref() == Some(predicate.as_str())
+                }) {
+                    return Err(Error::InvalidQuery(diagnostic.message.clone()));
+                }
+                let mut failed_sides = Vec::new();
+                if !definition.domain.is_empty() || !definition.range.is_empty() {
+                    let _published = self.shared.published.read().unwrap();
+                    let reader = self.shared.reader.lock().unwrap();
+                    if !definition.domain.is_empty() {
+                        let source_schemas = reader.note_schema_ids(&source_path)?;
+                        if !definition
+                            .domain
+                            .iter()
+                            .any(|schema| source_schemas.contains(schema))
+                        {
+                            failed_sides.push(crate::views::SavedViewConnectFailureSide::Domain);
+                        }
+                    }
+                    if !definition.range.is_empty() {
+                        let target_schemas = reader.note_schema_ids(&target_path)?;
+                        if !definition
+                            .range
+                            .iter()
+                            .any(|schema| target_schemas.contains(schema))
+                        {
+                            failed_sides.push(crate::views::SavedViewConnectFailureSide::Range);
+                        }
+                    }
+                }
+                if !failed_sides.is_empty()
+                    && confirmed_domain_range.as_ref() != Some(&failed_sides)
+                {
+                    return Ok(
+                        crate::views::SavedViewWriteBackOutcome::DomainRangeConfirmationRequired {
+                            failed_sides,
+                        },
+                    );
+                }
+                let many =
+                    definition.cardinality != Some(crate::predicates::PredicateCardinality::One);
+                let app_state = if storage.as_deref() == Some("app") {
+                    let entity = property_entity(&self.shared.catalog, &source_path, &target)?;
+                    let state = self.app_property(&entity, &predicate)?;
+                    if state.conflicted {
+                        return Err(Error::Catalog(format!(
+                            "app-stored relation '{predicate}' has competing values; resolve them before connecting"
+                        )));
+                    }
+                    Some((entity, state))
+                } else {
+                    None
+                };
+                let existing = app_state
+                    .as_ref()
+                    .and_then(|(_, state)| state.value.clone())
+                    .or(direct_existing);
+                let existing = existing.filter(|value| !value.is_null());
+                if many && (replace_of.is_some() || replace_app_revision.is_some()) {
+                    return Err(Error::InvalidQuery(
+                        "replace_of is only valid for a cardinality-one relation".into(),
+                    ));
+                }
+                if let Some(replace_of) = replace_of.as_ref() {
+                    if existing.as_ref() != Some(replace_of) {
+                        return Ok(crate::views::SavedViewWriteBackOutcome::Conflict {
+                            disk: None,
+                            reason: Some(
+                                "The relation changed after confirmation was requested.".into(),
+                            ),
+                        });
+                    }
+                    if let Some((_, state)) = app_state.as_ref() {
+                        if replace_app_revision.as_ref() != Some(&state.heads) {
+                            return Ok(crate::views::SavedViewWriteBackOutcome::Conflict {
+                                disk: None,
+                                reason: Some("The app-stored relation changed after confirmation was requested.".into()),
+                            });
+                        }
+                    } else if replace_app_revision.is_some() {
+                        return Err(Error::InvalidQuery(
+                            "replace_app_revision is only valid for app-stored relations".into(),
+                        ));
+                    }
+                } else if replace_app_revision.is_some() {
+                    return Err(Error::InvalidQuery(
+                        "replace_app_revision requires replace_of".into(),
+                    ));
+                }
+                let value = if many {
+                    let mut values = match existing.as_ref() {
+                        None | Some(Value::Null) => Vec::new(),
+                        Some(Value::Array(values)) => values.clone(),
+                        Some(Value::String(value)) => vec![Value::String(value.clone())],
+                        Some(_) => {
+                            return Err(Error::UnsafePatch(format!(
+                                "predicate '{predicate}' is not stored as a link list"
+                            )));
+                        }
+                    };
+                    if !values.contains(&link) {
+                        values.push(link);
+                    }
+                    Value::Array(values)
+                } else {
+                    if existing.as_ref().is_some_and(|existing| existing != &link)
+                        && replace_of.is_none()
+                    {
+                        let app_revision = app_state.as_ref().map(|(_, state)| state.heads.clone());
+                        return Ok(
+                            crate::views::SavedViewWriteBackOutcome::ConfirmationRequired {
+                                existing: existing.clone().expect("checked above"),
+                                app_revision,
+                            },
+                        );
+                    }
+                    link
+                };
+                if let Some((entity, state)) = app_state {
+                    if state.value.as_ref() == Some(&value) {
+                        return Ok(crate::views::SavedViewWriteBackOutcome::Saved {
+                            revision: base,
+                        });
+                    }
+                    let expected_heads = replace_app_revision
+                        .as_deref()
+                        .filter(|_| replace_of.is_some())
+                        .unwrap_or(&state.heads);
+                    match self.set_app_property(&entity, &predicate, value, expected_heads) {
+                        Ok(_) => {}
+                        Err(Error::Catalog(message))
+                            if message == "app-property revision conflict" =>
+                        {
+                            return Ok(crate::views::SavedViewWriteBackOutcome::Conflict {
+                                disk: None,
+                                reason: Some(
+                                    "The app-stored relation changed before it could be saved."
+                                        .into(),
+                                ),
+                            });
+                        }
+                        Err(error) => return Err(error),
+                    }
+                    return Ok(crate::views::SavedViewWriteBackOutcome::Saved { revision: base });
+                }
+                Ok(
+                    match self.patch_property(
+                        &source_path,
+                        &base,
+                        target,
+                        &predicate,
+                        if existing.is_some() {
+                            PropertyPatch::Set(value)
+                        } else {
+                            PropertyPatch::Add(value)
+                        },
+                    )? {
+                        SaveOutcome::Saved { revision } => {
+                            crate::views::SavedViewWriteBackOutcome::Saved { revision }
+                        }
+                        SaveOutcome::Conflict { disk } => {
+                            crate::views::SavedViewWriteBackOutcome::Conflict {
+                                disk: Some(disk),
+                                reason: None,
+                            }
+                        }
+                    },
+                )
+            }
+        }
+    }
+}

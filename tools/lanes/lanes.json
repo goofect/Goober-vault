@@ -20,16 +20,16 @@
   "autoMerge": true,
   "shared": [
     "app/src/host/bindings/**",
-    "app/src-tauri/src/lib.rs",
+    "app/src-tauri/src/lib.rs", "app/src-tauri/src/commands.rs", "app/src-tauri/src/commands/**",
     "app/src-tauri/src/bindings.rs",
     "crates/core/src/lib.rs",
-    "crates/core/src/session.rs",
+    "crates/core/src/session.rs", "crates/core/src/session/**",
     "Cargo.toml",
     "Cargo.lock",
     "app/package.json",
     "app/package-lock.json",
     "spec/schemas/**",
-    "app/src/host/index.ts"
+    "app/src/host/index.ts", "app/src/host/transport.ts", "app/src/host/api/**"
   ],
   "sharedEdit": [
     "app/src/features/editor/**",
@@ -40,17 +40,17 @@
     "app/src/index.tsx",
     "app/src-tauri/src/workspace_state.rs",
     "app/src-tauri/src/drafts.rs",
-    "crates/core/src/index.rs",
+    "crates/core/src/index.rs", "crates/core/src/index/**",
     "crates/core/src/query.rs",
-    "crates/core/src/metadata.rs",
-    "crates/core/src/catalog.rs",
-    "crates/core/src/live.rs",
+    "crates/core/src/metadata.rs", "crates/core/src/metadata/**",
+    "crates/core/src/catalog.rs", "crates/core/src/catalog/**",
+    "crates/core/src/live.rs", "crates/core/src/live/**",
     "crates/core/src/predicates.rs",
-    "crates/core/src/formula.rs",
-    "crates/core/src/views.rs",
+    "crates/core/src/formula.rs", "crates/core/src/formula/**",
+    "crates/core/src/views.rs", "crates/core/src/views/**",
     "docs/audit/w1.md",
     "app/src/commands.ts",
-    "crates/core/src/note.rs"
+    "crates/core/src/note.rs", "crates/core/src/note/**"
   ],
   "lanes": {
     "A1": {
@@ -59,10 +59,10 @@
         "app/src/features/workspace/**",
         "app/src/features/commands/**",
         "app/src/commands*",
-        "crates/core/src/layouts.rs",
+        "crates/core/src/layouts.rs", "crates/core/src/layouts/**",
         "app/src/features/search/**",
         "app/src/features/icons/**",
-        "crates/core/src/views.rs", "app/src/features/constructors/**", "crates/core/src/block_ops.rs", "crates/core/src/constructors*.rs", "app/src-tauri/src/constructor*.rs", "app/src/features/views/SavedViewPanel*"
+        "crates/core/src/views.rs", "crates/core/src/views/**", "app/src/features/constructors/**", "crates/core/src/block_ops.rs", "crates/core/src/block_ops/**", "crates/core/src/constructors*.rs", "crates/core/src/constructors/**", "app/src-tauri/src/constructor*.rs", "app/src/features/views/SavedViewPanel*"
       ],
       "queue": [
         "W1: anchor-positioned popovers: finish the partial row in docs/audit/w1.md (completion and link hover previews already use anchors with the one-rectangle fallback)",
@@ -85,9 +85,9 @@
     },
     "A3": {
       "about": "W1 constructors: declared templates, constructor selection and journaled block extraction",
-      "owns": ["crates/core/src/constructors*.rs",
+      "owns": ["crates/core/src/constructors*.rs", "crates/core/src/constructors/**",
         "app/src/features/constructors/**",
-        "crates/core/src/block_ops.rs",
+        "crates/core/src/block_ops.rs", "crates/core/src/block_ops/**",
         "app/src/features/file-tree/**",
         "app/src/features/backlinks/**",
         "app/src/features/sidebar/**",
@@ -132,7 +132,7 @@
         "app/src/features/metrics/**",
         "app/src/features/problems/**",
         "docs/audit/stage-3.md",
-        "app/src/host/index.ts",
+        "app/src/host/index.ts", "app/src/host/transport.ts", "app/src/host/api/**",
         "crates/core/src/view_block.rs", "app/src/features/canvas/CanvasPanel*"
       ],
       "queue": [
@@ -168,9 +168,9 @@
         "app/src/features/collab/**",
         "docs/spikes/w7*.md",
         "app/src-tauri/src/ipc*.rs",
-        "crates/core/src/note.rs",
+        "crates/core/src/note.rs", "crates/core/src/note/**",
         "crates/core/src/drafts*.rs",
-        "crates/core/src/session.rs"
+        "crates/core/src/session.rs", "crates/core/src/session/**"
       ],
       "queue": [
         "FIX-D148-D149-D151 write coordination || ROADMAP D148, D149, D151, W5 exit codes and 'Coordination with desktop app'. REQUIRED: notes patch and every CLI write refuse a note with a draft in drafts.sqlite (opened read-only), code note_has_unsaved_draft, exit 1; a stale --rev exits 2; writers are kept apart only by the OS lock on the note file and the counter lock on device.json, never by the index writer lock; the per-note lock files from the earlier patch work are deleted; a save never waits for indexing, proven on the large fixture. || HOW: Read docs/build-playbook.md fix batch F7 and the named roadmap decisions (grep, do not read the roadmap whole). Write a failing test per decision, make the smallest root-cause fix, check every caller. A change to lines another lane wrote in shared files is allowed where the decision requires it. If a decision cannot be met as written, do not improvise: say why in your final message.",
@@ -189,14 +189,14 @@
       "about": "W2a theme loader, scopes and the Live Preview probe, then W2b native materials",
       "owns": [
         "app/src/features/theme*/**",
-        "crates/core/src/theme*.rs",
+        "crates/core/src/theme*.rs", "crates/core/src/theme/**",
         "app/src-tauri/src/shell*.rs",
         "app/src-tauri/tauri.conf.json",
         "docs/spikes/w2b*.md",
         "app/src/features/canvas/CanvasPanel.tsx",
         "app/src/features/canvas/CanvasPanel.test.tsx",
         "app/src/features/canvas/canvas.css",
-        "docs/spikes/w2a*.md", "app/src/features/style-maker/**", "app/src/features/free-form/**", "crates/core/src/css*.rs", "crates/core/Cargo.toml", "app/src-tauri/src/css*.rs", "crates/cli/**", "app/src/features/workspace/**", "app/src/features/commands/**", "docs/development.md", "docs/audit/w2c.md"
+        "docs/spikes/w2a*.md", "app/src/features/style-maker/**", "app/src/features/free-form/**", "crates/core/src/css*.rs", "crates/core/src/css/**", "crates/core/Cargo.toml", "app/src-tauri/src/css*.rs", "crates/cli/**", "app/src/features/workspace/**", "app/src/features/commands/**", "docs/development.md", "docs/audit/w2c.md"
       ],
       "queue": [
         "W2a: @scope isolation for view blocks and canvas cards, with the [data-scope-id] fallback where @scope is missing (D102). No extension widget is mounted yet: do not build one, and say so in your final message",
@@ -217,9 +217,9 @@
         "app/src-tauri/src/ext*.rs",
         "app/src/commands*",
         "app/src/features/record/**",
-        "crates/core/src/note.rs",
+        "crates/core/src/note.rs", "crates/core/src/note/**",
         "crates/cli/**",
-        "crates/core/src/css*.rs",
+        "crates/core/src/css*.rs", "crates/core/src/css/**",
         "docs/audit/w2c.md"
       ],
       "queue": [
@@ -237,7 +237,7 @@
         "crates/core/src/graph*.rs",
         "docs/spikes/w6*.md",
         "docs/spikes/w7*.md",
-        "app/src/features/workspace/**", "app/src/features/rules/**", "crates/core/src/rules.rs", "app/src/features/views/**", "app/src/features/file-tree/**", "app/src/features/backlinks/**", "app/src/features/record/**"
+        "app/src/features/workspace/**", "app/src/features/rules/**", "crates/core/src/rules.rs", "crates/core/src/rules/**", "app/src/features/views/**", "app/src/features/file-tree/**", "app/src/features/backlinks/**", "app/src/features/record/**"
       ],
       "queue": [
         "W6 step 3: edge layer with on_connect write-back (6.3, D56, D63)",
@@ -249,15 +249,15 @@
     "F": {
       "about": "Fix slices F1 to F3: missing tests, catalog integrity, identity",
       "owns": [
-        "crates/core/src/catalog.rs",
-        "crates/core/src/metadata.rs",
-        "crates/core/src/markdown.rs",
-        "crates/core/src/ops.rs",
-        "crates/core/src/block_ops.rs",
-        "crates/core/src/transfer.rs",
-        "crates/core/src/note.rs",
-        "crates/core/src/identity.rs",
-        "crates/core/src/storage.rs",
+        "crates/core/src/catalog.rs", "crates/core/src/catalog/**",
+        "crates/core/src/metadata.rs", "crates/core/src/metadata/**",
+        "crates/core/src/markdown.rs", "crates/core/src/markdown/**",
+        "crates/core/src/ops.rs", "crates/core/src/ops/**",
+        "crates/core/src/block_ops.rs", "crates/core/src/block_ops/**",
+        "crates/core/src/transfer.rs", "crates/core/src/transfer/**",
+        "crates/core/src/note.rs", "crates/core/src/note/**",
+        "crates/core/src/identity.rs", "crates/core/src/identity/**",
+        "crates/core/src/storage.rs", "crates/core/src/storage/**",
         "crates/core/src/derivations.rs",
         "crates/core/src/source_offset.rs",
         "crates/core/src/error.rs"
@@ -275,18 +275,18 @@
     "G": {
       "about": "Committed roadmap differences in the query engine",
       "owns": [
-        "crates/core/src/index.rs",
+        "crates/core/src/index.rs", "crates/core/src/index/**",
         "crates/core/src/query.rs",
-        "crates/core/src/formula*.rs",
+        "crates/core/src/formula*.rs", "crates/core/src/formula/**",
         "crates/core/src/predicates.rs",
-        "crates/core/src/views.rs",
+        "crates/core/src/views.rs", "crates/core/src/views/**",
         "crates/core/src/metrics*.rs",
         "crates/core/tests/index_cache_bench.rs",
         "app/src/features/style-maker/**",
         "app/src/features/theme*/**",
         "app/src/features/commands/**",
         "app/src/features/workspace/**",
-        "crates/core/src/css*.rs",
+        "crates/core/src/css*.rs", "crates/core/src/css/**",
         "crates/core/Cargo.toml",
         "app/src-tauri/src/css*.rs",
         "docs/audit/w2c.md"
@@ -301,8 +301,8 @@
     "H": {
       "about": "Committed roadmap differences in commands, rule styles and the editor",
       "owns": [
-        "crates/core/src/keymap.rs",
-        "crates/core/src/rules.rs",
+        "crates/core/src/keymap.rs", "crates/core/src/keymap/**",
+        "crates/core/src/rules.rs", "crates/core/src/rules/**",
         "app/src/keymapWhen*",
         "app/src/features/rules/**",
         "app/src/features/editor/**"
@@ -351,18 +351,12 @@
     "effort": "medium",
     "quorum": 2,
     "protected": [
-      "crates/core/src/block_ops.rs",
-      "crates/core/src/catalog.rs",
-      "crates/core/src/note.rs",
-      "crates/core/src/ops.rs",
-      "crates/core/src/storage.rs",
-      "crates/core/src/transfer.rs",
-      "crates/core/src/block_ops/**",
-      "crates/core/src/catalog/**",
-      "crates/core/src/note/**",
-      "crates/core/src/ops/**",
-      "crates/core/src/storage/**",
-      "crates/core/src/transfer/**",
+      "crates/core/src/block_ops.rs", "crates/core/src/block_ops/**",
+      "crates/core/src/catalog.rs", "crates/core/src/catalog/**",
+      "crates/core/src/note.rs", "crates/core/src/note/**",
+      "crates/core/src/ops.rs", "crates/core/src/ops/**",
+      "crates/core/src/storage.rs", "crates/core/src/storage/**",
+      "crates/core/src/transfer.rs", "crates/core/src/transfer/**",
       "crates/ext/**",
       "crates/cli/src/**"
     ],
