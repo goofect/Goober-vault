@@ -190,6 +190,8 @@ try {
   };
   config.codex = { builders: { mcp_servers: { fake: { command: 'node', args: ['x'] }, missing: { command: 'no-such-tool-xyz' } } } };
   write(path.join(repo, 'tools/lanes/lanes.json'), JSON.stringify(config));
+  // Stand-in agents of the killed harness above may still be finishing; wait until they stop writing.
+  for (let last = -1, i = 0; i < 100 && read(calls).length !== last; i++) { last = read(calls).length; await new Promise((r) => setTimeout(r, 500)); }
   write(calls, '');
   fs.rmSync(path.join(tmp, 'merged'), { force: true });
   fs.rmSync(path.join(wt, '_approved'), { recursive: true, force: true });
