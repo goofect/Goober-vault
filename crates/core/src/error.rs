@@ -85,6 +85,12 @@ pub enum Error {
     /// reserved left-out marker (D127). `needed` is the character count that would fit.
     #[error("context_limit_too_small: need {needed} characters")]
     ContextLimitTooSmall { needed: usize },
+    /// A collaboration request on a shared note could not be carried out (W7).
+    #[error("{0}")]
+    Collab(String),
+    /// The `.md` file is not the version a compare was resolved against (7.6, W7).
+    #[error("{0}")]
+    CollabStaleDisk(String),
 }
 
 impl Error {
@@ -128,6 +134,8 @@ impl Error {
             Error::LiveStale(_) => "live_stale",
             Error::Live(_) => "live",
             Error::ContextLimitTooSmall { .. } => "context_limit_too_small",
+            Error::Collab(_) => "collab",
+            Error::CollabStaleDisk(_) => "stale_disk",
         }
     }
 }

@@ -635,6 +635,12 @@ pub enum VaultEvent {
     IndexFailed {
         message: String,
     },
+    /// Another device added to a shared note's update log or changed its materialization
+    /// lease, or `collab.json` changed (`config`). Open shared sessions sync (W7).
+    CollabChanged {
+        entities: Vec<String>,
+        config: bool,
+    },
 }
 
 /// A missing note identity with content-matched relink candidates. No candidate is
@@ -850,6 +856,10 @@ struct LiveSession {
     note_key: String,
     doc: crate::live::LiveDoc,
     base_source: String,
+    /// Created only after an explicit W7 bind; ordinary editor sessions stay local.
+    collab: Option<crate::collab::YrsSessionBinding>,
+    /// The note's logs and lease, once `collab_open` shared it.
+    collab_link: Option<crate::collab::CollabLink>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1183,7 +1193,7 @@ fn is_hidden_below(root: &Path, path: &Path) -> bool {
             && parts.get(1).is_some_and(|part| {
                 matches!(
                     part.as_str(),
-                    "predicates.json" | "tasks.json" | "vault.json" | "keymap.json"
+                    "predicates.json" | "tasks.json" | "vault.json" | "keymap.json" | "collab.json"
                 )
             }))
     {
@@ -1191,6 +1201,31 @@ fn is_hidden_below(root: &Path, path: &Path) -> bool {
         return parts[2..].iter().any(|part| part.starts_with('.'));
     }
     parts.iter().any(|part| part.starts_with('.'))
+}
+
+/// The shared notes whose logs or markers these paths touch, and whether `collab.json`
+/// is among them (W7). `None` when no path is collaboration data.
+fn collab_paths(paths: &[String]) -> Option<(Vec<String>, bool)> {
+    let mut entities = BTreeSet::new();
+    let mut config = false;
+    for path in paths {
+        if path == crate::collab::COLLAB_CONFIG_PATH {
+            config = true;
+            continue;
+        }
+        let name = path
+            .strip_prefix(".notes-app/yrs/")
+            .and_then(|rest| rest.split('/').next())
+            .or_else(|| {
+                path.strip_prefix(".notes-app/materializations/")
+                    .and_then(|rest| rest.strip_suffix(".json"))
+                    .filter(|rest| !rest.contains('/'))
+            });
+        if let Some(entity) = name.and_then(crate::collab::decode_component) {
+            entities.insert(entity);
+        }
+    }
+    (config || !entities.is_empty()).then(|| (entities.into_iter().collect(), config))
 }
 
 fn is_rule_vocabulary_path(path: &str) -> bool {
@@ -2207,6 +2242,7 @@ fn publish_move_report(shared: &Shared, report: BlockMoveReport) {
 }
 
 mod catalog;
+mod collab;
 mod edits;
 mod files;
 mod live;
@@ -2686,6 +2722,10 @@ impl VaultSession {
                         if visible.iter().any(|path| is_theme_path(path)) {
                             settings_events.push(VaultEvent::ThemesChanged);
                         }
+                        let collab = collab_paths(&visible);
+                        if let Some((entities, config)) = collab {
+                            settings_events.push(VaultEvent::CollabChanged { entities, config });
+                        }
                         if !settings_events.is_empty() {
                             shared.sink.publish(settings_events);
                         }
@@ -2745,6 +2785,7 @@ impl VaultSession {
             "themes",
             "materializations",
             "yrs",
+            "collab.json",
         ] {
             let path = self.shared.root.join(".notes-app").join(name);
             match std::fs::symlink_metadata(&path) {
