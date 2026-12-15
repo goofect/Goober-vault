@@ -106,9 +106,9 @@
   <phase id="P6">
     <title>Workspace hygiene and docs drift</title>
     <goal>The workspace follows its own conventions, and the Markdown docs describe the code as it is.</goal>
-    <step id="P6-S1" status="planned" risk="low" by="by hand">
+    <step id="P6-S1" status="in-progress" risk="low" by="by hand">
       <title>Workspace dependencies and lints</title>
-      <does>Moves <code>rusqlite</code> and <code>tempfile</code> into <code>[workspace.dependencies]</code>; adds <code>[workspace.lints]</code> with today's CI levels and <code>[lints] workspace = true</code> in each crate.</does>
+      <does>Moves <code>rusqlite</code>, <code>tempfile</code> and <code>wat</code> into <code>[workspace.dependencies]</code> (reported done on the mapping branch, with <path>Cargo.lock</path> unchanged); still to do: <code>[workspace.lints]</code> with today's CI levels and <code>[lints] workspace = true</code> in each crate.</does>
       <verify><code>cargo clippy --workspace -- -D warnings</code> gives the same result; <path>Cargo.lock</path> unchanged.</verify>
     </step>
     <step id="P6-S2" status="planned" risk="low" by="by hand">

@@ -21,6 +21,48 @@
       <says>Microservices, load balancers, API gateways, CDNs, sharding, the CAP theorem and horizontal scaling are for systems that serve many users over a network.</says>
       <here>This app runs as one process for one person on one machine. Splitting it into services would add network boundaries and failure modes with no user to serve. Real-time collaboration (roadmap W7) adds peers, but the roadmap already fixes its design (Yrs, a single-writer lease), so it needs no new tier. See <ref to="target-architecture.xml#R1"/>.</here>
     </finding>
+    <finding id="F-GFG-FAULT" applies="yes" basis="reported">
+      <topic>Fault tolerance</topic>
+      <source href="https://www.geeksforgeeks.org/system-design/fault-tolerance-in-system-design/" read="2026-12-15">Fault Tolerance in System Design (GeeksforGeeks)</source>
+      <says>Retries with timeouts, circuit breakers, fault isolation, graceful degradation and failure simulation.</says>
+      <here>The app already has each: capped backoff on index writes, a hydration timeout, query cancellation, the read-only fallback (D66) and the data-safety tests. Keep them when code moves.</here>
+    </finding>
+    <finding id="F-GFG-RELIABILITY" applies="partly" basis="reported">
+      <topic>Reliability</topic>
+      <source href="https://www.geeksforgeeks.org/system-design/reliability-in-system-design/" read="2026-12-15">Reliability in System Design (GeeksforGeeks)</source>
+      <says>Monitor the system and track mean time between failures, mean time to repair and error rate.</says>
+      <here>A gap: the <code>metrics</code> command reports only startup time and memory. <guess>Counting index failures, save conflicts and catalog gaps per session would cover error rate without any network reporting.</guess></here>
+    </finding>
+    <finding id="F-GFG-MAINTAIN" applies="yes" basis="reported">
+      <topic>Maintainability</topic>
+      <source href="https://www.geeksforgeeks.org/system-design/maintainability-in-system-design/" read="2026-12-15">Maintainability in System Design (GeeksforGeeks)</source>
+      <says>SOLID, low coupling, documentation, CI and regular refactoring.</says>
+      <here>The layers, the conventions and the lane checks are this advice applied.</here>
+    </finding>
+    <finding id="F-GFG-EVENT-ERRORS" applies="partly" basis="reported">
+      <topic>Error handling in event-driven systems</topic>
+      <source href="https://www.geeksforgeeks.org/system-design/error-handling-in-event-driven-architecture/" read="2026-12-15">Error Handling in Event-Driven Architecture (GeeksforGeeks)</source>
+      <says>Dead-letter queues, backoff with jitter, idempotency through IDs, and monitoring of failure rates and queue depth.</says>
+      <here>The catalog has the equivalents: <path>.notes-app/catalog/conflicts/</path> as a dead-letter store and (device ID, sequence) pairs as idempotency keys. Jitter is not needed with one writer thread.</here>
+    </finding>
+    <finding id="F-GFG-EVENT-SOURCING" applies="yes" basis="reported">
+      <topic>Event sourcing</topic>
+      <source href="https://www.geeksforgeeks.org/system-design/event-sourcing-pattern/" read="2026-12-15">Event Sourcing Pattern (GeeksforGeeks)</source>
+      <says>Snapshots, replay without side effects, and versioned events.</says>
+      <here>The catalog has checkpoints, pruning and a format version; an unknown version stops replay instead of skipping events. The catalog split (P5-S2) must keep all three.</here>
+    </finding>
+    <finding id="F-GFG-CACHE" applies="no" basis="reported">
+      <topic>Cache eviction</topic>
+      <source href="https://www.geeksforgeeks.org/system-design/cache-eviction-policies-system-design/" read="2026-12-15">Cache Eviction Policies (GeeksforGeeks)</source>
+      <says>LRU, LFU, FIFO and random eviction.</says>
+      <here>Not needed: the index is a rebuildable derived store, not a bounded cache, and the host image registry is keyed by path and cleared on each vault open.</here>
+    </finding>
+    <finding id="F-GFG-BACKUP" applies="yes" basis="reported">
+      <topic>Backup and disaster recovery</topic>
+      <source href="https://www.geeksforgeeks.org/cloud-computing/what-is-data-backup-and-disaster-recovery/" read="2026-12-15">What is Data Backup and Disaster Recovery (GeeksforGeeks)</source>
+      <says>The 3-2-1 rule, integrity checks and restore drills.</says>
+      <here>The app has a BLAKE3-verified workspace backup and detects a device restored from backup (roadmap 4.2).</here>
+    </finding>
   </section>
 
   <section id="rust">
