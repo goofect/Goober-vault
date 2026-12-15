@@ -24,8 +24,9 @@ pub fn parse_ref(href: &str) -> Option<RefTarget> {
     let rest = rest.trim_start_matches('/');
     let rest = rest.split('#').next()?;
     let (work, article) = rest.split_once('/')?;
-    let work_id = decode_component(work)?;
-    let article_id = decode_component(article)?;
+    // Editors may hand over a link that was already decoded, so a stray `%` is kept.
+    let work_id = decode_component(work).unwrap_or_else(|| work.to_string());
+    let article_id = decode_component(article).unwrap_or_else(|| article.to_string());
     (!work_id.is_empty() && !article_id.is_empty()).then_some(RefTarget {
         work_id,
         article_id,
@@ -168,10 +169,20 @@ mod tests {
             "ref:work",
             "ref:/x",
             "refx:a/b",
-            "ref:a/%zz",
         ] {
             assert_eq!(parse_ref(href), None, "{href}");
         }
+    }
+
+    #[test]
+    fn already_decoded_links_still_resolve() {
+        assert_eq!(
+            parse_ref("ref:a/100% of alpha"),
+            Some(RefTarget {
+                work_id: "a".into(),
+                article_id: "100% of alpha".into()
+            })
+        );
     }
 
     #[test]

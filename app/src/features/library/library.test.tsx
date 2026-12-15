@@ -1,0 +1,222 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { render } from "solid-js/web";
+import { EditorState } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+
+const libraryMock = vi.hoisted(() => ({
+  libraryList: vi.fn(),
+  libraryInspect: vi.fn(),
+  libraryAddWork: vi.fn(),
+  librarySuggest: vi.fn(),
+  libraryCitation: vi.fn(),
+  libraryExcerpt: vi.fn(),
+  libraryMark: vi.fn(),
+  libraryArticle: vi.fn(),
+  librarySearch: vi.fn(),
+  onLibraryEvent: vi.fn(),
+}));
+const hostMock = vi.hoisted(() => ({ linkResolve: vi.fn(), pickFolder: vi.fn(), pickFile: vi.fn(), askYesNo: vi.fn() }));
+
+vi.mock("../../host", () => ({
+  host: hostMock,
+  errorText: (error: unknown) =>
+    error && typeof error === "object" && "message" in error ? String((error as { message: unknown }).message) : String(error),
+}));
+vi.mock("../../host/api/library", () => ({ libraryApi: libraryMock, LIBRARY_EVENT: "library://event" }));
+
+import { followLink, setState } from "../../state/vault";
+import { closeLibrary, libraryOpen, libraryTab, openReference, toggleLibrary } from "./state";
+import { parseRef, refHref } from "./refs";
+import { insertIntoEditor } from "./editorBridge";
+import { ReferencePanel } from "./ReferencePanel";
+import { ReaderPanel } from "./ReaderPanel";
+import { LibraryManager } from "./LibraryManager";
+
+const hit = (articleId: string, workId = "reference-one") => ({
+  work_id: workId,
+  work_name: "Reference One",
+  article_id: articleId,
+  title: articleId,
+  snippet: [{ text: "about ", hit: false }, { text: "Alpha", hit: true }],
+  score: 1,
+  reasons: ["title_match" as const],
+});
+
+// jsdom has no layout; CodeMirror measures text ranges after a scroll.
+Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+
+let cleanup: (() => void) | undefined;
+let views: EditorView[] = [];
+
+function mountEditor(path: string, doc: string): EditorView {
+  const pane = document.createElement("section");
+  pane.dataset.notePath = path;
+  document.body.append(pane);
+  const view = new EditorView({ state: EditorState.create({ doc }), parent: pane });
+  views.push(view);
+  return view;
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  closeLibrary();
+  libraryMock.onLibraryEvent.mockResolvedValue(() => {});
+  setState({ current: null, notice: null, error: null, vaultKey: "vault-1" });
+});
+
+afterEach(() => {
+  cleanup?.();
+  cleanup = undefined;
+  for (const view of views) view.destroy();
+  views = [];
+  document.body.innerHTML = "";
+});
+
+describe("ref links", () => {
+  it("encode like the Rust library and read back, also when already decoded", () => {
+    const href = refHref("reference-one", "topics/alpha one");
+    expect(href).toBe("ref:reference-one/topics/alpha%20one");
+    expect(parseRef(href)).toEqual({ workId: "reference-one", articleId: "topics/alpha one" });
+    expect(parseRef("ref:a/100% of alpha#lead")).toEqual({ workId: "a", articleId: "100% of alpha" });
+    for (const other of ["https://example.org", "ref:", "ref:work", "refx:a/b"]) expect(parseRef(other)).toBeNull();
+  });
+
+  it("open in the reader instead of being resolved as note links", async () => {
+    await followLink("ref:reference-one/alpha");
+    expect(hostMock.linkResolve).not.toHaveBeenCalled();
+    expect(libraryOpen()).toBe(true);
+    expect(libraryTab()).toBe("reader");
+  });
+
+  it("toggle the drawer only when the same tab is asked for twice", () => {
+    toggleLibrary("reference");
+    expect(libraryOpen()).toBe(true);
+    toggleLibrary("search");
+    expect(libraryTab()).toBe("search");
+    toggleLibrary("search");
+    expect(libraryOpen()).toBe(false);
+  });
+});
+
+describe("inserting into the note", () => {
+  it("puts citations at the cursor and excerpts on lines of their own", () => {
+    const view = mountEditor("item.md", "See  here.");
+    view.dispatch({ selection: { anchor: 4 } });
+    insertIntoEditor(view, "[Alpha, Reference One](ref:reference-one/alpha)");
+    expect(view.state.doc.toString()).toBe("See [Alpha, Reference One](ref:reference-one/alpha) here.");
+
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
+    insertIntoEditor(view, "> Alpha.\n> — credit", true);
+    expect(view.state.doc.toString()).toMatch(/here\.\n\n> Alpha\.\n> — credit\n$/);
+  });
+});
+
+describe("Reference panel", () => {
+  it("asks about the note being edited and keeps only the newest answer", async () => {
+    const view = mountEditor("notes/item.md", "Alpha is a topic.\n\nMore text.");
+    setState({ current: "notes/item.md" });
+    libraryMock.librarySuggest.mockImplementation(async (request: { revision: number }) => ({
+      revision: request.revision,
+      groups: [{ title: "Alpha", score: 1, reasons: ["title_match"], pinned: false, variants: [hit("alpha")] }],
+    }));
+    libraryMock.libraryCitation.mockResolvedValue("[Alpha, Reference One](ref:reference-one/alpha)");
+
+    const root = document.createElement("div");
+    document.body.append(root);
+    cleanup = render(() => <ReferencePanel />, root);
+
+    await vi.waitFor(() => expect(root.querySelector(".library-group-title")?.textContent).toBe("Alpha"));
+    const request = libraryMock.librarySuggest.mock.calls[0][0];
+    expect(request).toMatchObject({ path: "notes/item.md", mode: "follow_cursor", cursor_line: 1 });
+    expect(request.text).toContain("Alpha is a topic.");
+    expect(root.querySelector(".library-reason")?.textContent).toBe("Title in note");
+    expect(root.querySelector("mark")?.textContent).toBe("Alpha");
+
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
+    [...root.querySelectorAll("button")].find((button) => button.textContent === "Cite")!.click();
+    await vi.waitFor(() => expect(view.state.doc.toString()).toContain("(ref:reference-one/alpha)"));
+  });
+
+  it("drops an answer that a newer question overtook", async () => {
+    mountEditor("item.md", "Alpha");
+    setState({ current: "item.md" });
+    libraryMock.librarySuggest.mockResolvedValue({
+      revision: -1,
+      groups: [{ title: "Stale", score: 1, reasons: [], pinned: false, variants: [hit("stale")] }],
+    });
+    const root = document.createElement("div");
+    document.body.append(root);
+    cleanup = render(() => <ReferencePanel />, root);
+    await vi.waitFor(() => expect(libraryMock.librarySuggest).toHaveBeenCalled());
+    await Promise.resolve();
+    expect(root.querySelector(".library-group-title")).toBeNull();
+  });
+});
+
+describe("reader", () => {
+  it("shows the sanitized article in a frame that cannot run scripts or reach the network", async () => {
+    libraryMock.libraryArticle.mockResolvedValue({
+      work_id: "reference-one",
+      work_name: "Reference One",
+      article_id: "topics/alpha one",
+      title: "Alpha one",
+      aliases: [],
+      lead: "Alpha.",
+      html: "<p>Alpha <a href=\"ref:reference-one/beta\">Beta</a></p>",
+      categories: ["Group"],
+      license: null,
+      attribution: null,
+      source_url: null,
+      href: "ref:reference-one/topics/alpha%20one",
+    });
+    const root = document.createElement("div");
+    document.body.append(root);
+    cleanup = render(() => <ReaderPanel />, root);
+    openReference("ref:reference-one/topics/alpha%20one");
+
+    await vi.waitFor(() => expect(root.querySelector("iframe")).not.toBeNull());
+    expect(libraryMock.libraryArticle).toHaveBeenCalledWith("reference-one", "topics/alpha one");
+    const frame = root.querySelector("iframe")!;
+    expect(frame.getAttribute("sandbox")).toBe("allow-same-origin");
+    const srcdoc = frame.getAttribute("srcdoc") ?? "";
+    expect(srcdoc).toContain("default-src &#39;none&#39;".replace(/&#39;/g, "'"));
+    expect(srcdoc).toContain("<a href=\"ref:reference-one/beta\">Beta</a>");
+    expect(root.textContent).toContain("License: not declared by the work");
+  });
+});
+
+describe("library manager", () => {
+  it("shows what a source would take before adding it", async () => {
+    libraryMock.libraryList.mockResolvedValue([]);
+    hostMock.pickFolder.mockResolvedValue("/elsewhere/reference");
+    libraryMock.libraryInspect.mockResolvedValue({
+      name: "reference",
+      format: "folder",
+      source_path: "/elsewhere/reference",
+      entries: 3,
+      source_bytes: 2048,
+      estimated_index_bytes: 4096,
+      estimated_light_bytes: 1024,
+      disk_budget_bytes: null,
+      over_budget: false,
+      license: "CC BY-SA 4.0",
+      attribution: null,
+      already_added: null,
+    });
+    libraryMock.libraryAddWork.mockResolvedValue({});
+
+    const root = document.createElement("div");
+    document.body.append(root);
+    cleanup = render(() => <LibraryManager />, root);
+    await vi.waitFor(() => expect(root.textContent).toContain("No works yet"));
+
+    [...root.querySelectorAll("button")].find((button) => button.textContent === "Add folder…")!.click();
+    await vi.waitFor(() => expect(root.textContent).toContain("3 entries, 2.0 KB"));
+    expect(root.textContent).toContain("License: CC BY-SA 4.0");
+
+    [...root.querySelectorAll("button")].find((button) => button.textContent === "Add light")!.click();
+    await vi.waitFor(() => expect(libraryMock.libraryAddWork).toHaveBeenCalledWith("/elsewhere/reference", true));
+  });
+});
