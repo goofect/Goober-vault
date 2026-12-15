@@ -6,7 +6,6 @@
 @import "./tokens.css" layer(tokens);
 @import "./tokens-dark.css" layer(tokens);
 @import "./components.css" layer(shell);
-@import "./materials.css" layer(shell);
 @import "./editor.css" layer(editor);
 
 @theme inline {
