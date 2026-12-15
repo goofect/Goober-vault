@@ -2241,6 +2241,7 @@ fn publish_move_report(shared: &Shared, report: BlockMoveReport) {
     }
 }
 
+mod canvas;
 mod catalog;
 mod collab;
 mod edits;

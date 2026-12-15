@@ -3,7 +3,9 @@
 //
 // `host` is one object, assembled from one API per feature in `./api/` (matching the
 // Rust command modules in `app/src-tauri/src/commands/`). Screens keep calling
-// `host.<method>`; the split only decides which file a method lives in.
+// `host.<method>`; the split only decides which file a method lives in. One exception:
+// `./api/canvas` is not spread into `host`, so canvas-only calls stay out of the entry
+// bundle; the canvas feature imports `canvasApi` directly.
 
 import { shellApi } from "./api/shell";
 import { vaultApi } from "./api/vault";

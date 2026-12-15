@@ -142,6 +142,7 @@ export const commands: Command[] = [
     },
   },
   { id: "import-vault", title: "Import a vault into a new folder", run: () => void importVault() },
+  { id: "canvas.import", title: "Import an Obsidian canvas", run: () => void import("./features/canvas/transfer").then((m) => m.importObsidianCanvas()) },
   { id: "export-obsidian", title: "Export notes for Obsidian", run: () => void exportObsidian() },
   { id: "backup-workspace", title: "Back up this vault's app data", run: () => void backupWorkspace() },
   {

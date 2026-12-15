@@ -66,7 +66,8 @@ export function loadActiveTheme(reset = false): Promise<void> {
   return host
     .themeActive()
     .then((theme) => {
-      applyThemeForGeneration(theme, requestGeneration, themeLoadGeneration);
+      // The theme's tokens decide the chrome tint, so the material is shown after them.
+      if (applyThemeForGeneration(theme, requestGeneration, themeLoadGeneration)) return import("./material").then((m) => m.refreshWindowMaterial());
     })
     .catch((error: unknown) => {
       if (applyThemeForGeneration(null, requestGeneration, themeLoadGeneration)) {

@@ -28,6 +28,8 @@ setVaultLifecycle({
 });
 
 installKeys();
+// Window materials load apart from the startup bundle; most windows never show one.
+void import("./features/theme/material").then((m) => m.watchWindowMaterial());
 const root = document.getElementById("root")!;
 void loadSplitCheck().then(() => render(() => <App />, root));
 

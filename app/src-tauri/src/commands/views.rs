@@ -51,6 +51,71 @@ pub(crate) async fn workspace_state_write(
     spawn_blocking(move || store.write(value)).await?
 }
 
+/// Moves canvas cards (W6). The renderer sends card IDs and coordinates only, never a view
+/// spec, and a view changed on disk since it was read conflicts.
+#[tauri::command]
+pub(crate) async fn canvas_cards_move(
+    request: notes_core::views::CanvasMoveRequest,
+    state: State<'_, AppState>,
+) -> HostResult<notes_core::views::SavedViewDocument> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.save_canvas_moves(request)).await??)
+}
+
+/// Adds and removes canvas cards (W6). Removing a card never touches its note.
+#[tauri::command]
+pub(crate) async fn canvas_cards_edit(
+    request: notes_core::views::CanvasEditRequest,
+    state: State<'_, AppState>,
+) -> HostResult<notes_core::views::SavedViewDocument> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.save_canvas_edits(request)).await??)
+}
+
+/// The largest `.canvas` file `canvas_import` reads.
+const CANVAS_IMPORT_LIMIT: u64 = 16 * 1024 * 1024;
+
+/// Imports an Obsidian `.canvas` file the person picked as a new canvas view (W6, 4.6).
+/// The file is read only, never changed; its content is untrusted and is parsed by the core.
+#[tauri::command]
+pub(crate) async fn canvas_import(
+    path: String,
+    state: State<'_, AppState>,
+) -> HostResult<notes_core::views::SavedViewDocument> {
+    let session = state.session()?;
+    spawn_blocking(move || {
+        let source = std::path::PathBuf::from(&path);
+        let io = |error: std::io::Error| HostError {
+            code: "io",
+            message: format!("{path}: {error}"),
+        };
+        let metadata = std::fs::metadata(&source).map_err(io)?;
+        if !metadata.is_file() || metadata.len() > CANVAS_IMPORT_LIMIT {
+            return Err(HostError {
+                code: "invalid_input",
+                message: format!("{path} is not a canvas file of at most 16 MiB"),
+            });
+        }
+        let text = std::fs::read_to_string(&source).map_err(io)?;
+        let name = source
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        Ok(session.import_canvas(&name, &text)?)
+    })
+    .await?
+}
+
+/// Exports a canvas view to a new `.canvas` file at the vault root and returns its path.
+#[tauri::command]
+pub(crate) async fn canvas_export(
+    view_id: String,
+    state: State<'_, AppState>,
+) -> HostResult<String> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.export_canvas(&view_id)).await??)
+}
+
 #[tauri::command]
 pub(crate) async fn saved_views_list(
     state: State<'_, AppState>,

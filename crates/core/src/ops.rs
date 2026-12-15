@@ -217,6 +217,23 @@ pub fn create_note(root: &Path, path: &str, text: &str) -> Result<String> {
     Ok(path)
 }
 
+/// Creates a file at the vault root under `name`, or under a free variant of it (" 2", " 3"…
+/// before the extension). Never replaces a file. Returns the path created.
+pub fn create_free_file(root: &Path, name: &str, bytes: &[u8]) -> Result<String> {
+    check_new_path(name)?;
+    loop {
+        let path = free_name(root, name, |_| false);
+        check_no_linked_folder(root, &path)?;
+        let abs = root.join(&path);
+        match write_new(&abs, bytes) {
+            Ok(()) => return Ok(path),
+            // Another writer took the name between the check and the write: try the next.
+            Err(source) if source.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(source) => return Err(Error::Io { path: abs, source }),
+        }
+    }
+}
+
 /// Creates a folder (and any missing folders above it).
 pub fn create_folder(root: &Path, path: &str) -> Result<()> {
     check_new_path(path)?;
