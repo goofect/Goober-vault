@@ -7707,6 +7707,139 @@ fn storage_detection_platform_probe() {
     }
 }
 
+/// `context.compile` (D127) from an open session prints the bytes `notes context` prints,
+/// which compiles from a separate read-only index of the same vault.
+#[test]
+fn compile_context_matches_the_cli_core_call_and_reports_a_too_small_limit_by_code() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".notes-app/contexts")).unwrap();
+    fs::write(
+        dir.path().join(".notes-app/predicates.json"),
+        r#"{"related":{"max_depth":2}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("Alpha.md"),
+        "---\nstatus: active\nrelated: [\"[[Beta]]\"]\n---\n# Alpha heading\n\n- [ ] Alpha task\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("Beta.md"),
+        "---\nstatus: inactive\n---\n# Beta heading\n",
+    )
+    .unwrap();
+    let spec = |max_chars: usize| {
+        format!(
+            r#"{{"id":"near","name":"Near","hops":[{{"predicate":"related","dir":"outgoing","depth":1}}],
+               "include":{{"fields":["status"],"blocks":["heading","task"]}},
+               "max_chars":{max_chars},"format":"markdown"}}"#
+        )
+    };
+    fs::write(
+        dir.path().join(".notes-app/contexts/near.json"),
+        spec(10_000),
+    )
+    .unwrap();
+
+    let (_idx, session, _events) = open(&dir);
+    session.wait_for_index_barrier().unwrap();
+    let request = crate::context::ContextRequest {
+        context_id: "near".into(),
+        note_path: "Alpha.md".into(),
+    };
+    let from_session = session.compile_context(&request).unwrap();
+
+    let cli_index = tempfile::tempdir().unwrap();
+    let cli_index_path = cli_index.path().join("index.sqlite");
+    let vault = Vault::open(dir.path()).unwrap();
+    let (mut index, _) = crate::index::Index::open(&cli_index_path).unwrap();
+    index.sync(&vault).unwrap();
+    drop(index);
+    let reader = crate::index::IndexReader::open(&cli_index_path).unwrap();
+    let from_cli_call = crate::context::compile(&vault, &reader, &request).unwrap();
+    assert_eq!(from_session, from_cli_call);
+    assert!(from_session.text.contains("Alpha heading"));
+    assert!(from_session.text.contains("Beta heading"));
+
+    fs::write(dir.path().join(".notes-app/contexts/near.json"), spec(3)).unwrap();
+    let error = session.compile_context(&request).unwrap_err();
+    assert_eq!(error.code(), "context_limit_too_small");
+    assert!(
+        error
+            .to_string()
+            .starts_with("context_limit_too_small: need ")
+    );
+}
+
+/// 5.8 from the app: list, a dry run that writes nothing, a stale reviewed plan refused,
+/// then the reviewed plan applied once and listed as applied.
+#[test]
+fn migrations_from_the_app_apply_only_the_reviewed_plan() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".notes-app/migrations")).unwrap();
+    fs::write(
+        dir.path().join("Alpha.md"),
+        "---\nowner: Alpha\n---\nA neutral entry.\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join(".notes-app/predicates.json"),
+        "{\n  \"owner\": { \"cardinality\": \"one\" }\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join(".notes-app/migrations/rename-owner.json"),
+        r#"{"id":"rename-owner","description":"Rename owner","steps":[{"rename_predicate":{"from":"owner","to":"group"}}]}"#,
+    )
+    .unwrap();
+    fs::write(dir.path().join(".notes-app/migrations/broken.json"), "{").unwrap();
+    fs::write(
+        dir.path().join(".notes-app/migrations/not an id.json"),
+        "{}",
+    )
+    .unwrap();
+
+    let (_idx, session, _events) = open(&dir);
+    let listed = session.migrations().unwrap();
+    let ids = listed.iter().map(|m| m.id.as_str()).collect::<Vec<_>>();
+    assert_eq!(ids, ["broken", "rename-owner"]);
+    assert!(listed[0].problem.is_some());
+    assert_eq!(listed[1].description.as_deref(), Some("Rename owner"));
+    assert!(!listed[1].applied);
+
+    let before = fs::read(dir.path().join("Alpha.md")).unwrap();
+    let plan = session.plan_migration("rename-owner").unwrap();
+    assert_eq!(plan.status, "planned");
+    assert!(plan.files.iter().any(|file| file.path == "Alpha.md"));
+    assert_eq!(fs::read(dir.path().join("Alpha.md")).unwrap(), before);
+
+    // The person reviewed this plan, then the note changed: the old plan is refused.
+    fs::write(
+        dir.path().join("Alpha.md"),
+        "---\nowner: Alpha\n---\nA neutral entry, edited.\n",
+    )
+    .unwrap();
+    let stale = session.apply_migration(&plan).unwrap_err();
+    assert_eq!(stale.code(), "stale_plan");
+    assert_eq!(
+        fs::read_to_string(dir.path().join("Alpha.md")).unwrap(),
+        "---\nowner: Alpha\n---\nA neutral entry, edited.\n"
+    );
+
+    let reviewed = session.plan_migration("rename-owner").unwrap();
+    let applied = session.apply_migration(&reviewed).unwrap();
+    assert_eq!(applied.status, "applied", "{:?}", applied.skipped);
+    assert!(
+        fs::read_to_string(dir.path().join("Alpha.md"))
+            .unwrap()
+            .contains("group: Alpha")
+    );
+    let listed = session.migrations().unwrap();
+    assert!(listed.iter().any(|m| m.id == "rename-owner" && m.applied));
+    let again = session.plan_migration("rename-owner").unwrap();
+    assert_eq!(again.status, "already_applied");
+}
+
 #[test]
 fn collaboration_paths_name_the_shared_note_or_the_opt_in() {
     let entity = crate::collab::encode_component("dev-1:7");

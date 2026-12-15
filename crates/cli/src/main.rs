@@ -10,11 +10,15 @@ use notes_core::context::{self, ContextRequest};
 use notes_core::index::{Index, IndexReader};
 use notes_core::metadata::{DiagnosticSeverity, PropertyPatch, PropertyTarget, WorkspaceProblem};
 use notes_core::migrate;
-use notes_core::query::{QueryPage, QueryRequest};
+use notes_core::query::{QueryPage, QueryRequest, QueryScope};
 use notes_core::session::PropertyPatchOutcome;
 use notes_core::storage::{FilesystemKind, SyncSettings};
 use notes_core::transfer::{
     BackupOptions, DraftSource, backup_workspace_with_drafts, export_obsidian, import_vault,
+};
+use notes_core::views::{
+    SavedViewKind, SavedViewRequest, SavedViewResult, SavedViewSelector, SavedViewSource,
+    SavedViewSpec,
 };
 use notes_core::{
     EntryKind, Revision, SaveOutcome, Vault, VaultSession, census::census, search::search,
@@ -51,15 +55,40 @@ enum Command {
         #[arg(long, default_value_t = 50)]
         limit: usize,
     },
-    /// Run a typed metadata query from a JSON QueryRequest against an existing index.
+    /// Run a saved view, a typed view expression, or a JSON QueryRequest against an existing index.
+    #[command(group(
+        clap::ArgGroup::new("query_source")
+            .required(true)
+            .args(["view_id", "expr", "request_file"])
+    ))]
     Query {
         vault: PathBuf,
-        /// Existing per-user index file.
+        /// Saved view ID from `.notes-app/views/`.
+        view_id: Option<String>,
+        /// Existing per-user index file. This command never creates or updates an index.
         #[arg(long)]
         index: PathBuf,
+        /// A typed view expression, the same language as a saved view's `where`.
+        #[arg(long)]
+        expr: Option<String>,
+        /// Rows an expression matches: notes (the default) or blocks.
+        #[arg(long, value_enum, conflicts_with_all = ["view_id", "request_file"])]
+        scope: Option<ScopeArg>,
         /// Path to a JSON QueryRequest file.
         #[arg(long = "request-file")]
-        request_file: PathBuf,
+        request_file: Option<PathBuf>,
+        /// Focused note, by vault-relative path, for a view whose source is `focus`.
+        #[arg(long, conflicts_with = "request_file")]
+        focus: Option<String>,
+        /// Continue after this cursor from a previous page.
+        #[arg(long, conflicts_with = "request_file")]
+        cursor: Option<String>,
+        /// Rows per page, 1 to 1,000.
+        #[arg(long, default_value_t = 100, conflicts_with = "request_file")]
+        page_size: u32,
+        /// Local date for `today()`, as YYYY-MM-DD. Defaults to this machine's date.
+        #[arg(long, conflicts_with = "request_file")]
+        today: Option<String>,
     },
     /// Patch a Markdown property or task using the core's revision-checked path.
     Patch {
@@ -149,6 +178,21 @@ enum Command {
         #[arg(long, required = true)]
         settings_dir: PathBuf,
     },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum ScopeArg {
+    Notes,
+    Blocks,
+}
+
+impl From<ScopeArg> for QueryScope {
+    fn from(scope: ScopeArg) -> Self {
+        match scope {
+            ScopeArg::Notes => QueryScope::Notes,
+            ScopeArg::Blocks => QueryScope::Blocks,
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -318,6 +362,94 @@ fn print_query_page(page: &QueryPage, json: bool) -> Result<(), String> {
     }
     if let Some(cursor) = &page.next_cursor {
         println!("next_cursor\t{cursor}");
+    }
+    Ok(())
+}
+
+/// The ID the core sees for an `--expr` query. It never names a file on disk: the view is
+/// handed to the core in memory, so a saved view with this ID is not read.
+const EXPRESSION_VIEW_ID: &str = "expr";
+
+/// Builds the same typed request the desktop app sends to run a saved view. An expression
+/// becomes an in-memory list view whose source is that `where`; the core compiles it.
+fn view_request(
+    view_id: Option<String>,
+    expression: Option<String>,
+    scope: QueryScope,
+    focused_note: Option<String>,
+    cursor: Option<String>,
+    page_size: u32,
+    today: Option<String>,
+) -> Result<SavedViewRequest, String> {
+    let today = match today {
+        Some(today) => {
+            chrono::NaiveDate::parse_from_str(&today, "%Y-%m-%d")
+                .map_err(|_| "--today must be a date written YYYY-MM-DD".to_string())?;
+            today
+        }
+        None => chrono::Local::now().date_naive().to_string(),
+    };
+    let (id, view) = match (view_id, expression) {
+        (Some(id), None) => (id, None),
+        (None, Some(expression)) => (
+            EXPRESSION_VIEW_ID.to_string(),
+            Some(SavedViewSpec {
+                id: EXPRESSION_VIEW_ID.into(),
+                name: "Expression".into(),
+                kind: SavedViewKind::List,
+                source: SavedViewSource::Selector(SavedViewSelector {
+                    scope: Some(scope),
+                    schema: None,
+                    folder: None,
+                    tag: None,
+                    links_to: None,
+                    links_from: None,
+                    expression: Some(expression),
+                }),
+                fields: Vec::new(),
+                sort: Vec::new(),
+                group_by: None,
+                column_field: None,
+                tree: None,
+                edge_predicates: Vec::new(),
+                rules: Vec::new(),
+                on_drop: None,
+                on_connect: None,
+                canvas: Default::default(),
+            }),
+        ),
+        _ => return Err("give either a saved view ID or --expr".into()),
+    };
+    Ok(SavedViewRequest {
+        id,
+        focused_note,
+        cursor,
+        page_size,
+        today,
+        view,
+        overrides: None,
+    })
+}
+
+fn print_view_result(result: &SavedViewResult, json: bool) -> Result<(), String> {
+    if json {
+        return emit_json(serde_json::to_value(result).map_err(|e| e.to_string())?);
+    }
+    print_query_page(&result.page, false)?;
+    if let Some(total) = result.total {
+        println!("total\t{total}");
+    }
+    for group in &result.groups {
+        let value = serde_json::to_string(&group.value).map_err(|e| e.to_string())?;
+        println!("group\t{value}\t{}", group.entity_ids.len());
+    }
+    for edge in &result.edges {
+        println!(
+            "edge\t{}\t{}\t{}",
+            quote(&edge.predicate)?,
+            quote(&edge.source)?,
+            quote(&edge.target)?
+        );
     }
     Ok(())
 }
@@ -1317,17 +1449,40 @@ fn run(cli: Cli) -> Result<(), CliError> {
         }
         Command::Query {
             vault,
+            view_id,
             index,
+            expr,
+            scope,
             request_file,
+            focus,
+            cursor,
+            page_size,
+            today,
         } => {
             let v = open(&vault)?;
             let index = open_index(&v, &index)?;
-            let request_bytes = std::fs::read(&request_file)
-                .map_err(|_| "cannot read the query request file".to_string())?;
-            let request: QueryRequest = serde_json::from_slice(&request_bytes)
-                .map_err(|e| format!("invalid QueryRequest JSON: {e}"))?;
-            let page = index.query(&v, &request).map_err(|e| e.to_string())?;
-            print_query_page(&page, json)?;
+            if let Some(request_file) = request_file {
+                let request_bytes = std::fs::read(&request_file)
+                    .map_err(|_| "cannot read the query request file".to_string())?;
+                let request: QueryRequest = serde_json::from_slice(&request_bytes)
+                    .map_err(|e| format!("invalid QueryRequest JSON: {e}"))?;
+                let page = index.query(&v, &request).map_err(|e| e.to_string())?;
+                print_query_page(&page, json)?;
+            } else {
+                let request = view_request(
+                    view_id,
+                    expr,
+                    scope.unwrap_or(ScopeArg::Notes).into(),
+                    focus,
+                    cursor,
+                    page_size,
+                    today,
+                )?;
+                let result = index
+                    .run_saved_view(&v, &request)
+                    .map_err(|e| e.to_string())?;
+                print_view_result(&result, json)?;
+            }
         }
         Command::Patch {
             vault,
