@@ -46,6 +46,7 @@ impl VaultSession {
                 doc,
                 base_source,
                 collab: None,
+                collab_link: None,
             },
         );
         Ok(parse)
@@ -71,6 +72,10 @@ impl VaultSession {
                 .apply_local_batches(batches)
                 .map_err(|error| Error::Live(error.to_string()))?;
             session.doc = next_doc;
+            if let Some(link) = session.collab_link.as_mut() {
+                // A failed write keeps the updates queued; the next pass retries (D118).
+                Self::collab_flush_local(binding, link);
+            }
         } else {
             session.doc.apply(batches, revision)?;
         }
@@ -157,7 +162,17 @@ impl VaultSession {
 
     pub fn live_close(&self, key: &str) {
         let _save = self.shared.save_lock.lock().unwrap();
-        self.live.lock().unwrap().remove(key);
+        let closed = self.live.lock().unwrap().remove(key);
+        if let Some(mut link) = closed.and_then(|session| {
+            let mut binding = session.collab?;
+            let mut link = session.collab_link?;
+            Self::collab_flush_local(&mut binding, &mut link);
+            Some(link)
+        }) {
+            let device = link.writer.device_id().to_string();
+            link.backoff.reset();
+            self.collab_release(&link.entity, &device);
+        }
     }
 
     /// The body of the fenced `view` block a request names in its core-parsed live
