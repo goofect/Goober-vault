@@ -21,7 +21,7 @@ function tokenRule(style: HTMLStyleElement): CSSStyleRule {
 }
 
 /** Installs Rust-validated tokens in the tokens layer, then selects them with one root attribute. */
-export function applyTheme(theme: ThemeLoad | null, { typography = false } = {}): void {
+export function applyTheme(theme: ThemeLoad | null): void {
   setActiveThemeWarnings(
     theme?.diagnostics.filter((issue) => issue.severity === "warning") ?? [],
   );
@@ -40,11 +40,8 @@ export function applyTheme(theme: ThemeLoad | null, { typography = false } = {})
   }
   const rule = tokenRule(style);
   rule.style.cssText = "";
-  for (const [name, value] of Object.entries(theme.css_variables)) {
-    // Keep unmeasured typography out of editor panes until the rendered probe passes (D102).
-    if (!typography && (name === "--text-size" || name === "--font-text")) continue;
-    rule.style.setProperty(name, value);
-  }
+  // Typography tokens apply too: editor line boxes are fixed lengths (D23, D102).
+  for (const [name, value] of Object.entries(theme.css_variables)) rule.style.setProperty(name, value);
   root.setAttribute("data-active-theme", theme.theme_id);
 }
 

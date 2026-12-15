@@ -93,3 +93,22 @@ spike is built until the gate review is done. Fixtures use neutral names (`Alpha
   - Runs on Windows (WebView2) and Linux (WebKitGTK), with the same command.
   - A macOS rerun on mains power. Optional: Low Power Mode is the worse case and
     already passes.
+
+## Gate decision on D7 (2026-12-15)
+
+Mirrors inside a document keep viewport-bounded mounting, which is what the app
+already does (`EmbedWidget` in `app/src/features/editor/livePreview.ts` mounts a
+live editor within 300 px of the viewport and shows static output otherwise).
+Static-until-focus, the proposed alternative in roadmap 7.3, is not built:
+
+- The measured cost it would save is small. At 50 mirrors, live editors held p95
+  scroll work at 4 ms against 3 ms static, far inside the 16.7 ms frame.
+- Its precondition is not met. The roadmap requires the static render to match
+  Live Preview exactly, using the same tokens and decorations, so the handoff has
+  no visible jump. The spike's static blocks were plain text, and the app's static
+  output is the core's HTML render, which lays out differently from Live Preview.
+  A static renderer that matches CodeMirror's output does not exist, and the
+  handoff with real IME input is still unmeasured.
+
+The roadmap's own fallback applies: "If it fails, keep viewport-bounded mounting."
+Canvas cards are unaffected; they always mount on focus (D7, W6).

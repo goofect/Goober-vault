@@ -165,15 +165,31 @@ impl Catalog {
             entity: entity.to_string(),
             payload,
         };
-        let bytes = serde_json::to_vec(&event).map_err(|e| Error::Catalog(e.to_string()))?;
+        let layout = *self.event_layout.lock().unwrap();
+        let bytes = match layout {
+            EventLayout::PerEvent => {
+                serde_json::to_vec(&event).map_err(|e| Error::Catalog(e.to_string()))?
+            }
+            EventLayout::Segments => hashed_line(&event)?,
+        };
+        // The reader counts a segment line with its newline, so this matches a re-read.
         let event_size = bytes.len() as u64;
         if !self.read_only {
             let dir = ensure_vault_dir(
                 &self.vault_root,
                 &Path::new(CATALOG_DIR).join(&state.device_id),
             )?;
-            let path = dir.join(format!("{sequence:020}.json"));
-            write_new_atomic(&path, &bytes).map_err(|e| io_error(&path, e))?;
+            match layout {
+                EventLayout::PerEvent => {
+                    let path = dir.join(format!("{sequence:020}.json"));
+                    write_new_atomic(&path, &bytes).map_err(|e| io_error(&path, e))?;
+                }
+                EventLayout::Segments => {
+                    let mut active = self.active_segment.lock().unwrap();
+                    append_line(&dir, &mut active, sequence, &bytes)
+                        .map_err(|e| io_error(&dir, e))?;
+                }
+            }
         }
         state.last_sequence = sequence;
         if matches!(
