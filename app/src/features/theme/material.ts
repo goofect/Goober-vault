@@ -99,6 +99,7 @@ function osPrefersDark(): boolean {
 }
 
 let shown: AppliedWindowMaterial = "none";
+let chromeRules: Promise<unknown> | null = null;
 
 /** Marks the root with the material the window shows, and sets the chrome tint. */
 export function showWindowMaterial(material: AppliedWindowMaterial): void {
@@ -114,6 +115,8 @@ export function showWindowMaterial(material: AppliedWindowMaterial): void {
   const tint = surface && texts.every(Boolean)
     ? chromeTint(surface, texts as Rgb[], materialBackdropRange(material, osPrefersDark()))
     : 1;
+  // Most windows never show a material, so its rules load on first use, not at startup.
+  chromeRules ??= import("../../styles/materials.css").catch(() => { chromeRules = null; });
   root.setAttribute("data-window-material", material);
   root.style.setProperty("--window-material-tint", `${Math.round(tint * 100)}%`);
 }
