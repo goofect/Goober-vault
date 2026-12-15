@@ -7701,3 +7701,22 @@ fn storage_detection_platform_probe() {
         eprintln!("storage probe skipped: no NOTES_STORAGE_PROBE_* variable is set");
     }
 }
+
+#[test]
+fn collaboration_paths_name_the_shared_note_or_the_opt_in() {
+    let entity = crate::collab::encode_component("dev-1:7");
+    let paths = vec![
+        format!(".notes-app/yrs/{entity}/dev-2/000000000001.json"),
+        format!(".notes-app/materializations/{entity}.json"),
+        "Alpha.md".to_string(),
+    ];
+    assert_eq!(
+        super::collab_paths(&paths),
+        Some((vec!["dev-1:7".to_string()], false))
+    );
+    assert_eq!(
+        super::collab_paths(&[".notes-app/collab.json".to_string()]),
+        Some((Vec::new(), true))
+    );
+    assert_eq!(super::collab_paths(&["Alpha.md".to_string()]), None);
+}

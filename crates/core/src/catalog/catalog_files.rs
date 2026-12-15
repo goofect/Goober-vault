@@ -76,7 +76,7 @@ pub(super) fn write_synced(file: &mut fs::File, bytes: &[u8]) -> io::Result<()> 
 }
 
 /// Creates `path` complete or not at all, and never replaces an existing file.
-pub(super) fn write_new_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn write_new_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     crate::write_token::issue_bytes(path, bytes);
     let parent = path
         .parent()
@@ -107,7 +107,7 @@ pub(super) fn write_new_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     result
 }
 
-pub(super) fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     crate::write_token::issue_bytes(path, bytes);
     let parent = path
         .parent()
