@@ -5,6 +5,7 @@ use std::path::Path;
 use notes_core::catalog::{
     AppPropertyRestore, AppPropertyState, AppPropertyWrite, CatalogDeviceState, CatalogSyncState,
 };
+use notes_core::collab::{CollabState, CollabSync};
 use notes_core::constructors::ConstructorSelection;
 use notes_core::derivations::RuleFailureSummary;
 use notes_core::formula::{FormulaDiagnostic, FormulaResult, FormulaSeverity, FormulaValue};
@@ -89,6 +90,8 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         AppPropertyWrite,
         CatalogDeviceState,
         CatalogSyncState,
+        CollabState,
+        CollabSync,
         Backlink,
         BlockAnchor,
         BlockMoveDestination,

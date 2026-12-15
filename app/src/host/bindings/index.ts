@@ -29,6 +29,8 @@ export type * from "./CatalogDeviceState";
 export type * from "./CatalogSyncState";
 export type * from "./CloseRequest";
 export type * from "./CloseRequestKind";
+export type * from "./CollabState";
+export type * from "./CollabSync";
 export type * from "./ConstructorSelection";
 export type * from "./Diagnostic";
 export type * from "./DiagnosticKind";
