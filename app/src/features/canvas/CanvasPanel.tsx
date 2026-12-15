@@ -1,5 +1,5 @@
 import { batch, createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
-import { errorText, host, type CanvasNode, type EmbedLoad, type GraphCanvas, type PropertyTarget, type QueryRow, type RuleStyleTokens, type SavedViewEdge, type SavedViewResult, type SavedViewSpec, type SavedViewWriteBack } from "../../host";
+import { errorText, host, type CanvasCardAdd, type CanvasNode, type EmbedLoad, type GraphCanvas, type PropertyTarget, type QueryRow, type RuleStyleTokens, type SavedViewEdge, type SavedViewResult, type SavedViewSpec, type SavedViewWriteBack } from "../../host";
 import { followLink, state } from "../../state/vault";
 import type { EmbedContent } from "../editor";
 import { editorSessionFor } from "../editor/registry";
@@ -362,6 +362,72 @@ function CanvasViewport(props: { view: CanvasView; hash: string; vaultKey: strin
     if (cancelled || !node) return;
     moveCard(node, node.x + (event.clientX - active.startX) / zoom(), node.y + (event.clientY - active.startY) / zoom(), true);
   };
+  const [textDraft, setTextDraft] = createSignal<string | null>(null);
+  const [editing, setEditing] = createSignal(false);
+  /** Where a new card goes: centred in the view, or at the origin on an empty canvas. */
+  const newCardPlace = (width: number, height: number) => {
+    if (nodes().length === 0) return { x: 0, y: 0 };
+    const view = viewport();
+    return {
+      x: Math.round(bounds().left + view.left + view.width / 2 - width / 2),
+      y: Math.round(bounds().top + view.top + view.height / 2 - height / 2),
+    };
+  };
+  /** Adds or removes cards after any waiting move is saved, so both use the same hash. */
+  const editCards = async (request: { add?: CanvasCardAdd[]; remove?: string[] }, done: string) => {
+    if (editing()) return false;
+    setEditing(true);
+    try {
+      await flushMoves();
+      const saved = await host.canvasCardsEdit({ view_id: props.view.id, expected_hash: viewHash, add: request.add ?? [], remove: request.remove ?? [] });
+      viewHash = saved.hash;
+      if (!moveDisposed) {
+        setCanvasView(saved.view as CanvasView);
+        setMoveStatus(done);
+      }
+      return true;
+    } catch (error: unknown) {
+      if (moveDisposed) return false;
+      const stale = typeof error === "object" && error !== null && (error as { code?: unknown }).code === "stale_plan";
+      await reloadAfterFailedMove(stale
+        ? "The canvas changed on disk, so the change was not saved. It now shows the saved file."
+        : `The canvas could not be changed: ${errorText(error)}`);
+      return false;
+    } finally {
+      setEditing(false);
+    }
+  };
+  const addCurrentNote = () => {
+    const path = state.current;
+    if (!path) return;
+    void editCards({ add: [{ kind: "note", path, ...newCardPlace(400, 400) }] }, `Added ${path} to the canvas.`);
+  };
+  const addTextCard = async () => {
+    const text = textDraft()?.trim();
+    if (!text) return;
+    if (await editCards({ add: [{ kind: "text", text, ...newCardPlace(260, 120) }] }, "Added a text card.")) setTextDraft(null);
+  };
+  const removeCard = async (node: CanvasNode) => {
+    const question = node.type === "text"
+      ? "Remove this text card? Its text is deleted with it."
+      : `Remove ${canvasNodeLabel(node)} from this canvas? The note stays in the vault.`;
+    if (!await host.askYesNo(question, "Remove card?")) return;
+    await editCards({ remove: [node.id] }, `Removed ${canvasNodeLabel(node)} from the canvas.`);
+  };
+  const exportCanvas = async () => {
+    if (editing()) return;
+    setEditing(true);
+    try {
+      await flushMoves();
+      const path = await host.canvasExport(props.view.id);
+      if (!moveDisposed) setMoveStatus(`Exported to ${path}.`);
+    } catch (error: unknown) {
+      if (!moveDisposed) setMoveStatus(`The canvas could not be exported: ${errorText(error)}`);
+    } finally {
+      setEditing(false);
+    }
+  };
+
   const moveCardByKey = (node: CanvasNode, event: KeyboardEvent) => {
     const step = event.shiftKey ? CANVAS_MOVE_STEP * 4 : CANVAS_MOVE_STEP;
     const offsets: Record<string, [number, number]> = {
@@ -780,6 +846,8 @@ function CanvasViewport(props: { view: CanvasView; hash: string; vaultKey: strin
                     dragOffset={drag()?.nodeId === node().id ? { x: drag()!.dx, y: drag()!.dy } : null}
                     onStartMove={(event) => beginCardDrag(node(), event)}
                     onMoveKey={(event) => moveCardByKey(node(), event)}
+                    onRemove={() => void removeCard(node())}
+                    removing={editing()}
                   />
                   );
                 }}
@@ -788,6 +856,20 @@ function CanvasViewport(props: { view: CanvasView; hash: string; vaultKey: strin
             </div>
           </Show>
         </Show>
+      </div>
+      <div class="spatial-canvas-toolbar">
+      <div class="spatial-canvas-edit" role="toolbar" aria-label="Canvas cards">
+        <button
+          type="button"
+          class="editor-action"
+          disabled={editing() || !state.current}
+          title={state.current ? `Add ${state.current}` : "Open a note to add it"}
+          onClick={addCurrentNote}
+        >
+          Add note
+        </button>
+        <button type="button" class="editor-action" disabled={editing()} onClick={() => setTextDraft((draft) => draft ?? "")}>Add text</button>
+        <button type="button" class="editor-action" disabled={editing()} aria-label="Export as an Obsidian canvas" onClick={() => void exportCanvas()}>Export</button>
       </div>
       <Show when={hasViewport() && nodes().length > 0}>
         <div class="spatial-canvas-zoom" role="toolbar" aria-label="Canvas zoom">
@@ -798,6 +880,38 @@ function CanvasViewport(props: { view: CanvasView; hash: string; vaultKey: strin
           <button type="button" class="editor-action" aria-label="Zoom in" disabled={zoom() >= CANVAS_ZOOM_MAX} onClick={() => zoomBy(1)}>+</button>
           <button type="button" class="editor-action" aria-label="Zoom to fit every card" onClick={zoomToFit}>Fit</button>
         </div>
+      </Show>
+      </div>
+      <Show when={textDraft() !== null}>
+        <form
+          class="spatial-canvas-text-form"
+          aria-label="New text card"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void addTextCard();
+          }}
+        >
+          <label>
+            Text card (Markdown)
+            <textarea
+              value={textDraft() ?? ""}
+              rows={3}
+              ref={(element) => queueMicrotask(() => element.focus())}
+              onInput={(event) => setTextDraft(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setTextDraft(null);
+                }
+              }}
+            />
+          </label>
+          <div>
+            <button type="submit" class="editor-action" disabled={editing() || !textDraft()?.trim()}>Add</button>
+            <button type="button" class="editor-action" onClick={() => setTextDraft(null)}>Cancel</button>
+          </div>
+        </form>
       </Show>
       <Show when={feedback() || predicatePrompt()}>
         <div class="spatial-canvas-feedback">
@@ -903,6 +1017,8 @@ function CanvasCard(props: {
   dragOffset: { x: number; y: number } | null;
   onStartMove: (event: PointerEvent) => void;
   onMoveKey: (event: KeyboardEvent) => void;
+  onRemove: () => void;
+  removing: boolean;
 }) {
   const [resolvedPath, setResolvedPath] = createSignal<string | null>(props.node.canonical_id ? null : props.node.file ?? null);
   const nodeStyle = createMemo(() => props.styleForNode(props.node, resolvedPath()));
@@ -970,6 +1086,16 @@ function CanvasCard(props: {
           onKeyDown={props.onMoveKey}
         >
           <span aria-hidden="true">⠿</span>
+        </button>
+        <button
+          type="button"
+          class="editor-action spatial-canvas-remove-control"
+          aria-label={`Remove ${label()} from the canvas`}
+          title="Remove from canvas"
+          disabled={props.removing}
+          onClick={props.onRemove}
+        >
+          <span aria-hidden="true">×</span>
         </button>
         <Show when={props.canConnect && (!props.connectionActive || props.connectingFrom)}>
           <button

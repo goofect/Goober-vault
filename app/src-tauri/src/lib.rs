@@ -549,6 +549,9 @@ pub fn run(started: Instant) {
             commands::views::saved_views_list,
             commands::views::saved_view_read,
             commands::views::canvas_cards_move,
+            commands::views::canvas_cards_edit,
+            commands::views::canvas_import,
+            commands::views::canvas_export,
             commands::views::saved_view_run,
             commands::views::layout_panel_view_run,
             view_commands::layout_panel_view_save,
@@ -699,6 +702,9 @@ mod command_registry_tests {
             "view_block_save",
             "layout_panel_view_save",
             "canvas_cards_move",
+            "canvas_cards_edit",
+            "canvas_import",
+            "canvas_export",
         ] {
             assert!(names.contains(&name), "{name} is not registered");
         }
