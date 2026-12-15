@@ -11,8 +11,11 @@ path = "src/main.rs"
 
 [dependencies]
 notes-core.workspace = true
+notes-library = { path = "../library" }
+serde.workspace = true
 serde_json.workspace = true
 clap = { version = "4.6.10", features = ["derive"] }
 
 [dev-dependencies]
 rusqlite = { workspace = true, features = ["backup"] }
+tempfile.workspace = true

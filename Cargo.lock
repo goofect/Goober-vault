@@ -2810,8 +2810,11 @@ version = "0.0.1"
 dependencies = [
  "clap",
  "notes-core",
+ "notes-library",
  "rusqlite",
+ "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

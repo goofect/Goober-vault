@@ -1,5 +1,7 @@
 //! notes: the core without a window. Patches use the core's revision-checked save path.
 
+mod reference;
+
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
@@ -138,6 +140,11 @@ enum Command {
     Catalog {
         #[command(subcommand)]
         command: CatalogCommand,
+    },
+    /// Search and suggest articles from the Encyclopedia Library (W8).
+    Ref {
+        #[command(subcommand)]
+        command: reference::RefCommand,
     },
     /// Check SQLite storage locations, sync roots, and note encodings.
     Doctor {
@@ -1249,6 +1256,7 @@ fn checkpoint_catalog(
 fn run(cli: Cli) -> Result<(), CliError> {
     let json = cli.json;
     match cli.command {
+        Command::Ref { command } => reference::run(command, json)?,
         Command::Validate { vault, strict } => {
             let vault = Vault::open(&vault).map_err(|e| e.to_string())?;
             let report = notes_core::index::validate_vault(&vault).map_err(|e| e.to_string())?;
