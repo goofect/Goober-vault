@@ -506,6 +506,16 @@ the generated bindings. No raw SQL or formula source crosses the Host API.
 | --- | --- | --- | --- | --- |
 | `propertyPatchPreview` | Note path, base revision, LF-normalized open draft, file/block scope, declared field key, add/set/remove patch | `SourceEdit[]`, or `null` when the disk revision is stale | Missing note, invalid encoding, duplicate values, or unsafe spans return a typed host error | Rust prepares the property edit against the current draft without writing. The editor applies it to the canonical session, whose normal revision-checked save path preserves source bytes and records shared undo history. |
 
+## W5 context slice Host API — implemented
+
+| Name | Input | Output | Errors | Guarantee |
+| --- | --- | --- | --- | --- |
+| `contextCompile` (`context.compile`) | `ContextRequest { context_id, note_path }` | `ContextPacket { context_id, format, text }` | `context_limit_too_small` when `max_chars` cannot hold the start note's header and the left-out marker; `invalid_query` for an unknown ID or an invalid spec; `not_a_note` for a missing start note | The same core call as `notes context`, on one published index snapshot: read-only, and the same bytes for the same vault (D127). |
+
+The roadmap's contract row names the start note `note_id`; like `note.patch`, the Host
+takes it as a vault-relative path. No screen calls `contextCompile` yet: the roadmap
+specifies the request but no UI for it.
+
 ### Later round
 
 Not needed by the UI yet: `blockMoveDiscard`. The consumer's rules: `base` is a file

@@ -6,6 +6,7 @@ use notes_core::catalog::{
     AppPropertyRestore, AppPropertyState, AppPropertyWrite, CatalogDeviceState, CatalogSyncState,
 };
 use notes_core::constructors::ConstructorSelection;
+use notes_core::context::{ContextFormat, ContextPacket, ContextRequest};
 use notes_core::derivations::RuleFailureSummary;
 use notes_core::formula::{FormulaDiagnostic, FormulaResult, FormulaSeverity, FormulaValue};
 use notes_core::graph::{CanvasEdge, CanvasNode, CanvasNodeKind, CanvasPosition, GraphCanvas};
@@ -103,6 +104,9 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         CloseRequest,
         CloseRequestKind,
         ConstructorSelection,
+        ContextFormat,
+        ContextPacket,
+        ContextRequest,
         ExtensionCommandRun,
         ExtensionEntrypoint,
         ExtensionImportNote,

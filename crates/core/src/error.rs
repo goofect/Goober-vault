@@ -81,6 +81,10 @@ pub enum Error {
     /// No live document is open under this key, or its edits could not be applied.
     #[error("{0}")]
     Live(String),
+    /// A context slice's `max_chars` cannot hold even the start note's header and the
+    /// reserved left-out marker (D127). `needed` is the character count that would fit.
+    #[error("context_limit_too_small: need {needed} characters")]
+    ContextLimitTooSmall { needed: usize },
 }
 
 impl Error {
@@ -123,6 +127,7 @@ impl Error {
             Error::SchemaNotFound(_) => "schema_not_found",
             Error::LiveStale(_) => "live_stale",
             Error::Live(_) => "live",
+            Error::ContextLimitTooSmall { .. } => "context_limit_too_small",
         }
     }
 }

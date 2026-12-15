@@ -548,6 +548,7 @@ pub fn run(started: Instant) {
             commands::views::saved_views_list,
             commands::views::saved_view_read,
             commands::views::saved_view_run,
+            commands::views::context_compile,
             commands::views::layout_panel_view_run,
             view_commands::layout_panel_view_save,
             commands::views::saved_view_write_back,
@@ -696,6 +697,7 @@ mod command_registry_tests {
             "view_block_run",
             "view_block_save",
             "layout_panel_view_save",
+            "context_compile",
         ] {
             assert!(names.contains(&name), "{name} is not registered");
         }

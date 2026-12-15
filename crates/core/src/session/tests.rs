@@ -7701,3 +7701,67 @@ fn storage_detection_platform_probe() {
         eprintln!("storage probe skipped: no NOTES_STORAGE_PROBE_* variable is set");
     }
 }
+
+/// `context.compile` (D127) from an open session prints the bytes `notes context` prints,
+/// which compiles from a separate read-only index of the same vault.
+#[test]
+fn compile_context_matches_the_cli_core_call_and_reports_a_too_small_limit_by_code() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".notes-app/contexts")).unwrap();
+    fs::write(
+        dir.path().join(".notes-app/predicates.json"),
+        r#"{"related":{"max_depth":2}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("Alpha.md"),
+        "---\nstatus: active\nrelated: [\"[[Beta]]\"]\n---\n# Alpha heading\n\n- [ ] Alpha task\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("Beta.md"),
+        "---\nstatus: inactive\n---\n# Beta heading\n",
+    )
+    .unwrap();
+    let spec = |max_chars: usize| {
+        format!(
+            r#"{{"id":"near","name":"Near","hops":[{{"predicate":"related","dir":"outgoing","depth":1}}],
+               "include":{{"fields":["status"],"blocks":["heading","task"]}},
+               "max_chars":{max_chars},"format":"markdown"}}"#
+        )
+    };
+    fs::write(
+        dir.path().join(".notes-app/contexts/near.json"),
+        spec(10_000),
+    )
+    .unwrap();
+
+    let (_idx, session, _events) = open(&dir);
+    session.wait_for_index_barrier().unwrap();
+    let request = crate::context::ContextRequest {
+        context_id: "near".into(),
+        note_path: "Alpha.md".into(),
+    };
+    let from_session = session.compile_context(&request).unwrap();
+
+    let cli_index = tempfile::tempdir().unwrap();
+    let cli_index_path = cli_index.path().join("index.sqlite");
+    let vault = Vault::open(dir.path()).unwrap();
+    let (mut index, _) = crate::index::Index::open(&cli_index_path).unwrap();
+    index.sync(&vault).unwrap();
+    drop(index);
+    let reader = crate::index::IndexReader::open(&cli_index_path).unwrap();
+    let from_cli_call = crate::context::compile(&vault, &reader, &request).unwrap();
+    assert_eq!(from_session, from_cli_call);
+    assert!(from_session.text.contains("Alpha heading"));
+    assert!(from_session.text.contains("Beta heading"));
+
+    fs::write(dir.path().join(".notes-app/contexts/near.json"), spec(3)).unwrap();
+    let error = session.compile_context(&request).unwrap_err();
+    assert_eq!(error.code(), "context_limit_too_small");
+    assert!(
+        error
+            .to_string()
+            .starts_with("context_limit_too_small: need ")
+    );
+}
