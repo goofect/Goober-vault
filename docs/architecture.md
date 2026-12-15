@@ -64,13 +64,18 @@ trade-offs or microservices. One process serves one person's vault.
 | API gateway | The Tauri host: it validates inputs, checks the vault generation, and is the only path from the renderer to the core. The renderer never sends SQL or formulas. |
 | Message queue | The bounded queue into the single index-writer thread. A full queue or missed watcher event schedules a full reconciliation instead of dropping work. |
 | Event-driven architecture | Typed `VaultEvent`s over Tauri channels, tagged with a generation so stale events are dropped. Catalog state is an append-only event log per device. |
+| Event error handling | A busy index write retries with capped exponential backoff (250 ms doubling, at most 30 s); a pass that still fails is reported as `index_failed` and the next reconciliation repairs it. Catalog events carry `(device_id, sequence)`, so replaying one twice is harmless. Events from a retired or restored device go to `.notes-app/catalog/conflicts/` instead of being applied: the app's dead-letter folder. There is one writer, so retries need no jitter. |
+| Event sourcing | App-only data is an append-only catalog of events per device; checkpoints are the snapshots, and pruning after every active device acknowledges a checkpoint is the compaction. Events and checkpoints carry `format_version`; one the app does not understand stops that device's replay and is reported, never skipped or rewritten. |
 | Rate limiting and back-pressure | Watcher bursts are coalesced; extension calls run with fuel, memory and wall-clock limits; queries are paged and cancellable. |
 | Caching | SQLite is a derived, rebuildable index. Typed `cache_<name>` tables are checked against their oracle in CI (D42, D126). |
 | Consistency and reliability | Revision-checked atomic writes; stale revisions conflict instead of merging. Renames are journalled and finished or dropped on the next open. Evicted files are unavailable, never deleted. |
 | Fault tolerance | Read-only mode when no local folder can hold the index (D66); invalid UTF-8 opens read-only; validation never blocks a save. |
+| Backup and recovery | `vault_backup_workspace` copies `.notes-app/` (and, if chosen, a draft snapshot) with a BLAKE3 manifest and verifies the copy after writing. A restored device is detected and gets a new device ID, so sequence numbers are never reused. The index is never backed up: it is rebuilt. |
 | Security | Extensions are WASM with no WASI and one host import; note HTML is sanitized; the index and drafts never live inside the vault. |
 | Testing and CI | Unit tests beside each module (`<module>/tests.rs`), integration tests in `crates/*/tests`, UI tests with Vitest, all run by `checks.yml`. |
 | Observability | `metrics` (startup time, memory), the diagnostics and Problems panels, and typed `index_failed` events. |
+| Design patterns | Facade (`VaultSession`), Command (Host API commands and extension commands), Observer (`VaultEvent` subscriptions and live queries), Registry (predicates, derivations, rules, layouts, the command palette, all filled from declared files), Strategy (view kinds and value types chosen by declaration, D25). |
+| DRY in the build | Shared dependency versions (`serde`, `rusqlite`, `tempfile`, `wat`, ...) are declared once in the root `[workspace.dependencies]`. |
 | KISS and YAGNI | Features the roadmap marks proposed, deferred or spike-gated are not built. |
 
 ## Vault open and index
