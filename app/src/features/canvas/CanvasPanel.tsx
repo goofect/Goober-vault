@@ -1,4 +1,5 @@
 import { batch, createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
+import { canvasApi } from "../../host/api/canvas";
 import { errorText, host, type CanvasCardAdd, type CanvasNode, type EmbedLoad, type GraphCanvas, type PropertyTarget, type QueryRow, type RuleStyleTokens, type SavedViewEdge, type SavedViewResult, type SavedViewSpec, type SavedViewWriteBack } from "../../host";
 import { followLink, state } from "../../state/vault";
 import type { EmbedContent } from "../editor";
@@ -311,7 +312,7 @@ function CanvasViewport(props: { view: CanvasView; hash: string; vaultKey: strin
     const moves = Array.from(pendingMoves, ([node_id, position]) => ({ node_id, ...position }));
     pendingMoves.clear();
     try {
-      const saved = await host.canvasCardsMove({ view_id: props.view.id, expected_hash: viewHash, moves });
+      const saved = await canvasApi.canvasCardsMove({ view_id: props.view.id, expected_hash: viewHash, moves });
       viewHash = saved.hash;
       // Moves made while this save ran stay on screen and are saved next.
       let view = saved.view as CanvasView;
@@ -379,7 +380,7 @@ function CanvasViewport(props: { view: CanvasView; hash: string; vaultKey: strin
     setEditing(true);
     try {
       await flushMoves();
-      const saved = await host.canvasCardsEdit({ view_id: props.view.id, expected_hash: viewHash, add: request.add ?? [], remove: request.remove ?? [] });
+      const saved = await canvasApi.canvasCardsEdit({ view_id: props.view.id, expected_hash: viewHash, add: request.add ?? [], remove: request.remove ?? [] });
       viewHash = saved.hash;
       if (!moveDisposed) {
         setCanvasView(saved.view as CanvasView);
@@ -419,7 +420,7 @@ function CanvasViewport(props: { view: CanvasView; hash: string; vaultKey: strin
     setEditing(true);
     try {
       await flushMoves();
-      const path = await host.canvasExport(props.view.id);
+      const path = await canvasApi.canvasExport(props.view.id);
       if (!moveDisposed) setMoveStatus(`Exported to ${path}.`);
     } catch (error: unknown) {
       if (!moveDisposed) setMoveStatus(`The canvas could not be exported: ${errorText(error)}`);

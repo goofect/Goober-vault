@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const hostMock = vi.hoisted(() => ({ pickFile: vi.fn(), canvasImport: vi.fn() }));
 vi.mock("../../host", () => ({ host: hostMock, errorText: (error: unknown) => String(error) }));
+vi.mock("../../host/api/canvas", () => ({ canvasApi: hostMock }));
 
 import { setState, state } from "../../state/vault";
 import { importObsidianCanvas } from "./transfer";

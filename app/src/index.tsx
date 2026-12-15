@@ -6,7 +6,6 @@ import { handleCatalogEvent, loadCatalog, resetCatalog } from "./features/catalo
 import { dispatchToEditors, flushEditors, loadDrafts } from "./features/editor";
 import { loadSplitCheck } from "./features/editor/splitCheck";
 import { loadActiveTheme } from "./features/theme/apply";
-import { watchWindowMaterial } from "./features/theme/material";
 import { setVaultLifecycle } from "./state/lifecycle";
 import { handleVaultEvent, reopenLastFolder } from "./state/vault";
 import "./styles/index.css";
@@ -29,7 +28,8 @@ setVaultLifecycle({
 });
 
 installKeys();
-watchWindowMaterial();
+// Window materials load apart from the startup bundle; most windows never show one.
+void import("./features/theme/material").then((m) => m.watchWindowMaterial());
 const root = document.getElementById("root")!;
 void loadSplitCheck().then(() => render(() => <App />, root));
 
