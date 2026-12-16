@@ -6,11 +6,15 @@
 pub mod block_ops;
 pub mod catalog;
 pub mod census;
+pub mod collab;
 pub mod constructors;
 pub mod context;
 pub mod css;
 pub mod derivations;
+pub mod diagnostic;
+pub mod drafts;
 pub mod error;
+pub mod fingerprint;
 pub mod formula;
 pub mod graph;
 pub mod identity;
@@ -24,6 +28,7 @@ pub mod metadata;
 pub mod migrate;
 pub mod note;
 pub mod ops;
+mod platform;
 pub mod predicates;
 pub mod query;
 pub mod rules;
@@ -33,8 +38,10 @@ pub mod source_offset;
 #[cfg(test)]
 mod spec_schemas;
 pub mod storage;
+pub mod style_maker;
 pub mod theme;
 pub mod transfer;
+pub mod value_type;
 pub mod vault;
 pub mod view_block;
 pub mod views;
@@ -67,7 +74,7 @@ pub use query::{
 };
 pub use search::{Hit, HitKind};
 pub use session::{
-    LinkTarget, NoteIdentityReview, NoteState, SessionStorage, VaultEvent, VaultSession,
+    EventSink, LinkTarget, NoteIdentityReview, NoteState, SessionStorage, VaultEvent, VaultSession,
 };
 pub use source_offset::{LineTerminator, OffsetMapError, SourceEdit, SourceOffsetMap};
 pub use vault::{Diagnostic, DiagnosticKind, EntryKind, TreeEntry, Vault, VaultInfo};

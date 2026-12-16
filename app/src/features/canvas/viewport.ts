@@ -163,3 +163,55 @@ export function visibleCanvasEdges(
 export function normalizeCanvasPath(path: string): string {
   return path.replace(/\\/g, "/").replace(/^(?:\.\/)+/, "");
 }
+
+export const CANVAS_ZOOM_MIN = 0.25;
+export const CANVAS_ZOOM_MAX = 2;
+export const CANVAS_ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2] as const;
+/** Arrow keys move a card this far in canvas units; Shift moves four times as far. */
+export const CANVAS_MOVE_STEP = 16;
+
+export function clampCanvasZoom(zoom: number): number {
+  if (!Number.isFinite(zoom)) return 1;
+  return Math.round(Math.min(CANVAS_ZOOM_MAX, Math.max(CANVAS_ZOOM_MIN, zoom)) * 1000) / 1000;
+}
+
+/** The next zoom step in a direction, from any current zoom (a pinch leaves it between steps). */
+export function nextCanvasZoom(current: number, direction: 1 | -1): number {
+  const steps = direction > 0 ? CANVAS_ZOOM_STEPS : [...CANVAS_ZOOM_STEPS].reverse();
+  const next = steps.find((step) => direction > 0 ? step > current + 1e-6 : step < current - 1e-6);
+  return next ?? (direction > 0 ? CANVAS_ZOOM_MAX : CANVAS_ZOOM_MIN);
+}
+
+/** The scroll offset that keeps the world point under `anchor` (pixels from the viewport's
+ *  edge) in place when the zoom changes. */
+export function zoomedScroll(scroll: number, anchor: number, previous: number, next: number): number {
+  return Math.max(0, (scroll + anchor) / previous * next - anchor);
+}
+
+/** The largest zoom step at which every card fits the viewport, at most 100%. */
+export function fitCanvasZoom(bounds: CanvasWorldBounds, width: number, height: number): number {
+  if (bounds.width <= 0 || bounds.height <= 0 || width <= 0 || height <= 0) return 1;
+  const fit = Math.min(1, width / bounds.width, height / bounds.height);
+  return [...CANVAS_ZOOM_STEPS].reverse().find((step) => step <= fit + 1e-6) ?? CANVAS_ZOOM_MIN;
+}
+
+/** The renderer's copy of the core rule in `graph::move_canvas_cards`: a card whose canonical
+ *  ID is on no other card moves in `positions`; any other card moves itself. */
+export function moveCanvasNode<T extends GraphCanvas>(canvas: T, nodeId: string, x: number, y: number): T {
+  const nodes = canvas.nodes ?? [];
+  const node = nodes.find((candidate) => candidate.id === nodeId);
+  if (!node) return canvas;
+  const canonicalId = node.canonical_id;
+  const unique = canonicalId && nodes.filter((candidate) => candidate.canonical_id === canonicalId).length === 1;
+  if (canonicalId && unique) {
+    const previous = canvas.positions?.[canonicalId];
+    return {
+      ...canvas,
+      positions: {
+        ...canvas.positions,
+        [canonicalId]: { x, y, width: previous?.width ?? node.width, height: previous?.height ?? node.height },
+      },
+    };
+  }
+  return { ...canvas, nodes: nodes.map((candidate) => candidate.id === nodeId ? { ...candidate, x, y } : candidate) };
+}

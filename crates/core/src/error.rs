@@ -81,15 +81,16 @@ pub enum Error {
     /// No live document is open under this key, or its edits could not be applied.
     #[error("{0}")]
     Live(String),
-}
-
-impl From<crate::live::LiveError> for Error {
-    fn from(error: crate::live::LiveError) -> Self {
-        match error {
-            crate::live::LiveError::StaleRevision { .. } => Error::LiveStale(error.to_string()),
-            crate::live::LiveError::Offsets(_) => Error::Live(error.to_string()),
-        }
-    }
+    /// A context slice's `max_chars` cannot hold even the start note's header and the
+    /// reserved left-out marker (D127). `needed` is the character count that would fit.
+    #[error("context_limit_too_small: need {needed} characters")]
+    ContextLimitTooSmall { needed: usize },
+    /// A collaboration request on a shared note could not be carried out (W7).
+    #[error("{0}")]
+    Collab(String),
+    /// The `.md` file is not the version a compare was resolved against (7.6, W7).
+    #[error("{0}")]
+    CollabStaleDisk(String),
 }
 
 impl Error {
@@ -132,6 +133,9 @@ impl Error {
             Error::SchemaNotFound(_) => "schema_not_found",
             Error::LiveStale(_) => "live_stale",
             Error::Live(_) => "live",
+            Error::ContextLimitTooSmall { .. } => "context_limit_too_small",
+            Error::Collab(_) => "collab",
+            Error::CollabStaleDisk(_) => "stale_disk",
         }
     }
 }

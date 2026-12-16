@@ -1,8 +1,43 @@
 # Catalog sync spike (D40)
 
-The NDJSON reader and harness are implemented. The production catalog writer stays
-on immutable per-event `.json` files until provider results are reviewed and the
-writer change is approved.
+The NDJSON reader, the harness, and the segment writer are implemented. Since
+2026-12-15 a device writes segments only where nothing marks the vault as
+sync-managed; inside any detected or declared sync folder it keeps immutable
+per-event `.json` files, because no provider below has a result (D51).
+
+## Writer (2026-12-15)
+
+`EventLayout::for_vault` (`crates/core/src/catalog/segments.rs`) chooses the layout
+when a session opens, and the CLI's `index rebuild` and checkpoint commands use the
+same rule:
+
+- **Per-event files** when `storage::sync_root_for` finds a known or declared sync
+  root (`sync.json` `sync_roots`), a Syncthing or Dropbox marker, cloud placeholder
+  attributes on the vault or a parent, or a network or FUSE filesystem. A folder
+  synced by a tool the app does not detect (rsync, Git, a NAS client) can be declared
+  in `sync_roots` to get per-event files.
+- **Segments** otherwise: `<first-sequence>.ndjson`, one hashed line per event, a new
+  segment after 500 events or before a line would pass 1 MiB (the harness's rule). A
+  single larger line gets a segment of its own.
+
+The two layouts mix freely in one device folder; the reader takes them in sequence
+order, so a vault moved into or out of a sync folder keeps working. Crash and
+pruning rules:
+
+- A new segment is published like a per-event file (complete or not at all). An
+  append is synced before the device state moves; one that fails partway is
+  truncated back.
+- On open, an unterminated last line in the local device's latest segment is cut
+  (and an emptied segment removed). No reader accepts such a line, and leaving it
+  would mark the device incomplete and pause its writes. Other devices' segments
+  are never changed. A whole line whose device-state write was lost is adopted by
+  the existing one-event-ahead repair.
+- Pruning removes a segment once a checkpoint every active device acknowledged
+  covers its last line, and only when a later file of that device exists or the
+  device is retired: a device may still be appending to its latest segment.
+
+Provider round trips are still `not run`, so a provider folder never gets segments.
+When a provider row passes every scenario, the detection rule is where to allow it.
 
 ## Run against a provider folder
 

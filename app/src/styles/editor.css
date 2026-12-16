@@ -189,13 +189,20 @@
 
 /* Live preview (classes from livePreview.ts). Syntax is hidden off the edited line. */
 .editor .cm-lp-heading { @apply font-semibold; }
-.editor .cm-lp-heading { padding-top: calc(3 * var(--space)); line-height: 1.3; }
-.editor .cm-lp-h1 { font-size: var(--h1-size); }
-.editor .cm-lp-h2 { font-size: var(--h2-size); }
-.editor .cm-lp-h3 { font-size: var(--h3-size); }
-.editor .cm-lp-h4 { font-size: var(--h4-size); }
-.editor .cm-lp-h5 { font-size: var(--h5-size); }
-.editor .cm-lp-h6 { font-size: var(--h6-size); @apply text-fg-muted; }
+.editor .cm-lp-heading { padding-top: calc(3 * var(--space)); }
+.editor .cm-lp-h1 { font-size: var(--h1-size); line-height: 29.1px; }
+.editor .cm-lp-h2 { font-size: var(--h2-size); line-height: 25.5px; }
+.editor .cm-lp-h3 { font-size: var(--h3-size); line-height: 22.8px; }
+.editor .cm-lp-h4 { font-size: var(--h4-size); line-height: 20px; }
+.editor .cm-lp-h5 { font-size: var(--h5-size); line-height: 18.2px; }
+.editor .cm-lp-h6 { font-size: var(--h6-size); line-height: 17.3px; @apply text-fg-muted; }
+/* Heading line boxes are fixed lengths, each level at 1.3 of its default size, so a theme's
+   --text-size or --font-text never moves a line (D23, D102); body lines are fixed in
+   extensions.ts. Only a line's own fixed line box sets its height. A run in another font or
+   size (inline code, list markers, chips) keeps a box inside it, so no theme makes that
+   line taller. Math keeps KaTeX's metrics. :where() keeps this below the rules after it
+   (footnotes, sup and sub set their own). */
+.editor .cm-line :where(span:not(.cm-lp-math *)) { line-height: 1; }
 .editor .cm-lp-link { @apply text-accent underline cursor-pointer; }
 @media (any-hover: hover) { .editor .cm-lp-link:hover { color: var(--accent); } }
 .editor .cm-lp-embed { @apply text-fg-muted; }
