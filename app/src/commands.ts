@@ -4,6 +4,7 @@ import { lastRename, newFolder, newNote, selected, setRenaming, trash, undoRenam
 import { backupWorkspace, exportObsidian, importVault, restoreDrafts } from "./features/catalog";
 import { toggleSidebar } from "./features/sidebar/Sidebar";
 import { openCommandPalette } from "./features/commands/paletteState";
+import { openLibrary, toggleLibrary } from "./features/library/state";
 import { openConstructorCreation } from "./features/constructors/actions";
 import { extensionCommandIds, extensionCommands, refreshExtensions } from "./features/extensions/registry";
 import { editorSessionFor } from "./features/editor/registry";
@@ -143,6 +144,10 @@ export const commands: Command[] = [
   },
   { id: "import-vault", title: "Import a vault into a new folder", run: () => void importVault() },
   { id: "canvas.import", title: "Import an Obsidian canvas", run: () => void import("./features/canvas/transfer").then((m) => m.importObsidianCanvas()) },
+  { id: "library.search", title: "Search encyclopedias", run: () => openLibrary("search") },
+  { id: "library.reference", title: "Show or hide the reference panel", run: () => toggleLibrary("reference") },
+  { id: "library.reader", title: "Show the article reader", run: () => openLibrary("reader") },
+  { id: "library.manage", title: "Manage the encyclopedia library", run: () => openLibrary("library") },
   { id: "export-obsidian", title: "Export notes for Obsidian", run: () => void exportObsidian() },
   { id: "backup-workspace", title: "Back up this vault's app data", run: () => void backupWorkspace() },
   {

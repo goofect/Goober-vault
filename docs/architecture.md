@@ -6,7 +6,11 @@
   note reads and revision-aware saves. It has no Tauri dependency.
 - `crates/ext/` owns extension manifests and the Wasmtime runtime (W4). It depends on
   `notes-core` and has no Tauri dependency.
-- `crates/cli/` is the `notes` command line over `notes-core`.
+- `crates/library/` is the Encyclopedia Library (W8, D157): folder and EPUB readers,
+  per-work SQLite + FTS5 indexes outside the vault, search, Reference suggestions,
+  citations, and the sanitized reader HTML. It depends on `notes-core` for Markdown and
+  has no Tauri dependency. It never writes into a vault.
+- `crates/cli/` is the `notes` command line over `notes-core` and `notes-library`.
 - `app/src-tauri/` is the Host API. Commands validate inputs and call `notes-core`; it
   owns the active `VaultSession` and sends typed events over Tauri channels.
 - `app/src/` is the SolidJS renderer. Screens call the host client in `app/src/host/`;
