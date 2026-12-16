@@ -52,7 +52,7 @@ export function RecordPanel(props: { path?: string; target?: PropertyTarget } = 
             <ul>
               <For each={treeParents().parents}>{(parent) => (
                 <li>
-                  <button type="button" onClick={() => void openNote(parent)}>{parent}</button>
+                  <button type="button" title={parent} onClick={() => void openNote(parent)}>{parent}</button>
                 </li>
               )}</For>
             </ul>

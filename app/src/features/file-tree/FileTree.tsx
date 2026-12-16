@@ -196,7 +196,8 @@ export function FileTree() {
       aria-activedescendant={cursorIndex() >= 0 && state.cursor !== null ? rowId(state.cursor) : undefined}
       onKeyDown={onKeyDown}
       onContextMenu={(ev) => {
-        if (ev.target !== ev.currentTarget && !(ev.target as HTMLElement).classList.contains("tree-canvas")) return;
+        const target = (ev.target as HTMLElement).classList;
+        if (ev.target !== ev.currentTarget && !target.contains("tree-canvas") && !target.contains("tree-empty")) return;
         ev.preventDefault();
         openMenu(ev.clientX, ev.clientY, rowActions(undefined), scroller);
       }}
@@ -211,6 +212,9 @@ export function FileTree() {
         void moveTo(from, from.split("/").pop()!);
       }}
     >
+      <Show when={rows().length === 0 && !state.opening}>
+        <p class="empty tree-empty">This folder has no notes yet. Create one with New note.</p>
+      </Show>
       <div class="tree-canvas" style={{ height: `${virtual.getTotalSize()}px` }}>
         <For each={virtualItems()}>
           {(item) => {

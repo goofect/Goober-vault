@@ -44,7 +44,7 @@ function TagList() {
       <Show when={(tags() ?? []).length > 0} fallback={<p class="empty">No tags in this folder.</p>}>
         <For each={tags()}>
           {(t) => (
-            <button class="tag-row" style={{ "--depth": String(t.name.split("/").length - 1) }} onClick={() => void runSearch(`#${t.name}`)}>
+            <button class="tag-row" title={`#${t.name} (${t.notes})`} style={{ "--depth": String(t.name.split("/").length - 1) }} onClick={() => void runSearch(`#${t.name}`)}>
               <TagIcon aria-hidden="true" />
               <span class="tag-name">{t.name.split("/").pop()}</span>
               <span class="tag-count">{t.notes}</span>
@@ -71,7 +71,7 @@ export function Sidebar() {
   return (
     <nav class="sidebar" aria-label={state.info?.name ?? "Folder"} hidden={hidden() || !state.info}>
       <header class="sidebar-head">
-        <button class="vault-switch" title="Open another folder (Mod+O)" onClick={() => void pickAndOpenFolder()}>
+        <button class="vault-switch" title={state.info?.name ? `${state.info.name}\nOpen another folder (Mod+O)` : "Open another folder (Mod+O)"} onClick={() => void pickAndOpenFolder()}>
           <span class="vault-switch-name">{state.info?.name ?? "Open folder"}</span>
           <VaultIcon aria-hidden="true" />
         </button>

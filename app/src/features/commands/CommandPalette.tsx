@@ -118,7 +118,7 @@ export function CommandPalette(props: CommandPaletteProps = {}) {
                   runActive();
                 }}
               >
-                <span>{command.title}</span>
+                <span class="command-palette-title">{command.title}</span>
                 <Show when={command.keys}><kbd>{command.keys}</kbd></Show>
               </button>
             )}

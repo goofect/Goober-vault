@@ -1448,8 +1448,8 @@ export function PropertyInspector(props: Props) {
             <div class="property-inspector-list">
               <For each={directRows()}>{({ field, value, slot, readonly }) => (
                 <div class="property-inspector-row" data-origin={value?.origin ?? (slot ? "empty" : undefined)}>
-                  <span class="property-inspector-key">{field.key}</span>
-                  {readonly ? <span class="property-inspector-value">{textValue(value?.value)}</span> : control(field, value, slot)}
+                  <span class="property-inspector-key" title={field.key}>{field.key}</span>
+                  {readonly ? <span class="property-inspector-value" title={textValue(value?.value)}>{textValue(value?.value)}</span> : control(field, value, slot)}
                   <span class="property-inspector-source">{value?.origin === "catalog" ? "App" : slot ? "Empty" : "Direct"}</span>
                   <Show when={!slot && field.storage === "app" && value?.origin === "catalog"}>
                     <button class="property-inspector-transfer" disabled={props.disabled() || busy()} onClick={() => void transferField(field, "app")}>Promote to note</button>
@@ -1511,8 +1511,8 @@ export function PropertyInspector(props: Props) {
                 <summary>Inherited / computed ({indirectRows().length})</summary>
                 <For each={indirectRows()}>{(property) => (
                   <div class="property-inspector-row" data-origin={property.origin}>
-                    <span class="property-inspector-key">{property.key}</span>
-                    <span class={`property-inspector-value${property.origin === "default" ? " property-inspector-muted" : ""}`}>
+                    <span class="property-inspector-key" title={property.key}>{property.key}</span>
+                    <span class={`property-inspector-value${property.origin === "default" ? " property-inspector-muted" : ""}`} title={textValue(property.value)}>
                       {textValue(property.value)}
                     </span>
                     <span class="property-inspector-source">

@@ -55,7 +55,7 @@ function FileDiagnostics(props: { summary: string; source: string; issues: reado
         <For each={props.issues}>
           {(issue) => (
             <li>
-              <strong>{issue.path || props.source}</strong>
+              <strong title={issue.path || props.source}>{issue.path || props.source}</strong>
               <span>{issue.message}</span>
             </li>
           )}
@@ -135,7 +135,7 @@ export function StatusBar() {
           Not saved:
           <For each={parkedPaths(state.info!.root)}>
             {(path) => (
-              <button class="link-button" onClick={() => openUnsaved(path)}>{path}</button>
+              <button class="link-button status-unsaved-path" title={path} onClick={() => openUnsaved(path)}>{path}</button>
             )}
           </For>
         </span>
@@ -166,7 +166,7 @@ export function StatusBar() {
             <For each={state.diagnostics}>
               {(issue) => (
                 <li>
-                  <strong>{issue.path || "Vault"}</strong>
+                  <strong title={issue.path || "Vault"}>{issue.path || "Vault"}</strong>
                   <span>{issue.message}</span>
                 </li>
               )}
