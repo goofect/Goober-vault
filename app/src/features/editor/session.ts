@@ -20,6 +20,8 @@ import type {
 } from "../../host/types";
 import { hostErrorCode, NOT_FOUND_CODES, type EditorBackend, type Revision } from "./contract";
 import type { LiveSync } from "./liveSync";
+import { SharedNote, type CollabBackend } from "./collab";
+import type { CollabState } from "../../host/types";
 
 export type ConflictReason = "save_rejected" | "changed_on_disk" | "removed";
 /** Files the editor could not write back byte for byte. */
@@ -49,7 +51,7 @@ export interface EditorBuffer {
   setReadOnly(readOnly: boolean): void;
 }
 
-export type SessionTransactionOrigin = "editor" | "inspector" | "task" | "merge" | "cli" | "external";
+export type SessionTransactionOrigin = "editor" | "inspector" | "task" | "merge" | "cli" | "external" | "remote";
 
 /** ChangeSets identify their source note and the action that produced them (W7). */
 export const sessionChange = Annotation.define<{ source: string; origin: SessionTransactionOrigin }>();
@@ -162,6 +164,10 @@ export class EditorSession {
   private cliPatchPending = false;
   private noteEntityId: string | null = null;
   private noteIdentityRegistrar: ((id: string) => boolean) | null = null;
+  /** The note's real-time collaboration, when the session can take part in it (W7). */
+  readonly shared: SharedNote | null;
+  /** The conflict on screen is a paused shared note (7.6), not a local save conflict. */
+  private sharedPause = false;
 
   constructor(
     readonly vaultKey: string,
@@ -170,7 +176,16 @@ export class EditorSession {
     private readonly autosaveMs = AUTOSAVE_MS,
     /** The core's live parse of this note (7.2), kept in step with every edit. */
     readonly live: LiveSync | null = null,
+    /** Real-time collaboration (W7); the note is shared only if the vault declares it. */
+    collab: CollabBackend | null = null,
   ) {
+    const self = this;
+    this.shared = live && collab ? new SharedNote(live, collab, {
+      get text() { return self.text; },
+      applyRemote: (batches) => this.applyRemote(batches),
+      scheduleWrite: () => this.scheduleAutosave(),
+      stateChanged: (state) => this.sharedStateChanged(state),
+    }) : null;
     [this.path, this.setPath] = createSignal(path);
     [this.status, this.setStatus] = createSignal<EditorStatus>({ kind: "loading" });
     [this.diskText, this.setDiskText] = createSignal<string | null>(null);
@@ -253,15 +268,107 @@ export class EditorSession {
   async load(): Promise<void> {
     this.setStatus({ kind: "loading" });
     try {
-      const doc = await this.backend.read(this.path());
+      const doc = await this.readListed();
       if (this.closed) return;
       if (doc.note_entity_id && !this.adoptNoteEntityId(doc.note_entity_id)) {
         this.fail(new Error("This note identity is already open at another path. Close that session before reopening it here."));
         return;
       }
       this.adoptDisk(doc.text, doc.revision, !doc.lossy, doc.vault_read_only);
+      if (this.shared && this.status().kind === "clean") await this.startSharing();
     } catch (e) {
       this.fail(e);
+    }
+  }
+
+  /** Joins the note's shared document if the vault shares it. A failure leaves the
+   *  note a local session; the reason shows in the collaboration state. */
+  private async startSharing(): Promise<void> {
+    try {
+      await this.shared?.start();
+    } catch {
+      /* stays local: the live document restarts on the next edit */
+    }
+  }
+
+  /** Edits from the shared document (W7): another device's, or an undo the core ran.
+   *  They never enter this session's history and never go back to the core. */
+  applyRemote(batches: SourceEdit[][]): void {
+    for (const edits of batches) {
+      if (edits.length === 0) continue;
+      this.editGen++;
+      // Saved-range mapping cannot follow edits that did not start from the saved base.
+      this.untrackedEditGen = this.editGen;
+      const changes = ChangeSet.of(edits, this.state.doc.length);
+      this.state = this.state.update({
+        changes,
+        annotations: [
+          sessionChange.of({ source: this.path(), origin: "remote" }),
+          Transaction.addToHistory.of(false),
+          Transaction.remote.of(true),
+        ],
+      }).state;
+      const change = { source: this.path(), origin: "remote" as const };
+      for (const buffer of this.buffers) buffer.applyEdits(edits, change);
+    }
+    const s = this.status();
+    if (s.kind === "clean" || s.kind === "dirty" || s.kind === "error") this.setStatus({ kind: "dirty" });
+  }
+
+  /** The collaboration state as the status bar shows it, or null for a local note. */
+  get collabState(): CollabState | null {
+    const state = this.shared?.state();
+    return state && state.kind !== "off" ? state : null;
+  }
+
+  private sharedStateChanged(state: CollabState): void {
+    if (state.kind === "paused") {
+      this.sharedPause = true;
+      this.conflict("changed_on_disk", { size: 0, mtime_ms: null, hash: state.disk_hash });
+    } else if (this.sharedPause && (state.kind === "synced" || state.kind === "waiting")) {
+      this.sharedPause = false;
+      this.setDiskText(null);
+      this.setStatus({ kind: this.dirty ? "dirty" : "clean" });
+    }
+  }
+
+  /** The shared note's save: the core writes it if this device holds the lease. */
+  private runSharedWrite(): Promise<void> {
+    clearTimeout(this.timer);
+    const gen = this.editGen;
+    this.setStatus({ kind: "saving" });
+    const attempt = (async () => {
+      try {
+        const state = await this.shared!.materialize();
+        if (state.kind === "paused") return; // the pause shows as a conflict
+        this.savedGen = Math.max(this.savedGen, gen);
+        this.setStatus({ kind: this.dirty ? "dirty" : "clean" });
+        if (this.dirty) this.scheduleAutosave();
+      } catch (e) {
+        this.fail(e);
+      }
+    })();
+    this.inFlight = attempt.then(async () => {
+      this.inFlight = null;
+      for (const e of this.deferred.splice(0)) await this.handleEvent(e);
+      if (this.saveAgain) {
+        this.saveAgain = false;
+        await this.save();
+      }
+    });
+    return this.inFlight;
+  }
+
+  /** A note the app has just created is missing from the vault's file list until the next
+   *  index pass lists it (about a second), so `not_in_vault` is retried briefly on load. */
+  private async readListed() {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.backend.read(this.path());
+      } catch (e) {
+        if (hostErrorCode(e) !== "not_in_vault" || attempt > 5 || this.closed) throw e;
+        await new Promise((resolve) => setTimeout(resolve, 100 * attempt));
+      }
     }
   }
 
@@ -310,6 +417,10 @@ export class EditorSession {
       return this.inFlight;
     }
     const kind = this.status().kind;
+    if (this.shared?.active) {
+      if (!this.dirty || kind === "loading" || kind === "read_only" || kind === "conflict") return Promise.resolve();
+      return this.runSharedWrite();
+    }
     if (!this.base || !this.dirty || kind === "loading" || kind === "read_only" || kind === "conflict") {
       return Promise.resolve();
     }
@@ -322,6 +433,27 @@ export class EditorSession {
   }
 
   async handleEvent(e: VaultEvent): Promise<void> {
+    if (e.type === "collab_changed") {
+      if (!this.shared || this.closed) return;
+      const entity = this.noteEntityId;
+      if (e.config || entity === null || e.entities.includes(entity) || !this.shared.active) {
+        if (this.shared.active || this.status().kind === "clean") await this.shared.pull();
+        if (this.shared.active) {
+          // A lease release or a peer's write may let this device write, or end a pause.
+          await this.shared.materialize();
+          if (this.dirty) this.scheduleAutosave();
+        }
+      }
+      return;
+    }
+    if (this.shared?.active && "path" in e && e.path === this.path()
+      && (e.type === "file_changed" || e.type === "note_saved" || e.type === "file_created")) {
+      // A shared note's file is written by one lease holder; the core tells a peer's
+      // write from an external edit (7.6). Nothing here reloads it.
+      if (this.inFlight) this.deferred.push(e);
+      else await this.shared.materialize();
+      return;
+    }
     if (e.type === "file_renamed") {
       if (e.from === this.path()) {
         if (e.in_app) {
@@ -368,11 +500,23 @@ export class EditorSession {
         const status = this.status();
         if (status.kind !== "conflict" || status.reason !== "removed") return;
         if (this.restored) this.conflict("changed_on_disk", this.base);
-        else this.setStatus({ kind: this.dirty ? "dirty" : "clean" });
+        else {
+          this.setStatus({ kind: this.dirty ? "dirty" : "clean" });
+          if (this.dirty) this.scheduleAutosave();
+        }
       }
     } catch (e) {
       this.fail(e);
     }
+  }
+
+  /** After an index pass: a note the app has just created is missing from the vault's file
+   *  list until that pass lists it, so a "removed" note is read or checked again then. */
+  async recheckRemoved(): Promise<void> {
+    const status = this.status();
+    if (status.kind !== "conflict" || status.reason !== "removed") return;
+    if (this.base) await this.checkDisk();
+    else if (!this.restored && !this.dirty) await this.load();
   }
 
   /** Runs a write made outside this session (make portable) on a settled note, then takes
@@ -391,6 +535,12 @@ export class EditorSession {
   /** Conflict resolution: discard the buffer and take the disk version. */
   async reloadFromDisk(): Promise<void> {
     if (this.inFlight) await this.inFlight;
+    if (this.shared?.active && this.sharedPause) {
+      // Shared: the disk version becomes the shared text for every device.
+      const snapshot = await this.conflictSnapshot();
+      await this.resolveSharedCompare(snapshot, snapshot.disk);
+      return;
+    }
     try {
       const doc = await this.backend.read(this.path());
       this.adoptDisk(doc.text, doc.revision, !doc.lossy, doc.vault_read_only);
@@ -402,6 +552,12 @@ export class EditorSession {
   /** Conflict resolution: write the buffer over whatever is on disk now, by choice. */
   async keepMine(): Promise<void> {
     if (this.inFlight) await this.inFlight;
+    if (this.shared?.active && this.sharedPause) {
+      // Shared: the shared text is written over the external version, by choice.
+      const snapshot = await this.conflictSnapshot();
+      await this.resolveSharedCompare(snapshot, snapshot.draft);
+      return;
+    }
     if (!this.base) return;
     try {
       const st = await this.backend.check(this.path(), this.base);
@@ -454,6 +610,7 @@ export class EditorSession {
    *  revision-checked save path. */
   async applyConflictCompare(snapshot: ConflictSnapshot, mergedText: string): Promise<CompareApplyResult> {
     if (this.status().kind !== "conflict") return "not_conflicted";
+    if (this.shared?.active && this.sharedPause) return this.resolveSharedCompare(snapshot, mergedText);
     if (snapshot.generation !== this.editGen || snapshot.draft !== this.text) return "stale_draft";
     const doc = await this.backend.read(this.path());
     if (snapshot.generation !== this.editGen || snapshot.draft !== this.text) return "stale_draft";
@@ -482,6 +639,25 @@ export class EditorSession {
     await this.save();
     const status = this.status();
     return status.kind === "clean" ? "saved" : status.kind === "conflict" ? "stale_disk" : "save_failed";
+  }
+
+  /** A paused shared note: the confirmed text becomes a shared edit, and the core
+   *  writes it over the external version it was compared with (7.6). */
+  private async resolveSharedCompare(snapshot: ConflictSnapshot, mergedText: string): Promise<CompareApplyResult> {
+    if (snapshot.generation !== this.editGen || snapshot.draft !== this.text) return "stale_draft";
+    try {
+      const sync = await this.shared!.resolve(mergedText, snapshot.diskRevision.hash);
+      if (!sync) return "save_failed";
+      this.savedGen = this.editGen;
+      this.sharedPause = false;
+      this.setDiskText(null);
+      this.setStatus({ kind: "clean" });
+      return "saved";
+    } catch (e) {
+      if (hostErrorCode(e) === "stale_disk") return "stale_disk";
+      this.fail(e);
+      return "save_failed";
+    }
   }
 
   /** Receives a CLI patch for a clean, open note. The disk compare-and-swap is still
@@ -544,8 +720,19 @@ export class EditorSession {
    *  a snapshot of this note's text, never on the view. */
   async close(): Promise<string | null> {
     if (this.closed) return null;
-    this.closed = true;
     clearTimeout(this.timer);
+    if (this.shared?.active) {
+      // Shared text is durable in this device's log; write it back if this device may,
+      // then let the core release the lease when the live document closes.
+      if (this.dirty && this.status().kind !== "conflict") await this.save();
+      while (this.inFlight) await this.inFlight;
+      this.closed = true;
+      this.shared.close();
+      this.live?.close();
+      return null;
+    }
+    this.closed = true;
+    this.shared?.close();
     this.live?.close();
     if (this.dirty) await this.save();
     while (this.inFlight) await this.inFlight;
@@ -733,8 +920,24 @@ export class EditorSession {
     return true;
   }
 
-  undo(): boolean { return !this.cliPatchPending && !this.movePending && this.runHistory(undo); }
-  redo(): boolean { return !this.cliPatchPending && !this.movePending && this.runHistory(redo); }
+  undo(): boolean {
+    if (this.shared?.active) return this.sharedUndo(false);
+    return !this.cliPatchPending && !this.movePending && this.runHistory(undo);
+  }
+  redo(): boolean {
+    if (this.shared?.active) return this.sharedUndo(true);
+    return !this.cliPatchPending && !this.movePending && this.runHistory(redo);
+  }
+
+  /** On a shared note, undo is Yrs's, scoped to this device's own text edits (D108).
+   *  App-value steps are not undone from here while the note is shared. */
+  private sharedUndo(redo: boolean): boolean {
+    if (!this.shared) return false;
+    void this.shared.undo(redo).then((changed) => {
+      if (!changed) this.setHistoryNotice(redo ? "Nothing of yours to redo." : "Nothing of yours to undo.");
+    }, (e) => this.fail(e));
+    return true;
+  }
 
   /** Records an app part the inspector has already written as one step (D98). */
   recordAppStep(part: AppPart): void {

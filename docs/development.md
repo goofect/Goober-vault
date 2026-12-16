@@ -4,7 +4,7 @@ One Rust workspace and one frontend package. There is no other package.json or a
 
 | Part | Where | Tooling |
 | --- | --- | --- |
-| Rust workspace | `Cargo.toml` (root): `crates/core`, `crates/cli`, `app/src-tauri` | Rust stable (rustup) |
+| Rust workspace | `Cargo.toml` (root): `crates/core`, `crates/cli`, `crates/ext`, `app/src-tauri` | Rust stable (rustup) |
 | Frontend | `app/` | Node 24+, npm 11 (lockfile `app/package-lock.json`) |
 
 ## Commands
@@ -27,8 +27,8 @@ Run Rust commands from the repo root, and JavaScript commands from `app/`.
 `npm run tauri dev` starts Vite on port 1420 and the Tauri host together (see
 `app/src-tauri/tauri.conf.json`).
 
-The roadmap's `notes` CLI (W5) adds `validate`, `query`, `patch`, `migrate`, `index`,
-`transfer`, `catalog`, `doctor`, and `context`. Those are not built yet.
+The `notes` CLI (W5) also has `validate`, `query`, `patch`, `migrate`, `index`,
+`transfer`, `catalog`, `doctor`, and `context`; run `cargo run -p notes-cli -- --help`.
 
 SQLite must meet the roadmap's version rule (D45): 3.51.3 and later 3.51 releases, or 3.53.0
 and later. Every 3.52 release is refused. Check the rule before changing the bundled SQLite.

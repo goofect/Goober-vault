@@ -1,0 +1,201 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?xml-model href="schema/refactor-doc.xsd" type="application/xml" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<doc xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="schema/refactor-doc.xsd"
+     id="research" status="draft" updated="2026-12-15" xml:lang="en">
+  <title>Research behind the refactor</title>
+  <summary>
+    <p>What the sources say about structuring an app like this one (a single-user desktop app: Rust core, Tauri host, SolidJS and CodeMirror UI, SQLite index), and which advice applies here. Each finding names its source and the date it was read. The conventions and the target architecture cite these findings by id.</p>
+  </summary>
+
+  <section id="system-design">
+    <title>The GeeksforGeeks system design tutorial</title>
+    <finding id="F-GFG-SCOPE" applies="partly" basis="checked">
+      <topic>What the tutorial covers</topic>
+      <source href="https://www.geeksforgeeks.org/system-design/system-design-tutorial/" read="2026-12-15">System Design Tutorial (GeeksforGeeks)</source>
+      <says>The page is mostly an index of links. It splits system design into high-level design (architectural styles, scalability, databases, consistency and availability, load balancing, caching, API gateways, message queues, CDNs, distributed systems) and low-level design (object-oriented design, modularity and interfaces, SOLID, DRY, KISS, YAGNI, UML, design patterns). It frames the goal as meeting functional and non-functional requirements and keeping a system maintainable as needs change.</says>
+      <here>The low-level design half applies directly: modularity, clear interfaces, SOLID, DRY, KISS and YAGNI shape the conventions and the layers. From the high-level half, only maintainability, reliability, caching and event-driven design apply, and the app already has the last two (a derived SQLite index and typed events).</here>
+    </finding>
+    <finding id="F-GFG-NOT" applies="no" basis="checked">
+      <topic>The distributed-systems advice</topic>
+      <source href="https://www.geeksforgeeks.org/system-design/system-design-tutorial/" read="2026-12-15">System Design Tutorial (GeeksforGeeks)</source>
+      <says>Microservices, load balancers, API gateways, CDNs, sharding, the CAP theorem and horizontal scaling are for systems that serve many users over a network.</says>
+      <here>This app runs as one process for one person on one machine. Splitting it into services would add network boundaries and failure modes with no user to serve. Real-time collaboration (roadmap W7) adds peers, but the roadmap already fixes its design (Yrs, a single-writer lease), so it needs no new tier. See <ref to="target-architecture.xml#R1"/>.</here>
+    </finding>
+    <finding id="F-GFG-FAULT" applies="yes" basis="reported">
+      <topic>Fault tolerance</topic>
+      <source href="https://www.geeksforgeeks.org/system-design/fault-tolerance-in-system-design/" read="2026-12-15">Fault Tolerance in System Design (GeeksforGeeks)</source>
+      <says>Retries with timeouts, circuit breakers, fault isolation, graceful degradation and failure simulation.</says>
+      <here>The app already has each: index writes retry at 100, 200 and 300 ms, block-move sweeps back off exponentially from 250 ms, a hydration timeout, query cancellation, the read-only fallback (D66) and the data-safety tests. Keep them when code moves.</here>
+    </finding>
+    <finding id="F-GFG-RELIABILITY" applies="partly" basis="reported">
+      <topic>Reliability</topic>
+      <source href="https://www.geeksforgeeks.org/system-design/reliability-in-system-design/" read="2026-12-15">Reliability in System Design (GeeksforGeeks)</source>
+      <says>Monitor the system and track mean time between failures, mean time to repair and error rate.</says>
+      <here>A gap: the <code>metrics</code> command reports only startup time and memory. <guess>Counting index failures, save conflicts and catalog gaps per session would cover error rate without any network reporting.</guess></here>
+    </finding>
+    <finding id="F-GFG-MAINTAIN" applies="yes" basis="reported">
+      <topic>Maintainability</topic>
+      <source href="https://www.geeksforgeeks.org/system-design/maintainability-in-system-design/" read="2026-12-15">Maintainability in System Design (GeeksforGeeks)</source>
+      <says>SOLID, low coupling, documentation, CI and regular refactoring.</says>
+      <here>The layers, the conventions and the lane checks are this advice applied.</here>
+    </finding>
+    <finding id="F-GFG-EVENT-ERRORS" applies="partly" basis="reported">
+      <topic>Error handling in event-driven systems</topic>
+      <source href="https://www.geeksforgeeks.org/system-design/error-handling-in-event-driven-architecture/" read="2026-12-15">Error Handling in Event-Driven Architecture (GeeksforGeeks)</source>
+      <says>Dead-letter queues, backoff with jitter, idempotency through IDs, and monitoring of failure rates and queue depth.</says>
+      <here>The catalog has the equivalents: <path>.notes-app/catalog/conflicts/</path> as a dead-letter store and (device ID, sequence) pairs as idempotency keys. Jitter is not needed with one writer thread.</here>
+    </finding>
+    <finding id="F-GFG-EVENT-SOURCING" applies="yes" basis="reported">
+      <topic>Event sourcing</topic>
+      <source href="https://www.geeksforgeeks.org/system-design/event-sourcing-pattern/" read="2026-12-15">Event Sourcing Pattern (GeeksforGeeks)</source>
+      <says>Snapshots, replay without side effects, and versioned events.</says>
+      <here>The catalog has checkpoints, pruning and a format version; an unknown version stops replay instead of skipping events. The catalog split (P5-S2) must keep all three.</here>
+    </finding>
+    <finding id="F-GFG-CACHE" applies="no" basis="reported">
+      <topic>Cache eviction</topic>
+      <source href="https://www.geeksforgeeks.org/system-design/cache-eviction-policies-system-design/" read="2026-12-15">Cache Eviction Policies (GeeksforGeeks)</source>
+      <says>LRU, LFU, FIFO and random eviction.</says>
+      <here>Not needed: the index is a rebuildable derived store, not a bounded cache, and the host image registry is keyed by path and cleared on each vault open.</here>
+    </finding>
+    <finding id="F-GFG-BACKUP" applies="yes" basis="reported">
+      <topic>Backup and disaster recovery</topic>
+      <source href="https://www.geeksforgeeks.org/cloud-computing/what-is-data-backup-and-disaster-recovery/" read="2026-12-15">What is Data Backup and Disaster Recovery (GeeksforGeeks)</source>
+      <says>The 3-2-1 rule, integrity checks and restore drills.</says>
+      <here>The app has a BLAKE3-verified workspace backup and detects a device restored from backup (roadmap 4.2).</here>
+    </finding>
+    <finding id="F-GFG-OOP" applies="partly" basis="reported">
+      <topic>Object-oriented concepts for system design</topic>
+      <source href="https://www.geeksforgeeks.org/system-design/object-oriented-programingoop-concepts-for-designing-sytems/" read="2026-12-15">OOP Concepts for Designing Systems (GeeksforGeeks)</source>
+      <says>Encapsulation, abstraction, inheritance and polymorphism as tools for designing components with clear boundaries.</says>
+      <here>Rust has no inheritance; the rest maps to private fields with named methods (encapsulation) and traits (abstraction, polymorphism). The mapping branch applied it: the session publishes through an <code>EventSink</code> trait, and its shared state is built from small components (<code>MoveReports</code>, <code>QuerySubscriptions</code>). See <ref to="conventions.xml#C-RS-13"/>.</here>
+    </finding>
+    <finding id="F-GFG-UML" applies="partly" basis="reported">
+      <topic>UML</topic>
+      <source href="https://www.geeksforgeeks.org/system-design/unified-modeling-language-uml-introduction/" read="2026-12-15">Unified Modeling Language (UML) Introduction (GeeksforGeeks)</source>
+      <says>Structural diagrams (class, component, package, deployment) and behavioural ones (sequence, state machine) to communicate a design.</says>
+      <here>The mapping branch adds <path>docs/uml.md</path> with six Mermaid diagrams of those kinds, each naming its source files. Diagrams describe the code; they never decide anything the roadmap or these documents do not.</here>
+    </finding>
+  </section>
+
+  <section id="rust">
+    <title>Rust workspace and module structure</title>
+    <finding id="F-RUST-FLAT" applies="yes" basis="checked">
+      <topic>Flat workspace layout</topic>
+      <source href="https://matklad.github.io/2021/08/22/large-rust-workspaces.html" read="2026-12-15">Large Rust Workspaces (matklad)</source>
+      <says>For roughly ten thousand to a million lines, put every crate directly under <path>crates/</path>, name each folder after its crate, keep a virtual manifest at the root, and keep <path>src/</path> even for one-file crates.</says>
+      <here>The repository already has a virtual root manifest. If the core is ever split into crates, the new crates go directly under <path>crates/</path> with matching names.</here>
+    </finding>
+    <finding id="F-RUST-MS" applies="yes" basis="checked">
+      <topic>Workspace-wide dependencies and lints</topic>
+      <source href="https://microsoft.github.io/rust-guidelines/guidelines/project/" read="2026-12-15">Microsoft Rust guidelines: project</source>
+      <source href="https://doc.rust-lang.org/cargo/reference/lints.html" read="2026-12-15">The Cargo Book: lints</source>
+      <says>Declare shared dependency versions once in <code>[workspace.dependencies]</code> and have members inherit them; keep crates in one flat folder; use the latest edition. Workspace lints live in <code>[workspace.lints]</code> and a member inherits them only with <code>[lints] workspace = true</code>; Cargo now warns (<code>missing_lints_inheritance</code>) when a member forgets.</says>
+      <here>As of this date <code>rusqlite</code> and <code>tempfile</code> are declared separately in <path>crates/core/Cargo.toml</path> and <path>app/src-tauri/Cargo.toml</path>, and there is no <code>[workspace.lints]</code>; CI passes <code>-D warnings</code> on the command line instead.</here>
+    </finding>
+    <finding id="F-RUST-MODFILES" applies="yes" basis="checked">
+      <topic>Module file layout</topic>
+      <source href="https://doc.rust-lang.org/book/ch07-05-separating-modules-into-different-files.html" read="2026-12-15">The Rust Book, 7.5: separating modules into different files</source>
+      <source href="https://rust.googlesource.com/rust-clippy/+/refs/heads/beta/clippy_lints/src/module_style.rs" read="2026-12-15">Clippy: module_style lints</source>
+      <says>A module's children can live in <path>foo/mod.rs</path> or, in the newer style, in <path>foo.rs</path> beside a <path>foo/</path> folder. Clippy's <code>mod_module_files</code> lint enforces the newer style.</says>
+      <here>The refactor uses <path>foo.rs</path> plus <path>foo/</path>, and the phase 1 work already does (reported by the mapping thread).</here>
+    </finding>
+    <finding id="F-RUST-API" applies="yes" basis="checked">
+      <topic>Naming and API shape</topic>
+      <source href="https://rust-lang.github.io/api-guidelines/checklist.html" read="2026-12-15">Rust API Guidelines checklist</source>
+      <says>Casing follows RFC 430; conversions use <code>as_</code>, <code>to_</code> and <code>into_</code>; getters drop the <code>get_</code> prefix; error types are meaningful and implement <code>std::error::Error</code>.</says>
+      <here>Used for new and moved public items. Existing names stay as they are during the refactor, because renaming is not moving.</here>
+    </finding>
+    <finding id="F-CYCLES" applies="partly" basis="checked">
+      <topic>Detecting module cycles</topic>
+      <source href="https://lib.rs/crates/cargo-modules" read="2026-12-15">cargo-modules on lib.rs</source>
+      <says><code>cargo modules dependencies --acyclic</code> fails when a crate's module graph has a cycle. Its last release listed was February 2025, under MPL-2.0.</says>
+      <here>A plain test inside the repository (<path>crates/core/tests/architecture.rs</path>, added in PR 187) does the job with no new tool to install or keep current. cargo-modules stays useful for drawing the graph by hand.</here>
+    </finding>
+  </section>
+
+  <section id="tauri">
+    <title>Tauri host</title>
+    <finding id="F-TAURI-CMD" applies="yes" basis="checked">
+      <topic>Commands in modules</topic>
+      <source href="https://v2.tauri.app/develop/calling-rust/" read="2026-12-15">Tauri 2: calling Rust from the frontend</source>
+      <says>Commands may live in other modules if they are <code>pub</code>, and are registered by module path. Command names must be unique across the whole app, because the module path is not part of the name the frontend calls. Everything a command returns, errors included, must be serializable.</says>
+      <here>Command bodies move to <path>app/src-tauri/src/commands/</path>; names stay unchanged; the <code>generate_handler!</code> list stays in <path>lib.rs</path> because a test reads it from there.</here>
+    </finding>
+    <finding id="F-TAURI-STATE" applies="yes" basis="checked">
+      <topic>Managed state</topic>
+      <source href="https://v2.tauri.app/develop/state-management/" read="2026-12-15">Tauri 2: state management</source>
+      <says>Tauri wraps managed state for you, so <code>Arc</code> is not needed. A standard-library <code>Mutex</code> is usually right, and an async one is needed only when a lock is held across an <code>.await</code>. A state type that does not match fails at run time, not at compile time.</says>
+      <here>The host keeps its <code>std::sync</code> locks. A type alias per state type avoids the run-time mismatch.</here>
+    </finding>
+  </section>
+
+  <section id="ui">
+    <title>UI and editor</title>
+    <finding id="F-CM6" applies="yes" basis="checked">
+      <topic>CodeMirror 6 structure</topic>
+      <source href="https://codemirror.net/docs/guide/" read="2026-12-15">CodeMirror System Guide</source>
+      <says>Editor state is an immutable value changed only through transactions. Data that extensions keep belongs in state fields, updated by effects. View plugins hold DOM and event handling, keep no state of their own, and undo their changes in <code>destroy</code>. Settings change at run time through compartments. An extension module should export a function that returns its extension, and create static values once so deduplication works.</says>
+      <here>Becomes the editor conventions. It also matches roadmap invariant 4: CodeMirror presents, Rust owns structure.</here>
+    </finding>
+    <finding id="F-SOLID2" applies="partly" basis="checked">
+      <topic>Solid 2.0</topic>
+      <source href="https://alternativeto.net/news/2026/11/solid-2-0-reaches-stable-after-five-years-rebuilding-async-into-its-reactive-core/" read="2026-12-15">Solid 2.0 reaches stable (AlternativeTo, 19 November 2026)</source>
+      <says>Solid 2.0 is stable. It moves async into the reactive core and removes <code>createResource</code>, <code>batch</code>, <code>startTransition</code>, <code>on</code>, <code>produce</code>, <code>createComputed</code> and <code>createMutable</code>.</says>
+      <here>The app is on solid-js 1.9.20 and uses <code>createResource</code> in three components. An upgrade changes code, not just structure, so it is kept out of the refactor. See <ref to="index.xml#Q-SOLID2"/>.</here>
+    </finding>
+  </section>
+
+  <section id="method">
+    <title>How to refactor safely</title>
+    <finding id="F-STRANGLER" applies="yes" basis="checked">
+      <topic>Incremental change behind a stable surface</topic>
+      <source href="https://www.martinfowler.com/bliki/StranglerFigApplication.html" read="2026-12-15">Strangler Fig Application (Martin Fowler)</source>
+      <says>Replace a system step by step behind a stable interface instead of in one rewrite, so each step can ship and be checked on its own.</says>
+      <here>The stable interfaces here are the Host API command names, the crate's public paths and the screens' imports from <path>app/src/host</path>. Each step keeps them and moves what is behind them.</here>
+    </finding>
+  </section>
+
+  <section id="agents">
+    <title>Tools for the coding agents</title>
+    <finding id="F-CODEX" applies="yes" basis="checked">
+      <topic>How Codex picks up project tools</topic>
+      <source href="https://codex.danielvaughan.com/2026/04/12/codex-cli-customisation-stack-unified-system/" read="2026-12-15">The Codex CLI customisation stack</source>
+      <says>Codex reads <path>AGENTS.md</path>, finds skills (folders with a <path>SKILL.md</path>) in <path>.agents/skills/</path> at the repository root, and starts MCP servers from <code>[mcp_servers.NAME]</code> settings, which <code>-c</code> flags can also set. Project <path>.codex/</path> settings are skipped for untrusted folders.</says>
+      <here>The lanes put refactor recipes in <path>.agents/skills/</path> and pass MCP servers with <code>-c</code> flags, which work in every lane worktree whether or not it is trusted.</here>
+    </finding>
+    <finding id="F-SERENA" applies="yes" basis="checked">
+      <topic>Symbol-level editing for agents</topic>
+      <source href="https://oraios.github.io/serena/02-usage/030_clients.html" read="2026-12-15">Serena: connecting your MCP client</source>
+      <says>Serena is an MCP server that uses language servers to find symbols and references and to edit by symbol. For Codex it runs as <code>serena start-mcp-server --project-from-cwd --context=codex</code>.</says>
+      <here>Given to the lane agents that write code. Never to the review seats, because it can edit files from outside Codex's sandbox. Its licence was not confirmed from here.</here>
+    </finding>
+    <finding id="F-ASTGREP" applies="yes" basis="checked">
+      <topic>Structural code search</topic>
+      <source href="https://cdn.jsdelivr.net/gh/ast-grep/ast-grep-mcp@main/README.md" read="2026-12-15">ast-grep MCP server README</source>
+      <says>An experimental MCP server over the ast-grep CLI that searches code by syntax pattern or YAML rule. It does not edit.</says>
+      <here>Given to every lane seat for finding callers and patterns before and after a move.</here>
+    </finding>
+  </section>
+
+  <section id="xml">
+    <title>XML and accessibility</title>
+    <finding id="F-XML-XAG" applies="yes" basis="checked">
+      <topic>Designing an accessible XML vocabulary</topic>
+      <source href="https://www.w3.org/TR/XAG" read="2026-12-15">XML Accessibility Guidelines (W3C Working Draft, 3 October 2002)</source>
+      <says>Capture meaning in markup and keep presentation out of it; give every document a title and summary; provide navigable structure; reuse accessible vocabularies where they fit; give human-readable definitions of every element; and let a reader get from a document to its schema.</says>
+      <here>The refactor docs follow it: meaning-only elements, title and summary first, nested titled sections, a schema with a plain definition of every element, linked from each document. The draft is old and never became a Recommendation, so it guides rather than rules.</here>
+    </finding>
+    <finding id="F-XML-DITA" applies="partly" basis="checked">
+      <topic>Standard vocabularies: DocBook and DITA</topic>
+      <source href="https://dita-lang.org/compare" read="2026-12-15">How DITA compares</source>
+      <says>DocBook and DITA are mature XML vocabularies with HTML and PDF publishing. DocBook's OASIS committee closed in 2024. Both pay off for large, multi-author, translated or reused content; lightweight formats are often better for small sets.</says>
+      <here>Four documents do not justify either. A small vocabulary with typed elements for rules, decisions, layers and steps lets agents read those directly. See <ref to="target-architecture.xml#R5"/>.</here>
+    </finding>
+    <finding id="F-XML-XSLT" applies="yes" basis="checked">
+      <topic>Browsers dropping XSLT</topic>
+      <source href="https://developer.chrome.com/docs/web-platform/deprecating-xslt" read="2026-12-15">Removing XSLT for a more secure browser (Chrome)</source>
+      <says>Chrome stops running XSLT on Stable from version 158 (17 November 2026) and for everyone from version 176 (August 2027). Firefox and WebKit have said they will remove it too. The advice is to transform on a server or at build time.</says>
+      <here>An <code>xml-stylesheet</code> line will not make these documents readable in a browser. Any HTML version must be generated ahead of time by a script.</here>
+    </finding>
+  </section>
+</doc>

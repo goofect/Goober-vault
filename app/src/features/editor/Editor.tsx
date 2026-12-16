@@ -1,6 +1,6 @@
 import { EditorState, Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { createEffect, createSignal, For, type JSX, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
+import { createEffect, createSignal, For, type JSX, Match, on, onCleanup, onMount, Show, Switch, untrack } from "solid-js";
 import { AlertIcon } from "../icons";
 import type { EditorBackend } from "./contract";
 import { fromDisk, readOnly, noteEditorExtensions } from "./extensions";
@@ -10,6 +10,7 @@ import { type EmbedContent, type ImageSource, readOnlyReconfigured, redrawTasks,
 import { acquireSession, dropDraft, park, registerEditorFocus, returnParked, takeParked } from "./registry";
 import { EditorSession, fromSession, sessionChange, type EditorBuffer, type EditorStatus } from "./session";
 import { LiveSync, type LiveBackend } from "./liveSync";
+import { collabLabel, type CollabBackend } from "./collab";
 import { host, type FormulaDiagnostic, type TaskStatusDefinition } from "../../host";
 import { mountLiveMirror } from "./mirror";
 import { mountLiveViewBlock, mountStaticViewBlock } from "./viewBlocks";
@@ -56,6 +57,14 @@ const hostLive: LiveBackend = {
   open: (key, path, revision, source) => host.liveOpen(key, path, revision, source),
   edit: (key, revision, batches) => host.liveEdit(key, revision, batches),
   close: (key) => host.liveClose(key),
+};
+
+const hostCollab: CollabBackend = {
+  open: (key, revision) => host.collabOpen(key, revision),
+  pull: (key, revision) => host.collabPull(key, revision),
+  materialize: (key) => host.collabMaterialize(key),
+  resolve: (key, revision, text, diskHash) => host.collabResolve(key, revision, text, diskHash),
+  undo: (key, revision, redo) => host.collabUndo(key, revision, redo),
 };
 
 /** One live parse per opened note session. The key names the vault and the note; until
@@ -268,7 +277,7 @@ export function Editor(props: EditorProps) {
           path,
           () => {
             const live = new LiveSync(`${vaultKey}\u0000${path}\u0000${++liveSessions}`, path, hostLive);
-            createdSession = new EditorSession(vaultKey, path, props.backend, undefined, live);
+            createdSession = new EditorSession(vaultKey, path, props.backend, undefined, live, hostCollab);
             return createdSession;
           },
           async (s) => {
@@ -314,6 +323,7 @@ export function Editor(props: EditorProps) {
       },
     ),
   );
+  createEffect(on(() => props.indexVersion, () => void session()?.recheckRemoved(), { defer: true }));
   createEffect(on(taskStatuses, () => view?.dispatch({ effects: redrawTasks.of(null) })));
   // A stale parse (null) keeps the view widgets, mapped through the edits, until the next
   // one (D146). Only a switch to another session clears them.
@@ -376,10 +386,11 @@ export function Editor(props: EditorProps) {
     ),
   );
 
-  createEffect(() => {
-    const p = session()?.path();
-    if (p && p !== props.path) props.onPathChange?.(p);
-  });
+  // Only the open note's own path moving (a rename) is reported. Tracking props.path too
+  // let a switch to another note run this before the new session, reporting the old path.
+  createEffect(on(() => session()?.path(), (p) => {
+    if (p && p !== untrack(() => props.path)) props.onPathChange?.(p);
+  }));
 
   const conflict = () => {
     const s = session()?.status();
@@ -442,6 +453,23 @@ export function Editor(props: EditorProps) {
               <span class="editor-status" data-state={s().status().kind}>
                 {statusLabel(s().status())}
               </span>
+              <Show when={s().collabState}>
+                {(state) => (
+                  <span class="editor-status" data-collab={state().kind} title={
+                    state().kind === "waiting" || state().kind === "unsupported"
+                      ? (state() as { reason: string }).reason
+                      : undefined
+                  }>
+                    {collabLabel(state())}
+                    <Show when={state().kind === "waiting"}>
+                      {" "}
+                      <button class="editor-action" data-kind="link" onClick={() => void s().shared?.retryNow()}>
+                        Retry sync
+                      </button>
+                    </Show>
+                  </span>
+                )}
+              </Show>
               {/* Saving is automatic and constant while typing; only states that need action are spoken. */}
               <span class="visually-hidden" role="status">
                 {["read_only", "error", "conflict"].includes(s().status().kind) ? statusLabel(s().status()) : ""}

@@ -9,6 +9,7 @@ import { vaultLifecycle } from "./lifecycle";
 import { clearExtensions, refreshExtensions } from "../features/extensions/registry";
 import { deliverQueryDelta } from "../features/rules";
 import { loadActiveTheme } from "../features/theme/apply";
+import { isReferenceLink, openReference } from "../features/library/state";
 
 const LAST_FOLDER = "notes.lastFolder"; // a preference only; the vault holds all content
 
@@ -393,6 +394,10 @@ export function notePathChanged(path: string) {
 
 /** Follows a [[wikilink]] or relative Markdown link from the open note. */
 export async function followLink(target: string, onMissing?: () => Promise<void> | void) {
+  if (isReferenceLink(target)) {
+    openReference(target);
+    return;
+  }
   if (/^[a-z][a-z0-9+.-]*:/i.test(target)) {
     setState("notice", `Links outside the folder don't open yet: ${target}`);
     return;

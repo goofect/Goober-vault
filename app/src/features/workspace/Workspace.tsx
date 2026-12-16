@@ -21,8 +21,13 @@ import { captureLayoutWeights } from "./layoutWeights";
 import { captureLayoutPanelMoves, capturePanelMoveAcrossAreas, layoutMoveTargets } from "./layoutMovement";
 import { installSplitKeyboardResize } from "./splitKeyboardResize";
 import { attachWorkspaceTransitionRoot, runWorkspaceTransition, skipWorkspaceTransition } from "./workspaceTransition";
+import { frameTask } from "./frameTask";
 import { acceptsPanelDrop, createPanelGroupDragGhost, draggedPanelId, setPanelDragPayload } from "./workspaceDnd";
 import { FALLBACK_LAYOUT_KEY, FALLBACK_PANEL_IDS, fallbackLayoutDocument } from "./fallbackLayout";
+
+// `migration.run` only dispatches this event: the migration sheet and its client load from
+// here on first use, so they add nothing to the entry bundle.
+window.addEventListener("migrations:open", () => void import("../migrations").then((m) => m.openMigrations()));
 
 const NOTE_PANEL = FALLBACK_PANEL_IDS.note;
 const FALLBACK_EDITOR_MINIMUM_SHARE = 1 / 3;
@@ -933,8 +938,14 @@ export function Workspace() {
     const registry = state.layoutRegistry;
     const dimensions = shellDimensions();
     if (!dock || !workspaceSized() || dimensions.width <= 0 || dimensions.height <= 0) return;
+    // Wait for the saved sidebar width, fold state and active layout, so the docks open once at
+    // their saved size instead of at the default size and then jumping. The read settles on
+    // failure too, so the code fallback always appears.
+    const openVault = state.vaultKey;
+    if (openVault && state.workspaceStateLoadedFor !== openVault) return;
 
-    if (selectedId === null) {
+    // Until the registry is known the code fallback stands in, as it did before state loaded.
+    if (selectedId === null || !registry) {
       cancelLayoutWrite();
       activeLayoutProjection = null;
       setMainAreaVisible(true);
@@ -1051,24 +1062,34 @@ export function Workspace() {
     fallbackLayout = dock.toJSON();
 
     let initialized = false;
+    let appliedWidth = -1;
+    let appliedHeight = -1;
     const applyInitialSize = () => {
       const width = root.clientWidth;
       const height = root.clientHeight;
-      setShellDimensions({
-        width: Math.max(shell.clientWidth, width),
-        height: Math.max(shell.clientHeight, height),
-      });
-      if (width <= 0 || height <= 0) return;
-      if (initialized) {
-        dock.layout(width, height);
+      const shellWidth = Math.max(shell.clientWidth, width);
+      const shellHeight = Math.max(shell.clientHeight, height);
+      const shellSize = untrack(shellDimensions);
+      if (shellSize.width !== shellWidth || shellSize.height !== shellHeight) {
+        setShellDimensions({ width: shellWidth, height: shellHeight });
+      }
+      if (width <= 0 || height <= 0) {
+        appliedWidth = -1;
+        appliedHeight = -1;
         return;
       }
+      if (initialized && width === appliedWidth && height === appliedHeight) return;
+      appliedWidth = width;
+      appliedHeight = height;
       dock.layout(width, height);
+      if (initialized) return;
       initialized = true;
       fallbackLayout = dock.toJSON();
       setWorkspaceSized(true);
     };
-    const resizeObserver = new ResizeObserver(applyInitialSize);
+    // The callback only schedules: laying out the dock inside it resizes what it observes.
+    const resizeFrame = frameTask(applyInitialSize);
+    const resizeObserver = new ResizeObserver(resizeFrame.schedule);
     resizeObserver.observe(root);
     applyInitialSize();
 
@@ -1178,6 +1199,7 @@ export function Workspace() {
       window.removeEventListener("blur", clearKeyboardTabSelection);
       shell.removeEventListener("keydown", onTabCloseKey, true);
       resizeObserver.disconnect();
+      resizeFrame.cancel();
       layoutListener.dispose();
       panelMoveListener.dispose();
       activePanelListener.dispose();

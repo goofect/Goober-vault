@@ -63,7 +63,7 @@ describe("active theme application", () => {
     banner.remove();
   });
 
-  it("defers theme typography until the rendered Live Preview probe passes", () => {
+  it("applies theme typography, since editor line boxes are fixed lengths (D102)", () => {
     applyTheme(
       theme("paper", {
         "--text-size": "24px",
@@ -76,14 +76,9 @@ describe("active theme application", () => {
     const layer = style.sheet!.cssRules[0] as CSSGroupingRule;
     const rule = layer.cssRules[0] as CSSStyleRule;
     expect(document.documentElement.getAttribute("data-active-theme")).toBe("paper");
-    expect(rule.style.getPropertyValue("--text-size")).toBe("");
-    expect(rule.style.getPropertyValue("--font-text")).toBe("");
+    expect(rule.style.getPropertyValue("--text-size")).toBe("24px");
+    expect(rule.style.getPropertyValue("--font-text")).toBe('"Avenir Next", sans-serif');
     expect(rule.style.getPropertyValue("--accent")).toBe("#2b5b84");
-
-    // The probe opts in; without this it would measure unchanged typography.
-    applyTheme(theme("paper", { "--text-size": "24px" }), { typography: true });
-    const probeRule = (layer.cssRules[0] as CSSStyleRule).style;
-    expect(probeRule.getPropertyValue("--text-size")).toBe("24px");
   });
 
   it("removes the selected theme and restores base tokens on fallback", () => {

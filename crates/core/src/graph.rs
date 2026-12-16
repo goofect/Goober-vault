@@ -332,6 +332,154 @@ pub fn export_obsidian_canvas(
         .map_err(|error| format!("could not serialize JSON Canvas: {error}"))
 }
 
+/// One card moved on a canvas: its new top-left corner in canvas coordinates.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct CanvasCardMove {
+    pub node_id: String,
+    #[ts(type = "number")]
+    pub x: i64,
+    #[ts(type = "number")]
+    pub y: i64,
+}
+
+/// Moves canvas cards (W6) in a saved view's JSON, changing nothing but coordinates.
+///
+/// A file card whose canonical note or block ID is on no other card keeps its coordinates in
+/// `positions`, keyed by that ID, so a rename never loses them; its size comes from the
+/// position it had, or from the card. Every other card keeps them on the card itself.
+pub fn move_canvas_cards(document: &mut Value, moves: &[CanvasCardMove]) -> Result<(), String> {
+    let nodes = document
+        .get("nodes")
+        .and_then(Value::as_array)
+        .ok_or("the saved view has no canvas cards")?;
+    let mut canonical_counts = HashMap::<String, usize>::new();
+    for node in nodes {
+        if let Some(canonical_id) = node.get("canonical_id").and_then(Value::as_str) {
+            *canonical_counts.entry(canonical_id.to_owned()).or_default() += 1;
+        }
+    }
+    // Check every move first, so a bad one leaves the document unchanged.
+    let mut seen = BTreeSet::new();
+    for card in moves {
+        if !seen.insert(card.node_id.as_str()) {
+            return Err(format!("canvas card '{}' is moved twice", card.node_id));
+        }
+        if !nodes
+            .iter()
+            .any(|node| node.get("id").and_then(Value::as_str) == Some(card.node_id.as_str()))
+        {
+            return Err(format!("canvas card '{}' is missing", card.node_id));
+        }
+    }
+    let mut position_moves = Vec::new();
+    for card in moves {
+        let nodes = document
+            .get_mut("nodes")
+            .and_then(Value::as_array_mut)
+            .ok_or("the saved view has no canvas cards")?;
+        let node = nodes
+            .iter_mut()
+            .find(|node| node.get("id").and_then(Value::as_str) == Some(card.node_id.as_str()))
+            .ok_or_else(|| format!("canvas card '{}' is missing", card.node_id))?;
+        let canonical_id = node
+            .get("canonical_id")
+            .and_then(Value::as_str)
+            .filter(|id| canonical_counts.get(*id) == Some(&1))
+            .map(str::to_owned);
+        match canonical_id {
+            Some(canonical_id) => {
+                let size = |key: &str| node.get(key).cloned().unwrap_or(Value::Null);
+                position_moves.push((canonical_id, card.x, card.y, size("width"), size("height")));
+            }
+            None => {
+                let object = node
+                    .as_object_mut()
+                    .ok_or_else(|| format!("canvas card '{}' is not an object", card.node_id))?;
+                object.insert("x".into(), card.x.into());
+                object.insert("y".into(), card.y.into());
+            }
+        }
+    }
+    if position_moves.is_empty() {
+        return Ok(());
+    }
+    let object = document
+        .as_object_mut()
+        .ok_or("the saved view is not a JSON object")?;
+    let positions = object
+        .entry("positions")
+        .or_insert_with(|| Value::Object(Default::default()))
+        .as_object_mut()
+        .ok_or("canvas positions must be an object")?;
+    for (canonical_id, x, y, width, height) in position_moves {
+        let entry = positions
+            .entry(canonical_id)
+            .or_insert_with(|| serde_json::json!({ "width": width, "height": height }));
+        let entry = entry
+            .as_object_mut()
+            .ok_or("a canvas position must be an object")?;
+        entry.insert("x".into(), x.into());
+        entry.insert("y".into(), y.into());
+    }
+    Ok(())
+}
+
+/// Adds a card to a saved view's JSON (W6). Its ID must be new.
+pub fn add_canvas_card(document: &mut Value, node: &CanvasNode) -> Result<(), String> {
+    let object = document
+        .as_object_mut()
+        .ok_or("the saved view is not a JSON object")?;
+    let nodes = object
+        .entry("nodes")
+        .or_insert_with(|| Value::Array(Vec::new()))
+        .as_array_mut()
+        .ok_or("canvas cards must be a list")?;
+    if nodes
+        .iter()
+        .any(|existing| existing.get("id").and_then(Value::as_str) == Some(node.id.as_str()))
+    {
+        return Err(format!("canvas card '{}' already exists", node.id));
+    }
+    nodes.push(serde_json::to_value(node).map_err(|error| error.to_string())?);
+    Ok(())
+}
+
+/// Removes a card from a saved view's JSON (W6), with the JSON Canvas edges that end on it,
+/// and its stored position once no other card shows the same note or block. The note or
+/// block itself is not touched.
+pub fn remove_canvas_card(document: &mut Value, node_id: &str) -> Result<(), String> {
+    let object = document
+        .as_object_mut()
+        .ok_or("the saved view is not a JSON object")?;
+    let nodes = object
+        .get_mut("nodes")
+        .and_then(Value::as_array_mut)
+        .ok_or("the saved view has no canvas cards")?;
+    let index = nodes
+        .iter()
+        .position(|node| node.get("id").and_then(Value::as_str) == Some(node_id))
+        .ok_or_else(|| format!("canvas card '{node_id}' is missing"))?;
+    let removed = nodes.remove(index);
+    let canonical_id = removed.get("canonical_id").and_then(Value::as_str);
+    let still_shown = canonical_id.is_some_and(|id| {
+        nodes
+            .iter()
+            .any(|node| node.get("canonical_id").and_then(Value::as_str) == Some(id))
+    });
+    if let Some(edges) = object.get_mut("edges").and_then(Value::as_array_mut) {
+        edges.retain(|edge| {
+            edge.get("fromNode").and_then(Value::as_str) != Some(node_id)
+                && edge.get("toNode").and_then(Value::as_str) != Some(node_id)
+        });
+    }
+    if let (Some(canonical_id), false) = (canonical_id, still_shown)
+        && let Some(positions) = object.get_mut("positions").and_then(Value::as_object_mut)
+    {
+        positions.remove(canonical_id);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -458,5 +606,177 @@ mod tests {
             export_obsidian_canvas(&canvas, &BTreeMap::new()).unwrap(),
             "{}"
         );
+    }
+
+    #[test]
+    fn moving_cards_changes_only_their_coordinates() {
+        let mut document = serde_json::json!({
+            "id": "spatial",
+            "kind": "graph",
+            "custom": { "kept": true },
+            "nodes": [
+                { "id": "text", "type": "text", "text": "Alpha", "x": 0, "y": 0, "width": 10, "height": 10 },
+                { "id": "note", "type": "file", "file": "Alpha.md", "canonical_id": "note-alpha",
+                  "x": 5, "y": 5, "width": 20, "height": 30 },
+                { "id": "twin-a", "type": "file", "file": "Bravo.md", "canonical_id": "note-bravo",
+                  "x": 1, "y": 1, "width": 10, "height": 10 },
+                { "id": "twin-b", "type": "file", "file": "Bravo.md", "canonical_id": "note-bravo",
+                  "x": 2, "y": 2, "width": 10, "height": 10 }
+            ],
+            "positions": { "note-alpha": { "x": 7, "y": 7, "width": 40, "height": 50 } }
+        });
+        let moves = [
+            CanvasCardMove {
+                node_id: "text".into(),
+                x: -100,
+                y: 200,
+            },
+            CanvasCardMove {
+                node_id: "note".into(),
+                x: 300,
+                y: -4,
+            },
+            CanvasCardMove {
+                node_id: "twin-b".into(),
+                x: 9,
+                y: 9,
+            },
+        ];
+        move_canvas_cards(&mut document, &moves).unwrap();
+
+        assert_eq!(document["nodes"][0]["x"], -100);
+        assert_eq!(document["nodes"][0]["y"], 200);
+        // A unique canonical card moves in `positions` and keeps the size stored there.
+        assert_eq!(
+            document["positions"]["note-alpha"],
+            serde_json::json!({ "x": 300, "y": -4, "width": 40, "height": 50 })
+        );
+        assert_eq!(document["nodes"][1]["x"], 5);
+        // Two cards share an ID, so each keeps its own coordinates.
+        assert_eq!(document["nodes"][3]["x"], 9);
+        assert!(document["positions"].get("note-bravo").is_none());
+        assert_eq!(document["custom"]["kept"], true);
+        let canvas: GraphCanvas = serde_json::from_value(document).unwrap();
+        canvas.validate().unwrap();
+    }
+
+    #[test]
+    fn a_canonical_card_without_a_position_gets_one_with_its_own_size() {
+        let mut document = serde_json::json!({
+            "nodes": [{ "id": "note", "type": "file", "file": "Alpha.md", "canonical_id": "note-alpha",
+                        "x": 5, "y": 5, "width": 20, "height": 30 }]
+        });
+        move_canvas_cards(
+            &mut document,
+            &[CanvasCardMove {
+                node_id: "note".into(),
+                x: 1,
+                y: 2,
+            }],
+        )
+        .unwrap();
+        assert_eq!(
+            document["positions"]["note-alpha"],
+            serde_json::json!({ "x": 1, "y": 2, "width": 20, "height": 30 })
+        );
+    }
+
+    #[test]
+    fn moving_a_missing_or_repeated_card_changes_nothing() {
+        let original = serde_json::json!({
+            "nodes": [{ "id": "text", "type": "text", "text": "Alpha", "x": 0, "y": 0, "width": 10, "height": 10 }]
+        });
+        let mut document = original.clone();
+        let missing = [CanvasCardMove {
+            node_id: "gone".into(),
+            x: 1,
+            y: 1,
+        }];
+        assert!(move_canvas_cards(&mut document, &missing).is_err());
+        assert_eq!(document, original);
+        let repeated = [
+            CanvasCardMove {
+                node_id: "text".into(),
+                x: 1,
+                y: 1,
+            },
+            CanvasCardMove {
+                node_id: "text".into(),
+                x: 2,
+                y: 2,
+            },
+        ];
+        let mut document = original.clone();
+        assert!(move_canvas_cards(&mut document, &repeated).is_err());
+        assert_eq!(document, original);
+    }
+
+    #[test]
+    fn adding_and_removing_cards_keeps_the_canvas_valid() {
+        let mut document = serde_json::json!({
+            "nodes": [
+                { "id": "a", "type": "text", "text": "Alpha", "x": 0, "y": 0, "width": 10, "height": 10 },
+                { "id": "b", "type": "file", "file": "Bravo.md", "canonical_id": "note-bravo",
+                  "x": 20, "y": 0, "width": 10, "height": 10 }
+            ],
+            "edges": [{ "id": "e", "fromNode": "a", "toNode": "b" }],
+            "positions": { "note-bravo": { "x": 30, "y": 5, "width": 10, "height": 10 } }
+        });
+        let card = CanvasNode {
+            id: "c".into(),
+            kind: CanvasNodeKind::Text,
+            x: 1,
+            y: 2,
+            width: 260,
+            height: 120,
+            color: None,
+            file: None,
+            subpath: None,
+            text: Some("Item".into()),
+            url: None,
+            label: None,
+            background: None,
+            background_style: None,
+            canonical_id: None,
+            extra: BTreeMap::new(),
+        };
+        add_canvas_card(&mut document, &card).unwrap();
+        assert!(
+            add_canvas_card(&mut document, &card).is_err(),
+            "IDs stay unique"
+        );
+        remove_canvas_card(&mut document, "b").unwrap();
+
+        let canvas: GraphCanvas = serde_json::from_value(document.clone()).unwrap();
+        canvas.validate().unwrap();
+        assert_eq!(
+            canvas
+                .nodes
+                .iter()
+                .map(|node| node.id.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "c"]
+        );
+        assert!(
+            canvas.edges.is_empty(),
+            "the edge to the removed card goes too"
+        );
+        assert!(canvas.positions.is_empty());
+        assert!(remove_canvas_card(&mut document, "b").is_err());
+    }
+
+    #[test]
+    fn a_position_stays_while_another_card_shows_the_same_note() {
+        let mut document = serde_json::json!({
+            "nodes": [
+                { "id": "a", "type": "file", "file": "Bravo.md", "canonical_id": "note-bravo",
+                  "x": 0, "y": 0, "width": 10, "height": 10 },
+                { "id": "b", "type": "file", "file": "Bravo.md", "canonical_id": "note-bravo",
+                  "x": 20, "y": 0, "width": 10, "height": 10 }
+            ],
+            "positions": { "note-bravo": { "x": 30, "y": 5, "width": 10, "height": 10 } }
+        });
+        remove_canvas_card(&mut document, "a").unwrap();
+        assert!(document["positions"].get("note-bravo").is_some());
     }
 }

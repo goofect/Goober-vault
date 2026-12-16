@@ -5,10 +5,14 @@ use std::path::Path;
 use notes_core::catalog::{
     AppPropertyRestore, AppPropertyState, AppPropertyWrite, CatalogDeviceState, CatalogSyncState,
 };
+use notes_core::collab::{CollabState, CollabSync};
 use notes_core::constructors::ConstructorSelection;
+use notes_core::context::{ContextFormat, ContextPacket, ContextRequest};
 use notes_core::derivations::RuleFailureSummary;
 use notes_core::formula::{FormulaDiagnostic, FormulaResult, FormulaSeverity, FormulaValue};
-use notes_core::graph::{CanvasEdge, CanvasNode, CanvasNodeKind, CanvasPosition, GraphCanvas};
+use notes_core::graph::{
+    CanvasCardMove, CanvasEdge, CanvasNode, CanvasNodeKind, CanvasPosition, GraphCanvas,
+};
 use notes_core::index::{IdentityCandidate, IdentityMatch, IdentityReview};
 use notes_core::keymap::{KeymapBinding, KeymapDiagnostic, KeymapFile};
 use notes_core::layouts::{
@@ -21,6 +25,10 @@ use notes_core::metadata::{
     PropertyMoveOutcome, PropertyMoveRequest, PropertyOrigin, PropertyPatch, PropertyScope,
     PropertyStorage, PropertyTarget, PropertyType, SchemaDiagnostic, WorkspaceConflict,
     WorkspaceProblem,
+};
+use notes_core::migrate::{
+    MigrationCatalogChange, MigrationFile, MigrationPatch, MigrationReport, MigrationSkip,
+    MigrationSummary,
 };
 use notes_core::query::{
     QueryDelta, QueryFilter, QueryOperator, QueryPage, QueryRequest, QueryRow, QueryScope,
@@ -36,7 +44,9 @@ use notes_core::view_block::{
     ViewBlockDiagnostic, ViewBlockRequest, ViewBlockResult, ViewBlockSaveRequest,
     ViewBlockSeverity, ViewBlockTarget,
 };
-use notes_core::views::LayoutPanelViewSaveRequest;
+use notes_core::views::{
+    CanvasCardAdd, CanvasEditRequest, CanvasMoveRequest, LayoutPanelViewSaveRequest,
+};
 use notes_core::views::{
     IntrinsicFileField, LayoutPanelViewRequest, SavedViewConnect, SavedViewDiagnostic,
     SavedViewDocument, SavedViewDrop, SavedViewEdge, SavedViewField, SavedViewGroup, SavedViewKind,
@@ -54,13 +64,23 @@ use notes_core::{
     SchemaState, SchemaStatus, SchemaStatusDiagnostic, SkippedBlockReferrer, TagCount, TreeEntry,
     VaultEvent, VaultInfo,
 };
+use notes_library::citation::RefTarget;
+use notes_library::context::{ContextMode, SuggestContext};
+use notes_library::rank::{MatchReason, RankingWeights};
+use notes_library::registry::{Mark, WorkInfo, WorkStatus};
+use notes_library::search::{LibraryHit, SearchRequest, SearchResult, SnippetPart};
+use notes_library::source::SourceFormat;
+use notes_library::suggest::{SuggestRequest, SuggestionGroup, Suggestions};
+use notes_library::{AddWorkRequest, ArticlePreview, ArticleView, LibraryEvent, SourceEstimate};
 use ts_rs::{Config, TS};
 
+use crate::commands::library::ReferenceSuggestRequest;
 use crate::drafts::DraftRestoreOutcome;
 use crate::extensions::{
     ExtensionCommandRun, ExtensionEntrypoint, ExtensionImportNote, ExtensionInfo, ExtensionPatch,
     ExtensionPatchOutcome,
 };
+use crate::shell_theme::AppliedWindowMaterial;
 use crate::workspace_state::{PanelViewState, WindowGeometry, WorkspaceState, ZoomChange};
 use crate::{
     CloseRequest, CloseRequestKind, EmbedLoad, HostError, Metrics, OpenedVault, VaultEnvelope,
@@ -84,6 +104,8 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         AppPropertyWrite,
         CatalogDeviceState,
         CatalogSyncState,
+        CollabState,
+        CollabSync,
         Backlink,
         BlockAnchor,
         BlockMoveDestination,
@@ -103,6 +125,15 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         CloseRequest,
         CloseRequestKind,
         ConstructorSelection,
+        ContextFormat,
+        ContextPacket,
+        ContextRequest,
+        MigrationCatalogChange,
+        MigrationFile,
+        MigrationPatch,
+        MigrationReport,
+        MigrationSkip,
+        MigrationSummary,
         ExtensionCommandRun,
         ExtensionEntrypoint,
         ExtensionImportNote,
@@ -245,6 +276,33 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         WindowGeometry,
         WorkspaceState,
         ZoomChange,
+        AddWorkRequest,
+        ArticlePreview,
+        ArticleView,
+        ContextMode,
+        LibraryEvent,
+        LibraryHit,
+        Mark,
+        MatchReason,
+        RankingWeights,
+        RefTarget,
+        ReferenceSuggestRequest,
+        SearchRequest,
+        SearchResult,
+        SnippetPart,
+        SourceEstimate,
+        SourceFormat,
+        SuggestContext,
+        SuggestRequest,
+        SuggestionGroup,
+        Suggestions,
+        WorkInfo,
+        WorkStatus,
+        AppliedWindowMaterial,
+        CanvasCardMove,
+        CanvasMoveRequest,
+        CanvasCardAdd,
+        CanvasEditRequest,
     ];
 
     for entry in std::fs::read_dir(out_dir)? {
