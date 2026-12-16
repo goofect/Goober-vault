@@ -161,6 +161,7 @@ mod identity_graph;
 mod note_identities;
 mod property_events;
 mod schema_versions;
+mod segments;
 #[allow(unused_imports)]
 use anchors::*;
 #[allow(unused_imports)]
@@ -189,6 +190,9 @@ use note_identities::*;
 use property_events::*;
 #[allow(unused_imports)]
 use schema_versions::*;
+pub use segments::EventLayout;
+#[allow(unused_imports)]
+use segments::*;
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct AppPropertyState {
@@ -322,6 +326,9 @@ pub struct Catalog {
     /// Opened for a read-only vault (D66): events are kept in memory and nothing is
     /// written, neither into the vault nor to a device state file.
     read_only: bool,
+    /// How this device writes its own events (D40). Per-event until a caller chooses.
+    event_layout: Mutex<EventLayout>,
+    active_segment: Mutex<Option<ActiveSegment>>,
     #[cfg(test)]
     fail_next_append: std::sync::atomic::AtomicBool,
 }

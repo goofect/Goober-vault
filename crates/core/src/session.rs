@@ -2248,6 +2248,7 @@ mod edits;
 mod files;
 mod live;
 mod lookup;
+mod migrations;
 mod move_reports;
 mod properties;
 mod query_subscriptions;
@@ -2344,6 +2345,10 @@ impl VaultSession {
             &root,
             &Catalog::device_state_path_for(&path),
         )?);
+        catalog.set_event_layout(crate::catalog::EventLayout::for_vault(
+            &root,
+            &sync_settings.sync_roots,
+        ));
         // A rename finished just now completes like one finished in a session (D141), before
         // the index could read the move as someone else's.
         if let Some(report) = &recovered {

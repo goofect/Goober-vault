@@ -31,6 +31,8 @@ impl Catalog {
             operation,
             checkpoint_limits: (CHECKPOINT_EVENTS, CHECKPOINT_BYTES),
             read_only: false,
+            event_layout: Mutex::new(EventLayout::PerEvent),
+            active_segment: Mutex::new(None),
             #[cfg(test)]
             fail_next_append: std::sync::atomic::AtomicBool::new(false),
         }
@@ -70,6 +72,16 @@ impl Catalog {
         self.read_only
     }
 
+    /// Chooses how this device writes its own events from now on (D40). Events already
+    /// written stay where they are; the reader takes both layouts in one sequence.
+    pub fn set_event_layout(&self, layout: EventLayout) {
+        *self.event_layout.lock().unwrap() = layout;
+    }
+
+    pub fn event_layout(&self) -> EventLayout {
+        *self.event_layout.lock().unwrap()
+    }
+
     #[cfg(test)]
     pub(crate) fn fail_next_append_for_test(&self) {
         self.fail_next_append
@@ -82,7 +94,6 @@ impl Catalog {
         checked_vault_dir(vault_root, Path::new(CATALOG_DIR))?;
         let operation = operation_lock(state_path);
         let _writer = operation.lock()?;
-        let read = read_catalog(vault_root)?;
         let stored: Option<DeviceState> = match fs::read(state_path) {
             Ok(bytes) => Some(serde_json::from_slice(&bytes).map_err(|e| {
                 Error::Catalog(format!(
@@ -93,6 +104,11 @@ impl Catalog {
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(io_error(state_path, e)),
         };
+        // An append this device never finished must not pause it (D40).
+        if let Some(stored) = &stored {
+            repair_local_segment(vault_root, &stored.device_id)?;
+        }
+        let read = read_catalog(vault_root)?;
 
         let mut state = stored.unwrap_or_else(|| DeviceState {
             device_id: uuid::Uuid::new_v4().to_string(),

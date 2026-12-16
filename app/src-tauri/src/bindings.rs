@@ -7,6 +7,7 @@ use notes_core::catalog::{
 };
 use notes_core::collab::{CollabState, CollabSync};
 use notes_core::constructors::ConstructorSelection;
+use notes_core::context::{ContextFormat, ContextPacket, ContextRequest};
 use notes_core::derivations::RuleFailureSummary;
 use notes_core::formula::{FormulaDiagnostic, FormulaResult, FormulaSeverity, FormulaValue};
 use notes_core::graph::{
@@ -24,6 +25,10 @@ use notes_core::metadata::{
     PropertyMoveOutcome, PropertyMoveRequest, PropertyOrigin, PropertyPatch, PropertyScope,
     PropertyStorage, PropertyTarget, PropertyType, SchemaDiagnostic, WorkspaceConflict,
     WorkspaceProblem,
+};
+use notes_core::migrate::{
+    MigrationCatalogChange, MigrationFile, MigrationPatch, MigrationReport, MigrationSkip,
+    MigrationSummary,
 };
 use notes_core::query::{
     QueryDelta, QueryFilter, QueryOperator, QueryPage, QueryRequest, QueryRow, QueryScope,
@@ -120,6 +125,15 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         CloseRequest,
         CloseRequestKind,
         ConstructorSelection,
+        ContextFormat,
+        ContextPacket,
+        ContextRequest,
+        MigrationCatalogChange,
+        MigrationFile,
+        MigrationPatch,
+        MigrationReport,
+        MigrationSkip,
+        MigrationSummary,
         ExtensionCommandRun,
         ExtensionEntrypoint,
         ExtensionImportNote,

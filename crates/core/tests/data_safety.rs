@@ -121,7 +121,8 @@ fn opening_a_vault_only_initializes_app_data_and_never_rewrites_notes() {
     assert!(
         initialized_app_data
             .keys()
-            .any(|path| path.starts_with(".notes-app/catalog/") && path.ends_with(".json"))
+            .any(|path| path.starts_with(".notes-app/catalog/")
+                && (path.ends_with(".json") || path.ends_with(".ndjson")))
     );
 
     // The first open may create the vault identity and catalog IDs, but every

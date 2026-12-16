@@ -268,7 +268,8 @@ impl Catalog {
                     continue;
                 };
                 let entries = fs::read_dir(&device_dir).map_err(|e| io_error(&device_dir, e))?;
-                let mut removed = false;
+                // (first sequence, is a segment, path) for every event file.
+                let mut files = Vec::new();
                 for entry in entries {
                     let entry = entry.map_err(|e| io_error(&device_dir, e))?;
                     if !entry
@@ -279,15 +280,36 @@ impl Catalog {
                         continue;
                     }
                     let name = entry.file_name().to_string_lossy().into_owned();
-                    let Some(sequence) = name
+                    if let Some(sequence) = name
                         .strip_suffix(".json")
                         .and_then(|name| name.parse::<u64>().ok())
-                    else {
-                        continue;
+                    {
+                        files.push((sequence, false, entry.path()));
+                    } else if let Some(first) = segment_first_sequence(&name) {
+                        files.push((first, true, entry.path()));
+                    }
+                }
+                let limit = (*covered).min(*cutoffs.get(device_id).unwrap_or(&u64::MAX));
+                let latest = files.iter().map(|(first, ..)| *first).max();
+                let retired_device = cutoffs.contains_key(device_id);
+                let mut removed = false;
+                for (first, segment, path) in files {
+                    let last = if segment {
+                        // A device may still append to its latest segment, so only a closed
+                        // one goes, unless the device is retired (D40).
+                        if Some(first) == latest && !retired_device {
+                            continue;
+                        }
+                        match segment_last_sequence(&path).map_err(|e| io_error(&path, e))? {
+                            Some(last) => last,
+                            None => continue,
+                        }
+                    } else {
+                        first
                     };
-                    if sequence <= (*covered).min(*cutoffs.get(device_id).unwrap_or(&u64::MAX)) {
-                        crate::write_token::issue_absent(&entry.path());
-                        fs::remove_file(entry.path()).map_err(|e| io_error(&entry.path(), e))?;
+                    if last <= limit {
+                        crate::write_token::issue_absent(&path);
+                        fs::remove_file(&path).map_err(|e| io_error(&path, e))?;
                         removed = true;
                     }
                 }
