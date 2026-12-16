@@ -4,10 +4,12 @@ import { StatusBar } from "./features/metrics/StatusBar";
 import { currentThemeWarnings } from "./features/theme/apply";
 import { lazy, Show, Suspense } from "solid-js";
 import { state } from "./state/vault";
+import { libraryOpen } from "./features/library/state";
 
 const Workspace = lazy(() => import("./features/workspace/Workspace").then(({ Workspace: component }) => ({ default: component })));
 const ConstructorPicker = lazy(() => import("./features/constructors/ConstructorPicker").then(({ ConstructorPicker: component }) => ({ default: component })));
 const LayoutEditor = lazy(() => import("./features/workspace/LayoutEditor").then(({ LayoutEditor: component }) => ({ default: component })));
+const LibraryDrawer = lazy(() => import("./features/library/LibraryDrawer").then(({ LibraryDrawer: component }) => ({ default: component })));
 const ThemeDiagnostics = lazy(() => import("./features/theme/ThemeDiagnostics").then(({ ThemeDiagnostics: component }) => ({ default: component })));
 
 export function App() {
@@ -15,10 +17,16 @@ export function App() {
     <div
       class="app"
       aria-busy={state.opening}
+      data-library-open={libraryOpen() ? "" : undefined}
     >
       <Suspense fallback={<div class="workspace" aria-label="Workspace" aria-busy="true" />}>
         <Workspace />
       </Suspense>
+      <Show when={libraryOpen()}>
+        <Suspense>
+          <LibraryDrawer />
+        </Suspense>
+      </Show>
       <StatusBar />
       <Show when={currentThemeWarnings().length > 0}>
         <Suspense>
