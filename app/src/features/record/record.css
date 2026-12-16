@@ -9,13 +9,15 @@
   .record-tree-parents { @apply mb-3 rounded-md border border-line p-2; }
   .record-tree-parents h3 { @apply m-0 mb-1 text-label font-semibold; }
   .record-tree-parents ul { @apply m-0 list-none p-0; }
-  .record-tree-parents button { @apply cursor-pointer text-left text-label text-accent underline; }
+  .record-tree-parents h3 { overflow-wrap: anywhere; }
+  .record-tree-parents button { @apply max-w-full cursor-pointer text-left text-label text-accent underline; overflow-wrap: anywhere; }
   .record-panel-empty { @apply text-label text-fg-muted; }
   .property-inspector { @apply grid gap-2 pb-3 text-fg; }
   .property-inspector-head { @apply flex flex-wrap items-center justify-between gap-2; }
   .property-inspector-head h2 { @apply m-0 text-label font-semibold uppercase text-fg-muted; letter-spacing: var(--label-tracking); }
   .property-inspector-head nav { @apply text-fg-muted; }
-  .property-inspector-crumb { @apply p-0 bg-transparent border-0 text-fg-muted underline cursor-pointer; }
+  .property-inspector-head nav { @apply min-w-0; overflow-wrap: anywhere; }
+  .property-inspector-crumb { @apply p-0 bg-transparent border-0 text-fg-muted underline cursor-pointer; max-width: 100%; text-align: start; overflow-wrap: anywhere; }
   .property-inspector-crumb[aria-current="location"] { @apply text-fg no-underline; }
   .property-inspector-list { @apply grid gap-1; }
   .property-inspector-fill { @apply justify-self-start px-2 bg-transparent border border-line rounded-md text-label text-fg cursor-pointer; min-height: calc(var(--button-height) - 4px); }
@@ -57,12 +59,15 @@
   .property-inspector-inherited > summary { @apply cursor-pointer; }
   .property-inspector-inherited .property-inspector-row { @apply pl-3; grid-template-columns: minmax(6rem, 1fr) minmax(6rem, 2fr) auto auto; }
   .property-inspector-value { @apply min-w-0 truncate text-fg; }
+  /* An empty value says so, rather than leaving a blank cell. */
+  .property-inspector-value:empty::before { content: "\2014"; @apply text-fg-muted; }
   .property-inspector-muted,
   .property-inspector-message,
   .property-inspector-diagnostics { @apply m-0 text-fg-muted; }
   .property-inspector-message { @apply text-danger; }
   .property-inspector-diagnostics { @apply pl-5; }
   .property-inspector-diagnostics li { @apply flex flex-wrap items-baseline gap-2 py-1; }
+  .property-inspector-diagnostics li > span { @apply min-w-0; overflow-wrap: anywhere; }
   .property-inspector-severity { @apply text-label font-semibold; }
   .property-inspector-diagnostics [data-severity="warning"] .property-inspector-severity { text-decoration-line: underline; text-decoration-style: dotted; }
   .property-inspector-diagnostics [data-severity="error"] .property-inspector-severity { @apply text-danger; }

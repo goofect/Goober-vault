@@ -140,7 +140,7 @@ export function Backlinks(props: { path: string }) {
                   style={{ transform: `translateY(${item.start}px)` }}
                   onClick={() => openAt(item.index)}
                 >
-                  <span class="backlink-path">{source().replace(/\.md$/i, "")}</span>
+                  <span class="backlink-path" title={source()}>{source().replace(/\.md$/i, "")}</span>
                   <span class="backlink-lines">{lines()}</span>
                 </div>
               );
