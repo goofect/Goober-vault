@@ -1,0 +1,125 @@
+/* The library drawer (W8). Loaded with the drawer, so none of it is in the startup CSS. */
+@layer shell {
+  .app[data-library-open] {
+    grid-template-columns: minmax(0, 1fr) var(--library-width, min(26rem, 40vw));
+    grid-template-areas: "workspace library" "status status";
+  }
+
+  .library-drawer {
+    grid-area: library;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    border-inline-start: 1px solid var(--border-subtle);
+    background: var(--surface-elevated);
+    color: var(--text-primary);
+  }
+
+  .library-tabs {
+    display: flex;
+    align-items: center;
+    gap: var(--space);
+    padding: var(--space) calc(2 * var(--space));
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .library-tabs [role="tab"] {
+    padding: var(--space) calc(2 * var(--space));
+    border: 0;
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+  .library-tabs [role="tab"][aria-selected="true"] {
+    background: var(--surface-base);
+    color: var(--text-primary);
+  }
+  .library-close { margin-inline-start: auto; }
+
+  .library-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: calc(2 * var(--space));
+  }
+  .library-reader { display: flex; flex-direction: column; min-height: 100%; }
+  .library-frame {
+    flex: 1;
+    width: 100%;
+    min-height: 20rem;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius);
+    background: var(--surface-base);
+  }
+
+  .library-toolbar,
+  .library-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space);
+    margin-block: var(--space);
+  }
+  .library-label { margin-inline-end: var(--space); color: var(--text-secondary); }
+  .library-search-input { width: 100%; box-sizing: border-box; }
+  .library-priority { width: 4em; }
+
+  .library-groups,
+  .library-hits,
+  .library-works,
+  .library-variants,
+  .library-reasons {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .library-group,
+  .library-hit,
+  .library-work-row,
+  .library-estimate {
+    margin-bottom: calc(2 * var(--space));
+    padding: calc(2 * var(--space));
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius);
+    background: var(--surface-base);
+  }
+  .library-group[data-pinned] { border-color: var(--accent); }
+  .library-group-title,
+  .library-hit-title { font-weight: 600; }
+  .library-hit-open {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    text-align: start;
+    cursor: pointer;
+  }
+  .library-variant + .library-variant {
+    margin-top: var(--space);
+    padding-top: var(--space);
+    border-top: 1px solid var(--border-subtle);
+  }
+  .library-work,
+  .library-work-meta,
+  .library-license,
+  .library-article-foot { color: var(--text-secondary); font-size: 0.9em; }
+  .library-work-meta { display: flex; flex-wrap: wrap; gap: calc(2 * var(--space)); }
+  .library-snippet { margin: var(--space) 0; }
+  .library-snippet mark { background: var(--selection); color: inherit; }
+  .library-reasons { display: flex; flex-wrap: wrap; gap: var(--space); margin-top: var(--space); }
+  .library-reason {
+    padding: 0 var(--space);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius);
+    color: var(--text-secondary);
+    font-size: 0.85em;
+  }
+  .library-article-head h2 { margin: 0; font-size: var(--h3-size); }
+  .library-empty,
+  .library-note { color: var(--text-secondary); }
+  .library-error { color: var(--danger, var(--text-primary)); }
+}

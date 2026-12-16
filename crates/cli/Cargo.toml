@@ -11,8 +11,13 @@ path = "src/main.rs"
 
 [dependencies]
 notes-core.workspace = true
+notes-library = { path = "../library" }
+serde.workspace = true
 serde_json.workspace = true
 clap = { version = "4.6.10", features = ["derive"] }
+# Local date for `today()` in view queries, as the desktop host supplies it. Already used by notes-core.
+chrono = "0.4.45"
 
 [dev-dependencies]
-rusqlite = { version = "0.43.0", features = ["bundled", "backup"] }
+rusqlite = { workspace = true, features = ["backup"] }
+tempfile.workspace = true
