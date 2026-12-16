@@ -231,6 +231,14 @@ pub(crate) fn suggest(
                         .add(MatchReason::TitleMatch, weight);
                 }
             }
+            // A mention of an alias (or a redirect) counts like a mention of the title,
+            // scaled the way alias matches are.
+            for row in index.aliased(phrase, 3)? {
+                candidate(&mut candidates, work, row).score.add(
+                    MatchReason::AliasMatch,
+                    weight * weights.alias / weights.title.max(f64::EPSILON),
+                );
+            }
         }
         for (rowid, relevance, snippet) in keyword_matches(index, &words, true, false, 40)? {
             if let Some(row) = index.article_by_rowid(rowid)? {
