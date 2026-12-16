@@ -7,6 +7,7 @@ vi.mock("../../host", () => ({
   errorText: (error: unknown) => String((error as { message?: unknown })?.message ?? error),
 }));
 import { mountViewBlock, sameViewBody } from "./ViewBlock";
+import { notifyAppearanceChanged } from "../../state/appearance";
 import { setState } from "../../state/vault";
 
 const spec = (kind: SavedViewSpec["kind"]): SavedViewSpec => ({
@@ -71,12 +72,14 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 let cleanup: (() => void) | undefined;
 const originalRect = HTMLElement.prototype.getBoundingClientRect;
 const clientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+const originalRowHeight = document.documentElement.style.getPropertyValue("--row-height");
 
 // The renderers are virtualized: give the scroller a size so rows are drawn.
 beforeEach(() => {
   const rect = { x: 0, y: 0, top: 0, left: 0, right: 720, bottom: 240, width: 720, height: 240, toJSON() {} };
   HTMLElement.prototype.getBoundingClientRect = () => rect as DOMRect;
   Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 240 });
+  document.documentElement.style.setProperty("--row-height", "28px");
 });
 
 afterEach(() => {
@@ -86,6 +89,8 @@ afterEach(() => {
   HTMLElement.prototype.getBoundingClientRect = originalRect;
   if (clientHeight) Object.defineProperty(HTMLElement.prototype, "clientHeight", clientHeight);
   else Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
+  if (originalRowHeight) document.documentElement.style.setProperty("--row-height", originalRowHeight);
+  else document.documentElement.style.removeProperty("--row-height");
 });
 
 type Load = (cursor: string | null, sort: SavedViewSort[] | null) => Promise<ViewBlockResult>;
@@ -176,6 +181,24 @@ describe("view blocks", () => {
       .find((card) => card.querySelector(".workspace-board-entry")?.textContent === "Two")
       ?.click();
     expect(board.opened).toEqual([first.note, second.note]);
+  });
+
+  it("remeasures virtual board cards when appearance changes row height", async () => {
+    const first = row("Alpha/One.md");
+    const second = row("Alpha/Two.md");
+    const board = mount(() => Promise.resolve(ready("board", [first, second], {
+      groupBy: "group",
+      groups: [{ value: "Alpha", entity_ids: [first.entity_id, second.entity_id] }],
+    })));
+    await settle();
+    const canvas = board.container.querySelector<HTMLElement>(".workspace-board-canvas")!;
+    expect(parseFloat(canvas.style.height)).toBe(224);
+
+    document.documentElement.style.setProperty("--row-height", "40px");
+    notifyAppearanceChanged();
+    await settle();
+
+    expect(parseFloat(canvas.style.height)).toBe(320);
   });
 
   it("renders static board groups read-only and marks the shown count as partial", async () => {

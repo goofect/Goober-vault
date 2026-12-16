@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
 import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtual";
 import type { QueryRow, SavedViewEdge, SavedViewSpec } from "../../host";
+import { onAppearanceChange } from "../../state/appearance";
 import { ruleStyleTags, ruleStyleVariables } from "../rules";
 import { setState, state } from "../../state/vault";
 import { fieldLabel, fieldValue } from "./viewField";
@@ -154,10 +155,11 @@ export function QueryTree(props: {
   const activeOptionId = createMemo(() =>
     activeEntityId() ? `${treeId}-item-${encodeURIComponent(activeEntityId()!)}` : undefined,
   );
+  const rowHeight = () => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--tree-row-height"));
   const virtual = createVirtualizer({
     get count() { return visibleNodes().length; },
     getScrollElement: () => scroller,
-    estimateSize: () => 44,
+    estimateSize: rowHeight,
     overscan: 10,
     getItemKey: (index) => visibleNodes()[index]?.row.entity_id ?? index,
     rangeExtractor: (range) => {
@@ -167,6 +169,7 @@ export function QueryTree(props: {
       return [...indexes, active].sort((left, right) => left - right);
     },
   });
+  onAppearanceChange(() => virtual.measure());
   const virtualItems = createMemo(() =>
     virtual.getVirtualItems().filter((item) => item.index < visibleNodes().length),
   );
