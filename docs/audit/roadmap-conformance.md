@@ -13,11 +13,23 @@ Code audited: `main` at b151ae6. Method: seven read-only passes by area, then fi
 
 The index schema version moved from 19 to 20.
 
+## Update on 2026-12-15: W2b and W6
+
+The table below was counted before several merged PRs. For W2b and W6, `main` now has:
+
+- **W6.** Edge layer with `on_connect` write-back (#136), D144 domain and range confirmation (#156), the optional WebGPU and Canvas2D renderer (#141), rule styles on canvas nodes (#147). Then: zoom (Ctrl or Cmd with the wheel, a trackpad pinch, `+`, `-`, `0`, a toolbar with Fit) and arranging cards (a Move control on each card, dragged or moved with the arrow keys). Moves go through the `canvas_cards_move` host command, which sends card IDs and coordinates only, keeps the rest of the view file, stores a unique canonical card in `positions`, and conflicts on a stale hash. Cards are added (the open note, or a text card) and removed from the canvas toolbar and each card (`canvas_cards_edit`; removing a card never touches its note). Obsidian `.canvas` files import as a new canvas view from the command palette (`canvas_import`, binding indexed notes to their identities, never replacing a view) and export to a new `.canvas` file at the vault root (`canvas_export`, with current paths and no app IDs, never replacing a file). Not built: a CLI entry for import and export, editing a text card's text, and binding a block subpath to its block identity on import.
+- **W2b.** The token and shell resolution (#134). Then: the shell reports the material it applied (`window_material_refresh`) and resolves it again when the window regains focus, so OS reduced transparency turned on while the app runs clears it. The renderer sets `data-window-material` on the root, and docks, dock strips, the sidebar and the status bar show the material through a tint of `--surface-elevated`. The tint is the smallest that keeps `--text-primary` and `--text-secondary` at 4.5:1 over every backdrop the material can show; if none does, chrome stays opaque. Editor, canvas and main-area surfaces stay opaque.
+- **Not run (D107).** Material placement, tint and contrast on macOS and Windows, and canvas pan and zoom with 2,000 cards in a real WebView, were not run. The backdrop ranges assumed for Mica and vibrancy (light appearance 0.65 to 1, dark 0 to 0.35 per sRGB channel) are estimates; acrylic uses the full range.
+
+Other rows may also be out of date: D129, D130, D140, D144, D153 and D154 have fixes merged (#137, #149, #144, #156, #163, #134), and W1 and W5 have later slices merged. They were not re-audited here.
+
 ## Status on 2026-12-14
 
 Code audited: `main` at 7cfa1cb. An item is one build slice (`docs/build-playbook.md`) or one gap decision (D129–D154). It scores 1 when built with automated tests, 0.5 when partly built, 0 when missing. Checked by reading code and test names, not by running the app.
 
-**90 of 108 (83%),** updated after #133 (D126) and the desktop extension wiring. Slices 69 of 82; decisions 21 of 26. This is a count of items, not of effort: the remaining items are larger than average, W7 above all.
+**95 of 108 (88%),** updated after #133 (D126) and the desktop extension wiring, then for W2, W5 and W6 on 2026-12-15. Slices 74 of 82; decisions 21 of 26. This is a count of items, not of effort: the remaining items are larger than average, W7 above all.
+
+W5 was rescored on 2026-12-15. The migration runner (#145) and `notes context` (#154) were built after the count above. `notes query <view-id> | --expr` and the `context.compile` Host request were added with the W5 finishing change. The W2 and W6 rows follow the update above. The other rows still describe 7cfa1cb.
 
 | Part | Score | Not finished |
 | --- | --- | --- |
@@ -27,11 +39,11 @@ Code audited: `main` at 7cfa1cb. An item is one build slice (`docs/build-playboo
 | Stage 3, queries and relations | 9.5 / 10 | Saved-view writebacks and drag-to-connect have no UI |
 | Stage 4, sessions and Live Preview | 7 / 7 | |
 | W1, workspace | 5 / 6 | Board and graph panels; block extraction and the other constructor triggers |
-| W2, tokens and themes | 4 / 5 | Window materials: only the platform report exists |
+| W2, tokens and themes | 5 / 5 | W2b built (#134, then this change); native runs are `not run` (see below) |
 | W3, visual rules | 3.5 / 4 | Canvas nodes do not use rule styles |
 | W4, extensions | 5 / 5 | |
-| W5, CLI | 3 / 5 | Migration runner; `notes context` |
-| W6, canvas | 2 / 4 | Edge layer with write-back; optional WebGPU renderer |
+| W5, CLI | 5 / 5 | |
+| W6, canvas | 4 / 4 | 2,000-node pan and zoom smoothness is unmeasured |
 | W7, collaboration | 0 / 6 | Not started beyond the trace spike report |
 
 ### Gap decisions not finished

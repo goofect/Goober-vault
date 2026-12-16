@@ -3,6 +3,7 @@ import { render } from "solid-js/web";
 import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { QueryRow, SavedViewSpec } from "../../host";
+import { notifyAppearanceChanged } from "../../state/appearance";
 import { QueryList } from "./QueryList";
 
 const view: Pick<SavedViewSpec, "name" | "fields"> = { name: "Declared list", fields: ["status"] };
@@ -32,6 +33,7 @@ let dispose: (() => void) | undefined;
 const originalRect = HTMLElement.prototype.getBoundingClientRect;
 const clientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
 const clientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+const originalListRowHeight = document.documentElement.style.getPropertyValue("--list-row-height");
 
 beforeEach(() => {
   const rect = {
@@ -41,6 +43,7 @@ beforeEach(() => {
   HTMLElement.prototype.getBoundingClientRect = () => rect as DOMRect;
   Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 240 });
   Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 720 });
+  document.documentElement.style.setProperty("--list-row-height", "64px");
   root = document.createElement("div");
   document.body.append(root);
 });
@@ -54,6 +57,8 @@ afterEach(() => {
   else Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
   if (clientWidth) Object.defineProperty(HTMLElement.prototype, "clientWidth", clientWidth);
   else Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
+  if (originalListRowHeight) document.documentElement.style.setProperty("--list-row-height", originalListRowHeight);
+  else document.documentElement.style.removeProperty("--list-row-height");
 });
 
 describe("QueryList", () => {
@@ -72,6 +77,28 @@ describe("QueryList", () => {
     expect(list.getAttribute("aria-label")).toBe("Declared list");
     expect(root.querySelector("[role='option']")?.getAttribute("aria-setsize")).toBe("10000");
     expect(root.querySelector("[role='option']")?.getAttribute("aria-label")).toContain("status: Alpha");
+  });
+
+  it("sizes virtual rows from the semantic list-height token", async () => {
+    document.documentElement.style.setProperty("--list-row-height", "72px");
+    dispose = render(() => <QueryList view={view} rows={[row(0), row(1), row(2)]} />, root);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(parseFloat(root.querySelector<HTMLElement>(".query-list-canvas")!.style.height)).toBe(216);
+  });
+
+  it("remeasures virtual rows when appearance changes their semantic height", async () => {
+    const rows = [row(0), row(1), row(2)];
+    dispose = render(() => <QueryList view={view} rows={rows} />, root);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const canvas = root.querySelector<HTMLElement>(".query-list-canvas")!;
+    expect(parseFloat(canvas.style.height)).toBe(192);
+
+    document.documentElement.style.setProperty("--list-row-height", "72px");
+    notifyAppearanceChanged();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(parseFloat(canvas.style.height)).toBe(216);
   });
 
   it("applies typed row styles as fixed custom properties", async () => {

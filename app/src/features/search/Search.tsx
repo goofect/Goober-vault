@@ -55,7 +55,7 @@ export function SearchResults() {
     <div class="results" role="group" aria-label="Search results">
       <p class={state.hits.length === 0 ? "empty" : "visually-hidden"} role="status">
         {state.hits.length === 0
-          ? `Nothing matches “${state.query}”.`
+          ? `Nothing matches “${state.query.trim()}”.`
           : `${state.hits.length} ${state.hits.length === 1 ? "result" : "results"}`}
       </p>
       <For each={state.hits}>
@@ -63,6 +63,7 @@ export function SearchResults() {
           <button
             class="result"
             data-kind={hit.kind}
+            title={hit.kind === "text" && hit.snippet ? `${hit.path}${hit.line !== null ? `:${hit.line}` : ""}\n${hit.snippet}` : hit.path}
             onClick={() => void openNote(hit.path, hit.line)}
             onKeyDown={onKeyDown}
           >

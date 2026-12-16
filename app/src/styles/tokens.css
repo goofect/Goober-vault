@@ -44,7 +44,7 @@
   --space: calc(4px * var(--density-scale)); /* every gap is a multiple of this */
   --radius: 6px;
   --radius-small: 4px;
-  --row-height: 28px;         /* tree/list rows; virtualizers parse this token */
+  --row-height: 28px;         /* shared workspace row baseline; virtualizers parse this token */
   --field-height: calc(32px * var(--density-scale));
   --button-height: calc(30px * var(--density-scale));
   --icon-size: 16px;

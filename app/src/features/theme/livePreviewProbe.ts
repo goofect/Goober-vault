@@ -21,7 +21,21 @@ const hooks = {
 };
 const view = new EditorView({
   state: EditorState.create({
-    doc: "# Alpha heading\n\nText **strong** and [[linked]] words.\n\nLast line.",
+    doc: [
+      "# Alpha heading",
+      "## Beta heading",
+      "### Gamma heading",
+      "#### Delta heading",
+      "##### Epsilon heading",
+      "###### Zeta heading",
+      "",
+      "Text **strong**, *emphasis*, `code` and [[linked]] words.",
+      "",
+      "- item one",
+      "- [ ] task entry",
+      "",
+      "Last line.",
+    ].join("\n"),
     extensions: noteEditorExtensions(hooks),
   }),
   parent,
@@ -43,6 +57,7 @@ async function run(): Promise<void> {
   const themes = [
     theme("paper", { "--text-size": "14px", "--font-text": "Arial, sans-serif", "--accent": "#2b5b84" }),
     theme("compact", { "--text-size": "11px", "--font-text": "monospace", "--accent": "#536a44" }),
+    theme("large", { "--text-size": "17px", "--font-text": "Georgia, serif", "--accent": "#6a4453" }),
   ];
   const actions: LineBoxProbeAction[] = [];
   const lastLine = view.state.doc.line(view.state.doc.lines);
@@ -54,7 +69,7 @@ async function run(): Promise<void> {
   for (const selected of themes) {
     actions.push({
       action: `switch to ${selected.theme_id}`,
-      run: () => applyTheme(selected, { typography: true }),
+      run: () => applyTheme(selected),
     });
 
     for (let lineNumber = 1; lineNumber <= view.state.doc.lines; lineNumber += 1) {

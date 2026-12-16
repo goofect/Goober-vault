@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { createVirtualizer, defaultRangeExtractor } from "@tanstack/solid-virtual";
 import type { QueryRow, SavedViewField, SavedViewGroup, SavedViewSpec } from "../../host";
+import { onAppearanceChange } from "../../state/appearance";
 import { ruleStyleTags, ruleStyleVariables } from "../rules";
 import { fieldKey, fieldLabel, fieldValue, fileName } from "./viewField";
 
@@ -115,6 +116,7 @@ function BoardColumn(props: {
         : [...indexes, active].sort((left, right) => left - right);
     },
   });
+  onAppearanceChange(() => virtual.measure());
   const virtualItems = createMemo(() => virtual.getVirtualItems());
 
   createEffect(() => {
