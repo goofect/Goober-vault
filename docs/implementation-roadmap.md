@@ -839,6 +839,7 @@ Every workstream lists the same fields in the same order: **In plain words**, **
 | W5 | Stage 2 patches and migrations, Stage 3 queries | `notes` CLI, context slices | `migrations/*.json`, `contexts/*.json` |
 | W6 | Stage 4 sessions, W1 | Spatial canvas | `views/*.json` (`kind: "graph"`) |
 | W7 | Stage 4 sessions, `7.6` | Co-editing | `yrs/`, `materializations/` |
+| W8 | Stage 2, Stage 3, W1, W2a | Encyclopedia Library: reference works, search, suggestions, citations (D157) | none in the vault; `library/` in per-user app data |
 
 ### W1 — Workbench, layouts, and command palette
 
@@ -1196,6 +1197,20 @@ The closed capability list, and what each one allows:
 
 * **Undo with collaboration on (D108).** When collaboration is active on a note, `Cmd+Z` uses Yrs's `UndoManager` scoped to the local client's origin for text edits (undoing only the local user's changes without reverting remote peers' work) paired with the catalog event undo rules of `7.6` (D98) for app-stored properties.
 
+### W8 — Encyclopedia Library
+
+* **In plain words.** Add encyclopedias and other reference works to a library outside the vault, search them all at once, see the articles that match the note being written, read them in a pane, and cite them with ordinary Markdown links.
+
+* **Depends on.** Stage 2 (properties, `aliases`), Stage 3 (typed APIs), W1 (panels and the palette), W2a (tokens for the reader). Stage 4 is not required.
+
+* **Not in scope.** Web search or downloading works; editing source works; PDF import; any hosted service. ZIM import waits for its reader spike, and semantic matching is optional (L4).
+
+* **Build order.** The stages L0 to L4 of `docs/encyclopedia-library.md` section 11.
+
+* **Done when.** The exit criteria of each stage in `docs/encyclopedia-library.md` section 11 hold, and the tests of its section 12 pass.
+
+* **Specification.** `docs/encyclopedia-library.md` is the binding companion spec (D157).
+
 ## 9. Interfaces and data flow
 
 Every boundary between the Rust core and the TypeScript/SolidJS renderer (or CLI / WASM host) uses typed, versioned request/response structs.
@@ -1262,6 +1277,7 @@ Every stage and workstream ships with automated tests grouped by invariant. Diff
 | **Reported gaps, round 2 (D147–D151)** | Stages 1–4, W5, W6 | Undo of a first app-value write appends `remove` and an inherited value still shows (D147); `notes patch` on a note with a draft exits `1` with `note_has_unsaved_draft`, and a lock file is never created (D148); a save during the initial index of 10,000 notes returns before indexing ends (D149); completing `[[` inside a field ranks by that field's keys, and an alias collision label lists the candidate's own keys (D150); a canvas card mounts an editor only on focus (D7); two `notes patch` processes on one note leave exactly one success and one exit `2`, with no lock file created (D151). |
 | **Reported gaps, round 3 (D153–D154)** | Stage 3, W2b | A schema `formula` field and a typed value for the same key give the typed value on the note itself and through `nearest` on a linked note, the formula is not evaluated, and an info diagnostic names the field; a `null` formula leaves the seed default; a rule and a formula that disagree give no effective value (D153). `--window-material` values `none`, `auto`, `vibrancy`, `mica`, and `acrylic` resolve per platform, and an unavailable or unknown value resolves to `none` (D154). |
 | **Sandbox, CLI & collab** | W4, W5, W6, W7 | Wasmtime `Store` drops cleanly after fuel/memory/timeout trap with zero memory growth across 1,000 invocations (D123); every case in the extension fixture catalog reports its expected code (D128); CLI exit codes (`0`/`1`/`2`) and dry-run migrations (`W5`); `notes context` output is byte-identical across runs, follows the hop and depth limits, cuts between blocks and never inside one, ends with the left-out marker when `max_chars` cuts it, and fails with `context_limit_too_small` when the start note's header does not fit (D127); Yrs two-peer convergence, single-writer lease materialization, and bounded exponential backoff (`W7`, D118). |
+| **Encyclopedia Library (D157)** | W8 | The tests in `docs/encyclopedia-library.md` section 12: article counts match the source, hostile archives are refused or neutralized, an interrupted index resumes, search works between passes, a citation round-trips and shows unresolved once its work is removed, and the library never writes into the vault. |
 
 ## 11. Defaults, decision log, and open questions
 
@@ -1593,6 +1609,8 @@ Every stage and workstream ships with automated tests grouped by invariant. Diff
 
 * **D155.** A visual rule can set one more token, `style_tag`, so the free-form CSS file (and nothing else) can give an individual item its own design. The value is a name matching `^[a-z][a-z0-9-]{0,31}$`, or an array of such names. A tag needs no declaration: a rule creates it by using it. Unlike the other tokens, tags accumulate: every matching rule adds its tags, duplicates are dropped, and the order is the order the rules matched. An item carries at most 8 tags, and extras are ignored with a `warning` on the rule file. The renderer emits the result as `data-style="<tag> <tag>"` on the item's root element (note, row, card, node, file tree item, or block) and emits no attribute when there are none, so CSS selects it with `[data-style~="name"]`. A value that does not match the pattern is dropped with a `warning` on the rule file (file and line), and the rest of the rule still applies. A tag never carries CSS.
 * **D156.** `docs/free-form-css.md` is a binding companion specification. The free-form CSS file and the style maker are step `W2c`; the layout maker is step `W1b`. There is one user stylesheet, `.notes-app/themes/free-form.css`, off on each device until that device turns it on, loaded in the `user-override` layer below a short list of protected rules. It ships with no content and the app declares nothing through it (invariant 10). The page policy keeps allowing remote images, because notes display them; the core keeps the stylesheet off the network by dropping every non-local address, and the policy limits fonts to `'self'` and `data:`. If the companion and this roadmap disagree, the roadmap wins.
+
+* **D157.** `docs/encyclopedia-library.md` is a binding companion specification for workstream `W8`, the Encyclopedia Library, and its decisions E1 to E10 are accepted. The library and its indexes live in per-user app data, never in a vault or a sync-managed folder, and follow the SQLite version rule (D45, D50). Source works are read only. A citation is a standard Markdown link with the `ref:` scheme and a readable label, written only on an explicit action; it is an external link to the vault index, so it never counts toward `backlink_count` or `in_degree`. If the companion and this roadmap disagree, the roadmap wins.
 
 ### 11.3 Open questions
 
