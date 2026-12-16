@@ -162,10 +162,9 @@ describe("theme token contract", () => {
   });
 
   it("keeps query list and tree geometry on density-aware tokens", () => {
-    const tokens = read("./tokens.css");
-    const components = read("./components.css");
-    const list = components.match(/\.query-list-option\s*\{([^}]*)\}/s)?.[1] ?? "";
-    const tree = components.match(/\.query-tree-item\s*\{([^}]*)\}/s)?.[1] ?? "";
+    const tokens = read("./workspace.css");
+    const list = tokens.match(/\.query-list-option\s*\{([^}]*)\}/s)?.[1] ?? "";
+    const tree = tokens.match(/\.query-tree-item\s*\{([^}]*)\}/s)?.[1] ?? "";
     const listSource = read("../features/views/QueryList.tsx");
     const treeSource = read("../features/views/QueryTree.tsx");
 

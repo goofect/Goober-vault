@@ -45,8 +45,6 @@
   --radius: 6px;
   --radius-small: 4px;
   --row-height: 28px;         /* shared workspace row baseline; virtualizers parse this token */
-  --list-row-height: 64px;
-  --tree-row-height: 44px;
   --field-height: calc(32px * var(--density-scale));
   --button-height: calc(30px * var(--density-scale));
   --icon-size: 16px;
@@ -68,6 +66,4 @@
 :root[data-density="compact"] {
   --density-scale: 0.875;
   --row-height: 24.5px;
-  --list-row-height: 56px;
-  --tree-row-height: 38.5px;
 }
