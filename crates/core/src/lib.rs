@@ -48,16 +48,16 @@ pub mod views;
 mod write_token;
 
 pub use block_ops::{
-    BlockMoveChangedNote, BlockMoveDestination, BlockMoveFinish, BlockMovePlan,
-    BlockMovePlanSummary, BlockMovePosition, BlockMoveReferrer, BlockMoveReport, BlockMoveState,
-    IncompleteBlockMove, SkippedBlockReferrer,
+    BlockExtractPlan, BlockExtractPlanSummary, BlockMoveChangedNote, BlockMoveDestination,
+    BlockMoveFinish, BlockMovePlan, BlockMovePlanSummary, BlockMovePosition, BlockMoveReferrer,
+    BlockMoveReport, BlockMoveState, IncompleteBlockMove, SkippedBlockReferrer,
 };
 pub use catalog::SchemaResolution;
 pub use error::{Error, Result};
 pub use formula::{FormulaDiagnostic, FormulaResult, FormulaSeverity, FormulaValue};
 pub use index::{
-    Backlink, BlockAnchor, BlockRef, EmbedSlice, HeadingAnchor, IndexedBlock, LinkSuggestion,
-    NoteAnchors, NoteBlocks, PropertyKey, TagCount,
+    Backlink, BlockAnchor, BlockRef, EmbedSlice, ExtractInheritedValue, ExtractLostPromotedEdge,
+    HeadingAnchor, IndexedBlock, LinkSuggestion, NoteAnchors, NoteBlocks, PropertyKey, TagCount,
 };
 pub use markdown::{
     Analysis, AnchorStatus, Block, Frontmatter, Link, LinkKind, Rendered, SyntaxFacts, Tag,

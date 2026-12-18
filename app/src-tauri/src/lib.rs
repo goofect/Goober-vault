@@ -126,11 +126,12 @@ use notes_core::source_offset::{SourceEdit, apply_editor_batches};
 use notes_core::storage::SyncSettings;
 use notes_core::transfer::{BackupOptions, BackupReport, ImportReport};
 use notes_core::{
-    Backlink, BlockMoveDestination, BlockMoveFinish, BlockMovePlan, BlockMovePlanSummary,
-    BlockMoveReport, BlockRef, Diagnostic, EmbedSlice, EntryKind, IncompleteBlockMove,
-    LinkSuggestion, LinkTarget, NoteAnchors, NoteBlocks, NoteIdentityReview, NoteSource, NoteState,
-    PropertyKey, QueryPage, QueryRequest, QuerySubscription, RenameReport, RenderedNote, Revision,
-    SaveOutcome, SessionStorage, TagCount, TreeEntry, VaultEvent, VaultInfo, VaultSession,
+    Backlink, BlockExtractPlan, BlockExtractPlanSummary, BlockMoveDestination, BlockMoveFinish,
+    BlockMovePlan, BlockMovePlanSummary, BlockMoveReport, BlockRef, Diagnostic, EmbedSlice,
+    EntryKind, IncompleteBlockMove, LinkSuggestion, LinkTarget, NoteAnchors, NoteBlocks,
+    NoteIdentityReview, NoteSource, NoteState, PropertyKey, QueryPage, QueryRequest,
+    QuerySubscription, RenameReport, RenderedNote, Revision, SaveOutcome, SessionStorage, TagCount,
+    TreeEntry, VaultEvent, VaultInfo, VaultSession,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -357,6 +358,8 @@ pub struct AppState {
     images: Mutex<ImageRegistry>,
     /// The consumer holds one dry-run block move plan until commit or replacement.
     move_plan: Mutex<Option<(u64, BlockMovePlan)>>,
+    /// The consumer holds one reviewed block extraction plan until commit or replacement.
+    extract_plan: Mutex<Option<(u64, BlockExtractPlan)>>,
     /// A folder chosen for the stores this session that could not be remembered in
     /// `sync.json`, because the app-data folder holding it is unwritable (D66).
     chosen_data_dir: Mutex<Option<PathBuf>>,
@@ -510,6 +513,7 @@ pub fn run(started: Instant) {
             close: Mutex::new(CloseCoordinator::default()),
             images: Mutex::new(ImageRegistry::default()),
             move_plan: Mutex::new(None),
+            extract_plan: Mutex::new(None),
             chosen_data_dir: Mutex::new(None),
             applied_zoom: Mutex::new(100),
             frame_restored_for: AtomicU64::new(0),
@@ -626,6 +630,8 @@ pub fn run(started: Instant) {
             commands::lookup::note_blocks,
             commands::blocks::note_normalize_line_endings,
             commands::blocks::block_make_portable,
+            commands::blocks::block_extract_plan,
+            commands::blocks::block_extract_commit,
             commands::blocks::block_move_plan,
             commands::blocks::block_move_commit,
             commands::blocks::block_moves_incomplete,

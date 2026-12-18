@@ -27,7 +27,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
-use crate::block_ops::{BlockMoveDestination, BlockMovePlan, BlockMoveReport, IncompleteBlockMove};
+use crate::block_ops::{
+    BlockExtractPlan, BlockMoveDestination, BlockMovePlan, BlockMoveReport, IncompleteBlockMove,
+};
 use crate::catalog::{AppPropertyWrite, Catalog, CatalogDeviceState, CatalogSyncState};
 use crate::index::{
     Backlink, IdentityReview, Index, IndexReader, LinkSuggestion, NoteAnchors, PropertyKey,
