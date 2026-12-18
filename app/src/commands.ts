@@ -15,6 +15,7 @@ import { errorText, host, type KeymapDiagnostic, type ZoomChange } from "./host"
 import { EditorView } from "@codemirror/view";
 import { openMenu } from "./features/file-tree/ContextMenu";
 import type { BlockMenuRequest } from "./features/editor/extensions";
+import { LAYOUT_MAKER_ACTIONS, openLayoutMaker, runLayoutMakerAction } from "./features/workspace/layoutMakerState";
 import { keymapSpecificity, matchesKeymapWhen, type KeymapFocusContext } from "./keymapWhen";
 
 export interface Command {
@@ -169,6 +170,12 @@ export const commands: Command[] = [
       window.dispatchEvent(new CustomEvent("workspace:layout-edit", { detail: { layoutId } }));
     },
   },
+  { id: "layout.maker.open", title: "Open the layout maker", run: openLayoutMaker },
+  ...LAYOUT_MAKER_ACTIONS.map((action) => ({
+    id: action.id,
+    title: action.title,
+    run: () => runLayoutMakerAction(action.id),
+  })),
   { id: "import-vault", title: "Import a vault into a new folder", run: () => void importVault() },
   { id: "canvas.import", title: "Import an Obsidian canvas", run: () => void import("./features/canvas/transfer").then((m) => m.importObsidianCanvas()) },
   { id: "library.search", title: "Search encyclopedias", run: () => openLibrary("search") },

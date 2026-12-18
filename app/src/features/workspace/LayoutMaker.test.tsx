@@ -1,0 +1,149 @@
+// @vitest-environment jsdom
+import { render } from "solid-js/web";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const hostMock = vi.hoisted(() => ({
+  layoutReadText: vi.fn(),
+  layoutMakerEdit: vi.fn(),
+  layoutRestoreText: vi.fn(),
+  layoutCopy: vi.fn(),
+  layoutDelete: vi.fn(),
+  layoutUndelete: vi.fn(),
+  layoutSaveText: vi.fn(),
+  savedViewsList: vi.fn(),
+}));
+vi.mock("../../host", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../host")>()),
+  host: { ...(await importOriginal<typeof import("../../host")>()).host, ...hostMock },
+}));
+
+import type { LayoutDocument } from "../../host";
+import { setState, state } from "../../state/vault";
+import { LayoutMaker } from "./LayoutMaker";
+
+const TEXT = `${JSON.stringify({
+  format: 2,
+  id: "main",
+  root: { type: "row", children: [{ tabs: [{ id: "a", kind: "list", name: "Alpha" }] }, { tabs: [{ id: "b", kind: "editor" }] }] },
+  future_member: { keep: true },
+}, null, 2)}\n`;
+
+const document_ = (hash: string): LayoutDocument => ({
+  spec: { format: 2, id: "main", name: null, root: { node_type: "tabs", id: "r", panels: [] }, docks: [] },
+  hash,
+  read_only: false,
+  diagnostics: [],
+  raw: {},
+});
+
+let root: HTMLDivElement;
+let dispose: (() => void) | undefined;
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+const button = (label: string) =>
+  [...root.querySelectorAll<HTMLButtonElement>("button")].find((candidate) => candidate.textContent === label)!;
+
+beforeEach(async () => {
+  root = document.createElement("div");
+  document.body.append(root);
+  setState("vaultKey", "vault-alpha");
+  setState("readOnly", false);
+  setState("activeLayoutId", "main");
+  setState("layoutRegistry", { layouts: [document_("h0")], diagnostics: [] });
+  Object.values(hostMock).forEach((mock) => mock.mockReset());
+  hostMock.savedViewsList.mockResolvedValue({ views: [], diagnostics: [] });
+  hostMock.layoutReadText.mockResolvedValue({ text: TEXT, hash: "h0" });
+  dispose = render(() => <LayoutMaker />, root);
+  await flush();
+});
+
+afterEach(() => {
+  dispose?.();
+  root.remove();
+  setState("vaultKey", null);
+  setState("activeLayoutId", null);
+  setState("layoutRegistry", null);
+});
+
+describe("layout maker sheet", () => {
+  it("shows the active layout as an outline with each panel's kind and name", () => {
+    const labels = [...root.querySelectorAll("[role='treeitem']")].map((item) => item.getAttribute("aria-label"));
+    expect(labels).toContain("Alpha (list)");
+    expect(labels).toContain("Editor (editor)");
+    expect(root.querySelector("[role='tree']")).not.toBeNull();
+  });
+
+  it("writes one change through the revision-checked command with the text it read", async () => {
+    const item = [...root.querySelectorAll<HTMLElement>("[role='treeitem']")].find((node) => node.getAttribute("aria-label") === "Alpha (list)")!;
+    item.focus();
+    hostMock.layoutMakerEdit.mockResolvedValue({
+      document: document_("h1"), text: TEXT.replace("Alpha", "Entry"), previous_text: TEXT, changed: true, reapplied: false,
+    });
+    const rename = root.querySelector<HTMLInputElement>("section[aria-label='Selected panel'] input[type='text']")!;
+    rename.value = "Entry";
+    rename.dispatchEvent(new Event("change", { bubbles: true }));
+    await flush();
+    expect(hostMock.layoutMakerEdit).toHaveBeenCalledWith({
+      id: "main",
+      edit: { op: "rename_panel", panel: ["root", "children", 0, "tabs", 0], name: "Entry" },
+      expected_hash: "h0",
+      base_json: TEXT,
+    });
+  });
+
+  it("undoes by restoring the exact previous text against the revision it wrote", async () => {
+    hostMock.layoutMakerEdit.mockResolvedValue({
+      document: document_("h1"), text: TEXT.replace("Alpha", "Entry"), previous_text: TEXT, changed: true, reapplied: false,
+    });
+    hostMock.layoutRestoreText.mockResolvedValue(document_("h2"));
+    [...root.querySelectorAll<HTMLElement>("[role='treeitem']")].find((node) => node.getAttribute("aria-label") === "Alpha (list)")!.focus();
+    const rename = root.querySelector<HTMLInputElement>("section[aria-label='Selected panel'] input[type='text']")!;
+    rename.value = "Entry";
+    rename.dispatchEvent(new Event("change", { bubbles: true }));
+    await flush();
+    button("Undo").click();
+    await flush();
+    expect(hostMock.layoutRestoreText).toHaveBeenCalledWith({ id: "main", text: TEXT, expected_hash: "h1" });
+  });
+
+  it("reports a refused change in the reader's words and keeps working", async () => {
+    hostMock.layoutMakerEdit.mockRejectedValue(new Error("layout panel kind is not known"));
+    button("Split row").click();
+    [...root.querySelectorAll<HTMLElement>("[role='treeitem']")].find((node) => node.getAttribute("aria-label") === "Tab group")?.focus();
+    button("Split row").click();
+    await flush();
+    expect(root.querySelector(".layout-maker-message")?.textContent).not.toBe("");
+  });
+
+  it("writes nothing for a file that does not parse and shows why", async () => {
+    dispose?.();
+    root.replaceChildren();
+    hostMock.layoutReadText.mockResolvedValue({ text: "{ not json", hash: "h0" });
+    dispose = render(() => <LayoutMaker />, root);
+    await flush();
+    expect(root.querySelector(".layout-maker-problem")?.textContent).toContain("not valid JSON");
+    expect(root.querySelector("[role='tree']")).toBeNull();
+    expect(hostMock.layoutMakerEdit).not.toHaveBeenCalled();
+  });
+
+  it("moves a layout to the deleted folder and offers to put it back", async () => {
+    hostMock.layoutDelete.mockResolvedValue({ deleted_as: "main.1.json" });
+    button("Delete").click();
+    await flush();
+    expect(hostMock.layoutDelete).toHaveBeenCalledWith({ id: "main", expected_hash: "h0" });
+    expect(state.activeLayoutId).toBeNull();
+    expect(root.textContent).toContain(".notes-app/layouts/.deleted/");
+  });
+
+  it("uses a layout only when asked", async () => {
+    setState("activeLayoutId", null);
+    await flush();
+    expect(state.activeLayoutId).toBeNull();
+    const select = root.querySelector<HTMLSelectElement>("select[aria-label='Layout to edit']")!;
+    select.value = "main";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await flush();
+    expect(state.activeLayoutId).toBeNull();
+    button("Use this layout").click();
+    expect(state.activeLayoutId).toBe("main");
+  });
+});
