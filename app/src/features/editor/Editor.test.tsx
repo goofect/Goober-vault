@@ -211,3 +211,52 @@ describe("Editor keymap schemas", () => {
     expect(editor.dataset.schemaIds).toBe('["entry"]');
   });
 });
+
+describe("Editor block context menu", () => {
+  const menuRequests = () => {
+    const requests: Array<{ x: number; y: number }> = [];
+    const listener = (event: Event) => requests.push((event as CustomEvent).detail);
+    window.addEventListener("editor:block-menu", listener);
+    return { requests, stop: () => window.removeEventListener("editor:block-menu", listener) };
+  };
+
+  it("asks for the block menu at the clicked block and moves the caret there", async () => {
+    const { view } = await open("item.md", "# Alpha\n\nbody\n");
+    const { requests, stop } = menuRequests();
+    view.posAtCoords = () => 9;
+    const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 60 });
+    view.contentDOM.dispatchEvent(event);
+    stop();
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(requests).toEqual([expect.objectContaining({ x: 40, y: 60 })]);
+    expect(view.state.selection.main.head).toBe(9);
+  });
+
+  it("leaves the native menu for a click inside a text selection", async () => {
+    const { view } = await open("item.md", "# Alpha\n\nbody\n");
+    view.dispatch({ selection: { anchor: 2, head: 6 } });
+    const { requests, stop } = menuRequests();
+    view.posAtCoords = () => 4;
+    const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 60 });
+    view.contentDOM.dispatchEvent(event);
+    stop();
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(requests).toEqual([]);
+    expect(view.state.selection.main.from).toBe(2);
+  });
+
+  it("opens from the caret for the keyboard's context-menu key", async () => {
+    const { view } = await open("item.md", "# Alpha\n\nbody\n");
+    view.dispatch({ selection: { anchor: 10 } });
+    view.coordsAtPos = () => ({ left: 12, right: 14, top: 20, bottom: 34 });
+    const { requests, stop } = menuRequests();
+    const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 0, clientX: 0, clientY: 0 });
+    view.contentDOM.dispatchEvent(event);
+    stop();
+
+    expect(requests).toEqual([expect.objectContaining({ x: 12, y: 34 })]);
+    expect(view.state.selection.main.head).toBe(10);
+  });
+});

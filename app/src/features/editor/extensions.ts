@@ -43,6 +43,13 @@ const markdownClasses = tagHighlighter([
   { tag: t.comment, class: "tok-comment" },
 ]);
 
+/** Asks the app for the block context menu at a point; handled where the commands live. */
+export interface BlockMenuRequest {
+  x: number;
+  y: number;
+  view: EditorView;
+}
+
 export interface EditorHooks {
   onEdit(edits: SourceEdit[], selection: EditorSelection, userEvent?: string): void;
   undo(): boolean;
@@ -333,6 +340,26 @@ export function noteEditorExtensions(hooks: EditorHooks): Extension[] {
       dragend() {
         clearBlockDragGhost();
         return false;
+      },
+      // A right click (or the keyboard's context-menu key) on the pane's own text asks for the
+      // block menu. The text selection is kept when the click lands inside it, and a selection
+      // elsewhere gives way to the clicked block. Embedded views are not note panes.
+      contextmenu(e, view) {
+        if (!view.dom.parentElement?.classList.contains("editor-surface") || view.state.readOnly) return false;
+        const keyboard = e.button === 0 && e.clientX === 0 && e.clientY === 0;
+        const pos = keyboard ? view.state.selection.main.head : view.posAtCoords(e);
+        if (pos === null) return false;
+        const { from, to } = view.state.selection.main;
+        if (from !== to && pos >= from && pos <= to) return false;
+        const at = keyboard ? view.coordsAtPos(pos) : { left: e.clientX, bottom: e.clientY };
+        if (!at) return false;
+        if (!keyboard) view.dispatch({ selection: { anchor: pos } });
+        e.preventDefault();
+        view.dom.dispatchEvent(new CustomEvent<BlockMenuRequest>("editor:block-menu", {
+          bubbles: true,
+          detail: { x: at.left, y: at.bottom, view },
+        }));
+        return true;
       },
       mousedown(e, view) {
         if (e.button !== 0 || e.shiftKey || e.altKey) return false;
