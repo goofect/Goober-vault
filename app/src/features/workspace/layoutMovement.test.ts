@@ -96,7 +96,7 @@ describe("layout panel movement capture", () => {
           kind: "list", id: panelId, name: "List", source: { folder: "/" }, follow_focus: false, raw: { kind: "list", source: { folder: "/" } },
         }] },
         docks: [{
-          id: "left", side: "left", size: 0.2, strip: "folded",
+          id: "left", side: "left", size: 0.2, strip: "folded", hidden: false,
           root: { node_type: "tabs", id: "dock-tabs", panels: [] },
         }],
       },
@@ -227,6 +227,7 @@ describe("layout panel movement capture", () => {
       side: "right",
       size: 0.2,
       strip: "folded",
+      hidden: false,
       root: { node_type: "tabs", id: "dock-tabs", panels: [panel("dock-panel")] },
     }];
     const raw = source.raw as { root: { children: Array<{ tabs: Array<Record<string, unknown>> }> }; docks?: Record<string, Record<string, unknown>> };

@@ -4,6 +4,8 @@ export interface LayoutOutlineNode {
   kind: "root" | "dock" | "split" | "tabs" | "panel" | "unknown";
   targetPath: Array<string | number>;
   parentKey?: string;
+  /** True for a dock whose `hidden` member is `true`. */
+  hidden?: boolean;
   children: LayoutOutlineNode[];
 }
 
@@ -94,7 +96,8 @@ export function layoutOutline(raw: unknown): LayoutOutlineNode[] {
         const dock = object(value);
         result.push({
           key: `docks/${side}`,
-          label: `Dock: ${side}`,
+          label: dock?.hidden === true ? `Dock: ${side} (hidden)` : `Dock: ${side}`,
+          hidden: dock?.hidden === true ? true : undefined,
           kind: "dock",
           targetPath: ["docks", side],
           children: dock === null

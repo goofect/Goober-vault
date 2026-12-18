@@ -168,6 +168,7 @@ describe("zoom commands", () => {
           side: "left",
           size: 0.2,
           strip: "folded",
+    hidden: false,
           root: { node_type: "tabs", id: "dock-tabs", panels: [] },
         }],
       },

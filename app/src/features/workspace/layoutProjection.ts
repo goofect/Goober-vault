@@ -454,8 +454,11 @@ export function projectLayoutAreas(
     };
   }
   const rootNode = rootValue;
-  const visibleDocks = document.spec.docks.filter((dock) => hasVisiblePanel(dock.root));
-  const emptyDocks = document.spec.docks.filter((dock) => !hasVisiblePanel(dock.root));
+  // A dock the file marks hidden is not projected, so its panels are never mounted. Its panels stay
+  // declared (and reserved below), so IDs and saved state survive hiding and showing it again.
+  const shownDocks = document.spec.docks.filter((dock) => !dock.hidden);
+  const visibleDocks = shownDocks.filter((dock) => hasVisiblePanel(dock.root));
+  const emptyDocks = shownDocks.filter((dock) => !hasVisiblePanel(dock.root));
   if (!hasVisiblePanel(rootNode) && visibleDocks.length === 0) {
     return {
       ok: false,
