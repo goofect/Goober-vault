@@ -223,7 +223,7 @@ fn extracting_a_heading_makes_a_note_beside_the_source_and_leaves_an_embed() {
         .find(|block| block.kind == "heading" && block.line == 3)
         .unwrap();
     let plan = session
-        .plan_block_extract(&topic.block, None, "Topic", &blocks.revision)
+        .plan_block_extract(&topic.block, None, "Topic", &blocks.revision, &[])
         .unwrap();
     assert_eq!(plan.summary.destination, "Folder/Topic.md");
     assert!(
@@ -251,7 +251,7 @@ fn extracting_refuses_a_taken_destination_and_a_stale_source() {
     let blocks = session.blocks("Source.md").unwrap();
     let heading = &blocks.blocks[0];
     let taken = session
-        .plan_block_extract(&heading.block, None, "Topic", &blocks.revision)
+        .plan_block_extract(&heading.block, None, "Topic", &blocks.revision, &[])
         .unwrap_err();
     assert_eq!(taken.code(), "already_exists");
     assert_eq!(text(&vault, "Topic.md"), "Existing.\n");
@@ -259,18 +259,171 @@ fn extracting_refuses_a_taken_destination_and_a_stale_source() {
     for bad in ["", "a/b", "a\nb"] {
         assert!(
             session
-                .plan_block_extract(&heading.block, None, bad, &blocks.revision)
+                .plan_block_extract(&heading.block, None, bad, &blocks.revision, &[])
                 .is_err(),
             "{bad:?}"
         );
     }
 
     let plan = session
-        .plan_block_extract(&heading.block, None, "Fresh", &blocks.revision)
+        .plan_block_extract(&heading.block, None, "Fresh", &blocks.revision, &[])
         .unwrap();
     fs::write(vault.path().join("Source.md"), "# Alpha\n\nChanged.\n").unwrap();
     let stale = session.commit_block_extract(plan).unwrap_err();
     assert_eq!(stale.code(), "stale_plan");
     assert!(!vault.path().join("Fresh.md").exists());
     assert_eq!(text(&vault, "Source.md"), "# Alpha\n\nChanged.\n");
+}
+
+fn heading_at<'a>(blocks: &'a notes_core::NoteBlocks, line: u32) -> &'a notes_core::IndexedBlock {
+    blocks
+        .blocks
+        .iter()
+        .find(|block| block.kind == "heading" && block.line == line)
+        .unwrap()
+}
+
+#[test]
+fn the_embed_names_the_destination_file_stem_when_a_template_changes_the_name() {
+    let (session, vault, _index) = open(&[
+        (
+            ".notes-app/schemas/entry.json",
+            r##"{"$id":"entry","x-notes":{"constructor":{"path":"Entries/{{slug}}.md","body":"# {{title}}\n"}}}"##,
+        ),
+        ("Source.md", "# Alpha\n\n## Big Topic\n\nBody text.\n"),
+    ]);
+    let blocks = session.blocks("Source.md").unwrap();
+    let topic = heading_at(&blocks, 3);
+    let plan = session
+        .plan_block_extract(
+            &topic.block,
+            Some("entry"),
+            "Big Topic",
+            &blocks.revision,
+            &[],
+        )
+        .unwrap();
+    assert_eq!(plan.summary.destination, "Entries/big-topic.md");
+    assert_eq!(plan.summary.embed_name, "big-topic");
+    session.commit_block_extract(plan).unwrap();
+
+    assert!(text(&vault, "Source.md").contains("![[big-topic]]"));
+    assert!(text(&vault, "Entries/big-topic.md").contains("Body text."));
+}
+
+#[test]
+fn the_preview_lists_inherited_values_and_carry_over_writes_the_chosen_ones() {
+    let (session, vault, _index) = open(&[(
+        "Source.md",
+        "---\nowner: Alpha\n---\n# Group\nstatus:: open\n\n## Topic\n\nBody text.\n",
+    )]);
+    let blocks = session.blocks("Source.md").unwrap();
+    let topic = heading_at(&blocks, 7);
+    let plan = session
+        .plan_block_extract(&topic.block, None, "Topic", &blocks.revision, &[])
+        .unwrap();
+    let keys = plan
+        .summary
+        .inherited
+        .iter()
+        .map(|value| (value.key.as_str(), value.carriable))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        keys,
+        [("status", true), ("owner", true)],
+        "{:?}",
+        plan.summary
+    );
+    assert!(
+        plan.summary.carry_over.is_empty(),
+        "nothing is copied by default"
+    );
+    session.commit_block_extract(plan).unwrap();
+    assert!(!text(&vault, "Topic.md").contains("owner"));
+    assert!(!text(&vault, "Topic.md").contains("status"));
+}
+
+#[test]
+fn carry_over_writes_selected_inherited_values_and_refuses_unknown_keys() {
+    let (session, vault, _index) = open(&[(
+        "Source.md",
+        "---\nowner: Alpha\n---\n# Group\nstatus:: open\n\n## Topic\n\nBody text.\n",
+    )]);
+    let blocks = session.blocks("Source.md").unwrap();
+    let topic = heading_at(&blocks, 7);
+    let refused = session
+        .plan_block_extract(
+            &topic.block,
+            None,
+            "Topic",
+            &blocks.revision,
+            &["nope".into()],
+        )
+        .unwrap_err();
+    assert_eq!(refused.code(), "unsafe_patch");
+
+    let plan = session
+        .plan_block_extract(
+            &topic.block,
+            None,
+            "Topic",
+            &blocks.revision,
+            &["owner".into()],
+        )
+        .unwrap();
+    assert_eq!(plan.summary.carry_over, ["owner"]);
+    session.commit_block_extract(plan).unwrap();
+    let created = text(&vault, "Topic.md");
+    assert!(created.starts_with("---\n"), "{created:?}");
+    assert!(created.contains("owner"), "{created:?}");
+    assert!(created.contains("Alpha"), "{created:?}");
+    assert!(!created.contains("status"), "{created:?}");
+    assert!(
+        created.find("owner").unwrap() < created.find("# Topic").unwrap(),
+        "front matter stays above the title: {created:?}"
+    );
+    assert!(created.contains("Body text."), "{created:?}");
+}
+
+#[test]
+fn the_preview_names_promoted_edges_that_depended_on_an_ancestor_scope() {
+    let (session, _vault, _index) = open(&[
+        (
+            ".notes-app/predicates.json",
+            r#"{"represents":{"promote":[{"where":"property(\"role\") == \"summary\""}]}}"#,
+        ),
+        (
+            "Source.md",
+            "# Group\nrole:: summary\n\n## Topic\n\nSee [[Beta]].\n",
+        ),
+        ("Beta.md", "Target.\n"),
+    ]);
+    let blocks = session.blocks("Source.md").unwrap();
+    let topic = heading_at(&blocks, 4);
+    let plan = session
+        .plan_block_extract(&topic.block, None, "Topic", &blocks.revision, &[])
+        .unwrap();
+    assert_eq!(
+        plan.summary.lost_promoted_edges.len(),
+        1,
+        "{:?}",
+        plan.summary
+    );
+    assert_eq!(plan.summary.lost_promoted_edges[0].predicate, "represents");
+    assert_eq!(plan.summary.lost_promoted_edges[0].target_text, "Beta");
+
+    let carried = session
+        .plan_block_extract(
+            &topic.block,
+            None,
+            "Topic",
+            &blocks.revision,
+            &["role".into()],
+        )
+        .unwrap();
+    assert!(
+        carried.summary.lost_promoted_edges.is_empty(),
+        "carrying the value keeps the scope: {:?}",
+        carried.summary
+    );
 }

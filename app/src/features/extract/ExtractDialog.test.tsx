@@ -20,9 +20,13 @@ const summary = {
   move_id: "m1",
   source,
   destination: "Topic.md",
+  embed_name: "Topic",
   title: "Topic",
   source_revision: revision,
   referrers: [{ note: "Source.md", revision }, { note: "Ref.md", revision }],
+  inherited: [],
+  carry_over: [],
+  lost_promoted_edges: [],
 };
 let root: HTMLDivElement;
 let dispose: (() => void) | undefined;
@@ -70,7 +74,7 @@ describe("ExtractDialog", () => {
 
     root.querySelector("form")!.requestSubmit();
     await flush();
-    expect(hostMock.blockExtractPlan).toHaveBeenCalledWith(source, null, "Topic", revision);
+    expect(hostMock.blockExtractPlan).toHaveBeenCalledWith(source, null, "Topic", revision, []);
     expect(root.textContent).toContain("Topic.md");
     expect(root.textContent).toContain("Ref.md");
 
@@ -105,5 +109,37 @@ describe("ExtractDialog", () => {
     await flush();
     expect(root.querySelector("[role=alert]")!.textContent).toContain("already_exists");
     expect(hostMock.blockExtractCommit).not.toHaveBeenCalled();
+  });
+
+  it("previews inherited values and lost promoted edges and re-plans with the chosen carry-over", async () => {
+    const owner = { key: "owner", value_type: "text", value: "Alpha", source_block_id: null, inheritance_depth: 1, carriable: true };
+    const hidden = { key: "stored", value_type: "text", value: "x", source_block_id: "g", inheritance_depth: 1, carriable: false };
+    hostMock.blockExtractPlan
+      .mockResolvedValueOnce({
+        ...summary,
+        embed_name: "topic",
+        inherited: [owner, hidden],
+        lost_promoted_edges: [{ predicate: "represents", target_text: "Beta", block_id: "b2" }],
+      })
+      .mockResolvedValueOnce({ ...summary, inherited: [owner, hidden], carry_over: ["owner"], lost_promoted_edges: [] });
+    openExtractDialog({ source, expectedSource: revision, title: "Topic" });
+    await flush();
+    root.querySelector("form")!.requestSubmit();
+    await flush();
+
+    expect(root.textContent).toContain("owner");
+    expect(root.textContent).toContain("Alpha");
+    expect(root.textContent).toContain("represents: [[Beta]]");
+    expect(root.textContent).toContain("![[topic]]");
+    const boxes = root.querySelectorAll<HTMLInputElement>("[data-extract-inherited] input[type=checkbox]");
+    expect(boxes[0].checked).toBe(false);
+    expect(boxes[1].disabled).toBe(true);
+
+    boxes[0].checked = true;
+    boxes[0].dispatchEvent(new Event("change", { bubbles: true }));
+    await flush();
+    expect(hostMock.blockExtractPlan).toHaveBeenLastCalledWith(source, null, "Topic", revision, ["owner"]);
+    expect(root.querySelector("[data-extract-promoted]")).toBeNull();
+    expect(root.querySelector<HTMLInputElement>("[data-extract-inherited] input")!.checked).toBe(true);
   });
 });

@@ -54,6 +54,8 @@ export type * from "./ExtensionImportNote";
 export type * from "./ExtensionInfo";
 export type * from "./ExtensionPatch";
 export type * from "./ExtensionPatchOutcome";
+export type * from "./ExtractInheritedValue";
+export type * from "./ExtractLostPromotedEdge";
 export type * from "./FormulaDiagnostic";
 export type * from "./FormulaResult";
 export type * from "./FormulaSeverity";

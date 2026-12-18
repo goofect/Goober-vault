@@ -29,14 +29,20 @@ pub(crate) async fn block_extract_plan(
     schema_id: Option<String>,
     title: String,
     expected_source: Revision,
+    carry_over: Vec<String>,
     state: State<'_, AppState>,
 ) -> HostResult<BlockExtractPlanSummary> {
     let active = state.active_vault()?;
     let generation = active.generation;
     let session = active.session;
     let (plan, summary) = spawn_blocking(move || {
-        let plan =
-            session.plan_block_extract(&source, schema_id.as_deref(), &title, &expected_source)?;
+        let plan = session.plan_block_extract(
+            &source,
+            schema_id.as_deref(),
+            &title,
+            &expected_source,
+            &carry_over,
+        )?;
         let summary = plan.summary.clone();
         Ok::<_, notes_core::Error>((plan, summary))
     })

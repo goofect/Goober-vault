@@ -3,6 +3,10 @@ import { errorText, host, type BlockExtractPlanSummary } from "../../host";
 import { extractRequest, setExtractRequest } from "./extractState";
 import "../constructors/constructors.css";
 
+function valueText(value: unknown): string {
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
 /** D80: confirm a title and a schema, review what the extraction will rewrite, then commit. */
 export function ExtractDialog() {
   let dialog!: HTMLDialogElement;
@@ -12,6 +16,7 @@ export function ExtractDialog() {
   const [schemaId, setSchemaId] = createSignal("");
   const [schemaIds, setSchemaIds] = createSignal<string[]>([]);
   const [plan, setPlan] = createSignal<BlockExtractPlanSummary | null>(null);
+  const [carry, setCarry] = createSignal<string[]>([]);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
 
@@ -29,6 +34,7 @@ export function ExtractDialog() {
     setSchemaId("");
     setSchemaIds([]);
     setPlan(null);
+    setCarry([]);
     setError(null);
     if (!dialog.open) {
       opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -49,10 +55,10 @@ export function ExtractDialog() {
   };
 
   /** Any change to the inputs drops the reviewed plan; a commit uses only a plan that matches them. */
-  const edited = () => { setPlan(null); setError(null); };
+  const edited = () => { setPlan(null); setCarry([]); setError(null); };
 
-  const review = async (event: SubmitEvent) => {
-    event.preventDefault();
+  /** Plans with the chosen carry-over keys; the new plan replaces the reviewed one. */
+  const planWith = async (keys: string[]) => {
     const current = extractRequest();
     if (!current || !title().trim()) return;
     setBusy(true);
@@ -63,13 +69,30 @@ export function ExtractDialog() {
         schemaId() || null,
         title().trim(),
         current.expectedSource,
+        keys,
       );
-      if (extractRequest() === current) setPlan(summary);
+      if (extractRequest() === current) {
+        setCarry(summary.carry_over);
+        setPlan(summary);
+      }
     } catch (cause) {
-      if (extractRequest() === current) setError(`The extraction could not be planned: ${errorText(cause)}`);
+      if (extractRequest() === current) {
+        setPlan(null);
+        setError(`The extraction could not be planned: ${errorText(cause)}`);
+      }
     } finally {
       setBusy(false);
     }
+  };
+
+  const review = (event: SubmitEvent) => {
+    event.preventDefault();
+    void planWith(carry());
+  };
+
+  const toggleCarry = (key: string, checked: boolean) => {
+    const next = checked ? [...carry(), key] : carry().filter((existing) => existing !== key);
+    void planWith(next);
   };
 
   const commit = async () => {
@@ -147,6 +170,41 @@ export function ExtractDialog() {
                 <ul>
                   <For each={summary().referrers.filter((referrer) => referrer.note !== summary().source.note)}>
                     {(referrer) => <li>{referrer.note}</li>}
+                  </For>
+                </ul>
+              </Show>
+              <Show when={summary().embed_name !== summary().title}>
+                <p>The embed will be <code>![[{summary().embed_name}]]</code>, the new file's name.</p>
+              </Show>
+              <Show when={summary().inherited.length > 0}>
+                <fieldset disabled={busy()} data-extract-inherited>
+                  <legend>The new note no longer inherits these values. Carry over to keep them as properties:</legend>
+                  <ul>
+                    <For each={summary().inherited}>
+                      {(value) => (
+                        <li>
+                          <label>
+                            <input
+                              type="checkbox"
+                              checked={summary().carry_over.includes(value.key)}
+                              disabled={!value.carriable}
+                              onChange={(event) => toggleCarry(value.key, event.currentTarget.checked)}
+                            />
+                            {" "}
+                            <strong>{value.key}</strong>: {valueText(value.value)}
+                            {value.carriable ? "" : " (stored in the app; cannot be carried over)"}
+                          </label>
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                </fieldset>
+              </Show>
+              <Show when={summary().lost_promoted_edges.length > 0}>
+                <p>These links stop being promoted edges in the new note (embeds are not promoted):</p>
+                <ul data-extract-promoted>
+                  <For each={summary().lost_promoted_edges}>
+                    {(edge) => <li>{edge.predicate}: [[{edge.target_text}]]</li>}
                   </For>
                 </ul>
               </Show>

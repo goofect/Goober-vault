@@ -223,8 +223,8 @@ The flags are computed by the core so the UI never copies its kind rules:
 | Give a block a portable anchor | `blockMakePortable(path, base, blockId)` | `PortableEdit` |
 | Review a block move | `blockMovePlan(source, destination, expectedSource, expectedDestination)` | `BlockMovePlanSummary`. Writes nothing. A new plan replaces the previous one. |
 | Commit the reviewed move | `blockMoveCommit(moveId)` | `BlockMoveReport` |
-| Review a block extraction (D80) | `blockExtractPlan(source, schemaId, title, expectedSource)` | `BlockExtractPlanSummary` (destination path, referrers). Writes nothing. A new plan replaces the previous one. `schemaId` null makes a plain note named `title` in the source note's folder; a taken destination is refused with `already_exists`. Inherited values, promoted edges and carry-over are not in the preview yet. Status: `implemented`. |
-| Commit the reviewed extraction | `blockExtractCommit(moveId)` | `BlockMoveReport`; follows the same journal, recovery and `block_move_updated` event as a move. Status: `implemented`. |
+| Review a block extraction (D80) | `blockExtractPlan(source, schemaId, title, expectedSource, carryOver)` | `BlockExtractPlanSummary` (destination, `embed_name`, referrers, `inherited` values, `carry_over` keys, `lost_promoted_edges`). Writes nothing. A new plan replaces the previous one. `schemaId` null makes a plain note named `title` in the source note's folder; a taken destination is refused with `already_exists`. `carryOver` lists inherited keys to write as file-level properties; an unknown key is refused. Status: `implemented`. |
+| Commit the reviewed extraction | `blockExtractCommit(moveId)` | `BlockMoveReport`; follows the same journal, recovery and `block_move_updated` event as a move. `stale_plan` when the source, a listed referrer, or the indexed set of linking notes changed since the plan. Status: `implemented`. |
 | Moves left unfinished | `blockMovesIncomplete()` | `IncompleteBlockMove[]` |
 | Retry an unfinished move | `blockMoveResume(moveId)` | `BlockMoveReport` |
 

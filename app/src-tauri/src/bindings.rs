@@ -57,12 +57,12 @@ use notes_core::views::{
 use notes_core::{
     Backlink, BlockAnchor, BlockExtractPlanSummary, BlockMoveChangedNote, BlockMoveDestination,
     BlockMoveFinish, BlockMovePlanSummary, BlockMovePosition, BlockMoveReferrer, BlockMoveReport,
-    BlockMoveState, BlockRef, Diagnostic, DiagnosticKind, EntryKind, HeadingAnchor, Hit, HitKind,
-    IncompleteBlockMove, IndexedBlock, LinkSuggestion, LinkTarget, NoteAnchors, NoteBlocks,
-    NoteIdentityReview, NoteSource, NoteState, PortableEdit, PropertyKey, RenameReport,
-    RenderedNote, Revision, SaveOutcome, SchemaOutcome, SchemaResolution, SchemaSeverity,
-    SchemaState, SchemaStatus, SchemaStatusDiagnostic, SkippedBlockReferrer, TagCount, TreeEntry,
-    VaultEvent, VaultInfo,
+    BlockMoveState, BlockRef, Diagnostic, DiagnosticKind, EntryKind, ExtractInheritedValue,
+    ExtractLostPromotedEdge, HeadingAnchor, Hit, HitKind, IncompleteBlockMove, IndexedBlock,
+    LinkSuggestion, LinkTarget, NoteAnchors, NoteBlocks, NoteIdentityReview, NoteSource, NoteState,
+    PortableEdit, PropertyKey, RenameReport, RenderedNote, Revision, SaveOutcome, SchemaOutcome,
+    SchemaResolution, SchemaSeverity, SchemaState, SchemaStatus, SchemaStatusDiagnostic,
+    SkippedBlockReferrer, TagCount, TreeEntry, VaultEvent, VaultInfo,
 };
 use notes_library::citation::RefTarget;
 use notes_library::context::{ContextMode, SuggestContext};
@@ -110,6 +110,8 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         BlockAnchor,
         BlockMoveDestination,
         BlockExtractPlanSummary,
+        ExtractInheritedValue,
+        ExtractLostPromotedEdge,
         BlockMovePlanSummary,
         BlockMovePosition,
         BlockMoveReferrer,

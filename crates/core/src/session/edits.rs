@@ -217,6 +217,7 @@ impl VaultSession {
         schema_id: Option<&str>,
         title: &str,
         expected_source: &Revision,
+        carry_over: &[String],
     ) -> Result<BlockExtractPlan> {
         self.writable()?;
         let title = title.trim();
@@ -257,16 +258,33 @@ impl VaultSession {
                 title: title.to_string(),
                 skeleton,
                 expected_source: expected_source.clone(),
+                carry_over: carry_over.to_vec(),
             },
         )
     }
 
     /// Commits a reviewed extraction through the block-move journal and queues the changed
     /// notes for indexing. The commit refuses the plan when the source or any listed referrer
-    /// changed; a referrer that appeared after planning is healed by the journal's sweep.
+    /// changed, or when the indexed set of notes linking to the source differs from the one
+    /// the plan saw (as a move does), so a stale preview is never silently committed.
     pub fn commit_block_extract(&self, plan: BlockExtractPlan) -> Result<BlockMoveReport> {
         self.writable()?;
         self.wait_for_index_barrier()?;
+        {
+            let _published = self.shared.published.read().unwrap();
+            let vault = self.vault();
+            let reader = self.shared.reader.lock().unwrap();
+            let actual = crate::block_ops::indexed_note_referrer_set(
+                &reader,
+                &vault,
+                &plan.summary.source.note,
+            )?;
+            if actual != plan.indexed_referrers {
+                return Err(Error::StalePlan(
+                    "the indexed referrer set changed after planning; review a new plan".into(),
+                ));
+            }
+        }
         let _save = self.shared.save_lock.lock().unwrap();
         let report = crate::block_ops::commit_block_extract(
             &self.vault(),

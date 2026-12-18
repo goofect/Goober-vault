@@ -9,9 +9,17 @@ export const blocksApi = {
     invoke<SaveOutcome>("note_normalize_line_endings", { path, base }),
   blockMakePortable: (path: string, base: Revision, blockId: string) =>
     invoke<PortableEdit>("block_make_portable", { path, base, blockId }),
-  /** D80: a new note from a block and its descendants, an embed left behind. `schemaId` null makes a plain note. */
-  blockExtractPlan: (source: BlockRef, schemaId: string | null, title: string, expectedSource: Revision) =>
-    read<BlockExtractPlanSummary>("block_extract_plan", { source, schemaId, title, expectedSource }),
+  /**
+   * D80: a new note from a block and its descendants, an embed left behind. `schemaId` null makes
+   * a plain note. `carryOver` names inherited values to write into the new note (none by default).
+   */
+  blockExtractPlan: (
+    source: BlockRef,
+    schemaId: string | null,
+    title: string,
+    expectedSource: Revision,
+    carryOver: string[] = [],
+  ) => read<BlockExtractPlanSummary>("block_extract_plan", { source, schemaId, title, expectedSource, carryOver }),
   blockExtractCommit: (moveId: string) => invoke<BlockMoveReport>("block_extract_commit", { moveId }),
   blockMovePlan: (
     source: BlockRef,
