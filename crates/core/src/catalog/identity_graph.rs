@@ -259,8 +259,6 @@ pub(super) fn identity_transitions_by_graph(
             }
         }
     }
-    drop(add_edge);
-
     let cyclic = cyclic_transition_indices(&outgoing);
     let mut remaining_indegree = vec![0usize; transitions.len()];
     for (from, destinations) in outgoing.iter().enumerate() {
