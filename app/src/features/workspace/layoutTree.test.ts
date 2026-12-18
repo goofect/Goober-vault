@@ -327,3 +327,18 @@ describe("layout JSON outline", () => {
     expect(deleteLayoutNode({ root: { type: "row", children: [{ tabs: [] }] } }, "root/node/children/0")).toBeNull();
   });
 });
+
+describe("hidden docks in the outline", () => {
+  it("marks a dock whose hidden member is true and leaves other docks unmarked", () => {
+    const outline = layoutOutline({
+      root: { tabs: [] },
+      docks: { left: { tabs: [], hidden: true }, right: { tabs: [], hidden: "yes" }, bottom: { tabs: [] } },
+    });
+    const docks = outline.filter((node) => node.kind === "dock");
+    expect(docks.map((node) => [node.label, node.hidden])).toEqual([
+      ["Dock: left (hidden)", true],
+      ["Dock: right", undefined],
+      ["Dock: bottom", undefined],
+    ]);
+  });
+});

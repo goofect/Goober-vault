@@ -109,6 +109,7 @@ describe("declared layout projection", () => {
       side: "left",
       size: 0.2,
       strip: "folded",
+      hidden: false,
       root: { node_type: "tabs", id: "dock-tabs", panels: [panel("dock-panel", "table")] },
     });
 
@@ -118,6 +119,20 @@ describe("declared layout projection", () => {
     });
   });
 
+  it("keeps a hidden dock's panels in the preference hashes so their state survives showing it again", () => {
+    const document = layoutDocument({ node_type: "tabs", id: "root", panels: [panel("main-panel", "list")] });
+    document.spec.docks.push({
+      id: "dock-left",
+      side: "left",
+      size: 0.2,
+      strip: "folded",
+      hidden: true,
+      root: { node_type: "tabs", id: "dock-tabs", panels: [panel("dock-panel", "table")] },
+    });
+
+    expect(Object.keys(panelStateHashes(document)).sort()).toEqual(["dock-panel", "main-panel"]);
+  });
+
   it("keeps the first panel hash when a dock repeats a panel ID", () => {
     const document = layoutDocument({ node_type: "tabs", id: "root", panels: [panel("shared", "list")] });
     document.spec.docks.push({
@@ -125,6 +140,7 @@ describe("declared layout projection", () => {
       side: "left",
       size: 0.2,
       strip: "folded",
+      hidden: false,
       root: { node_type: "tabs", id: "dock-tabs", panels: [panel("shared", "table")] },
     });
 

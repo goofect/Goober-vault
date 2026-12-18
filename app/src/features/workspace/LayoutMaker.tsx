@@ -44,6 +44,9 @@ function object(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+type DockSide = "left" | "right" | "bottom";
+const DOCK_SIDES: readonly DockSide[] = ["left", "right", "bottom"];
+
 function slug(name: string): string {
   return name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
 }
@@ -165,6 +168,10 @@ export function LayoutMaker() {
   const selectedPanel = createMemo(() => {
     const node = selectedNode();
     return node?.kind === "panel" ? object(valueAtPath(raw(), node.targetPath)) : null;
+  });
+  const docksPresent = createMemo(() => {
+    const docks = object(object(raw())?.docks);
+    return DOCK_SIDES.filter((side) => object(docks?.[side]) !== null);
   });
   const canWrite = () => !readOnly() && !busy() && base() !== null && raw() !== null && !registryDocument()?.read_only;
   const descriptor = createMemo(() => panelDescriptor(kind()));
@@ -323,6 +330,18 @@ export function LayoutMaker() {
   const renamePanel = (name: string) => withNode(["panel"], (node) => {
     void run({ op: "rename_panel", panel: node.targetPath, name: name.trim() ? name.trim() : null }, "Renamed the panel");
   });
+  const dockHidden = (side: DockSide) => object(valueAtPath(raw(), ["docks", side]))?.hidden === true;
+  const toggleDock = (side: DockSide) => {
+    if (!docksPresent().includes(side)) {
+      setMessage(`This layout has no ${side} dock.`);
+      return;
+    }
+    const hidden = !dockHidden(side);
+    void run(
+      { op: "set_dock_hidden", dock: ["docks", side], hidden },
+      hidden ? `Hid the ${side} dock` : `Showed the ${side} dock`,
+    );
+  };
   const moveTo = (key: string) => {
     const target = moveTargets(raw(), outline(), selectedKey()).find((candidate) => candidate.key === key);
     if (target) void run(target.edit, "Moved", () => "root");
@@ -464,6 +483,9 @@ export function LayoutMaker() {
     "layout.maker.rename_panel": () => nameInput?.focus(),
     "layout.maker.toggle_follow_focus": toggleFollowFocus,
     "layout.maker.remove_panel": removePanel,
+    "layout.maker.toggle_dock_left": () => toggleDock("left"),
+    "layout.maker.toggle_dock_right": () => toggleDock("right"),
+    "layout.maker.toggle_dock_bottom": () => toggleDock("bottom"),
     "layout.maker.save_sizes": () => void saveSizes(),
     "layout.maker.new_layout": () => void newLayout(false),
     "layout.maker.duplicate_layout": () => void newLayout(true),
@@ -565,6 +587,22 @@ export function LayoutMaker() {
               <button type="button" disabled={writeDisabled()} onClick={() => split("column")}>Split column</button>
               <button type="button" disabled={writeDisabled()} onClick={mergePrevious}>Merge into previous</button>
             </div>
+            <Show when={docksPresent().length > 0}>
+              <div class="layout-maker-buttons" role="group" aria-label="Docks">
+                <For each={docksPresent()}>
+                  {(side) => (
+                    <button
+                      type="button"
+                      disabled={writeDisabled()}
+                      aria-label={`${dockHidden(side) ? "Show" : "Hide"} the ${side} dock`}
+                      onClick={() => toggleDock(side)}
+                    >
+                      {dockHidden(side) ? "Show" : "Hide"} {side} dock
+                    </button>
+                  )}
+                </For>
+              </div>
+            </Show>
             <Show when={targets().length > 0}>
               <label>
                 <span>Move selection to</span>

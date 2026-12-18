@@ -93,6 +93,12 @@ pub enum LayoutEdit {
     SetLayoutName {
         name: Option<String>,
     },
+    /// Hides or shows the `left`, `right`, or `bottom` dock. `dock` is `["docks", "<side>"]`.
+    /// Showing removes the `hidden` member so a hide then show restores the original bytes.
+    SetDockHidden {
+        dock: LayoutPath,
+        hidden: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -337,6 +343,8 @@ pub struct LayoutDock {
     pub side: LayoutDockSide,
     pub size: f64,
     pub strip: LayoutDockStrip,
+    /// True when the file sets `hidden: true`. A hidden dock keeps its panels in the file.
+    pub hidden: bool,
     pub root: LayoutNode,
 }
 
@@ -943,6 +951,9 @@ pub fn apply_layout_edit(bytes: &[u8], id: &str, edit: LayoutEdit) -> Result<Vec
         } => set_layout_panel_follow_focus(&mut raw, &panel, follow_focus),
         LayoutEdit::ResizeSplit { node, weights } => resize_layout_split(&mut raw, &node, &weights),
         LayoutEdit::SetLayoutName { name } => set_layout_name(&mut raw, name.as_deref()),
+        LayoutEdit::SetDockHidden { dock, hidden } => {
+            set_layout_dock_hidden(&mut raw, &dock, hidden)
+        }
     };
     if !changed {
         return Ok(bytes.to_vec());
@@ -1154,6 +1165,7 @@ fn layout_edit_regions(edit: &LayoutEdit) -> Vec<LayoutPath> {
         | LayoutEdit::SetFollowFocus { panel, .. } => vec![container(panel)],
         LayoutEdit::ResizeSplit { node, .. } => vec![container(node)],
         LayoutEdit::SetLayoutName { .. } => Vec::new(),
+        LayoutEdit::SetDockHidden { dock, .. } => vec![dock.clone()],
     }
 }
 
@@ -2297,6 +2309,35 @@ fn set_layout_panel_follow_focus(
         .unwrap_or(false)
 }
 
+fn set_layout_dock_hidden(
+    root: &mut OrderedLayoutValue,
+    dock_path: &[LayoutPathSegment],
+    hidden: bool,
+) -> bool {
+    let [LayoutPathSegment::Key(docks), LayoutPathSegment::Key(side)] = dock_path else {
+        return false;
+    };
+    if docks != "docks" || !matches!(side.as_str(), "left" | "right" | "bottom") {
+        return false;
+    }
+    let Some(dock) = layout_value_at_path_mut(root, dock_path) else {
+        return false;
+    };
+    if dock.object().is_none() {
+        return false;
+    }
+    if hidden {
+        if matches!(dock.get("hidden"), Some(OrderedLayoutValue::Bool(true))) {
+            return false;
+        }
+        dock.insert("hidden", OrderedLayoutValue::Bool(true))
+            .unwrap_or(false)
+    } else {
+        // Absent stays absent. An explicit `false` or a malformed value is also cleared.
+        dock.remove("hidden")
+    }
+}
+
 fn normalized_layout_weights(weights: &[f64], children: usize) -> Option<Vec<OrderedLayoutValue>> {
     if weights.len() != children
         || weights.is_empty()
@@ -2872,6 +2913,19 @@ fn parse_docks(
                 )
             })
             .collect();
+        let hidden = match object.get("hidden") {
+            None => false,
+            Some(Value::Bool(value)) => *value,
+            Some(_) => {
+                diagnostics.push(LayoutDiagnostic {
+                    path: format!("{path}/hidden"),
+                    code: "layout_dock_hidden_invalid".into(),
+                    message: "A dock's hidden member must be true or false; the dock is shown."
+                        .into(),
+                });
+                false
+            }
+        };
         let id = side_key.to_string();
         let root = LayoutNode::Tabs {
             id: format!("{layout_id}:{path}"),
@@ -2882,6 +2936,7 @@ fn parse_docks(
             side,
             size: 0.2,
             strip: LayoutDockStrip::Folded,
+            hidden,
             root,
         });
     }

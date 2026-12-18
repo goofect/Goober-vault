@@ -146,4 +146,62 @@ describe("layout maker sheet", () => {
     button("Use this layout").click();
     expect(state.activeLayoutId).toBe("main");
   });
+
+  describe("docks", () => {
+    const DOCK_TEXT = `${JSON.stringify({
+      format: 2,
+      id: "main",
+      root: { tabs: [{ id: "a", kind: "editor" }] },
+      docks: { left: { tabs: [{ id: "d", kind: "list", name: "Dock list" }] }, right: { tabs: [], hidden: true } },
+    }, null, 2)}\n`;
+
+    beforeEach(async () => {
+      dispose?.();
+      root.replaceChildren();
+      hostMock.layoutReadText.mockResolvedValue({ text: DOCK_TEXT, hash: "h0" });
+      dispose = render(() => <LayoutMaker />, root);
+      await flush();
+    });
+
+    it("offers a keyboard-reachable control per present dock and marks hidden docks in the outline", () => {
+      const group = root.querySelector("[role='group'][aria-label='Docks']")!;
+      const labels = [...group.querySelectorAll("button")].map((item) => item.getAttribute("aria-label"));
+      expect(labels).toEqual(["Hide the left dock", "Show the right dock"]);
+      const outline = [...root.querySelectorAll("[role='treeitem']")].map((item) => item.getAttribute("aria-label"));
+      expect(outline).toContain("Dock: left");
+      expect(outline).toContain("Dock: right (hidden)");
+    });
+
+    it("hides a dock through the revision-checked edit", async () => {
+      hostMock.layoutMakerEdit.mockResolvedValue({
+        document: document_("h1"), text: DOCK_TEXT, previous_text: DOCK_TEXT, changed: true, reapplied: false,
+      });
+      root.querySelector<HTMLButtonElement>("button[aria-label='Hide the left dock']")!.click();
+      await flush();
+      expect(hostMock.layoutMakerEdit).toHaveBeenCalledWith({
+        id: "main",
+        edit: { op: "set_dock_hidden", dock: ["docks", "left"], hidden: true },
+        expected_hash: "h0",
+        base_json: DOCK_TEXT,
+      });
+    });
+
+    it("shows a hidden dock and runs the registered command for it", async () => {
+      hostMock.layoutMakerEdit.mockResolvedValue({
+        document: document_("h1"), text: DOCK_TEXT, previous_text: DOCK_TEXT, changed: true, reapplied: false,
+      });
+      window.dispatchEvent(new CustomEvent("layout-maker:action", { detail: { action: "layout.maker.toggle_dock_right" } }));
+      await flush();
+      expect(hostMock.layoutMakerEdit).toHaveBeenCalledWith(expect.objectContaining({
+        edit: { op: "set_dock_hidden", dock: ["docks", "right"], hidden: false },
+      }));
+    });
+
+    it("says so instead of writing when the layout has no such dock", async () => {
+      window.dispatchEvent(new CustomEvent("layout-maker:action", { detail: { action: "layout.maker.toggle_dock_bottom" } }));
+      await flush();
+      expect(hostMock.layoutMakerEdit).not.toHaveBeenCalled();
+      expect(root.querySelector(".layout-maker-message")?.textContent).toContain("no bottom dock");
+    });
+  });
 });

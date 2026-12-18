@@ -18,7 +18,7 @@ function tabs(id: string, panelIds: string[]): LayoutNode {
 }
 
 function dock(id: string, side: LayoutDock["side"], size: number, root: LayoutNode): LayoutDock {
-  return { id, side, size, strip: "folded", root };
+  return { id, side, size, strip: "folded", hidden: false, root };
 }
 
 function document(docks: LayoutDock[]): LayoutDocument {
@@ -90,6 +90,50 @@ describe("D86 dock area projection", () => {
     expect(result.main.grid).toMatchObject({ width: 1000, height: 600 });
     expect(result.docks).toEqual([]);
     expect(result.diagnostics).toContainEqual(expect.objectContaining({ code: "layout_dock_empty" }));
+  });
+
+  it("does not project or mount a hidden dock and gives its space to the center", () => {
+    const hiddenLeft = { ...dock("dock-left", "left", 0.2, tabs("left-tabs", ["entry"])), hidden: true };
+    const result = projectLayoutAreas(document([
+      hiddenLeft,
+      dock("dock-right", "right", 0.1, tabs("right-tabs", ["owner"])),
+    ]), 1000, 600);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.docks.map(({ dock: item }) => item.id)).toEqual(["dock-right"]);
+    expect(result.main?.grid.width).toBe(900);
+    expect(result.docks.flatMap(({ layout }) => Object.keys(layout.panels))).not.toContain("entry");
+    expect(result.diagnostics).not.toContainEqual(expect.objectContaining({ code: "layout_dock_empty" }));
+  });
+
+  it("hides an empty dock with a diagnostic without disturbing the main area", () => {
+    const result = projectLayoutAreas(document([
+      dock("dock-empty", "left", 0.2, { node_type: "tabs", id: "empty", panels: [] }),
+    ]), 1000, 600);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.main).not.toBeNull();
+    if (!result.main) return;
+    expect(result.main.grid).toMatchObject({ width: 1000, height: 600 });
+    expect(result.docks).toEqual([]);
+    expect(result.diagnostics).toContainEqual(expect.objectContaining({ code: "layout_dock_empty" }));
+  });
+
+  it("does not project or mount a hidden dock and gives its space to the center", () => {
+    const hiddenLeft = { ...dock("dock-left", "left", 0.2, tabs("left-tabs", ["entry"])), hidden: true };
+    const result = projectLayoutAreas(document([
+      hiddenLeft,
+      dock("dock-right", "right", 0.1, tabs("right-tabs", ["owner"])),
+    ]), 1000, 600);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.docks.map(({ dock: item }) => item.id)).toEqual(["dock-right"]);
+    expect(result.main?.grid.width).toBe(900);
+    expect(result.docks.flatMap(({ layout }) => Object.keys(layout.panels))).not.toContain("entry");
+    expect(result.diagnostics).not.toContainEqual(expect.objectContaining({ code: "layout_dock_empty" }));
   });
 
   it("keeps a valid empty root active when a declared dock has visible panels", () => {
