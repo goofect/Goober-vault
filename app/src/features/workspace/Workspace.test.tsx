@@ -216,6 +216,7 @@ function dockedLayout(id = "alpha"): LayoutDocument {
     side: "left",
     size: 0.2,
     strip: "folded",
+    hidden: false,
     root: { node_type: "tabs", id: "dock-tabs", panels: [panel] },
   };
   document.spec.docks = [dock];
@@ -1081,6 +1082,7 @@ describe("fallback workspace", () => {
       side: "left",
       size: 0.2,
       strip: "folded",
+    hidden: false,
       root: {
         node_type: "split",
         id: "β-dock",
@@ -1695,6 +1697,7 @@ describe("fallback workspace", () => {
       side: "right",
       size: 0.2,
       strip: "folded",
+    hidden: false,
       root: { node_type: "tabs", id: "dock-right-tabs", panels: [{
         id: "right-panel",
         name: "Right",

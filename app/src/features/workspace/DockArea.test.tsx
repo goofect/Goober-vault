@@ -36,6 +36,7 @@ function layout(strip: LayoutDock["strip"] = "folded", includeSecondDockPanel = 
         side: "left",
         size: 0.2,
         strip,
+        hidden: false,
         root: { node_type: "tabs", id: "dock-tabs", panels: [
           {
             kind: "list", id: "dock-panel", name: "entry", source: { folder: "/" }, follow_focus: false, raw: { icon: "file", badge: { view: "entry-view" } },

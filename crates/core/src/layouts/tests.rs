@@ -1693,3 +1693,231 @@ fn draft_edit_returns_inapplicable_edits_unchanged_and_refuses_bad_drafts() {
         serde_json::from_value::<LayoutEdit>(json!({"op": "write_file", "path": "x"})).is_err()
     );
 }
+
+fn dock_path(side: &str) -> Vec<LayoutPathSegment> {
+    vec![
+        LayoutPathSegment::Key("docks".into()),
+        LayoutPathSegment::Key(side.into()),
+    ]
+}
+
+fn pretty_layout_with_docks() -> Vec<u8> {
+    let mut raw = layout_file("main");
+    raw["docks"] = json!({
+        "left": { "tabs": [panel("dock-panel")], "future_dock_member": "keep" },
+        "bottom": { "tabs": [panel("bottom-panel")] }
+    });
+    let mut bytes = serde_json::to_vec_pretty(&raw).unwrap();
+    bytes.push(b'\n');
+    bytes
+}
+
+#[test]
+fn dock_hidden_defaults_to_false_and_reads_true() {
+    let mut raw = layout_file("main");
+    raw["docks"] = json!({
+        "left": { "tabs": [panel("a")], "hidden": true },
+        "right": { "tabs": [panel("b")], "hidden": false },
+        "bottom": { "tabs": [panel("c")] }
+    });
+    let document = parse(raw);
+    let is_hidden = |side: &str| {
+        document
+            .spec
+            .docks
+            .iter()
+            .find(|dock| dock.id == side)
+            .unwrap()
+            .hidden
+    };
+    assert!(is_hidden("left"));
+    assert!(!is_hidden("right"));
+    assert!(!is_hidden("bottom"));
+    assert!(
+        document.diagnostics.is_empty(),
+        "{:?}",
+        document.diagnostics
+    );
+    // A hidden dock's panels are still read and keep their IDs.
+    let left = document
+        .spec
+        .docks
+        .iter()
+        .find(|dock| dock.id == "left")
+        .unwrap();
+    let LayoutNode::Tabs { panels, .. } = &left.root else {
+        panic!("dock root is a tab group");
+    };
+    assert_eq!(panels.len(), 1);
+}
+
+#[test]
+fn dock_hidden_of_unknown_type_is_a_diagnostic_not_a_crash() {
+    let mut raw = layout_file("main");
+    raw["docks"] = json!({ "left": { "tabs": [panel("a")], "hidden": "yes" } });
+    let document = parse(raw);
+    assert!(!document.spec.docks[0].hidden);
+    assert!(
+        document
+            .diagnostics
+            .iter()
+            .any(|item| item.code == "layout_dock_hidden_invalid"
+                && item.path == "/docks/left/hidden")
+    );
+}
+
+#[test]
+fn hiding_then_showing_a_dock_restores_the_original_bytes() {
+    let bytes = pretty_layout_with_docks();
+    let hidden = apply_layout_edit(
+        &bytes,
+        "main",
+        LayoutEdit::SetDockHidden {
+            dock: dock_path("left"),
+            hidden: true,
+        },
+    )
+    .unwrap();
+    let document = parse_layout(&hidden, "main").unwrap();
+    assert!(
+        document
+            .spec
+            .docks
+            .iter()
+            .any(|dock| dock.id == "left" && dock.hidden)
+    );
+    assert_eq!(document.raw["docks"]["left"]["hidden"], true);
+    assert_eq!(document.raw["docks"]["left"]["future_dock_member"], "keep");
+    assert!(
+        document.diagnostics.is_empty(),
+        "{:?}",
+        document.diagnostics
+    );
+
+    let shown = apply_layout_edit(
+        &hidden,
+        "main",
+        LayoutEdit::SetDockHidden {
+            dock: dock_path("left"),
+            hidden: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(shown, bytes);
+}
+
+#[test]
+fn dock_hidden_edits_that_change_nothing_keep_the_bytes() {
+    let bytes = pretty_layout_with_docks();
+    // Showing a dock that is already shown (key absent) writes nothing.
+    assert_eq!(
+        apply_layout_edit(
+            &bytes,
+            "main",
+            LayoutEdit::SetDockHidden {
+                dock: dock_path("left"),
+                hidden: false
+            }
+        )
+        .unwrap(),
+        bytes
+    );
+    let hidden = apply_layout_edit(
+        &bytes,
+        "main",
+        LayoutEdit::SetDockHidden {
+            dock: dock_path("left"),
+            hidden: true,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        apply_layout_edit(
+            &hidden,
+            "main",
+            LayoutEdit::SetDockHidden {
+                dock: dock_path("left"),
+                hidden: true
+            }
+        )
+        .unwrap(),
+        hidden
+    );
+    // A missing dock, the top side, and a non-dock path are not applicable.
+    for path in [
+        dock_path("right"),
+        dock_path("top"),
+        vec![LayoutPathSegment::Key("root".into())],
+    ] {
+        assert_eq!(
+            apply_layout_edit(
+                &bytes,
+                "main",
+                LayoutEdit::SetDockHidden {
+                    dock: path,
+                    hidden: true
+                }
+            )
+            .unwrap(),
+            bytes
+        );
+    }
+}
+
+#[test]
+fn dock_hidden_edit_is_revision_checked_and_undoable() {
+    let bytes = pretty_layout_with_docks();
+    let edit = || LayoutEdit::SetDockHidden {
+        dock: dock_path("bottom"),
+        hidden: true,
+    };
+    // The file changed in the dock being edited: nothing is written.
+    let mut raw: Value = serde_json::from_slice(&bytes).unwrap();
+    raw["docks"]["bottom"]["tabs"] = json!([]);
+    let changed = serde_json::to_vec_pretty(&raw).unwrap();
+    assert!(matches!(
+        apply_layout_maker_edit(&bytes, &changed, "main", edit()),
+        Err(LayoutMakerError::Conflict(_))
+    ));
+    // The file changed elsewhere: the edit is applied again to the newer text.
+    let mut raw: Value = serde_json::from_slice(&bytes).unwrap();
+    raw["name"] = json!("Alpha");
+    let mut newer = serde_json::to_vec_pretty(&raw).unwrap();
+    newer.push(b'\n');
+    let (edited, reapplied) = apply_layout_maker_edit(&bytes, &newer, "main", edit()).unwrap();
+    assert!(reapplied);
+    let document = parse_layout(&edited, "main").unwrap();
+    assert_eq!(document.raw["name"], "Alpha");
+    assert!(
+        document
+            .spec
+            .docks
+            .iter()
+            .any(|dock| dock.id == "bottom" && dock.hidden)
+    );
+    // Undo is the maker's restore of the previous text: it still reads and the dock is shown.
+    assert!(validate_layout_text(&newer, "main").is_ok());
+    assert!(
+        parse_layout(&newer, "main")
+            .unwrap()
+            .spec
+            .docks
+            .iter()
+            .all(|dock| !dock.hidden)
+    );
+}
+
+#[test]
+fn hidden_dock_edit_serializes_as_a_layout_edit() {
+    let edit: LayoutEdit = serde_json::from_value(
+        json!({"op": "set_dock_hidden", "dock": ["docks", "right"], "hidden": true}),
+    )
+    .unwrap();
+    assert_eq!(
+        edit,
+        LayoutEdit::SetDockHidden {
+            dock: dock_path("right"),
+            hidden: true
+        }
+    );
+}

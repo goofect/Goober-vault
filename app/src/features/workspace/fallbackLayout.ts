@@ -42,6 +42,7 @@ export function fallbackLayoutDocument(dockSize: number): LayoutDocument {
           side: "left",
           size: dockSize,
           strip: "folded",
+          hidden: false,
           root: {
             node_type: "tabs",
             id: "fallback-left-tabs",
@@ -58,6 +59,7 @@ export function fallbackLayoutDocument(dockSize: number): LayoutDocument {
           side: "right",
           size: dockSize,
           strip: "folded",
+          hidden: false,
           root: {
             node_type: "tabs",
             id: "fallback-right-tabs",
