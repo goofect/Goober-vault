@@ -18,6 +18,7 @@ import { BoardPanel } from "./BoardPanel";
 import { GripVerticalIcon } from "../icons";
 import { panelStateHashes, projectLayoutAreas, type DockAreaProjection } from "./layoutProjection";
 import { captureLayoutWeights } from "./layoutWeights";
+import { publishDeviceSplitWeights } from "./deviceSplitWeights";
 import { captureLayoutPanelMoves, capturePanelMoveAcrossAreas, layoutMoveTargets } from "./layoutMovement";
 import { installSplitKeyboardResize } from "./splitKeyboardResize";
 import { attachWorkspaceTransitionRoot, runWorkspaceTransition, skipWorkspaceTransition } from "./workspaceTransition";
@@ -445,6 +446,7 @@ export function Workspace() {
   const [foldedDocksByLayout, setFoldedDocksByLayout] = createSignal<NonNullable<WorkspaceState["folded_docks"]>>({});
   const [dockSizesByLayout, setDockSizesByLayout] = createSignal<NonNullable<WorkspaceState["dock_sizes"]>>({});
   const [splitWeightsByLayout, setSplitWeightsByLayout] = createSignal<NonNullable<WorkspaceState["split_weights"]>>({});
+  createEffect(() => publishDeviceSplitWeights(splitWeightsByLayout()));
   const activePanelsByGroup = new Map<string, string>();
   const activePanelRevisionsByGroup = new Map<string, number>();
   const nextActivePanelRevision = (groupId: string) => {
