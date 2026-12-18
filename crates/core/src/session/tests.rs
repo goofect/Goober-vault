@@ -5274,6 +5274,33 @@ fn index_barrier_includes_referrers_the_watcher_has_reported() {
 }
 
 #[test]
+fn extract_commit_rejects_an_indexed_referrer_added_after_planning() {
+    let dir = sample();
+    let (_i, session, source, source_revision, _destination_revision) = move_session(&dir);
+    let plan = session
+        .plan_block_extract(&source, None, "Fresh", &source_revision, &[])
+        .unwrap();
+    fs::write(dir.path().join("Referrer.md"), "Unrelated [[Source]].\n").unwrap();
+    session
+        .shared
+        .touched
+        .lock()
+        .unwrap()
+        .insert("Referrer.md".into());
+    session.enqueue(Job::Changed);
+    session.wait_for_index_barrier().unwrap();
+
+    let error = session.commit_block_extract(plan).unwrap_err();
+    assert_eq!(error.code(), "stale_plan");
+    assert!(!dir.path().join("Fresh.md").exists());
+    assert!(
+        fs::read_to_string(dir.path().join("Source.md"))
+            .unwrap()
+            .contains("Moved paragraph")
+    );
+}
+
+#[test]
 fn commit_rejects_an_indexed_referrer_added_after_planning() {
     let dir = sample();
     let (_i, session, source, source_revision, destination_revision) = move_session(&dir);

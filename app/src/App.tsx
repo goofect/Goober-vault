@@ -8,6 +8,7 @@ import { libraryOpen } from "./features/library/state";
 
 const Workspace = lazy(() => import("./features/workspace/Workspace").then(({ Workspace: component }) => ({ default: component })));
 const ConstructorPicker = lazy(() => import("./features/constructors/ConstructorPicker").then(({ ConstructorPicker: component }) => ({ default: component })));
+const ExtractDialog = lazy(() => import("./features/extract/ExtractDialog").then(({ ExtractDialog: component }) => ({ default: component })));
 const LayoutEditor = lazy(() => import("./features/workspace/LayoutEditor").then(({ LayoutEditor: component }) => ({ default: component })));
 const LibraryDrawer = lazy(() => import("./features/library/LibraryDrawer").then(({ LibraryDrawer: component }) => ({ default: component })));
 const ThemeDiagnostics = lazy(() => import("./features/theme/ThemeDiagnostics").then(({ ThemeDiagnostics: component }) => ({ default: component })));
@@ -37,6 +38,9 @@ export function App() {
       <CommandPalette />
       <Suspense>
         <ConstructorPicker />
+      </Suspense>
+      <Suspense>
+        <ExtractDialog />
       </Suspense>
       <Suspense>
         <LayoutEditor />

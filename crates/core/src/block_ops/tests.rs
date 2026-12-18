@@ -148,6 +148,7 @@ fn extract_heading_to_new_note_shifts_headings_heals_links_and_keeps_block_ids()
             title: "Alpha".into(),
             skeleton: "# Alpha\n\n".into(),
             expected_source: source_file.revision.clone(),
+            carry_over: Vec::new(),
         },
     )
     .unwrap();
@@ -334,6 +335,7 @@ fn extract_preserves_bom_crlf_and_unicode_with_an_empty_skeleton() {
             title: "Café 🧩".into(),
             skeleton: String::new(),
             expected_source: source_file.revision,
+            carry_over: Vec::new(),
         },
     )
     .unwrap();
@@ -347,7 +349,7 @@ fn extract_preserves_bom_crlf_and_unicode_with_an_empty_skeleton() {
     assert!(
         String::from_utf8(source_after)
             .unwrap()
-            .contains("## Café 🧩\r\n\r\n![[Café 🧩]]")
+            .contains("## Café 🧩\r\n\r\n![[Extracted]]")
     );
     assert!(destination_after.starts_with("# Café 🧩\r\n^"));
     assert!(destination_after.contains("## 子 😀\r\n\r\nRésumé text."));
@@ -368,6 +370,7 @@ fn extract_refuses_missing_or_evicted_sources_without_writing() {
             title: "Extracted".into(),
             skeleton: String::new(),
             expected_source: missing.source_revision.clone(),
+            carry_over: Vec::new(),
         },
     )
     .unwrap_err();
@@ -393,6 +396,7 @@ fn extract_refuses_missing_or_evicted_sources_without_writing() {
             title: "Extracted".into(),
             skeleton: String::new(),
             expected_source: evicted.source_revision.clone(),
+            carry_over: Vec::new(),
         },
     )
     .unwrap_err();
@@ -426,6 +430,7 @@ fn extract_refuses_an_empty_source_note_without_writing() {
             title: "Extracted".into(),
             skeleton: String::new(),
             expected_source: source_revision,
+            carry_over: Vec::new(),
         },
     )
     .unwrap_err();
@@ -462,6 +467,7 @@ fn extract_refuses_an_unreadable_referrer_without_writing() {
             title: "Extracted".into(),
             skeleton: String::new(),
             expected_source: fixture.source_revision.clone(),
+            carry_over: Vec::new(),
         },
     )
     .unwrap_err();
@@ -489,6 +495,7 @@ fn extract_commit_rejects_stale_source_and_referrer_revisions() {
             title: "Extracted".into(),
             skeleton: String::new(),
             expected_source: source_stale.source_revision.clone(),
+            carry_over: Vec::new(),
         },
     )
     .unwrap();
@@ -522,6 +529,7 @@ fn extract_commit_rejects_stale_source_and_referrer_revisions() {
             title: "Extracted".into(),
             skeleton: String::new(),
             expected_source: referrer_stale.source_revision.clone(),
+            carry_over: Vec::new(),
         },
     )
     .unwrap();
@@ -568,6 +576,7 @@ fn concurrent_extractions_to_the_same_destination_do_not_overwrite_or_lose_conte
                 title: "Extracted".into(),
                 skeleton: String::new(),
                 expected_source: fixture.source_revision.clone(),
+                carry_over: Vec::new(),
             },
         )
         .unwrap()
@@ -672,6 +681,7 @@ fn extract_does_not_overwrite_a_destination_created_after_planning() {
             title: "Extracted".into(),
             skeleton: "# Extracted\n\n".into(),
             expected_source: fixture.source_revision.clone(),
+            carry_over: Vec::new(),
         },
     )
     .unwrap();
@@ -717,6 +727,7 @@ fn extract_refuses_to_plan_against_a_stale_source_index() {
             title: "Extracted".into(),
             skeleton: "# Extracted\n\n".into(),
             expected_source: indexed_revision,
+            carry_over: Vec::new(),
         },
     )
     .unwrap_err();
@@ -732,6 +743,7 @@ fn extract_refuses_to_plan_against_a_stale_source_index() {
             title: "Extracted".into(),
             skeleton: "# Extracted\n\n".into(),
             expected_source: source_revision,
+            carry_over: Vec::new(),
         },
     )
     .unwrap_err();
@@ -753,6 +765,7 @@ fn extract_recovery_rolls_forward_after_the_create_only_commit_point() {
             title: "Extracted".into(),
             skeleton: "# Extracted\n\n".into(),
             expected_source: fixture.source_revision.clone(),
+            carry_over: Vec::new(),
         },
     )
     .unwrap();
@@ -808,6 +821,7 @@ fn extract_recovery_refuses_destination_symlink_swapped_after_check_and_keeps_so
             title: "Extracted".into(),
             skeleton: "# Extracted\n\n".into(),
             expected_source: fixture.source_revision.clone(),
+            carry_over: Vec::new(),
         },
     )
     .unwrap();
@@ -872,6 +886,7 @@ fn extract_recovery_refuses_destination_parent_symlink_swapped_after_check_and_k
             title: "Extracted".into(),
             skeleton: "# Extracted\n\n".into(),
             expected_source: fixture.source_revision.clone(),
+            carry_over: Vec::new(),
         },
     )
     .unwrap();
@@ -946,6 +961,7 @@ fn extract_recovery_preserves_post_commit_destination_edits() {
             title: "Extracted".into(),
             skeleton: "# Extracted\n\n".into(),
             expected_source: fixture.source_revision.clone(),
+            carry_over: Vec::new(),
         },
     )
     .unwrap();
@@ -1042,6 +1058,7 @@ fn extract_creates_missing_destination_folders_and_refuses_symlinks() {
                 title: "Extracted".into(),
                 skeleton: "# Extracted\n\n".into(),
                 expected_source: fixture.source_revision.clone(),
+                carry_over: Vec::new(),
             },
         )
         .unwrap_err();
@@ -1057,6 +1074,7 @@ fn extract_creates_missing_destination_folders_and_refuses_symlinks() {
             title: "Extracted".into(),
             skeleton: "# Extracted\n\n".into(),
             expected_source: fixture.source_revision.clone(),
+            carry_over: Vec::new(),
         },
     )
     .unwrap();
@@ -1076,6 +1094,7 @@ fn extract_creates_missing_destination_folders_and_refuses_symlinks() {
                 title: "Extracted".into(),
                 skeleton: "# Extracted\n\n".into(),
                 expected_source: fixture.source_revision.clone(),
+                carry_over: Vec::new(),
             },
         )
         .unwrap_err();

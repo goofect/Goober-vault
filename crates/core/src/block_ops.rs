@@ -13,7 +13,9 @@ use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::catalog::{BlockFingerprint, Catalog};
-use crate::index::{BlockRef, IndexReader};
+use crate::index::{
+    BlockRef, ExtractInheritedValue, ExtractLostPromotedEdge, ExtractScopePreview, IndexReader,
+};
 use crate::markdown::{Analysis, Block, LinkSpan, analyze, link_spans};
 use crate::note::{Revision, write_atomic};
 use crate::source_offset::{LineTerminator, SourceOffsetMap};
@@ -61,20 +63,31 @@ pub struct BlockMovePlan {
     journal: MoveJournal,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct BlockExtractPlanSummary {
     pub move_id: String,
     pub source: BlockRef,
     pub destination: String,
+    /// The name the source's embed uses: the destination file's stem (decision proposed by
+    /// the implementer; roadmap unchanged).
+    pub embed_name: String,
     pub title: String,
     pub source_revision: Revision,
     pub referrers: Vec<BlockMoveReferrer>,
+    /// Values the extracted block inherits from ancestor scopes (5.1). The new note stops
+    /// inheriting them; `carry_over` lists the keys the plan writes into it.
+    pub inherited: Vec<ExtractInheritedValue>,
+    pub carry_over: Vec<String>,
+    /// Promoted edges (D39) inside the subtree that the new note will not promote.
+    pub lost_promoted_edges: Vec<ExtractLostPromotedEdge>,
 }
 
 #[derive(Debug)]
 pub struct BlockExtractPlan {
     pub summary: BlockExtractPlanSummary,
     journal: MoveJournal,
+    /// Indexed notes that linked to the source note when planned, with their indexed hash.
+    pub(crate) indexed_referrers: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone)]
@@ -84,6 +97,8 @@ pub struct BlockExtractRequest {
     pub title: String,
     pub skeleton: String,
     pub expected_source: Revision,
+    /// Inherited keys to write into the new note as file-level properties.
+    pub carry_over: Vec<String>,
 }
 
 impl MoveJournal {
@@ -374,6 +389,31 @@ pub(crate) fn indexed_referrers(
         }
     }
     Ok(notes)
+}
+
+/// Every other indexed note that links to `source_note`, with its indexed hash. An extraction
+/// re-reads this set at commit and refuses the plan when it differs.
+pub(crate) fn indexed_note_referrer_set(
+    reader: &IndexReader,
+    vault: &Vault,
+    source_note: &str,
+) -> Result<std::collections::BTreeMap<String, String>> {
+    let mut set = std::collections::BTreeMap::new();
+    for backlink in reader.backlinks(vault, source_note)? {
+        if backlink.source_path == source_note || set.contains_key(&backlink.source_path) {
+            continue;
+        }
+        let indexed = reader
+            .indexed_note_revision(&backlink.source_path)?
+            .ok_or_else(|| {
+                Error::StalePlan(format!(
+                    "the index no longer has '{}'",
+                    backlink.source_path
+                ))
+            })?;
+        set.insert(backlink.source_path, indexed.hash);
+    }
+    Ok(set)
 }
 
 fn block_span(
@@ -3577,6 +3617,25 @@ fn extracted_fragment(
     Ok((fragment, start))
 }
 
+/// Byte offset just after a leading `---` front matter block, including its closing line.
+fn skeleton_front_matter_end(skeleton: &str) -> Option<usize> {
+    let lines = line_table(skeleton);
+    let first = lines.first()?;
+    let first_text = skeleton.get(first.0..first.1)?;
+    if first_text.trim_start_matches('\u{feff}').trim() != "---" {
+        return None;
+    }
+    lines
+        .iter()
+        .skip(1)
+        .find(|(start, end, _)| {
+            skeleton
+                .get(*start..*end)
+                .is_some_and(|line| line.trim() == "---")
+        })
+        .map(|(_, _, after)| *after)
+}
+
 fn title_skeleton_with_anchor(
     skeleton: &str,
     title: &str,
@@ -3609,11 +3668,21 @@ fn title_skeleton_with_anchor(
                 "constructor skeleton has multiple title headings".into(),
             ));
         }
-        let (bom, body) = skeleton
-            .strip_prefix('\u{feff}')
-            .map_or(("", skeleton), |body| ("\u{feff}", body));
+        // The title heading goes after any front matter the skeleton carries, so properties
+        // from the constructor or a carry-over stay at the top of the note.
+        let (head, body) = match skeleton_front_matter_end(skeleton) {
+            Some(end) => skeleton.split_at(end),
+            None => skeleton
+                .strip_prefix('\u{feff}')
+                .map_or(("", skeleton), |body| ("\u{feff}", body)),
+        };
+        let separator = if head.is_empty() || head.ends_with(['\r', '\n']) {
+            ""
+        } else {
+            newline
+        };
         return Ok(format!(
-            "{bom}# {title}{newline}^{anchor}{newline}{newline}{body}"
+            "{head}{separator}# {title}{newline}^{anchor}{newline}{newline}{body}"
         ));
     };
     if heading.anchor.is_some() {
@@ -3721,6 +3790,59 @@ fn source_embed_replacement(
     Ok(format!("{heading}{after_heading}{embed}{newline}"))
 }
 
+/// Writes the carried inherited values into the rendered skeleton as file-level properties
+/// through the ordinary property patch, so placement and quoting follow the writer.
+fn carry_over_into_skeleton(
+    catalog: &Catalog,
+    destination: &str,
+    skeleton: &str,
+    scope: &ExtractScopePreview,
+) -> Result<String> {
+    use crate::metadata::{PropertyPatch, PropertyPatchEntry, PropertyPatchOperation};
+    let mut text = skeleton.to_string();
+    for key in &scope.carry_over {
+        let Some(value) = scope
+            .inherited
+            .iter()
+            .find(|value| value.key.eq_ignore_ascii_case(key))
+            .and_then(|value| value.value.clone())
+        else {
+            continue;
+        };
+        // `Add` creates the property; a constructor that already sets the key is overridden
+        // because the person chose to carry this value.
+        for operation in [
+            PropertyPatchOperation::Add(value.clone()),
+            PropertyPatchOperation::Set(value.clone()),
+        ] {
+            let analysis = analyze(&text);
+            let fingerprints = crate::metadata::block_fingerprints(destination, &text, &analysis);
+            let ids = catalog.identities_or_provisional(&fingerprints)?;
+            let patch = PropertyPatch::Batch(vec![PropertyPatchEntry {
+                key: key.clone(),
+                operation,
+            }]);
+            match crate::metadata::migration_property_patch_text(
+                catalog,
+                destination,
+                &text,
+                &ids,
+                crate::metadata::PropertyTarget::File,
+                "",
+                patch,
+            ) {
+                Ok(patched) => {
+                    text = patched;
+                    break;
+                }
+                Err(Error::UnsafePatch(message)) if message.contains("already exists") => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    Ok(text)
+}
+
 /// Plans an extraction into a new note. `skeleton` is the already rendered constructor
 /// body; this function owns the Markdown ranges, links, destination write and journal.
 pub fn plan_block_extract(
@@ -3735,6 +3857,7 @@ pub fn plan_block_extract(
         title,
         skeleton,
         expected_source,
+        carry_over,
     } = request;
     validate_new_note_path(vault.root(), &destination)?;
     let source_file = vault.read_note(&source.note)?;
@@ -3781,6 +3904,12 @@ pub fn plan_block_extract(
         .fingerprints
         .get(selected.ordinal)
         .ok_or_else(|| Error::UnsafePatch("source block fingerprint is missing".into()))?;
+    let scope = reader.extract_scope_preview(vault, &source.block_id, &title, &carry_over)?;
+    let skeleton = if scope.carry_over.is_empty() {
+        skeleton
+    } else {
+        carry_over_into_skeleton(catalog, &destination, &skeleton, &scope)?
+    };
     let destination_analysis = analyze(&skeleton);
     let anchor = source_anchor.clone().unwrap_or(unique_move_anchor(
         fingerprint,
@@ -3882,11 +4011,17 @@ pub fn plan_block_extract(
         source_after_selected.ordinal,
     )?;
     let replacement_range = after_span;
+    // The embed names the destination file's stem, not the title, so it resolves even when a
+    // schema path template yields a file name that differs from the title.
+    let embed_name = Path::new(&destination)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .map_or_else(|| title.clone(), str::to_string);
     let replacement = source_embed_replacement(
         &source_after_refs,
         after_root,
         &replacement_range,
-        &title,
+        &embed_name,
         line_ending_text(
             &SourceOffsetMap::new(source_after_refs.as_bytes())
                 .map_err(|error| Error::UnsafePatch(error.to_string()))?,
@@ -3997,11 +4132,16 @@ pub fn plan_block_extract(
             move_id,
             source: source.clone(),
             destination: destination.clone(),
+            embed_name,
             title: title.clone(),
             source_revision: source_file.revision,
             referrers: referrer_summaries,
+            inherited: scope.inherited,
+            carry_over: scope.carry_over,
+            lost_promoted_edges: scope.lost_promoted_edges,
         },
         journal,
+        indexed_referrers: indexed_note_referrer_set(reader, vault, &source.note)?,
     })
 }
 

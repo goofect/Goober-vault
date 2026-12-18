@@ -64,9 +64,9 @@ function fillProperties() {
   else setState("notice", "No empty properties to fill in for this note.");
 }
 
-/** Writes a portable anchor for the block under the cursor of the focused editor (5.6). */
-async function makeBlockPortable() {
-  const notice = (message: string) => setState("notice", message);
+/** The saved, indexed block under the cursor of the focused editor, or null after a notice says why. */
+async function blockAtCursor() {
+  const notice = (message: string) => { setState("notice", message); return null; };
   const view = document.activeElement instanceof HTMLElement ? EditorView.findFromDOM(document.activeElement) : null;
   // Embedded notes have their own views; only the pane's own text names this note's lines.
   const path = view?.dom.parentElement?.classList.contains("editor-surface")
@@ -84,10 +84,35 @@ async function makeBlockPortable() {
   const block = blocks.filter((candidate) => candidate.line <= line).reverse().find((candidate) =>
     candidate.line === line || (liveBlockEnd(parse, view.state.doc, candidate.line, candidate.kind) ?? 0) >= line);
   if (!block) return notice("Put the cursor on the first line of a block.");
-  if (!block.can_make_portable) return notice("This block already has an anchor or cannot take one.");
+  return { view, path, session, revision, block };
+}
+
+/** Writes a portable anchor for the block under the cursor of the focused editor (5.6). */
+async function makeBlockPortable() {
+  const found = await blockAtCursor();
+  if (!found) return;
+  const { path, session, revision, block } = found;
+  if (!block.can_make_portable) return setState("notice", "This block already has an anchor or cannot take one.");
   const result = await host.blockMakePortable(path, revision, block.block.block_id);
-  if (result.outcome !== "saved") return notice("The file changed on disk. Nothing was written.");
+  if (result.outcome !== "saved") return setState("notice", "The file changed on disk. Nothing was written.");
   if (!session.dirty && session.status().kind === "clean") await session.reloadFromDisk();
+}
+
+/** D80: turns the block under the cursor into a note of its own and leaves an embed behind. */
+async function extractBlockToNote() {
+  const found = await blockAtCursor();
+  if (!found) return;
+  const { view, session, revision, block } = found;
+  // Loaded on demand, so the dialog and its text stay out of the entry bundle.
+  const { openExtractDialog, suggestedTitle } = await import("./features/extract/extractState");
+  openExtractDialog({
+    source: block.block,
+    expectedSource: revision,
+    title: suggestedTitle(view.state.doc.line(block.line).text),
+    onExtracted: async () => {
+      if (!session.dirty && session.status().kind === "clean") await session.reloadFromDisk();
+    },
+  });
 }
 
 /** What had focus when the palette opened; extension `when` clauses are about it. */
@@ -165,6 +190,13 @@ export const commands: Command[] = [
     title: "Make block portable",
     run: () => void makeBlockPortable().catch((error: unknown) => {
       setState("error", `The block could not be made portable: ${errorText(error)}`);
+    }),
+  },
+  {
+    id: "block.extract_to_note",
+    title: "Extract block to note",
+    run: () => void extractBlockToNote().catch((error: unknown) => {
+      setState("error", `The block could not be extracted: ${errorText(error)}`);
     }),
   },
   { id: "undo-rename", title: "Undo rename or move", run: () => { if (lastRename()) void undoRename(); } },
