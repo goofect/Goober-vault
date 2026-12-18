@@ -579,3 +579,13 @@ describe("block context menu", () => {
     uninstall();
   });
 });
+
+describe("layout maker commands", () => {
+  it("registers the sheet and every maker action in the command registry", async () => {
+    const { LAYOUT_MAKER_ACTIONS } = await import("./features/workspace/layoutMakerState");
+    const ids = new Set(commands.map((command) => command.id));
+    expect(ids.has("layout.maker.open")).toBe(true);
+    expect(ids.has("layout.edit")).toBe(true);
+    for (const action of LAYOUT_MAKER_ACTIONS) expect(ids.has(action.id)).toBe(true);
+  });
+});
