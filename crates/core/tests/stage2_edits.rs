@@ -10,6 +10,9 @@ fn open(files: &[(&str, &str)]) -> (VaultSession, tempfile::TempDir, tempfile::T
     let vault = tempfile::tempdir().unwrap();
     let index = tempfile::tempdir().unwrap();
     for (name, text) in files {
+        if let Some(parent) = std::path::Path::new(name).parent() {
+            fs::create_dir_all(vault.path().join(parent)).unwrap();
+        }
         fs::write(vault.path().join(name), text).unwrap();
     }
     let session = VaultSession::open(vault.path(), index.path(), |_| {}).unwrap();
@@ -202,4 +205,72 @@ fn a_moved_block_is_followed_through_an_angle_bracket_link() {
     ]);
     move_line(&session, "My Note.md", 1, "D.md");
     assert_eq!(text(&vault, "R.md"), "a [x](<D.md#^mv>)\nb [x](D.md#^mv)\n");
+}
+
+#[test]
+fn extracting_a_heading_makes_a_note_beside_the_source_and_leaves_an_embed() {
+    let (session, vault, _index) = open(&[
+        (
+            "Folder/Source.md",
+            "# Alpha\n\n## Topic\n\nBody text.\n\n## Other\n\nKeep.\n",
+        ),
+        ("Ref.md", "See [[Source#Alpha#Topic]].\n"),
+    ]);
+    let blocks = session.blocks("Folder/Source.md").unwrap();
+    let topic = blocks
+        .blocks
+        .iter()
+        .find(|block| block.kind == "heading" && block.line == 3)
+        .unwrap();
+    let plan = session
+        .plan_block_extract(&topic.block, None, "Topic", &blocks.revision)
+        .unwrap();
+    assert_eq!(plan.summary.destination, "Folder/Topic.md");
+    assert!(
+        !vault.path().join("Folder/Topic.md").exists(),
+        "plan writes nothing"
+    );
+    session.commit_block_extract(plan).unwrap();
+
+    let source = text(&vault, "Folder/Source.md");
+    assert!(source.contains("## Topic\n"), "{source:?}");
+    assert!(source.contains("![[Topic]]"), "{source:?}");
+    assert!(!source.contains("Body text."), "{source:?}");
+    assert!(source.contains("## Other\n\nKeep."), "{source:?}");
+    assert!(text(&vault, "Folder/Topic.md").contains("Body text."));
+    let referrer = text(&vault, "Ref.md");
+    assert_eq!(referrer, "See [[Folder/Topic#Topic]].\n");
+}
+
+#[test]
+fn extracting_refuses_a_taken_destination_and_a_stale_source() {
+    let (session, vault, _index) = open(&[
+        ("Source.md", "# Alpha\n\nBody text.\n"),
+        ("Topic.md", "Existing.\n"),
+    ]);
+    let blocks = session.blocks("Source.md").unwrap();
+    let heading = &blocks.blocks[0];
+    let taken = session
+        .plan_block_extract(&heading.block, None, "Topic", &blocks.revision)
+        .unwrap_err();
+    assert_eq!(taken.code(), "already_exists");
+    assert_eq!(text(&vault, "Topic.md"), "Existing.\n");
+
+    for bad in ["", "a/b", "a\nb"] {
+        assert!(
+            session
+                .plan_block_extract(&heading.block, None, bad, &blocks.revision)
+                .is_err(),
+            "{bad:?}"
+        );
+    }
+
+    let plan = session
+        .plan_block_extract(&heading.block, None, "Fresh", &blocks.revision)
+        .unwrap();
+    fs::write(vault.path().join("Source.md"), "# Alpha\n\nChanged.\n").unwrap();
+    let stale = session.commit_block_extract(plan).unwrap_err();
+    assert_eq!(stale.code(), "stale_plan");
+    assert!(!vault.path().join("Fresh.md").exists());
+    assert_eq!(text(&vault, "Source.md"), "# Alpha\n\nChanged.\n");
 }

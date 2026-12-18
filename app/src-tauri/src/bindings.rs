@@ -55,9 +55,9 @@ use notes_core::views::{
     SavedViewTree, SavedViewValidation, SavedViewWriteBack, SavedViewWriteBackOutcome,
 };
 use notes_core::{
-    Backlink, BlockAnchor, BlockMoveChangedNote, BlockMoveDestination, BlockMoveFinish,
-    BlockMovePlanSummary, BlockMovePosition, BlockMoveReferrer, BlockMoveReport, BlockMoveState,
-    BlockRef, Diagnostic, DiagnosticKind, EntryKind, HeadingAnchor, Hit, HitKind,
+    Backlink, BlockAnchor, BlockExtractPlanSummary, BlockMoveChangedNote, BlockMoveDestination,
+    BlockMoveFinish, BlockMovePlanSummary, BlockMovePosition, BlockMoveReferrer, BlockMoveReport,
+    BlockMoveState, BlockRef, Diagnostic, DiagnosticKind, EntryKind, HeadingAnchor, Hit, HitKind,
     IncompleteBlockMove, IndexedBlock, LinkSuggestion, LinkTarget, NoteAnchors, NoteBlocks,
     NoteIdentityReview, NoteSource, NoteState, PortableEdit, PropertyKey, RenameReport,
     RenderedNote, Revision, SaveOutcome, SchemaOutcome, SchemaResolution, SchemaSeverity,
@@ -109,6 +109,7 @@ pub fn export_host_bindings(out_dir: &Path) -> Result<(), Box<dyn std::error::Er
         Backlink,
         BlockAnchor,
         BlockMoveDestination,
+        BlockExtractPlanSummary,
         BlockMovePlanSummary,
         BlockMovePosition,
         BlockMoveReferrer,

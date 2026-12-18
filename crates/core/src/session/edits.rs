@@ -206,6 +206,79 @@ impl VaultSession {
         Ok(report)
     }
 
+    /// Plans extracting a block, with its descendants, into a new note and leaving an embed
+    /// behind (D80). `schema_id` picks a declared constructor for the destination path and
+    /// skeleton; `None` makes a plain note named `title` in the source note's folder. A
+    /// destination that already exists is refused with `already_exists`, so the caller asks
+    /// for another title; nothing is renamed with a suffix because the embed names the title.
+    pub fn plan_block_extract(
+        &self,
+        source: &crate::index::BlockRef,
+        schema_id: Option<&str>,
+        title: &str,
+        expected_source: &Revision,
+    ) -> Result<BlockExtractPlan> {
+        self.writable()?;
+        let title = title.trim();
+        if title.is_empty() || title.contains(['\r', '\n', '/', '\\']) {
+            return Err(Error::InvalidPath(title.to_string()));
+        }
+        let (destination, skeleton) = match schema_id {
+            Some(schema_id) => {
+                let registry = crate::metadata::SchemaRegistry::load(&self.shared.root)?;
+                let definition = registry
+                    .constructor_definition(schema_id)
+                    .ok_or_else(|| Error::SchemaNotFound(schema_id.to_string()))?;
+                definition.render_note(title)?
+            }
+            None => {
+                let folder = source.note.rsplit_once('/').map(|(folder, _)| folder);
+                let name = format!("{title}.md");
+                (
+                    folder.map_or(name.clone(), |folder| format!("{folder}/{name}")),
+                    String::new(),
+                )
+            }
+        };
+        if std::fs::symlink_metadata(self.shared.root.join(&destination)).is_ok() {
+            return Err(Error::AlreadyExists(destination));
+        }
+        self.wait_for_index_barrier()?;
+        let _published = self.shared.published.read().unwrap();
+        let vault = self.vault();
+        let reader = self.shared.reader.lock().unwrap();
+        crate::block_ops::plan_block_extract(
+            &vault,
+            &self.shared.catalog,
+            &reader,
+            crate::block_ops::BlockExtractRequest {
+                source: source.clone(),
+                destination,
+                title: title.to_string(),
+                skeleton,
+                expected_source: expected_source.clone(),
+            },
+        )
+    }
+
+    /// Commits a reviewed extraction through the block-move journal and queues the changed
+    /// notes for indexing. The commit refuses the plan when the source or any listed referrer
+    /// changed; a referrer that appeared after planning is healed by the journal's sweep.
+    pub fn commit_block_extract(&self, plan: BlockExtractPlan) -> Result<BlockMoveReport> {
+        self.writable()?;
+        self.wait_for_index_barrier()?;
+        let _save = self.shared.save_lock.lock().unwrap();
+        let report = crate::block_ops::commit_block_extract(
+            &self.vault(),
+            &self.shared.catalog,
+            &self.shared.journal_dir,
+            plan,
+        )?;
+        drop(_save);
+        self.after_block_move(&report);
+        Ok(report)
+    }
+
     pub fn incomplete_block_moves(&self) -> Result<Vec<IncompleteBlockMove>> {
         crate::block_ops::incomplete_block_moves(&self.shared.journal_dir)
     }

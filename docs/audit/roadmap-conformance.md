@@ -62,3 +62,11 @@ The other twenty (D131–D139, D141–D143, D145–D152) are built. FIX-D139c, a
 ## Not verified
 
 No manual run of the app. Windows and Linux WebViews, real IME input, native drag images and popover anchoring, cloud-provider round trips, evicted files and network drives are unmeasured; see `docs/spikes/`. Case-sensitive rename was checked on a temporary volume only.
+
+## Update on 2026-12-18: the table above is stale
+
+Rechecked against `main` at fb6ad65 by reading code and test names. Merged since the 2026-12-14 table: the fix slices D129, D130, D140, D144 and D153 (all have tests; the Gap table above no longer applies), W1 boards, group headers and constructor triggers, W3.1 style tags, W2c.2 and W2c.6a, W5 query and context, the W7 Yrs logs (#193), and W8 (#195). Saved-view writebacks, the W2c hooks, layout edits and the Yrs binding are in open pull requests.
+
+Block extraction to a new note (D80) is now wired through the Host and a palette command. Not built there: inherited-value carry-over and the preview of promoted edges, and the block context menu entry.
+
+Checks on this date (Linux, as a non-root user for the permission tests): Rust tests, UI tests, typecheck, bindings and the bundle budget pass. Clippy failed on a no-op `drop` that newer toolchains deny; fixed. Not run: native Tauri windows, Windows and macOS.

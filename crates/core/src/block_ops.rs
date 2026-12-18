@@ -61,7 +61,7 @@ pub struct BlockMovePlan {
     journal: MoveJournal,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct BlockExtractPlanSummary {
     pub move_id: String,
     pub source: BlockRef,

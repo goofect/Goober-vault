@@ -48,9 +48,9 @@ pub mod views;
 mod write_token;
 
 pub use block_ops::{
-    BlockMoveChangedNote, BlockMoveDestination, BlockMoveFinish, BlockMovePlan,
-    BlockMovePlanSummary, BlockMovePosition, BlockMoveReferrer, BlockMoveReport, BlockMoveState,
-    IncompleteBlockMove, SkippedBlockReferrer,
+    BlockExtractPlan, BlockExtractPlanSummary, BlockMoveChangedNote, BlockMoveDestination,
+    BlockMoveFinish, BlockMovePlan, BlockMovePlanSummary, BlockMovePosition, BlockMoveReferrer,
+    BlockMoveReport, BlockMoveState, IncompleteBlockMove, SkippedBlockReferrer,
 };
 pub use catalog::SchemaResolution;
 pub use error::{Error, Result};

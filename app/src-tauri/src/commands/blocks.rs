@@ -24,6 +24,62 @@ pub(crate) async fn block_make_portable(
 }
 
 #[tauri::command]
+pub(crate) async fn block_extract_plan(
+    source: BlockRef,
+    schema_id: Option<String>,
+    title: String,
+    expected_source: Revision,
+    state: State<'_, AppState>,
+) -> HostResult<BlockExtractPlanSummary> {
+    let active = state.active_vault()?;
+    let generation = active.generation;
+    let session = active.session;
+    let (plan, summary) = spawn_blocking(move || {
+        let plan =
+            session.plan_block_extract(&source, schema_id.as_deref(), &title, &expected_source)?;
+        let summary = plan.summary.clone();
+        Ok::<_, notes_core::Error>((plan, summary))
+    })
+    .await??;
+    let current = state.active_vault.read().unwrap();
+    if !current
+        .as_ref()
+        .is_some_and(|active| active.generation == generation)
+    {
+        return Err(vault_changed());
+    }
+    *state.extract_plan.lock().unwrap() = Some((generation, plan));
+    Ok(summary)
+}
+
+#[tauri::command]
+pub(crate) async fn block_extract_commit(
+    move_id: String,
+    state: State<'_, AppState>,
+) -> HostResult<BlockMoveReport> {
+    let active = state.active_vault()?;
+    let generation = active.generation;
+    let plan = {
+        let mut stored = state.extract_plan.lock().unwrap();
+        match stored.as_ref() {
+            Some((plan_generation, plan))
+                if *plan_generation == generation && plan.summary.move_id == move_id =>
+            {
+                stored.take().map(|(_, plan)| plan).unwrap()
+            }
+            _ => {
+                return Err(HostError {
+                    code: "unknown_plan",
+                    message: "No reviewed block extraction matches that plan ID.".into(),
+                });
+            }
+        }
+    };
+    let session = active.session;
+    Ok(spawn_blocking(move || session.commit_block_extract(plan)).await??)
+}
+
+#[tauri::command]
 pub(crate) async fn block_move_plan(
     source: BlockRef,
     destination: BlockMoveDestination,

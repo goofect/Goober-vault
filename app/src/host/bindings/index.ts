@@ -9,6 +9,7 @@ export type * from "./Backlink";
 export type * from "./BackupOptions";
 export type * from "./BackupReport";
 export type * from "./BlockAnchor";
+export type * from "./BlockExtractPlanSummary";
 export type * from "./BlockFingerprint";
 export type * from "./BlockMoveChangedNote";
 export type * from "./BlockMoveDestination";
