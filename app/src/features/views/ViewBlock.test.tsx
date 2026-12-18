@@ -6,6 +6,7 @@ vi.mock("../../host", () => ({
   host: {},
   errorText: (error: unknown) => String((error as { message?: unknown })?.message ?? error),
 }));
+import { host } from "../../host";
 import { mountViewBlock, sameViewBody } from "./ViewBlock";
 import { notifyAppearanceChanged } from "../../state/appearance";
 import { setState } from "../../state/vault";
@@ -181,6 +182,77 @@ describe("view blocks", () => {
       .find((card) => card.querySelector(".workspace-board-entry")?.textContent === "Two")
       ?.click();
     expect(board.opened).toEqual([first.note, second.note]);
+  });
+
+  it("drops a board entry onto another column through the revision-checked write-back", async () => {
+    const first = row("Alpha/One.md");
+    const board = ready("board", [first, row("Alpha/Two.md")], {
+      groupBy: "status",
+      groups: [
+        { value: "Alpha", entity_ids: ["Alpha/One.md"] },
+        { value: "Bravo", entity_ids: ["Alpha/Two.md"] },
+        { value: null, entity_ids: [] },
+      ],
+    });
+    board.view = { ...board.view, on_drop: { set: "status" } };
+    const revision = { hash: "rev", size: 1 } as never;
+    const noteRead = vi.fn().mockResolvedValue({ revision });
+    const savedViewWriteBack = vi.fn().mockResolvedValue({ outcome: "saved", revision });
+    Object.assign(host, { noteRead, savedViewWriteBack });
+    const load = vi.fn<Load>().mockResolvedValue(board);
+    const { container } = mount(load);
+    await settle();
+
+    const cards = [...container.querySelectorAll<HTMLElement>(".workspace-board-card")];
+    const card = cards.find((item) => item.querySelector(".workspace-board-entry")?.textContent === "One")!;
+    expect(card.draggable).toBe(true);
+    const columns = container.querySelectorAll<HTMLElement>(".workspace-board-column");
+    card.dispatchEvent(new Event("dragstart", { bubbles: true }));
+    columns[1].dispatchEvent(new Event("drop", { bubbles: true, cancelable: true }));
+    await settle();
+    await settle();
+
+    expect(noteRead).toHaveBeenCalledWith("Alpha/One.md");
+    expect(savedViewWriteBack).toHaveBeenCalledWith({
+      action: "drop",
+      view_id: "entries",
+      note_path: "Alpha/One.md",
+      base: revision,
+      target: { scope: "file" },
+      value: "Bravo",
+    });
+    expect(container.querySelector('[role="status"]:not(.workspace-board-status)')?.textContent).toContain("status set to Bravo");
+    expect(load.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it("reports a stale revision from a board drop and never offers a drop without on_drop", async () => {
+    const board = ready("board", [row("Alpha/One.md"), row("Alpha/Two.md")], {
+      groupBy: "status",
+      groups: [
+        { value: "Alpha", entity_ids: ["Alpha/One.md"] },
+        { value: "Bravo", entity_ids: ["Alpha/Two.md"] },
+      ],
+    });
+    const plain = mount(() => Promise.resolve(board));
+    await settle();
+    expect(plain.container.querySelector<HTMLElement>(".workspace-board-card")?.draggable).toBe(false);
+    plain.container.querySelectorAll<HTMLElement>(".workspace-board-column")[1]
+      .dispatchEvent(new Event("drop", { bubbles: true, cancelable: true }));
+    cleanup?.();
+    document.body.innerHTML = "";
+
+    board.view = { ...board.view, on_drop: { set: "status" } };
+    const revision = { hash: "rev", size: 1 } as never;
+    const savedViewWriteBack = vi.fn().mockResolvedValue({ outcome: "conflict", disk: revision, reason: null });
+    Object.assign(host, { noteRead: vi.fn().mockResolvedValue({ revision }), savedViewWriteBack });
+    const { container } = mount(() => Promise.resolve(board));
+    await settle();
+    const listbox = container.querySelector<HTMLElement>('[role="listbox"]')!;
+    listbox.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", altKey: true, bubbles: true, cancelable: true }));
+    await settle();
+    await settle();
+    expect(savedViewWriteBack).toHaveBeenCalledOnce();
+    expect(container.textContent).toContain("was not saved because the note changed");
   });
 
   it("remeasures virtual board cards when appearance changes row height", async () => {

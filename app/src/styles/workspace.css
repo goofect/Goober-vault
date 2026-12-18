@@ -69,6 +69,7 @@
   .workspace-board-scroll { @apply min-h-0 min-w-0 flex-1 overflow-auto; padding: var(--space); }
   .workspace-board-columns { @apply flex min-h-full w-max items-stretch; gap: calc(2 * var(--space)); }
   .workspace-board-column { @apply flex min-h-0 flex-col overflow-hidden; inline-size: calc(40 * var(--space)); min-inline-size: calc(28 * var(--space)); border: var(--border-width) solid var(--border-subtle); background: var(--surface-elevated); color: var(--text-primary); }
+  .workspace-board-column-drop { box-shadow: inset 0 0 0 calc(2 * var(--border-width)) var(--accent); }
   .workspace-board-heading { @apply m-0 flex shrink-0 items-baseline justify-between; gap: var(--space); padding: calc(2 * var(--space)); border-bottom: var(--border-width) solid var(--border-subtle); font-size: var(--label-size); }
   .workspace-board-group-label { min-inline-size: 0; overflow-wrap: anywhere; }
   .workspace-board-count { @apply shrink-0 whitespace-nowrap; color: var(--text-secondary); font-size: var(--label-size); font-variant-numeric: tabular-nums; }

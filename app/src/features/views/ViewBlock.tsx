@@ -17,6 +17,7 @@ import { ruleStyleTags, ruleStyleVariables } from "../rules";
 import { QueryBoard, mergeBoardGroups } from "./QueryBoard";
 import { QueryTable } from "./QueryTable";
 import { QueryTree } from "./QueryTree";
+import { dropField, writeDrop } from "./viewWriteBack";
 import { fieldKey, fieldLabel, fieldValue, fileName } from "./viewField";
 
 /** Rows a static block shows when its caller gives no limit. */
@@ -94,6 +95,7 @@ export interface ViewBlockProps {
 export function ViewBlock(props: ViewBlockProps) {
   const [state, setState] = createSignal<BlockState>({ status: "loading" });
   const [saveStatus, setSaveStatus] = createSignal<string | null>(null);
+  const [writeStatus, setWriteStatus] = createSignal<string | null>(null);
   const key = sortKey(props.path, props.body);
   let alive = true;
   let generation = 0;
@@ -209,6 +211,16 @@ export function ViewBlock(props: ViewBlockProps) {
     }
   }
 
+  /** A board drop sets the declared field through the core's revision-checked path (D30). */
+  const canDrop = (ready: Ready) =>
+    props.mode === "live" && !ready.inline && !vault.readOnly && dropField(ready.view) !== null;
+  async function dropEntry(ready: Ready, row: QueryRow, value: unknown) {
+    const field = dropField(ready.view);
+    if (!field) return;
+    setWriteStatus(await writeDrop(ready.view.id, row, field, value));
+    if (alive) load();
+  }
+
   const info = (ready: Ready) => ready.diagnostics.filter((d) => d.severity === "info").map((d) => d.message).join(" ");
   const shownRows = (ready: Ready) => (props.mode === "static" ? ready.rows.slice(0, props.rowLimit ?? STATIC_ROW_DEFAULT) : ready.rows);
   const remaining = (ready: Ready) => Math.max(0, (ready.total ?? ready.rows.length) - shownRows(ready).length);
@@ -256,7 +268,11 @@ export function ViewBlock(props: ViewBlockProps) {
                     groups={ready().groups}
                     partial={ready().nextCursor !== null}
                     onOpenEntry={open}
+                    onDropEntry={canDrop(ready()) ? (row, value) => void dropEntry(ready(), row, value) : undefined}
                   />
+                  <Show when={writeStatus()}>
+                    <p class="view-block-message" role="status">{writeStatus()}</p>
+                  </Show>
                 </Match>
                 <Match when={ready().view.kind === "tree" && ready().view.tree ? ready().view.tree : null}>
                   {(tree) => (

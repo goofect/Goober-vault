@@ -8,6 +8,10 @@ import { fieldKey, fieldLabel, fieldValue, fileName } from "./viewField";
 type BoardView = Pick<SavedViewSpec, "name" | "fields" | "group_by" | "column_field">;
 
 type BoardColumnData = {
+  /** The group's value: what a drop onto this column writes. */
+  value: unknown;
+  /** A column with no value, or a list of values, cannot be the target of a drop. */
+  droppable: boolean;
   label: string;
   count: number;
   rows: QueryRow[];
@@ -60,6 +64,8 @@ function boardColumns(
     });
     if (visibleRows.length === 0) return [];
     return [{
+      value: group.value,
+      droppable: group.value !== null && group.value !== undefined && !Array.isArray(group.value),
       label: `${fieldLabel(field)}: ${groupLabel(group.value)}`,
       count: visibleRows.length,
       rows: visibleRows,
@@ -80,6 +86,9 @@ function BoardColumn(props: {
   partial: boolean;
   readOnly: boolean;
   onOpenEntry?: (row: QueryRow) => void;
+  /** Present when the view declares `on_drop`: cards can be dragged, or moved with Alt+Arrow keys. */
+  onDragEntry?: (row: QueryRow | null) => void;
+  onMoveEntry?: (row: QueryRow, offset: -1 | 1) => void;
 }) {
   let scroller!: HTMLDivElement;
   const listId = `view-board-${++nextBoardColumnId}`;
@@ -137,6 +146,12 @@ function BoardColumn(props: {
     const rows = props.column.rows;
     if (props.readOnly || rows.length === 0) return;
     const index = Math.max(0, focusedIndex());
+    if (event.altKey && (event.key === "ArrowLeft" || event.key === "ArrowRight") && props.onMoveEntry) {
+      const row = rows[index];
+      if (row) props.onMoveEntry(row, event.key === "ArrowLeft" ? -1 : 1);
+      event.preventDefault();
+      return;
+    }
     switch (event.key) {
       case "ArrowDown": setFocusedEntityId(rows[Math.min(rows.length - 1, index + 1)].entity_id); break;
       case "ArrowUp": setFocusedEntityId(rows[Math.max(0, index - 1)].entity_id); break;
@@ -178,6 +193,13 @@ function BoardColumn(props: {
                   aria-selected={props.readOnly ? undefined : focusedEntityId() === row().entity_id}
                   aria-label={boardAccessibleName(row(), props.fields)}
                   title={row().note}
+                  draggable={props.onDragEntry ? true : undefined}
+                  onDragStart={props.onDragEntry ? (event) => {
+                    event.dataTransfer?.setData("text/plain", row().note);
+                    if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+                    props.onDragEntry?.(row());
+                  } : undefined}
+                  onDragEnd={props.onDragEntry ? () => props.onDragEntry?.(null) : undefined}
                   data-style={ruleStyleTags(row().rules, "card")}
                   style={{ transform: `translateY(${item.start}px)`, ...ruleStyleVariables(row().rules, "card") }}
                   onClick={props.readOnly ? undefined : () => {
@@ -216,23 +238,71 @@ export function QueryBoard(props: {
   partial: boolean;
   readOnly?: boolean;
   onOpenEntry?: (row: QueryRow) => void;
+  /** Writes the column's value to the entry (D30). Only given for a saved view with `on_drop`. */
+  onDropEntry?: (row: QueryRow, value: unknown) => void;
 }) {
   const columns = createMemo(() => boardColumns(props.view, props.groups, props.rows));
   const fields = () => props.view.fields;
   const readOnly = () => props.readOnly ?? false;
+  const writable = () => !readOnly() && props.onDropEntry !== undefined;
+  const [dragged, setDragged] = createSignal<QueryRow | null>(null);
+  const [dropColumn, setDropColumn] = createSignal<number | null>(null);
+  const [moveStatus, setMoveStatus] = createSignal("");
+
+  function columnOf(row: QueryRow): number {
+    return columns().findIndex((column) => column.rows.some((item) => item.entity_id === row.entity_id));
+  }
+
+  function dropInto(row: QueryRow, index: number) {
+    const column = columns()[index];
+    if (!column?.droppable || columnOf(row) === index) return;
+    props.onDropEntry?.(row, column.value);
+  }
+
+  function moveEntry(row: QueryRow, offset: -1 | 1) {
+    const from = columnOf(row);
+    let index = from + offset;
+    while (index >= 0 && index < columns().length && !columns()[index].droppable) index += offset;
+    const column = columns()[index];
+    if (!column) {
+      setMoveStatus("There is no column to move this entry to.");
+      return;
+    }
+    setMoveStatus("");
+    dropInto(row, index);
+  }
 
   return (
     <section
       class={`workspace-board-shell${readOnly() ? " view-block-static-board" : ""}`}
       aria-label={props.view.name}
     >
+      <Show when={moveStatus()}>
+        <p class="workspace-board-status" role="status">{moveStatus()}</p>
+      </Show>
       <Show when={columns().length > 0} fallback={<p class="workspace-board-status" role="status">No entries.</p>}>
         <div class="workspace-board-scroll">
           <div class="workspace-board-columns" role="group" aria-label={`${props.view.name} groups`}>
             <For each={columns()}>
-              {(column) => (
+              {(column, columnIndex) => (
                 <section
                   class="workspace-board-column"
+                  classList={{ "workspace-board-column-drop": dropColumn() === columnIndex() }}
+                  onDragOver={writable() ? (event) => {
+                    const row = dragged();
+                    if (!row || !column.droppable || columnOf(row) === columnIndex()) return;
+                    event.preventDefault();
+                    if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+                    setDropColumn(columnIndex());
+                  } : undefined}
+                  onDragLeave={writable() ? () => setDropColumn(null) : undefined}
+                  onDrop={writable() ? (event) => {
+                    const row = dragged();
+                    setDropColumn(null);
+                    if (!row) return;
+                    event.preventDefault();
+                    dropInto(row, columnIndex());
+                  } : undefined}
                   role="group"
                   aria-label={`${column.label} group, ${entryCountLabel(column.count, props.partial)}`}
                 >
@@ -246,6 +316,8 @@ export function QueryBoard(props: {
                     partial={props.partial}
                     readOnly={readOnly()}
                     onOpenEntry={props.onOpenEntry}
+                    onDragEntry={writable() ? setDragged : undefined}
+                    onMoveEntry={writable() ? moveEntry : undefined}
                   />
                 </section>
               )}
