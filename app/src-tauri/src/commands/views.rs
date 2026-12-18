@@ -164,6 +164,19 @@ pub(crate) async fn layout_save_text(
     Ok(spawn_blocking(move || session.save_layout_text(request)).await??)
 }
 
+/// Applies one layout-tree edit to unsaved draft text. This reads and writes no file; the
+/// editor still saves through the revision-checked `layout_save_text`.
+#[tauri::command]
+pub(crate) async fn layout_edit_draft(
+    request: notes_core::layouts::LayoutDraftEditRequest,
+) -> HostResult<notes_core::layouts::LayoutDraftEditResult> {
+    Ok(
+        spawn_blocking(move || notes_core::layouts::apply_layout_draft_edit(request))
+            .await?
+            .map_err(notes_core::Error::InvalidQuery)?,
+    )
+}
+
 #[tauri::command]
 pub(crate) async fn saved_view_read(
     id: String,

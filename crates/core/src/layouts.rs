@@ -1,18 +1,314 @@
 //! Declared workspace layout files from `.notes-app/layouts/*.json`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde::de::{MapAccess, SeqAccess, Visitor};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::ser::{SerializeMap, SerializeSeq};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Number, Value};
 use ts_rs::TS;
 
 pub const CURRENT_LAYOUT_FORMAT: u64 = 2;
 pub const MAX_LAYOUT_BYTES: u64 = 1_048_576;
 pub const MAX_LAYOUT_DEPTH: usize = 32;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(untagged)]
+pub enum LayoutPathSegment {
+    Key(String),
+    Index(usize),
+}
+
+pub type LayoutPath = Vec<LayoutPathSegment>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum LayoutTreeNodeKind {
+    Tabs,
+    Row,
+    Column,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum LayoutEdit {
+    AddPanel {
+        group: LayoutPath,
+        index: usize,
+        #[ts(type = "unknown")]
+        panel: Value,
+    },
+    AddNode {
+        node: LayoutPath,
+        kind: LayoutTreeNodeKind,
+    },
+    MoveNode {
+        node: LayoutPath,
+        destination: LayoutPath,
+        index: usize,
+    },
+    SplitPane {
+        node: LayoutPath,
+        direction: LayoutDirection,
+    },
+    MergePanes {
+        source: LayoutPath,
+        target: LayoutPath,
+    },
+    DuplicateNode {
+        node: LayoutPath,
+    },
+    MoveSibling {
+        node: LayoutPath,
+        #[ts(type = "number")]
+        offset: isize,
+    },
+    IndentNode {
+        node: LayoutPath,
+    },
+    OutdentNode {
+        node: LayoutPath,
+    },
+    DeleteNode {
+        node: LayoutPath,
+    },
+    RemovePanel {
+        panel: LayoutPath,
+    },
+    RenamePanel {
+        panel: LayoutPath,
+        name: Option<String>,
+    },
+    SetFollowFocus {
+        panel: LayoutPath,
+        follow_focus: bool,
+    },
+    ResizeSplit {
+        node: LayoutPath,
+        weights: Vec<f64>,
+    },
+    SetLayoutName {
+        name: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum OrderedLayoutValue {
+    Null,
+    Bool(bool),
+    Number(Number),
+    String(String),
+    Array(Vec<Self>),
+    Object(Vec<(String, Self)>),
+}
+
+impl OrderedLayoutValue {
+    fn object(&self) -> Option<&[(String, Self)]> {
+        match self {
+            Self::Object(members) => Some(members),
+            _ => None,
+        }
+    }
+
+    fn object_mut(&mut self) -> Option<&mut Vec<(String, Self)>> {
+        match self {
+            Self::Object(members) => Some(members),
+            _ => None,
+        }
+    }
+
+    fn array(&self) -> Option<&[Self]> {
+        match self {
+            Self::Array(values) => Some(values),
+            _ => None,
+        }
+    }
+
+    fn array_mut(&mut self) -> Option<&mut Vec<Self>> {
+        match self {
+            Self::Array(values) => Some(values),
+            _ => None,
+        }
+    }
+
+    fn get(&self, key: &str) -> Option<&Self> {
+        self.object()?
+            .iter()
+            .find_map(|(member, value)| (member == key).then_some(value))
+    }
+
+    fn get_mut(&mut self, key: &str) -> Option<&mut Self> {
+        self.object_mut()?
+            .iter_mut()
+            .find_map(|(member, value)| (member == key).then_some(value))
+    }
+
+    fn string(&self) -> Option<&str> {
+        match self {
+            Self::String(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    fn insert(&mut self, key: &str, value: Self) -> Result<bool, String> {
+        let members = self
+            .object_mut()
+            .ok_or_else(|| "layout edit target is not an object".to_string())?;
+        if let Some((_, old)) = members.iter_mut().find(|(member, _)| member == key) {
+            if *old == value {
+                return Ok(false);
+            }
+            *old = value;
+            return Ok(true);
+        }
+        members.push((key.to_string(), value));
+        Ok(true)
+    }
+
+    fn remove(&mut self, key: &str) -> bool {
+        let Some(members) = self.object_mut() else {
+            return false;
+        };
+        let Some(index) = members.iter().position(|(member, _)| member == key) else {
+            return false;
+        };
+        members.remove(index);
+        true
+    }
+}
+
+impl<'de> Deserialize<'de> for OrderedLayoutValue {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_any(OrderedLayoutValueVisitor)
+    }
+}
+
+struct OrderedLayoutValueVisitor;
+
+impl<'de> Visitor<'de> for OrderedLayoutValueVisitor {
+    type Value = OrderedLayoutValue;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a JSON value without duplicate object members")
+    }
+
+    fn visit_bool<E>(self, value: bool) -> Result<Self::Value, E> {
+        Ok(OrderedLayoutValue::Bool(value))
+    }
+
+    fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E> {
+        Ok(OrderedLayoutValue::Number(Number::from(value)))
+    }
+
+    fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E> {
+        Ok(OrderedLayoutValue::Number(Number::from(value)))
+    }
+
+    fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E>
+    where
+        E: serde::de::Error,
+    {
+        Number::from_f64(value)
+            .map(OrderedLayoutValue::Number)
+            .ok_or_else(|| E::custom("JSON number is not finite"))
+    }
+
+    fn visit_str<E>(self, value: &str) -> Result<Self::Value, E> {
+        Ok(OrderedLayoutValue::String(value.into()))
+    }
+
+    fn visit_string<E>(self, value: String) -> Result<Self::Value, E> {
+        Ok(OrderedLayoutValue::String(value))
+    }
+
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        Ok(OrderedLayoutValue::Null)
+    }
+
+    fn visit_none<E>(self) -> Result<Self::Value, E> {
+        Ok(OrderedLayoutValue::Null)
+    }
+
+    fn visit_seq<A>(self, mut sequence: A) -> Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        let mut values = Vec::new();
+        while let Some(value) = sequence.next_element::<OrderedLayoutValue>()? {
+            values.push(value);
+        }
+        Ok(OrderedLayoutValue::Array(values))
+    }
+
+    fn visit_map<A>(self, mut object: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        let mut members = Vec::new();
+        let mut seen = HashSet::new();
+        while let Some(key) = object.next_key::<String>()? {
+            if !seen.insert(key.clone()) {
+                return Err(serde::de::Error::custom(format!(
+                    "duplicate JSON member '{key}'"
+                )));
+            }
+            members.push((key, object.next_value::<OrderedLayoutValue>()?));
+        }
+        Ok(OrderedLayoutValue::Object(members))
+    }
+}
+
+impl Serialize for OrderedLayoutValue {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        match self {
+            Self::Null => serializer.serialize_unit(),
+            Self::Bool(value) => serializer.serialize_bool(*value),
+            Self::Number(value) => value.serialize(serializer),
+            Self::String(value) => serializer.serialize_str(value),
+            Self::Array(values) => {
+                let mut sequence = serializer.serialize_seq(Some(values.len()))?;
+                for value in values {
+                    sequence.serialize_element(value)?;
+                }
+                sequence.end()
+            }
+            Self::Object(members) => {
+                let mut object = serializer.serialize_map(Some(members.len()))?;
+                for (key, value) in members {
+                    object.serialize_entry(key, value)?;
+                }
+                object.end()
+            }
+        }
+    }
+}
+
+impl From<Value> for OrderedLayoutValue {
+    fn from(value: Value) -> Self {
+        match value {
+            Value::Null => Self::Null,
+            Value::Bool(value) => Self::Bool(value),
+            Value::Number(value) => Self::Number(value),
+            Value::String(value) => Self::String(value),
+            Value::Array(values) => Self::Array(values.into_iter().map(Self::from).collect()),
+            Value::Object(values) => Self::Object(
+                values
+                    .into_iter()
+                    .map(|(key, value)| (key, Self::from(value)))
+                    .collect(),
+            ),
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct LayoutDocument {
@@ -81,7 +377,7 @@ pub enum LayoutNode {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum LayoutDirection {
     Row,
@@ -354,6 +650,39 @@ pub struct LayoutSaveTextRequest {
     pub expected_hash: Option<String>,
 }
 
+/// A draft edit applied to unsaved layout text. Nothing is written; the editor saves the result
+/// through the revision-checked save path.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutDraftEditRequest {
+    pub id: String,
+    pub raw_json: String,
+    pub edit: LayoutEdit,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct LayoutDraftEditResult {
+    pub raw_json: String,
+    /// False when the edit was inapplicable and the text is returned unchanged.
+    pub changed: bool,
+}
+
+/// Applies one core layout edit to draft text, so Rust owns structure, panel-ID
+/// materialization and reader validation for every editor action.
+pub fn apply_layout_draft_edit(
+    request: LayoutDraftEditRequest,
+) -> Result<LayoutDraftEditResult, String> {
+    let bytes = request.raw_json.as_bytes();
+    let edited = apply_layout_edit(bytes, &request.id, request.edit)?;
+    let changed = edited != bytes;
+    let raw_json = if changed {
+        String::from_utf8(edited).map_err(|_| "edited layout is not valid UTF-8".to_string())?
+    } else {
+        request.raw_json
+    };
+    Ok(LayoutDraftEditResult { raw_json, changed })
+}
+
 impl LayoutRegistry {
     pub fn load(root: &Path) -> Self {
         let directory = match layout_directory(root) {
@@ -560,6 +889,1538 @@ pub fn encode_layout_for_save(id: &str, raw: &Value) -> Result<(LayoutDocument, 
         return Err("a layout with a newer format cannot be rewritten".into());
     }
     Ok((document, bytes))
+}
+
+/// Applies one reversible layout-tree edit and validates the complete result with the layout reader.
+/// An inapplicable edit returns the original bytes unchanged.
+pub fn apply_layout_edit(bytes: &[u8], id: &str, edit: LayoutEdit) -> Result<Vec<u8>, String> {
+    let original = parse_layout(bytes, id)?;
+    if original.read_only {
+        return Err("a layout with a newer format cannot be edited".into());
+    }
+    let mut raw = serde_json::from_slice::<OrderedLayoutValue>(bytes)
+        .map_err(|error| format!("layout JSON is invalid: {error}"))?;
+    // A copy of a node carries its existing reader issues along; every other edit must not add any.
+    let copies_existing_issues = matches!(edit, LayoutEdit::DuplicateNode { .. });
+    let changed = match edit {
+        LayoutEdit::AddPanel {
+            group,
+            index,
+            panel,
+        } => add_layout_panel(&mut raw, id, &group, index, panel.into()),
+        LayoutEdit::AddNode { node, kind } => add_layout_node(&mut raw, &node, kind),
+        LayoutEdit::MoveNode {
+            node,
+            destination,
+            index,
+        } => move_layout_node(&mut raw, id, &node, &destination, index),
+        LayoutEdit::SplitPane { node, direction } => {
+            split_layout_pane(&mut raw, id, &node, direction)
+        }
+        LayoutEdit::MergePanes { source, target } => {
+            merge_layout_panes(&mut raw, id, &source, &target)
+        }
+        LayoutEdit::DuplicateNode { node } => duplicate_layout_node(&mut raw, id, &node),
+        LayoutEdit::MoveSibling { node, offset } => {
+            move_layout_sibling(&mut raw, id, &node, offset)
+        }
+        LayoutEdit::IndentNode { node } => indent_layout_node(&mut raw, id, &node),
+        LayoutEdit::OutdentNode { node } => outdent_layout_node(&mut raw, id, &node),
+        LayoutEdit::DeleteNode { node } => delete_layout_node(&mut raw, id, &node),
+        LayoutEdit::RemovePanel { panel } => remove_layout_panel(&mut raw, id, &panel),
+        LayoutEdit::RenamePanel { panel, name } => {
+            rename_layout_panel(&mut raw, &panel, name.as_deref())
+        }
+        LayoutEdit::SetFollowFocus {
+            panel,
+            follow_focus,
+        } => set_layout_panel_follow_focus(&mut raw, &panel, follow_focus),
+        LayoutEdit::ResizeSplit { node, weights } => resize_layout_split(&mut raw, &node, &weights),
+        LayoutEdit::SetLayoutName { name } => set_layout_name(&mut raw, name.as_deref()),
+    };
+    if !changed {
+        return Ok(bytes.to_vec());
+    }
+
+    let mut edited = serde_json::to_vec_pretty(&raw)
+        .map_err(|error| format!("layout JSON could not be encoded: {error}"))?;
+    edited.push(b'\n');
+    if edited.len() as u64 > MAX_LAYOUT_BYTES {
+        return Err(format!(
+            "layout file exceeds the {MAX_LAYOUT_BYTES}-byte size limit"
+        ));
+    }
+    let document = parse_layout(&edited, id)?;
+    if document.read_only {
+        return Err("a layout with a newer format cannot be edited".into());
+    }
+    // Existing placeholders may remain, but an edit must not add reader diagnostics.
+    let diagnostic_counts = |diagnostics: &[LayoutDiagnostic]| {
+        let mut counts = HashMap::new();
+        for diagnostic in diagnostics {
+            *counts
+                .entry((diagnostic.code.clone(), diagnostic.message.clone()))
+                .or_insert(0usize) += 1;
+        }
+        counts
+    };
+    let original_diagnostics = diagnostic_counts(&original.diagnostics);
+    let edited_diagnostics = diagnostic_counts(&document.diagnostics);
+    if let Some((diagnostic, _)) = edited_diagnostics.iter().find(|(diagnostic, count)| {
+        let before = original_diagnostics
+            .get(*diagnostic)
+            .copied()
+            .unwrap_or_default();
+        if copies_existing_issues && before > 0 && diagnostic.0 != "layout_panel_id_duplicate" {
+            return false;
+        }
+        **count > before
+    }) {
+        return Err(if diagnostic.0 == "layout_panel_id_duplicate" {
+            "layout edit would create duplicate panel IDs".into()
+        } else {
+            "layout edit would introduce a reader diagnostic".into()
+        });
+    }
+    Ok(edited)
+}
+
+/// Produces the bytes for a new layout based on an existing declaration.
+pub fn copy_layout(
+    bytes: &[u8],
+    source_id: &str,
+    new_id: &str,
+    name: Option<&str>,
+) -> Result<Vec<u8>, String> {
+    let original = parse_layout(bytes, source_id)?;
+    if original.read_only {
+        return Err("a layout with a newer format cannot be copied".into());
+    }
+    if !safe_layout_id(new_id) || new_id == source_id {
+        return Err("a copied layout needs a new simple ID".into());
+    }
+    let mut raw = serde_json::from_slice::<OrderedLayoutValue>(bytes)
+        .map_err(|error| format!("layout JSON is invalid: {error}"))?;
+    raw.insert("id", OrderedLayoutValue::String(new_id.into()))?;
+    match name {
+        Some(name) => {
+            raw.insert("name", OrderedLayoutValue::String(name.into()))?;
+        }
+        None => {
+            raw.remove("name");
+        }
+    }
+    let mut copied = serde_json::to_vec_pretty(&raw)
+        .map_err(|error| format!("layout JSON could not be encoded: {error}"))?;
+    copied.push(b'\n');
+    if copied.len() as u64 > MAX_LAYOUT_BYTES {
+        return Err(format!(
+            "layout file exceeds the {MAX_LAYOUT_BYTES}-byte size limit"
+        ));
+    }
+    parse_layout(&copied, new_id)?;
+    Ok(copied)
+}
+
+struct LayoutArrayContext {
+    array_path: LayoutPath,
+    owner_path: LayoutPath,
+    array_name: String,
+    index: usize,
+}
+
+fn layout_array_context(path: &[LayoutPathSegment]) -> Option<LayoutArrayContext> {
+    let (LayoutPathSegment::Index(index), before_index) = path.split_last()? else {
+        return None;
+    };
+    let (array_member, owner) = before_index.split_last()?;
+    let LayoutPathSegment::Key(array_name) = array_member else {
+        return None;
+    };
+    if array_name != "children" && array_name != "tabs" {
+        return None;
+    }
+    Some(LayoutArrayContext {
+        array_path: before_index.to_vec(),
+        owner_path: owner.to_vec(),
+        array_name: array_name.clone(),
+        index: *index,
+    })
+}
+
+fn layout_value_at_path<'a>(
+    value: &'a OrderedLayoutValue,
+    path: &[LayoutPathSegment],
+) -> Option<&'a OrderedLayoutValue> {
+    let Some((head, tail)) = path.split_first() else {
+        return Some(value);
+    };
+    let child = match head {
+        LayoutPathSegment::Key(key) => value.get(key)?,
+        LayoutPathSegment::Index(index) => value.array()?.get(*index)?,
+    };
+    layout_value_at_path(child, tail)
+}
+
+fn layout_value_at_path_mut<'a>(
+    value: &'a mut OrderedLayoutValue,
+    path: &[LayoutPathSegment],
+) -> Option<&'a mut OrderedLayoutValue> {
+    let Some((head, tail)) = path.split_first() else {
+        return Some(value);
+    };
+    let child = match head {
+        LayoutPathSegment::Key(key) => value.get_mut(key)?,
+        LayoutPathSegment::Index(index) => value.array_mut()?.get_mut(*index)?,
+    };
+    layout_value_at_path_mut(child, tail)
+}
+
+fn layout_key_path(path: &[LayoutPathSegment], key: &str) -> LayoutPath {
+    let mut result = path.to_vec();
+    result.push(LayoutPathSegment::Key(key.into()));
+    result
+}
+
+fn layout_index_path(path: &[LayoutPathSegment], index: usize) -> LayoutPath {
+    let mut result = path.to_vec();
+    result.push(LayoutPathSegment::Index(index));
+    result
+}
+
+fn layout_path_text(path: &[LayoutPathSegment]) -> String {
+    let mut result = String::new();
+    for segment in path {
+        result.push('/');
+        match segment {
+            LayoutPathSegment::Key(key) => result.push_str(key),
+            LayoutPathSegment::Index(index) => result.push_str(&index.to_string()),
+        }
+    }
+    result
+}
+
+fn layout_is_split(value: &OrderedLayoutValue) -> bool {
+    matches!(
+        value.get("type").and_then(OrderedLayoutValue::string),
+        Some("row" | "column")
+    )
+}
+
+fn materialize_panels(value: &mut OrderedLayoutValue, id: &str, path: &str) {
+    if layout_is_split(value) {
+        if let Some(children) = value
+            .get_mut("children")
+            .and_then(OrderedLayoutValue::array_mut)
+        {
+            for (index, child) in children.iter_mut().enumerate() {
+                materialize_panels(child, id, &format!("{path}/children/{index}"));
+            }
+        }
+        return;
+    }
+    if let Some(panels) = value
+        .get_mut("tabs")
+        .and_then(OrderedLayoutValue::array_mut)
+    {
+        for (index, panel) in panels.iter_mut().enumerate() {
+            materialize_panel_entry(panel, id, &format!("{path}/tabs/{index}"));
+        }
+    } else {
+        materialize_panel_entry(value, id, path);
+    }
+}
+
+fn materialize_panel_entry(panel: &mut OrderedLayoutValue, id: &str, path: &str) {
+    let Some(kind) = panel.get("kind").and_then(OrderedLayoutValue::string) else {
+        return;
+    };
+    if panel.get("id").is_none() && panel_label(kind).is_some() {
+        let panel_id = format!("{id}:{path}:{kind}");
+        let _ = panel.insert("id", OrderedLayoutValue::String(panel_id));
+    }
+}
+
+fn materialize_panels_at_path(
+    root: &mut OrderedLayoutValue,
+    id: &str,
+    path: &[LayoutPathSegment],
+) -> bool {
+    let Some(value) = layout_value_at_path_mut(root, path) else {
+        return false;
+    };
+    materialize_panels(value, id, &layout_path_text(path));
+    true
+}
+
+fn clear_duplicated_panel_ids(value: &mut OrderedLayoutValue) {
+    if layout_is_split(value) {
+        if let Some(children) = value
+            .get_mut("children")
+            .and_then(OrderedLayoutValue::array_mut)
+        {
+            for child in children {
+                clear_duplicated_panel_ids(child);
+            }
+        }
+    } else if let Some(panels) = value
+        .get_mut("tabs")
+        .and_then(OrderedLayoutValue::array_mut)
+    {
+        for panel in panels {
+            if panel
+                .get("kind")
+                .and_then(OrderedLayoutValue::string)
+                .is_some()
+            {
+                panel.remove("id");
+            }
+        }
+    } else if value
+        .get("kind")
+        .and_then(OrderedLayoutValue::string)
+        .is_some()
+    {
+        value.remove("id");
+    }
+}
+
+fn collect_layout_panel_ids_for_id(
+    value: &OrderedLayoutValue,
+    layout_id: &str,
+    path: &str,
+    ids: &mut HashSet<String>,
+) {
+    if layout_is_split(value) {
+        if let Some(children) = value.get("children").and_then(OrderedLayoutValue::array) {
+            for (index, child) in children.iter().enumerate() {
+                collect_layout_panel_ids_for_id(
+                    child,
+                    layout_id,
+                    &format!("{path}/children/{index}"),
+                    ids,
+                );
+            }
+        }
+    } else if let Some(panels) = value.get("tabs").and_then(OrderedLayoutValue::array) {
+        for (index, panel) in panels.iter().enumerate() {
+            let panel_path = format!("{path}/tabs/{index}");
+            let panel_id = panel
+                .get("id")
+                .and_then(OrderedLayoutValue::string)
+                .filter(|id| !id.is_empty())
+                .map(str::to_string);
+            if let Some(panel_id) = panel_id {
+                ids.insert(panel_id);
+            } else if let Some(kind) = panel
+                .get("kind")
+                .and_then(OrderedLayoutValue::string)
+                .filter(|kind| panel_label(kind).is_some())
+            {
+                ids.insert(format!("{layout_id}:{panel_path}:{kind}"));
+            }
+        }
+    }
+}
+
+fn assign_duplicate_panel_ids(
+    value: &mut OrderedLayoutValue,
+    layout_id: &str,
+    path: &str,
+    ids: &mut HashSet<String>,
+) {
+    if layout_is_split(value) {
+        if let Some(children) = value
+            .get_mut("children")
+            .and_then(OrderedLayoutValue::array_mut)
+        {
+            for (index, child) in children.iter_mut().enumerate() {
+                assign_duplicate_panel_ids(
+                    child,
+                    layout_id,
+                    &format!("{path}/children/{index}"),
+                    ids,
+                );
+            }
+        }
+        return;
+    }
+    if let Some(panels) = value
+        .get_mut("tabs")
+        .and_then(OrderedLayoutValue::array_mut)
+    {
+        for (index, panel) in panels.iter_mut().enumerate() {
+            let panel_path = format!("{path}/tabs/{index}");
+            assign_one_duplicate_panel_id(panel, layout_id, &panel_path, ids);
+        }
+    } else if value.get("kind").is_some() {
+        assign_one_duplicate_panel_id(value, layout_id, path, ids);
+    }
+}
+
+fn assign_one_duplicate_panel_id(
+    panel: &mut OrderedLayoutValue,
+    layout_id: &str,
+    path: &str,
+    ids: &mut HashSet<String>,
+) {
+    let Some(kind) = panel.get("kind").and_then(OrderedLayoutValue::string) else {
+        let Some(id) = panel
+            .get("id")
+            .and_then(OrderedLayoutValue::string)
+            .filter(|id| !id.is_empty())
+        else {
+            return;
+        };
+        let id = unique_duplicate_panel_id(id, ids);
+        let _ = panel.insert("id", OrderedLayoutValue::String(id));
+        return;
+    };
+    let generated = format!("{layout_id}:{path}:{kind}");
+    if ids.insert(generated.clone()) {
+        if panel_label(kind).is_some() {
+            return;
+        }
+        let _ = panel.insert("id", OrderedLayoutValue::String(generated));
+        return;
+    }
+    let id = unique_duplicate_panel_id(&generated, ids);
+    let _ = panel.insert("id", OrderedLayoutValue::String(id));
+}
+
+fn unique_duplicate_panel_id(base: &str, ids: &mut HashSet<String>) -> String {
+    let base = format!("{base}:copy");
+    let mut id = base.clone();
+    let mut suffix = 2_u64;
+    while !ids.insert(id.clone()) {
+        id = format!("{base}:{suffix}");
+        suffix += 1;
+    }
+    id
+}
+
+fn aligned_layout_weights(
+    root: &OrderedLayoutValue,
+    context: &LayoutArrayContext,
+    array_len: usize,
+) -> Option<Vec<OrderedLayoutValue>> {
+    if context.array_name != "children" {
+        return None;
+    }
+    let weights_path = layout_key_path(&context.owner_path, "weights");
+    let weights = layout_value_at_path(root, &weights_path)?.array()?;
+    (weights.len() == array_len).then(|| weights.to_vec())
+}
+
+fn insert_layout_array_value(
+    root: &mut OrderedLayoutValue,
+    path: &[LayoutPathSegment],
+    index: usize,
+    value: OrderedLayoutValue,
+) -> bool {
+    let Some(array) = layout_value_at_path_mut(root, path).and_then(OrderedLayoutValue::array_mut)
+    else {
+        return false;
+    };
+    if index > array.len() {
+        return false;
+    }
+    array.insert(index, value);
+    true
+}
+
+fn remove_layout_array_value(
+    root: &mut OrderedLayoutValue,
+    path: &[LayoutPathSegment],
+    index: usize,
+) -> Option<OrderedLayoutValue> {
+    let array = layout_value_at_path_mut(root, path)?.array_mut()?;
+    (index < array.len()).then(|| array.remove(index))
+}
+
+fn replace_layout_array_value(
+    root: &mut OrderedLayoutValue,
+    path: &[LayoutPathSegment],
+    index: usize,
+    value: OrderedLayoutValue,
+) -> bool {
+    let Some(array) = layout_value_at_path_mut(root, path).and_then(OrderedLayoutValue::array_mut)
+    else {
+        return false;
+    };
+    let Some(slot) = array.get_mut(index) else {
+        return false;
+    };
+    *slot = value;
+    true
+}
+
+fn is_positive_layout_weight(value: &OrderedLayoutValue) -> bool {
+    matches!(value, OrderedLayoutValue::Number(number) if number.as_f64().is_some_and(|weight| weight.is_finite() && weight > 0.0))
+}
+
+fn typical_layout_weight(weights: &[OrderedLayoutValue]) -> f64 {
+    let positive = weights
+        .iter()
+        .filter_map(|weight| match weight {
+            OrderedLayoutValue::Number(number) => number.as_f64(),
+            _ => None,
+        })
+        .filter(|weight| weight.is_finite() && *weight > 0.0)
+        .collect::<Vec<_>>();
+    let Some(maximum) = positive.iter().copied().reduce(f64::max) else {
+        return 1.0;
+    };
+    maximum
+        * (positive.iter().map(|weight| weight / maximum).sum::<f64>() / positive.len() as f64)
+            .min(1.0)
+}
+
+fn layout_weight_fraction(
+    weights: Option<&[OrderedLayoutValue]>,
+    index: usize,
+    count: usize,
+) -> f64 {
+    let Some(weights) = weights
+        .filter(|weights| weights.len() == count && weights.iter().all(is_positive_layout_weight))
+    else {
+        return 1.0 / count as f64;
+    };
+    let maximum = weights
+        .iter()
+        .filter_map(|weight| match weight {
+            OrderedLayoutValue::Number(number) => number.as_f64(),
+            _ => None,
+        })
+        .fold(0.0, f64::max);
+    let total = weights
+        .iter()
+        .filter_map(|weight| match weight {
+            OrderedLayoutValue::Number(number) => number.as_f64(),
+            _ => None,
+        })
+        .map(|weight| weight / maximum)
+        .sum::<f64>();
+    let selected = match &weights[index] {
+        OrderedLayoutValue::Number(number) => number.as_f64().unwrap_or_default(),
+        _ => return 1.0 / count as f64,
+    };
+    (selected / maximum) / total
+}
+
+fn add_layout_node(
+    root: &mut OrderedLayoutValue,
+    node_path: &[LayoutPathSegment],
+    kind: LayoutTreeNodeKind,
+) -> bool {
+    let Some(split) = layout_value_at_path(root, node_path) else {
+        return false;
+    };
+    if !layout_is_split(split) {
+        return false;
+    }
+    let Some(children_value) = split.get("children") else {
+        return false;
+    };
+    let Some(children) = children_value.array() else {
+        return false;
+    };
+    let child_count = children.len();
+    let context = LayoutArrayContext {
+        array_path: layout_key_path(node_path, "children"),
+        owner_path: node_path.to_vec(),
+        array_name: "children".into(),
+        index: child_count,
+    };
+    let weights = aligned_layout_weights(root, &context, child_count);
+    let next_weight = weights
+        .as_ref()
+        .and_then(|weights| Number::from_f64(typical_layout_weight(weights)));
+    let added = match kind {
+        LayoutTreeNodeKind::Tabs => {
+            OrderedLayoutValue::Object(vec![("tabs".into(), OrderedLayoutValue::Array(Vec::new()))])
+        }
+        LayoutTreeNodeKind::Row | LayoutTreeNodeKind::Column => {
+            let direction = match kind {
+                LayoutTreeNodeKind::Row => "row",
+                LayoutTreeNodeKind::Column => "column",
+                LayoutTreeNodeKind::Tabs => unreachable!(),
+            };
+            OrderedLayoutValue::Object(vec![
+                ("type".into(), OrderedLayoutValue::String(direction.into())),
+                (
+                    "children".into(),
+                    OrderedLayoutValue::Array(vec![OrderedLayoutValue::Object(vec![(
+                        "tabs".into(),
+                        OrderedLayoutValue::Array(Vec::new()),
+                    )])]),
+                ),
+            ])
+        }
+    };
+    let Some(children) =
+        layout_value_at_path_mut(root, &context.array_path).and_then(OrderedLayoutValue::array_mut)
+    else {
+        return false;
+    };
+    children.push(added);
+    if let Some(next_weight) = next_weight {
+        let weights_path = layout_key_path(node_path, "weights");
+        let Some(weights) =
+            layout_value_at_path_mut(root, &weights_path).and_then(OrderedLayoutValue::array_mut)
+        else {
+            return false;
+        };
+        weights.push(OrderedLayoutValue::Number(next_weight));
+    }
+    true
+}
+
+fn duplicate_layout_node(
+    root: &mut OrderedLayoutValue,
+    id: &str,
+    node_path: &[LayoutPathSegment],
+) -> bool {
+    let Some(context) = layout_array_context(node_path) else {
+        return false;
+    };
+    let Some(list) =
+        layout_value_at_path(root, &context.array_path).and_then(OrderedLayoutValue::array)
+    else {
+        return false;
+    };
+    if context.index >= list.len() {
+        return false;
+    }
+    let array_len = list.len();
+    let weights = aligned_layout_weights(root, &context, array_len);
+    let mut duplicate = list[context.index].clone();
+    clear_duplicated_panel_ids(&mut duplicate);
+    let mut used_ids = HashSet::new();
+    if let Some(layout_root) = root.get("root") {
+        collect_layout_panel_ids_for_id(layout_root, id, "/root", &mut used_ids);
+    }
+    if let Some(docks) = root.get("docks").and_then(OrderedLayoutValue::object) {
+        for (side, dock) in docks {
+            collect_layout_panel_ids_for_id(dock, id, &format!("/docks/{side}"), &mut used_ids);
+        }
+    }
+    let duplicate_path = layout_index_path(&context.array_path, context.index + 1);
+    assign_duplicate_panel_ids(
+        &mut duplicate,
+        id,
+        &layout_path_text(&duplicate_path),
+        &mut used_ids,
+    );
+
+    for index in context.index + 1..array_len {
+        let sibling_path = layout_index_path(&context.array_path, index);
+        if !materialize_panels_at_path(root, id, &sibling_path) {
+            return false;
+        }
+    }
+    if !insert_layout_array_value(
+        root,
+        &context.array_path,
+        context.index + 1,
+        std::mem::replace(&mut duplicate, OrderedLayoutValue::Null),
+    ) {
+        return false;
+    }
+    if weights.is_some() {
+        let weights_path = layout_key_path(&context.owner_path, "weights");
+        let Some(weights) =
+            layout_value_at_path_mut(root, &weights_path).and_then(OrderedLayoutValue::array_mut)
+        else {
+            return false;
+        };
+        weights.insert(context.index + 1, weights[context.index].clone());
+    }
+    true
+}
+
+fn move_layout_sibling(
+    root: &mut OrderedLayoutValue,
+    id: &str,
+    node_path: &[LayoutPathSegment],
+    offset: isize,
+) -> bool {
+    if offset != -1 && offset != 1 {
+        return false;
+    }
+    let Some(context) = layout_array_context(node_path) else {
+        return false;
+    };
+    let Some(list) =
+        layout_value_at_path(root, &context.array_path).and_then(OrderedLayoutValue::array)
+    else {
+        return false;
+    };
+    let Some(target_index) = context.index.checked_add_signed(offset) else {
+        return false;
+    };
+    if target_index >= list.len() {
+        return false;
+    }
+    let weights = aligned_layout_weights(root, &context, list.len());
+    for index in [context.index, target_index] {
+        if !materialize_panels_at_path(root, id, &layout_index_path(&context.array_path, index)) {
+            return false;
+        }
+    }
+    let Some(list) =
+        layout_value_at_path_mut(root, &context.array_path).and_then(OrderedLayoutValue::array_mut)
+    else {
+        return false;
+    };
+    list.swap(context.index, target_index);
+    if weights.is_some() {
+        let weights_path = layout_key_path(&context.owner_path, "weights");
+        let Some(weights) =
+            layout_value_at_path_mut(root, &weights_path).and_then(OrderedLayoutValue::array_mut)
+        else {
+            return false;
+        };
+        weights.swap(context.index, target_index);
+    }
+    true
+}
+
+fn delete_layout_node(
+    root: &mut OrderedLayoutValue,
+    id: &str,
+    node_path: &[LayoutPathSegment],
+) -> bool {
+    let Some(context) = layout_array_context(node_path) else {
+        return false;
+    };
+    if context.array_name != "children" {
+        return false;
+    }
+    let Some(list) =
+        layout_value_at_path(root, &context.array_path).and_then(OrderedLayoutValue::array)
+    else {
+        return false;
+    };
+    if list.len() <= 1 || context.index >= list.len() {
+        return false;
+    }
+    let weights = aligned_layout_weights(root, &context, list.len());
+    for index in context.index + 1..list.len() {
+        if !materialize_panels_at_path(root, id, &layout_index_path(&context.array_path, index)) {
+            return false;
+        }
+    }
+    if remove_layout_array_value(root, &context.array_path, context.index).is_none() {
+        return false;
+    }
+    if weights.is_some() {
+        let weights_path = layout_key_path(&context.owner_path, "weights");
+        if remove_layout_array_value(root, &weights_path, context.index).is_none() {
+            return false;
+        }
+    }
+    true
+}
+
+fn remove_layout_panel(
+    root: &mut OrderedLayoutValue,
+    id: &str,
+    panel_path: &[LayoutPathSegment],
+) -> bool {
+    let Some(context) = layout_array_context(panel_path) else {
+        return false;
+    };
+    if context.array_name != "tabs" {
+        return false;
+    }
+    let Some(list) =
+        layout_value_at_path(root, &context.array_path).and_then(OrderedLayoutValue::array)
+    else {
+        return false;
+    };
+    if context.index >= list.len() {
+        return false;
+    }
+    for index in context.index + 1..list.len() {
+        if !materialize_panels_at_path(root, id, &layout_index_path(&context.array_path, index)) {
+            return false;
+        }
+    }
+    remove_layout_array_value(root, &context.array_path, context.index).is_some()
+}
+
+fn layout_panel_ids(root: &OrderedLayoutValue, id: &str) -> HashSet<String> {
+    let mut ids = HashSet::new();
+    if let Some(layout_root) = root.get("root") {
+        collect_layout_panel_ids_for_id(layout_root, id, "/root", &mut ids);
+    }
+    if let Some(docks) = root.get("docks").and_then(OrderedLayoutValue::object) {
+        for (side, dock) in docks {
+            collect_layout_panel_ids_for_id(dock, id, &format!("/docks/{side}"), &mut ids);
+        }
+    }
+    ids
+}
+
+fn add_layout_panel(
+    root: &mut OrderedLayoutValue,
+    id: &str,
+    group_path: &[LayoutPathSegment],
+    index: usize,
+    mut panel: OrderedLayoutValue,
+) -> bool {
+    let Some(panel_count) = layout_value_at_path(root, group_path)
+        .and_then(|group| group.get("tabs"))
+        .and_then(OrderedLayoutValue::array)
+        .map(<[_]>::len)
+    else {
+        return false;
+    };
+    if index > panel_count {
+        return false;
+    }
+    let panels_path = layout_key_path(group_path, "tabs");
+    for position in index..panel_count {
+        if !materialize_panels_at_path(root, id, &layout_index_path(&panels_path, position)) {
+            return false;
+        }
+    }
+    if panel.get("id").is_none() {
+        let panel_path = layout_index_path(&panels_path, index);
+        let mut ids = layout_panel_ids(root, id);
+        assign_one_duplicate_panel_id(&mut panel, id, &layout_path_text(&panel_path), &mut ids);
+    }
+    insert_layout_array_value(root, &panels_path, index, panel)
+}
+
+fn adjust_path_after_array_removal(
+    path: &[LayoutPathSegment],
+    array_path: &[LayoutPathSegment],
+    removed_index: usize,
+) -> LayoutPath {
+    let mut adjusted = path.to_vec();
+    if adjusted.len() > array_path.len()
+        && adjusted.starts_with(array_path)
+        && let LayoutPathSegment::Index(index) = &mut adjusted[array_path.len()]
+        && *index > removed_index
+    {
+        *index -= 1;
+    }
+    adjusted
+}
+
+fn move_layout_node(
+    root: &mut OrderedLayoutValue,
+    id: &str,
+    node_path: &[LayoutPathSegment],
+    destination_path: &[LayoutPathSegment],
+    destination_index: usize,
+) -> bool {
+    let Some(source_context) = layout_array_context(node_path) else {
+        return false;
+    };
+    let Some(LayoutPathSegment::Key(destination_name)) = destination_path.last() else {
+        return false;
+    };
+    if destination_name != "children" && destination_name != "tabs" {
+        return false;
+    }
+    if destination_path.starts_with(node_path) {
+        return false;
+    }
+    let Some(source_len) = layout_value_at_path(root, &source_context.array_path)
+        .and_then(OrderedLayoutValue::array)
+        .map(<[_]>::len)
+    else {
+        return false;
+    };
+    if source_context.index >= source_len {
+        return false;
+    }
+    let Some(destination_len) = layout_value_at_path(root, destination_path)
+        .and_then(OrderedLayoutValue::array)
+        .map(<[_]>::len)
+    else {
+        return false;
+    };
+    if destination_index > destination_len {
+        return false;
+    }
+    if source_context.array_name.as_str() != destination_name.as_str()
+        || (source_context.array_name == "children" && source_len <= 1)
+    {
+        return false;
+    }
+    let owner_path = destination_path[..destination_path.len() - 1].to_vec();
+    let Some(destination_owner) = layout_value_at_path(root, &owner_path) else {
+        return false;
+    };
+    if (destination_name == "children" && !layout_is_split(destination_owner))
+        || (destination_name == "tabs"
+            && destination_owner
+                .get("tabs")
+                .and_then(OrderedLayoutValue::array)
+                .is_none())
+    {
+        return false;
+    }
+
+    let same_array = source_context.array_path == destination_path;
+    if same_array && destination_index >= source_len {
+        return false;
+    }
+    if same_array && destination_index == source_context.index {
+        return false;
+    }
+    let source_weights = aligned_layout_weights(root, &source_context, source_len);
+    let destination_context = LayoutArrayContext {
+        array_path: destination_path.to_vec(),
+        owner_path: owner_path.clone(),
+        array_name: destination_name.clone(),
+        index: destination_index,
+    };
+    let destination_weights = if same_array {
+        source_weights.clone()
+    } else {
+        aligned_layout_weights(root, &destination_context, destination_len)
+    };
+    if same_array {
+        for index in source_context.index.min(destination_index)
+            ..=source_context.index.max(destination_index)
+        {
+            if !materialize_panels_at_path(root, id, &layout_index_path(destination_path, index)) {
+                return false;
+            }
+        }
+    } else {
+        for index in source_context.index..source_len {
+            if !materialize_panels_at_path(
+                root,
+                id,
+                &layout_index_path(&source_context.array_path, index),
+            ) {
+                return false;
+            }
+        }
+        for index in destination_index..destination_len {
+            if !materialize_panels_at_path(root, id, &layout_index_path(destination_path, index)) {
+                return false;
+            }
+        }
+    }
+
+    let moved_weight = if same_array {
+        source_weights
+            .as_ref()
+            .and_then(|weights| weights.get(source_context.index))
+            .cloned()
+    } else {
+        destination_weights.as_ref().and_then(|weights| {
+            Number::from_f64(typical_layout_weight(weights)).map(OrderedLayoutValue::Number)
+        })
+    };
+    let Some(moved) =
+        remove_layout_array_value(root, &source_context.array_path, source_context.index)
+    else {
+        return false;
+    };
+    if source_weights.is_some() {
+        let source_weights_path = layout_key_path(&source_context.owner_path, "weights");
+        if remove_layout_array_value(root, &source_weights_path, source_context.index).is_none() {
+            return false;
+        }
+    }
+    let adjusted_destination = if same_array {
+        destination_path.to_vec()
+    } else {
+        adjust_path_after_array_removal(
+            destination_path,
+            &source_context.array_path,
+            source_context.index,
+        )
+    };
+    if !insert_layout_array_value(root, &adjusted_destination, destination_index, moved) {
+        return false;
+    }
+    if let (Some(_), Some(weight)) = (destination_weights, moved_weight) {
+        let adjusted_owner = &adjusted_destination[..adjusted_destination.len() - 1];
+        let destination_weights_path = layout_key_path(adjusted_owner, "weights");
+        let Some(weights) = layout_value_at_path_mut(root, &destination_weights_path)
+            .and_then(OrderedLayoutValue::array_mut)
+        else {
+            return false;
+        };
+        weights.insert(destination_index, weight);
+    }
+    true
+}
+
+fn set_layout_value(
+    root: &mut OrderedLayoutValue,
+    path: &[LayoutPathSegment],
+    value: OrderedLayoutValue,
+) -> bool {
+    let Some((last, parent_path)) = path.split_last() else {
+        return false;
+    };
+    match last {
+        LayoutPathSegment::Key(key) => layout_value_at_path_mut(root, parent_path)
+            .is_some_and(|parent| parent.insert(key, value).unwrap_or(false)),
+        LayoutPathSegment::Index(index) => layout_value_at_path_mut(root, parent_path)
+            .and_then(OrderedLayoutValue::array_mut)
+            .and_then(|array| array.get_mut(*index))
+            .is_some_and(|slot| {
+                if *slot == value {
+                    false
+                } else {
+                    *slot = value;
+                    true
+                }
+            }),
+    }
+}
+
+fn split_layout_pane(
+    root: &mut OrderedLayoutValue,
+    id: &str,
+    node_path: &[LayoutPathSegment],
+    direction: LayoutDirection,
+) -> bool {
+    let Some(node) = layout_value_at_path(root, node_path) else {
+        return false;
+    };
+    if node
+        .get("tabs")
+        .and_then(OrderedLayoutValue::array)
+        .is_none()
+    {
+        return false;
+    }
+    if !materialize_panels_at_path(root, id, node_path) {
+        return false;
+    }
+    let Some(original) = layout_value_at_path(root, node_path).cloned() else {
+        return false;
+    };
+    let direction = match direction {
+        LayoutDirection::Row => "row",
+        LayoutDirection::Column => "column",
+    };
+    let split = OrderedLayoutValue::Object(vec![
+        ("type".into(), OrderedLayoutValue::String(direction.into())),
+        (
+            "children".into(),
+            OrderedLayoutValue::Array(vec![
+                original,
+                OrderedLayoutValue::Object(vec![(
+                    "tabs".into(),
+                    OrderedLayoutValue::Array(Vec::new()),
+                )]),
+            ]),
+        ),
+    ]);
+    set_layout_value(root, node_path, split)
+}
+
+fn merge_layout_panes(
+    root: &mut OrderedLayoutValue,
+    id: &str,
+    source_path: &[LayoutPathSegment],
+    target_path: &[LayoutPathSegment],
+) -> bool {
+    let (Some(source_context), Some(target_context)) = (
+        layout_array_context(source_path),
+        layout_array_context(target_path),
+    ) else {
+        return false;
+    };
+    if source_context.array_name != "children"
+        || target_context.array_name != "children"
+        || source_context.array_path != target_context.array_path
+        || source_context.index == target_context.index
+    {
+        return false;
+    }
+    let Some(source) = layout_value_at_path(root, source_path) else {
+        return false;
+    };
+    let Some(source_panel_count) = source
+        .get("tabs")
+        .and_then(OrderedLayoutValue::array)
+        .map(<[_]>::len)
+    else {
+        return false;
+    };
+    if source
+        .object()
+        .is_some_and(|members| members.iter().any(|(key, _)| key != "tabs"))
+    {
+        return false;
+    }
+    if layout_value_at_path(root, target_path)
+        .and_then(|target| target.get("tabs"))
+        .and_then(OrderedLayoutValue::array)
+        .is_none()
+    {
+        return false;
+    }
+    let Some(siblings) =
+        layout_value_at_path(root, &source_context.array_path).and_then(OrderedLayoutValue::array)
+    else {
+        return false;
+    };
+    if siblings.len() <= 1
+        || source_context.index >= siblings.len()
+        || target_context.index >= siblings.len()
+    {
+        return false;
+    }
+    let siblings_count = siblings.len();
+    let weights = aligned_layout_weights(root, &source_context, siblings_count);
+    if !materialize_panels_at_path(root, id, source_path) {
+        return false;
+    }
+    for index in source_context.index + 1..siblings_count {
+        if !materialize_panels_at_path(
+            root,
+            id,
+            &layout_index_path(&source_context.array_path, index),
+        ) {
+            return false;
+        }
+    }
+    let moved_panels = layout_value_at_path(root, source_path)
+        .and_then(|source| source.get("tabs"))
+        .and_then(OrderedLayoutValue::array)
+        .map(<[_]>::to_vec);
+    let Some(moved_panels) = moved_panels else {
+        return false;
+    };
+    if moved_panels.len() != source_panel_count {
+        return false;
+    }
+    let target_tabs_path = layout_key_path(target_path, "tabs");
+    let Some(target_panels) =
+        layout_value_at_path_mut(root, &target_tabs_path).and_then(OrderedLayoutValue::array_mut)
+    else {
+        return false;
+    };
+    target_panels.extend(moved_panels);
+
+    if let Some(weights) = weights.as_ref() {
+        let target_index = target_context.index;
+        let source_index = source_context.index;
+        let merged = match (weights.get(target_index), weights.get(source_index)) {
+            (
+                Some(OrderedLayoutValue::Number(target)),
+                Some(OrderedLayoutValue::Number(source)),
+            ) => match (target.as_f64(), source.as_f64()) {
+                (Some(target), Some(source)) if (target + source).is_finite() => Some(
+                    OrderedLayoutValue::Number(Number::from_f64(target + source).unwrap()),
+                ),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(merged) = merged {
+            let weights_path = layout_key_path(&source_context.owner_path, "weights");
+            let Some(weights) = layout_value_at_path_mut(root, &weights_path)
+                .and_then(OrderedLayoutValue::array_mut)
+            else {
+                return false;
+            };
+            weights[target_index] = merged;
+        }
+    }
+    if remove_layout_array_value(root, &source_context.array_path, source_context.index).is_none() {
+        return false;
+    }
+    if weights.is_some() {
+        let weights_path = layout_key_path(&source_context.owner_path, "weights");
+        if remove_layout_array_value(root, &weights_path, source_context.index).is_none() {
+            return false;
+        }
+    }
+    true
+}
+
+fn rename_layout_panel(
+    root: &mut OrderedLayoutValue,
+    panel_path: &[LayoutPathSegment],
+    name: Option<&str>,
+) -> bool {
+    let Some(panel) = layout_value_at_path_mut(root, panel_path) else {
+        return false;
+    };
+    if panel
+        .get("kind")
+        .and_then(OrderedLayoutValue::string)
+        .is_none()
+    {
+        return false;
+    }
+    match name.filter(|name| !name.trim().is_empty()) {
+        Some(name) => panel
+            .insert("name", OrderedLayoutValue::String(name.into()))
+            .unwrap_or(false),
+        None => panel.remove("name"),
+    }
+}
+
+fn set_layout_panel_follow_focus(
+    root: &mut OrderedLayoutValue,
+    panel_path: &[LayoutPathSegment],
+    follow_focus: bool,
+) -> bool {
+    let Some(panel) = layout_value_at_path_mut(root, panel_path) else {
+        return false;
+    };
+    let Some(kind) = panel.get("kind").and_then(OrderedLayoutValue::string) else {
+        return false;
+    };
+    if !matches!(
+        kind,
+        "editor" | "record" | "list" | "table" | "board" | "tree" | "graph"
+    ) {
+        return false;
+    }
+    let default_follow_focus = match kind {
+        "record" | "tree" => panel.get("target").is_none(),
+        "list" | "table" | "board" | "graph" => {
+            panel.get("target").is_none()
+                && panel
+                    .get("source")
+                    .and_then(|source| source.get("focus"))
+                    .is_some()
+        }
+        _ => false,
+    };
+    let current = match panel.get("follow_focus") {
+        None => Some(default_follow_focus),
+        Some(OrderedLayoutValue::Bool(value)) => Some(*value),
+        Some(_) => None,
+    };
+    if current == Some(follow_focus) {
+        return false;
+    }
+    panel
+        .insert("follow_focus", OrderedLayoutValue::Bool(follow_focus))
+        .unwrap_or(false)
+}
+
+fn normalized_layout_weights(weights: &[f64], children: usize) -> Option<Vec<OrderedLayoutValue>> {
+    if weights.len() != children
+        || weights.is_empty()
+        || weights
+            .iter()
+            .any(|weight| !weight.is_finite() || *weight <= 0.0)
+    {
+        return None;
+    }
+    let maximum = weights.iter().copied().fold(0.0, f64::max);
+    let scaled = weights
+        .iter()
+        .map(|weight| weight / maximum)
+        .collect::<Vec<_>>();
+    let total = scaled.iter().sum::<f64>();
+    let mut thousandths = scaled
+        .iter()
+        .map(|weight| (weight / total * 1000.0).round() as i64)
+        .collect::<Vec<_>>();
+    let sum = thousandths.iter().sum::<i64>();
+    let largest = weights
+        .iter()
+        .enumerate()
+        .max_by(|(_, left), (_, right)| left.total_cmp(right))
+        .map(|(index, _)| index)?;
+    thousandths[largest] += 1000 - sum;
+    if thousandths.iter().any(|weight| *weight <= 0) {
+        return None;
+    }
+    thousandths
+        .into_iter()
+        .map(|weight| Number::from_f64(weight as f64 / 1000.0).map(OrderedLayoutValue::Number))
+        .collect()
+}
+
+fn resize_layout_split(
+    root: &mut OrderedLayoutValue,
+    node_path: &[LayoutPathSegment],
+    weights: &[f64],
+) -> bool {
+    let Some(split) = layout_value_at_path(root, node_path) else {
+        return false;
+    };
+    if !layout_is_split(split) {
+        return false;
+    }
+    let Some(child_count) = split
+        .get("children")
+        .and_then(OrderedLayoutValue::array)
+        .map(<[_]>::len)
+    else {
+        return false;
+    };
+    let Some(weights) = normalized_layout_weights(weights, child_count) else {
+        return false;
+    };
+    let current = layout_value_at_path(root, node_path)
+        .and_then(|split| split.get("weights"))
+        .and_then(OrderedLayoutValue::array);
+    if current.is_some_and(|current| current == weights) {
+        return false;
+    }
+    let Some(split) = layout_value_at_path_mut(root, node_path) else {
+        return false;
+    };
+    split
+        .insert("weights", OrderedLayoutValue::Array(weights))
+        .unwrap_or(false)
+}
+
+fn set_layout_name(root: &mut OrderedLayoutValue, name: Option<&str>) -> bool {
+    match name {
+        Some(name) => root
+            .insert("name", OrderedLayoutValue::String(name.into()))
+            .unwrap_or(false),
+        None => root.remove("name"),
+    }
+}
+
+fn indent_layout_node(
+    root: &mut OrderedLayoutValue,
+    id: &str,
+    node_path: &[LayoutPathSegment],
+) -> bool {
+    let Some(context) = layout_array_context(node_path) else {
+        return false;
+    };
+    let Some(source) =
+        layout_value_at_path(root, &context.array_path).and_then(OrderedLayoutValue::array)
+    else {
+        return false;
+    };
+    if context.array_name != "children" || context.index == 0 || source.len() < 2 {
+        return false;
+    }
+    let target_path = layout_index_path(&context.array_path, context.index - 1);
+    let Some(target) = layout_value_at_path(root, &target_path) else {
+        return false;
+    };
+    if !layout_is_split(target)
+        || target
+            .get("children")
+            .is_some_and(|value| value.array().is_none())
+    {
+        return false;
+    }
+    let source_weights = aligned_layout_weights(root, &context, source.len());
+    let target_child_count = target
+        .get("children")
+        .and_then(OrderedLayoutValue::array)
+        .map_or(0, <[_]>::len);
+    let target_context = LayoutArrayContext {
+        array_path: layout_key_path(&target_path, "children"),
+        owner_path: target_path.clone(),
+        array_name: "children".into(),
+        index: target_child_count,
+    };
+    let target_weights = aligned_layout_weights(root, &target_context, target_child_count);
+    let next_target_weight = target_weights.as_ref().and_then(|weights| {
+        Number::from_f64(typical_layout_weight(weights)).map(OrderedLayoutValue::Number)
+    });
+
+    for index in context.index..source.len() {
+        if !materialize_panels_at_path(root, id, &layout_index_path(&context.array_path, index)) {
+            return false;
+        }
+    }
+    let Some(moved) = layout_value_at_path(root, node_path).cloned() else {
+        return false;
+    };
+    if remove_layout_array_value(root, &context.array_path, context.index).is_none() {
+        return false;
+    }
+    if source_weights.is_some() {
+        let source_weights_path = layout_key_path(&context.owner_path, "weights");
+        if remove_layout_array_value(root, &source_weights_path, context.index).is_none() {
+            return false;
+        }
+    }
+    let target_children_path = layout_key_path(&target_path, "children");
+    if layout_value_at_path(root, &target_children_path).is_none() {
+        let Some(target) = layout_value_at_path_mut(root, &target_path) else {
+            return false;
+        };
+        if target
+            .insert("children", OrderedLayoutValue::Array(Vec::new()))
+            .is_err()
+        {
+            return false;
+        }
+    }
+    let Some(target_children) = layout_value_at_path_mut(root, &target_children_path)
+        .and_then(OrderedLayoutValue::array_mut)
+    else {
+        return false;
+    };
+    target_children.push(moved);
+    if let (Some(_), Some(weight)) = (target_weights, next_target_weight) {
+        let target_weights_path = layout_key_path(&target_path, "weights");
+        let Some(target_weights) = layout_value_at_path_mut(root, &target_weights_path)
+            .and_then(OrderedLayoutValue::array_mut)
+        else {
+            return false;
+        };
+        target_weights.push(weight);
+    }
+    true
+}
+
+fn outdent_layout_node(
+    root: &mut OrderedLayoutValue,
+    id: &str,
+    node_path: &[LayoutPathSegment],
+) -> bool {
+    let Some(context) = layout_array_context(node_path) else {
+        return false;
+    };
+    if context.array_name != "children" {
+        return false;
+    }
+    let Some(source) =
+        layout_value_at_path(root, &context.array_path).and_then(OrderedLayoutValue::array)
+    else {
+        return false;
+    };
+    if context.index >= source.len() {
+        return false;
+    }
+    let parent_path = context.owner_path.clone();
+    let Some(parent) = layout_value_at_path(root, &parent_path) else {
+        return false;
+    };
+    if !layout_is_split(parent) {
+        return false;
+    }
+    let Some(parent_context) = layout_array_context(&parent_path) else {
+        return false;
+    };
+    if parent_context.array_name != "children" {
+        return false;
+    }
+    let grandparent_path = parent_context.owner_path.clone();
+    let Some(grandparent) = layout_value_at_path(root, &grandparent_path) else {
+        return false;
+    };
+    if !layout_is_split(grandparent) {
+        return false;
+    }
+    let Some(grandparent_child_count) = layout_value_at_path(root, &parent_context.array_path)
+        .and_then(OrderedLayoutValue::array)
+        .map(<[_]>::len)
+    else {
+        return false;
+    };
+    if parent_context.index >= grandparent_child_count {
+        return false;
+    }
+    let child_count = source.len();
+    let parent_members = parent.object().unwrap_or_default();
+    if child_count == 1
+        && parent_members
+            .iter()
+            .any(|(key, _)| !matches!(key.as_str(), "type" | "children" | "weights"))
+    {
+        return false;
+    }
+
+    let source_weights = aligned_layout_weights(root, &context, child_count);
+    let grandparent_weights =
+        aligned_layout_weights(root, &parent_context, grandparent_child_count);
+    let fraction = layout_weight_fraction(source_weights.as_deref(), context.index, child_count);
+    if !materialize_panels_at_path(root, id, node_path) {
+        return false;
+    }
+    if child_count > 1 {
+        for index in context.index + 1..child_count {
+            if !materialize_panels_at_path(root, id, &layout_index_path(&context.array_path, index))
+            {
+                return false;
+            }
+        }
+        for index in parent_context.index + 1..grandparent_child_count {
+            if !materialize_panels_at_path(
+                root,
+                id,
+                &layout_index_path(&parent_context.array_path, index),
+            ) {
+                return false;
+            }
+        }
+    }
+    let Some(moved) = layout_value_at_path(root, node_path).cloned() else {
+        return false;
+    };
+
+    if child_count == 1 {
+        return replace_layout_array_value(
+            root,
+            &parent_context.array_path,
+            parent_context.index,
+            moved,
+        );
+    }
+
+    if remove_layout_array_value(root, &context.array_path, context.index).is_none() {
+        return false;
+    }
+    if source_weights.is_some() {
+        let source_weights_path = layout_key_path(&parent_path, "weights");
+        if remove_layout_array_value(root, &source_weights_path, context.index).is_none() {
+            return false;
+        }
+    }
+    if !insert_layout_array_value(
+        root,
+        &parent_context.array_path,
+        parent_context.index + 1,
+        moved,
+    ) {
+        return false;
+    }
+    if let Some(grandparent_weights) = grandparent_weights {
+        let weights_path = layout_key_path(&grandparent_path, "weights");
+        let Some(weights) =
+            layout_value_at_path_mut(root, &weights_path).and_then(OrderedLayoutValue::array_mut)
+        else {
+            return false;
+        };
+        let Some(parent_weight) = weights.get(parent_context.index).cloned() else {
+            return false;
+        };
+        if is_positive_layout_weight(&parent_weight) {
+            let OrderedLayoutValue::Number(number) = parent_weight else {
+                return false;
+            };
+            let Some(parent_weight) = number.as_f64() else {
+                return false;
+            };
+            let Some(remaining) = Number::from_f64(parent_weight * (1.0 - fraction)) else {
+                return false;
+            };
+            let Some(moved) = Number::from_f64(parent_weight * fraction) else {
+                return false;
+            };
+            weights[parent_context.index] = OrderedLayoutValue::Number(remaining);
+            weights.insert(parent_context.index + 1, OrderedLayoutValue::Number(moved));
+        } else {
+            weights.insert(parent_context.index + 1, parent_weight);
+        }
+        debug_assert_eq!(weights.len(), grandparent_weights.len() + 1);
+    }
+    true
 }
 
 pub(crate) fn layout_directory(root: &Path) -> Result<Option<PathBuf>, LayoutDiagnostic> {

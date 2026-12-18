@@ -569,6 +569,7 @@ pub fn run(started: Instant) {
             commands::views::keymap_read,
             commands::views::layout_save,
             commands::views::layout_save_text,
+            commands::views::layout_edit_draft,
             commands::views::saved_views_list,
             commands::views::saved_view_read,
             commands::views::canvas_cards_move,

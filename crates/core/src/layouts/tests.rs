@@ -680,6 +680,743 @@ fn duplicate_json_members_are_rejected_before_a_rewrite_can_drop_them() {
 }
 
 #[test]
+fn copying_layouts_changes_identity_and_name_without_reordering_unknown_members() {
+    let bytes = br#"{"format":2,"id":"main","future":"keep","root":{"tabs":[{"name":"item","kind":"list","source":{"folder":"/"}}]}}"#;
+    let copied = copy_layout(bytes, "main", "entry", Some("Alpha")).unwrap();
+    let document = parse_layout(&copied, "entry").unwrap();
+
+    assert_eq!(document.spec.id, "entry");
+    assert_eq!(document.raw["name"], "Alpha");
+    assert_eq!(document.raw["future"], "keep");
+    assert!(document.raw["root"]["tabs"][0].get("id").is_none());
+    let LayoutNode::Tabs { panels, .. } = &document.spec.root else {
+        panic!("copied root should remain a tab group");
+    };
+    assert_eq!(panels[0].id(), Some("entry:/root/tabs/0:list"));
+    let text = std::str::from_utf8(&copied).unwrap();
+    assert!(
+        text.find("\"format\"").unwrap() < text.find("\"id\"").unwrap()
+            && text.find("\"id\"").unwrap() < text.find("\"future\"").unwrap()
+            && text.find("\"future\"").unwrap() < text.find("\"root\"").unwrap()
+    );
+}
+
+#[test]
+fn layout_edit_moves_nodes_without_changing_panel_ids_or_unknown_member_order() {
+    let bytes = br#"{
+  "format": 2,
+  "id": "main",
+  "future_layout_member": "keep",
+  "root": {
+"type": "row",
+"weights": [2, 1],
+"future_node_member": "keep",
+"children": [
+  { "tabs": [{ "name": "item", "kind": "list", "source": { "folder": "/" }, "future_panel_member": "keep" }] },
+  { "tabs": [{ "id": "entry", "name": "entry", "kind": "list", "source": { "folder": "/" } }] }
+]
+  }
+}"#;
+    let edit = LayoutEdit::MoveSibling {
+        node: vec![
+            LayoutPathSegment::Key("root".into()),
+            LayoutPathSegment::Key("children".into()),
+            LayoutPathSegment::Index(0),
+        ],
+        offset: 1,
+    };
+
+    let edited = apply_layout_edit(bytes, "main", edit).unwrap();
+    let document = parse_layout(&edited, "main").unwrap();
+    assert!(document.diagnostics.is_empty());
+    assert_eq!(
+        document.raw["root"]["children"][1]["tabs"][0]["id"],
+        "main:/root/children/0/tabs/0:list"
+    );
+    assert_eq!(
+        document.raw["root"]["children"][0]["tabs"][0]["id"],
+        "entry"
+    );
+    assert_eq!(document.raw["root"]["weights"], json!([1, 2]));
+    assert_eq!(
+        document.raw["root"]["children"][1]["tabs"][0]["future_panel_member"],
+        "keep"
+    );
+
+    let text = std::str::from_utf8(&edited).unwrap();
+    let positions = [
+        text.find("\"format\"").unwrap(),
+        text.find("\"id\"").unwrap(),
+        text.find("\"future_layout_member\"").unwrap(),
+        text.find("\"root\"").unwrap(),
+        text.find("\"type\"").unwrap(),
+        text.find("\"weights\"").unwrap(),
+        text.find("\"future_node_member\"").unwrap(),
+        text.find("\"children\"").unwrap(),
+    ];
+    assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+    let item_text = &text[text.find("\"name\": \"item\"").unwrap()..];
+    let panel_positions = [
+        item_text.find("\"name\": \"item\"").unwrap(),
+        item_text.find("\"kind\": \"list\"").unwrap(),
+        item_text.find("\"source\"").unwrap(),
+        item_text.find("\"future_panel_member\"").unwrap(),
+        item_text
+            .find("\"id\": \"main:/root/children/0/tabs/0:list\"")
+            .unwrap(),
+    ];
+    assert!(panel_positions.windows(2).all(|pair| pair[0] < pair[1]));
+}
+
+#[test]
+fn layout_edit_noop_keeps_the_original_bytes() {
+    let bytes =
+        br#"{"format":2,"id":"main","root":{"type":"row","children":[{"tabs":[]},{"tabs":[]}]}}"#;
+    let edit = LayoutEdit::MoveSibling {
+        node: vec![
+            LayoutPathSegment::Key("root".into()),
+            LayoutPathSegment::Key("children".into()),
+            LayoutPathSegment::Index(0),
+        ],
+        offset: -1,
+    };
+
+    assert_eq!(apply_layout_edit(bytes, "main", edit).unwrap(), bytes);
+}
+
+#[test]
+fn setting_default_follow_focus_to_false_keeps_original_bytes() {
+    let bytes = br#"{"format":2,"id":"main","root":{"tabs":[{"kind":"editor"}]}}"#;
+    let edited = apply_layout_edit(
+        bytes,
+        "main",
+        LayoutEdit::SetFollowFocus {
+            panel: vec![
+                LayoutPathSegment::Key("root".into()),
+                LayoutPathSegment::Key("tabs".into()),
+                LayoutPathSegment::Index(0),
+            ],
+            follow_focus: false,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(edited, bytes);
+}
+
+#[test]
+fn layout_edits_reject_new_reader_diagnostics_but_keep_existing_ones() {
+    let bytes = br#"{"format":2,"id":"main","root":{"tabs":[{"kind":"future_panel"},{"id":"item","kind":"list","source":{"focus":true},"follow_focus":true}]}}"#;
+    let invalid_follow_focus = apply_layout_edit(
+        bytes,
+        "main",
+        LayoutEdit::SetFollowFocus {
+            panel: vec![
+                LayoutPathSegment::Key("root".into()),
+                LayoutPathSegment::Key("tabs".into()),
+                LayoutPathSegment::Index(1),
+            ],
+            follow_focus: false,
+        },
+    );
+    assert!(invalid_follow_focus.is_err());
+
+    let implicit_focus = br#"{"format":2,"id":"main","root":{"tabs":[{"id":"item","kind":"list","source":{"focus":true}}]}}"#;
+    assert!(
+        apply_layout_edit(
+            implicit_focus,
+            "main",
+            LayoutEdit::SetFollowFocus {
+                panel: vec![
+                    LayoutPathSegment::Key("root".into()),
+                    LayoutPathSegment::Key("tabs".into()),
+                    LayoutPathSegment::Index(0),
+                ],
+                follow_focus: false,
+            },
+        )
+        .is_err()
+    );
+
+    let implicit_record = br#"{"format":2,"id":"main","root":{"tabs":[{"kind":"record"}]}}"#;
+    assert_eq!(
+        apply_layout_edit(
+            implicit_record,
+            "main",
+            LayoutEdit::SetFollowFocus {
+                panel: vec![
+                    LayoutPathSegment::Key("root".into()),
+                    LayoutPathSegment::Key("tabs".into()),
+                    LayoutPathSegment::Index(0),
+                ],
+                follow_focus: true,
+            },
+        )
+        .unwrap(),
+        implicit_record
+    );
+
+    let valid_edit = apply_layout_edit(
+        bytes,
+        "main",
+        LayoutEdit::RenamePanel {
+            panel: vec![
+                LayoutPathSegment::Key("root".into()),
+                LayoutPathSegment::Key("tabs".into()),
+                LayoutPathSegment::Index(1),
+            ],
+            name: Some("entry".into()),
+        },
+    )
+    .unwrap();
+    let edited = parse_layout(&valid_edit, "main").unwrap();
+    assert_eq!(
+        edited
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "layout_panel_kind_unknown")
+            .count(),
+        1
+    );
+
+    let invalid_panel = apply_layout_edit(
+        bytes,
+        "main",
+        LayoutEdit::AddPanel {
+            group: vec![LayoutPathSegment::Key("root".into())],
+            index: 2,
+            panel: json!({
+                "kind": "record",
+                "target": { "note": "entry" },
+                "follow_focus": true
+            }),
+        },
+    );
+    assert!(invalid_panel.is_err());
+}
+
+#[test]
+fn layout_edits_handle_empty_bom_crlf_unicode_and_size_boundaries() {
+    let edit = LayoutEdit::SetLayoutName {
+        name: Some("東京 🦊".into()),
+    };
+    assert!(apply_layout_edit(b"", "main", edit.clone()).is_err());
+
+    let valid = br#"{"format":2,"id":"main","root":{"tabs":[]}}"#;
+    let mut bom = b"\xef\xbb\xbf".to_vec();
+    bom.extend_from_slice(valid);
+    assert!(apply_layout_edit(&bom, "main", edit.clone()).is_err());
+
+    let crlf = std::str::from_utf8(valid)
+        .unwrap()
+        .replace(',', ",\r\n")
+        .into_bytes();
+    let edited = apply_layout_edit(&crlf, "main", edit).unwrap();
+    let text = std::str::from_utf8(&edited).unwrap();
+    assert!(!text.contains('\r'));
+    assert!(text.contains("東京 🦊"));
+    let document = parse_layout(&edited, "main").unwrap();
+    assert_eq!(document.raw["name"], "東京 🦊");
+
+    let too_large = vec![b' '; MAX_LAYOUT_BYTES as usize + 1];
+    assert!(
+        apply_layout_edit(&too_large, "main", LayoutEdit::SetLayoutName { name: None })
+            .unwrap_err()
+            .contains("size limit")
+    );
+
+    let output_overflow = apply_layout_edit(
+        valid,
+        "main",
+        LayoutEdit::SetLayoutName {
+            name: Some("x".repeat(MAX_LAYOUT_BYTES as usize)),
+        },
+    );
+    assert!(output_overflow.unwrap_err().contains("size limit"));
+}
+
+#[test]
+fn moving_into_a_nested_sibling_tracks_its_path_after_source_removal() {
+    let bytes = br#"{"format":2,"id":"main","root":{"type":"row","children":[{"tabs":[{"name":"item","kind":"list","source":{"folder":"/"}}]},{"type":"column","children":[{"tabs":[{"name":"entry","kind":"list","source":{"folder":"/"}}]}]}]}}"#;
+    let moved = apply_layout_edit(
+        bytes,
+        "main",
+        LayoutEdit::MoveNode {
+            node: vec![
+                LayoutPathSegment::Key("root".into()),
+                LayoutPathSegment::Key("children".into()),
+                LayoutPathSegment::Index(0),
+            ],
+            destination: vec![
+                LayoutPathSegment::Key("root".into()),
+                LayoutPathSegment::Key("children".into()),
+                LayoutPathSegment::Index(1),
+                LayoutPathSegment::Key("children".into()),
+            ],
+            index: 0,
+        },
+    )
+    .unwrap();
+    let document = parse_layout(&moved, "main").unwrap();
+    assert!(
+        document.diagnostics.is_empty(),
+        "{:?}",
+        document.diagnostics
+    );
+    assert_eq!(
+        document.raw["root"]["children"][0]["children"][0]["tabs"][0]["id"],
+        "main:/root/children/0/tabs/0:list"
+    );
+    assert_eq!(
+        document.raw["root"]["children"][0]["children"][1]["tabs"][0]["id"],
+        "main:/root/children/1/children/0/tabs/0:list"
+    );
+}
+
+#[test]
+fn unsafe_tree_edits_leave_unknown_members_and_original_bytes_untouched() {
+    let bytes = br#"{"format":2,"id":"main","root":{"type":"row","children":[{"type":"column","future":"keep","children":[{"tabs":[]}]},{"tabs":[]}]}}"#;
+    let outdent = LayoutEdit::OutdentNode {
+        node: vec![
+            LayoutPathSegment::Key("root".into()),
+            LayoutPathSegment::Key("children".into()),
+            LayoutPathSegment::Index(0),
+            LayoutPathSegment::Key("children".into()),
+            LayoutPathSegment::Index(0),
+        ],
+    };
+    assert_eq!(apply_layout_edit(bytes, "main", outdent).unwrap(), bytes);
+
+    let delete = LayoutEdit::DeleteNode {
+        node: vec![
+            LayoutPathSegment::Key("root".into()),
+            LayoutPathSegment::Key("children".into()),
+            LayoutPathSegment::Index(0),
+            LayoutPathSegment::Key("children".into()),
+            LayoutPathSegment::Index(0),
+        ],
+    };
+    assert_eq!(apply_layout_edit(bytes, "main", delete).unwrap(), bytes);
+}
+
+#[test]
+fn layout_edit_adds_moves_resizes_and_updates_declared_fields() {
+    let bytes = br#"{
+  "format": 2,
+  "id": "main",
+  "name": "Alpha",
+  "root": {
+"type": "row",
+"weights": [2, 1],
+"children": [
+  { "tabs": [{ "name": "item", "kind": "list", "source": { "folder": "/" } }] },
+  { "tabs": [{ "name": "entry", "kind": "list", "source": { "folder": "/" } }] }
+]
+  }
+}"#;
+    let item = vec![
+        LayoutPathSegment::Key("root".into()),
+        LayoutPathSegment::Key("children".into()),
+        LayoutPathSegment::Index(0),
+        LayoutPathSegment::Key("tabs".into()),
+        LayoutPathSegment::Index(0),
+    ];
+    let moved = apply_layout_edit(
+        bytes,
+        "main",
+        LayoutEdit::MoveNode {
+            node: item,
+            destination: vec![
+                LayoutPathSegment::Key("root".into()),
+                LayoutPathSegment::Key("children".into()),
+                LayoutPathSegment::Index(1),
+                LayoutPathSegment::Key("tabs".into()),
+            ],
+            index: 0,
+        },
+    )
+    .unwrap();
+    let renamed = apply_layout_edit(
+        &moved,
+        "main",
+        LayoutEdit::RenamePanel {
+            panel: vec![
+                LayoutPathSegment::Key("root".into()),
+                LayoutPathSegment::Key("children".into()),
+                LayoutPathSegment::Index(1),
+                LayoutPathSegment::Key("tabs".into()),
+                LayoutPathSegment::Index(0),
+            ],
+            name: Some("owner".into()),
+        },
+    )
+    .unwrap();
+    let followed = apply_layout_edit(
+        &renamed,
+        "main",
+        LayoutEdit::SetFollowFocus {
+            panel: vec![
+                LayoutPathSegment::Key("root".into()),
+                LayoutPathSegment::Key("children".into()),
+                LayoutPathSegment::Index(1),
+                LayoutPathSegment::Key("tabs".into()),
+                LayoutPathSegment::Index(0),
+            ],
+            follow_focus: true,
+        },
+    )
+    .unwrap();
+    let with_panel = apply_layout_edit(
+        &followed,
+        "main",
+        LayoutEdit::AddPanel {
+            group: vec![
+                LayoutPathSegment::Key("root".into()),
+                LayoutPathSegment::Key("children".into()),
+                LayoutPathSegment::Index(0),
+            ],
+            index: 0,
+            panel: json!({
+                "name": "status",
+                "kind": "list",
+                "source": { "folder": "/" }
+            }),
+        },
+    )
+    .unwrap();
+    let resized = apply_layout_edit(
+        &with_panel,
+        "main",
+        LayoutEdit::ResizeSplit {
+            node: vec![LayoutPathSegment::Key("root".into())],
+            weights: vec![2.0, 1.0],
+        },
+    )
+    .unwrap();
+    let named = apply_layout_edit(
+        &resized,
+        "main",
+        LayoutEdit::SetLayoutName {
+            name: Some("Bravo".into()),
+        },
+    )
+    .unwrap();
+    let document = parse_layout(&named, "main").unwrap();
+    assert!(
+        document.diagnostics.is_empty(),
+        "{:?}",
+        document.diagnostics
+    );
+    assert_eq!(document.raw["name"], "Bravo");
+    assert_eq!(document.raw["root"]["weights"], json!([0.667, 0.333]));
+    assert_eq!(
+        document.raw["root"]["children"][1]["tabs"][0]["name"],
+        "owner"
+    );
+    assert_eq!(
+        document.raw["root"]["children"][1]["tabs"][0]["follow_focus"],
+        true
+    );
+    assert_eq!(
+        document.raw["root"]["children"][1]["tabs"][0]["id"],
+        "main:/root/children/0/tabs/0:list"
+    );
+    assert_eq!(
+        document.raw["root"]["children"][0]["tabs"][0]["name"],
+        "status"
+    );
+    assert_eq!(
+        apply_layout_edit(
+            &named,
+            "main",
+            LayoutEdit::ResizeSplit {
+                node: vec![LayoutPathSegment::Key("root".into())],
+                weights: vec![2.0, 1.0],
+            },
+        )
+        .unwrap(),
+        named
+    );
+    let duplicate_panel = apply_layout_edit(
+        bytes,
+        "main",
+        LayoutEdit::AddPanel {
+            group: vec![
+                LayoutPathSegment::Key("root".into()),
+                LayoutPathSegment::Key("children".into()),
+                LayoutPathSegment::Index(0),
+            ],
+            index: 0,
+            panel: json!({
+                "id": "main:/root/children/1/tabs/0:list",
+                "name": "status",
+                "kind": "list",
+                "source": { "folder": "/" }
+            }),
+        },
+    )
+    .unwrap_err();
+    assert!(duplicate_panel.contains("duplicate panel IDs"));
+}
+
+#[test]
+fn layout_edit_splits_and_merges_panes_without_losing_panel_identity() {
+    let bytes = br#"{"format":2,"id":"main","root":{"tabs":[{"name":"item","kind":"list","source":{"folder":"/"}}]}}"#;
+    let split = apply_layout_edit(
+        bytes,
+        "main",
+        LayoutEdit::SplitPane {
+            node: vec![LayoutPathSegment::Key("root".into())],
+            direction: LayoutDirection::Row,
+        },
+    )
+    .unwrap();
+    let resized = apply_layout_edit(
+        &split,
+        "main",
+        LayoutEdit::ResizeSplit {
+            node: vec![LayoutPathSegment::Key("root".into())],
+            weights: vec![2.0, 1.0],
+        },
+    )
+    .unwrap();
+    let added = apply_layout_edit(
+        &resized,
+        "main",
+        LayoutEdit::AddPanel {
+            group: vec![
+                LayoutPathSegment::Key("root".into()),
+                LayoutPathSegment::Key("children".into()),
+                LayoutPathSegment::Index(1),
+            ],
+            index: 0,
+            panel: json!({
+                "name": "entry",
+                "kind": "list",
+                "source": { "folder": "/" }
+            }),
+        },
+    )
+    .unwrap();
+    let merged = apply_layout_edit(
+        &added,
+        "main",
+        LayoutEdit::MergePanes {
+            source: vec![
+                LayoutPathSegment::Key("root".into()),
+                LayoutPathSegment::Key("children".into()),
+                LayoutPathSegment::Index(1),
+            ],
+            target: vec![
+                LayoutPathSegment::Key("root".into()),
+                LayoutPathSegment::Key("children".into()),
+                LayoutPathSegment::Index(0),
+            ],
+        },
+    )
+    .unwrap();
+    let document = parse_layout(&merged, "main").unwrap();
+    assert!(
+        document.diagnostics.is_empty(),
+        "{:?}",
+        document.diagnostics
+    );
+    assert_eq!(document.raw["root"]["weights"], json!([1.0]));
+    assert_eq!(
+        document.raw["root"]["children"][0]["tabs"][0]["id"],
+        "main:/root/tabs/0:list"
+    );
+    assert_eq!(
+        document.raw["root"]["children"][0]["tabs"][1]["id"],
+        "main:/root/children/1/tabs/0:list"
+    );
+}
+
+#[test]
+fn layout_tree_edits_add_duplicate_indent_outdent_and_remove_valid_nodes() {
+    let bytes = br#"{
+  "format": 2,
+  "id": "main",
+  "root": {
+"type": "row",
+"weights": [2, 1],
+"children": [
+  {
+    "type": "column",
+    "weights": [1, 1],
+    "children": [
+      { "tabs": [{ "name": "item", "kind": "list", "source": { "folder": "/" } }, { "name": "entry", "kind": "list", "source": { "folder": "/" } }] },
+      { "tabs": [{ "name": "entry", "kind": "list", "source": { "folder": "/" } }] }
+    ]
+  },
+  { "tabs": [{ "id": "owner", "name": "owner", "kind": "list", "source": { "folder": "/" } }] }
+]
+  }
+}"#;
+    let split = vec![
+        LayoutPathSegment::Key("root".into()),
+        LayoutPathSegment::Key("children".into()),
+        LayoutPathSegment::Index(0),
+    ];
+
+    let added = apply_layout_edit(
+        bytes,
+        "main",
+        LayoutEdit::AddNode {
+            node: split.clone(),
+            kind: LayoutTreeNodeKind::Tabs,
+        },
+    )
+    .unwrap();
+    assert!(parse_layout(&added, "main").unwrap().diagnostics.is_empty());
+
+    let duplicated = apply_layout_edit(
+        bytes,
+        "main",
+        LayoutEdit::DuplicateNode {
+            node: [
+                split.clone(),
+                vec![
+                    LayoutPathSegment::Key("children".into()),
+                    LayoutPathSegment::Index(0),
+                ],
+            ]
+            .concat(),
+        },
+    )
+    .unwrap();
+    let duplicated_document = parse_layout(&duplicated, "main").unwrap();
+    assert!(
+        duplicated_document.diagnostics.is_empty(),
+        "{:?}",
+        duplicated_document.diagnostics
+    );
+
+    let indented = apply_layout_edit(
+        bytes,
+        "main",
+        LayoutEdit::IndentNode {
+            node: vec![
+                LayoutPathSegment::Key("root".into()),
+                LayoutPathSegment::Key("children".into()),
+                LayoutPathSegment::Index(1),
+            ],
+        },
+    )
+    .unwrap();
+    assert!(
+        parse_layout(&indented, "main")
+            .unwrap()
+            .diagnostics
+            .is_empty()
+    );
+    let outdented = apply_layout_edit(
+        &indented,
+        "main",
+        LayoutEdit::OutdentNode {
+            node: vec![
+                LayoutPathSegment::Key("root".into()),
+                LayoutPathSegment::Key("children".into()),
+                LayoutPathSegment::Index(0),
+                LayoutPathSegment::Key("children".into()),
+                LayoutPathSegment::Index(2),
+            ],
+        },
+    )
+    .unwrap();
+    assert!(
+        parse_layout(&outdented, "main")
+            .unwrap()
+            .diagnostics
+            .is_empty()
+    );
+
+    let deleted = apply_layout_edit(
+        bytes,
+        "main",
+        LayoutEdit::DeleteNode {
+            node: vec![
+                LayoutPathSegment::Key("root".into()),
+                LayoutPathSegment::Key("children".into()),
+                LayoutPathSegment::Index(1),
+            ],
+        },
+    )
+    .unwrap();
+    assert!(
+        parse_layout(&deleted, "main")
+            .unwrap()
+            .diagnostics
+            .is_empty()
+    );
+
+    let removed_panel = apply_layout_edit(
+        bytes,
+        "main",
+        LayoutEdit::RemovePanel {
+            panel: vec![
+                LayoutPathSegment::Key("root".into()),
+                LayoutPathSegment::Key("children".into()),
+                LayoutPathSegment::Index(0),
+                LayoutPathSegment::Key("children".into()),
+                LayoutPathSegment::Index(0),
+                LayoutPathSegment::Key("tabs".into()),
+                LayoutPathSegment::Index(0),
+            ],
+        },
+    )
+    .unwrap();
+    let removed_document = parse_layout(&removed_panel, "main").unwrap();
+    assert!(
+        removed_document.diagnostics.is_empty(),
+        "{:?}",
+        removed_document.diagnostics
+    );
+    assert_eq!(
+        removed_document.raw["root"]["children"][0]["children"][0]["tabs"][0]["id"],
+        "main:/root/children/0/children/0/tabs/1:list"
+    );
+}
+
+#[test]
+fn duplicating_a_node_preserves_unknown_panel_members_and_mints_a_distinct_id() {
+    let bytes = br#"{"format":2,"id":"main","root":{"type":"row","children":[{"tabs":[{"id":"custom-id","kind":"future_panel","name":"Alpha","custom":"keep"},{"id":"opaque-id","name":"Bravo","custom":"retain"}]},{"tabs":[]}]}}"#;
+    let duplicated = apply_layout_edit(
+        bytes,
+        "main",
+        LayoutEdit::DuplicateNode {
+            node: vec![
+                LayoutPathSegment::Key("root".into()),
+                LayoutPathSegment::Key("children".into()),
+                LayoutPathSegment::Index(0),
+            ],
+        },
+    )
+    .unwrap();
+    let document = parse_layout(&duplicated, "main").unwrap();
+    assert_eq!(
+        document.raw["root"]["children"][0]["tabs"][0]["id"],
+        "custom-id"
+    );
+    assert_eq!(
+        document.raw["root"]["children"][1]["tabs"][0]["id"],
+        "main:/root/children/1/tabs/0:future_panel"
+    );
+    assert_eq!(
+        document.raw["root"]["children"][1]["tabs"][0]["custom"],
+        "keep"
+    );
+    assert_eq!(
+        document.raw["root"]["children"][1]["tabs"][1]["id"],
+        "opaque-id:copy"
+    );
+    assert_eq!(
+        document.raw["root"]["children"][1]["tabs"][1]["custom"],
+        "retain"
+    );
+}
+
+#[test]
 fn appendix_b_layout_tree_loads_with_required_panel_members() {
     let roadmap = include_str!("../../../../docs/implementation-roadmap.md");
     let marker = "`.notes-app/layouts/workbench.json`";
@@ -885,4 +1622,74 @@ fn registry_ignores_symlinked_layout_files_and_directories() {
     symlink(outside.path(), &app_data).unwrap();
     let registry = LayoutRegistry::load(root.path());
     assert_eq!(registry.diagnostics[0].code, "layout_directory_unsafe");
+}
+
+#[test]
+fn draft_edit_requests_use_the_wire_form_and_return_reader_valid_text() {
+    let request: LayoutDraftEditRequest = serde_json::from_value(json!({
+        "id": "alpha",
+        "raw_json": serde_json::to_string(&json!({
+            "format": 2,
+            "id": "alpha",
+            "root": {"tabs": [{"kind": "editor"}]},
+            "future": {"keep": true}
+        }))
+        .unwrap(),
+        "edit": {"op": "split_pane", "node": ["root"], "direction": "row"}
+    }))
+    .unwrap();
+    let result = apply_layout_draft_edit(request).unwrap();
+    assert!(result.changed);
+    let document = parse_layout(result.raw_json.as_bytes(), "alpha").unwrap();
+    assert!(
+        document.diagnostics.is_empty(),
+        "{:?}",
+        document.diagnostics
+    );
+    assert_eq!(document.raw["future"], json!({"keep": true}));
+    // Splitting writes the existing panel's synthesized ID so its saved overrides survive (D124, D100).
+    assert!(result.raw_json.contains("\"id\""));
+    assert!(result.raw_json.ends_with('\n'));
+}
+
+#[test]
+fn draft_edit_returns_inapplicable_edits_unchanged_and_refuses_bad_drafts() {
+    let text =
+        serde_json::to_string(&json!({"format": 2, "id": "alpha", "root": {"tabs": []}})).unwrap();
+    let unchanged = apply_layout_draft_edit(LayoutDraftEditRequest {
+        id: "alpha".into(),
+        raw_json: text.clone(),
+        edit: LayoutEdit::MergePanes {
+            source: vec![LayoutPathSegment::Key("root".into())],
+            target: vec![LayoutPathSegment::Key("root".into())],
+        },
+    })
+    .unwrap();
+    assert!(!unchanged.changed);
+    assert_eq!(unchanged.raw_json, text);
+
+    let duplicate_key = r#"{"format": 2, "id": "alpha", "root": {"tabs": []}, "id": "beta"}"#;
+    assert!(
+        apply_layout_draft_edit(LayoutDraftEditRequest {
+            id: "alpha".into(),
+            raw_json: duplicate_key.into(),
+            edit: LayoutEdit::SetLayoutName {
+                name: Some("Alpha".into())
+            },
+        })
+        .is_err()
+    );
+    assert!(
+        apply_layout_draft_edit(LayoutDraftEditRequest {
+            id: "../alpha".into(),
+            raw_json: text,
+            edit: LayoutEdit::SetLayoutName {
+                name: Some("Alpha".into())
+            },
+        })
+        .is_err()
+    );
+    assert!(
+        serde_json::from_value::<LayoutEdit>(json!({"op": "write_file", "path": "x"})).is_err()
+    );
 }

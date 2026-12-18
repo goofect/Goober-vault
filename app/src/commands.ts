@@ -13,6 +13,8 @@ import { pickAndOpenFolder, setState, state } from "./state/vault";
 import { notifyAppearanceChanged } from "./state/appearance";
 import { errorText, host, type KeymapDiagnostic, type ZoomChange } from "./host";
 import { EditorView } from "@codemirror/view";
+import { openMenu } from "./features/file-tree/ContextMenu";
+import type { BlockMenuRequest } from "./features/editor/extensions";
 import { keymapSpecificity, matchesKeymapWhen, type KeymapFocusContext } from "./keymapWhen";
 
 export interface Command {
@@ -357,7 +359,20 @@ function compareBindings(
     || left.order - right.order;
 }
 
+/** The menu on a note block: one entry, the same command as the palette's (5.9, D80). */
+function openBlockMenu(request: BlockMenuRequest) {
+  if (state.readOnly) return;
+  const extract = commands.find((command) => command.id === "block.extract_to_note");
+  if (!extract) return;
+  openMenu(request.x, request.y, [{
+    label: "Extract to note",
+    run: extract.run,
+  }], request.view.contentDOM);
+}
+
 export function installKeys() {
+  const onBlockMenu = (event: Event) => openBlockMenu((event as CustomEvent<BlockMenuRequest>).detail);
+  window.addEventListener("editor:block-menu", onBlockMenu);
   const onKeyDown = (e: KeyboardEvent) => {
     const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
     const target = e.target instanceof Element ? e.target : document.activeElement;
@@ -377,5 +392,8 @@ export function installKeys() {
     }
   };
   window.addEventListener("keydown", onKeyDown);
-  return () => window.removeEventListener("keydown", onKeyDown);
+  return () => {
+    window.removeEventListener("keydown", onKeyDown);
+    window.removeEventListener("editor:block-menu", onBlockMenu);
+  };
 }

@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, onCleanup, onMount, Show, type Accessor } from "solid-js";
-import { errorText, host, type LayoutDocument } from "../../host";
+import { errorText, host, type LayoutDocument, type LayoutEdit } from "../../host";
 import { setState, state } from "../../state/vault";
 import { LayoutPreviewView } from "./LayoutPreviewView";
 import { layoutPreview } from "./layoutPreview";
@@ -15,7 +15,6 @@ import {
   outdentLayoutNode,
   removeLayoutPanel,
   type LayoutOutlineNode,
-  type LayoutTreeEdit,
   type LayoutNodeType,
 } from "./layoutTree";
 
@@ -130,6 +129,8 @@ export function LayoutEditor() {
   const [selectedNode, setSelectedNode] = createSignal("root");
   const [message, setMessage] = createSignal("");
   const [saving, setSaving] = createSignal(false);
+  const [editing, setEditing] = createSignal(false);
+  const [newPanelKind, setNewPanelKind] = createSignal<(typeof PANEL_KINDS)[number]>("editor");
   const [creating, setCreating] = createSignal(false);
   const [fallbackDraft, setFallbackDraft] = createSignal(false);
   const draftDocument = createMemo(() => {
@@ -186,7 +187,7 @@ export function LayoutEditor() {
     }
   });
 
-  const canEdit = () => !state.readOnly && !saving() && !layout()?.read_only;
+  const canEdit = () => !state.readOnly && !saving() && !editing() && !layout()?.read_only;
 
   const updateSelectedPanel = (update: (panel: Record<string, unknown>) => void) => {
     if (!canEdit()) return;
@@ -252,24 +253,119 @@ export function LayoutEditor() {
     });
   };
 
-  const applyTreeEdit = (
-    operation: (raw: unknown, key: string) => LayoutTreeEdit | null,
+  /**
+   * Runs one tree edit in the core, which owns structure, panel-ID materialization and reader
+   * validation. `plan` supplies the selection to keep (and refuses edits the outline cannot
+   * express); the draft text only changes when the core accepts the edit. Nothing is written.
+   */
+  const applyTreeEdit = async (
+    plan: (raw: unknown, key: string) => { selectedKey: string } | null,
+    edit: (node: LayoutOutlineNode) => LayoutEdit | null,
     description: string,
   ) => {
-    if (!canEdit()) return;
+    if (!canEdit() || editing()) return;
+    const before = text();
+    let selectedKey: string;
+    let request: LayoutEdit;
     try {
-      const result = operation(JSON.parse(text()), selectedOutlineKey());
-      if (!result) return;
-      setText(formatJson(result.raw));
-      setSelectedNode(result.selectedKey);
-      setMessage(`${description}. Save to keep this change.`);
+      const raw = JSON.parse(before) as unknown;
+      const planned = plan(raw, selectedOutlineKey());
+      const node = selectedOutlineNode();
+      const built = node ? edit(node) : null;
+      if (!planned || !built) return;
+      selectedKey = planned.selectedKey;
+      request = built;
     } catch {
       // Invalid JSON stays available in the text editor without a partial tree edit.
+      return;
+    }
+    const id = creating() ? draftDocument()?.id : layout()?.spec.id;
+    if (typeof id !== "string" || !id.trim()) {
+      setMessage("Enter a layout ID before changing the structure.");
+      return;
+    }
+    setEditing(true);
+    try {
+      const result = await host.layoutEditDraft({ id, raw_json: before, edit: request });
+      if (text() !== before) {
+        setMessage("The draft changed while the edit was applied, so the edit was discarded. Try again.");
+        return;
+      }
+      if (!result.changed) {
+        setMessage("That change does not apply to the selected node.");
+        return;
+      }
+      setText(result.raw_json);
+      setSelectedNode(hasOutlineKey(layoutOutline(JSON.parse(result.raw_json)), selectedKey) ? selectedKey : "root");
+      setMessage(`${description}. Save to keep this change.`);
+    } catch (error: unknown) {
+      setMessage(errorText(error));
+    } finally {
+      setEditing(false);
     }
   };
 
+  const path = (node: LayoutOutlineNode) => node.targetPath;
+  const planAs = (selectedKey: (raw: unknown, key: string) => string) =>
+    (raw: unknown, key: string) => ({ selectedKey: selectedKey(raw, key) });
+
   const addNode = (type: LayoutNodeType, label: string) => {
-    applyTreeEdit((raw, key) => addLayoutNode(raw, key, type), `${label} added to the draft`);
+    void applyTreeEdit(
+      (raw, key) => addLayoutNode(raw, key, type),
+      (node) => ({ op: "add_node", node: path(node), kind: type }),
+      `${label} added to the draft`,
+    );
+  };
+
+  const addPanel = () => {
+    const kind = newPanelKind();
+    void applyTreeEdit(
+      planAs((_raw, key) => key),
+      (node) => node.kind === "tabs"
+        ? { op: "add_panel", group: path(node), index: node.children.length, panel: { kind } }
+        : null,
+      "Panel added to the draft",
+    );
+  };
+
+  const splitPane = (direction: "row" | "column") => {
+    void applyTreeEdit(
+      planAs((_raw, key) => key),
+      (node) => node.kind === "tabs" ? { op: "split_pane", node: path(node), direction } : null,
+      `Tab group split into a ${direction}`,
+    );
+  };
+
+  const mergeIntoPrevious = () => {
+    void applyTreeEdit(
+      planAs((_raw, key) => key.replace(/\/(\d+)$/, (_m, index: string) => `/${Math.max(0, Number(index) - 1)}`)),
+      (node) => {
+        const index = node.targetPath.at(-1);
+        const parent = node.targetPath.slice(0, -1);
+        if (node.kind !== "tabs" || typeof index !== "number" || index < 1 || parent.at(-1) !== "children") return null;
+        return { op: "merge_panes", source: path(node), target: [...parent, index - 1] };
+      },
+      "Tab group merged into the previous group",
+    );
+  };
+
+  const removeSelectedPanel = () => {
+    void applyTreeEdit(
+      (raw, key) => {
+        const removed = removeLayoutPanel(raw, key);
+        return removed ? { selectedKey: removed.parentKey } : null;
+      },
+      (node) => node.kind === "panel" ? { op: "remove_panel", panel: path(node) } : null,
+      "Panel removed from the draft",
+    );
+  };
+
+  const deleteSelectedNode = () => {
+    void applyTreeEdit(
+      deleteLayoutNode,
+      (node) => ({ op: "delete_node", node: path(node) }),
+      "Node deleted from the draft",
+    );
   };
 
   const open = (event: Event) => {
@@ -307,23 +403,6 @@ export function LayoutEditor() {
     layouts.push(saved);
     layouts.sort((left, right) => left.spec.id.localeCompare(right.spec.id));
     setState("layoutRegistry", { ...registry, layouts });
-  };
-
-  const removeSelectedPanel = () => {
-    if (!canEdit()) return;
-    try {
-      const result = removeLayoutPanel(JSON.parse(text()), selectedOutlineKey());
-      if (!result) return;
-      setText(formatJson(result.raw));
-      setSelectedNode(result.parentKey);
-      setMessage("Panel removed from the draft. Save to keep this change.");
-    } catch {
-      // Invalid JSON has no selectable panel; its draft remains available to edit.
-    }
-  };
-
-  const deleteSelectedNode = () => {
-    applyTreeEdit(deleteLayoutNode, "Node deleted from the draft");
   };
 
   const save = async () => {
@@ -458,35 +537,35 @@ export function LayoutEditor() {
                   <button
                     type="button"
                     disabled={!canEdit() || !treeCapabilities().duplicate}
-                    onClick={() => applyTreeEdit(duplicateLayoutNode, "Node duplicated in the draft")}
+                    onClick={() => applyTreeEdit(duplicateLayoutNode, (node) => ({ op: "duplicate_node", node: path(node) }), "Node duplicated in the draft")}
                   >
                     Duplicate selected node
                   </button>
                   <button
                     type="button"
                     disabled={!canEdit() || !treeCapabilities().moveUp}
-                    onClick={() => applyTreeEdit((raw, key) => moveLayoutNode(raw, key, -1), "Node moved up in the draft")}
+                    onClick={() => applyTreeEdit((raw, key) => moveLayoutNode(raw, key, -1), (node) => ({ op: "move_sibling", node: path(node), offset: -1 }), "Node moved up in the draft")}
                   >
                     Move up
                   </button>
                   <button
                     type="button"
                     disabled={!canEdit() || !treeCapabilities().moveDown}
-                    onClick={() => applyTreeEdit((raw, key) => moveLayoutNode(raw, key, 1), "Node moved down in the draft")}
+                    onClick={() => applyTreeEdit((raw, key) => moveLayoutNode(raw, key, 1), (node) => ({ op: "move_sibling", node: path(node), offset: 1 }), "Node moved down in the draft")}
                   >
                     Move down
                   </button>
                   <button
                     type="button"
                     disabled={!canEdit() || !treeCapabilities().indent}
-                    onClick={() => applyTreeEdit(indentLayoutNode, "Node indented in the draft")}
+                    onClick={() => applyTreeEdit(indentLayoutNode, (node) => ({ op: "indent_node", node: path(node) }), "Node indented in the draft")}
                   >
                     Indent
                   </button>
                   <button
                     type="button"
                     disabled={!canEdit() || !treeCapabilities().outdent}
-                    onClick={() => applyTreeEdit(outdentLayoutNode, "Node outdented in the draft")}
+                    onClick={() => applyTreeEdit(outdentLayoutNode, (node) => ({ op: "outdent_node", node: path(node) }), "Node outdented in the draft")}
                   >
                     Outdent
                   </button>
@@ -496,6 +575,45 @@ export function LayoutEditor() {
                     onClick={deleteSelectedNode}
                   >
                     Delete selected node
+                  </button>
+                  <label class="layout-editor-new-panel">
+                    New panel kind
+                    <select
+                      aria-label="New panel kind"
+                      value={newPanelKind()}
+                      onChange={(event) => setNewPanelKind(event.currentTarget.value as (typeof PANEL_KINDS)[number])}
+                      disabled={!canEdit()}
+                    >
+                      <For each={PANEL_KINDS}>{(kind) => <option value={kind}>{kind}</option>}</For>
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    disabled={!canEdit() || selectedOutlineNode()?.kind !== "tabs"}
+                    onClick={addPanel}
+                  >
+                    Add panel to group
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canEdit() || selectedOutlineNode()?.kind !== "tabs"}
+                    onClick={() => splitPane("row")}
+                  >
+                    Split group into row
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canEdit() || selectedOutlineNode()?.kind !== "tabs"}
+                    onClick={() => splitPane("column")}
+                  >
+                    Split group into column
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canEdit() || selectedOutlineNode()?.kind !== "tabs"}
+                    onClick={mergeIntoPrevious}
+                  >
+                    Merge into previous group
                   </button>
                   <button
                     type="button"
