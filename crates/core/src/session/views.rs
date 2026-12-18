@@ -165,6 +165,16 @@ impl VaultSession {
         Ok(directory.join(format!("{id}.json")))
     }
 
+    /// Reads a layout file's exact text and revision, in writable and read-only sessions.
+    pub fn read_layout_text(&self, id: &str) -> Result<crate::layouts::LayoutTextRead> {
+        let bytes = crate::layouts::read_layout_bytes(&self.shared.root, id)
+            .map_err(Error::InvalidQuery)?;
+        let hash = blake3::hash(&bytes).to_hex().to_string();
+        let text = String::from_utf8(bytes)
+            .map_err(|_| Error::InvalidQuery("layout file is not valid UTF-8".into()))?;
+        Ok(crate::layouts::LayoutTextRead { text, hash })
+    }
+
     /// The layout maker's write: applies one core edit to the file as it is now, keeps unknown
     /// members and key order, and writes nothing when the edit changes nothing. If the file
     /// changed after the maker read it, the single change is applied again only when the part it

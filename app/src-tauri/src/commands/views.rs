@@ -164,6 +164,81 @@ pub(crate) async fn layout_save_text(
     Ok(spawn_blocking(move || session.save_layout_text(request)).await??)
 }
 
+/// The exact text and revision of a layout file, for the layout maker's base text.
+#[tauri::command]
+pub(crate) async fn layout_read_text(
+    id: String,
+    state: State<'_, AppState>,
+) -> HostResult<notes_core::layouts::LayoutTextRead> {
+    let session = state.session()?;
+    Ok(spawn_blocking(move || session.read_layout_text(&id)).await??)
+}
+
+/// The layout maker's write (`docs/free-form-css.md` section 8): one core edit applied to the
+/// file as it is now, revision-checked, validated by the layout reader.
+#[tauri::command]
+pub(crate) async fn layout_maker_edit(
+    request: notes_core::layouts::LayoutMakerEditRequest,
+    generation: u64,
+    state: State<'_, AppState>,
+) -> HostResult<notes_core::layouts::LayoutMakerEditResult> {
+    let active = state.active_vault()?;
+    require_current_generation(active.generation, generation)?;
+    let session = active.session;
+    Ok(spawn_blocking(move || session.apply_layout_maker_edit(request)).await??)
+}
+
+/// Undo and redo for the layout maker: exact text back, only while the file is at the revision
+/// the maker last wrote.
+#[tauri::command]
+pub(crate) async fn layout_restore_text(
+    request: notes_core::layouts::LayoutRestoreTextRequest,
+    generation: u64,
+    state: State<'_, AppState>,
+) -> HostResult<notes_core::layouts::LayoutDocument> {
+    let active = state.active_vault()?;
+    require_current_generation(active.generation, generation)?;
+    let session = active.session;
+    Ok(spawn_blocking(move || session.restore_layout_text(request)).await??)
+}
+
+#[tauri::command]
+pub(crate) async fn layout_copy(
+    request: notes_core::layouts::LayoutCopyRequest,
+    generation: u64,
+    state: State<'_, AppState>,
+) -> HostResult<notes_core::layouts::LayoutDocument> {
+    let active = state.active_vault()?;
+    require_current_generation(active.generation, generation)?;
+    let session = active.session;
+    Ok(spawn_blocking(move || session.copy_layout_file(request)).await??)
+}
+
+/// Moves a layout file to `.notes-app/layouts/.deleted/`. Nothing is removed.
+#[tauri::command]
+pub(crate) async fn layout_delete(
+    request: notes_core::layouts::LayoutDeleteRequest,
+    generation: u64,
+    state: State<'_, AppState>,
+) -> HostResult<notes_core::layouts::LayoutDeleteResult> {
+    let active = state.active_vault()?;
+    require_current_generation(active.generation, generation)?;
+    let session = active.session;
+    Ok(spawn_blocking(move || session.delete_layout_file(request)).await??)
+}
+
+#[tauri::command]
+pub(crate) async fn layout_undelete(
+    request: notes_core::layouts::LayoutUndeleteRequest,
+    generation: u64,
+    state: State<'_, AppState>,
+) -> HostResult<notes_core::layouts::LayoutDocument> {
+    let active = state.active_vault()?;
+    require_current_generation(active.generation, generation)?;
+    let session = active.session;
+    Ok(spawn_blocking(move || session.undelete_layout_file(request)).await??)
+}
+
 /// Applies one layout-tree edit to unsaved draft text. This reads and writes no file; the
 /// editor still saves through the revision-checked `layout_save_text`.
 #[tauri::command]

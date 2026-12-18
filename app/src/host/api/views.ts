@@ -2,7 +2,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { read, generation, localToday } from "../transport";
-import type { KeymapFile, LayoutDocument, LayoutDraftEditRequest, LayoutDraftEditResult, LayoutPanelViewRequest, LayoutPanelViewSaveRequest, LayoutRegistry, LayoutSaveRequest, LayoutSaveTextRequest, QueryPage, QueryRequest, QuerySubscription, SavedViewDocument, SavedViewRegistry, SavedViewRequest, SavedViewResult, SavedViewWriteBack, SavedViewWriteBackOutcome } from "../types";
+import type { KeymapFile, LayoutCopyRequest, LayoutDeleteRequest, LayoutDeleteResult, LayoutDocument, LayoutDraftEditRequest, LayoutDraftEditResult, LayoutMakerEditRequest, LayoutMakerEditResult, LayoutRestoreTextRequest, LayoutTextRead, LayoutUndeleteRequest, LayoutPanelViewRequest, LayoutPanelViewSaveRequest, LayoutRegistry, LayoutSaveRequest, LayoutSaveTextRequest, QueryPage, QueryRequest, QuerySubscription, SavedViewDocument, SavedViewRegistry, SavedViewRequest, SavedViewResult, SavedViewWriteBack, SavedViewWriteBackOutcome } from "../types";
 
 export const viewsApi = {
   /** Typed property filters and schema formula IDs. The local date supplies today(). */
@@ -28,6 +28,21 @@ export const viewsApi = {
   /** Applies one layout-tree edit to unsaved draft text in the core. Nothing is written. */
   layoutEditDraft: (request: LayoutDraftEditRequest) =>
     invoke<LayoutDraftEditResult>("layout_edit_draft", { request }),
+  /** A layout file's exact text and revision: the text the maker last read. */
+  layoutReadText: (id: string) => read<LayoutTextRead>("layout_read_text", { id }),
+  /** The layout maker's write: one core edit applied to the file as it is now. */
+  layoutMakerEdit: (request: LayoutMakerEditRequest) =>
+    invoke<LayoutMakerEditResult>("layout_maker_edit", { request, generation }),
+  /** Undo and redo: exact earlier text, only while the file is at the revision last written. */
+  layoutRestoreText: (request: LayoutRestoreTextRequest) =>
+    invoke<LayoutDocument>("layout_restore_text", { request, generation }),
+  layoutCopy: (request: LayoutCopyRequest) =>
+    invoke<LayoutDocument>("layout_copy", { request, generation }),
+  /** Moves the layout file to `.notes-app/layouts/.deleted/`; nothing is removed. */
+  layoutDelete: (request: LayoutDeleteRequest) =>
+    invoke<LayoutDeleteResult>("layout_delete", { request, generation }),
+  layoutUndelete: (request: LayoutUndeleteRequest) =>
+    invoke<LayoutDocument>("layout_undelete", { request, generation }),
   savedViewsList: () => read<SavedViewRegistry>("saved_views_list"),
   savedViewRead: (id: string) => read<SavedViewDocument>("saved_view_read", { id }),
   savedViewRun: (request: Omit<SavedViewRequest, "today">) => read<SavedViewResult>(

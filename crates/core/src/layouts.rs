@@ -1053,6 +1053,13 @@ pub struct LayoutMakerEditResult {
     pub reapplied: bool,
 }
 
+/// A layout file's exact text and revision, which the maker keeps as the text it last read.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct LayoutTextRead {
+    pub text: String,
+    pub hash: String,
+}
+
 /// Restores exact file text (undo and redo) when the file still has the revision the maker wrote.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]

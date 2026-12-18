@@ -8192,6 +8192,9 @@ mod layout_maker {
             .unwrap();
         assert!(!result.changed);
         assert_eq!(read(&setup), HAND_WRITTEN);
+        let text = setup.read_layout_text("main").unwrap();
+        assert_eq!(text.text, HAND_WRITTEN);
+        assert_eq!(text.hash, result.document.hash);
     }
 
     #[test]
