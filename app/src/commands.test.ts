@@ -529,3 +529,53 @@ describe("note commands", () => {
     })]);
   });
 });
+
+describe("block context menu", () => {
+  afterEach(() => {
+    setState("readOnly", false);
+    document.body.replaceChildren();
+  });
+
+  const request = () => {
+    const content = document.createElement("div");
+    content.tabIndex = 0;
+    document.body.append(content);
+    return { x: 10, y: 20, view: { contentDOM: content } };
+  };
+
+  it("offers Extract to note and returns focus to the editor before running it", async () => {
+    const uninstall = installKeys();
+    const detail = request();
+    window.dispatchEvent(new CustomEvent("editor:block-menu", { detail }));
+    const { ContextMenu } = await import("./features/file-tree/ContextMenu");
+    const { render } = await import("solid-js/web");
+    const host = document.createElement("div");
+    document.body.append(host);
+    const dispose = render(() => ContextMenu(), host);
+    const item = host.querySelector<HTMLButtonElement>("[role='menuitem']");
+    expect(item?.textContent).toContain("Extract to note");
+    expect(host.querySelectorAll("[role='menuitem']")).toHaveLength(1);
+    const extract = commands.find((command) => command.id === "block.extract_to_note")!;
+    const run = vi.spyOn(extract, "run").mockImplementation(() => {});
+    window.dispatchEvent(new CustomEvent("editor:block-menu", { detail: request() }));
+    host.querySelector<HTMLButtonElement>("[role='menuitem']")!.click();
+    expect(run).toHaveBeenCalledOnce();
+    run.mockRestore();
+    dispose();
+    uninstall();
+  });
+
+  it("offers nothing in a read-only vault", async () => {
+    setState("readOnly", true);
+    const uninstall = installKeys();
+    const { ContextMenu } = await import("./features/file-tree/ContextMenu");
+    const { render } = await import("solid-js/web");
+    const host = document.createElement("div");
+    document.body.append(host);
+    const dispose = render(() => ContextMenu(), host);
+    window.dispatchEvent(new CustomEvent("editor:block-menu", { detail: request() }));
+    expect(host.querySelector("[role='menu']")).toBeNull();
+    dispose();
+    uninstall();
+  });
+});

@@ -15,7 +15,8 @@ pub const CURRENT_LAYOUT_FORMAT: u64 = 2;
 pub const MAX_LAYOUT_BYTES: u64 = 1_048_576;
 pub const MAX_LAYOUT_DEPTH: usize = 32;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(untagged)]
 pub enum LayoutPathSegment {
     Key(String),
     Index(usize),
@@ -23,18 +24,21 @@ pub enum LayoutPathSegment {
 
 pub type LayoutPath = Vec<LayoutPathSegment>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
 pub enum LayoutTreeNodeKind {
     Tabs,
     Row,
     Column,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "op", rename_all = "snake_case")]
 pub enum LayoutEdit {
     AddPanel {
         group: LayoutPath,
         index: usize,
+        #[ts(type = "unknown")]
         panel: Value,
     },
     AddNode {
@@ -59,6 +63,7 @@ pub enum LayoutEdit {
     },
     MoveSibling {
         node: LayoutPath,
+        #[ts(type = "number")]
         offset: isize,
     },
     IndentNode {
@@ -372,7 +377,7 @@ pub enum LayoutNode {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum LayoutDirection {
     Row,
@@ -643,6 +648,39 @@ pub struct LayoutSaveTextRequest {
     pub id: String,
     pub raw_json: String,
     pub expected_hash: Option<String>,
+}
+
+/// A draft edit applied to unsaved layout text. Nothing is written; the editor saves the result
+/// through the revision-checked save path.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutDraftEditRequest {
+    pub id: String,
+    pub raw_json: String,
+    pub edit: LayoutEdit,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct LayoutDraftEditResult {
+    pub raw_json: String,
+    /// False when the edit was inapplicable and the text is returned unchanged.
+    pub changed: bool,
+}
+
+/// Applies one core layout edit to draft text, so Rust owns structure, panel-ID
+/// materialization and reader validation for every editor action.
+pub fn apply_layout_draft_edit(
+    request: LayoutDraftEditRequest,
+) -> Result<LayoutDraftEditResult, String> {
+    let bytes = request.raw_json.as_bytes();
+    let edited = apply_layout_edit(bytes, &request.id, request.edit)?;
+    let changed = edited != bytes;
+    let raw_json = if changed {
+        String::from_utf8(edited).map_err(|_| "edited layout is not valid UTF-8".to_string())?
+    } else {
+        request.raw_json
+    };
+    Ok(LayoutDraftEditResult { raw_json, changed })
 }
 
 impl LayoutRegistry {

@@ -1623,3 +1623,73 @@ fn registry_ignores_symlinked_layout_files_and_directories() {
     let registry = LayoutRegistry::load(root.path());
     assert_eq!(registry.diagnostics[0].code, "layout_directory_unsafe");
 }
+
+#[test]
+fn draft_edit_requests_use_the_wire_form_and_return_reader_valid_text() {
+    let request: LayoutDraftEditRequest = serde_json::from_value(json!({
+        "id": "alpha",
+        "raw_json": serde_json::to_string(&json!({
+            "format": 2,
+            "id": "alpha",
+            "root": {"tabs": [{"kind": "editor"}]},
+            "future": {"keep": true}
+        }))
+        .unwrap(),
+        "edit": {"op": "split_pane", "node": ["root"], "direction": "row"}
+    }))
+    .unwrap();
+    let result = apply_layout_draft_edit(request).unwrap();
+    assert!(result.changed);
+    let document = parse_layout(result.raw_json.as_bytes(), "alpha").unwrap();
+    assert!(
+        document.diagnostics.is_empty(),
+        "{:?}",
+        document.diagnostics
+    );
+    assert_eq!(document.raw["future"], json!({"keep": true}));
+    // Splitting writes the existing panel's synthesized ID so its saved overrides survive (D124, D100).
+    assert!(result.raw_json.contains("\"id\""));
+    assert!(result.raw_json.ends_with('\n'));
+}
+
+#[test]
+fn draft_edit_returns_inapplicable_edits_unchanged_and_refuses_bad_drafts() {
+    let text =
+        serde_json::to_string(&json!({"format": 2, "id": "alpha", "root": {"tabs": []}})).unwrap();
+    let unchanged = apply_layout_draft_edit(LayoutDraftEditRequest {
+        id: "alpha".into(),
+        raw_json: text.clone(),
+        edit: LayoutEdit::MergePanes {
+            source: vec![LayoutPathSegment::Key("root".into())],
+            target: vec![LayoutPathSegment::Key("root".into())],
+        },
+    })
+    .unwrap();
+    assert!(!unchanged.changed);
+    assert_eq!(unchanged.raw_json, text);
+
+    let duplicate_key = r#"{"format": 2, "id": "alpha", "root": {"tabs": []}, "id": "beta"}"#;
+    assert!(
+        apply_layout_draft_edit(LayoutDraftEditRequest {
+            id: "alpha".into(),
+            raw_json: duplicate_key.into(),
+            edit: LayoutEdit::SetLayoutName {
+                name: Some("Alpha".into())
+            },
+        })
+        .is_err()
+    );
+    assert!(
+        apply_layout_draft_edit(LayoutDraftEditRequest {
+            id: "../alpha".into(),
+            raw_json: text,
+            edit: LayoutEdit::SetLayoutName {
+                name: Some("Alpha".into())
+            },
+        })
+        .is_err()
+    );
+    assert!(
+        serde_json::from_value::<LayoutEdit>(json!({"op": "write_file", "path": "x"})).is_err()
+    );
+}

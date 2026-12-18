@@ -2,7 +2,7 @@
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const hostMock = vi.hoisted(() => ({ layoutSaveText: vi.fn() }));
+const hostMock = vi.hoisted(() => ({ layoutSaveText: vi.fn(), layoutEditDraft: vi.fn() }));
 vi.mock("../../host", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../host")>()),
   host: { ...(await importOriginal<typeof import("../../host")>()).host, ...hostMock },
@@ -79,6 +79,7 @@ beforeEach(() => {
   setState("activeLayoutId", "layout-main");
   setState("layoutRegistry", { layouts: [layout()], diagnostics: [] });
   hostMock.layoutSaveText.mockReset();
+  hostMock.layoutEditDraft.mockReset();
   dispose = render(() => <LayoutEditor />, root);
 });
 
@@ -374,18 +375,120 @@ describe("layout JSON editor", () => {
     expect((document.activeElement as HTMLLIElement).getAttribute("aria-label")).toBe("Tab group");
   });
 
-  it("adds a structural node with a pointer and leaves the draft unsaved", () => {
+  const editedDraft = (mutate: (draft: any) => void) => {
+    const draft = structuredClone(layout().raw) as any;
+    mutate(draft);
+    return { raw_json: JSON.stringify(draft, null, 2) + "\n", changed: true };
+  };
+  const treeItem = (label: string) => [...root.querySelectorAll<HTMLLIElement>("[role='treeitem']")]
+    .find((item) => item.getAttribute("aria-label") === label)!;
+  const actionButton = (label: string) => [...root.querySelectorAll<HTMLButtonElement>(".layout-editor-tree-actions button")]
+    .find((button) => (button.getAttribute("aria-label") ?? button.textContent?.trim()) === label)!;
+  const draftText = () => root.querySelector<HTMLTextAreaElement>("textarea")!.value;
+
+  it("adds a structural node through the core and leaves the draft unsaved", async () => {
+    hostMock.layoutEditDraft.mockResolvedValue(editedDraft((draft) => {
+      draft.root.children.push({ type: "column", children: [{ tabs: [] }] });
+      draft.root.weights.push(1);
+    }));
     openEditor();
-    const splitItem = [...root.querySelectorAll<HTMLLIElement>("[role='treeitem']")]
-      .find((item) => item.getAttribute("aria-label") === "Split (row)")!;
-    splitItem.click();
+    treeItem("Split (row)").click();
     root.querySelector<HTMLButtonElement>("button[aria-label='Add column split']")!.click();
 
-    const draft = JSON.parse(root.querySelector<HTMLTextAreaElement>("textarea")!.value);
-    expect(draft.root.children).toHaveLength(2);
+    await vi.waitFor(() => expect(root.querySelector('[role="status"]')?.textContent).toContain("Save to keep this change"));
+    expect(hostMock.layoutEditDraft).toHaveBeenCalledWith({
+      id: "layout-main",
+      raw_json: JSON.stringify(layout().raw, null, 2),
+      edit: { op: "add_node", node: ["root"], kind: "column" },
+    });
+    const draft = JSON.parse(draftText());
     expect(draft.root.children[1]).toEqual({ type: "column", children: [{ tabs: [] }] });
-    expect(root.querySelector('[role="status"]')?.textContent).toContain("Save to keep this change");
+    expect(treeItem("Split (column)").getAttribute("aria-selected")).toBe("true");
     expect(hostMock.layoutSaveText).not.toHaveBeenCalled();
+  });
+
+  it("sends add panel, split, and merge as core edits for the selected tab group", async () => {
+    openEditor();
+    treeItem("Tab group").click();
+    const kind = root.querySelector<HTMLSelectElement>("select[aria-label='New panel kind']")!;
+    kind.value = "table";
+    kind.dispatchEvent(new Event("change", { bubbles: true }));
+
+    hostMock.layoutEditDraft.mockResolvedValueOnce(editedDraft((draft) => {
+      draft.root.children[0].tabs.push({ kind: "table" });
+    }));
+    actionButton("Add panel to group").click();
+    await vi.waitFor(() => expect(hostMock.layoutEditDraft).toHaveBeenCalledTimes(1));
+    expect(hostMock.layoutEditDraft.mock.calls[0][0].edit).toEqual({
+      op: "add_panel",
+      group: ["root", "children", 0],
+      index: 1,
+      panel: { kind: "table" },
+    });
+    await vi.waitFor(() => expect(actionButton("Split group into row").disabled).toBe(false));
+
+    hostMock.layoutEditDraft.mockResolvedValueOnce({ raw_json: draftText(), changed: false });
+    actionButton("Split group into column").click();
+    await vi.waitFor(() => expect(hostMock.layoutEditDraft).toHaveBeenCalledTimes(2));
+    expect(hostMock.layoutEditDraft.mock.calls[1][0].edit).toEqual({
+      op: "split_pane",
+      node: ["root", "children", 0],
+      direction: "column",
+    });
+    await vi.waitFor(() => expect(root.querySelector('[role="status"]')?.textContent).toContain("does not apply"));
+
+    // The first group has no previous group, so merging is a local no-op and never reaches the core.
+    actionButton("Merge into previous group").click();
+    expect(hostMock.layoutEditDraft).toHaveBeenCalledTimes(2);
+  });
+
+  it("merges a later tab group into the one before it", async () => {
+    openEditor();
+    const textarea = root.querySelector<HTMLTextAreaElement>("textarea")!;
+    const raw = layout().raw as any;
+    raw.root.children.push({ tabs: [{ id: "other", kind: "list" }] });
+    raw.root.weights = [1, 1];
+    textarea.value = JSON.stringify(raw, null, 2);
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    treeItem("Tab group");
+    root.querySelector<HTMLLIElement>("[data-layout-key='root/node/children/1']")!.click();
+    hostMock.layoutEditDraft.mockResolvedValue({ raw_json: textarea.value, changed: true });
+
+    actionButton("Merge into previous group").click();
+    await vi.waitFor(() => expect(hostMock.layoutEditDraft).toHaveBeenCalledOnce());
+    expect(hostMock.layoutEditDraft.mock.calls[0][0].edit).toEqual({
+      op: "merge_panes",
+      source: ["root", "children", 1],
+      target: ["root", "children", 0],
+    });
+  });
+
+  it("shows the core's refusal and keeps the draft when an edit is rejected", async () => {
+    hostMock.layoutEditDraft.mockRejectedValue({ code: "invalid_query", message: "layout would be rejected by the reader" });
+    openEditor();
+    const before = draftText();
+    treeItem("Split (row)").click();
+    root.querySelector<HTMLButtonElement>("button[aria-label='Add row split']")!.click();
+
+    await vi.waitFor(() => expect(root.querySelector('[role="status"]')?.textContent).toContain("rejected by the reader"));
+    expect(draftText()).toBe(before);
+    expect(hostMock.layoutSaveText).not.toHaveBeenCalled();
+  });
+
+  it("discards a core edit when the draft text changed while it ran", async () => {
+    let resolve!: (value: unknown) => void;
+    hostMock.layoutEditDraft.mockReturnValue(new Promise((done) => { resolve = done; }));
+    openEditor();
+    treeItem("Split (row)").click();
+    root.querySelector<HTMLButtonElement>("button[aria-label='Add row split']")!.click();
+    const textarea = root.querySelector<HTMLTextAreaElement>("textarea")!;
+    const typed = textarea.value.replace('"Alpha"', '"Typed"');
+    textarea.value = typed;
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    resolve(editedDraft((draft) => { draft.root.children.push({ tabs: [] }); }));
+
+    await vi.waitFor(() => expect(root.querySelector('[role="status"]')?.textContent).toContain("discarded"));
+    expect(draftText()).toBe(typed);
   });
 
   it("saves a CRLF-formatted JSON draft", async () => {
@@ -434,20 +537,24 @@ describe("layout JSON editor", () => {
     expect(hostMock.layoutSaveText).not.toHaveBeenCalled();
   });
 
-  it("removes the selected panel from the draft and leaves saving explicit", () => {
+  it("removes the selected panel through the core and leaves saving explicit", async () => {
+    hostMock.layoutEditDraft.mockResolvedValue(editedDraft((draft) => { draft.root.children[0].tabs = []; }));
     openEditor();
-    const panelItem = [...root.querySelectorAll<HTMLLIElement>("[role='treeitem']")]
-      .find((item) => item.getAttribute("aria-label") === "Alpha (list)")!;
+    const panelItem = treeItem("Alpha (list)");
     const removeButton = root.querySelector<HTMLButtonElement>(".layout-editor-delete-panel")!;
     expect(removeButton.disabled).toBe(true);
     panelItem.click();
     expect(removeButton.disabled).toBe(false);
     removeButton.click();
 
-    const draft = JSON.parse(root.querySelector<HTMLTextAreaElement>("textarea")!.value);
+    await vi.waitFor(() => expect(root.querySelector('[role="status"]')?.textContent).toContain("Save to keep this change"));
+    expect(hostMock.layoutEditDraft.mock.calls[0][0].edit).toEqual({
+      op: "remove_panel",
+      panel: ["root", "children", 0, "tabs", 0],
+    });
+    const draft = JSON.parse(draftText());
     expect(draft.root.children[0].tabs).toEqual([]);
     expect(draft.future_member.keep).toBe(true);
-    expect(root.querySelector('[role="status"]')?.textContent).toContain("Save to keep this change");
     expect(removeButton.disabled).toBe(true);
     expect(hostMock.layoutSaveText).not.toHaveBeenCalled();
   });

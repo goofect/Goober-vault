@@ -2,7 +2,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { read, generation, localToday } from "../transport";
-import type { KeymapFile, LayoutDocument, LayoutPanelViewRequest, LayoutPanelViewSaveRequest, LayoutRegistry, LayoutSaveRequest, LayoutSaveTextRequest, QueryPage, QueryRequest, QuerySubscription, SavedViewDocument, SavedViewRegistry, SavedViewRequest, SavedViewResult, SavedViewWriteBack, SavedViewWriteBackOutcome } from "../types";
+import type { KeymapFile, LayoutDocument, LayoutDraftEditRequest, LayoutDraftEditResult, LayoutPanelViewRequest, LayoutPanelViewSaveRequest, LayoutRegistry, LayoutSaveRequest, LayoutSaveTextRequest, QueryPage, QueryRequest, QuerySubscription, SavedViewDocument, SavedViewRegistry, SavedViewRequest, SavedViewResult, SavedViewWriteBack, SavedViewWriteBackOutcome } from "../types";
 
 export const viewsApi = {
   /** Typed property filters and schema formula IDs. The local date supplies today(). */
@@ -25,6 +25,9 @@ export const viewsApi = {
     invoke<LayoutDocument>("layout_save", { request, generation }),
   layoutSaveText: (request: LayoutSaveTextRequest) =>
     invoke<LayoutDocument>("layout_save_text", { request, generation }),
+  /** Applies one layout-tree edit to unsaved draft text in the core. Nothing is written. */
+  layoutEditDraft: (request: LayoutDraftEditRequest) =>
+    invoke<LayoutDraftEditResult>("layout_edit_draft", { request }),
   savedViewsList: () => read<SavedViewRegistry>("saved_views_list"),
   savedViewRead: (id: string) => read<SavedViewDocument>("saved_view_read", { id }),
   savedViewRun: (request: Omit<SavedViewRequest, "today">) => read<SavedViewResult>(
