@@ -104,6 +104,52 @@ jobs:
     steps:
       - run: test "${{ needs.rust.result }}" = success && test "${{ needs.ui.result }}" = success
 
+  # Compiles the desktop app with the same script people run locally (tools/build-app.sh), so a
+  # Tauri or bundling break shows up on the pull request, not at release time. It builds the
+  # unoptimised app without installers, and is not part of the required `checks` gate.
+  app-build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            app/wasm/comrak -> ../../target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install Tauri Linux dependencies
+        run: |
+          grep -l packages.microsoft.com /etc/apt/sources.list.d/* | xargs -r sudo rm
+          sudo apt-get update
+          sudo apt-get install --yes \
+            build-essential \
+            curl \
+            file \
+            libayatana-appindicator3-dev \
+            libssl-dev \
+            libwebkit2gtk-4.1-dev \
+            libxdo-dev \
+            librsvg2-dev \
+            wget
+
+      - name: Install wasm-bindgen-cli
+        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+
+      - name: Build the app
+        run: tools/build-app.sh --debug --no-bundle
+
   windows-storage:
     runs-on: windows-latest
     steps:
